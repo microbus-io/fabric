@@ -19,6 +19,7 @@ package connector
 import (
 	"context"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -250,19 +251,17 @@ func TestConnector_TracingBufferCapacityRollover(t *testing.T) {
 	// Fill in the buffer
 	assert.Zero(ts.insertionPoint.Load())
 	for i := range n {
-		assert.Equal(int32(i), ts.insertionPoint.Load())
+		assert.Equal(uint64(i), ts.insertionPoint.Load())
 		assert.Nil(ts.buffer[i].Load())
 		_, span := tracer.Start(ctx, "A")
 		span.End()
 		assert.NotNil(ts.buffer[i].Load())
-		assert.Equal(int32(i+1), ts.insertionPoint.Load())
+		assert.Equal(uint64(i+1), ts.insertionPoint.Load())
 	}
 
 	// Second pass should overwrite in the buffer
 	for i := range n {
-		if i > 0 {
-			assert.Equal(int32(i), ts.insertionPoint.Load())
-		}
+		assert.Equal(uint64(n+i), ts.insertionPoint.Load())
 		before := ts.buffer[i].Load()
 		assert.NotNil(before)
 		_, span := tracer.Start(ctx, "A")
@@ -270,7 +269,35 @@ func TestConnector_TracingBufferCapacityRollover(t *testing.T) {
 		after := ts.buffer[i].Load()
 		assert.NotNil(after)
 		assert.NotEqual(before, after)
-		assert.Equal(int32(i+1), ts.insertionPoint.Load())
+		assert.Equal(uint64(n+i+1), ts.insertionPoint.Load())
+	}
+}
+
+func TestConnector_TracingConcurrentRollover(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	const capacity, workers, spansPerWorker = 17, 8, 128
+	processor := newSelectiveProcessor(&exporter{}, capacity)
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	tracer := provider.Tracer("")
+
+	var writers sync.WaitGroup
+	for range workers {
+		writers.Go(func() {
+			for range spansPerWorker {
+				_, span := tracer.Start(ctx, "buffered")
+				span.End()
+			}
+		})
+	}
+	writers.Wait()
+
+	assert.Equal(uint64(workers*spansPerWorker), processor.insertionPoint.Load())
+	for i := range processor.buffer {
+		assert.NotNil(processor.buffer[i].Load())
 	}
 }
 

@@ -39,7 +39,7 @@ const maxTTLSeconds = 20
 type selectiveProcessor struct {
 	downstreamProcessor sdktrace.SpanProcessor
 	buffer              []atomic.Pointer[sdktrace.ReadOnlySpan]
-	insertionPoint      atomic.Int32
+	insertionPoint      atomic.Uint64
 
 	mux          sync.Mutex
 	selected1    map[string]bool
@@ -87,13 +87,8 @@ func (e *selectiveProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
 		}
 	}
 	// Buffer for later
-	ip := int(e.insertionPoint.Add(1)) - 1
-	n := len(e.buffer)
-	if ip >= n {
-		ip -= n
-		e.insertionPoint.Add(-int32(n))
-	}
-	e.buffer[ip].Store(&s)
+	sequence := e.insertionPoint.Add(1) - 1
+	e.buffer[sequence%uint64(len(e.buffer))].Store(&s)
 }
 
 // Select pushes all buffered matching the identified trace to the downstream processor as well as future spans.
@@ -130,7 +125,7 @@ func (e *selectiveProcessor) Select(traceID string) (ok bool) {
 			continue
 		}
 		if traceID == (*s).SpanContext().TraceID().String() {
-			e.buffer[i].Store(nil) // Avoid pushing twice
+			e.buffer[i].CompareAndSwap(s, nil)
 			e.downstreamProcessor.OnEnd((*s))
 		}
 	}

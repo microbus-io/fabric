@@ -556,14 +556,15 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 
 	// Integrate fragments together
 	if handlerErr == nil {
-		httpReq, err = c.defragRequest(httpReq)
+		integrated, err := c.defragRequest(httpReq)
 		if err != nil {
 			// Inform the caller so it fails fast rather than waiting out its time budget.
 			handlerErr = errors.Trace(err)
-		}
-		if err == nil && httpReq == nil {
+		} else if integrated == nil {
 			// Not all fragments arrived yet
 			return nil
+		} else {
+			httpReq = integrated
 		}
 	}
 

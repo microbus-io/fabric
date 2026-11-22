@@ -24,6 +24,7 @@ import (
 	"io"
 	"iter"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -488,20 +489,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 
 				// Error
 				if opCode == frame.OpCodeError {
-					// Reconstitute the error
-					var reconstitutedError struct {
-						Err *errors.TracedError `json:"err"`
-					}
-					err = json.NewDecoder(response.Body).Decode(&reconstitutedError)
-					if err != nil || reconstitutedError.Err == nil {
-						err = errors.New("unparsable error response: %s", req.Canonical(), c.Span(ctx).TraceID())
-					} else {
-						reconstitutedError.Err.Trace = c.Span(ctx).TraceID()
-						err = errors.Convert(reconstitutedError.Err)
-					}
-					if reconstitutedError.Err.StatusCode == 0 {
-						reconstitutedError.Err.StatusCode = http.StatusInternalServerError
-					}
+					err = decodeResponseError(response.Body, req.Canonical(), c.Span(ctx).TraceID())
 					soloResponse = pub.NewErrorResponse(err)
 					if output != nil {
 						output.Push(soloResponse)
@@ -634,6 +622,21 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	}
 }
 
+// decodeResponseError converts a reply envelope into the caller's traced error.
+func decodeResponseError(body io.Reader, canonical string, traceID string) error {
+	var envelope struct {
+		Err *errors.TracedError `json:"err"`
+	}
+	if body == nil || json.NewDecoder(body).Decode(&envelope) != nil || envelope.Err == nil {
+		return errors.New("unparsable error response: %s", canonical, http.StatusInternalServerError, traceID)
+	}
+	envelope.Err.Trace = traceID
+	if envelope.Err.StatusCode == 0 {
+		envelope.Err.StatusCode = http.StatusInternalServerError
+	}
+	return envelope.Err
+}
+
 // knownRespondersGen identifies a generation of the known-responders cache as seen by multicasts to one host.
 type knownRespondersGen struct {
 	all  uint64
@@ -748,7 +751,7 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 		return nil
 	}
 
-	deliver := func() {
+	deliver := func(response *http.Response) {
 		// Try to push inline for when the channel has enough capacity
 		select {
 		case ch.C <- response:
@@ -785,10 +788,40 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 			}
 		}()
 	}
-	deliver()
-	// Test-only: re-inject the same response to drive the overflow-goroutine path deterministically.
-	for c.seams.Enabled() && c.seams.IsFault(faultDuplicateResponse(frame.Of(response).FromHost())) {
-		deliver()
+	if c.seams.Enabled() {
+		fault := faultDuplicateResponse(frame.Of(response).FromHost())
+		if c.seams.IsFault(fault) {
+			// Duplicate before handing the original to a consumer that can mutate it.
+			var body []byte
+			if response.Body != nil && response.Body != http.NoBody {
+				body, err = io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				if err != nil {
+					return errors.Trace(err)
+				}
+				response.Body = httpx.NewBodyReader(body)
+			}
+			template := *response
+			template.Header = response.Header.Clone()
+			template.Trailer = response.Trailer.Clone()
+			template.TransferEncoding = slices.Clone(response.TransferEncoding)
+			deliver(response)
+			for {
+				duplicate := template
+				duplicate.Header = template.Header.Clone()
+				duplicate.Trailer = template.Trailer.Clone()
+				duplicate.TransferEncoding = slices.Clone(template.TransferEncoding)
+				if template.Body != nil && template.Body != http.NoBody {
+					duplicate.Body = httpx.NewBodyReader(body)
+				}
+				deliver(&duplicate)
+				if !c.seams.IsFault(fault) {
+					break
+				}
+			}
+			return nil
+		}
 	}
+	deliver(response)
 	return nil
 }

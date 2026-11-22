@@ -38,6 +38,25 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
+func TestConnector_DecodeResponseError(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	const traceID = "0123456789abcdef0123456789abcdef"
+	for _, test := range []struct {
+		body io.Reader
+		code int
+	}{
+		{body: nil, code: http.StatusInternalServerError},
+		{body: strings.NewReader("{}"), code: http.StatusInternalServerError},
+		{body: strings.NewReader(`{"err":{"error":"failure"}}`), code: http.StatusInternalServerError},
+		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":409}}`), code: http.StatusConflict},
+	} {
+		err := errors.Convert(decodeResponseError(test.body, "GET /example", traceID))
+		assert.Equal(test.code, err.StatusCode)
+		assert.Equal(traceID, err.Trace)
+	}
+}
+
 func TestConnector_Echo(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

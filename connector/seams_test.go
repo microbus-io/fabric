@@ -22,15 +22,19 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
+	"github.com/microbus-io/fabric/transport"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -227,6 +231,45 @@ func TestConnector_DuplicateResponse(t *testing.T) {
 	con.seams.Withdraw(faultDuplicateResponse(con.hostname))
 	_, err = con.Request(ctx, pub.GET("https://duplicate.response.connector/echo"))
 	assert.NoError(err)
+}
+
+func TestConnector_DuplicateResponseOwnership(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	con := New("duplicate.ownership.connector")
+	const msgID = "response"
+	ch := &transferChan{C: make(chan *http.Response, 3), Done: make(chan bool)}
+	con.reqs.LoadOrStore(msgID, ch)
+	con.seams.InjectN(faultDuplicateResponse(con.hostname), 2)
+
+	res := &http.Response{
+		Header:           http.Header{"X-Test": {"header"}},
+		Trailer:          http.Header{"X-Test": {"trailer"}},
+		Body:             io.NopCloser(strings.NewReader("response body")),
+		TransferEncoding: []string{"chunked"},
+	}
+	frm := frame.Of(res)
+	frm.SetMessageID(msgID)
+	frm.SetOpCode(frame.OpCodeResponse)
+	err := con.handleResponse(&transport.Msg{
+		Subject:  subjectOfResponse(con.plane, con.hostname, con.hostname, con.id),
+		Response: res,
+	})
+	if !assert.NoError(err) || !assert.Equal(3, len(ch.C)) {
+		return
+	}
+	for range 3 {
+		got := <-ch.C
+		assert.Equal("header", got.Header.Get("X-Test"))
+		assert.Equal("trailer", got.Trailer.Get("X-Test"))
+		assert.Equal([]string{"chunked"}, got.TransferEncoding)
+		body, err := io.ReadAll(got.Body)
+		assert.NoError(err)
+		assert.Equal("response body", string(body))
+		got.Header.Set("X-Test", "changed")
+		got.Trailer.Set("X-Test", "changed")
+		got.TransferEncoding[0] = "changed"
+	}
 }
 
 // TestConnector_JWKSFetchErrRotation arms one JWKS fetch failure (the key-rotation-boundary case)
