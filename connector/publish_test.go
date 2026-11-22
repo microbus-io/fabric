@@ -1486,7 +1486,34 @@ func TestConnector_MassMulticast(t *testing.T) {
 		wg.Wait()
 	}()
 
-	// Send the message
+	// Wait for all responders to answer one multicast before timing the request under test.
+	pinger := cons[0]
+	pingHost := pinger.Hostname()
+	ping := pub.GET("https://" + pingHost + ":888/ping")
+	pingSubject := SubjectOfRequest(randomPlane, "888", pingHost, pingHost, "", http.MethodGet, "/ping")
+	readyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	const pingInterval = 500 * time.Millisecond
+	ticker := time.NewTicker(pingInterval)
+	defer ticker.Stop()
+	for best := 0; best < N; {
+		select {
+		case <-readyCtx.Done():
+			t.Fatalf("multicast readiness ping reached at most %d of %d connectors", best, N)
+		case <-ticker.C:
+		}
+		// A partial result must not let the next ping finish early.
+		pinger.knownResponders.Delete(pingSubject)
+		pongs := make(map[string]bool, N)
+		for r := range pinger.Publish(readyCtx, ping, pub.Multicast(), pub.Timeout(pingInterval)) {
+			res, err := r.Get()
+			if err == nil && res.StatusCode == http.StatusOK {
+				pongs[frame.Of(res).FromID()] = true
+			}
+		}
+		best = max(best, len(pongs))
+	}
+
 	var countOKs int
 	t0 := time.Now()
 	ch := client.Publish(ctx, pub.GET("https://mass.multicast.connector/cast"), pub.Multicast())
