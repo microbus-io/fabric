@@ -81,6 +81,23 @@ func unescapeHostname(escaped string) string {
 	return decoded
 }
 
+// subjectDestSegment returns the destination hostname segment of a NATS subject as encoded, without decoding it.
+// A malformed subject produces an empty string.
+func subjectDestSegment(subject string) string {
+	s := subject
+	for range 4 {
+		i := strings.IndexByte(s, '.')
+		if i < 0 {
+			return ""
+		}
+		s = s[i+1:]
+	}
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
 // splitSubject parses a NATS subject into its first six segments. srcHostname
 // and hostname are returned percent-decoded; the other strings are sub-slices
 // of subject. A malformed subject (fewer than six segments) produces zero

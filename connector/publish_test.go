@@ -1631,6 +1631,8 @@ func TestConnector_KnownRespondersInvalidatedInFlight(t *testing.T) {
 	err = publisher.Startup(ctx)
 	assert.NoError(err)
 	defer publisher.Shutdown(ctx)
+	// Leave ample time for the invalidation to land while the multicast is learning
+	publisher.ackTimeout = time.Second
 
 	host, idOrLocality := cutIDOrLocality("epoch.known.responders.connector")
 	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, idOrLocality, "GET", "/cast")
@@ -1673,12 +1675,13 @@ func TestConnector_KnownRespondersClearedOnStartup(t *testing.T) {
 	assert.NoError(err)
 
 	// Restarting forgets the responders and keeps multicasts from the previous lifetime from storing theirs
-	gen := con.knownRespondersGeneration("unrelated.host")
+	hostKey := knownRespondersHostKey("unrelated.host")
+	gen := con.knownRespondersGeneration(hostKey)
 	err = con.Startup(ctx)
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 	assert.False(con.knownResponders.Exists("subject"))
-	assert.False(con.storeKnownResponders("stale", "unrelated.host", map[string]bool{"queue": true}, gen, true))
+	assert.False(con.storeKnownResponders("stale", hostKey, map[string]bool{"queue": true}, gen, true))
 	assert.False(con.knownResponders.Exists("stale"))
 }
 
@@ -1691,26 +1694,38 @@ func TestConnector_KnownRespondersGenerations(t *testing.T) {
 
 	// Spellings that map to the same subject share a generation
 	subject := SubjectOfRequest("plane", "443", "src.example", "route.alias.example", "", "GET", "/cast")
+	hostKey := knownRespondersHostKey("route.alias.example")
+	assert.Equal(subjectDestSegment(subject), hostKey)
 	con.knownResponders.Store(subject, responders)
-	gen := con.knownRespondersGeneration("route.alias.example")
+	gen := con.knownRespondersGeneration(hostKey)
 	con.invalidateKnownRespondersCache([]string{"route_alias.example"})
 	assert.False(con.knownResponders.Exists(subject))
-	assert.False(con.storeKnownResponders(subject, "route.alias.example", responders, gen, true))
+	assert.False(con.storeKnownResponders(subject, hostKey, responders, gen, true))
+
+	// So do spellings that differ in the case of a non-ASCII letter
+	subject = SubjectOfRequest("plane", "443", "src.example", "CAF\u00c9.example", "", "GET", "/cast")
+	hostKey = knownRespondersHostKey("CAF\u00c9.example")
+	assert.Equal(subjectDestSegment(subject), hostKey)
+	con.knownResponders.Store(subject, responders)
+	gen = con.knownRespondersGeneration(hostKey)
+	con.invalidateKnownRespondersCache([]string{"caf\u00e9.example"})
+	assert.False(con.knownResponders.Exists(subject))
+	assert.False(con.storeKnownResponders(subject, hostKey, responders, gen, true))
 
 	// An unrelated host's invalidation does not affect the generation
-	gen = con.knownRespondersGeneration("route.alias.example")
+	gen = con.knownRespondersGeneration(hostKey)
 	con.invalidateKnownRespondersCache([]string{"unrelated.example"})
-	assert.True(con.storeKnownResponders(subject, "route.alias.example", responders, gen, true))
+	assert.True(con.storeKnownResponders(subject, hostKey, responders, gen, true))
 
 	// Discarding the host table when it grows too large still fences generations read before
-	gen = con.knownRespondersGeneration("route.alias.example")
+	gen = con.knownRespondersGeneration(hostKey)
 	hosts := make([]string, maxKnownRespondersHosts+1)
 	for i := range hosts {
 		hosts[i] = "host" + strconv.Itoa(i) + ".example"
 	}
 	con.invalidateKnownRespondersCache(hosts)
 	assert.Len(con.knownRespondersHostEpochs, 0)
-	assert.False(con.storeKnownResponders(subject, "route.alias.example", responders, gen, true))
+	assert.False(con.storeKnownResponders(subject, hostKey, responders, gen, true))
 }
 
 func TestConnector_KnownRespondersNotLearnedDuringStartup(t *testing.T) {

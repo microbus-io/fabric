@@ -111,9 +111,11 @@ land before the announcement's own multicast completed, so the announcement's re
 every `Subscribe` after startup would wait out the ack timeout. A clear of the whole cache, as in `Startup`, advances
 a generation shared by all hosts.
 
-Hosts are keyed by their encoded destination segment (`knownRespondersHostKey`), both for generations and when
-`invalidateKnownRespondersCache` matches cached subjects, because spellings such as `route_alias.example` and
-`route.alias.example` flatten to the same subject. The table of host generations is capped; when it overflows it is
+Hosts are keyed by their encoded destination segment (`knownRespondersHostKey`, lowercased then escaped exactly as
+`subjectOf` does), both for generations and when `invalidateKnownRespondersCache` matches cached subjects, because
+spellings such as `route_alias.example` and `route.alias.example` flatten to the same subject. The match compares
+each cached subject's raw destination segment (`subjectDestSegment`) without decoding it, and keys are computed
+outside the mutex. The table of host generations is capped; when it overflows it is
 discarded and the shared generation advances, which keeps fencing multicasts that read a discarded host's
 generation. Only multicasts read a generation, so unicast requests never take the cache's mutex.
 

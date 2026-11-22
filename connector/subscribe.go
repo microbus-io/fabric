@@ -953,17 +953,20 @@ func (c *Connector) invalidateKnownRespondersCache(hosts []string) error {
 	if len(hosts) == 0 {
 		return nil
 	}
+	hostKeys := make([]string, 0, len(hosts))
 	hostSet := make(map[string]bool, len(hosts))
 	for _, host := range hosts {
-		hostSet[knownRespondersHostKey(host)] = true
+		hostKey := knownRespondersHostKey(host)
+		hostKeys = append(hostKeys, hostKey)
+		hostSet[hostKey] = true
 	}
-	c.evictKnownResponders(hosts, func() {
+	c.evictKnownResponders(hostKeys, func() {
 		c.knownResponders.DeletePredicate(func(key string) bool {
-			_, _, _, _, dest, _ := splitSubject(key)
-			if !hostSet[knownRespondersHostKey(dest)] {
+			dest := subjectDestSegment(key)
+			if !hostSet[dest] {
 				return false
 			}
-			c.LogDebug(c.Lifetime(), "Invalidating known responders cache", "host", dest)
+			c.LogDebug(c.Lifetime(), "Invalidating known responders cache", "host", unescapeHostname(dest))
 			return true
 		})
 	})
