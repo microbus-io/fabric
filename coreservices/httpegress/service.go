@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -44,12 +45,12 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	// HINT: Add member variables here
-	httpClient *http.Client
+	client atomic.Pointer[egressClient]
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	// A single shared client reused across all requests, backed by its own transport (cloned from the default
+	// A client shared by all requests of this lifetime, backed by its own transport (cloned from the default
 	// so connection pooling and timeouts are sane, and so the transport is ours to extend). Per-request time
 	// bounds come from the caller's context deadline attached in MakeRequest, not a static Client.Timeout.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -75,7 +76,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	}
 	transport.DialContext = dialer.DialContext
 
-	svc.httpClient = &http.Client{Transport: transport}
+	svc.client.Store(newEgressClient(transport))
 	return nil
 }
 
@@ -95,6 +96,10 @@ func isBlockedIP(ip net.IP) bool {
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	client := svc.client.Load()
+	if client != nil {
+		client.retire()
+	}
 	return nil
 }
 
@@ -137,8 +142,13 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		}
 	}()
 
-	resp, err := svc.httpClient.Do(req)
+	client := svc.client.Load()
+	client.acquire()
+	defer client.release()
+	resp, err := client.Do(req)
 	if err == nil {
+		defer resp.Body.Close()
+
 		// Decompress as required
 		var decompressed bytes.Buffer
 		isCompressed := true
