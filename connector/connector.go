@@ -107,10 +107,12 @@ type Connector struct {
 	requestDefrags  *defragCache[*httpx.DefragRequest]
 	responseDefrags *defragCache[*httpx.DefragResponse]
 
-	knownResponders      *lru.Cache[string, map[string]bool]
-	knownRespondersEpoch atomic.Uint64
-	postRequestData      *lru.Cache[string, string]
-	localResponder       *lru.Cache[string, string]
+	knownResponders           *lru.Cache[string, map[string]bool]
+	knownRespondersEpoch      uint64
+	knownRespondersHostEpochs map[string]uint64
+	knownRespondersLock       sync.Mutex
+	postRequestData           *lru.Cache[string, string]
+	localResponder            *lru.Cache[string, string]
 
 	configs         map[string]*cfg.Config
 	configLock      sync.Mutex

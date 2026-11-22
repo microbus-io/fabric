@@ -295,7 +295,12 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		"method", req.Method,
 	)
 
-	knownRespondersEpoch := c.knownRespondersEpoch.Load()
+	var respondersGen knownRespondersGen
+	cacheResponders := false
+	if req.Multicast {
+		respondersGen = c.knownRespondersGeneration(host)
+		cacheResponders = c.isPhase(startedUp)
+	}
 	publishTime := time.Now()
 	if req.Multicast {
 		err = c.transportConn.Publish(subject, httpReq)
@@ -335,7 +340,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	}
 
 	var expectedResponders map[string]bool
-	if req.Multicast {
+	if req.Multicast && cacheResponders {
 		// Known responders optimization
 		expectedResponders, _ = c.knownResponders.Load(subject, lru.Bump(true))
 		if len(expectedResponders) > 0 {
@@ -512,12 +517,13 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					if doneWaitingForAcks && countResponses == len(seenIDs) {
 						// All responses have been received
 						// Known responders optimization
-						c.storeKnownResponders(subject, seenQueues, knownRespondersEpoch)
-						c.LogDebug(ctx, "Caching responders",
-							"msg", msgID,
-							"subject", subject,
-							"responders", enumResponders(seenQueues),
-						)
+						if c.storeKnownResponders(subject, host, seenQueues, respondersGen, cacheResponders) {
+							c.LogDebug(ctx, "Caching responders",
+								"msg", msgID,
+								"subject", subject,
+								"responders", enumResponders(seenQueues),
+							)
+						}
 						return
 					}
 				}
@@ -601,8 +607,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				if countResponses == len(seenIDs) {
 					// All responses have been received
 					// Known responders optimization
-					if req.Multicast {
-						c.storeKnownResponders(subject, seenQueues, knownRespondersEpoch)
+					if req.Multicast && c.storeKnownResponders(subject, host, seenQueues, respondersGen, cacheResponders) {
 						c.LogDebug(ctx, "Caching responders",
 							"msg", msgID,
 							"subject", subject,
@@ -627,15 +632,71 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	}
 }
 
-// storeKnownResponders caches the responders of a multicast unless the known-responders cache was invalidated
-// after the epoch was read.
-func (c *Connector) storeKnownResponders(subject string, responders map[string]bool, epoch uint64) {
-	if c.knownRespondersEpoch.Load() != epoch {
-		return
+// knownRespondersGen identifies a generation of the known-responders cache as seen by multicasts to one host.
+type knownRespondersGen struct {
+	all  uint64
+	host uint64
+}
+
+// maxKnownRespondersHosts bounds the number of hosts whose generation is tracked individually.
+const maxKnownRespondersHosts = 4096
+
+// knownRespondersHostKey returns the hostname as it is encoded in the destination segment of a NATS subject, so that
+// spellings that map to the same subject share a generation.
+func knownRespondersHostKey(host string) string {
+	return strings.ToLower(escapeHostname(host))
+}
+
+// knownRespondersGeneration returns the current generation of the known-responders cache for multicasts to a host.
+func (c *Connector) knownRespondersGeneration(host string) knownRespondersGen {
+	c.knownRespondersLock.Lock()
+	defer c.knownRespondersLock.Unlock()
+	return knownRespondersGen{
+		all:  c.knownRespondersEpoch,
+		host: c.knownRespondersHostEpochs[knownRespondersHostKey(host)],
+	}
+}
+
+// storeKnownResponders caches the responders of a multicast to a host, unless the multicast was published before
+// the connector was started up or entries for the host were evicted since the generation was read.
+// It returns whether the responders were stored.
+func (c *Connector) storeKnownResponders(
+	subject string, host string, responders map[string]bool, gen knownRespondersGen, cacheable bool,
+) bool {
+	if !cacheable {
+		return false
+	}
+	c.knownRespondersLock.Lock()
+	defer c.knownRespondersLock.Unlock()
+	if c.knownRespondersEpoch != gen.all || c.knownRespondersHostEpochs[knownRespondersHostKey(host)] != gen.host {
+		return false
 	}
 	c.knownResponders.Store(subject, responders)
-	if c.knownRespondersEpoch.Load() != epoch {
-		c.knownResponders.Delete(subject)
+	return true
+}
+
+// evictKnownResponders runs an eviction from the known-responders cache and then advances the generation of the
+// indicated hosts, or of all hosts if none are indicated, so that no multicast that may have read the evicted
+// entries can store its responders afterwards.
+func (c *Connector) evictKnownResponders(hosts []string, evict func()) {
+	c.knownRespondersLock.Lock()
+	defer c.knownRespondersLock.Unlock()
+	evict()
+	if len(hosts) == 0 {
+		c.knownRespondersEpoch++
+		c.knownRespondersHostEpochs = nil
+		return
+	}
+	if c.knownRespondersHostEpochs == nil {
+		c.knownRespondersHostEpochs = map[string]uint64{}
+	}
+	for _, host := range hosts {
+		c.knownRespondersHostEpochs[knownRespondersHostKey(host)]++
+	}
+	if len(c.knownRespondersHostEpochs) > maxKnownRespondersHosts {
+		// Advancing the generation shared by all hosts keeps fencing multicasts that read a discarded host's generation
+		c.knownRespondersEpoch++
+		c.knownRespondersHostEpochs = nil
 	}
 }
 

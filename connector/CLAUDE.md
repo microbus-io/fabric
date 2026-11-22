@@ -96,11 +96,35 @@ broadcast cannot be debounced or coalesced without delaying `Subscribe`.
 Activating first still leaves one race: a multicast that published before the new subscription activated never
 hears from it, and if the broadcast lands while that multicast is still waiting out its ack timeout, there is no entry
 to drop yet. The multicast would then cache a set without the new responder *after* the invalidation passed, and that
-entry would stay stale. To close it, `invalidateKnownRespondersCache` bumps `knownRespondersEpoch` before deleting
-entries, and a multicast reads the epoch before it publishes and caches its responders only if the epoch is unchanged
-(`storeKnownResponders`). The epoch is checked again after the store, so an invalidation that lands between the check
-and the store still wins. The epoch is connector-wide rather than per host: an invalidation for any host discards
-whatever multicasts are learning at that moment, which costs at most one extra ack-timeout wait on their next call.
+entry would stay stale. To close it, the cache keeps a generation per destination host. A multicast reads its host's
+generation before it publishes (`knownRespondersGeneration`), and caches its responders only if it is unchanged
+(`storeKnownResponders`). Invalidating a host deletes its entries and then advances its generation
+(`evictKnownResponders`), and the store's check-and-write and the eviction's delete-and-advance hold the same mutex,
+so an eviction is atomic against every store. A multicast that read the generation before an eviction finds it
+advanced; one that read it after found the evicted entries already gone. Deletes outside this path (a request
+timeout, an ack timeout with no responders) need no fence, because deleting is always conservative.
+
+The generation is per host, not connector-wide, because a connector hears its own announcements. Announcing a new
+subscription is itself a multicast to `all:888/on-new-subs`, which this connector answers too, and handling it
+invalidates the connector's own host. With one generation for the whole connector, that invalidation would always
+land before the announcement's own multicast completed, so the announcement's responders could never be cached and
+every `Subscribe` after startup would wait out the ack timeout. A clear of the whole cache, as in `Startup`, advances
+a generation shared by all hosts.
+
+Hosts are keyed by their encoded destination segment (`knownRespondersHostKey`), both for generations and when
+`invalidateKnownRespondersCache` matches cached subjects, because spellings such as `route_alias.example` and
+`route.alias.example` flatten to the same subject. The table of host generations is capped; when it overflows it is
+discarded and the shared generation advances, which keeps fencing multicasts that read a discarded host's
+generation. Only multicasts read a generation, so unicast requests never take the cache's mutex.
+
+A connector uses and learns responders only in multicasts it published once started up. During startup it can
+already multicast (the distributed cache does, and so may `OnStartup`), but its own `:888/on-new-subs` subscription
+is not active until `activateSubs`, so broadcasts from peers starting at the same time never reach it, and a set
+learned then could miss a peer with nothing to invalidate it. Anything a peer announced before this connector could
+hear it was already on-bus, so a multicast published after startup observes it directly. Shutdown takes that
+subscription off-bus before `OnShutdown`, so from then on cached entries could no longer be invalidated, and are not
+read either. `Startup` also clears the cache, through `evictKnownResponders`, so a restarted connector does not reuse
+responders learned in its previous lifetime, and a multicast still in flight from that lifetime cannot store into it.
 
 ### Locality-aware routing is a NATS subscription trick, not a router
 

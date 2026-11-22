@@ -1659,6 +1659,129 @@ func TestConnector_KnownRespondersInvalidatedInFlight(t *testing.T) {
 	assert.True(publisher.knownResponders.Exists(subject))
 }
 
+func TestConnector_KnownRespondersClearedOnStartup(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("cleared.on.startup.known.responders.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	con.knownResponders.Store("subject", map[string]bool{"queue": true})
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+
+	// Restarting forgets the responders and keeps multicasts from the previous lifetime from storing theirs
+	gen := con.knownRespondersGeneration("unrelated.host")
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	assert.False(con.knownResponders.Exists("subject"))
+	assert.False(con.storeKnownResponders("stale", "unrelated.host", map[string]bool{"queue": true}, gen, true))
+	assert.False(con.knownResponders.Exists("stale"))
+}
+
+func TestConnector_KnownRespondersGenerations(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("generations.known.responders.connector")
+	responders := map[string]bool{"queue": true}
+
+	// Spellings that map to the same subject share a generation
+	subject := SubjectOfRequest("plane", "443", "src.example", "route.alias.example", "", "GET", "/cast")
+	con.knownResponders.Store(subject, responders)
+	gen := con.knownRespondersGeneration("route.alias.example")
+	con.invalidateKnownRespondersCache([]string{"route_alias.example"})
+	assert.False(con.knownResponders.Exists(subject))
+	assert.False(con.storeKnownResponders(subject, "route.alias.example", responders, gen, true))
+
+	// An unrelated host's invalidation does not affect the generation
+	gen = con.knownRespondersGeneration("route.alias.example")
+	con.invalidateKnownRespondersCache([]string{"unrelated.example"})
+	assert.True(con.storeKnownResponders(subject, "route.alias.example", responders, gen, true))
+
+	// Discarding the host table when it grows too large still fences generations read before
+	gen = con.knownRespondersGeneration("route.alias.example")
+	hosts := make([]string, maxKnownRespondersHosts+1)
+	for i := range hosts {
+		hosts[i] = "host" + strconv.Itoa(i) + ".example"
+	}
+	con.invalidateKnownRespondersCache(hosts)
+	assert.Len(con.knownRespondersHostEpochs, 0)
+	assert.False(con.storeKnownResponders(subject, "route.alias.example", responders, gen, true))
+}
+
+func TestConnector_KnownRespondersNotLearnedDuringStartup(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	responder := New("responder.startup.known.responders.connector")
+	responder.Subscribe("Cast",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "https://startup.known.responders.connector/cast"),
+		sub.Web(),
+	)
+	err := responder.Startup(ctx)
+	assert.NoError(err)
+	defer responder.Shutdown(ctx)
+
+	publisher := New("publisher.startup.known.responders.connector")
+	cast := func(ctx context.Context) (count int) {
+		for i := range publisher.Publish(ctx, pub.GET("https://startup.known.responders.connector/cast"), pub.Multicast()) {
+			_, err := i.Get()
+			assert.NoError(err)
+			count++
+		}
+		return count
+	}
+	host, idOrLocality := cutIDOrLocality("startup.known.responders.connector")
+	var subject string
+	publisher.SetOnStartup(func(ctx context.Context) error {
+		subject = SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, idOrLocality, "GET", "/cast")
+		assert.Equal(1, cast(ctx))
+		return nil
+	})
+	err = publisher.Startup(ctx)
+	assert.NoError(err)
+	defer publisher.Shutdown(ctx)
+
+	// A multicast made during startup is not cached, one made after it is
+	assert.False(publisher.knownResponders.Exists(subject))
+	assert.Equal(1, cast(ctx))
+	assert.True(publisher.knownResponders.Exists(subject))
+}
+
+func TestConnector_KnownRespondersOwnAnnouncement(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("own.announcement.known.responders.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	// The connector hears its own announcement of a new subscription, which invalidates its own host but not the
+	// responders of the announcement itself, so later announcements complete without waiting out the ack timeout
+	subject := SubjectOfRequest(con.plane, "888", con.hostname, "all", "", "POST", "/on-new-subs")
+	err = con.Subscribe("First",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "first"),
+		sub.Web(),
+	)
+	assert.NoError(err)
+	assert.True(con.knownResponders.Exists(subject))
+}
+
 func TestConnector_LifetimeCancellation(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

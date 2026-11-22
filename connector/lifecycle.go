@@ -209,6 +209,9 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	c.requestDefrags.configureSweeper(8 * c.ackTimeout)
 	c.responseDefrags.configureSweeper(8 * c.ackTimeout)
 
+	// Forget responders learned in a previous lifetime before the first multicast
+	c.evictKnownResponders(nil, c.knownResponders.Clear)
+
 	// Prepare the connector's lifetime context before any user-visible callback runs.
 	// OnStartup and downstream code can rely on svc.Lifetime() being a real cancellable
 	// context. It is cancelled in Shutdown after OnShutdown returns.
