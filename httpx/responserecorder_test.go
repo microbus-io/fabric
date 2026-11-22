@@ -101,3 +101,23 @@ func TestHttpx_Copy(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal(payload, string(b))
 }
+
+func TestHttpx_CopyHeaderlessResponse(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	recorder := NewResponseRecorder()
+	err := Copy(recorder, &http.Response{StatusCode: http.StatusAccepted, Body: NewBodyReader([]byte("cached"))})
+	assert.NoError(err)
+	if !assert.NotNil(recorder.Header()) {
+		return
+	}
+	recorder.Header().Set("X-Test", "value")
+	res := recorder.Result()
+	assert.Equal(http.StatusAccepted, res.StatusCode)
+	assert.Equal("value", res.Header.Get("X-Test"))
+	assert.Equal("6", res.Header.Get("Content-Length"))
+	b, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	assert.Equal("cached", string(b))
+}

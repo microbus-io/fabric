@@ -34,6 +34,17 @@ It is bounded (`maybeTrimOldest(k)`, currently `k == 2` at each call site) so a 
 reaping a large backlog; the remainder is caught by later operations. It is called from the internal `load`,
 `store`, **and** `delete`, so any activity - including read-heavy workloads with few stores - keeps the tail clean.
 
+### List surgery goes through `unlink` and `pushNewest`
+
+The list keeps `newest == nil` if and only if `oldest == nil`. `store`, the bump in `load`, and `delete` all relink
+through the two shared helpers, and `pushNewest` is the single place that sets `oldest` when pushing onto an empty
+list. A hand-rolled push that skips that case breaks on exactly one input: bumping the only entry, which empties the
+list mid-move and leaves `oldest` nil. The next `store` then makes itself the tail, and `diet`'s tail fixup cuts the
+bumped entry off from both ends while it stays mapped and weighed. Neither `diet` nor the expiry reaper can reach it
+again, so it lingers and its weight keeps counting against capacity. A bump of the node that is already newest skips
+the relink entirely and only renews `inserted`. The tail pops in `diet` and `maybeTrimOldest` stay inlined because
+they operate only on `oldest`.
+
 ### `maybeTrimOldest` must not call `delete`
 
 `delete` calls `maybeTrimOldest`, so `maybeTrimOldest` must not call `delete`, or the two would recurse. It instead

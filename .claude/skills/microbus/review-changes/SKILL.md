@@ -89,19 +89,16 @@ Keep each microservice's findings under its own heading for the consolidated rep
 
 #### Step 4: Architectural Review Scoped to the Changed Set
 
-Run the `review-architecture` skill, but scope its findings. Build the full system map (Step 1 of that skill is
-cheap - it reads manifests), then focus the cross-cutting checks on:
+Build the full system map using Step 1 of `review-architecture`, then focus cross-cutting checks on the changed
+microservices and their immediate graph neighbors. Use caller-to-callee edges, event hooks, and workflow calls
+from the Go source code or a fresh topology, and confirm the affected relationships at their call sites. Include
+the neighbors of a removed edge by checking its code at the comparison base.
 
-- the **changed microservices**, and
-- their **immediate graph neighbors** - the microservices that call them or that they call (from the `downstream`
-  sections and `*api` imports). A change breaks coupling at the edges, so a neighbor one hop away is in scope; the
-  rest of the system is context, not audited.
-
-Prioritize the architectural checks most sensitive to a diff: newly introduced dependency cycles, new or removed
-downstream edges and whether the manifests still match the code, new events and their pairing, boundary shifts (an
-endpoint or table that moved between microservices), `main/main.go` startup-group ordering for added microservices,
-and cross-service workflow wiring when a workflow or task changed. Report system-wide findings that the changed set
-introduced or made worse; do not re-report unrelated latent architecture issues elsewhere in the system.
+Prioritize new call cycles, changes to call edges, event pairing and feedback, boundaries that moved between
+microservices, changes to startup order, and cross-service workflow wiring. When exposed features change, run
+`go run github.com/microbus-io/fabric/cmd/genservice -check <microservice dir>` to confirm the generated files
+match `*api/definition.go`; it exits 2 when any is out of date. Report system-wide issues introduced or worsened
+by the change.
 
 #### Step 5: Consolidate the Report
 

@@ -296,11 +296,20 @@ if yield {
 
 **A child that cannot start comes back as `err`, like a failed one.** When no microservice answers the workflow's URL the error is a 503, a graph that does not exist is a 404, and an invalid graph is a 400; no child flow is created. Returning `err` takes the task's `onError` transition, or fails the step. To wait out a 503, arm `flow.Retry`: the next run's `Subgraph` call starts the child again. Either way the task runs again from the top, so code before its `Subgraph` call runs a second time.
 
-**Re-entry is signaled by the parker's `yield` bool, not by a state field.** Do not invent a `*Out`-suffix flag or a "have I run before" arg - the engine already tracks it and surfaces it as `yield`. The `if yield { return nil }` line is the **before-resume region** and runs on every dispatch (first pass, re-entry, every retry attempt); everything after it is the **after-resume region** and runs once per resolution. Exactly-once side effects (firing an event, charging a card) belong after the guard.
+**Use the parker's `yield` bool to decide whether to continue.** Return when `yield` is true. After checking the
+error, the remaining code can use the resolved result. Do not add a state flag to detect re-entry; `yield` already
+reports whether the park has resolved. Code before the parker call runs again on every re-entry, even when nothing
+failed, because the resumed task starts from the top. The foreman dispatches tasks at least once, and retries or
+lease recovery can also replay code on either side of the guard. Use a durable idempotency mechanism for external
+effects in both regions.
 
-**State written before the park survives the park.** A `flow.Set*` / `flow.Del` made in the same dispatch *before* calling `flow.Interrupt` (or `flow.Subgraph`) is recorded in the step's `changes` and persisted when the step parks, so it is visible as an input on re-entry and to downstream tasks. This is the basis for idempotent side-effecting parks: a task that creates an external resource, records its identifier with `flow.SetString`, and then parks reads that identifier back on re-entry and skips re-creating the resource (e.g. `if id == "" { id = create(); flow.SetString("id", id) }; flow.Interrupt(...)`). Persisting through the change set is what makes this work - a plain local variable would *not* survive the park. Output args returned on `yield` are applied as well, after the body, so keep a field the body sets with `flow.Set*` out of the task's outputs: the returned value would overwrite it.
+**State written before a successful park is available on re-entry.** The foreman persists `flow.Set*` and
+`flow.Del` changes when it commits the park. A worker can create an external resource and die before the foreman
+saves its ID, so key the creation by `flow.StepKey()` to create or recover the same resource on replay. Record
+the resulting resource ID in the flow for later tasks. The generated handler also applies output args on `yield`.
+Keep fields the body sets with `flow.Set*` out of the task's outputs to avoid overwriting those writes.
 
-**Returning an error commits nothing - a failed step is atomic.** The generated handler is `out.X, err = svc.Task(...); if err != nil { return err }; err = flow.Set("x", &out.X); ...; encode(flow)`. When the task returns a non-nil `err`, the handler returns *before* both the `flow.Set` of each output arg and the flow re-encoding, so **neither the output args nor any `flow.Set`/`flow.Del` the task made in that dispatch reach the foreman** - the step fails, the pre-step state is kept intact, and routing goes to `OnError` if wired. A returned zero value (e.g. `return nil, err`) therefore does *not* overwrite the state var; the error preempts the write entirely. This is the mirror image of the park case above: success-with-yield re-encodes the flow so pre-park writes survive, whereas an error discards them. Consequence for authoring: you cannot return an error *and* persist state in the same dispatch. If a failure path must record something (a status, a partial result), the task has to succeed (`return nil`) and signal the failure through state plus `flow.Goto`, not through `err`.
+**Returning an error discards the dispatch's flow-state changes.** External effects already performed remain in effect. The generated handler is `out.X, err = svc.Task(...); if err != nil { return err }; err = flow.Set("x", &out.X); ...; encode(flow)`. When the task returns a non-nil `err`, the handler returns *before* both the `flow.Set` of each output arg and the flow re-encoding, so **neither the output args nor any `flow.Set`/`flow.Del` the task made in that dispatch reach the foreman** - the step fails, the pre-step state is kept intact, and routing goes to `OnError` if wired. A returned zero value (e.g. `return nil, err`) therefore does *not* overwrite the state var; the error preempts the write entirely. This is the mirror image of the park case above: success-with-yield re-encodes the flow so pre-park writes survive, whereas an error discards them. Consequence for authoring: you cannot return an error *and* persist state in the same dispatch. If a failure path must record something (a status, a partial result), the task has to succeed (`return nil`) and signal the failure through state plus `flow.Goto`, not through `err`.
 
 **A step parks at most once per dispatch, interrupt XOR subgraph, never both and never two of the same kind.** Sequential side-trips are sequential tasks in the graph, not multiple parks in one task. The guard fires in two places: the `Flow` rejects a second park synchronously with an error from the parker; the foreman re-checks the returned flow after the task returns (trust boundary for a bypassed parker).
 
@@ -486,7 +495,18 @@ Both record JSON null in the step's changes for dropped fields, so the cleanup i
 
 **Prefer `Switch` > `When` > `Goto` for branching.** `AddTransitionSwitch` (first-match-wins, validator-enforced mutual exclusivity, no `SetFanIn` needed) is the right tool for any routing where exactly one branch should run. Drop to `AddTransitionWhen` only when you genuinely want parallel branches firing under independent predicates - `When` is fan-out, not routing, and two `When` predicates intended to be mutually exclusive should be a `Switch` instead. Reserve `AddTransitionGoto` for runtime loops the task body must decide (fan-in looping back, "ask for more info then retry"). See [Switch Transitions](#switch-transitions) for the full rationale and validation rules.
 
-**Tasks that fire external side effects must be idempotent.** `flow.Retry`, foreman lease-recovery after a worker dies mid-step, and Subgraph re-entry all replay the task body from the top. A task that charges a card, sends an email, or writes to a non-transactional store must either carry its own dedupe key (per-flow idempotency id, per-step natural key) or check first whether the effect has already happened. The framework does not deduplicate side effects for you. Tasks that are pure computation over state need no special treatment - replay just recomputes the same output.
+**Make external side effects idempotent across dispatches.** Retries, park re-entry, and foreman lease recovery
+all start the task body from the top. Give each logical effect a durable key that stays the same on replay and
+distinguishes separate effects in loops or parallel branches. `flow.StepKey()` is that key for a step's effect:
+it is the same on a retry, a re-run after a crash or an expired lease, and the re-entry after a park, while a loop
+through `Goto`, each fan-out branch, and a forked or continued flow get a new one. Do not mint a key such as a
+UUID inside the task, since a replay mints a different one. For several effects in one step, derive one key per
+effect from the step key with a fixed suffix. For an external API, pass the key as the provider's idempotency key
+and check that the provider retains it for the full replay window. For a database mutation,
+enforce uniqueness on the operation key in the same transaction as the mutation. To publish an event from that
+transaction, write a transactional outbox record with a stable event ID and deduplicate deliveries at the
+consumer. A separate read followed by a write leaves a window for concurrent dispatches to both act.
+Pure computation can simply recompute its output.
 
 ## Time Budgets and Long-Running Work
 
@@ -500,8 +520,8 @@ Use when some external signal will indicate completion (a callback from an async
 
 ```go
 func (svc *Service) WaitForApproval(ctx context.Context, flow *workflow.Flow, requestID string) (approved bool, err error) {
-    // The code before the park runs on every dispatch, so the request must be idempotent
-    err = svc.sendApprovalRequest(ctx, requestID)
+    // Create or recover the approval request for this step
+    err = svc.ensureApprovalRequest(ctx, flow.StepKey(), requestID)
     if err != nil {
         return false, errors.Trace(err)
     }
@@ -516,7 +536,10 @@ func (svc *Service) WaitForApproval(ctx context.Context, flow *workflow.Flow, re
 }
 ```
 
-This pattern assumes another process exists that knows when to call `Resume`. Wait time is unbounded - could be seconds or weeks.
+`ensureApprovalRequest` creates the request at most once per step key, through a uniqueness constraint on the key
+or a provider idempotency key. The step key survives the park, so the re-entry after `Resume` finds the same
+request, while a `Goto` loop back to this task is a new step that asks again. Another process calls `Resume` when
+the approval completes. The flow can remain parked for an unbounded time.
 
 ### Pattern 2: Polling with Sleep and Retry
 

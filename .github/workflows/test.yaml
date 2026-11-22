@@ -3,7 +3,7 @@
 name: Test
 on:
   pull_request:
-    types: [opened, reopened, edited]
+    types: [opened, reopened, synchronize]
   push:
     branches:
       - "main"
@@ -43,6 +43,9 @@ jobs:
           - name: Short-circuit only
             cmd: go test -count 1 -timeout 2m -cover ./...
             nats: false
+          - name: Short-circuit race detector
+            cmd: go test -race -p 1 -count 1 -timeout 2m ./connector ./transport ./coreservices/httpingress ./coreservices/httpingress/middleware ./httpx ./lru ./dlru ./application
+            nats: false
           - name: NATS and short-circuit
             cmd: MICROBUS_NATS=nats://127.0.0.1:4222 go test -count 1 -timeout 2m -cover ./...
             nats: true
@@ -50,11 +53,6 @@ jobs:
       MICROBUS_LOG_DEBUG: "1"
     steps:
       - uses: actions/checkout@v6
-      - name: Setup NATS server
-        if: ${{ matrix.nats }}
-        uses: onichandame/nats-action@master
-        with:
-          port: 4222
       - uses: actions/setup-go@v6
         with:
           go-version-file: 'go.mod'
@@ -67,5 +65,30 @@ jobs:
         run: go version
       - name: Python version
         run: python3 --version && python3 -c "import venv; print('venv module OK')"
+      # go.mod keeps the nats-server requirement because cmd/gencreds/e2e_test.go imports it.
+      # Removing that import lets go mod tidy drop the pin and breaks this step.
+      - name: Build NATS server from go.mod
+        if: ${{ matrix.nats }}
+        run: go build -mod=readonly -o "$RUNNER_TEMP/nats-server" github.com/nats-io/nats-server/v2
       - name: Run tests
-        run: ${{ matrix.cmd }}
+        shell: bash
+        env:
+          START_NATS: ${{ matrix.nats }}
+        run: |
+          if [[ "$START_NATS" == "true" ]]; then
+            nats_log="$RUNNER_TEMP/nats-server.log"
+            "$RUNNER_TEMP/nats-server" -a 127.0.0.1 -p 4222 >"$nats_log" 2>&1 &
+            nats_pid=$!
+            trap 'kill "$nats_pid" 2>/dev/null || true; wait "$nats_pid" 2>/dev/null || true' EXIT
+            for attempt in {1..50}; do
+              if grep -q "Server is ready" "$nats_log" || ! kill -0 "$nats_pid" 2>/dev/null; then
+                break
+              fi
+              sleep 0.2
+            done
+            if ! grep -q "Server is ready" "$nats_log" || ! kill -0 "$nats_pid" 2>/dev/null; then
+              cat "$nats_log"
+              exit 1
+            fi
+          fi
+          ${{ matrix.cmd }}

@@ -17,6 +17,7 @@ limitations under the License.
 package lru
 
 import (
+	"fmt"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -33,7 +34,7 @@ func TestLRU_Load(t *testing.T) {
 	cache.Store("a", "aaa")
 	cache.Store("b", "bbb")
 	cache.Store("c", "ccc")
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 
 	v, ok := cache.Load("a")
 	assert.True(ok)
@@ -57,7 +58,7 @@ func TestLRU_Load(t *testing.T) {
 	assert.NotEqual(0, len(m["c"]))
 	assert.Zero(len(m["d"]))
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_LoadOrStore(t *testing.T) {
@@ -81,7 +82,7 @@ func TestLRU_LoadOrStore(t *testing.T) {
 	assert.True(found)
 	assert.Equal("AAA", v)
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_MaxWeight(t *testing.T) {
@@ -143,7 +144,7 @@ func TestLRU_MaxWeight(t *testing.T) {
 	assert.True(cache.Exists(104), "%d", 104)
 	assert.Equal(maxWt, cache.Weight())
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_OversizedStoreDeletesExisting(t *testing.T) {
@@ -183,7 +184,7 @@ func TestLRU_OversizedStoreDeletesExisting(t *testing.T) {
 	assert.True(cache.Exists(3))
 	assert.Equal(1, cache.Weight())
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_ChangeMaxWeight(t *testing.T) {
@@ -203,7 +204,7 @@ func TestLRU_ChangeMaxWeight(t *testing.T) {
 
 	assert.Equal(maxWt/2, cache.Weight())
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_Clear(t *testing.T) {
@@ -237,7 +238,7 @@ func TestLRU_Clear(t *testing.T) {
 	assert.Zero(cache.Len())
 	assert.Zero(cache.Weight())
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_Delete(t *testing.T) {
@@ -265,7 +266,7 @@ func TestLRU_Delete(t *testing.T) {
 		assert.Equal(sim[i], v)
 	}
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_DeletePredicate(t *testing.T) {
@@ -285,7 +286,7 @@ func TestLRU_DeletePredicate(t *testing.T) {
 		assert.Equal(i > 5, cache.Exists(i))
 	}
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_ConcurrentMaxAge(t *testing.T) {
@@ -312,7 +313,7 @@ func TestLRU_ConcurrentMaxAge(t *testing.T) {
 		}
 	})
 	workers.Wait()
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_MaxAge(t *testing.T) {
@@ -346,7 +347,7 @@ func TestLRU_MaxAge(t *testing.T) {
 	_, ok := cache.Load(40, MaxAge(29*time.Second))
 	assert.False(ok)
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_TrimOldest(t *testing.T) {
@@ -369,7 +370,7 @@ func TestLRU_TrimOldest(t *testing.T) {
 	assert.False(cache.Exists(1))
 	assert.False(cache.Exists(2))
 	assert.True(cache.Exists(3))
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_TrimOldestUsesMaxAge(t *testing.T) {
@@ -394,7 +395,7 @@ func TestLRU_TrimOldestUsesMaxAge(t *testing.T) {
 	assert.False(cache.Exists(1))
 	assert.True(cache.Exists(2))
 	assert.True(cache.Exists(3))
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_BumpMaxAge(t *testing.T) {
@@ -436,7 +437,7 @@ func TestLRU_ReduceMaxAge(t *testing.T) {
 	assert.True(cache.Exists(60))
 	assert.Equal(2, cache.Len()) // 0 element was evicted on failed load
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_IncreaseMaxAge(t *testing.T) {
@@ -466,7 +467,7 @@ func TestLRU_IncreaseMaxAge(t *testing.T) {
 	assert.True(cache.Exists(90))
 	assert.Equal(4, cache.Len())
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_Bump(t *testing.T) {
@@ -512,21 +513,131 @@ func TestLRU_Bump(t *testing.T) {
 	assert.False(cache.Exists(4))
 	assert.True(cache.Exists(5))
 
-	assert.True(integrity(cache))
+	assert.NoError(integrity(cache))
+}
+
+func TestLRU_BumpOnlyEntry(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cache := New[int, string](3, time.Minute)
+
+	// A bumped hit on the only entry keeps it at both ends of the list
+	cache.Store(1, "X")
+	v, ok := cache.Load(1)
+	assert.True(ok)
+	assert.Equal("X", v)
+	assert.Equal(1, cache.Hits())
+	assert.Zero(cache.Misses())
+	assert.NoError(integrity(cache))
+
+	// Later stores go ahead of entry 1, which stays at the tail
+	// head> 3 2 1 <tail
+	cache.timeOffset += time.Second * 10 // t=10
+	cache.Store(2, "X")
+	assert.NoError(integrity(cache))
+	cache.timeOffset += time.Second * 10 // t=20
+	cache.Store(3, "X")
+	assert.NoError(integrity(cache))
+
+	// Capacity eviction takes entry 1 from the tail
+	// head> 4 3 2 <tail
+	cache.timeOffset += time.Second * 10 // t=30
+	cache.Store(4, "X")
+	assert.NoError(integrity(cache))
+	assert.False(cache.Exists(1))
+	assert.True(cache.Exists(2))
+	assert.True(cache.Exists(3))
+	assert.True(cache.Exists(4))
+	assert.Equal(3, cache.Len())
+	assert.Equal(3, cache.Weight())
+
+	// Expiry reaps entry 2 from the tail on unrelated activity
+	// head> 4 3 <tail
+	cache.timeOffset += time.Second * 45 // t=75
+	assert.True(cache.Exists(4))
+	assert.Equal(2, cache.Len())
+	assert.Equal(2, cache.Weight())
+	assert.NoError(integrity(cache))
+
+	// Expiry reaps the remaining entries
+	cache.timeOffset += time.Second * 20 // t=95
+	assert.False(cache.Exists(99))
+	assert.Zero(cache.Len())
+	assert.Zero(cache.Weight())
+	assert.NoError(integrity(cache))
+}
+
+func TestLRU_BumpOldest(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cache := New[int, string](3, time.Minute)
+
+	// Bumping the oldest of two entries swaps the ends of the list
+	// head> 1 2 <tail
+	cache.Store(1, "X")
+	cache.Store(2, "X")
+	_, ok := cache.Load(1)
+	assert.True(ok)
+	assert.NoError(integrity(cache))
+	assert.Equal(1, cache.newest.key)
+	assert.Equal(2, cache.oldest.key)
+
+	// Bumping the newest entry leaves the order unchanged
+	// head> 1 2 <tail
+	_, ok = cache.Load(1)
+	assert.True(ok)
+	assert.NoError(integrity(cache))
+	assert.Equal(1, cache.newest.key)
+	assert.Equal(2, cache.oldest.key)
+
+	// Bumping the oldest of three entries makes the next one the oldest
+	// head> 2 3 1 <tail
+	cache.Store(3, "X")
+	_, ok = cache.Load(2)
+	assert.True(ok)
+	assert.NoError(integrity(cache))
+	assert.Equal(2, cache.newest.key)
+	assert.Equal(1, cache.oldest.key)
+
+	// Capacity eviction takes the new oldest entry
+	// head> 4 2 3 <tail
+	cache.Store(4, "X")
+	assert.NoError(integrity(cache))
+	assert.False(cache.Exists(1))
+	assert.True(cache.Exists(2))
+	assert.True(cache.Exists(3))
+	assert.True(cache.Exists(4))
+	assert.Equal(3, cache.Len())
+	assert.Equal(3, cache.Weight())
+
+	// Bumping the oldest entry renews it, so expiry reaps the others from the tail
+	// head> 3 4 2 <tail
+	cache.timeOffset += time.Second * 40 // t=40
+	_, ok = cache.Load(3)
+	assert.True(ok)
+	assert.NoError(integrity(cache))
+	cache.timeOffset += time.Second * 30 // t=70
+	assert.True(cache.Exists(3))
+	assert.Equal(1, cache.Len())
+	assert.Equal(1, cache.Weight())
+	assert.NoError(integrity(cache))
 }
 
 func TestLRU_RandomCohesion(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	cache := New[int, string](1024, time.Hour)
+	// The weight limit is low enough for diet to fire and the clock advances so that entries expire
+	cache := New[int, string](16, time.Minute)
 
 	for step := 0; step < 100000; step++ {
 		key := rand.IntN(8)
 		wt := rand.IntN(4) + 1
 		maxAge := time.Duration(rand.IntN(30)) * time.Second
-		bump := rand.IntN(1) == 0
-		op := rand.IntN(7)
+		bump := rand.IntN(2) == 0
+		op := rand.IntN(8)
 		switch op {
 		case 0, 1, 2:
 			cache.Store(key, "X", Weight(wt))
@@ -536,10 +647,14 @@ func TestLRU_RandomCohesion(t *testing.T) {
 			cache.LoadOrStore(key, "Y", Weight(wt), MaxAge(maxAge), Bump(bump))
 		case 6:
 			cache.Delete(key)
+		case 7:
+			cache.timeOffset += time.Duration(rand.IntN(10)) * time.Second
+		}
+		err := integrity(cache)
+		if !assert.NoError(err, "step %d, op %d, key %d", step, op, key) {
+			break
 		}
 	}
-
-	assert.True(integrity(cache))
 }
 
 func BenchmarkLRU_Store(b *testing.B) {
@@ -642,36 +757,50 @@ func BenchmarkLRU_LoadNoBumpParallel(b *testing.B) {
 	// still serialized on the same mutex, so a bump-free read gains concurrency only once the lock itself is relaxed.
 }
 
-// integrity checks the internal structure of the cache.
-func integrity[K comparable, V any](c *Cache[K, V]) bool {
-	a := []K{}
-	count := 0
+// integrity checks that both list directions, the lookup map and the total weight agree.
+func integrity[K comparable, V any](c *Cache[K, V]) error {
+	if (c.newest == nil) != (c.oldest == nil) {
+		return fmt.Errorf("newest set is %v but oldest set is %v", c.newest != nil, c.oldest != nil)
+	}
+	if c.newest != nil && c.newest.newer != nil {
+		return fmt.Errorf("newest %v has a newer node", c.newest.key)
+	}
+	if c.oldest != nil && c.oldest.older != nil {
+		return fmt.Errorf("oldest %v has an older node", c.oldest.key)
+	}
+	nodes := []*node[K, V]{}
+	weight := 0
 	for nd := c.newest; nd != nil; nd = nd.older {
-		a = append(a, nd.key)
+		if len(nodes) >= len(c.lookup) {
+			return fmt.Errorf("newest-to-oldest walk exceeds the %d mapped keys", len(c.lookup))
+		}
 		if c.lookup[nd.key] != nd {
-			return false
+			return fmt.Errorf("listed key %v is not mapped to its node", nd.key)
 		}
-		count++
-		if count > 1000000 {
-			return false
+		if nd.older != nil && nd.older.newer != nd {
+			return fmt.Errorf("older neighbor of %v does not link back to it", nd.key)
 		}
+		if nd.older != nil && nd.older.inserted.After(nd.inserted) {
+			return fmt.Errorf("older neighbor of %v was inserted after it", nd.key)
+		}
+		nodes = append(nodes, nd)
+		weight += nd.weight
 	}
-	if len(a) != len(c.lookup) {
-		return false
+	if len(nodes) != len(c.lookup) {
+		return fmt.Errorf("newest-to-oldest walk reached %d of %d mapped keys", len(nodes), len(c.lookup))
 	}
-	count = 0
+	if weight != c.weight {
+		return fmt.Errorf("listed weight %d differs from total weight %d", weight, c.weight)
+	}
+	i := len(nodes)
 	for nd := c.oldest; nd != nil; nd = nd.newer {
-		if len(a) == 0 {
-			return false
-		}
-		if a[len(a)-1] != nd.key {
-			return false
-		}
-		a = a[:len(a)-1]
-		count++
-		if count > 1000000 {
-			return false
+		i--
+		if i < 0 || nodes[i] != nd {
+			return fmt.Errorf("oldest-to-newest walk diverges from newest-to-oldest walk at %v", nd.key)
 		}
 	}
-	return true
+	if i != 0 {
+		return fmt.Errorf("oldest-to-newest walk reached %d of %d listed keys", len(nodes)-i, len(nodes))
+	}
+	return nil
 }

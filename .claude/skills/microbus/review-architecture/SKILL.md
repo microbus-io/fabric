@@ -33,9 +33,24 @@ Architectural review:
 
 #### Step 1: Build the System Map
 
-Read `main/main.go` to identify all microservices included in the application and their startup group ordering. Read the `manifest.yaml` and `CLAUDE.md` of each microservice to understand its features, downstream dependencies, design rationale, and general properties. Read `config.yaml` for runtime configuration context. If `main/topology.mmd` exists, read it to visualize the dependency graph.
+Read `main/main.go` (or the bundle entry point) for the microservices it adds and their startup groups. Record each
+microservice's `general.hostname`, `general.description`, exposed routes, events, and configs from `manifest.yaml`.
+Read `CLAUDE.md` for design rationale and the active app config for runtime settings.
 
-Produce a written inventory: for each microservice, note its hostname, purpose (from `description`), downstream dependencies, outbound events, inbound event sinks, configs, `db` and `cloud` properties, and startup group. This inventory is the foundation for all subsequent steps. It is also the map used to scope a change-driven review to the microservices that were touched and their immediate graph neighbors.
+Trace caller-to-callee edges, event hooks, SQL access, and HTTP egress from the current Go source code. Generate a
+starting diagram from the project root and use the actual bundle path if it differs from `main/main.go`.
+
+```sh
+topology_path=$(mktemp "${TMPDIR:-/tmp}/microbus-topology.XXXXXX")
+go run github.com/microbus-io/fabric/cmd/gentopology --bundle main/main.go --out "$topology_path"
+```
+
+Check the generator's warnings and follow the source code for dependencies it may omit, including microservices
+outside the bundle, host overrides, raw bus calls, and workflow calls. If a checked-in topology exists, compare it
+with the current inventory before relying on it.
+
+Use the inventory for the remaining checks and for choosing immediate neighbors in a change review. Document
+any dynamic target whose destination cannot be resolved from the source code.
 
 #### Step 2: Service Boundaries and Data Ownership
 
@@ -45,21 +60,27 @@ Evaluate how responsibility and data are divided across microservices. Every che
 - **Right-sized microservices** - are they too granular (nano-services adding unnecessary network hops) or too broad (a distributed monolith with many unrelated endpoints)?
 - **Cohesion across the system** - is related functionality grouped together, or scattered across microservices? Are there endpoints that would be better placed in a *different* microservice than the one hosting them?
 - **Encapsulated persistence** - does any microservice access another's database, share tables via foreign keys or JOINs, or make assumptions about another's schema? Grep for SQL statements and check import paths to verify.
-- **Encapsulated external APIs** - is each external API (third-party web service, cloud provider, etc.) wrapped in its own dedicated microservice, as indicated by the `cloud` property in the manifest? Flag an upstream microservice that reaches an external API directly (grep for `http.NewRequest` or `http.Get`) instead of going through a dedicated wrapping microservice and the HTTP egress proxy. The per-microservice grep for direct HTTP is a `review-microservice` concern; here the question is whether the external dependency deserves its own encapsulating microservice.
+- **Encapsulated external APIs** - is each external API (third-party web service, cloud provider, etc.) wrapped in its own dedicated microservice, as evidenced by Go call sites and the source-derived topology? Flag an upstream microservice that reaches an external API directly (grep for `http.NewRequest` or `http.Get`) instead of going through a dedicated wrapping microservice and the HTTP egress proxy. The per-microservice grep for direct HTTP is a `review-microservice` concern; here the question is whether the external dependency deserves its own encapsulating microservice.
 - **Hostname conventions** - do hostnames follow the framework's dotted lowercase convention and stay unique across the app? Are core services on `.core` and application services on an appropriate domain?
 - **Data ownership clarity** - does each piece of data have exactly one authoritative owner (one microservice that owns the writes)? Flag data whose write authority is split or ambiguous across microservices.
 
 #### Step 3: Dependencies and Coupling
 
-Analyze the dependency graph from the `downstream` sections of each `manifest.yaml`, and verify against actual code:
+Analyze the source-derived dependency graph from Step 1 and confirm each relevant edge at its call site.
 
-- **No circular dependencies** - is the dependency graph a DAG? Trace the graph from the inventory built in Step 1. Flag any cycles, including indirect cycles (A depends on B depends on C depends on A).
+- **Call cycles** - trace synchronous call dependencies, including indirect cycles and workflow calls that wait
+  for a child, and flag any cycle. A dotted topology arrow shows event delivery from publisher to sink, not a call.
+  Review event feedback loops separately for re-emission and duplicate processing.
 - **Loose coupling** - do microservices interact only through their `*api` client stubs? Grep import statements in each microservice for imports of other microservices' packages. Flag any import of a sibling microservice's internal package (anything other than its `*api` package).
 - **Fan-out** - does any single request cascade through many microservices? Trace call chains from ingress-facing endpoints. The framework enforces a max call depth of 64, but even chains deeper than 4-5 levels warrant scrutiny for latency and fragility.
 - **Dependency direction** - do higher-level, domain-specific microservices depend on lower-level, generic ones - not the reverse? Flag infrastructure or utility microservices that depend on domain microservices.
-- **Event pairing** - does every inbound event sink reference a valid outbound event from the source microservice? Check that the `source` in each `inboundEvents` entry matches an actual `outboundEvents` entry in the source microservice's manifest.
+- **Event pairing** - does every inbound event sink reference a valid outbound event from the event-source
+  microservice? Resolve `inboundEvents.<handler>.package` to that microservice's API package. Read the sink's
+  `define.InboundEvent.Source` in `*api/definition.go` to identify the selected event, then match it in the
+  event-source microservice's `outboundEvents`.
 - **Appropriate use of events** - are events used for loose coupling where appropriate (e.g., notifications, cache invalidation, cross-domain reactions), rather than forcing direct downstream dependencies? Conversely, are events misused where a direct call would be simpler and more reliable (e.g., request/response flows shoehorned into events)?
-- **Manifest accuracy** - does the `downstream` section of each manifest match the actual `*api` imports in the code? Flag missing or stale entries in either direction.
+- **Topology accuracy** - compare the diagram with actual client calls, event hooks, and workflow calls. An
+  `*api` import can also supply types or constants. Report a dependency only when a call or subscription supports it.
 
 #### Step 4: Cross-Service API Consistency
 
@@ -91,15 +112,23 @@ Skip this step if no microservice has `tasks` or `workflows` in its `manifest.ya
 Review the authentication and authorization posture of the system as a whole. Per-endpoint `requiredClaims` correctness, stale `iss` predicates, unmarked secrets, and input validation are `review-microservice` concerns; this step covers the edge and the trust-root tier.
 
 - **Authentication at the edge** - is the HTTP ingress proxy configured with authorization middleware that validates bearer tokens and exchanges them for access tokens? Check the HTTP ingress setup in `main/main.go` and its configuration.
-- **Trust-root tier isolation** - identify every endpoint on `:666` (token minters, shell exec, privileged writes) across the system. Is the set small and explicitly trusted? A `:666` endpoint's only authorization layer is the NATS `:666` `PUB` ACL, so flag any *new* or surprising `:666` capability, and never expect one to be gated by `requiredClaims`. Confirm internal ports `:666` and `:888` are not exposed through the ingress and that `AllowedInternalPorts` (if set) lists only intentionally reachable internal ports.
-- **System-wide authorization coverage** - using the inventory, scan for externally reachable endpoints (`:443`, or any port in `AllowedInternalPorts`) that perform sensitive operations or wield a stored secret yet carry no `requiredClaims`. Flag confused-deputy risks where an ungated public endpoint spends an operator credential on any caller's behalf. Defer the per-endpoint claims-expression audit to `review-microservice`.
+- **Trust-root tier isolation** - inventory every `:666` endpoint and the bundles that call it. Flag any new or
+  surprising `:666` endpoint or caller, since each one expands the trust-root tier, and flag any `requiredClaims`
+  on a `:666` trust-root route. Verify that NATS `PUB` access is restricted to explicitly trusted callers. Check
+  process placement because in-process short-circuit calls bypass the broker ACL. Keep untrusted microservices
+  out of processes hosting trust roots. Verify that ingress blocks `:666` and `:888` and that
+  `AllowedInternalPorts` contains only intended destinations.
+- **System-wide authorization coverage** - use the Ports table in `.claude/rules/microbus.md` to identify
+  externally reachable routes, including `:0` routes and the additional ports reachable in `LOCAL`. Flag
+  sensitive operations or use of stored credentials on those routes when no `requiredClaims` gates them.
+  Defer the claims-expression audit to `review-microservice`.
 
 #### Step 8: System Operations
 
 Evaluate deployment and composition properties that depend on the whole application:
 
 - **Startup group ordering** - in `main/main.go`, are microservices added in the correct startup group order, each starting after its dependencies? Verify against the dependency graph from Step 3.
-- **Application composition** - are all microservices referenced by the dependency graph actually added to `main/main.go`? Is the HTTP egress proxy present if any microservice makes web requests? Are `foreman.core`/`llm.core`/providers present when workflows need them (cross-check with Step 6)?
+- **Application composition** - is every microservice the dependency graph reaches either added to this bundle with `app.Add` in `main/main.go`, or deployed separately on the same bus? For a separately deployed dependency, verify its deployment wiring (its own bundle, shared plane and NATS credentials) rather than flagging it as missing; flag a dependency that is in neither. Is the HTTP egress proxy present if any microservice makes web requests? Are `foreman.core`/`llm.core`/providers present when workflows need them (cross-check with Step 6)?
 - **Version tracking** - when a microservice's `*api/definition.go` has changed, is its `Version` const incremented? Stale versions across the app hamper rollout coordination.
 
 Per-microservice operational concerns - resource lifecycle symmetry, ticker intervals, embedded-resource placement, config defaults and validation, and test coverage - are `review-microservice` concerns and are not audited here.

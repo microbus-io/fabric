@@ -207,12 +207,9 @@ Step 10 handler still builds the original remote URL via `svc.remoteURL(...)`, s
 byte-transparent; only the route callers use to reach this microservice changes. This is the sole sanctioned
 exception to "never rename routes".
 
-**Security (decide per endpoint, do not skip).** This microservice injects a stored secret credential
-server-side, so it is exactly the confused-deputy case in `microbus.md` (Ports, Authentication and
-Authorization): default to closed. Per endpoint, gate it with `RequiredClaims` and/or an internal port
-(prefix the route with `:444`); leave it open on the default `:443` without `RequiredClaims` only when the
-endpoint is genuinely public. Both `RequiredClaims` and the port are fields of the declaration below, so
-decide them now.
+**Security.** This microservice injects a stored credential when it calls the remote API. Use `RequiredClaims`
+to authorize access to each endpoint that uses it. Choose the port using the Ports table in
+`.claude/rules/microbus.md`. A wildcard route can match `:443` and `:444` can be reachable in `LOCAL`.
 
 **Function endpoints** (`feature: function`): follow the `add-function` skill. Append the `define.Function`
 var and its In/Out structs. The In struct holds one field per `params` entry (path, query, header alike;

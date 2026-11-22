@@ -50,7 +50,11 @@ Describe **what the endpoint does and the effect it produces**, not who is expec
 
 #### Step 4: Determine the Required Claims
 
-Determine if the endpoint should be restricted to authorized actors only. Compose a boolean expression over the JWT claims associated with the request that if not met will cause the request to be denied. For example: `roles.manager && level>2`. Default to closed: in a standard ingress configuration an empty `requiredClaims` on a `:443` endpoint (or any port the operator added to `AllowedInternalPorts`) is reachable by the entire internet. Leave it empty only for an intentionally public endpoint; if the endpoint wields a stored secret or a privileged side effect, it must be gated by `requiredClaims` and/or an internal port.
+For sensitive endpoints outside the trust-root tier, use `requiredClaims` to express who may call them,
+for example `roles.manager && level>2`. Check the Ports table in `.claude/rules/microbus.md` for reachability.
+A route on `:0` can match `:443`, and `:444` can be reachable through ingress in `LOCAL`. Leave an ingress-reachable
+endpoint ungated only when its operation is intentionally public. On `:666` trust-root endpoints, leave
+`requiredClaims` empty and apply the trust-root ACL and process isolation rules.
 
 #### Step 5: Declare the Endpoint in `definition.go`
 

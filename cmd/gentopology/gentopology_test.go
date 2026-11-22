@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/microbus-io/fabric/cmd/internal/schema"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -98,6 +99,40 @@ func TestRun_RealBundle(t *testing.T) {
 	for desc, substr := range checks {
 		assert.Contains(got, substr, "%s: missing %q", desc, substr)
 	}
+}
+
+// TestRun_ReviewFixture checks the manifest and topology inputs used for an architectural review.
+func TestRun_ReviewFixture(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	kitchen, err := schema.ReadManifest(repoPath(t, "cmd/gencreds/testdata/kitchen/manifest.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weird, err := schema.ReadManifest(repoPath(t, "cmd/gencreds/testdata/weird/manifest.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal("kitchen.fixture", kitchen.General.Hostname)
+	assert.Equal("weird.fixture", weird.General.Hostname)
+	assert.Equal(weird.General.Package+"/weirdapi", kitchen.InboundEvents["OnSomething"].Package)
+	_, published := weird.OutboundEvents["OnSomething"]
+	assert.True(published)
+
+	bundle := repoPath(t, "cmd/gencreds/testdata/bundlemain/main.go")
+	out := filepath.Join(t.TempDir(), "topology.mmd")
+	err = run(config{bundle: bundle, out: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagram := string(data)
+	assert.Contains(diagram, "kitchen.fixture[Kitchen<br>kitchen.fixture] --->|danger| weird.fixture")
+	assert.Contains(diagram, "weird.fixture -..-> kitchen.fixture")
 }
 
 // TestRun_CheckMode_Clean asserts --check returns nil when the existing

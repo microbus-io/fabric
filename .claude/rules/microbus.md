@@ -58,21 +58,32 @@ Start a route with `//` or `https://` to set an absolute path mapped to the root
 
 ### Ports
 
-Ports provide access isolation. Use port `:0` to accept requests on any port. Conventional port assignments:
+The route port selects where a subscription matches. Conventional assignments include `:443` for standard
+endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:888` for management, and
+`:666` for trust roots. A subscription on `:0` matches any port in the ordinary mesh subject namespace.
 
-- `:443` - default port for standard endpoints (functions and web handlers)
-- `:888` - internal management and control endpoints
-- `:666` - trust-root endpoints (token mint, shell exec, privileged writes); ACL-restricted to a tiny named set of callers
-- `:444` - internal-only endpoints
-- `:417` - dedicated port for outbound events
-- `:428` - dedicated port for task endpoints
-- `:0` - wildcard, accepts requests on any port
+The table shows which destination ports the firewall permits for a matching route on a configured HTTP ingress.
 
-The HTTP ingress proxy always blocks inbound requests on internal ports `:666` and `:888`, regardless of deployment mode. Internal `:443` is implicitly reachable; any other internal port must be listed in the ingress's `AllowedInternalPorts` config (operator-tunable, `1024-65535`) to be reachable from outside the mesh. In `LOCAL` deployment that allowlist is ignored and every port except the hard floor is reachable for dev ergonomics.
+| Internal route | `LOCAL` ingress | Ingress outside `LOCAL` |
+| --- | --- | --- |
+| `:443` | Allowed | Allowed |
+| `:0` wildcard | Matches allowed destination ports, including `:443` | Matches allowed destination ports, including `:443` |
+| `:666` or `:888` | Blocked | Blocked |
+| Other ports below 1024, including `:444`, `:417`, and `:428` | Allowed | Blocked |
+| `:1024` to `:65535` | Allowed | Allowed when listed in `AllowedInternalPorts` |
 
-Endpoints on `:666` are designated trust roots - their compromise undermines the framework's security guarantees (e.g. minting tokens with arbitrary claims, executing shell commands on the host). Operators grant `:666` publish rights only to explicitly trusted caller bundles via NATS ACLs. Do not place an endpoint on `:666` without confirming it meets the trust-root threshold. A trust-root endpoint cannot meaningfully gate itself with `requiredClaims`: it is typically a credential issuer, and requiring a verified claim to obtain one is circular. Its authorization layer is the NATS `:666` `PUB` ACL alone, which is why that allowlist must stay small - so never try to "secure" a `:666` endpoint by adding `requiredClaims` to it.
+The table covers the ingress firewall. For broker traffic, check the caller's NATS `PUB` and the receiver's
+`SUB` permissions. Short-circuit calls within a process do not traverse the broker. Choose ports and access policy
+together. In particular, a claimless `:0` or `:443` endpoint is public wherever the ingress exposes its route, and
+`:444` can be reachable when running in `LOCAL`. Use `requiredClaims` for sensitive functions and web handlers,
+including endpoints that use a stored credential on a caller's behalf.
 
-**Port choice is a security decision.** In a standard ingress configuration port `:443` (plus any port explicitly added to the ingress's `AllowedInternalPorts`) is reachable from outside the mesh through the HTTP ingress proxy, so any endpoint there is world-reachable unless its `requiredClaims` gates it. An operator can lock the proxy down further, but never rely on that: treat an open `:443` endpoint with no `requiredClaims` as public to the internet, and choose it only when the endpoint is genuinely public. Otherwise gate it with `requiredClaims`, and/or place it on an internal-only port (`:444`) so the ingress proxy can never route to it. This matters most for a microservice that holds a stored secret (an API key, a downstream credential) and uses it on the caller's behalf: an ungated `:443` endpoint there is a confused deputy, letting any external caller spend the operator's credential. Decide port and `requiredClaims` together, per endpoint, defaulting to closed.
+Reserve `:666` for trust roots: endpoints whose compromise undermines the framework's security guarantees, such as
+minting tokens with arbitrary claims or running shell commands on the host. Do not place an endpoint on `:666`
+without confirming it meets that threshold, and treat each new `:666` endpoint or call site as an expansion of the
+trust-root tier. **Leave `requiredClaims` empty on `:666` trust-root endpoints.** A token minter that requires its
+own token prevents a caller from obtaining its first token. Restrict NATS `:666` `PUB` rights to explicitly trusted
+caller bundles, and keep trust-root microservices isolated from untrusted callers.
 
 ### Magic HTTP Arguments
 
@@ -91,7 +102,10 @@ with `http.StatusNotFound` when absent.
 
 Microbus uses JWT-based authentication. Endpoints can require specific claims using `requiredClaims` boolean expressions (e.g. `roles.admin`); the expression syntax is in Required JWT Claims below.
 
-Default to closed. An empty `requiredClaims` means anyone who can reach the endpoint may invoke it, which on `:443` (or any port the operator added to `AllowedInternalPorts`) means the entire internet under a standard ingress configuration (see Ports). Leave `requiredClaims` empty only for an endpoint that is intentionally public; otherwise express the actors permitted to call it. An endpoint that wields a stored secret or performs a privileged side effect must never be both ungated and on an externally reachable port.
+For functions and web handlers outside the trust-root tier, use `requiredClaims` to express which actors may
+call a sensitive endpoint. An empty expression admits every caller who can reach the route. Use the Ports table
+to check reachability across deployment modes, and leave publicly reachable routes ungated only when their
+operations are intentionally public.
 
 **IMPORTANT**: If the microservice reads actor claims (`frame.Of(ctx).IfActor` or `ParseActor`), imports auth-related packages (`bearertokenapi`, `accesstokenapi`), or the task involves setting up authentication infrastructure, read `.claude/rules/auth.txt` before proceeding.
 

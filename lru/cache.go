@@ -105,19 +105,39 @@ func (c *Cache[K, V]) store(key K, value V, opts cacheOptions, now time.Time) {
 		value:    value,
 		weight:   opts.Weight,
 		inserted: now,
-		older:    c.newest,
 	}
 	c.lookup[key] = nd
-	if c.newest != nil {
-		c.newest.newer = nd
-	}
-	c.newest = nd
-	if c.oldest == nil {
-		c.oldest = nd
-	}
+	c.pushNewest(nd)
 	c.weight += nd.weight
 
 	c.diet()
+}
+
+// pushNewest links an unlinked node at the newest end of the list.
+func (c *Cache[K, V]) pushNewest(nd *node[K, V]) {
+	nd.older = c.newest
+	if c.newest != nil {
+		c.newest.newer = nd
+	} else {
+		c.oldest = nd
+	}
+	c.newest = nd
+}
+
+// unlink removes a node from the list without touching the lookup map or the total weight.
+func (c *Cache[K, V]) unlink(nd *node[K, V]) {
+	if nd.newer != nil {
+		nd.newer.older = nd.older
+	} else {
+		c.newest = nd.older
+	}
+	if nd.older != nil {
+		nd.older.newer = nd.newer
+	} else {
+		c.oldest = nd.newer
+	}
+	nd.newer = nil
+	nd.older = nil
 }
 
 func (c *Cache[K, V]) diet() {
@@ -215,22 +235,10 @@ func (c *Cache[K, V]) load(key K, opts cacheOptions, now time.Time) (value V, ok
 	}
 
 	if opts.Bump {
-		if nd.newer != nil {
-			nd.newer.older = nd.older
-		} else {
-			c.newest = nd.older
+		if nd != c.newest {
+			c.unlink(nd)
+			c.pushNewest(nd)
 		}
-		if nd.older != nil {
-			nd.older.newer = nd.newer
-		} else {
-			c.oldest = nd.newer
-		}
-		nd.newer = nil
-		nd.older = c.newest
-		if c.newest != nil {
-			c.newest.newer = nd
-		}
-		c.newest = nd
 		nd.inserted = now // Bumping renews the life of the element
 	}
 	return nd.value, true
@@ -292,18 +300,7 @@ func (c *Cache[K, V]) delete(key K, now time.Time) {
 		return
 	}
 	delete(c.lookup, key)
-	if nd.newer != nil {
-		nd.newer.older = nd.older
-	} else {
-		c.newest = nd.older
-	}
-	if nd.older != nil {
-		nd.older.newer = nd.newer
-	} else {
-		c.oldest = nd.newer
-	}
-	nd.older = nil
-	nd.newer = nil
+	c.unlink(nd)
 	c.weight -= nd.weight
 	c.maybeTrimOldest(2, now)
 }
@@ -342,7 +339,7 @@ func (c *Cache[K, V]) Misses() int {
 	return misses
 }
 
-// SetMaxAge sets the total weight limit of elements in this cache.
+// SetMaxWeight sets the total weight limit of elements in this cache.
 func (c *Cache[K, V]) SetMaxWeight(weight int) error {
 	c.lock.Lock()
 	reduced := weight < c.maxWeight
@@ -368,12 +365,9 @@ func (c *Cache[K, V]) MaxWeight() int {
 // Elements that are bumped have their life span reset and will therefore survive longer.
 func (c *Cache[K, V]) SetMaxAge(ttl time.Duration) error {
 	c.lock.Lock()
-	reduced := ttl < c.maxAge
 	c.maxAge = ttl
 	if ttl <= 0 {
 		c.clear()
-	} else if reduced {
-		c.diet()
 	}
 	c.lock.Unlock()
 	return nil

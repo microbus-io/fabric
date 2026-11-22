@@ -162,7 +162,7 @@ if yield || err != nil {
 // use output1
 ```
 
-**Idempotency.** Tasks may be replayed: `flow.Retry`, worker-death recovery, and Subgraph re-entry all re-run the task body from the top. A task that fires an external side effect (charge a card, send an email, write to a non-transactional store) must carry its own dedupe key or check first whether the effect has already happened. The framework does not deduplicate side effects for you. Pure computation over state needs no special treatment.
+**Idempotency.** Tasks may be replayed: `flow.Retry`, worker-death recovery, and Subgraph re-entry all re-run the task body from the top. A task that fires an external side effect (charge a card, send an email, write to a non-transactional store) must deduplicate it with a durable key, normally `flow.StepKey()`, enforced where the effect happens: a provider idempotency key, or a uniqueness constraint in the same transaction as the write. Checking first whether the effect happened and then acting is not enough, since overlapping dispatches can both pass the check. The framework does not deduplicate side effects for you; `.claude/rules/workflows.txt` covers the key's lifetime. Pure computation over state needs no special treatment.
 
 **State hygiene.** If this task consumes large intermediates (LLM response, parsed payload, raw API body, image bytes) that downstream tasks do not need, drop them before returning. Two primitives compose for any cleanup pattern:
 
