@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"testing"
 
 	"github.com/microbus-io/dwarf/workflow"
@@ -126,6 +127,12 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		body, _ := io.ReadAll(res.Body)
 		return string(body)
 	}
+	// bespa writes a tag's attributes in no fixed order
+	continueTag := regexp.MustCompile(`<button[^>]*\bname="continue"[^>]*>`)
+	disabledAttr := regexp.MustCompile(`\sdisabled\b`)
+	continueDisabled := func(page string) bool {
+		return disabledAttr.MatchString(continueTag.FindString(page))
+	}
 	stepPage := func(t *testing.T, stepKey string, flowKey string) string {
 		res, err := client.StepDetail(ctx, "GET", "?stepKey="+url.QueryEscape(stepKey)+"&flow="+url.QueryEscape(flowKey), nil)
 		if !testarossa.For(t).NoError(err) {
@@ -141,7 +148,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		// The child completed, but Resume, Terminate and Continue take the root's key, and Fork needs the root closed
 		page := flowPage(t, childKey)
 		assert.Contains(page, "Root flow")
-		assert.Contains(page, `name="continue" disabled`)
+		assert.True(continueDisabled(page))
 		assert.NotContains(page, ">Resume<")
 		assert.NotContains(page, "stop_circle")
 		assert.NotContains(page, "fork_right")
@@ -178,7 +185,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		assert.Contains(flowPage(t, rootKey), "fork_right")
 		page := flowPage(t, childKey)
 		assert.Contains(page, "fork_right")
-		assert.Contains(page, `name="continue" disabled`)
+		assert.True(continueDisabled(page))
 		assert.Contains(stepPage(t, childStepKey, childKey), "fork_right")
 		assert.Contains(stepPage(t, rootSteps[0].StepKey, rootKey), "fork_right")
 	})

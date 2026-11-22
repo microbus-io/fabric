@@ -82,8 +82,8 @@ github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
 github.com/mattn/go-isatty v0.0.24 h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=
 github.com/mattn/go-isatty v0.0.24/go.mod h1:nMCL3Zebbrt45jsMDgnfIwz6ydEQApk5oEI3HqDio6A=
-github.com/microbus-io/bespa v0.1.4 h1:+tx3pobRCjCUiko30XYgbSBXO98IwAPScEM1MSI/k1g=
-github.com/microbus-io/bespa v0.1.4/go.mod h1:Y/OfZNfy7xaclW5ZmBno3+v3wTlKxxAgK8BFU2pzd28=
+github.com/microbus-io/bespa v0.1.5 h1:stw6pPbpb1ykCZ9aJweEaq4SqVQkt5gmoE8gFyxmwiI=
+github.com/microbus-io/bespa v0.1.5/go.mod h1:Y/OfZNfy7xaclW5ZmBno3+v3wTlKxxAgK8BFU2pzd28=
 github.com/microbus-io/boolexp v1.3.0 h1:eJjj4uN+lVH3BLWXLJbaFPvYFE4SI5Y/YJRv9UYi3E8=
 github.com/microbus-io/boolexp v1.3.0/go.mod h1:3hNRg2w67v0axnTy+BpgRufa7/vXucsblBMncq64lv4=
 github.com/microbus-io/copyrighter v1.4.0 h1:EucSuHMyUO1fb+0eVOAz9ORpygTfaQxz/LK4jumciJ4=

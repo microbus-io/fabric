@@ -10,7 +10,7 @@ require (
 	github.com/go-letters/letters v0.4.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/invopop/jsonschema v0.14.0
-	github.com/microbus-io/bespa v0.1.4
+	github.com/microbus-io/bespa v0.1.5
 	github.com/microbus-io/boolexp v1.3.0
 	github.com/microbus-io/dv8 v0.4.0
 	github.com/microbus-io/dwarf v0.16.0
