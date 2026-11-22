@@ -2,6 +2,7 @@ package petstore
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"regexp"
@@ -77,6 +78,52 @@ func TestPetstore_AddPet(t *testing.T) { // MARKER: AddPet
 			)
 		})
 	*/
+}
+
+func TestPetstore_AddPetPayloadContract(t *testing.T) {
+	t.Parallel()
+	mock := NewMock().MockAddPet(func(_ context.Context, pet *petstoreapi.Pet) (*petstoreapi.Pet, int, error) {
+		if pet == nil {
+			return nil, 0, errors.New("missing decoded pet")
+		}
+		return pet, 0, nil
+	})
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(mock, tester)
+	app.RunInTest(t)
+
+	url := "https://" + petstoreapi.Hostname + petstoreapi.AddPet.Route
+	for _, test := range []struct {
+		name, contentType, body string
+		status                  int
+	}{
+		{"JSON", "application/json; charset=utf-8", `{"name":"Lavender"}`, http.StatusOK},
+		{"form", "application/x-www-form-urlencoded; charset=utf-8", "name=Lavender", http.StatusOK},
+		{"empty JSON", "application/json; charset=utf-8", "", http.StatusBadRequest},
+		{"invalid JSON", "application/json; charset=utf-8", `{"name":`, http.StatusBadRequest},
+		{"invalid form", "application/x-www-form-urlencoded; charset=utf-8", "name=%", http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			res, err := tester.Request(
+				t.Context(), pub.POST(url), pub.Body(test.body), pub.ContentType(test.contentType),
+			)
+			if test.status == http.StatusBadRequest {
+				assert.Equal(test.status, errors.StatusCode(err))
+				return
+			}
+			if !assert.NoError(err) {
+				return
+			}
+			defer res.Body.Close()
+			assert.Equal(test.status, res.StatusCode)
+			var pet petstoreapi.Pet
+			err = json.NewDecoder(res.Body).Decode(&pet)
+			assert.NoError(err)
+			assert.Equal("Lavender", pet.Name)
+		})
+	}
 }
 
 func TestPetstore_GetPetById(t *testing.T) { // MARKER: GetPetById

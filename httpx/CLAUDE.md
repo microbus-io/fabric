@@ -46,9 +46,9 @@ Last write wins. So a query-string argument can override a body field, which can
 
 ### `ReadRequest` splits headers from body to hand back a `BodyReader`
 
-`ReadRequest([]byte)` is the connector's inbound-request parser, used in place of the standard
-`http.ReadRequest(bufio.NewReader(...))`. It finds the `\r\n\r\n` header terminator, parses only the header
-section, and sets `req.Body` to a `BodyReader` over the remaining bytes of the same buffer.
+`ReadRequest([]byte)` is the connector's inbound-request parser. It runs the standard `http.ReadRequest` over the
+buffer to parse the header section, then sets `req.Body` to a `BodyReader` over the rest of the same buffer,
+starting exactly where the parser stopped reading.
 
 The point is *not* to avoid a body copy. `http.ReadRequest` does not copy the body either - it leaves `req.Body`
 as a reader over the buffered source, and `bufio` bypasses its own buffer for a large read, so raw read
@@ -61,11 +61,26 @@ re-serializing, or re-fragmenting path, not on a terminal handler that decodes t
 connector an exact body length (`Bytes()`) without re-measuring.
 
 This is the substitution the `BodyReader` note above refers to when it says "the connector substitutes
-`BodyReader` into incoming requests." The tradeoff is that manual header/body splitting assumes Content-Length
-framing and never chunked transfer-encoding - which holds because the Microbus serializer always emits
-Content-Length, so the body genuinely is the literal tail after the header block. This couples the parser to the
-serializer's exact output rather than delegating framing to the standard library; the framework owns both sides,
-so the coupling is acceptable, and a buffer with no header terminator falls back to the standard parser.
+`BodyReader` into incoming requests."
+
+The body boundary is taken from the parser itself (the bytes the `bufio.Reader` consumed for the header), not from
+a separate search for `\r\n\r\n`. The standard parser also accepts bare `\n` line endings, so a separate search could
+disagree with it about where the header ends, and an earlier version fell back to the unvalidated standard parse
+whenever its search failed. With one boundary, every request goes through the same checks before the connector
+acks and dispatches it.
+
+Because the body is the tail of the buffer rather than the declared number of bytes, the parser checks the
+declared `Content-Length` against the tail and rejects a mismatch with a 400. Without the check, a sender could
+declare one length and deliver another, and a handler that trusts `ContentLength` for a size limit or a buffer
+would act on the declared value. `DefragRequest` relies on it: each fragment's length is already verified, so the
+reassembled length is a sum of verified values.
+
+A chunked body is decoded and handed back as a `BodyReader` with an exact length and header, so handlers and
+reassembly see the same shape either way. Bytes after the last chunk are rejected with a 400, the chunked
+counterpart of a length mismatch. `net/http` writes a non-nil body with a zero `ContentLength` chunked, and senders on
+earlier releases sent an empty body that way, as a lone `0\r\n\r\n`, so decoding rather than rejecting chunked
+framing keeps their requests readable. Request trailers are rejected: nothing in the framework can publish them, and
+normalizing the framing to Content-Length would drop them when the request is forwarded.
 
 ### `Copy` transfers byte ownership when possible
 
@@ -117,7 +132,9 @@ This is why a string `"{"foo":1}"` posted via the egress proxy automatically get
 
 ### `FragRequest` short-circuits when body is a `BodyReader` and fits
 
-`NewFragRequest` has two paths: if the body is already a `BodyReader` and its bytes fit within `fragmentSize`, it sets `noFrags=true` and skips the fragment-array allocation entirely - `Fragment(1)` returns the original request unchanged. For other readers it consumes via `io.LimitReader` until EOF. This is the common-case fast path; non-`BodyReader` bodies always pay for the read-through.
+`NewFragRequest` has two paths: if the body is already a `BodyReader` and its bytes fit within `fragmentSize`, it sets `noFrags=true` and skips the fragment-array allocation entirely - `Fragment(1)` returns the original request with only its framing fields set. For other readers it consumes via `io.LimitReader` until EOF. This is the common-case fast path; non-`BodyReader` bodies always pay for the read-through.
+
+On the fast path the fragmentor sets both the `Content-Length` header and the typed `ContentLength` from the body's length, and replaces an empty body with `http.NoBody`. `WriteProxy` frames a request by the typed field and treats a non-nil body with a zero `ContentLength` as unknown length, so without this an empty body would go out chunked, and a body whose typed length was never set would go out chunked too.
 
 ### `DefragRequest` tolerates out-of-order fragment arrival
 

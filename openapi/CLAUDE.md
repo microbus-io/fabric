@@ -41,9 +41,11 @@ The same magic field names that `httpx` recognizes for runtime body routing are 
 
 Renaming these fields silently changes the schema shape. Same caveat as in `httpx/CLAUDE.md`.
 
-### `deepObject` is query-only per OpenAPI 3.1
+### Parameter styles follow the wire encoding
 
-OpenAPI 3.1 forbids the `deepObject` style (and `explode: true`) on path parameters - only on query parameters. The renderer sets these only when `parameter.In == "query"`; path params use the default `simple` style. Setting them on path params would produce a doc that fails validation in tools like Spectral or Stoplight.
+Scalar query parameters use OpenAPI's `form` style. Object query parameters use `deepObject` with `explode: true`.
+Indexed array queries retain the existing Microbus encoding, which has no matching OpenAPI 3.1 style.
+Path parameters use the default `simple` style.
 
 ### Query parameters are not marked `Required`
 

@@ -30,8 +30,6 @@ import (
 	"github.com/microbus-io/fabric/utils"
 )
 
-var headerTerminator = []byte("\r\n\r\n")
-
 // SetRequestBody sets the body of the request.
 // Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
 // [url.Values] and [QArgs] are serialized as form data.
@@ -178,23 +176,45 @@ func MustNewRequest(method string, url string, body any) *http.Request {
 	return r
 }
 
-// ReadRequest parses an HTTP request from a byte buffer emitted by the Microbus transport. It parses only the
-// header section and wraps the remaining bytes as a zero-copy [BodyReader], rather than letting the standard
-// parser buffer the body through a reader. This makes the body reusable ([BodyReader.Reset]) and hands its raw
-// bytes to the fast paths in [Copy] and [NewFragRequest] without a copy.
+// ReadRequest parses an HTTP request from a byte buffer emitted by the Microbus transport. The body comes back as a
+// [BodyReader] with an exact length, which makes it reusable ([BodyReader.Reset]) and hands its raw bytes to the
+// fast paths in [Copy] and [NewFragRequest]. A body framed by Content-Length is not copied.
 //
-// The buffer must hold a complete message framed by Content-Length, as the Microbus serializer emits (never
-// chunked transfer-encoding). A buffer with no header terminator falls back to the standard parser.
+// The buffer must hold exactly one complete request, or the request is rejected with a 400. A body framed by
+// Content-Length must have exactly its declared length. A chunked body must end the buffer and carry no trailers.
 func ReadRequest(data []byte) (*http.Request, error) {
-	eoh := bytes.Index(data, headerTerminator)
-	if eoh < 0 {
-		req, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(data)))
-		return req, errors.Trace(err)
-	}
-	req, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(data[:eoh+len(headerTerminator)])))
+	src := bytes.NewReader(data)
+	buf := bufio.NewReader(src)
+	req, err := http.ReadRequest(buf)
 	if err != nil {
-		return nil, errors.Trace(err)
+		return nil, errors.Trace(err, http.StatusBadRequest)
 	}
-	req.Body = NewBodyReader(data[eoh+len(headerTerminator):])
+	if req.ContentLength < 0 {
+		// Chunked
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, errors.Trace(err, http.StatusBadRequest)
+		}
+		if buf.Buffered() > 0 || src.Len() > 0 {
+			return nil, errors.New("unexpected bytes after chunked body", http.StatusBadRequest)
+		}
+		if len(req.Trailer) > 0 {
+			return nil, errors.New("request trailers are not supported", http.StatusBadRequest)
+		}
+		req.Body = NewBodyReader(body)
+		req.ContentLength = int64(len(body))
+		req.TransferEncoding = nil
+		req.Header.Set("Content-Length", strconv.Itoa(len(body)))
+		return req, nil
+	}
+	// The body starts where the parser stopped reading the header
+	body := data[len(data)-src.Len()-buf.Buffered():]
+	if req.ContentLength != int64(len(body)) {
+		return nil, errors.New("declared content length %d doesn't match body length %d",
+			req.ContentLength, len(body),
+			http.StatusBadRequest,
+		)
+	}
+	req.Body = NewBodyReader(body)
 	return req, nil
 }

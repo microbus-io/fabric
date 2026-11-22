@@ -38,6 +38,10 @@ func TestCfg_ValidateValue(t *testing.T) {
 		"int [0,)", "100",
 
 		"float", "1.6",
+		"float", "+Inf",
+		"float", "-Inf",
+		"float (,)", "+Inf",
+		"float (,)", "-Inf",
 		"float (0,10.1]", "10.1",
 		"float [0,10)", "0",
 		"float [0,10)", "9.99999",
@@ -81,6 +85,13 @@ func TestCfg_ValidateValue(t *testing.T) {
 		"float (1.2,10]", "1.2",
 		"float [0,9.8)", "9.8",
 		"float [0,)", "-5",
+		"float", "NaN",
+		"float (,)", "NaN",
+		"float [0,1]", "NaN",
+		"float [0,)", "+Inf",
+		"float (,0]", "-Inf",
+		"float [NaN,1]", "0",
+		"float [0,+Inf]", "0",
 
 		"dur", "6x",
 		"dur (0s,10s]", "0s",
@@ -142,6 +153,8 @@ func TestCfg_CheckRule(t *testing.T) {
 		"float (0,99.9]": true,  // Good range
 		"float (0,1e6]":  true,  // Good range
 		"float (0,xyz]":  false, // Bad range
+		"float [0,+Inf]": false,
+		"float [NaN,1]":  false,
 
 		"dur":          true,  // No range
 		"dur (1ms,5h]": true,  // Good range

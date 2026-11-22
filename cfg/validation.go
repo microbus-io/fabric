@@ -18,6 +18,7 @@ package cfg
 
 import (
 	"encoding/json"
+	"math"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -28,7 +29,7 @@ import (
 )
 
 // Validate validates that the value matches the rule.
-// The rule itself is assumed to be valid.
+// The rule itself is assumed to be valid. Float rules reject NaN and allow infinite values only without bounds.
 func Validate(rule string, value string) (ok bool) {
 	// Type
 	typ, _ := normalizedType(rule)
@@ -84,7 +85,7 @@ func Validate(rule string, value string) (ok bool) {
 
 	case "float":
 		val, err := strconv.ParseFloat(value, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(val) {
 			return false
 		}
 		if spec == "" {
@@ -92,8 +93,14 @@ func Validate(rule string, value string) (ok bool) {
 		}
 		re := regexp.MustCompile(`^[\[\(](.*),(.*)[\)\]]$`)
 		subs := re.FindStringSubmatch(spec)
+		if len(subs) != 3 || ((subs[1] != "" || subs[2] != "") && math.IsInf(val, 0)) {
+			return false
+		}
 		if subs[1] != "" {
-			low, _ := strconv.ParseFloat(subs[1], 64)
+			low, ok := parseFiniteFloat(subs[1])
+			if !ok {
+				return false
+			}
 			if strings.HasPrefix(spec, "[") && val < low {
 				return false
 			}
@@ -102,7 +109,10 @@ func Validate(rule string, value string) (ok bool) {
 			}
 		}
 		if subs[2] != "" {
-			high, _ := strconv.ParseFloat(subs[2], 64)
+			high, ok := parseFiniteFloat(subs[2])
+			if !ok {
+				return false
+			}
 			if strings.HasSuffix(spec, "]") && val > high {
 				return false
 			}
@@ -230,7 +240,10 @@ func checkRule(rule string) (ok bool) {
 				case "int":
 					_, err = strconv.ParseInt(subs[i], 10, 64)
 				case "float":
-					_, err = strconv.ParseFloat(subs[i], 64)
+					_, ok := parseFiniteFloat(subs[i])
+					if !ok {
+						return false
+					}
 				case "dur":
 					_, err = time.ParseDuration(subs[i])
 				}
@@ -245,6 +258,12 @@ func checkRule(rule string) (ok bool) {
 	default:
 		return false
 	}
+}
+
+// parseFiniteFloat parses a finite float64 bound.
+func parseFiniteFloat(raw string) (float64, bool) {
+	value, err := strconv.ParseFloat(raw, 64)
+	return value, err == nil && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // normalizedType returns the normalized type of the config property:

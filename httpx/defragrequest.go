@@ -18,6 +18,7 @@ package httpx
 
 import (
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"sync"
@@ -61,7 +62,6 @@ func (st *DefragRequest) Integrated() (integrated *http.Request, err error) {
 	// Serialize the bodies of all fragments
 	bodies := []io.Reader{}
 	var contentLength int64
-	contentLengthOK := true
 	for i := 1; i <= int(st.maxIndex); i++ {
 		fragment, ok := st.fragments[i]
 		if !ok || fragment == nil {
@@ -71,13 +71,12 @@ func (st *DefragRequest) Integrated() (integrated *http.Request, err error) {
 			return nil, errors.New("missing body of fragment %d", i)
 		}
 		bodies = append(bodies, fragment.Body)
-		len, err := strconv.ParseInt(fragment.Header.Get("Content-Length"), 10, 64)
-		if err != nil {
-			contentLengthOK = false
+		length := fragment.ContentLength
+		if length == 0 && fragment.Body != http.NoBody {
+			length = -1
 		}
-		contentLength += len
+		contentLength = extendFragmentContentLength(contentLength, fragment.Header.Get("Content-Length"), length)
 	}
-	integratedBody := io.MultiReader(bodies...)
 
 	// Set the integrated body on the first fragment
 	firstFragment, ok := st.fragments[1]
@@ -85,11 +84,39 @@ func (st *DefragRequest) Integrated() (integrated *http.Request, err error) {
 		return nil, errors.New("missing first fragment")
 	}
 	frame.Of(firstFragment).SetFragment(1, 1) // Clear the header
-	if contentLengthOK {
+	firstFragment.ContentLength = contentLength
+	if contentLength < 0 {
+		firstFragment.Header.Del("Content-Length")
+	} else {
 		firstFragment.Header.Set("Content-Length", strconv.FormatInt(contentLength, 10))
 	}
-	firstFragment.Body = io.NopCloser(integratedBody)
+	if contentLength == 0 {
+		firstFragment.Body = http.NoBody
+	} else {
+		firstFragment.Body = io.NopCloser(io.MultiReader(bodies...))
+	}
+	if st.maxIndex > 1 {
+		firstFragment.GetBody = nil
+	}
 	return firstFragment, nil
+}
+
+// extendFragmentContentLength adds a fragment length, or returns -1 when the total is unknown.
+func extendFragmentContentLength(total int64, header string, length int64) int64 {
+	if total < 0 {
+		return -1
+	}
+	if header != "" {
+		var err error
+		length, err = strconv.ParseInt(header, 10, 64)
+		if err != nil {
+			return -1
+		}
+	}
+	if length < 0 || length > math.MaxInt64-total {
+		return -1
+	}
+	return total + length
 }
 
 // Add a fragment to be integrated.

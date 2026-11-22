@@ -239,12 +239,20 @@ func Render(s *Service) *Document {
 					} else {
 						parameter.Schema = fieldSchema
 					}
-					// `deepObject`/`explode` are query-only per OpenAPI 3.1. Setting them on
-					// path parameters fails validation; path params use the default `simple`
-					// style.
 					if parameter.In == "query" {
-						parameter.Style = "deepObject"
-						parameter.Explode = true
+						schemaType := fieldSchema.Type
+						if name, ok := strings.CutPrefix(fieldSchema.Ref, "#/components/schemas/"); ok {
+							if referenced := doc.Components.Schemas[name]; referenced != nil {
+								schemaType = referenced.Type
+							}
+						}
+						switch schemaType {
+						case "string", "integer", "number", "boolean":
+							parameter.Style = "form"
+						default:
+							parameter.Style = "deepObject"
+							parameter.Explode = true
+						}
 					}
 					if desc := fieldTagDescription(field); desc != "" {
 						parameter.Description = desc

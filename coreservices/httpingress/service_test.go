@@ -1011,6 +1011,7 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 
 	// Initialize the microservice under test
 	svc := NewService()
+	svc.SetPorts("40914") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1064,6 +1065,7 @@ func TestHTTPIngress_OnChangedPortMappings(t *testing.T) { // MARKER: PortMappin
 
 	// Initialize the microservice under test
 	svc := NewService()
+	svc.SetPorts("40915") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1092,6 +1094,7 @@ func TestHTTPIngress_OnChangedAllowedInternalPorts(t *testing.T) { // MARKER: Al
 
 	// Initialize the microservice under test
 	svc := NewService()
+	svc.SetPorts("40916") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1120,6 +1123,7 @@ func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 
 	// Initialize the microservice under test
 	svc := NewService()
+	svc.SetPorts("40917") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1148,6 +1152,7 @@ func TestHTTPIngress_OnChangedWriteTimeout(t *testing.T) { // MARKER: WriteTimeo
 
 	// Initialize the microservice under test
 	svc := NewService()
+	svc.SetPorts("40918") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1176,6 +1181,7 @@ func TestHTTPIngress_OnChangedReadHeaderTimeout(t *testing.T) { // MARKER: ReadH
 
 	// Initialize the microservice under test
 	svc := NewService()
+	svc.SetPorts("40919") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1204,6 +1210,7 @@ func TestHTTPIngress_OnChangedBlockedPaths(t *testing.T) { // MARKER: BlockedPat
 
 	// Initialize the microservice under test
 	svc := NewService()
+	svc.SetPorts("40920") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()

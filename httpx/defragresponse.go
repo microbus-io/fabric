@@ -61,7 +61,6 @@ func (st *DefragResponse) Integrated() (integrated *http.Response, err error) {
 	// Serialize the bodies of all fragments
 	bodies := []io.Reader{}
 	var contentLength int64
-	contentLengthOK := true
 	for i := 1; i <= int(st.maxIndex); i++ {
 		fragment, ok := st.fragments[i]
 		if !ok || fragment == nil {
@@ -71,11 +70,9 @@ func (st *DefragResponse) Integrated() (integrated *http.Response, err error) {
 			return nil, errors.New("missing body of fragment %d", i)
 		}
 		bodies = append(bodies, fragment.Body)
-		len, err := strconv.ParseInt(fragment.Header.Get("Content-Length"), 10, 64)
-		if err != nil {
-			contentLengthOK = false
-		}
-		contentLength += len
+		contentLength = extendFragmentContentLength(
+			contentLength, fragment.Header.Get("Content-Length"), fragment.ContentLength,
+		)
 	}
 	integratedBody := io.MultiReader(bodies...)
 
@@ -85,7 +82,10 @@ func (st *DefragResponse) Integrated() (integrated *http.Response, err error) {
 		return nil, errors.New("missing first fragment")
 	}
 	frame.Of(firstFragment).SetFragment(1, 1) // Clear the header
-	if contentLengthOK {
+	firstFragment.ContentLength = contentLength
+	if contentLength < 0 {
+		firstFragment.Header.Del("Content-Length")
+	} else {
 		firstFragment.Header.Set("Content-Length", strconv.FormatInt(contentLength, 10))
 	}
 	firstFragment.Body = io.NopCloser(integratedBody)

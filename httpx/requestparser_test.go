@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -171,6 +172,49 @@ func TestHttpx_ReadInputPayload(t *testing.T) {
 	})
 }
 
+func TestHttpx_ReadInputPayloadContentType(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, contentType, body string
+		wantValue, wantStatus   int
+	}{
+		{"parameterized JSON", "Application/JSON; charset=utf-8", `{"value":7}`, 7, 0},
+		{"parameterized form", "application/x-www-form-urlencoded; charset=utf-8", "value=7", 7, 0},
+		{"unsupported type", "text/plain; charset=utf-8", "value=7", 0, 0},
+		{"missing type", "", "value=7", 0, 0},
+		{"malformed type", "application/json; charset=", `{"value":7}`, 0, http.StatusBadRequest},
+		{"malformed JSON", "application/json; charset=utf-8", `{"value":`, 0, http.StatusBadRequest},
+		{"malformed form", "application/x-www-form-urlencoded; charset=utf-8", "value=%", 0, http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			var in struct {
+				Value int `json:"value"`
+			}
+			r := httptest.NewRequest(http.MethodPost, "/path", strings.NewReader(test.body))
+			r.Header.Set("Content-Type", test.contentType)
+			err := ReadInputPayload(r, "/path", &in)
+			assert.Equal(test.wantStatus, errors.StatusCode(err))
+			assert.Equal(test.wantValue, in.Value)
+		})
+	}
+}
+
+func TestHttpx_ParseRequestBodyEmptyJSON(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for _, body := range []io.Reader{nil, http.NoBody} {
+		r, err := http.NewRequest(http.MethodPost, "/path", body)
+		if !assert.NoError(err) {
+			continue
+		}
+		r.Header.Set("Content-Type", "application/json; charset=utf-8")
+		err = ParseRequestBody(r, &struct{}{})
+		assert.True(errors.Is(err, io.EOF))
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	}
+}
+
 func TestHttpx_WriteOutputPayload(t *testing.T) {
 	t.Parallel()
 
@@ -210,6 +254,35 @@ func TestHttpx_WriteOutputPayload(t *testing.T) {
 		assert.NoError(err)
 		_, hasStatusCode := raw["HTTPStatusCode"]
 		assert.Equal(false, hasStatusCode)
+	})
+
+	t.Run("default_http_status", func(t *testing.T) {
+		assert := testarossa.For(t)
+		out := struct {
+			Sum            int `json:"sum"`
+			HTTPStatusCode int `json:"-"`
+		}{Sum: 42}
+		recorder := NewResponseRecorder()
+		standard := httptest.NewRecorder()
+		assert.NoError(WriteOutputPayload(recorder, out))
+		assert.NoError(WriteOutputPayload(standard, out))
+		res := recorder.Result()
+		assert.Equal(http.StatusOK, res.StatusCode)
+		assert.Equal(http.StatusOK, standard.Code)
+		body, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		assert.Equal(`{"sum":42}`, strings.TrimSpace(string(body)))
+	})
+
+	t.Run("invalid_http_status", func(t *testing.T) {
+		assert := testarossa.For(t)
+		out := struct {
+			HTTPStatusCode int `json:"-"`
+		}{HTTPStatusCode: 1000}
+		w := httptest.NewRecorder()
+		assert.Error(WriteOutputPayload(w, out))
+		assert.Zero(w.Body.Len())
+		assert.Equal("", w.Header().Get("Content-Type"))
 	})
 
 	t.Run("http_response_body", func(t *testing.T) {

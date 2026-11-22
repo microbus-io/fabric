@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -208,4 +209,99 @@ func TestHttpx_ReadRequestEmptyBody(t *testing.T) {
 	got, err := io.ReadAll(parsed.Body)
 	assert.NoError(err)
 	assert.Len(got, 0)
+}
+
+func TestHttpx_ReadRequestLengthMismatch(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, raw := range []string{
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nContent-Length: 3\r\n\r\nhello world",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nContent-Length: 30\r\n\r\nhello world",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\n\r\nhello world",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\nb\r\nhello world\r\n0\r\n\r\nextra",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello world\r\n0\r\n\r\n",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\nb\r\nhello world\r\n0\r\nX-Check: 1\r\n\r\n",
+		"POST /path HTTP/1.1\nHost: example.com\nContent-Length: 30\n\nhello world",
+		"POST /path HTTP/1.1\nHost: example.com\nTransfer-Encoding: chunked\n\nzz\r\nhello world\r\n0\r\n\r\n",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nContent-Length: 11\r\n",
+	} {
+		_, err := ReadRequest([]byte(raw))
+		if assert.Error(err, raw) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err), raw)
+		}
+	}
+
+	for raw, want := range map[string]string{
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nContent-Length: 11\r\n\r\nhello world":                           "hello world",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\nb\r\nhello world\r\n0\r\n\r\n": "hello world",
+		"POST /path HTTP/1.1\r\nHost: example.com\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n":                     "",
+		"POST /path HTTP/1.1\nHost: example.com\nContent-Length: 11\n\nhello world":                                   "hello world",
+	} {
+		parsed, err := ReadRequest([]byte(raw))
+		if !assert.NoError(err, raw) {
+			continue
+		}
+		assert.Equal(int64(len(want)), parsed.ContentLength, raw)
+		assert.Equal(strconv.Itoa(len(want)), parsed.Header.Get("Content-Length"), raw)
+		assert.Len(parsed.TransferEncoding, 0, raw)
+		_, ok := parsed.Body.(*BodyReader)
+		assert.True(ok, raw)
+		got, err := io.ReadAll(parsed.Body)
+		assert.NoError(err)
+		assert.Equal(want, string(got), raw)
+	}
+}
+
+func TestHttpx_ReadRequestEmptyBodyReader(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// An empty body of unset length is serialized with chunked framing, as senders on earlier releases do
+	req, err := http.NewRequest("POST", "https://example.com/path", NewBodyReader(nil))
+	assert.NoError(err)
+	var buf bytes.Buffer
+	err = req.WriteProxy(&buf)
+	assert.NoError(err)
+	assert.Contains(buf.String(), "Transfer-Encoding: chunked")
+
+	parsed, err := ReadRequest(buf.Bytes())
+	if assert.NoError(err) {
+		assert.Equal(int64(0), parsed.ContentLength)
+		got, err := io.ReadAll(parsed.Body)
+		assert.NoError(err)
+		assert.Len(got, 0)
+	}
+}
+
+func TestHttpx_FragRequestContentLengthFraming(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, body := range []string{"", "hello world"} {
+		req, err := http.NewRequest("POST", "https://example.com/path", NewBodyReader([]byte(body)))
+		if !assert.NoError(err) {
+			continue
+		}
+		frag, err := NewFragRequest(req, 1024)
+		if !assert.NoError(err) || !assert.Equal(1, frag.N()) {
+			continue
+		}
+		fragment, err := frag.Fragment(1)
+		if !assert.NoError(err) {
+			continue
+		}
+		var buf bytes.Buffer
+		err = fragment.WriteProxy(&buf)
+		assert.NoError(err)
+		assert.NotContains(buf.String(), "chunked", body)
+
+		parsed, err := ReadRequest(buf.Bytes())
+		if assert.NoError(err, body) {
+			assert.Equal(int64(len(body)), parsed.ContentLength)
+			got, err := io.ReadAll(parsed.Body)
+			assert.NoError(err)
+			assert.Equal(body, string(got))
+		}
+	}
 }

@@ -113,6 +113,48 @@ func TestRender_ParamDescriptions(t *testing.T) {
 	assert.Expect(confidenceProp["description"], "Model confidence score")
 }
 
+func TestRender_QueryParameterStyles(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	type NamedString string
+	type Filter struct {
+		Active bool `json:"active"`
+	}
+	type Input struct {
+		ID     string       `json:"id"`
+		Name   *NamedString `json:"name"`
+		Count  int          `json:"count"`
+		Score  float64      `json:"score"`
+		Active bool         `json:"active"`
+		Filter Filter       `json:"filter"`
+	}
+	doc := Render(&Service{
+		ServiceName: "styles.test",
+		Endpoints: []*Endpoint{{
+			Type: "function", Name: "Search", Method: "GET", Route: "/search/{id}",
+			InputArgs: Input{}, OutputArgs: struct{}{},
+		}},
+	})
+	params := doc.Paths["/styles.test/search/{id}"]["get"].Parameters
+	assert.Len(params, 6)
+	for _, p := range params {
+		switch p.Name {
+		case "id":
+			assert.Equal("path", p.In)
+			assert.Equal("", p.Style)
+			assert.False(p.Explode)
+		case "filter":
+			assert.Equal("query", p.In)
+			assert.Equal("deepObject", p.Style)
+			assert.True(p.Explode)
+		default:
+			assert.Equal("query", p.In)
+			assert.Equal("form", p.Style)
+			assert.False(p.Explode)
+		}
+	}
+}
+
 func TestRender_ParamDescriptions_POST(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

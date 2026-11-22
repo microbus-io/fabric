@@ -50,6 +50,10 @@ func NewFragRequest(r *http.Request, fragmentSize int64) (*FragRequest, error) {
 		body := bodyReader.Bytes()
 		if len(body) <= int(fragmentSize) {
 			r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			r.ContentLength = int64(len(body))
+			if len(body) == 0 {
+				r.Body = http.NoBody
+			}
 			return &FragRequest{origRequest: r, noFrags: true}, nil
 		}
 		for s := int64(0); s < int64(len(body)); s += fragmentSize {

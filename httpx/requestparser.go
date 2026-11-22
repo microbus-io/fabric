@@ -18,6 +18,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"mime"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -26,29 +27,35 @@ import (
 )
 
 // ParseRequestBody parses the body of an incoming request and populates the fields of a data object.
-// It supports JSON and URL-encoded form data content types.
+// It supports JSON and URL-encoded form data, including media type parameters.
+// Missing and unsupported content types are ignored. Invalid Content-Type syntax and errors decoding a
+// supported payload return Bad Request.
 // Use json tags to designate the name of the argument to map to each field.
 func ParseRequestBody(r *http.Request, data any) error {
-	// Parse JSON in the body
 	contentType := r.Header.Get("Content-Type")
-	if contentType == "application/json" {
-		err := json.NewDecoder(r.Body).Decode(&data)
-		if err != nil {
-			return errors.Trace(err)
-		}
+	if contentType == "" {
+		return nil
 	}
-	// Parse form in body
-	if contentType == "application/x-www-form-urlencoded" {
-		err := r.ParseForm()
-		if err != nil {
-			return errors.Trace(err)
-		}
-		err = DecodeDeepObject(r.PostForm, data)
-		if err != nil {
-			return errors.Trace(err)
-		}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return errors.New("invalid Content-Type", http.StatusBadRequest)
 	}
-	return nil
+	switch mediaType {
+	case "application/json":
+		body := r.Body
+		if body == nil {
+			body = http.NoBody
+		}
+		return errors.Trace(json.NewDecoder(body).Decode(&data), http.StatusBadRequest)
+	case "application/x-www-form-urlencoded":
+		err = r.ParseForm()
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
+		return errors.Trace(DecodeDeepObject(r.PostForm, data), http.StatusBadRequest)
+	default:
+		return nil
+	}
 }
 
 // ReadInputPayload parses the body, path arguments, and query arguments of an incoming request and populates them into an object.
@@ -148,17 +155,27 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 }
 
 // WriteOutputPayload writes the output payload to the HTTP response as JSON.
-// It enables the HTTPStatusCode and HTTPResponseBody magic arguments.
+// It enables the HTTPStatusCode and HTTPResponseBody magic arguments. A zero status uses the default response status.
 func WriteOutputPayload(w http.ResponseWriter, out any) (err error) {
-	w.Header().Set("Content-Type", "application/json")
 	v := reflect.ValueOf(out)
 	if v.Kind() == reflect.Ptr {
 		v = v.Elem()
 	}
+	var statusCode int64
 	if v.Kind() == reflect.Struct {
 		if f := v.FieldByName("HTTPStatusCode"); f.IsValid() {
-			w.WriteHeader(int(f.Int()))
+			if !f.CanInt() {
+				return errors.New("HTTPStatusCode must be a signed integer")
+			}
+			statusCode = f.Int()
+			if statusCode != 0 && (statusCode < 100 || statusCode > 999) {
+				return errors.New("invalid HTTPStatusCode %d", statusCode)
+			}
 		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if statusCode != 0 {
+		w.WriteHeader(int(statusCode))
 	}
 	encoder := json.NewEncoder(w)
 	if v.Kind() == reflect.Struct {

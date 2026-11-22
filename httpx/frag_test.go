@@ -17,6 +17,7 @@ limitations under the License.
 package httpx
 
 import (
+	"bufio"
 	"bytes"
 	"io"
 	"net/http"
@@ -117,6 +118,11 @@ func request(t *testing.T, bodySize int64, fragmentSize int64, optimized bool) {
 		remaining -= fragmentSize
 	}
 
+	// A part with a known length can omit the redundant header.
+	if !optimized {
+		fragReqs[len(fragReqs)-1].Header.Del("Content-Length")
+	}
+
 	// Defragment
 	var countInt atomic.Int32
 	defrag := NewDefragRequest()
@@ -138,9 +144,21 @@ func request(t *testing.T, bodySize int64, fragmentSize int64, optimized bool) {
 	assert.NoError(err)
 	assert.NotNil(intReq)
 
-	intBody, err := io.ReadAll(intReq.Body)
-	assert.NoError(err)
-	assert.Equal(body, intBody)
+	assert.Equal(int64(len(body)), intReq.ContentLength)
+	if frag.N() > 1 {
+		assert.Nil(intReq.GetBody)
+	} else if !optimized {
+		assert.NotNil(intReq.GetBody)
+	}
+	var wire bytes.Buffer
+	assert.NoError(intReq.Write(&wire))
+	written, err := http.ReadRequest(bufio.NewReader(&wire))
+	if assert.NoError(err) {
+		assert.Equal(int64(len(body)), written.ContentLength)
+		intBody, err := io.ReadAll(written.Body)
+		assert.NoError(err)
+		assert.Equal(body, intBody)
+	}
 
 	contentLen := intReq.Header.Get("Content-Length")
 	assert.True(contentLen == strconv.Itoa(len(body)))
@@ -209,6 +227,11 @@ func response(t *testing.T, bodySize int64, fragmentSize int64, optimized bool) 
 		remaining -= fragmentSize
 	}
 
+	// A part with a known length can omit the redundant header.
+	if !optimized {
+		fragRess[len(fragRess)-1].Header.Del("Content-Length")
+	}
+
 	// Defragment
 	var countInt atomic.Int32
 	defrag := NewDefragResponse()
@@ -230,9 +253,16 @@ func response(t *testing.T, bodySize int64, fragmentSize int64, optimized bool) 
 	assert.NoError(err)
 	assert.NotNil(intRes)
 
-	intBody, err := io.ReadAll(intRes.Body)
-	assert.NoError(err)
-	assert.Equal(body, intBody)
+	assert.Equal(int64(len(body)), intRes.ContentLength)
+	var wire bytes.Buffer
+	assert.NoError(intRes.Write(&wire))
+	written, err := http.ReadResponse(bufio.NewReader(&wire), nil)
+	if assert.NoError(err) {
+		assert.Equal(int64(len(body)), written.ContentLength)
+		intBody, err := io.ReadAll(written.Body)
+		assert.NoError(err)
+		assert.Equal(body, intBody)
+	}
 
 	contentLen := intRes.Header.Get("Content-Length")
 	assert.True(contentLen == strconv.Itoa(len(body)))
@@ -240,6 +270,27 @@ func response(t *testing.T, bodySize int64, fragmentSize int64, optimized bool) 
 	if assert.Len(intRes.Header["Foo"], 2) {
 		assert.Equal("Bar 1", intRes.Header["Foo"][0])
 		assert.Equal("Bar 2", intRes.Header["Foo"][1])
+	}
+}
+
+func TestHttpx_DefragRequestEmptyBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	defrag := NewDefragRequest()
+	for i := range 2 {
+		r, err := http.NewRequest(http.MethodPost, "/path", http.NoBody)
+		if !assert.NoError(err) {
+			return
+		}
+		frame.Of(r).SetFragment(i+1, 2)
+		_, err = defrag.Add(r)
+		assert.NoError(err)
+	}
+	r, err := defrag.Integrated()
+	if assert.NoError(err) && assert.NotNil(r) {
+		assert.Equal(int64(0), r.ContentLength)
+		assert.Equal("0", r.Header.Get("Content-Length"))
+		assert.Equal(http.NoBody, r.Body)
 	}
 }
 
@@ -267,8 +318,10 @@ func TestHttpx_DefragRequestNoContentLen(t *testing.T) {
 	defrag := NewDefragRequest()
 	for i := 1; i <= frag.N(); i++ {
 		r, _ := frag.Fragment(i)
-		r.Header.Del("Content-Length")
-		r.ContentLength = -1
+		if i > 1 {
+			r.Header.Del("Content-Length")
+			r.ContentLength = -1
+		}
 		_, err := defrag.Add(r)
 		assert.NoError(err)
 	}
@@ -310,8 +363,10 @@ func TestHttpx_DefragResponseNoContentLen(t *testing.T) {
 	defrag := NewDefragResponse()
 	for i := 1; i <= frag.N(); i++ {
 		r, _ := frag.Fragment(i)
-		r.Header.Del("Content-Length")
-		r.ContentLength = -1
+		if i > 1 {
+			r.Header.Del("Content-Length")
+			r.ContentLength = -1
+		}
 		_, err := defrag.Add(r)
 		assert.NoError(err)
 	}
