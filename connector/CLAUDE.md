@@ -82,11 +82,25 @@ The broadcast is a deliberate O(replicas)-per-activation cost paid for multicast
 holding a stale known-responders set short-circuits before the new responder answers and misses it - while another
 client, whose timing differs, sees it. Two clients issuing the same multicast would then get different responder
 sets indefinitely, with nothing driving convergence: a successful short-circuit never times out, so the stale cache
-never self-corrects. The broadcast also has to land before the new subscription comes on-bus, which is why it cannot
-be debounced or coalesced without delaying activation. Post-startup subscription churn is rare and coarse (a manual
-sub activating once its backing resource is ready, a `410 Gone` recovery), so the per-activation cost is acceptable;
-a service that flips manual subscriptions at high frequency is an application design smell, not a load the framework
-optimizes for.
+never self-corrects. Post-startup subscription churn is rare and coarse (a manual sub activating once its backing
+resource is ready, a `410 Gone` recovery), so the per-activation cost is acceptable; a service that flips manual
+subscriptions at high frequency is an application design smell, not a load the framework optimizes for.
+
+The subscription comes on-bus first and the broadcast follows. The broadcast routes nothing; it only makes
+publishers drop entries, which they re-learn on their next multicast. Announcing first would let a publisher re-learn
+the set before the new subscription can answer, caching a set that misses it, with no later broadcast to correct it.
+So `Subscribe`, `ActivateSubscription` and `activateSubs` activate, call `WaitForSub` to give NATS time to register
+the subscription, and only then broadcast. `Subscribe` does not return until the broadcast has landed, which is why the
+broadcast cannot be debounced or coalesced without delaying `Subscribe`.
+
+Activating first still leaves one race: a multicast that published before the new subscription activated never
+hears from it, and if the broadcast lands while that multicast is still waiting out its ack timeout, there is no entry
+to drop yet. The multicast would then cache a set without the new responder *after* the invalidation passed, and that
+entry would stay stale. To close it, `invalidateKnownRespondersCache` bumps `knownRespondersEpoch` before deleting
+entries, and a multicast reads the epoch before it publishes and caches its responders only if the epoch is unchanged
+(`storeKnownResponders`). The epoch is checked again after the store, so an invalidation that lands between the check
+and the store still wins. The epoch is connector-wide rather than per host: an invalidation for any host discards
+whatever multicasts are learning at that moment, which costs at most one extra ack-timeout wait on their next call.
 
 ### Locality-aware routing is a NATS subscription trick, not a router
 

@@ -1609,6 +1609,56 @@ func TestConnector_KnownResponders(t *testing.T) {
 	assert.True(quick)
 }
 
+func TestConnector_KnownRespondersInvalidatedInFlight(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	responder := New("responder.epoch.known.responders.connector")
+	responder.Subscribe("Cast",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "https://epoch.known.responders.connector/cast"),
+		sub.Web(),
+	)
+	err := responder.Startup(ctx)
+	assert.NoError(err)
+	defer responder.Shutdown(ctx)
+
+	publisher := New("publisher.epoch.known.responders.connector")
+	err = publisher.Startup(ctx)
+	assert.NoError(err)
+	defer publisher.Shutdown(ctx)
+
+	host, idOrLocality := cutIDOrLocality("epoch.known.responders.connector")
+	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, idOrLocality, "GET", "/cast")
+
+	// An invalidation that arrives while the multicast is learning its responders discards what it learned
+	ch := publisher.Publish(ctx, pub.GET("https://epoch.known.responders.connector/cast"), pub.Multicast())
+	publisher.invalidateKnownRespondersCache([]string{"epoch.known.responders.connector"})
+	count := 0
+	for i := range ch {
+		_, err := i.Get()
+		assert.NoError(err)
+		count++
+	}
+	assert.Equal(1, count)
+	assert.False(publisher.knownResponders.Exists(subject))
+
+	// Without an invalidation, the responders are cached
+	ch = publisher.Publish(ctx, pub.GET("https://epoch.known.responders.connector/cast"), pub.Multicast())
+	count = 0
+	for i := range ch {
+		_, err := i.Get()
+		assert.NoError(err)
+		count++
+	}
+	assert.Equal(1, count)
+	assert.True(publisher.knownResponders.Exists(subject))
+}
+
 func TestConnector_LifetimeCancellation(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

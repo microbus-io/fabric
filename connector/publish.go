@@ -295,6 +295,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		"method", req.Method,
 	)
 
+	knownRespondersEpoch := c.knownRespondersEpoch.Load()
 	publishTime := time.Now()
 	if req.Multicast {
 		err = c.transportConn.Publish(subject, httpReq)
@@ -511,7 +512,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					if doneWaitingForAcks && countResponses == len(seenIDs) {
 						// All responses have been received
 						// Known responders optimization
-						c.knownResponders.Store(subject, seenQueues)
+						c.storeKnownResponders(subject, seenQueues, knownRespondersEpoch)
 						c.LogDebug(ctx, "Caching responders",
 							"msg", msgID,
 							"subject", subject,
@@ -601,7 +602,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					// All responses have been received
 					// Known responders optimization
 					if req.Multicast {
-						c.knownResponders.Store(subject, seenQueues)
+						c.storeKnownResponders(subject, seenQueues, knownRespondersEpoch)
 						c.LogDebug(ctx, "Caching responders",
 							"msg", msgID,
 							"subject", subject,
@@ -623,6 +624,18 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		// Return the single response after it was received
 		awaitResponses()
 		return pub.NewSoloResponseQueue(soloResponse)
+	}
+}
+
+// storeKnownResponders caches the responders of a multicast unless the known-responders cache was invalidated
+// after the epoch was read.
+func (c *Connector) storeKnownResponders(subject string, responders map[string]bool, epoch uint64) {
+	if c.knownRespondersEpoch.Load() != epoch {
+		return
+	}
+	c.knownResponders.Store(subject, responders)
+	if c.knownRespondersEpoch.Load() != epoch {
+		c.knownResponders.Delete(subject)
 	}
 }
 

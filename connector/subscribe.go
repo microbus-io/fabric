@@ -92,8 +92,8 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 			c.subs.Delete(name)
 			return c.captureInitErr(errors.Trace(err))
 		}
-		c.notifyOnNewSubs(newSub)
 		c.transportConn.WaitForSub()
+		c.notifyOnNewSubs(newSub)
 	}
 	return nil
 }
@@ -153,8 +153,8 @@ func (c *Connector) ActivateSubscription(name string) error {
 		return errors.Trace(err)
 	}
 	if c.isPhase(startedUp) {
-		c.notifyOnNewSubs(s)
 		c.transportConn.WaitForSub()
+		c.notifyOnNewSubs(s)
 	}
 	return nil
 }
@@ -303,10 +303,10 @@ func (c *Connector) activateSubs() (err error) {
 		}
 		activated = append(activated, s)
 	}
+	c.transportConn.WaitForSub()
 	if c.isPhase(startingUp) && len(activated) > 0 {
 		c.notifyOnNewSubs(activated...)
 	}
-	c.transportConn.WaitForSub()
 	return nil
 }
 
@@ -957,6 +957,7 @@ func (c *Connector) invalidateKnownRespondersCache(hosts []string) error {
 	for _, host := range hosts {
 		hostSet[host] = true
 	}
+	c.knownRespondersEpoch.Add(1)
 	c.knownResponders.DeletePredicate(func(key string) bool {
 		_, _, _, _, dest, _ := splitSubject(key)
 		if !hostSet[dest] {
