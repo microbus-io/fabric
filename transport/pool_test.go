@@ -1,0 +1,225 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package transport
+
+import (
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	natsserver "github.com/nats-io/nats-server/v2/server"
+)
+
+type poolTestAuth func()
+
+func (auth poolTestAuth) Check(_ natsserver.ClientAuthentication) bool {
+	auth()
+	return true
+}
+
+// startPoolTestNATS isolates the test's broker and credentials.
+func startPoolTestNATS(t *testing.T, auth natsserver.Authentication) *natsserver.Server {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	opts := &natsserver.Options{
+		Host:                       "127.0.0.1",
+		Port:                       -1,
+		NoLog:                      true,
+		NoSigs:                     true,
+		AuthTimeout:                10,
+		CustomClientAuthentication: auth,
+	}
+	srv, err := natsserver.NewServer(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	t.Cleanup(func() {
+		srv.Shutdown()
+		srv.WaitForShutdown()
+	})
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("NATS server did not become ready")
+	}
+	t.Setenv("MICROBUS_SHORT_CIRCUIT", "0")
+	t.Setenv("MICROBUS_NATS", srv.ClientURL())
+	t.Setenv("MICROBUS_NATS_USER", "")
+	t.Setenv("MICROBUS_NATS_PASSWORD", "")
+	t.Setenv("MICROBUS_NATS_TOKEN", "")
+	t.Setenv("MICROBUS_NATS_USER_JWT", "")
+	t.Setenv("MICROBUS_NATS_NKEY_SEED", "")
+	return srv
+}
+
+func openPoolTestTransport(t *testing.T) *Conn {
+	t.Helper()
+	conn := &Conn{}
+	t.Cleanup(func() { _ = conn.Close() })
+	err := conn.Open(t.Context(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func TestTransport_NATSPoolConcurrentOpen(t *testing.T) {
+	dialing := make(chan struct{}, 2)
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	srv := startPoolTestNATS(t, poolTestAuth(func() {
+		dialing <- struct{}{}
+		<-resume
+	}))
+
+	first, second := &Conn{}, &Conn{}
+	t.Cleanup(func() {
+		release()
+		_ = first.Close()
+		_ = second.Close()
+	})
+	results := make(chan error, 2)
+	go func() { results <- first.Open(t.Context(), "", nil) }()
+	go func() { results <- second.Open(t.Context(), "", nil) }()
+	for range 2 {
+		select {
+		case <-dialing:
+		case err := <-results:
+			t.Fatalf("open returned before both dials reached the broker: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for concurrent broker dials")
+		}
+	}
+	release()
+	for range 2 {
+		err := <-results
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	shared := first.natsConn.Load()
+	if shared == nil || second.natsConn.Load() != shared {
+		t.Fatal("simultaneous opens did not converge on one NATS connection")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for clients := srv.NumClients(); clients != 1; clients = srv.NumClients() {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected the duplicate dial to close, got %d broker clients", clients)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = first.Close()
+	if first.natsConn.Load() != nil || shared.IsClosed() {
+		t.Fatal("closing the first transport failed to detach it or closed the shared connection")
+	}
+	_ = second.Close()
+	if !shared.IsClosed() {
+		t.Fatal("last close did not close the shared connection")
+	}
+}
+
+func TestTransport_NATSPoolCloseEachOwnerOnce(t *testing.T) {
+	startPoolTestNATS(t, nil)
+	first := openPoolTestTransport(t)
+	peer := openPoolTestTransport(t)
+	shared := peer.natsConn.Load()
+	if shared == nil || first.natsConn.Load() != shared {
+		t.Fatal("transports did not share a NATS connection")
+	}
+
+	err := first.Open(t.Context(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closers sync.WaitGroup
+	for range 2 {
+		closers.Go(func() { _ = first.Close() })
+	}
+	closers.Wait()
+
+	req, err := http.NewRequest(http.MethodGet, "http://example.test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = first.Publish("pool.test", req)
+	if err == nil || first.natsConn.Load() != nil {
+		t.Fatal("closed transport retained access to the shared connection")
+	}
+	err = peer.Publish("pool.test", req)
+	if err != nil {
+		t.Fatalf("closing one owner disabled a peer: %v", err)
+	}
+
+	err = first.Open(t.Context(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.natsConn.Load() != shared {
+		t.Fatal("reopened transport did not join the remaining peer")
+	}
+	_ = peer.Close()
+	_ = first.Close()
+	if !shared.IsClosed() {
+		t.Fatal("repeated open leaked a shared reference")
+	}
+}
+
+func TestTransport_NATSPoolRetiresClosedConnection(t *testing.T) {
+	startPoolTestNATS(t, nil)
+	retiredOwner := openPoolTestTransport(t)
+	retired := retiredOwner.natsConn.Load()
+	retired.Conn.Close()
+
+	currentOwner := openPoolTestTransport(t)
+	current := currentOwner.natsConn.Load()
+	if current == retired || current.IsClosed() {
+		t.Fatal("open reused a permanently closed connection")
+	}
+	_ = retiredOwner.Close()
+
+	peer := openPoolTestTransport(t)
+	if peer.natsConn.Load() != current {
+		t.Fatal("releasing the retired connection removed its replacement from the pool")
+	}
+}
+
+func TestTransport_OpenCanRetryAfterFailure(t *testing.T) {
+	t.Setenv("MICROBUS_NATS", "nats://[::1")
+	t.Setenv("MICROBUS_SHORT_CIRCUIT", "1")
+	var conn Conn
+	t.Cleanup(func() { _ = conn.Close() })
+
+	err := conn.Open(t.Context(), "", nil)
+	if err == nil || conn.shortCircuitEnabled.Load() || conn.natsConn.Load() != nil {
+		t.Fatal("failed broker open left the transport active")
+	}
+	t.Setenv("MICROBUS_NATS", "")
+	err = conn.Open(t.Context(), "", nil)
+	if err != nil || !conn.shortCircuitEnabled.Load() {
+		t.Fatalf("short-circuit open after failure: %v", err)
+	}
+}
+
+func TestTransport_NATSReconnectsIndefinitely(t *testing.T) {
+	startPoolTestNATS(t, nil)
+	conn := openPoolTestTransport(t)
+	natsConn := conn.natsConn.Load()
+	if natsConn == nil || natsConn.Opts.MaxReconnect != -1 {
+		t.Fatal("NATS connection would stop reconnecting after a long broker outage")
+	}
+}

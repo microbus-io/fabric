@@ -60,6 +60,7 @@ type Conn struct {
 	shortCircuitEnabled atomic.Bool
 	head                *Subscription
 	mux                 sync.Mutex
+	lifecycleMu         sync.Mutex
 }
 
 // resolveArtifact returns the path of an auth artifact in CWD: the per-service
@@ -99,21 +100,37 @@ func natsServerAddresses(raw string) string {
 }
 
 // Open opens the transport. hostname drives per-service auth-artifact lookup (pass "" to skip).
+// Repeated opens keep the current transport until Close. A failed open can be retried.
 func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
-	if v := env.Get("MICROBUS_SHORT_CIRCUIT"); v == "0" || strings.EqualFold(v, "false") {
-		c.shortCircuitEnabled.Store(false)
-	} else {
-		c.shortCircuitEnabled.Store(true)
+	c.lifecycleMu.Lock()
+	var deprecated []string
+	var logOpened func()
+	defer func() {
+		c.lifecycleMu.Unlock()
+		if len(deprecated) > 0 {
+			logger.LogInfo(ctx,
+				"Deprecated NATS env-var auth in use; switch to <hostname>_nats.creds or nats.creds files",
+				"env", strings.Join(deprecated, ","),
+			)
+		}
+		if logOpened != nil {
+			logOpened()
+		}
+	}()
+	if c.natsConn.Load() != nil || c.shortCircuitEnabled.Load() {
+		return nil
 	}
 
-	// URL
+	v := env.Get("MICROBUS_SHORT_CIRCUIT")
+	shortCircuitEnabled := v != "0" && !strings.EqualFold(v, "false")
 	u := env.Get("MICROBUS_NATS")
-	if u == "" && !c.shortCircuitEnabled.Load() {
+	if u == "" && !shortCircuitEnabled {
 		u = "nats://127.0.0.1:4222"
 	}
 	if u == "" {
+		c.shortCircuitEnabled.Store(true)
 		if logger != nil {
-			logger.LogInfo(ctx, "Using short-circuit only")
+			logOpened = func() { logger.LogInfo(ctx, "Using short-circuit only") }
 		}
 		return nil
 	}
@@ -130,7 +147,6 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 	userJWT := env.Get("MICROBUS_NATS_USER_JWT")
 	seed := env.Get("MICROBUS_NATS_NKEY_SEED")
 	if logger != nil {
-		var deprecated []string
 		for _, name := range []string{
 			"MICROBUS_NATS_USER", "MICROBUS_NATS_PASSWORD", "MICROBUS_NATS_TOKEN",
 			"MICROBUS_NATS_USER_JWT", "MICROBUS_NATS_NKEY_SEED",
@@ -138,12 +154,6 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 			if env.Get(name) != "" {
 				deprecated = append(deprecated, name)
 			}
-		}
-		if len(deprecated) > 0 {
-			logger.LogInfo(ctx,
-				"Deprecated NATS env-var auth in use; switch to <hostname>_nats.creds or nats.creds files",
-				"env", strings.Join(deprecated, ","),
-			)
 		}
 	}
 	if user != "" && pw != "" {
@@ -192,6 +202,7 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 	}
 
 	// Other options
+	opts = append(opts, nats.MaxReconnects(-1)) // Never give up reconnecting
 	if logger != nil {
 		opts = append(opts, nats.ErrorHandler(func(c *nats.Conn, s *nats.Subscription, err error) {
 			sub := ""
@@ -205,16 +216,11 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 		}))
 	}
 
-	// Check connection pool first
 	cacheKey := hex.EncodeToString(hasher.Sum(nil))
-	poolLock.Lock()
-	cached := pool[cacheKey]
-	if cached != nil {
-		cached.refCount++
-	}
-	poolLock.Unlock()
+	cached := acquireNATSConn(cacheKey, nil)
 	if cached != nil {
 		c.natsConn.Store(cached)
+		c.shortCircuitEnabled.Store(shortCircuitEnabled)
 		return nil
 	}
 
@@ -229,14 +235,14 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 		return errors.Trace(err, "url", natsServerAddresses(u))
 	}
 
-	// Log connection events
-	if logger != nil {
+	cached = acquireNATSConn(cacheKey, cn)
+	if cached.Conn != cn {
+		cn.Close()
+	} else if logger != nil {
 		natsURL := natsServerAddresses(cn.ConnectedUrl())
 		natsServerID := cn.ConnectedServerId()
-		logger.LogInfo(ctx, "Connected to NATS",
-			"url", natsURL,
-			"server", natsServerID,
-		)
+		connectedArgs := []any{"url", natsURL, "server", natsServerID}
+		logOpened = func() { logger.LogInfo(ctx, "Connected to NATS", connectedArgs...) }
 		cn.SetDisconnectErrHandler(func(cn *nats.Conn, err error) {
 			logger.LogInfo(ctx, "Disconnected from NATS",
 				"url", natsURL,
@@ -253,24 +259,45 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 		})
 	}
 
-	// Pool the connection for later
+	c.natsConn.Store(cached)
+	c.shortCircuitEnabled.Store(shortCircuitEnabled)
+	return nil
+}
+
+// acquireNATSConn borrows a live pooled connection or publishes a dialed candidate.
+func acquireNATSConn(cacheKey string, candidate *nats.Conn) *refCountedNATSConn {
 	poolLock.Lock()
+	defer poolLock.Unlock()
+
+	cached := pool[cacheKey]
+	if cached != nil && !cached.IsClosed() {
+		cached.refCount++
+		return cached
+	}
+	if candidate == nil {
+		return nil
+	}
 	cached = &refCountedNATSConn{
-		Conn:     cn,
+		Conn:     candidate,
 		refCount: 1,
 		cacheKey: cacheKey,
 	}
 	pool[cacheKey] = cached
-	poolLock.Unlock()
-
-	c.natsConn.Store(cached)
-	return nil
+	return cached
 }
 
-// Close closes the transport.
-// It closes the NATS connection, if appropriate.
+// Close closes the transport and releases its NATS reference, if any.
+// The underlying NATS connection closes when its last reference is released. Close returns any error NATS reported
+// for a lingering subscription.
 func (c *Conn) Close() error {
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+
+	c.shortCircuitEnabled.Store(false)
+	natsConn := c.natsConn.Swap(nil)
+
 	// Lingering subscriptions
+	var unsubErrs []error
 	for {
 		c.mux.Lock()
 		sub := c.head
@@ -278,26 +305,24 @@ func (c *Conn) Close() error {
 		if sub == nil {
 			break
 		}
-		_ = c.unsubscribe(sub)
+		err := c.unsubscribe(sub)
+		if err != nil {
+			unsubErrs = append(unsubErrs, err)
+		}
 	}
-	// Disconnect from NATS
-	natsConn := c.natsConn.Load()
 	if natsConn != nil {
 		poolLock.Lock()
 		natsConn.refCount--
 		lastRef := natsConn.refCount == 0
-		if lastRef {
+		if lastRef && pool[natsConn.cacheKey] == natsConn {
 			delete(pool, natsConn.cacheKey)
 		}
 		poolLock.Unlock()
 		if lastRef {
 			natsConn.Close()
-			c.natsConn.Store(nil)
 		}
 	}
-	// Disable short circuit
-	c.shortCircuitEnabled.Store(false)
-	return nil
+	return errors.Join(unsubErrs...)
 }
 
 // MaxPayload returns the size limit that a message payload can have.
@@ -571,15 +596,19 @@ func (c *Conn) WaitForSub() {
 }
 
 // unsubscribe removes interest in the subject of the subscription.
+// The subscription is detached locally even if NATS rejects the unsubscribe, in which case the error is returned.
 func (c *Conn) unsubscribe(sub *Subscription) (err error) {
+	sub.mux.Lock()
+	defer sub.mux.Unlock()
 	if sub.done {
 		return nil
 	}
 	natsSub := sub.natsSub
 	if natsSub != nil {
 		err = natsSub.Unsubscribe()
-		if err != nil {
-			return errors.Trace(err)
+		if errors.Is(err, nats.ErrConnectionClosed) || errors.Is(err, nats.ErrBadSubscription) {
+			// The broker no longer holds the interest
+			err = nil
 		}
 		sub.natsSub = nil
 	}
@@ -605,7 +634,7 @@ func (c *Conn) unsubscribe(sub *Subscription) (err error) {
 	c.mux.Unlock()
 
 	sub.done = true
-	return nil
+	return errors.Trace(err)
 }
 
 // Latency returns an estimate of the max roundtrip time between any publisher and subscriber.

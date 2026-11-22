@@ -65,8 +65,7 @@ jobs:
         run: go version
       - name: Python version
         run: python3 --version && python3 -c "import venv; print('venv module OK')"
-      # go.mod keeps the nats-server requirement because cmd/gencreds/e2e_test.go imports it.
-      # Removing that import lets go mod tidy drop the pin and breaks this step.
+      # The embedded broker tests keep the nats-server module pinned in go.mod.
       - name: Build NATS server from go.mod
         if: ${{ matrix.nats }}
         run: go build -mod=readonly -o "$RUNNER_TEMP/nats-server" github.com/nats-io/nats-server/v2

@@ -17,6 +17,8 @@ limitations under the License.
 package transport
 
 import (
+	"sync"
+
 	"github.com/microbus-io/errors"
 	"github.com/nats-io/nats.go"
 )
@@ -29,6 +31,7 @@ type Subscription struct {
 	shortCircuitUnsub func()
 	natsSub           *nats.Subscription
 	done              bool
+	mux               sync.Mutex // Serializes teardown
 }
 
 // Unsubscribe removes interest in the subject of the subscription.

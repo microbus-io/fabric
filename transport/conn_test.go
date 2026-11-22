@@ -23,7 +23,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/microbus-io/fabric/utils"
 	"github.com/microbus-io/testarossa"
@@ -97,6 +99,84 @@ func BenchmarkTransport_NATSDirectPublishing(b *testing.B) {
 	// BenchmarkTransport_NATSDirectPublishing/128KB-10        	   31376	     38782 ns/op	  131063 B/op	       3 allocs/op
 	// BenchmarkTransport_NATSDirectPublishing/256KB-10        	   15942	     75784 ns/op	  262136 B/op	       3 allocs/op
 	// BenchmarkTransport_NATSDirectPublishing/512KB-10        	    8608	    146453 ns/op	  524411 B/op	       3 allocs/op
+}
+
+// TestTransport_UnsubscribeAfterBrokerLoss gives subscriptions a NATS handle whose connection is gone, as after
+// nats.go exhausts its reconnect attempts, and asserts that unsubscribing still detaches them locally and that
+// Close returns.
+func TestTransport_UnsubscribeAfterBrokerLoss(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	h := func(msg *Msg) {}
+	// Short-circuit only, so the fixture holds no real NATS subscriptions to replace
+	var c Conn
+	c.shortCircuitEnabled.Store(true)
+	const subject = "broker.loss.unsubscribe"
+	sub, err := c.Subscribe(subject, h)
+	if !assert.NoError(err) {
+		return
+	}
+	lingering, err := c.Subscribe(subject+".lingering", h)
+	if !assert.NoError(err) {
+		return
+	}
+	// A zero subscription reports its connection as closed, like one whose connection nats.go gave up on
+	sub.natsSub = &nats.Subscription{}
+	lingering.natsSub = &nats.Subscription{}
+
+	err = sub.Unsubscribe()
+	assert.NoError(err)
+	assert.True(sub.done)
+	assert.Nil(sub.natsSub)
+	assert.Nil(sub.shortCircuitUnsub)
+	assert.Equal(lingering, c.head)
+	assert.Nil(lingering.next)
+	assert.Len(shortCircuit.Handlers(subject), 0)
+
+	closed := make(chan error, 1)
+	go func() {
+		closed <- c.Close()
+	}()
+	select {
+	case err = <-closed:
+		assert.NoError(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	assert.Nil(c.head)
+	assert.True(lingering.done)
+	assert.Len(shortCircuit.Handlers(subject+".lingering"), 0)
+}
+
+// TestTransport_ConcurrentUnsubscribeAndClose tears down the same subscription from Close and Unsubscribe at once,
+// with a NATS handle whose connection is gone. Run with -race.
+func TestTransport_ConcurrentUnsubscribeAndClose(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	h := func(msg *Msg) {}
+	const subject = "concurrent.unsubscribe.close"
+	for range 100 {
+		var c Conn
+		c.shortCircuitEnabled.Store(true)
+		sub, err := c.Subscribe(subject, h)
+		if !assert.NoError(err) {
+			return
+		}
+		sub.natsSub = &nats.Subscription{}
+		var teardown sync.WaitGroup
+		teardown.Go(func() {
+			assert.NoError(sub.Unsubscribe())
+		})
+		teardown.Go(func() {
+			assert.NoError(c.Close())
+		})
+		teardown.Wait()
+		assert.True(sub.done)
+		assert.Nil(c.head)
+	}
+	assert.Len(shortCircuit.Handlers(subject), 0)
 }
 
 func TestTransport_LingeringSubscriptions(t *testing.T) {

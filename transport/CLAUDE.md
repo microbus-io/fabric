@@ -11,6 +11,17 @@ The motivation is twofold and the same mechanism handles both:
 
 The hash is an exact-match key - different credentials, even if functionally equivalent, will not share.
 
+The pool lock covers lookup, reference counts, and insertion. Dials run outside the lock so a slow broker
+cannot block opens for unrelated configurations. A successful dial rechecks the key before publishing its
+connection. If another open already installed a live connection, the later open borrows it and closes its own
+dial. A permanently closed connection can be replaced, while a connection that is reconnecting stays shared.
+The last release removes the pool entry only when it still points to that connection.
+
+Each transport serializes its open and close operations and owns at most one pool reference. A repeated open
+keeps the current transport, and a failed open can be retried. Close disables delivery and detaches the
+reference before removing subscriptions, then releases it once. Calls that already obtained the connection
+can still be in flight while Close runs.
+
 ### Per-service auth artifact lookup
 
 `Open` resolves four optional auth artifacts via `resolveArtifact(hostname, artifact)`. For each, the per-service form `{hostname}_{artifact}` in CWD wins, falling back to the bare `{artifact}` form:
@@ -77,6 +88,31 @@ NATS starts its pick from a random index rather than rotating, so the two transp
 ### Trie self-trims on unsubscribe
 
 When a subscription is removed, `unsub` deletes its handler from its `ringList`. If the ring becomes empty, the queue entry is removed from the leaf node. If the leaf becomes empty (no queues, no children), it's removed from its parent. The trim recurses up the trie until a non-empty node or the root is reached. This keeps the trie minimal under heavy churn - long-lived subscribers don't accumulate stale internal nodes.
+
+### Unsubscribe detaches locally even when NATS is gone
+
+The transport sets `nats.MaxReconnects(-1)`, so a connection survives a broker outage of any length and resumes
+when the broker returns. nats.go's default would give up after 60 attempts, 2 seconds apart, leaving every
+connector on that connection dead until restarted, because a transport keeps its connection until `Close`. nats.go
+can still close a connection for good: it stops reconnecting when the server returns the same authentication error
+twice, whatever the reconnect policy. From then on `nats.Subscription.Unsubscribe` returns `ErrConnectionClosed`,
+or `ErrBadSubscription` for a subscription nats.go already closed. Either way the broker no
+longer holds the interest, so `unsubscribe` treats both as success. It always finishes the local detach - drop the
+NATS handle, remove the short-circuit route, unlink from the `Conn`'s list, mark done - and returns any other error
+only afterwards. `Close` joins those errors; the transport never drains a connection, so none is expected.
+
+The detach runs under the subscription's own mutex. `Close` and a concurrent `Unsubscribe` can reach the same
+subscription, and both would otherwise run the detach and race on its fields. The second caller waits for the
+first, then finds the subscription done. It must wait rather than return early: `Close` keeps unsubscribing the head
+of the list, so returning while the subscription is still linked would make it spin until the first caller
+finishes. `Close` reads the head under the list mutex and releases it before calling `unsubscribe`, so the two
+locks are never held in opposite orders.
+
+Detaching only on success would be a liveness bug, not a leak. `Close` unsubscribes the head of the list until the
+list is empty, so a subscription left linked after a failed unsubscribe is retried forever, and the connector's
+mandatory teardown never returns, skipping the final telemetry flush and ignoring its deadline. A failed
+deactivation would also leave the subscription's in-process route live, so callers in the same process could still
+reach a handler the connector considers off.
 
 ### `Latency()` drives the connector's ack timeout
 
