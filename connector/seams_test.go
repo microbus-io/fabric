@@ -272,6 +272,93 @@ func TestConnector_DuplicateResponseOwnership(t *testing.T) {
 	}
 }
 
+// TestConnector_CheckpointAfterResponseDelivery holds handleResponse just after it hands a response to the awaiting
+// request, and lets the consumer mutate that response while it is held. Pins that the duplicate seam's responder key
+// and the duplicates' contents are both taken before the handoff, so the connector never reads a delivered response.
+func TestConnector_CheckpointAfterResponseDelivery(t *testing.T) {
+	// No parallel - drives a breakpoint
+	ctx := t.Context()
+	con := New("checkpoint.afterdelivery.connector")
+	const otherHost = "other.responder"
+
+	// handOff delivers a response, applies consume to it while handleResponse is held, and returns the responses
+	// delivered after the release.
+	handOff := func(t *testing.T, consume func(res *http.Response)) (later []*http.Response) {
+		assert := testarossa.For(t)
+		const msgID = "response"
+		ch := &transferChan{C: make(chan *http.Response, 4), Done: make(chan bool)}
+		con.reqs.Store(msgID, ch)
+		defer con.reqs.Delete(msgID)
+		res := &http.Response{
+			Header:           http.Header{"X-Test": {"header"}},
+			Trailer:          http.Header{"X-Test": {"trailer"}},
+			Body:             io.NopCloser(strings.NewReader("response body")),
+			TransferEncoding: []string{"chunked"},
+		}
+		frm := frame.Of(res)
+		frm.SetMessageID(msgID)
+		frm.SetOpCode(frame.OpCodeResponse)
+
+		con.seams.Break(checkpointAfterResponseDelivery)
+		done := make(chan error, 1)
+		go func() {
+			done <- con.handleResponse(&transport.Msg{
+				Subject:  subjectOfResponse(con.plane, con.hostname, con.hostname, con.id),
+				Response: res,
+			})
+		}()
+		if assert.True(con.seams.WaitTimeout(ctx, checkpointAfterResponseDelivery, time.Second)) {
+			consume(<-ch.C)
+		}
+		con.seams.Resume(checkpointAfterResponseDelivery)
+		assert.NoError(<-done)
+		for len(ch.C) > 0 {
+			later = append(later, <-ch.C)
+		}
+		return later
+	}
+
+	t.Run("without_duplicates", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con.seams.Inject(faultDuplicateResponse(otherHost))
+		defer con.seams.Withdraw(faultDuplicateResponse(otherHost))
+
+		// Repointing the delivered response at an armed responder must not trigger a duplicate
+		later := handOff(t, func(res *http.Response) {
+			frame.Of(res).SetFromHost(otherHost)
+		})
+		assert.Len(later, 0)
+	})
+
+	t.Run("with_duplicates", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con.seams.InjectN(faultDuplicateResponse(con.hostname), 2)
+		defer con.seams.Withdraw(faultDuplicateResponse(con.hostname))
+
+		// Mutating and draining the original must neither stop the duplicates nor leak into them
+		later := handOff(t, func(res *http.Response) {
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.Equal("response body", string(body))
+			res.Header.Set("X-Test", "changed")
+			res.Trailer.Set("X-Test", "changed")
+			res.TransferEncoding[0] = "changed"
+			frame.Of(res).SetFromHost(otherHost)
+		})
+		if assert.Len(later, 2) {
+			for _, got := range later {
+				assert.Equal(con.hostname, frame.Of(got).FromHost())
+				assert.Equal("header", got.Header.Get("X-Test"))
+				assert.Equal("trailer", got.Trailer.Get("X-Test"))
+				assert.Equal([]string{"chunked"}, got.TransferEncoding)
+				body, err := io.ReadAll(got.Body)
+				assert.NoError(err)
+				assert.Equal("response body", string(body))
+			}
+		}
+	})
+}
+
 // TestConnector_JWKSFetchErrRotation arms one JWKS fetch failure (the key-rotation-boundary case)
 // and presents a valid token whose kid is not yet cached. The first verification fails 401, but the
 // failed fetch must not poison the 1s cooldown: an immediate retry re-fetches, caches the key, and

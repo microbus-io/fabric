@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -120,12 +121,9 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		}
 		if c.deployment == "" {
 			c.deployment = LOCAL
-			if natsURL := env.Get("MICROBUS_NATS"); natsURL != "" {
-				if !strings.Contains(natsURL, "/127.0.0.1:") &&
-					!strings.Contains(natsURL, "/0.0.0.0:") &&
-					!strings.Contains(natsURL, "/localhost:") {
-					c.deployment = PROD
-				}
+			natsURL := env.Get("MICROBUS_NATS")
+			if natsURL != "" && !isLocalNATS(natsURL) {
+				c.deployment = PROD
 			}
 		}
 	}
@@ -215,7 +213,9 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	// Prepare the connector's lifetime context before any user-visible callback runs.
 	// OnStartup and downstream code can rely on svc.Lifetime() being a real cancellable
 	// context. It is cancelled in Shutdown after OnShutdown returns.
-	c.lifetimeCtx, c.ctxCancel = context.WithCancel(context.Background())
+	lifetimeCtx, cancel := context.WithCancel(context.Background())
+	c.lifetimeCtx.Store(&lifetimeCtx)
+	c.ctxCancel = cancel
 
 	// Subscribe to the response subject
 	c.responseSub, err = c.transportConn.QueueSubscribe(subjectOfResponseSub(c.plane, c.hostname, c.id), c.id, c.onResponse)
@@ -498,7 +498,11 @@ func (c *Connector) isPhase(phase ...int) bool {
 // shutting down, finish up." Use it instead of context.Background for any work whose
 // lifecycle should track the microservice's.
 func (c *Connector) Lifetime() context.Context {
-	return c.lifetimeCtx
+	lifetimeCtx := c.lifetimeCtx.Load()
+	if lifetimeCtx == nil {
+		return context.Background()
+	}
+	return *lifetimeCtx
 }
 
 // captureInitErr captures errors during the pre-start phase of the connector.
@@ -572,6 +576,16 @@ func (c *Connector) Parallel(ctx context.Context, jobs ...func(ctx context.Conte
 		}
 	}
 	return nil
+}
+
+// localNATSServer matches an entry of a NATS server URL list whose host is on the local machine.
+var localNATSServer = regexp.MustCompile(
+	`(?i)(?:^|,)\s*(?:[a-z][a-z0-9+.-]*://)?(?:[^@,/]*@)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d*)?\s*(?:[/,]|$)`,
+)
+
+// isLocalNATS reports whether a NATS server URL list addresses a broker on the local machine.
+func isLocalNATS(natsURL string) bool {
+	return localNATSServer.MatchString(natsURL)
 }
 
 // determineCloudLocality determines the locality from the instance meta-data when hosted on AWS or GCP.

@@ -4,6 +4,8 @@
 
 The connector lives in one of four phases - `shutDown`, `startingUp`, `startedUp`, `shuttingDown` - held in an `atomic.Int32`. Almost every setter (`SetHostname`, `SetPlane`, `SetDeployment`, `SetOnStartup`, `DefineConfig`, ...) refuses to run unless the phase is `shutDown`. This is what makes the connector effectively immutable once started - there is no locking around the configuration fields because the phase guard makes mutation impossible after `Startup`.
 
+The lifetime context is the exception. `Startup` replaces it on every restart, yet `Lifetime()` is also read on goroutines that neither the phase guard nor the shutdown drain orders against that restart, such as response handling, which `pendingOps` does not count. It is therefore held in an `atomic.Pointer`. The cancel function stays a plain field, because only `Startup` and `Shutdown` touch it.
+
 `captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking each error; the *first* init error is stashed and re-raised by `Startup`. After `Startup` runs, `initErr` is cleared so a subsequent restart isn't poisoned.
 
 `Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` as a fallback so a startup that errors out before reaching `startedUp` returns the connector to a startable state. The error path also calls `Shutdown` to clean up partially-initialized state (transport, dlru, OTel providers) - the deferred CAS only fires if `Shutdown` didn't already advance the phase.

@@ -76,7 +76,6 @@ func (c *Cache[K, V]) Store(key K, value V, options ...Option) {
 	opts := cacheOptions{
 		Weight: 1,
 		Bump:   true,
-		MaxAge: c.maxAge,
 	}
 	for _, opt := range options {
 		opt(&opts)
@@ -180,7 +179,6 @@ func (c *Cache[K, V]) Load(key K, options ...Option) (value V, ok bool) {
 	opts := cacheOptions{
 		Weight: 1,
 		Bump:   true,
-		MaxAge: c.maxAge,
 	}
 	for _, opt := range options {
 		opt(&opts)
@@ -194,7 +192,11 @@ func (c *Cache[K, V]) Load(key K, options ...Option) (value V, ok bool) {
 func (c *Cache[K, V]) load(key K, opts cacheOptions, now time.Time) (value V, ok bool) {
 	c.maybeTrimOldest(2, now)
 	nd, ok := c.lookup[key]
-	if ok && now.Sub(nd.inserted) > opts.MaxAge {
+	maxAge := c.maxAge
+	if opts.hasMaxAge {
+		maxAge = opts.MaxAge
+	}
+	if ok && now.Sub(nd.inserted) > maxAge {
 		c.delete(key, now)
 		ok = false
 	}
@@ -246,7 +248,6 @@ func (c *Cache[K, V]) LoadOrStoreFunc(key K, newValue func() V, options ...Optio
 	opts := cacheOptions{
 		Weight: 1,
 		Bump:   true,
-		MaxAge: c.maxAge,
 	}
 	for _, opt := range options {
 		opt(&opts)

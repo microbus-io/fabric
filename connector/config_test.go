@@ -19,9 +19,11 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/errors"
@@ -267,6 +269,48 @@ func TestConnector_ValidatorSetConfig(t *testing.T) {
 	err = con.SetConfig("p", "x")
 	assert.Error(err)
 	con.initErr = nil // Clear the captured init error
+}
+
+func TestConnector_SetConfigRedactsSecretValidation(t *testing.T) {
+	t.Parallel()
+	const secret = "fixture-secret-value"
+	for _, test := range []struct {
+		name   string
+		option cfg.Option
+		reason string
+	}{
+		{"rule", cfg.Validation("int"), "rule 'int'"},
+		{"error", cfg.Validator(func(_ context.Context, v string) error {
+			return errors.New("rejecting %s", v, "detail", v, http.StatusBadRequest)
+		}), "secret config value"},
+		{"panic", cfg.Validator(func(_ context.Context, v string) error {
+			panic(v)
+		}), "secret config value"},
+		{"typed-nil error", cfg.Validator(func(_ context.Context, _ string) error {
+			return (*errors.TracedError)(nil)
+		}), "secret config value"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			c := New("redact.secret.config.connector")
+			assert.NoError(c.DefineConfig("Token", cfg.Secret(), test.option))
+			err := c.SetConfig("Token", secret)
+			if !assert.Error(err) {
+				return
+			}
+			assert.Contains(err.Error(), "Token")
+			assert.Contains(err.Error(), test.reason)
+			for _, diagnostic := range []error{err, c.initErr} {
+				assert.False(strings.Contains(fmt.Sprintf("%+v", diagnostic), secret))
+				encoded, marshalErr := json.Marshal(diagnostic)
+				assert.NoError(marshalErr)
+				assert.False(strings.Contains(string(encoded), secret))
+			}
+			if test.name == "error" {
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			}
+		})
+	}
 }
 
 func TestConnector_NoFetchInTestingApp(t *testing.T) {

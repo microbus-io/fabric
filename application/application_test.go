@@ -260,6 +260,50 @@ func TestApplication_FailStart(t *testing.T) {
 	assert.False(alpha.IsStarted())
 }
 
+type failStartupService struct {
+	*connector.Connector
+	cause     error
+	attempted chan<- struct{}
+}
+
+func (s *failStartupService) Startup(ctx context.Context) error {
+	s.attempted <- struct{}{}
+	return s.cause
+}
+
+func TestApplication_ReportsAllStartupFailures(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	attempted := make(chan struct{}, 2)
+	alphaErr := errors.New("alpha failure")
+	betaErr := errors.New("beta failure")
+	app := New()
+	app.Add(
+		&failStartupService{connector.New("alpha.fail.group"), alphaErr, attempted},
+		&failStartupService{connector.New("beta.fail.group"), betaErr, attempted},
+	)
+	go func() {
+		for range 2 {
+			select {
+			case <-attempted:
+			case <-ctx.Done():
+				return
+			}
+		}
+		cancel()
+	}()
+	err := app.Startup(ctx)
+	if assert.Error(err) {
+		assert.True(errors.Is(err, alphaErr))
+		assert.True(errors.Is(err, betaErr))
+		assert.Contains(err.Error(), "alpha.fail.group")
+		assert.Contains(err.Error(), "beta.fail.group")
+	}
+}
+
 func TestApplication_Remove(t *testing.T) {
 	// No parallel - Setting envars
 	assert := testarossa.For(t)

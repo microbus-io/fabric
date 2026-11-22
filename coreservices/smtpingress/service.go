@@ -134,8 +134,7 @@ func (svc *Service) startDaemon(ctx context.Context) (err error) {
 			return backends.ProcessWith(
 				func(e *mail.Envelope, task backends.SelectTask) (res backends.Result, err error) {
 					// OpenTelemetry: create the root span
-					var span trc.Span
-					ctx, span = svc.StartSpan(svc.Lifetime(), ":"+strconv.Itoa(svc.Port()), trc.Server()) // Use lifetime as parent ctx
+					ctx, span := svc.StartSpan(svc.Lifetime(), ":"+strconv.Itoa(svc.Port()), trc.Server())
 					spanEnded := false
 					defer func() {
 						if !spanEnded {

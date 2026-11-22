@@ -22,6 +22,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -74,6 +75,27 @@ func resolveArtifact(hostname, artifact string) string {
 		return artifact
 	}
 	return ""
+}
+
+// natsServerAddresses returns the schemes and hosts suitable for connection diagnostics.
+func natsServerAddresses(raw string) string {
+	var addresses []string
+	for address := range strings.SplitSeq(raw, ",") {
+		address = strings.TrimSpace(address)
+		if address == "" {
+			continue
+		}
+		if !strings.Contains(address, "://") {
+			address = "nats://" + address
+		}
+		u, err := url.Parse(address)
+		if err != nil || u.Host == "" {
+			addresses = append(addresses, "<invalid NATS URL>")
+			continue
+		}
+		addresses = append(addresses, (&url.URL{Scheme: u.Scheme, Host: u.Host}).String())
+	}
+	return strings.Join(addresses, ", ")
 }
 
 // Open opens the transport. hostname drives per-service auth-artifact lookup (pass "" to skip).
@@ -199,12 +221,17 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 	// Connect
 	cn, err := nats.Connect(u, opts...)
 	if err != nil {
-		return errors.Trace(err, "url", u)
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			// URL parser errors include the original input, which can contain credentials.
+			err = errors.New("invalid NATS server URL")
+		}
+		return errors.Trace(err, "url", natsServerAddresses(u))
 	}
 
 	// Log connection events
 	if logger != nil {
-		natsURL := cn.ConnectedUrl()
+		natsURL := natsServerAddresses(cn.ConnectedUrl())
 		natsServerID := cn.ConnectedServerId()
 		logger.LogInfo(ctx, "Connected to NATS",
 			"url", natsURL,
@@ -217,7 +244,7 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 			)
 		})
 		cn.SetReconnectHandler(func(cn *nats.Conn) {
-			natsURL = cn.ConnectedUrl()
+			natsURL = natsServerAddresses(cn.ConnectedUrl())
 			natsServerID = cn.ConnectedServerId()
 			logger.LogInfo(ctx, "Reconnected to NATS",
 				"url", natsURL,

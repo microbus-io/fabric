@@ -18,15 +18,42 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/fabric/utils"
 	"github.com/microbus-io/testarossa"
 	"github.com/nats-io/nats.go"
 )
+
+func TestTransport_NATSServerAddresses(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	addresses := natsServerAddresses(" nats://alice:p%40ss@node:4222, token@[::1]:4223, " +
+		"wss://example.invalid/path?credential=secret, nats://alice:pw@[::1 ")
+	assert.Equal("nats://node:4222, nats://[::1]:4223, wss://example.invalid, <invalid NATS URL>", addresses)
+	assert.Equal("", natsServerAddresses(""))
+}
+
+func TestTransport_OpenRedactsMalformedNATSURL(t *testing.T) {
+	assert := testarossa.For(t)
+	const password = "fixture-password"
+	t.Setenv("MICROBUS_NATS", "nats://fixture-user:"+password+"@[::1")
+
+	var c Conn
+	err := c.Open(t.Context(), "", nil)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "invalid NATS server URL")
+		assert.False(strings.Contains(fmt.Sprintf("%+v", err), password))
+		encoded, marshalErr := json.Marshal(err)
+		assert.NoError(marshalErr)
+		assert.False(strings.Contains(string(encoded), password))
+	}
+}
 
 func BenchmarkTransport_NATSDirectPublishing(b *testing.B) {
 	assert := testarossa.For(b)

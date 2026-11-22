@@ -49,9 +49,10 @@ Each goroutine in a group is launched with an additional 1ms `time.Sleep` (servi
 
 `Remove(svc)` detaches a service from the app's lifecycle bookkeeping but leaves it running on the same plane. Use case is almost exclusively tests that want to transfer lifecycle ownership of a service or detach it from the auto-shutdown chain. Production code rarely needs this.
 
-### Group startup error reporting is lossy
+### Group startup errors retain each microservice's final failure
 
-Each group's startup goroutines push into a buffered error channel that the parent drains, but only `lastErr` is returned. If three services in one group fail to start, you see one error, not three. The contract - "if an error is returned, there is no guarantee as to the state of the microservices" - is what makes this acceptable, but if you're debugging a startup failure with multiple suspects, look at the per-service log lines, not the returned error.
+An unsuccessful startup group returns every failing microservice's final error, with its hostname and in group
+order. If a microservice never attempts startup before the deadline, its cause is the context error.
 
 ### `AddAndStartup` is for late-binding only
 

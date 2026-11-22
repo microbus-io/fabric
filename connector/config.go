@@ -120,6 +120,13 @@ func (c *Connector) validateConfigValue(ctx context.Context, config *cfg.Config,
 			return config.Validator(ctx, value)
 		})
 		if err != nil {
+			if config.Secret {
+				status := http.StatusInternalServerError
+				if traced, ok := err.(*errors.TracedError); ok && traced != nil && traced.StatusCode != 0 {
+					status = traced.StatusCode
+				}
+				return errors.New("secret config value rejected by its custom validator", status)
+			}
 			return errors.Trace(err)
 		}
 	}
@@ -142,6 +149,9 @@ func (c *Connector) SetConfig(name string, value any) error {
 	v := utils.AnyToString(value)
 	err := c.validateConfigValue(context.Background(), config, v)
 	if err != nil {
+		if config.Secret {
+			v = c.printableConfigValue(v, true)
+		}
 		return c.captureInitErr(errors.New("invalid value '%s' for config property '%s'", v, name, err))
 	}
 	c.configLock.Lock()

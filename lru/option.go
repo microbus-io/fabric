@@ -19,9 +19,10 @@ package lru
 import "time"
 
 type cacheOptions struct {
-	Bump   bool
-	Weight int
-	MaxAge time.Duration
+	Bump      bool
+	Weight    int
+	MaxAge    time.Duration
+	hasMaxAge bool
 }
 
 // Option is used to customize cache operations.
@@ -47,6 +48,7 @@ func NoBump() Option {
 func MaxAge(maxAge time.Duration) Option {
 	return func(opts *cacheOptions) {
 		opts.MaxAge = maxAge
+		opts.hasMaxAge = true
 	}
 }
 

@@ -33,10 +33,10 @@ type group []service.Service
 // The context deadline is used to limit the time allotted to the operation.
 func (grp group) Startup(ctx context.Context) error {
 	// Start the microservices in parallel
-	startErrs := make(chan error, len(grp))
+	startErrs := make([]error, len(grp))
 	var wg sync.WaitGroup
 	var delay time.Duration
-	for _, s := range grp {
+	for i, s := range grp {
 		if s.IsStarted() {
 			continue
 		}
@@ -44,13 +44,15 @@ func (grp group) Startup(ctx context.Context) error {
 		go func(s service.Service, delay time.Duration) {
 			defer wg.Done()
 			time.Sleep(delay)
-			err := errors.New("'%s' failed to start", s.Hostname())
+			var err error
 			var tryAfter time.Duration
 			for {
 				select {
 				case <-ctx.Done():
-					// Failed to start in allotted time, return the last error
-					startErrs <- err
+					if err == nil {
+						err = ctx.Err()
+					}
+					startErrs[i] = errors.New("starting '%s'", s.Hostname(), err)
 					return
 				case <-time.After(tryAfter):
 					err = s.Startup(ctx)
@@ -64,14 +66,7 @@ func (grp group) Startup(ctx context.Context) error {
 		delay += time.Millisecond
 	}
 	wg.Wait()
-	close(startErrs)
-	var lastErr error
-	for e := range startErrs {
-		if e != nil {
-			lastErr = e
-		}
-	}
-	return lastErr
+	return errors.Join(startErrs...)
 }
 
 // Shutdown shuts down a group of microservices in parallel.

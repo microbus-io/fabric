@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
@@ -477,4 +478,49 @@ func TestConnector_DefragSweepExpiresStalledTransfer(t *testing.T) {
 	r2 := makeChunk(2, 3, strings.Repeat("2", 1024))
 	_, err = con.defragRequest(r2)
 	assert.Error(err)
+}
+
+// TestConnector_DefragExpiredTransferReachesCaller expires an admitted transfer while its fragments are held after
+// the ack, and asserts the dispatcher answers the caller with the reassembly error.
+func TestConnector_DefragExpiredTransferReachesCaller(t *testing.T) {
+	// No parallel - drives a breakpoint
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	server := New("defrag.expired.server")
+	server.Subscribe("Big",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("POST", "big"),
+		sub.Web(),
+	)
+	client := New("defrag.expired.client")
+
+	err := server.Startup(ctx)
+	assert.NoError(err)
+	defer server.Shutdown(ctx)
+	err = client.Startup(ctx)
+	assert.NoError(err)
+	defer client.Shutdown(ctx)
+
+	// Warmup flushes residual control traffic so the breakpoint catches only the measured request.
+	_, err = client.POST(ctx, "https://defrag.expired.server/big", []byte("warmup"))
+	assert.NoError(err)
+	client.maxFragmentSize = 128
+
+	server.seams.Break(checkpointAfterAck)
+	go func() {
+		if server.seams.WaitTimeout(ctx, checkpointAfterAck, time.Second) {
+			assert.Equal(1, server.requestDefrags.len())
+			server.requestDefrags.sweep(time.Now().Add(time.Hour), 0)
+		}
+		server.seams.Resume(checkpointAfterAck)
+	}()
+	body := []byte(utils.RandomIdentifier(int(client.maxFragmentSize)*2 + 16))
+	_, err = client.POST(ctx, "https://defrag.expired.server/big", body)
+	if assert.Error(err) {
+		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.Contains(err.Error(), "unknown or expired transfer")
+	}
 }

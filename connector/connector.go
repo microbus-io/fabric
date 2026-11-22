@@ -68,7 +68,7 @@ type Connector struct {
 
 	onStartup       service.StartupHandler
 	onShutdown      service.ShutdownHandler
-	lifetimeCtx     context.Context
+	lifetimeCtx     atomic.Pointer[context.Context]
 	ctxCancel       context.CancelFunc
 	pendingOps      atomic.Int32
 	onStartupCalled bool
@@ -153,7 +153,6 @@ func NewConnector() *Connector {
 		ackTimeout:        300 * time.Millisecond,
 		maxCallDepth:      64,
 		tickers:           map[string]*tickerCallback{},
-		lifetimeCtx:       context.Background(),
 		knownResponders:   lru.New[string, map[string]bool](64<<10, 24*time.Hour), // 64KB
 		postRequestData:   lru.New[string, string](256<<10, time.Minute),          // 256KB
 		localResponder:    lru.New[string, string](64<<10, 24*time.Hour),          // 64KB

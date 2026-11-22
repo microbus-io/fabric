@@ -806,6 +806,7 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 			template.Trailer = response.Trailer.Clone()
 			template.TransferEncoding = slices.Clone(response.TransferEncoding)
 			deliver(response)
+			c.seams.Checkpoint(c.Lifetime(), checkpointAfterResponseDelivery)
 			for {
 				duplicate := template
 				duplicate.Header = template.Header.Clone()
@@ -823,5 +824,6 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 		}
 	}
 	deliver(response)
+	c.seams.Checkpoint(c.Lifetime(), checkpointAfterResponseDelivery)
 	return nil
 }

@@ -435,3 +435,39 @@ func TestConnector_ParallelCancelOnError(t *testing.T) {
 	assert.True(canceled)
 	assert.True(dur < 4*time.Second)
 }
+
+func TestConnector_IsLocalNATS(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for _, local := range []string{
+		"nats://127.0.0.1:4222",
+		"nats://0.0.0.0:4222",
+		"nats://localhost:4222",
+		"nats://[::1]:4222",
+		"nats://user:pass@localhost:4222",
+		"nats://token@127.0.0.1:4222",
+		"tls://user:pass@0.0.0.0:4222",
+		"localhost:4222",
+		"user:pass@localhost:4222",
+		"localhost",
+		"nats://localhost",
+		"ws://localhost:8080/",
+		"NATS://LocalHost:4222",
+		"nats://nats.example.com:4222,nats://localhost:4222",
+		"nats://nats.example.com:4222, localhost:4222",
+	} {
+		assert.True(isLocalNATS(local), local)
+	}
+	for _, remote := range []string{
+		"nats://nats.example.com:4222",
+		"nats://user:pass@nats.example.com:4222",
+		"nats://localhost.example.com:4222",
+		"nats://mylocalhost:4222",
+		"nats://127.0.0.10:4222",
+		"nats://localhost:pass@nats.example.com:4222",
+		"wss://nats.example.com/localhost",
+		"localhost.example.com:4222",
+	} {
+		assert.False(isLocalNATS(remote), remote)
+	}
+}

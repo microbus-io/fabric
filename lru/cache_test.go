@@ -18,6 +18,7 @@ package lru
 
 import (
 	"math/rand/v2"
+	"sync"
 	"testing"
 	"time"
 
@@ -284,6 +285,33 @@ func TestLRU_DeletePredicate(t *testing.T) {
 		assert.Equal(i > 5, cache.Exists(i))
 	}
 
+	assert.True(integrity(cache))
+}
+
+func TestLRU_ConcurrentMaxAge(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	cache := New[int, int](100, time.Hour)
+	cache.Store(2000, 2000)
+	cache.Store(2001, 2001)
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		for i := range 1000 {
+			_ = cache.SetMaxAge(time.Duration(i%2+1) * time.Hour)
+		}
+	})
+	workers.Go(func() {
+		for i := range 1000 {
+			cache.Store(i, i)
+			cache.Load(i)
+		}
+	})
+	workers.Go(func() {
+		for i := range 1000 {
+			cache.LoadOrStore(-i, -i, MaxAge(30*time.Minute))
+		}
+	})
+	workers.Wait()
 	assert.True(integrity(cache))
 }
 
