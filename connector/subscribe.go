@@ -605,14 +605,8 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 				handlerErr = errors.New("", http.StatusUnauthorized)
 			}
 		} else {
-			// An empty requiredClaims still verifies the token's signature; "true"
-			// satisfies the claim evaluation unconditionally.
-			requiredClaims := s.RequiredClaims
-			if requiredClaims == "" {
-				requiredClaims = "true"
-			}
 			var claims jwt.MapClaims
-			claims, handlerErr = c.verifyToken(actor, requiredClaims)
+			claims, handlerErr = c.verifyToken(actor, s.RequiredClaims)
 			if handlerErr == nil {
 				ctx = logActorClaims(ctx, claims)
 				httpReq = httpReq.WithContext(ctx)
@@ -785,30 +779,75 @@ func (c *Connector) notifyOnNewSubs(subs ...*sub.Subscription) error {
 	return nil
 }
 
-// verifyToken verifies the signature of an actor JWT and evaluates requiredClaims against
+var (
+	actorTokenMethods        = []string{"EdDSA"}
+	testingActorTokenMethods = []string{"EdDSA", "none"}
+)
+
+// verifyToken verifies the signature of an actor JWT and evaluates requiredClaims, unless empty, against
 // its payload. On success it returns the verified claims, which the caller may cache for
 // downstream non-security uses such as logging.
 // If the kid is unknown, it fetches JWKS from the issuer host.
 func (c *Connector) verifyToken(token string, requiredClaims string) (jwt.MapClaims, error) {
-	// Get the alg and kid from the token's header
-	parsed, _, err := jwt.NewParser().ParseUnverified(token, jwt.MapClaims{})
+	validMethods := actorTokenMethods
+	if c.deployment == TESTING {
+		validMethods = testingActorTokenMethods
+	}
+	var fetchErr error
+	parsed, err := jwt.Parse(token, func(t *jwt.Token) (any, error) {
+		// Unsigned tokens (e.g. those minted by pub.Actor) are accepted only in TESTING
+		if t.Method.Alg() == "none" {
+			if c.deployment != TESTING {
+				return nil, jwt.ErrTokenUnverifiable
+			}
+			return jwt.UnsafeAllowNoneSignatureType, nil
+		}
+
+		kid, _ := t.Header["kid"].(string)
+		if kid == "" {
+			return nil, jwt.ErrTokenUnverifiable
+		}
+		claims, _ := t.Claims.(jwt.MapClaims)
+		issStr, _ := claims["iss"].(string)
+		_, issuerHost, ok := strings.Cut(issStr, "://")
+		if !ok {
+			issuerHost = issStr
+		}
+		// Pin issuer to the framework's known token services. The iss claim is a sanity gate,
+		// not a routing hint - keys are only ever fetched from the pinned hostnames.
+		switch issuerHost {
+		case "access.token.core", "bearer.token.core":
+		default:
+			return nil, jwt.ErrTokenUnverifiable
+		}
+
+		// Look up the public key, refresh cache if needed
+		key, found := c.lookupActorKey(issuerHost, kid)
+		if !found {
+			fetchErr = c.fetchActorKeys(issuerHost)
+			if fetchErr != nil {
+				return nil, fetchErr
+			}
+			key, found = c.lookupActorKey(issuerHost, kid)
+			if !found {
+				return nil, jwt.ErrTokenUnverifiable
+			}
+		}
+		return key, nil
+	}, jwt.WithValidMethods(validMethods))
 	if err != nil {
+		if fetchErr != nil {
+			return nil, errors.New("", http.StatusUnauthorized, fetchErr)
+		}
 		return nil, errors.New("", http.StatusUnauthorized)
 	}
-	alg, _ := parsed.Header["alg"].(string)
+	claims, ok := parsed.Claims.(jwt.MapClaims)
+	if !ok {
+		return nil, errors.New("", http.StatusUnauthorized)
+	}
 
-	// Unsigned tokens (e.g. those minted by pub.Actor) are accepted only in TESTING,
-	// where signing is impractical. Signature verification is skipped, but the claim
-	// evaluation below still runs - an unsigned token's payload must satisfy
-	// requiredClaims just like a signed one.
-	if alg == "none" {
-		if c.deployment != TESTING {
-			return nil, errors.New("", http.StatusUnauthorized)
-		}
-		claims, ok := parsed.Claims.(jwt.MapClaims)
-		if !ok {
-			return nil, errors.New("", http.StatusUnauthorized)
-		}
+	// Check the required claims against the access token's claims
+	if requiredClaims != "" {
 		satisfy, err := boolexp.Eval(requiredClaims, map[string]any(claims))
 		if err != nil {
 			return nil, errors.Trace(err)
@@ -816,60 +855,6 @@ func (c *Connector) verifyToken(token string, requiredClaims string) (jwt.MapCla
 		if !satisfy {
 			return nil, errors.New("", http.StatusForbidden)
 		}
-		return claims, nil
-	}
-
-	kid, _ := parsed.Header["kid"].(string)
-	if kid == "" {
-		return nil, errors.New("", http.StatusUnauthorized)
-	}
-
-	// Verify the token with the issuer
-	claims, ok := parsed.Claims.(jwt.MapClaims)
-	if !ok {
-		return nil, errors.New("", http.StatusUnauthorized)
-	}
-	issStr, _ := claims["iss"].(string)
-	_, issuerHost, ok := strings.Cut(issStr, "://")
-	if !ok {
-		issuerHost = issStr
-	}
-	// Pin issuer to the framework's known token services. The iss claim is a sanity gate,
-	// not a routing hint - keys are only ever fetched from the pinned hostnames.
-	switch issuerHost {
-	case "access.token.core", "bearer.token.core":
-	default:
-		return nil, errors.New("", http.StatusUnauthorized)
-	}
-
-	// Look up the public key, refresh cache if needed
-	key, found := c.lookupActorKey(issuerHost, kid)
-	if !found {
-		err = c.fetchActorKeys(issuerHost)
-		if err != nil {
-			return nil, errors.New("", http.StatusUnauthorized, err)
-		}
-		key, found = c.lookupActorKey(issuerHost, kid)
-		if !found {
-			return nil, errors.New("", http.StatusUnauthorized)
-		}
-	}
-
-	// Verify the JWT signature
-	_, err = jwt.Parse(token, func(t *jwt.Token) (any, error) {
-		return key, nil
-	}, jwt.WithValidMethods([]string{"EdDSA"}))
-	if err != nil {
-		return nil, errors.New("", http.StatusUnauthorized)
-	}
-
-	// Check the required claims against the access token's claims
-	satisfy, err := boolexp.Eval(requiredClaims, map[string]any(claims))
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	if !satisfy {
-		return nil, errors.New("", http.StatusForbidden)
 	}
 
 	return claims, nil

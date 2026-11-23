@@ -347,8 +347,8 @@ A present actor token is signature-verified on the receive path even when the en
 `requiredClaims`. The gate on the request path (`subscribe.go`) branches on whether a token is present, not on
 whether the endpoint gates itself: a missing token fails only when `requiredClaims` is non-empty, but a token that
 is present is always run through `verifyToken`, and a token that fails verification is rejected `401` before the
-handler runs. When `requiredClaims` is empty the connector passes the literal `"true"` as the expression so the
-claim evaluation inside `verifyToken` passes unconditionally while the signature check still executes.
+handler runs. When `requiredClaims` is empty, `verifyToken` still checks the signature and skips only the claim
+evaluation.
 
 This exists because signature verification and claim reads were otherwise decoupled: handlers read actor claims via
 `frame.IfActor` / `frame.ParseActor`, which parse with `ParseUnverified` (the `frame` package is a thin header
@@ -361,7 +361,29 @@ the actor from a verified bearer - so this specifically hardens peer-to-peer and
 
 ### `alg=none` JWTs in TESTING
 
-`verifyToken` accepts unsigned tokens (`alg=none`) only when `deployment == TESTING`. Required-claim evaluation still runs against the unsigned payload - TESTING relaxes the *signature* check, not the *authorization* check. This is what lets test code use `pub.Actor(claims)` without standing up a signing key.
+`verifyToken` accepts unsigned tokens (`alg=none`) only when `deployment == TESTING`. Only the signature check is
+skipped. An unsigned token goes through the same parser as a signed one, so its signature segment must be empty (as
+`pub.Actor` makes it), its `exp` and `nbf` claims, if present, must be numbers, and it must be neither expired nor
+not yet valid. Each of these failures is a `401`, decided before `requiredClaims` is evaluated against the payload.
+TESTING relaxes the *signature* check, not the *authorization* check. This is what lets test code use
+`pub.Actor(claims)` without standing up a signing key, as long as the claims carry no `exp` in the past.
+
+Two gates must both open for an unsigned token: `none` is among the parser's valid methods only in TESTING, and
+the key callback returns the jwt library's explicit `UnsafeAllowNoneSignatureType` opt-in only in TESTING. The
+gates are redundant on purpose, so tests observe the pair, not either gate alone.
+
+### One parse per verification
+
+`verifyToken` decodes the token once. The issuer pin, the `kid` lookup and the JWKS fetch run inside the jwt
+parser's key callback, which sees the header and claims before the signature is checked, so the claims
+`verifyToken` returns come from the same parse that verified the signature and the expiry. Decoding the token a
+second time, unverified, just to find its key would double the decoding work and the allocations, and would leave
+claims in hand before the signature was checked.
+
+The `requiredClaims` expression is evaluated from its text on every request rather than compiled when the
+subscription is registered. The Ed25519 signature check is nearly all of the cost of `verifyToken`
+(`BenchmarkConnector_VerifyToken`); evaluating a typical expression adds about 2%, and one with a `=~` regexp
+about 7%. A compiled form in `boolexp` would cost a rewrite of its evaluator for little gain.
 
 ### Configurator is disabled in TESTING
 
@@ -369,7 +391,9 @@ the actor from a verified bearer - so this specifically hardens peer-to-peer and
 
 ### JWKS fetch is debounced per issuer
 
-`verifyToken` resolves an actor token's `kid` to a public key, fetching JWKS on a cache miss. `fetchActorKeys`
+`verifyToken` resolves an actor token's `kid` to a public key, fetching JWKS on a cache miss. Only an EdDSA token
+with a `kid` from a pinned issuer can cause a fetch: the parser rejects other algorithms before the key callback
+runs, and the callback rejects a missing `kid` and an unpinned issuer before the lookup. `fetchActorKeys`
 debounces those fetches per issuer at `jwksFetchCooldown` (1s), so a flood of tokens carrying unrecognized kids
 cannot amplify one-to-one into bus calls to the token services on the auth hot path - reachable by any mesh peer,
 since a present actor token is verified even under empty `requiredClaims` (see "Actor tokens are verified whenever

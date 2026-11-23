@@ -2116,3 +2116,146 @@ func TestConnector_UnsignedTokenDeploymentGate(t *testing.T) {
 		assert.Equal(0, *entered)
 	})
 }
+
+// TestConnector_VerifyTokenRejections verifies that verifyToken rejects invalid, expired and not yet valid tokens
+// and tokens signed with an algorithm other than EdDSA in every deployment, and accepts an unsigned token only in
+// TESTING.
+func TestConnector_VerifyTokenRejections(t *testing.T) {
+	t.Parallel()
+
+	pub25519, priv25519, err := ed25519.GenerateKey(rand.Reader)
+	testarossa.NoError(t, err)
+	signedWithKid := func(method jwt.SigningMethod, key any, kid string, claims jwt.MapClaims) string {
+		claims["iss"] = "https://access.token.core"
+		token := jwt.NewWithClaims(method, claims)
+		if kid != "" {
+			token.Header["kid"] = kid
+		}
+		s, err := token.SignedString(key)
+		testarossa.NoError(t, err)
+		return s
+	}
+	signed := func(method jwt.SigningMethod, key any, claims jwt.MapClaims) string {
+		return signedWithKid(method, key, "kid1", claims)
+	}
+	unsigned := func(claims jwt.MapClaims) string {
+		s, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
+		testarossa.NoError(t, err)
+		return s
+	}
+	past := time.Now().Add(-time.Minute).Unix()
+	future := time.Now().Add(time.Hour).Unix()
+
+	for _, deployment := range []string{TESTING, LAB} {
+		t.Run(deployment, func(t *testing.T) {
+			assert := testarossa.For(t)
+			con := New("verify.token.connector")
+			err := con.SetDeployment(deployment)
+			assert.NoError(err)
+			con.actorKeys = map[string]map[string]ed25519.PublicKey{
+				"access.token.core": {"kid1": pub25519},
+			}
+
+			// A valid token is accepted with or without requiredClaims, which are evaluated when present
+			token := signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"roles": []string{"admin"}, "exp": future})
+			claims, err := con.verifyToken(token, "")
+			if assert.NoError(err) {
+				assert.Equal("https://access.token.core", claims["iss"])
+			}
+			_, err = con.verifyToken(token, "roles.admin")
+			assert.NoError(err)
+			_, err = con.verifyToken(token, "roles.viewer")
+			assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+
+			// A malformed expression fails closed
+			_, err = con.verifyToken(token, "(((")
+			assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
+
+			// Expired and not yet valid tokens are rejected
+			token = signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"exp": past})
+			_, err = con.verifyToken(token, "")
+			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+			token = signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"nbf": future})
+			_, err = con.verifyToken(token, "")
+			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+
+			// A token with an unknown kid triggers a JWKS fetch, whose failure is wrapped into the 401. A kid-less
+			// token, or one signed with another algorithm, is rejected before any fetch. The fault fires only
+			// once, so either would consume it if it reached the fetch.
+			con.seams.Inject(faultJWKSFetchErr("access.token.core"))
+			for _, token := range []string{
+				signedWithKid(jwt.SigningMethodEdDSA, priv25519, "", jwt.MapClaims{}),
+				signedWithKid(jwt.SigningMethodHS256, []byte(pub25519), "unknown", jwt.MapClaims{}),
+			} {
+				_, err = con.verifyToken(token, "")
+				if assert.Equal(http.StatusUnauthorized, errors.StatusCode(err)) {
+					assert.NotContains(err.Error(), "injected JWKS fetch failure")
+				}
+			}
+			token = signedWithKid(jwt.SigningMethodEdDSA, priv25519, "unknown", jwt.MapClaims{})
+			_, err = con.verifyToken(token, "")
+			if assert.Equal(http.StatusUnauthorized, errors.StatusCode(err)) {
+				assert.Contains(err.Error(), "injected JWKS fetch failure")
+			}
+
+			// An unsigned token is accepted only in TESTING, only with an empty signature, and only until it expires
+			token = unsigned(jwt.MapClaims{"roles": []string{"admin"}})
+			_, err = con.verifyToken(token, "roles.admin")
+			if deployment == TESTING {
+				assert.NoError(err)
+			} else {
+				assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+			}
+			_, err = con.verifyToken(token+"c2lnbmVk", "roles.admin")
+			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+			_, err = con.verifyToken(unsigned(jwt.MapClaims{"exp": past}), "")
+			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		})
+	}
+}
+
+func BenchmarkConnector_VerifyToken(b *testing.B) {
+	pub25519, priv25519, err := ed25519.GenerateKey(rand.Reader)
+	testarossa.NoError(b, err)
+	con := New("verify.token.connector")
+	con.actorKeys = map[string]map[string]ed25519.PublicKey{
+		"access.token.core": {"kid1": pub25519},
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss":   "https://access.token.core",
+		"sub":   "harry@hogwarts.edu",
+		"roles": []string{"wizard", "student"},
+		"exp":   time.Now().Add(time.Hour).Unix(),
+	})
+	token.Header["kid"] = "kid1"
+	signed, err := token.SignedString(priv25519)
+	testarossa.NoError(b, err)
+
+	cases := []struct {
+		name           string
+		requiredClaims string
+	}{
+		{"none", ""},
+		{"roles", "roles.student"},
+		{"regexp", `sub=~"@hogwarts\.edu$"`},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := con.verifyToken(signed, tc.requiredClaims)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+
+	// goos: darwin
+	// goarch: arm64
+	// pkg: github.com/microbus-io/fabric/connector
+	// cpu: Apple M1 Pro
+	// BenchmarkConnector_VerifyToken/none-10      	   26910	     44685 ns/op	    2173 B/op	      42 allocs/op
+	// BenchmarkConnector_VerifyToken/roles-10     	   26259	     45487 ns/op	    2631 B/op	      51 allocs/op
+	// BenchmarkConnector_VerifyToken/regexp-10    	   24844	     47882 ns/op	    5023 B/op	      76 allocs/op
+}
