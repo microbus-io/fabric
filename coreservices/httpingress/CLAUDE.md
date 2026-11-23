@@ -57,11 +57,11 @@ A retired server closes its listener at once, so the port can be rebound, and th
 closes it outright if it is still draining.
 
 The connector commits a new value before it invokes the change callback, and does not invoke the callback again for a
-value it already holds, so a port that fails because it is still in use would otherwise stay down after it frees up. `retryHTTPServers` applies the
-configs again in the background, every second and backing off to every 30 seconds, until every port listens or the
-microservice shuts down. Each attempt reads the current configs, so a newer change replaces the target. Startup still
-fails when a port cannot be bound (`TestHTTPIngress_PortInUse`): there are no working listeners to protect yet, and
-the platform's restart is the retry.
+value it already holds, so a port that fails because it is still in use would otherwise stay down after it frees up.
+`retryHTTPServers` applies the configs again in the background, every second and backing off to every 30 seconds,
+until every port listens or the microservice shuts down. Each attempt reads the current configs, so a newer change
+replaces the target. Startup still fails when a port cannot be bound (`TestHTTPIngress_PortInUse`): there are no
+working listeners to protect yet, and the platform's restart is the retry.
 
 `SecureRedirect` reads whether `:443` is actually listening with TLS, not whether the config asks for it, so `:80`
 does not redirect to a `:443` that failed to bind.
