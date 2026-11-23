@@ -101,6 +101,7 @@ followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the
 certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
 files are present. Port 80 is always plaintext.`),
 		cfg.DefaultValue(`8080`),
+		cfg.Validation(`str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$`),
 	)
 	svc.DefineConfig( // MARKER: RequestMemoryLimit
 		"RequestMemoryLimit",

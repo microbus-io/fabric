@@ -82,7 +82,7 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	m.Append(Logger, middleware.Logger(svc))
 	m.Append(Enter, middleware.NoOp()) // Marker
 	m.Append(SecureRedirect, middleware.SecureRedirect(func() bool {
-		return svc.secure443
+		return svc.secure443.Load()
 	}))
 	m.Append(CORS, middleware.Cors(func(r *http.Request, origin string) (allowed string, credentialed bool) {
 		if svc.credentialedOrigins[origin] {

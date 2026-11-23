@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 381
+const Version = 382
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -54,9 +54,10 @@ certificates; a bare port enables TLS only when its legacy httpingress-{port}-ce
 files are present. Port 80 is always plaintext.
 */
 var Ports = define.Config{ // MARKER: Ports
-	Value:    string(""),
-	Default:  "8080",
-	Callback: true,
+	Value:      string(""),
+	Default:    "8080",
+	Validation: `str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$`,
+	Callback:   true,
 }
 
 /*

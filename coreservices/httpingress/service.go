@@ -24,10 +24,12 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,14 +59,20 @@ The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
-	httpServers           map[int]*http.Server
+	listeners             map[int]*httpListener
+	retiring              map[*http.Server]bool
+	retiringWG            sync.WaitGroup
+	retrying              bool
+	retryCtx              context.Context
+	retryCancel           context.CancelFunc
+	retryWG               sync.WaitGroup
 	certs                 *httpx.CertStore
 	mux                   sync.Mutex
 	credentialedOrigins   map[string]bool
 	uncredentialedOrigins map[string]bool
 	allowedInternalPorts  map[int]bool
 	reqMemoryUsed         int64
-	secure443             bool
+	secure443             atomic.Bool
 	blockedPaths          map[string]bool
 	middleware            *middleware.Chain
 	handler               connector.HTTPHandler
@@ -109,7 +117,13 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.certs = httpx.NewCertStore("", svc)
 	svc.certs.Load(ctx)
 
-	err = svc.startHTTPServers(ctx)
+	svc.mux.Lock()
+	svc.retryCtx, svc.retryCancel = context.WithCancel(svc.Lifetime())
+	svc.retrying = false
+	svc.listeners = map[int]*httpListener{}
+	svc.retiring = map[*http.Server]bool{}
+	err = svc.applyHTTPServers(ctx)
+	svc.mux.Unlock()
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -133,6 +147,12 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	svc.mux.Lock()
+	if svc.retryCancel != nil {
+		svc.retryCancel()
+	}
+	svc.mux.Unlock()
+	svc.retryWG.Wait()
 	err = svc.stopHTTPServers(ctx)
 	if err != nil {
 		return errors.Trace(err)
@@ -159,39 +179,226 @@ certificates; a bare port enables TLS only when its legacy httpingress-{port}-ce
 files are present. Port 80 is always plaintext.
 */
 func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
-	return svc.restartHTTPServers(ctx)
+	return svc.updateHTTPServers(ctx)
 }
 
-// restartHTTPServers stops and then restarts the HTTP servers.
-func (svc *Service) restartHTTPServers(ctx context.Context) (err error) {
-	svc.stopHTTPServers(ctx)
-	err = svc.startHTTPServers(ctx)
+// listenerSpec is the configuration of the HTTP server listening on one port.
+type listenerSpec struct {
+	port              int
+	tls               bool
+	readHeaderTimeout time.Duration
+	readTimeout       time.Duration
+	writeTimeout      time.Duration
+}
+
+// httpListener is an HTTP server listening on one port.
+type httpListener struct {
+	spec     listenerSpec
+	server   *http.Server
+	listener net.Listener
+}
+
+// updateHTTPServers applies a change to the configs of the HTTP servers. The ports that can be listened on are
+// activated even when others cannot, and those that failed are retried in the background until they succeed.
+func (svc *Service) updateHTTPServers(ctx context.Context) (err error) {
+	svc.mux.Lock()
+	defer svc.mux.Unlock()
+	if svc.listeners == nil {
+		return nil // Not running
+	}
+	err = svc.applyHTTPServers(ctx)
 	if err != nil {
+		svc.retryHTTPServers()
 		return errors.Trace(err)
 	}
 	return nil
 }
 
-// stopHTTPServers stops the running HTTP servers.
+// applyHTTPServers brings the running HTTP servers in line with the configs. A server whose configuration is
+// unchanged keeps running, the others are retired, and the missing ones are started. A port that cannot be listened
+// on does not prevent the other ports from starting. svc.mux must be held.
+func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
+	specs, err := parsePorts(svc.Ports())
+	if err != nil {
+		return errors.Trace(err)
+	}
+	desired := make(map[int]listenerSpec, len(specs))
+	for _, s := range specs {
+		desired[s.port] = listenerSpec{
+			port:              s.port,
+			tls:               s.tls,
+			readHeaderTimeout: svc.ReadHeaderTimeout(),
+			readTimeout:       svc.ReadTimeout(),
+			writeTimeout:      svc.WriteTimeout(),
+		}
+	}
+	for port, l := range svc.listeners {
+		if desired[port] != l.spec {
+			svc.retireHTTPServer(ctx, l)
+			delete(svc.listeners, port)
+		}
+	}
+	var failedPorts []string
+	var failures []any
+	for _, port := range slices.Sorted(maps.Keys(desired)) {
+		if svc.listeners[port] != nil {
+			continue
+		}
+		l, err := svc.startHTTPServer(ctx, desired[port])
+		if err != nil {
+			failedPorts = append(failedPorts, strconv.Itoa(port))
+			failures = append(failures, err)
+			continue
+		}
+		svc.listeners[port] = l
+	}
+	// SecureRedirect redirects :80 to :443 only when 443 is listening with TLS
+	l443 := svc.listeners[443]
+	svc.secure443.Store(l443 != nil && l443.spec.tls)
+	if len(failedPorts) > 0 {
+		args := append([]any{strings.Join(failedPorts, ", ")}, failures...)
+		return errors.New("failed to listen on port %s", args...)
+	}
+	return nil
+}
+
+// startHTTPServer starts an HTTP server listening on the port of the spec.
+func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *httpListener, err error) {
+	// https://pkg.go.dev/net/http?utm_source=godoc#Server
+	httpServer := &http.Server{
+		Addr:              ":" + strconv.Itoa(spec.port),
+		Handler:           svc,
+		ReadHeaderTimeout: spec.readHeaderTimeout,
+		ReadTimeout:       spec.readTimeout,
+		WriteTimeout:      spec.writeTimeout,
+		ErrorLog:          newHTTPLogger(svc),
+	}
+	if spec.tls {
+		httpServer.TLSConfig = &tls.Config{
+			GetCertificate: svc.certs.GetCertificate(spec.port),
+		}
+	}
+	// Bind synchronously so a bind error (e.g. the port is already in use) surfaces here
+	// deterministically, rather than racing a fixed timer for it to appear on a channel.
+	listener, err := net.Listen("tcp", httpServer.Addr)
+	if err != nil {
+		svc.LogError(ctx, "Starting HTTP listener",
+			"error", err,
+			"port", spec.port,
+			"secure", spec.tls,
+		)
+		return nil, errors.Trace(err)
+	}
+	svc.LogInfo(ctx, "Started HTTP listener",
+		"port", spec.port,
+		"secure", spec.tls,
+	)
+	go func() {
+		var e error
+		if spec.tls {
+			e = httpServer.ServeTLS(listener, "", "")
+		} else {
+			e = httpServer.Serve(listener)
+		}
+		// Closing the server, or closing the listener to retire it, is not a failure
+		if e != nil && !errors.Is(e, http.ErrServerClosed) && !errors.Is(e, net.ErrClosed) {
+			svc.LogError(ctx, "Serving HTTP listener",
+				"error", e,
+				"port", spec.port,
+				"secure", spec.tls,
+			)
+		}
+	}()
+	return &httpListener{spec: spec, server: httpServer, listener: listener}, nil
+}
+
+// retireHTTPServer frees the port of a server right away, and lets the requests in flight on it complete within
+// the server's write timeout. svc.mux must be held.
+func (svc *Service) retireHTTPServer(ctx context.Context, l *httpListener) {
+	l.listener.Close()
+	svc.retiring[l.server] = true
+	svc.retiringWG.Add(1)
+	go func() {
+		defer svc.retiringWG.Done()
+		drainCtx, cancel := context.WithTimeout(context.Background(), l.spec.writeTimeout)
+		defer cancel()
+		err := l.server.Shutdown(drainCtx)
+		if errors.Is(err, context.DeadlineExceeded) {
+			l.server.Close()
+		}
+		svc.mux.Lock()
+		delete(svc.retiring, l.server)
+		svc.mux.Unlock()
+	}()
+	svc.LogInfo(ctx, "Stopped HTTP listener",
+		"port", l.spec.port,
+		"secure", l.spec.tls,
+	)
+}
+
+// retryHTTPServers applies the configs of the HTTP servers in the background until every port is listening, with
+// an increasing delay between attempts. svc.mux must be held.
+func (svc *Service) retryHTTPServers() {
+	if svc.retrying || svc.retryCtx == nil {
+		return
+	}
+	svc.retrying = true
+	ctx := svc.retryCtx
+	svc.retryWG.Add(1)
+	go func() {
+		defer svc.retryWG.Done()
+		delay := time.Second
+		for {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			svc.mux.Lock()
+			if svc.listeners == nil {
+				svc.retrying = false
+				svc.mux.Unlock()
+				return
+			}
+			err := svc.applyHTTPServers(ctx)
+			if err == nil {
+				svc.retrying = false
+				svc.mux.Unlock()
+				svc.LogInfo(ctx, "Started all HTTP listeners")
+				return
+			}
+			svc.mux.Unlock()
+			delay = min(delay*2, 30*time.Second)
+		}
+	}()
+}
+
+// stopHTTPServers closes the HTTP servers, including those still completing requests after being retired.
 func (svc *Service) stopHTTPServers(ctx context.Context) (err error) {
 	svc.mux.Lock()
-	defer svc.mux.Unlock()
 	var lastErr error
-	for httpPort, httpServer := range svc.httpServers {
-		err = httpServer.Close() // Not a graceful shutdown
+	for port, l := range svc.listeners {
+		err = l.server.Close() // Not a graceful shutdown
 		if err != nil {
 			lastErr = errors.Trace(err)
 			svc.LogError(ctx, "Stopping HTTP listener",
-				"port", httpPort,
+				"port", port,
 				"error", lastErr,
 			)
 		} else {
 			svc.LogInfo(ctx, "Stopped HTTP listener",
-				"port", httpPort,
+				"port", port,
 			)
 		}
 	}
-	svc.httpServers = map[int]*http.Server{}
+	svc.listeners = nil
+	for server := range svc.retiring {
+		server.Close()
+	}
+	svc.mux.Unlock()
+	svc.retiringWG.Wait()
 	return lastErr
 }
 
@@ -213,32 +420,41 @@ func portCertExists(port, prefix string) bool {
 	return true
 }
 
+// isPortsSpace reports whether r separates the fields of a Ports entry, the same characters as \s in the config's
+// validation rule.
+func isPortsSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r'
+}
+
 // parsePorts parses the Ports config grammar: a comma-separated list where each entry is a port
 // optionally followed by a "tls" marker, e.g. "80, 443 tls, 8080". A bare port keeps legacy
 // behavior: TLS iff its legacy port-named cert/key files are present. Port 80 is always plaintext
-// and an explicit "80 tls" is a startup error. Any other marker is ignored.
+// and an explicit "80 tls" is an error. Any other marker is ignored. A port listed more than once
+// yields a single spec, with TLS if any of its entries enables it.
 func parsePorts(value string) (specs []portSpec, err error) {
+	index := map[int]int{}
 	for _, entry := range strings.Split(value, ",") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
+		fields := strings.FieldsFunc(entry, isPortsSpace)
+		if len(fields) == 0 {
 			continue
 		}
-		fields := strings.Fields(entry)
 		portInt, convErr := strconv.Atoi(fields[0])
 		if convErr != nil || portInt < 1 || portInt > 65535 {
 			return nil, errors.New("invalid port '%s'", fields[0])
 		}
-		markers := map[string]bool{}
-		for i := 1; i < len(fields); i++ {
-			markers[strings.ToLower(fields[i])] = true
+		marked := false
+		for _, marker := range fields[1:] {
+			if strings.EqualFold(marker, "tls") {
+				marked = true
+			}
 		}
 		secure := false
 		switch {
 		case portInt == 80:
-			if markers["tls"] {
+			if marked {
 				return nil, errors.New("port 80 cannot be TLS")
 			}
-		case markers["tls"]:
+		case marked:
 			secure = true
 		default:
 			// Bare port: TLS iff a port-named cert and key pair is present. Mirrors the
@@ -246,81 +462,14 @@ func parsePorts(value string) (specs []portSpec, err error) {
 			// legacy "httpingress-{port}-..." form for backward compatibility.
 			secure = portCertExists(fields[0], "") || portCertExists(fields[0], "httpingress-")
 		}
+		if i, ok := index[portInt]; ok {
+			specs[i].tls = specs[i].tls || secure
+			continue
+		}
+		index[portInt] = len(specs)
 		specs = append(specs, portSpec{port: portInt, tls: secure})
 	}
 	return specs, nil
-}
-
-// startHTTPServers starts the HTTP servers for each of the designated ports.
-func (svc *Service) startHTTPServers(ctx context.Context) (err error) {
-	svc.mux.Lock()
-	defer svc.mux.Unlock()
-	svc.httpServers = map[int]*http.Server{}
-
-	specs, err := parsePorts(svc.Ports())
-	if err != nil {
-		svc.LogError(ctx, "Starting HTTP listener", "error", err)
-		return errors.Trace(err)
-	}
-
-	// secure443 drives the SecureRedirect middleware: redirect :80 -> :443 only when 443 is TLS.
-	svc.secure443 = false
-	for _, s := range specs {
-		if s.port == 443 && s.tls {
-			svc.secure443 = true
-		}
-	}
-
-	for _, s := range specs {
-		// https://pkg.go.dev/net/http?utm_source=godoc#Server
-		httpServer := &http.Server{
-			Addr:              ":" + strconv.Itoa(s.port),
-			Handler:           svc,
-			ReadHeaderTimeout: svc.ReadHeaderTimeout(),
-			ReadTimeout:       svc.ReadTimeout(),
-			WriteTimeout:      svc.WriteTimeout(),
-			ErrorLog:          newHTTPLogger(svc),
-		}
-		if s.tls {
-			httpServer.TLSConfig = &tls.Config{
-				GetCertificate: svc.certs.GetCertificate(s.port),
-			}
-		}
-		svc.httpServers[s.port] = httpServer
-
-		// Bind synchronously so a bind error (e.g. the port is already in use) surfaces here
-		// deterministically, rather than racing a fixed timer for it to appear on a channel.
-		listener, err := net.Listen("tcp", httpServer.Addr)
-		if err != nil {
-			svc.LogError(ctx, "Starting HTTP listener",
-				"error", err,
-				"port", s.port,
-				"secure", s.tls,
-			)
-			return errors.Trace(err)
-		}
-		svc.LogInfo(ctx, "Started HTTP listener",
-			"port", s.port,
-			"secure", s.tls,
-		)
-		go func() {
-			var e error
-			if s.tls {
-				e = httpServer.ServeTLS(listener, "", "")
-			} else {
-				e = httpServer.Serve(listener)
-			}
-			// A Close during shutdown surfaces as ErrServerClosed, which is not a failure.
-			if e != nil && !errors.Is(e, http.ErrServerClosed) {
-				svc.LogError(ctx, "Serving HTTP listener",
-					"error", e,
-					"port", s.port,
-					"secure", s.tls,
-				)
-			}
-		}()
-	}
-	return nil
 }
 
 // ServeHTTP forwards incoming HTTP requests to the appropriate microservice.
@@ -711,7 +860,7 @@ OnChangedReadTimeout is called when the ReadTimeout config property changes.
 ReadTimeout specifies the timeout for fully reading a request.
 */
 func (svc *Service) OnChangedReadTimeout(ctx context.Context) (err error) { // MARKER: ReadTimeout
-	return svc.restartHTTPServers(ctx)
+	return svc.updateHTTPServers(ctx)
 }
 
 /*
@@ -720,7 +869,7 @@ OnChangedWriteTimeout is called when the WriteTimeout config property changes.
 WriteTimeout specifies the timeout for fully writing the response to a request.
 */
 func (svc *Service) OnChangedWriteTimeout(ctx context.Context) (err error) { // MARKER: WriteTimeout
-	return svc.restartHTTPServers(ctx)
+	return svc.updateHTTPServers(ctx)
 }
 
 /*
@@ -729,7 +878,7 @@ OnChangedReadHeaderTimeout is called when the ReadHeaderTimeout config property 
 ReadHeaderTimeout specifies the timeout for fully reading the header of a request.
 */
 func (svc *Service) OnChangedReadHeaderTimeout(ctx context.Context) (err error) { // MARKER: ReadHeaderTimeout
-	return svc.restartHTTPServers(ctx)
+	return svc.updateHTTPServers(ctx)
 }
 
 /*

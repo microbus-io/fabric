@@ -38,6 +38,48 @@ A port is either TLS or plaintext. There is no third "serve plaintext vs redirec
 
 The config name and the meaning of a bare port number are unchanged, and old values parse byte-identically. This is deliberate: the config lives in the production deployment (possibly via env or operator overrides outside the repo), while any migration tooling runs on a developer's checkout. A rename or a silent semantic change to an existing config would therefore be an unmigrate-able silent failure. The `tls` marker is purely additive opt-in; a bare port still enables TLS only when its legacy `httpingress-{port}-cert.pem` and `-key.pem` files are present.
 
+### Live changes to the listeners move toward the config, port by port
+
+`Ports`, `ReadTimeout`, `WriteTimeout` and `ReadHeaderTimeout` can change while the ingress runs. A valid config is
+the target even when the ingress cannot fully act on it. The ingress never falls back to an earlier config that
+worked: that would leave the running ingress disagreeing with the configuration, with only a log line to show it, and
+the next restart would apply the config anyway, at a time nobody connects with the change. A valid config that breaks
+things should break them now.
+
+`applyHTTPServers` compares each port's desired spec (TLS and the three timeouts) with the server running on it. An
+unchanged server keeps running. A removed or changed one is retired, and a missing one is started. A port that cannot
+be bound does not stop the others, and the error names every port that failed. `net/http` reads its timeouts from
+plain struct fields on each connection, so a timeout change cannot be applied to a running server and replaces every
+server. The gap on a port is the time between closing the old listener and binding the new one.
+
+A retired server closes its listener at once, so the port can be rebound, and then shuts down gracefully within its
+`WriteTimeout`, which already bounds every request it serves. Requests in flight on it complete, and `OnShutdown`
+closes it outright if it is still draining.
+
+The connector commits a new value before it invokes the change callback, and does not invoke the callback again for a
+value it already holds, so a port that fails because it is still in use would otherwise stay down after it frees up. `retryHTTPServers` applies the
+configs again in the background, every second and backing off to every 30 seconds, until every port listens or the
+microservice shuts down. Each attempt reads the current configs, so a newer change replaces the target. Startup still
+fails when a port cannot be bound (`TestHTTPIngress_PortInUse`): there are no working listeners to protect yet, and
+the platform's restart is the retry.
+
+`SecureRedirect` reads whether `:443` is actually listening with TLS, not whether the config asks for it, so `:80`
+does not redirect to a `:443` that failed to bind.
+
+### `Ports` is validated by a rule that mirrors the parser
+
+The `Ports` config has a `str` validation rule that accepts exactly the values `parsePorts` accepts, so a value that
+passes validation never fails in the change callback. `TestHttpingress_PortsValidation` compares the two on edge
+cases and on random strings, so a change to either one must be made in both. A value that fails validation is
+handled by the connector's uniform rule: a refresh logs a warning and applies the default, and startup does the same
+rather than refusing to start. A port listed more than once is a single listener, with TLS if any of its entries asks
+for it, because a duplicate is redundant rather than contradictory.
+
+The rule is a regular expression rather than a structured config value (`[]PortSpec`) because of the compatibility
+commitment above: every deployed value is a plain list, and a JSON value would invalidate all of them. The parser
+splits fields on the same ASCII whitespace as `\s` and compares the marker with `strings.EqualFold`, which folds case
+the way the rule's `(?i)` does, so the two agree on every input rather than only on typical ones.
+
 ### Internal-port firewall is default-deny with a tunable allowlist
 
 The ingress is a generic forwarder whose source-derived NATS ACL collapses to a wildcard `safe.*` grant by construction, so the ACL layer cannot constrain which internal ports it reaches. That makes the ingress's own port filter the load-bearing structural control for the framework's claim-less ACL-only admin endpoints. The implementation is the `AllowedInternalPorts` config plus a hard floor for `:666` and `:888`:

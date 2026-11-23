@@ -17,10 +17,14 @@ limitations under the License.
 package httpingress
 
 import (
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/microbus-io/fabric/cfg"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -61,6 +65,46 @@ func TestHttpingress_ParsePorts(t *testing.T) {
 	assert.Error(err)
 	_, err = parsePorts("70000")
 	assert.Error(err)
+
+	// A port listed more than once is one listener, TLS if any entry asks for it.
+	specs, err = parsePorts("443, 8080, 443 tls, 8080")
+	if assert.NoError(err) {
+		assert.Equal([]portSpec{{443, true}, {8080, false}}, specs)
+	}
+}
+
+// TestHttpingress_PortsValidation verifies that the validation rule of the Ports config accepts exactly the values
+// that parsePorts accepts, so a value that passes validation never fails to parse in the change callback.
+func TestHttpingress_PortsValidation(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	rule := httpingressapi.Ports.Validation
+	agree := func(value string) {
+		_, err := parsePorts(value)
+		assert.Equal(err == nil, cfg.Validate(rule, value), "value %q", value)
+	}
+	for _, value := range []string{
+		"", " ", ",", " , ,", "8080", "80, 443 tls, 8080", " , 80 , 443  TLS , 8080 ,", "443\ttls\n,8080",
+		"1", "65535", "0", "65536", "99999", "080", "+443", "+0080", "-80", "+", "00", "0065535",
+		"80 tls", "80 TLS", "80 tLs", "080 tls", "+80 tls", "80 ssl", "80 tl", "80 tlsx", "80 xtls", "80 t", "80 tlS x",
+		"80 x tls", "80 ſ", "80 tlſ", "443 tlſ", "800 tls", "8 tls", "81 tls", "443 tls extra", "tls 443", "443,,80",
+		"abc", "44 3", "4 43", "443 tls", "443\vtls", "80 tls", "1,2,3,4,5,6,7,8,9,10",
+	} {
+		agree(value)
+	}
+
+	// Random values over an alphabet that stresses the grammar's edges
+	alphabet := []string{"0", "1", "4", "6", "8", "5", "9", "+", "-", " ", "\t", ",", "t", "l", "s", "T", "L", "S", "x",
+		"ſ", " ", "\v", "80", "443", "tls", "65535", "65536"}
+	r := rand.New(rand.NewPCG(1, 2))
+	for range 50000 {
+		var sb strings.Builder
+		for range r.IntN(10) {
+			sb.WriteString(alphabet[r.IntN(len(alphabet))])
+		}
+		agree(sb.String())
+	}
 }
 
 // TestHttpingress_ParsePortsLegacyCert exercises the bare-port TLS auto-detection, which os.Stats

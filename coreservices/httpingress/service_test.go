@@ -25,6 +25,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -1018,19 +1019,109 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
+		connector.New("reload.ports").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Ok",
+				func(w http.ResponseWriter, r *http.Request) error {
+					w.Write([]byte("ok"))
+					return nil
+				},
+				sub.At("GET", "ok"),
+				sub.Web(),
+			)
+			return nil
+		}),
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	// Each request dials anew, so it reaches whichever server listens on the port at the time
+	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	serves := func(port int) bool {
+		res, err := httpClient.Get(fmt.Sprintf("http://localhost:%d/reload.ports/ok", port))
+		if err != nil {
+			return false
+		}
+		defer res.Body.Close()
+		return res.StatusCode == http.StatusOK
+	}
+	serverOn := func(port int) *http.Server {
+		svc.mux.Lock()
+		defer svc.mux.Unlock()
+		if l := svc.listeners[port]; l != nil {
+			return l.server
+		}
+		return nil
+	}
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+	t.Run("add_and_remove_ports", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-			err := svc.SetPorts(value)
-			assert.NoError(err)
-		})
-	*/
+		err := svc.SetPorts("40914, 40931")
+		assert.NoError(err)
+		assert.True(serves(40914))
+		assert.True(serves(40931))
+
+		err = svc.SetPorts("40931")
+		assert.NoError(err)
+		assert.False(serves(40914))
+		assert.True(serves(40931))
+	})
+
+	t.Run("unchanged_port_keeps_its_server", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		before := serverOn(40931)
+		err := svc.SetPorts("40931, 40932")
+		assert.NoError(err)
+		assert.True(before != nil && before == serverOn(40931))
+		assert.True(serves(40932))
+	})
+
+	t.Run("duplicate_port_is_one_listener", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetPorts("40931, 40931")
+		assert.NoError(err)
+		assert.True(serves(40931))
+		assert.False(serves(40932))
+	})
+
+	t.Run("invalid_value_is_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetPorts("40931, 99999")
+		assert.Error(err)
+		assert.Equal("40931, 40931", svc.Ports())
+		assert.True(serves(40931))
+	})
+
+	t.Run("busy_port_does_not_block_the_others", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		blocker, err := net.Listen("tcp", ":40933")
+		if !assert.NoError(err) {
+			return
+		}
+		err = svc.SetPorts("40932, 40933")
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "40933")
+		}
+		assert.True(serves(40932))
+		assert.False(serves(40931))
+		assert.Nil(serverOn(40933))
+
+		// The port is retried in the background once it is free
+		blocker.Close()
+		bound := false
+		for deadline := time.Now().Add(10 * time.Second); !bound && time.Now().Before(deadline); {
+			bound = serverOn(40933) != nil
+			if !bound {
+				time.Sleep(50 * time.Millisecond)
+			}
+		}
+		assert.True(bound)
+		assert.True(serves(40933))
+		assert.True(serves(40932))
+	})
 }
 
 func TestHTTPIngress_OnChangedAllowedOrigins(t *testing.T) { // MARKER: AllowedOrigins
@@ -1125,24 +1216,74 @@ func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 	svc := NewService()
 	svc.SetPorts("40917") // Avoid contention on the default port with parallel tests
 
+	entered := make(chan bool)
+	release := make(chan bool)
+
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
+		connector.New("reload.timeout").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Slow",
+				func(w http.ResponseWriter, r *http.Request) error {
+					entered <- true
+					<-release
+					w.Write([]byte("done"))
+					return nil
+				},
+				sub.At("GET", "slow"),
+				sub.Web(),
+			)
+			c.Subscribe("Ok",
+				func(w http.ResponseWriter, r *http.Request) error {
+					w.Write([]byte("ok"))
+					return nil
+				},
+				sub.At("GET", "ok"),
+				sub.Web(),
+			)
+			return nil
+		}),
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	httpClient := http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+	t.Run("in_flight_request_completes_on_the_retired_server", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-			err := svc.SetReadTimeout(value)
-			assert.NoError(err)
-		})
-	*/
+		type result struct {
+			body string
+			err  error
+		}
+		done := make(chan result, 1)
+		go func() {
+			res, err := httpClient.Get("http://localhost:40917/reload.timeout/slow")
+			if err != nil {
+				done <- result{err: err}
+				return
+			}
+			defer res.Body.Close()
+			b, err := io.ReadAll(res.Body)
+			done <- result{body: string(b), err: err}
+		}()
+		<-entered
+
+		// The new timeout replaces the server on the port while the request is in flight
+		err := svc.SetReadTimeout(2 * time.Minute)
+		assert.NoError(err)
+		res, err := httpClient.Get("http://localhost:40917/reload.timeout/ok")
+		if assert.NoError(err) {
+			res.Body.Close()
+			assert.Equal(http.StatusOK, res.StatusCode)
+		}
+
+		close(release)
+		r := <-done
+		assert.NoError(r.err)
+		assert.Equal("done", r.body)
+	})
 }
 
 func TestHTTPIngress_OnChangedWriteTimeout(t *testing.T) { // MARKER: WriteTimeout
