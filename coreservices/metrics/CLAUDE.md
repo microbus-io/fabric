@@ -48,7 +48,9 @@ exposition from a single scrape target, and one more reason OTLP push is the rec
 Partial collection is explicit, and comes in two forms:
 
 - A replica that errors, answers with a non-200 status (501 when its Prometheus exporter is disabled), or sends a
-  body that fails to decode is left out whole and logged. The scrape still succeeds with the other replicas, so one
+  body that fails to decode or holds a family that cannot be rendered as text is left out whole and logged. A family
+  can decode and still be unrenderable, for example one declared a gauge that carries a counter, and the text
+  encoder would then fail the scrape part way through, losing the healthy replicas too. The scrape still succeeds with the other replicas, so one
   bad replica never blinds the scrape of the whole mesh; its absence shows as missing `id` series. A body that fails
   partway is discarded rather than merged, so a replica's series are either all present or all absent.
 - A family whose type differs from the family already merged under its name is left out for that replica and

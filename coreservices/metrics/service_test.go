@@ -30,6 +30,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
@@ -337,6 +338,24 @@ up{id="b"} 1
 
 	// A response that cannot be decoded is rejected whole
 	_, err := decodeFamilies(strings.NewReader("# TYPE x counter\nx{id=\"a\" 1\n"), expfmt.FmtText)
+	assert.Error(err)
+
+	// So is one that decodes but holds a family that cannot be rendered as text
+	var buf bytes.Buffer
+	encoder := expfmt.NewEncoder(&buf, expfmt.NewFormat(expfmt.TypeProtoDelim))
+	err = encoder.Encode(&dto.MetricFamily{
+		Name:   proto.String("healthy"),
+		Type:   dto.MetricType_GAUGE.Enum(),
+		Metric: []*dto.Metric{{Gauge: &dto.Gauge{Value: proto.Float64(1)}}},
+	})
+	assert.NoError(err)
+	err = encoder.Encode(&dto.MetricFamily{
+		Name:   proto.String("mislabeled"),
+		Type:   dto.MetricType_GAUGE.Enum(),
+		Metric: []*dto.Metric{{Counter: &dto.Counter{Value: proto.Float64(1)}}},
+	})
+	assert.NoError(err)
+	_, err = decodeFamilies(&buf, expfmt.NewFormat(expfmt.TypeProtoDelim))
 	assert.Error(err)
 }
 

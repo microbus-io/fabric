@@ -213,6 +213,7 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 }
 
 // decodeFamilies reads all the metric families in a replica's metrics response.
+// It rejects the response if any of its families cannot be rendered as text.
 func decodeFamilies(r io.Reader, format expfmt.Format) (families []*dto.MetricFamily, err error) {
 	decoder := expfmt.NewDecoder(r, format)
 	for {
@@ -221,6 +222,13 @@ func decodeFamilies(r io.Reader, format expfmt.Format) (families []*dto.MetricFa
 		if errors.Is(err, io.EOF) {
 			return families, nil
 		}
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		if len(mf.GetMetric()) == 0 {
+			continue
+		}
+		_, err = expfmt.MetricFamilyToText(io.Discard, mf)
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
