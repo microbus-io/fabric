@@ -381,6 +381,7 @@ func (svc *Service) stopHTTPServers(ctx context.Context) (err error) {
 	var lastErr error
 	for port, l := range svc.listeners {
 		err = l.server.Close() // Not a graceful shutdown
+		l.listener.Close()     // Free the port even if the server has yet to begin serving on it
 		if err != nil {
 			lastErr = errors.Trace(err)
 			svc.LogError(ctx, "Stopping HTTP listener",

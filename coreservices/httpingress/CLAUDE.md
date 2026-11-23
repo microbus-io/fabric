@@ -54,7 +54,10 @@ server. The gap on a port is the time between closing the old listener and bindi
 
 A retired server closes its listener at once, so the port can be rebound, and then shuts down gracefully within its
 `WriteTimeout`, which already bounds every request it serves. Requests in flight on it complete, and `OnShutdown`
-closes it outright if it is still draining.
+closes it outright if it is still draining. Stopping the servers likewise closes each listener as well as its server.
+`http.Server.Close` closes only the listeners `Serve` has registered, and `Serve` runs on a goroutine of its own, so a
+server stopped right after it started would otherwise keep its port bound until that goroutine ran, and an immediate
+restart would fail to bind it (`TestHTTPIngress_StopReleasesPorts`).
 
 The connector commits a new value before it invokes the change callback, and does not invoke the callback again for a
 value it already holds, so a port that fails because it is still in use would otherwise stay down after it frees up.

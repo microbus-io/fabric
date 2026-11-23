@@ -1504,6 +1504,45 @@ func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	assert.False(found, "key1 must be evicted once the issuer stops publishing it")
 }
 
+// TestHTTPIngress_StopReleasesPorts verifies that stopping the HTTP servers frees their ports at once, even when a
+// server has yet to begin serving on its listener.
+func TestHTTPIngress_StopReleasesPorts(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	svc := NewService()
+	svc.SetPorts("40961")
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	spec := listenerSpec{port: 40962}
+	for range 20 {
+		// Stop right after starting, before the serving goroutine is likely to have run
+		svc.mux.Lock()
+		l, err := svc.startHTTPServer(ctx, spec)
+		if err == nil {
+			if svc.listeners == nil {
+				svc.listeners = map[int]*httpListener{}
+			}
+			svc.listeners[spec.port] = l
+		}
+		svc.mux.Unlock()
+		if !assert.NoError(err) {
+			return
+		}
+		svc.stopHTTPServers(ctx)
+
+		// The port is free as soon as the stop returns
+		rebound, err := net.Listen("tcp", ":40962")
+		if !assert.NoError(err) {
+			return
+		}
+		rebound.Close()
+	}
+}
+
 // TestHTTPIngress_PortInUse verifies that startHTTPServers reports a bind failure rather than
 // falsely reporting a healthy start. A first ingress binds :4040; a second ingress on the same
 // port must fail Startup because the bind (net.Listen) now surfaces synchronously.
