@@ -140,21 +140,22 @@ func (app *Application) Startup(ctx context.Context) error {
 }
 
 // Shutdown shuts down all started microservices included in this app in the reverse order of their starting up.
-// If an error is returned, there is no guarantee as to the state of the microservices:
-// some microservices may have been shut down while others not.
+// A microservice that fails to shut down does not stop the others from shutting down.
+// The returned error joins the error of each microservice that failed, naming its hostname.
 // The context deadline is used to limit the time allotted to the operation.
 func (app *Application) Shutdown(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()
 
 	// Stop each of the groups sequentially in reverse order
+	var shutdownErrs []error
 	for i := len(app.groups) - 1; i >= 0; i-- {
 		err := app.groups[i].Shutdown(ctx)
 		if err != nil {
-			return errors.Trace(err)
+			shutdownErrs = append(shutdownErrs, err)
 		}
 	}
-	return nil
+	return errors.Join(shutdownErrs...)
 }
 
 // WaitForInterrupt blocks until an interrupt is received through

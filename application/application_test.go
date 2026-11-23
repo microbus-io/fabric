@@ -304,6 +304,44 @@ func TestApplication_ReportsAllStartupFailures(t *testing.T) {
 	}
 }
 
+func TestApplication_ShutdownContinuesPastFailures(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	// The later group shuts down first, and both of its members fail
+	betaErr := errors.New("beta failure")
+	gammaErr := errors.New("gamma failure")
+	alpha := connector.New("alpha.shutdown.failures.application")
+	beta := connector.New("beta.shutdown.failures.application")
+	beta.SetOnShutdown(func(ctx context.Context) error { return betaErr })
+	gamma := connector.New("gamma.shutdown.failures.application")
+	gamma.SetOnShutdown(func(ctx context.Context) error { return gammaErr })
+	app := New()
+	app.Add(alpha)
+	app.Add(beta, gamma)
+
+	err := app.Startup(ctx)
+	assert.NoError(err)
+
+	err = app.Shutdown(ctx)
+	if assert.Error(err) {
+		assert.True(errors.Is(err, betaErr))
+		assert.True(errors.Is(err, gammaErr))
+		assert.Contains(err.Error(), beta.Hostname())
+		assert.Contains(err.Error(), gamma.Hostname())
+	}
+	// The earlier group is still shut down
+	assert.False(alpha.IsStarted())
+	assert.False(beta.IsStarted())
+	assert.False(gamma.IsStarted())
+}
+
 func TestApplication_Remove(t *testing.T) {
 	// No parallel - Setting envars
 	assert := testarossa.For(t)

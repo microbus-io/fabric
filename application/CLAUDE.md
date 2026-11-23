@@ -54,6 +54,20 @@ Each goroutine in a group is launched with an additional 1ms `time.Sleep` (servi
 An unsuccessful startup group returns every failing microservice's final error, with its hostname and in group
 order. If a microservice never attempts startup before the deadline, its cause is the context error.
 
+### Shutdown continues past failures
+
+Startup stops at the first group that fails, because the later groups depend on it. Shutdown does the opposite: it shuts
+down every group in reverse order, and each group every member, whatever fails along the way. Shutting down releases
+transports, database connections and background workers, and a connector that returns an error, such as one from its
+`OnShutdown` callback, has usually finished its own cleanup by then. Stopping at the first failure would leave every
+earlier group running, which is the resource leak shutdown exists to prevent, including in `RunInTest`'s cleanup after a
+partial start.
+
+The returned error joins each failing microservice's error with its hostname, groups in shutdown order and members in
+group order, matching what startup reports. The walk continues even past the context deadline: each connector bounds its
+own shutdown, the drain by the deadline and the mandatory teardown by its own short budget, so a late group costs little
+and is still released.
+
 ### `AddAndStartup` is for late-binding only
 
 `AddAndStartup` is the only way to add services to an already-running application. It creates a new group containing the new services and starts that group immediately. Use it sparingly; the standard pattern is to declare every service in a group up-front via `Add`, then `Run` / `Startup` once.
