@@ -23,6 +23,7 @@ import (
 	"time"
 
 	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 )
 
 type poolTestAuth func()
@@ -221,5 +222,44 @@ func TestTransport_NATSReconnectsIndefinitely(t *testing.T) {
 	natsConn := conn.natsConn.Load()
 	if natsConn == nil || natsConn.Opts.MaxReconnect != -1 {
 		t.Fatal("NATS connection would stop reconnecting after a long broker outage")
+	}
+}
+
+func TestTransport_WaitForSubConfirmsRegistration(t *testing.T) {
+	srv := startPoolTestNATS(t, nil)
+	conn := openPoolTestTransport(t)
+
+	// An independent client publishes, so the message arrives only if the server has registered the subscription
+	publisher, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.Close()
+
+	received := make(chan struct{}, 1)
+	_, err = conn.Subscribe("wait.for.sub", func(msg *Msg) {
+		received <- struct{}{}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.WaitForSub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = publisher.Publish("wait.for.sub", []byte("ping"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("message published after WaitForSub was not delivered")
+	}
+
+	// A closed connection cannot confirm
+	conn.natsConn.Load().Close()
+	if conn.WaitForSub() == nil {
+		t.Fatal("WaitForSub confirmed on a closed connection")
 	}
 }

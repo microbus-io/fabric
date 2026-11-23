@@ -92,7 +92,7 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 			c.subs.Delete(name)
 			return c.captureInitErr(errors.Trace(err))
 		}
-		c.transportConn.WaitForSub()
+		c.waitForSub()
 		c.notifyOnNewSubs(newSub)
 	}
 	return nil
@@ -153,7 +153,7 @@ func (c *Connector) ActivateSubscription(name string) error {
 		return errors.Trace(err)
 	}
 	if c.isPhase(startedUp) {
-		c.transportConn.WaitForSub()
+		c.waitForSub()
 		c.notifyOnNewSubs(s)
 	}
 	return nil
@@ -180,7 +180,7 @@ func (c *Connector) DeactivateSubscription(name string) error {
 		return errors.Trace(err)
 	}
 	if c.isPhase(startedUp) {
-		c.transportConn.WaitForSub()
+		c.waitForSub()
 	}
 	return nil
 }
@@ -196,7 +196,7 @@ func (c *Connector) Unsubscribe(name string) error {
 		return errors.Trace(err)
 	}
 	if c.isPhase(startedUp) {
-		c.transportConn.WaitForSub()
+		c.waitForSub()
 	}
 	return nil
 }
@@ -303,7 +303,7 @@ func (c *Connector) activateSubs() (err error) {
 		}
 		activated = append(activated, s)
 	}
-	c.transportConn.WaitForSub()
+	c.waitForSub()
 	if c.isPhase(startingUp) && len(activated) > 0 {
 		c.notifyOnNewSubs(activated...)
 	}
@@ -377,7 +377,7 @@ func (c *Connector) deactivateSubs() error {
 			lastErr = errors.Trace(err)
 		}
 	}
-	c.transportConn.WaitForSub()
+	c.waitForSub()
 	return lastErr // No trace
 }
 
@@ -403,7 +403,7 @@ func (c *Connector) deactivateAutoSubs() error {
 		deactivated = true
 	}
 	if deactivated {
-		c.transportConn.WaitForSub()
+		c.waitForSub()
 	}
 	return lastErr // No trace
 }
@@ -744,6 +744,17 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	}
 
 	return nil
+}
+
+// waitForSub waits until the transport confirms the subscription changes made so far, logging a failure. The
+// subscriptions stay registered either way.
+func (c *Connector) waitForSub() {
+	err := c.transportConn.WaitForSub()
+	if err != nil {
+		c.LogWarn(c.Lifetime(), "Confirming subscriptions",
+			"error", err,
+		)
+	}
 }
 
 // notifyOnNewSubs notifies all microservices of this microservice's new subscriptions,

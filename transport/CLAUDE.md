@@ -124,11 +124,27 @@ The connector calls `Latency()` after `Open` and uses the result as its `ackTime
 
 The 100 ms minimum is what was observed necessary on localhost under high load - anything below that over-fires on transient hiccups. The `× 2 + 50` shape lets the formula scale up for world-wide deployments where RTT itself is large. A single RTT measurement at startup is a weak basis for predicting steady-state ack latency, so this formula is best-effort and may need adjustment as deployments evolve. Multi-server NATS just gets the conservative 300 ms default because RTT to the connected server doesn't predict cluster-wide latency.
 
-### `WaitForSub` is a 20 ms sleep, observed-required
+### `WaitForSub` flushes the connection
 
-NATS subscription registration is asynchronous - `Subscribe` returns before the server has acknowledged the subscription. Until the server acks, messages published to the subject won't reach this subscriber. The 20 ms sleep is empirically the minimum that was observed to make NATS reliably recognize a new subscription before traffic flows; without it, race-window-dependent test flakes appeared. There is no synchronous wait primitive in the NATS Go client for this.
+NATS subscription registration is asynchronous: `Subscribe` returns before the server has processed the `SUB`, and until
+it has, messages published to the subject do not reach the subscriber. `WaitForSub` flushes the connection with
+`FlushTimeout`, which sends a `PING` and waits for the server's `PONG`. The server handles each connection's protocol in
+order, so the `PONG` confirms it has processed every `SUB` and `UNSUB` sent before it. The connector announces new
+subscriptions to its peers only after that, so a peer that relearns its responders is not told before the new
+subscription can answer. `TestTransport_WaitForSubConfirmsRegistration` publishes from an independent client right after
+`WaitForSub`; with no wait at all, the message was lost in about a third of runs.
 
-It's a no-op when NATS isn't connected (short-circuit subscriptions are synchronous). The connector calls it after activating subs in batches.
+An earlier version slept 20 ms instead, which was observed to be usually enough but confirmed nothing, and cost 20 ms
+even on a broker that answered at once.
+
+The flush confirms only the server this connection is attached to. In a NATS cluster or supercluster, interest spreads
+to the other servers asynchronously, and no client API waits for that, so a publisher attached to another server can
+still briefly miss a new subscription. The wait is bounded by `waitForSubTimeout` (1 second), because the connector
+calls it on every activation and deactivation, during startup and shutdown included, and plain `Flush` would wait 10
+seconds on a broker that is down. A failure is returned, and the connector logs it and carries on: the subscription
+stays registered, and nats.go replays it after a reconnect.
+
+It's a no-op when NATS isn't connected (short-circuit subscriptions are synchronous).
 
 ### `SetPendingLimits(-1, -1)` is "no arbitrary limit"
 

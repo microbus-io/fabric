@@ -586,13 +586,21 @@ func (c *Conn) Subscribe(subject string, handler MsgHandler) (sub *Subscription,
 	return sub, nil
 }
 
-// WaitForSub gives a bit of time for the subscription to be registered with NATS.
-// It is a no op if NATS is not enabled.
-func (c *Conn) WaitForSub() {
+// waitForSubTimeout bounds how long WaitForSub waits for the NATS server to confirm.
+const waitForSubTimeout = time.Second
+
+// WaitForSub waits until the NATS server confirms it has processed the subscription changes made so far.
+// It returns an error if the confirmation does not arrive in time. It is a no op if NATS is not enabled.
+func (c *Conn) WaitForSub() error {
 	natsConn := c.natsConn.Load()
-	if natsConn != nil {
-		time.Sleep(20 * time.Millisecond)
+	if natsConn == nil {
+		return nil
 	}
+	err := natsConn.FlushTimeout(waitForSubTimeout)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return nil
 }
 
 // unsubscribe removes interest in the subject of the subscription.

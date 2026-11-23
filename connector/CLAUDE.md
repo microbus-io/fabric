@@ -91,9 +91,12 @@ subscriptions at high frequency is an application design smell, not a load the f
 The subscription comes on-bus first and the broadcast follows. The broadcast routes nothing; it only makes
 publishers drop entries, which they re-learn on their next multicast. Announcing first would let a publisher re-learn
 the set before the new subscription can answer, caching a set that misses it, with no later broadcast to correct it.
-So `Subscribe`, `ActivateSubscription` and `activateSubs` activate, call `WaitForSub` to give NATS time to register
-the subscription, and only then broadcast. `Subscribe` does not return until the broadcast has landed, which is why the
-broadcast cannot be debounced or coalesced without delaying `Subscribe`.
+So `Subscribe`, `ActivateSubscription` and `activateSubs` activate, call `WaitForSub`, which waits for the NATS server
+to confirm it has registered the subscription, and only then broadcast. A failed confirmation is logged and the
+broadcast goes out anyway, since the subscription stays registered. The confirmation covers only the server the
+connector is attached to; in a NATS cluster, a publisher on another server can still re-learn its set before interest
+reaches it. `Subscribe` does not return until the broadcast has landed, which is why the broadcast cannot be debounced
+or coalesced without delaying `Subscribe`.
 
 Activating first still leaves one race: a multicast that published before the new subscription activated never
 hears from it, and if the broadcast lands while that multicast is still waiting out its ack timeout, there is no entry
