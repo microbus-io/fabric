@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strconv"
 	"sync"
 	"time"
@@ -34,10 +35,26 @@ import (
 	"github.com/phires/go-guerrilla/backends"
 	glog "github.com/phires/go-guerrilla/log"
 	"github.com/phires/go-guerrilla/mail"
+	"github.com/phires/go-guerrilla/response"
 	"github.com/sirupsen/logrus"
 )
 
 const processorName = "MessageProcessor"
+
+var warmRepliesOnce sync.Once
+
+// warmReplies formats each of the SMTP daemon's shared canned replies once, before any daemon serves.
+func warmReplies() {
+	warmRepliesOnce.Do(func() {
+		canned := reflect.ValueOf(&response.Canned).Elem()
+		for i := range canned.NumField() {
+			r, ok := canned.Field(i).Interface().(*response.Response)
+			if ok && r != nil {
+				_ = r.String()
+			}
+		}
+	})
+}
 
 /*
 Service implements the smtp.ingress.core microservice.
@@ -105,6 +122,7 @@ func (svc *Service) configDaemon(_ context.Context) (*guerrilla.AppConfig, error
 
 // startDaemon starts the email daemon.
 func (svc *Service) startDaemon(ctx context.Context) (err error) {
+	warmReplies()
 	cfg, err := svc.configDaemon(ctx)
 	if err != nil {
 		return errors.Trace(err)

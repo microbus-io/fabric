@@ -17,11 +17,23 @@ limitations under the License.
 package smtpingress
 
 import (
+	"context"
+	"fmt"
+	"net"
+	"net/smtp"
+	"strconv"
+	"sync"
 	"testing"
+
+	"github.com/microbus-io/fabric/application"
+	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
+	"github.com/microbus-io/fabric/sub"
+	"github.com/microbus-io/testarossa"
 )
 
-// The microservice starts a real SMTP daemon on startup, which cannot run in the test environment.
-// These placeholders keep the boilerplate generator from scaffolding tests that boot the daemon.
+// Each config callback restarts the SMTP daemon on its configured port.
+// These placeholders keep the boilerplate generator from scaffolding tests for them.
 
 func TestSMTPIngress_OnChangedPort(t *testing.T) { // MARKER: Port
 	t.Skip("requires an SMTP daemon")
@@ -44,5 +56,100 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 }
 
 func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
-	t.Skip("requires an SMTP daemon")
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test, listening on a free port
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	svc := NewService()
+	svc.SetPort(port)
+	svc.SetWorkers(1) // Sessions still run concurrently; only the event dispatch is serialized
+
+	// Initialize the testers
+	tester := connector.New("tester.client")
+	trigger := smtpingressapi.NewMulticastTrigger(tester)
+	hook := smtpingressapi.NewHook(tester)
+	_ = trigger
+	_ = hook
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern.
+		Enter distinct alphanumeric queue names in sub.Queue when hooking multiple times to simulate multiple clients.
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			unsub, err := hook.WithOptions(sub.Queue("UniqueQueueName")).OnIncomingEmail(
+				func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+					// Implement event sink here...
+					return nil
+				},
+			)
+			if assert.NoError(err) {
+				defer unsub()
+			}
+			for e := range trigger.OnIncomingEmail(ctx, email) {
+				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
+					err := e.Get()
+					assert.NoError(err)
+				}
+			}
+		})
+	*/
+
+	t.Run("concurrent_deliveries", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var mux sync.Mutex
+		subjects := map[string]bool{}
+		unsub, err := hook.WithOptions(sub.Queue("ConcurrentDeliveries")).OnIncomingEmail(
+			func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+				mux.Lock()
+				subjects[email.Headers.Subject] = true
+				mux.Unlock()
+				return nil
+			},
+		)
+		if assert.NoError(err) {
+			defer unsub()
+		}
+
+		// Deliver several messages at once to the fresh daemon; each client must get a 250 reply
+		const n = 8
+		start := make(chan struct{})
+		errs := make(chan error, n)
+		for i := range n {
+			go func() {
+				<-start
+				msg := fmt.Sprintf("From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Message %d\r\n\r\nHello\r\n", i)
+				errs <- smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+					"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+			}()
+		}
+		close(start)
+		for range n {
+			assert.NoError(<-errs)
+		}
+
+		mux.Lock()
+		defer mux.Unlock()
+		for i := range n {
+			assert.True(subjects[fmt.Sprintf("Message %d", i)], i)
+		}
+	})
 }

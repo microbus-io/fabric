@@ -10,6 +10,8 @@ Register a custom backend processor named `"MessageProcessor"` that intercepts e
 
 The `Email` type in `smtpingressapi` is a type alias for `letters.Email` (the parsed email struct from the `mnako/letters` library).
 
+Before starting the daemon, format each of go-guerrilla's shared `response.Canned` replies once by calling `String()` on every field, guarded by a package-level `sync.Once`. The library caches a reply's text on first use without synchronization, so concurrent first replies would otherwise race.
+
 TLS is enabled automatically if both `smtpingress-<port>-cert.pem` and `smtpingress-<port>-key.pem` exist in the current working directory. The `AllowedHosts` is `["."]` (accept mail for any domain). The backend pipeline is `"HeadersParser|Header|MessageProcessor"`.
 
 Config properties (all with `callback: true`, all restart the daemon on change):
