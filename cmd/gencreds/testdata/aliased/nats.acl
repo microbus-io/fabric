@@ -1,0 +1,12 @@
+# nats.acl for aliased.fixture
+# Test golden for cmd/gencreds. Pinned by code review; regenerate via
+# `go test ./cmd/gencreds/ -update -run TestScan_FixtureGoldens`.
+
+PUB {{plane}}.reply._.aliased_fixture.>
+PUB {{plane}}.safe.443.aliased_fixture.yellowpages_example.*.*.delete
+PUB {{plane}}.safe.444.aliased_fixture.foreman_core.*.POST.delete
+PUB {{plane}}.safe.888.aliased_fixture.>
+
+SUB {{plane}}.reply._.*.aliased_fixture.*
+SUB {{plane}}.safe.*.*.aliased_fixture.>
+SUB {{plane}}.safe.888.*.all.>

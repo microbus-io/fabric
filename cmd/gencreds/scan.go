@@ -134,7 +134,7 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	if err != nil {
 		return aclInput{}, err
 	}
-	in.Downstream, err = resolveDownstream(clientCalls, rawReqs, serviceDir, fromDir, resolver)
+	in.Downstream, err = resolveDownstream(clientCalls, rawReqs, fromDir, resolver)
 	if err != nil {
 		return aclInput{}, err
 	}

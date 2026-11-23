@@ -123,6 +123,16 @@ claims are read straight from each service's `*api/definition.go` (the
   `[]pub.Option{...}` slice composites, and `append(opts, ...)` builds.
   Non-literal URLs collapse to wildcard hostname/port/path.
 
+Import aliases are scoped to a file, so each typed-client call carries
+the import path resolved in its own file rather than its alias. Go
+lets two files of one package bind the same alias to different
+packages. Resolving aliases once across the whole directory let one
+file's binding replace another's, so a call through the shadowed
+binding lost its `PUB` rule, or got a rule for the other package's
+endpoint of the same name. The `aliased` fixture pins this: two files
+bind `clientapi` to the foreman's and the yellow pages' clients, and
+each calls `Delete`.
+
 Cross-package resolution: each foreign `*api` package is loaded via
 `go list -json -e <pkgPath>` and its `definition.go` parsed for the
 `Hostname` const + `define.*` literals. The package source comes from
@@ -215,7 +225,7 @@ It complements three other testing layers in this package:
 - **Unit tests** (`gencreds_test.go`) - JWT roundtrip, bundle
   resolution, plane substitution, persist-NKey stability.
 - **Fixture goldens** (`parity_test.go` § `TestScan_FixtureGoldens`) -
-  for each of kitchen + weird, runs `scanService` + `buildACLRules` and
+  for each of kitchen, weird + aliased, runs `scanService` + `buildACLRules` and
   asserts the output matches the committed `nats.acl` golden in the
   fixture directory. Catches regressions in either the AST detection
   or the rule construction. The test accepts a `-update` flag

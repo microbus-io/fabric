@@ -53,7 +53,7 @@ var updateGoldens = flag.Bool("update", false, "rewrite committed nats.acl golde
 // goldens, then review and commit the diff.
 func TestScan_FixtureGoldens(t *testing.T) {
 	// No parallel - scans both kitchen and weird fixtures.
-	for _, name := range []string{"kitchen", "weird"} {
+	for _, name := range []string{"kitchen", "weird", "aliased"} {
 		name := name
 		t.Run(name, func(t *testing.T) {
 			assert := testarossa.For(t)

@@ -33,7 +33,7 @@ import (
 // clientCall is one invocation of an endpoint method on a typed
 // downstream client value.
 type clientCall struct {
-	alias            string // *api package alias
+	importPath       string // import path of the *api package, resolved in the call's own file
 	method           string // method name
 	hostnameOverride string // "" no ForHost, "*" ForHost(varExpr), literal otherwise
 }
@@ -237,8 +237,8 @@ func newClientAlias(e ast.Expr, aliasToPath map[string]string) string {
 }
 
 // classifyClientCall checks whether a call is an endpoint method
-// invocation on a typed downstream client. Returns the (alias, method,
-// hostnameOverride) triple.
+// invocation on a typed downstream client. Returns the (importPath,
+// method, hostnameOverride) triple.
 func classifyClientCall(call *ast.CallExpr, aliasToPath map[string]string, bindings map[string]clientBinding) (clientCall, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
@@ -267,7 +267,7 @@ func classifyClientCall(call *ast.CallExpr, aliasToPath map[string]string, bindi
 				if _, known := aliasToPath[id.Name]; !known {
 					return clientCall{}, false
 				}
-				return clientCall{alias: id.Name, method: method, hostnameOverride: override}, true
+				return clientCall{importPath: aliasToPath[id.Name], method: method, hostnameOverride: override}, true
 			case "ForHost":
 				if override == "" {
 					override = forHostValue(x)
@@ -285,7 +285,7 @@ func classifyClientCall(call *ast.CallExpr, aliasToPath map[string]string, bindi
 			if !ok {
 				return clientCall{}, false
 			}
-			return clientCall{alias: b.alias, method: method, hostnameOverride: override}, true
+			return clientCall{importPath: aliasToPath[b.alias], method: method, hostnameOverride: override}, true
 		default:
 			return clientCall{}, false
 		}
@@ -529,30 +529,18 @@ func parseInternalURL(s string) (host, port, path string, ok bool) {
 // of its target's *api package; raw requests bucket by URL host. resolver
 // may be nil; when non-nil it memoizes cross-service package lookups and
 // short-circuits in-module paths past `go list`.
-func resolveDownstream(calls []clientCall, raws []rawRequest, fromDir, listDir string, resolver *pkgresolver.Resolver) ([]aclDownstream, error) {
-	// Group typed-client calls by alias.
-	byAlias := map[string][]clientCall{}
+func resolveDownstream(calls []clientCall, raws []rawRequest, listDir string, resolver *pkgresolver.Resolver) ([]aclDownstream, error) {
+	// Group typed-client calls by the *api package each one's file imports.
+	byPath := map[string][]clientCall{}
 	for _, c := range calls {
-		byAlias[c.alias] = append(byAlias[c.alias], c)
-	}
-
-	// Resolve alias→importPath using all *api imports across the service's
-	// files (project-wide map, since a service has many files importing
-	// different api packages).
-	aliasToPath, err := projectAliasToPath(fromDir)
-	if err != nil {
-		return nil, err
+		byPath[c.importPath] = append(byPath[c.importPath], c)
 	}
 
 	// Per-host bucket: hostname → set of (route, method, hostnameOverride).
 	byHost := map[string]map[string]aclEndpoint{}
 
-	// Typed-client calls: resolve each alias's calls into endpoints.
-	for alias, aliasCalls := range byAlias {
-		apiPath, ok := aliasToPath[alias]
-		if !ok {
-			continue
-		}
+	// Typed-client calls: resolve each package's calls into endpoints.
+	for apiPath, pathCalls := range byPath {
 		dir, err := resolver.Dir(apiPath, listDir)
 		if err != nil {
 			return nil, fmt.Errorf("resolve %s: %w", apiPath, err)
@@ -568,7 +556,7 @@ func resolveDownstream(calls []clientCall, raws []rawRequest, fromDir, listDir s
 		if err != nil {
 			continue
 		}
-		for _, c := range aliasCalls {
+		for _, c := range pathCalls {
 			methods := resolveClientMethod(c.method, defs, helpers)
 			for _, m := range methods {
 				d := defs[m]
@@ -628,33 +616,6 @@ func resolveDownstream(calls []clientCall, raws []rawRequest, fromDir, listDir s
 		}
 		sortDownstreamEndpoints(entry.Endpoints)
 		out = append(out, entry)
-	}
-	return out, nil
-}
-
-// projectAliasToPath gathers *api imports across all non-test .go files in
-// dir and returns a project-wide alias→importPath map.
-func projectAliasToPath(dir string) (map[string]string, error) {
-	out := map[string]string{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parseFile(filepath.Join(dir, name))
-		if err != nil {
-			return nil, err
-		}
-		for a, p := range importAliases(f) {
-			out[a] = p
-		}
 	}
 	return out, nil
 }
