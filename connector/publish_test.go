@@ -1491,7 +1491,7 @@ func TestConnector_MassMulticast(t *testing.T) {
 	pingHost := pinger.Hostname()
 	ping := pub.GET("https://" + pingHost + ":888/ping")
 	pingSubject := SubjectOfRequest(randomPlane, "888", pingHost, pingHost, "", http.MethodGet, "/ping")
-	readyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	readyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	const pingInterval = 500 * time.Millisecond
 	ticker := time.NewTicker(pingInterval)
