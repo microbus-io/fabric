@@ -84,9 +84,17 @@ normalizing the framing to Content-Length would drop them when the request is fo
 
 ### `Copy` transfers byte ownership when possible
 
-When both the source `*http.Response.Body` is a `BodyReader` and the destination `http.ResponseWriter` is a `*ResponseRecorder` (and the recorder is empty), `Copy` constructs the recorder's buffer *directly over the BodyReader's bytes* - `bytes.NewBuffer(br.bytes)` - instead of copying. The comment in code calls this "somewhat risky: bytes are now owned by the buffer." After this transfer, mutating either side affects the other.
+When both the source `*http.Response.Body` is a `BodyReader` and the destination `http.ResponseWriter` is a `*ResponseRecorder` (and the recorder is empty), `Copy` constructs the recorder's buffer *directly over the BodyReader's unread bytes* - `bytes.NewBuffer(br.take())` - instead of copying. The comment in code calls this "somewhat risky: bytes are now owned by the buffer." After this transfer, mutating either side affects the other.
 
 The motivation was reducing memory churn on the request hot path - which on a busy ingress proxy or service mesh is the biggest source of allocator pressure. If you call `Copy` and then mutate the source's body bytes downstream, expect surprises.
+
+The transfer takes only the bytes not yet read and moves the source's reader to the end, which is what the other
+paths do: they stream from the read position with `io.Copy`. A caller that read part of a body before `Copy`
+therefore gets the rest of it, whatever the body type and whatever the writer. Taking the whole buffer instead
+would make the payload depend on the writer, and `Copy` cannot rewind a body that is not a `BodyReader`, so the
+read position is the only rule that holds for every body. The framework's other `BodyReader` shortcuts
+(`SetRequestBody`, `NewFragRequest`, `NewFragResponse`, and the connector's per-attempt request body) use the whole
+buffer. The framework only hands them bodies nobody has read.
 
 The same fast path adopts the source's header map when the recorder has no headers yet, and `ResponseRecorder.Result` returns the recorder's own header map rather than a copy. Both are ownership transfers, not shared views: the contract is that the source response is not used after `Copy`, and that `Result` is taken once, after the last write. Every framework caller follows it - the ingress drops the bus response after copying it, each recorder-based middleware drops its inner recorder after copying its result, and the connector discards its recorder once the response is sent. Cloning instead was measured at about 1060ns, 10 allocations and 1200 bytes per `Copy` for a 12-key header, against 150ns, 5 allocations and 216 bytes for adopting the map, and a response pays that once per recorder layer it crosses. A violation across goroutines shows up as a data race, as the connector's post-delivery header read did before it was moved ahead of the handoff, so the race detector catches that kind. A violation within one goroutine does not: editing the source response after `Copy`, or taking a second `Result` after more writes (which rewrites the first result's `Content-Length` header while its `ContentLength` field keeps the old value), silently changes the other side, so the godoc contract is the only protection there.
 

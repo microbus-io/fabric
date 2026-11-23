@@ -18,8 +18,10 @@ package httpx
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -120,4 +122,59 @@ func TestHttpx_CopyHeaderlessResponse(t *testing.T) {
 	b, err := io.ReadAll(res.Body)
 	assert.NoError(err)
 	assert.Equal("cached", string(b))
+}
+
+// TestHttpx_CopyPartiallyRead verifies that Copy writes the unread rest of a body and leaves it fully read, whether
+// the body is a BodyReader or not, and whether the writer is an empty recorder, a recorder that already has a body,
+// or another writer.
+func TestHttpx_CopyPartiallyRead(t *testing.T) {
+	t.Parallel()
+
+	payload := "Lorem Ipsum Dolor Sit Amet"
+	sources := map[string]func() io.ReadCloser{
+		"body_reader": func() io.ReadCloser { return NewBodyReader([]byte(payload)) },
+		"other":       func() io.ReadCloser { return io.NopCloser(strings.NewReader(payload)) },
+	}
+	recorded := func(rr *ResponseRecorder) string {
+		res := rr.Result()
+		if res.Body == nil {
+			return ""
+		}
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	writers := map[string]func() (w http.ResponseWriter, written func() string){
+		"empty_recorder": func() (http.ResponseWriter, func() string) {
+			rr := NewResponseRecorder()
+			return rr, func() string { return recorded(rr) }
+		},
+		"written_recorder": func() (http.ResponseWriter, func() string) {
+			rr := NewResponseRecorder()
+			rr.Write([]byte("<<"))
+			return rr, func() string { return strings.TrimPrefix(recorded(rr), "<<") }
+		},
+		"other": func() (http.ResponseWriter, func() string) {
+			rec := httptest.NewRecorder()
+			return rec, func() string { return rec.Body.String() }
+		},
+	}
+	for sourceName, newSource := range sources {
+		for writerName, newWriter := range writers {
+			for _, consumed := range []int{0, 6, len(payload)} {
+				t.Run(fmt.Sprintf("%s_to_%s_after_%d", sourceName, writerName, consumed), func(t *testing.T) {
+					assert := testarossa.For(t)
+					body := newSource()
+					_, err := io.ReadFull(body, make([]byte, consumed))
+					assert.NoError(err)
+					w, written := newWriter()
+					err = Copy(w, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body})
+					assert.NoError(err)
+					assert.Equal(payload[consumed:], written())
+					n, err := body.Read(make([]byte, 1))
+					assert.Zero(n)
+					assert.Equal(io.EOF, err)
+				})
+			}
+		}
+	}
 }

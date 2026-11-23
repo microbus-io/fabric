@@ -25,7 +25,7 @@ import (
 // while allowing access to the underlying bytes.
 type BodyReader struct {
 	bytes  []byte
-	reader io.Reader
+	reader *bytes.Reader
 }
 
 // NewBodyReader creates a new closer+reader for the request body
@@ -47,7 +47,7 @@ func (br *BodyReader) Close() error {
 	return nil
 }
 
-// Bytes gives access to the underlying bytes.
+// Bytes gives access to the underlying bytes, including any that were already read.
 func (br *BodyReader) Bytes() []byte {
 	return br.bytes
 }
@@ -57,7 +57,14 @@ func (br *BodyReader) Reset() {
 	br.reader = bytes.NewReader(br.bytes)
 }
 
-// Len is the length of the underlying bytes.
+// Len is the length of the underlying bytes, regardless of how many were already read.
 func (br *BodyReader) Len() int {
 	return len(br.bytes)
+}
+
+// take returns the bytes not yet read and moves the reader to the end.
+func (br *BodyReader) take() []byte {
+	unread := br.bytes[len(br.bytes)-br.reader.Len():]
+	br.reader.Seek(0, io.SeekEnd)
+	return unread
 }
