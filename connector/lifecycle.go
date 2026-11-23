@@ -578,14 +578,25 @@ func (c *Connector) Parallel(ctx context.Context, jobs ...func(ctx context.Conte
 	return nil
 }
 
-// localNATSServer matches an entry of a NATS server URL list whose host is on the local machine.
+// localNATSServer matches a NATS server URL whose host is on the local machine.
 var localNATSServer = regexp.MustCompile(
-	`(?i)(?:^|,)\s*(?:[a-z][a-z0-9+.-]*://)?(?:[^@,/]*@)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d*)?\s*(?:[/,]|$)`,
+	`(?i)^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/]*@)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d*)?(?:/.*)?$`,
 )
 
-// isLocalNATS reports whether a NATS server URL list addresses a broker on the local machine.
+// isLocalNATS reports whether every broker of a comma-separated NATS server URL list is on the local machine.
 func isLocalNATS(natsURL string) bool {
-	return localNATSServer.MatchString(natsURL)
+	found := false
+	for server := range strings.SplitSeq(natsURL, ",") {
+		server = strings.TrimSpace(server)
+		if server == "" {
+			continue
+		}
+		if !localNATSServer.MatchString(server) {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // determineCloudLocality determines the locality from the instance meta-data when hosted on AWS or GCP.

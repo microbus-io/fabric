@@ -453,8 +453,8 @@ func TestConnector_IsLocalNATS(t *testing.T) {
 		"nats://localhost",
 		"ws://localhost:8080/",
 		"NATS://LocalHost:4222",
-		"nats://nats.example.com:4222,nats://localhost:4222",
-		"nats://nats.example.com:4222, localhost:4222",
+		"nats://localhost:4222,nats://127.0.0.1:4223",
+		"nats://localhost:4222, localhost:4223,",
 	} {
 		assert.True(isLocalNATS(local), local)
 	}
@@ -467,6 +467,10 @@ func TestConnector_IsLocalNATS(t *testing.T) {
 		"nats://localhost:pass@nats.example.com:4222",
 		"wss://nats.example.com/localhost",
 		"localhost.example.com:4222",
+		"nats://nats.example.com:4222,nats://localhost:4222",
+		"nats://localhost:4222, nats.example.com:4222",
+		"",
+		",",
 	} {
 		assert.False(isLocalNATS(remote), remote)
 	}
