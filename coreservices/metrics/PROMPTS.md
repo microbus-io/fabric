@@ -4,22 +4,24 @@ Create a core microservice at hostname `metrics.core` that aggregates Prometheus
 
 Expose one endpoint:
 
-- `Collect` on `GET /collect` - serves a Prometheus text-format metrics response aggregated from all running microservices.
+- `Collect` on `GET /collect` - serves a Prometheus text-format metrics response aggregated from all running microservices, with each metric family emitted once.
 
 ### Collect Logic
 
-1. Require authentication: if `SecretKey` is configured (non-empty), require the request to provide a matching `secretKey`, `secretkey`, or `secret_key` query parameter. Return `404` on mismatch. Skip the check entirely in `LOCAL` and `TESTING` deployments. If `SecretKey` is empty outside those deployments, return an error (scraper must configure a key in production).
+1. Require authentication: if `SecretKey` is configured (non-empty), require the request to provide it in an `Authorization: Bearer` header, falling back to a `secretKey`, `secretkey`, or `secret_key` query argument. Compare SHA-256 digests of the provided and configured keys in constant time and return `404` on mismatch. If `SecretKey` is empty outside the `LOCAL` and `TESTING` deployments, return an error (a scraper must configure a key in production).
 
-2. Accept an optional `service` query parameter (defaults to `"all"`) to filter which microservice(s) to scrape. Validate the value with `httpx.ValidateHostname`.
+2. Accept an optional `service` query argument (defaults to `"all"`) naming the microservice to scrape. Do not validate it as a hostname, because the broadcast hostname `all` is a legitimate value.
 
 3. Use gzip compression on the response when the client sends `Accept-Encoding: gzip`, except in `LOCAL` deployment (to avoid special characters in NATS debug mode).
 
 4. Respect the `X-Prometheus-Scrape-Timeout-Seconds` header to impose a context deadline matching the scraper's timeout.
 
-5. Discover live microservices by multicasting `controlapi.NewMulticastClient(svc).ForHost(host).PingServices(ctx)` and iterate the results. For each hostname returned, launch a goroutine (stagger requests by 1ms per service to avoid simultaneous fan-in) that fetches `https://<hostname>:888/metrics` directly via `svc.Publish`. Copy each response body (decompressing gzip if needed) into the shared output writer under a `sync.Mutex`. Log warnings for fetch errors or non-200 status codes without failing the whole collection (e.g. status 501 means Prometheus exporter is disabled on that instance).
+5. Publish a single multicast `GET https://<service>:888/metrics` with `svc.Publish`, which reaches every replica. Ask for the delimited protobuf format in the `Accept` header (the text format in `LOCAL`), and for gzip. Decompress each response if needed and decode its metric families with `expfmt.NewDecoder`, using the format from `expfmt.ResponseFormat`. Log a warning and leave the replica out on a fetch error, a non-200 status (501 means the replica's Prometheus exporter is disabled), or a decoding error.
 
-6. Wait for all goroutines with `sync.WaitGroup` then flush the gzip writer if used.
+6. Merge the families by name, appending each replica's series to the family. Leave out and log a family whose type conflicts with the one already merged under its name. Keep the first help text.
+
+7. Write the merged families sorted by name with `expfmt.NewEncoder` in the text format, setting `Content-Type` to `expfmt.FmtText`, then close the gzip writer if used.
 
 Config:
 
-- `SecretKey` - secret string required as a query parameter for collection. Required in non-local/test deployments. Marked `secret: true`.
+- `SecretKey` - secret string required to collect metrics. Required in non-local/test deployments. Marked `secret: true`.

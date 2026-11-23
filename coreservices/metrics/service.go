@@ -22,10 +22,15 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
@@ -60,7 +65,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Collect returns the latest aggregated metrics.
+Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
+across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
 The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
 */
 func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Collect
@@ -122,15 +128,23 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 		}
 	}
 
-	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Content-Type", string(expfmt.FmtText))
+
+	// Ask for the binary format, except on local to avoid special characters when running NATS in debug mode
+	accept := expfmt.NewFormat(expfmt.TypeProtoDelim)
+	if svc.Deployment() == connector.LOCAL {
+		accept = expfmt.NewFormat(expfmt.TypeTextPlain)
+	}
 
 	// A single multicast reaches all replicas of the target host at once, each returning its own metrics
 	ch := svc.Publish(
 		ctx,
 		pub.GET("https://"+host+":888/metrics"),
+		pub.Header("Accept", string(accept)),
 		pub.Header("Accept-Encoding", "gzip"),
 		timeout,
 	)
+	families := map[string]*dto.MetricFamily{}
 	for i := range ch {
 		res, err := i.Get()
 		if err != nil {
@@ -142,7 +156,7 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 		targetService := frame.Of(res).FromHost()
 		if res.StatusCode != http.StatusOK {
 			// Error 501 Status Not Implemented indicates that Prometheus metric collection is disabled.
-			// Set the PROMETHEUS_EXPORTER_ENABLED environment variable to enable.
+			// Set the MICROBUS_PROMETHEUS_EXPORTER environment variable to enable.
 			svc.LogWarn(ctx, "Fetching metrics",
 				"statusCode", res.StatusCode,
 				"targetService", targetService,
@@ -167,19 +181,70 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 			rCloser = unzipper
 		}
 
-		_, err = io.Copy(writer, reader)
+		replicaFamilies, err := decodeFamilies(reader, expfmt.ResponseFormat(res.Header))
+		rCloser.Close()
 		if err != nil {
-			svc.LogWarn(ctx, "Copying metrics",
+			svc.LogWarn(ctx, "Decoding metrics",
 				"error", err,
 				"targetService", targetService,
 			)
+			continue
 		}
-		rCloser.Close()
+		for _, name := range mergeFamilies(families, replicaFamilies) {
+			svc.LogWarn(ctx, "Conflicting metric type",
+				"metric", name,
+				"targetService", targetService,
+			)
+		}
 	}
-	writer.Write([]byte(""))
+
+	encoder := expfmt.NewEncoder(writer, expfmt.FmtText)
+	for _, name := range slices.Sorted(maps.Keys(families)) {
+		err = encoder.Encode(families[name])
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
 	if wCloser != nil {
 		wCloser.Close()
 	}
 
 	return nil
+}
+
+// decodeFamilies reads all the metric families in a replica's metrics response.
+func decodeFamilies(r io.Reader, format expfmt.Format) (families []*dto.MetricFamily, err error) {
+	decoder := expfmt.NewDecoder(r, format)
+	for {
+		mf := &dto.MetricFamily{}
+		err = decoder.Decode(mf)
+		if errors.Is(err, io.EOF) {
+			return families, nil
+		}
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		families = append(families, mf)
+	}
+}
+
+// mergeFamilies adds a replica's metric families to the merged set, appending their series to the merged family of
+// the same name. It returns the names of the families it skipped because their type conflicts with the merged family.
+func mergeFamilies(merged map[string]*dto.MetricFamily, families []*dto.MetricFamily) (conflicts []string) {
+	for _, mf := range families {
+		if len(mf.GetMetric()) == 0 {
+			continue
+		}
+		existing, ok := merged[mf.GetName()]
+		if !ok {
+			merged[mf.GetName()] = mf
+			continue
+		}
+		if existing.GetType() != mf.GetType() {
+			conflicts = append(conflicts, mf.GetName())
+			continue
+		}
+		existing.Metric = append(existing.Metric, mf.Metric...)
+	}
+	return conflicts
 }

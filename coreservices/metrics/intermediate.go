@@ -81,7 +81,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Collect
 		"Collect", svc.Collect,
 		sub.At(metricsapi.Collect.Method, metricsapi.Collect.Route),
-		sub.Description(`Collect returns the latest aggregated metrics.
+		sub.Description(`Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
+across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
 The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.`),
 		sub.Web(),
 	)

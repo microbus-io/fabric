@@ -17,6 +17,7 @@ limitations under the License.
 package metrics
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"io"
@@ -25,6 +26,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
 
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
@@ -130,6 +135,31 @@ func TestMetrics_Collect(t *testing.T) {
 	if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
 		body, _ = io.ReadAll(res.Body)
 	}
+
+	t.Run("valid_exposition", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Each family must appear once, holding the series of every replica
+		parser := expfmt.NewTextParser(model.LegacyValidation)
+		families, err := parser.TextToMetricFamilies(bytes.NewReader(body))
+		if !assert.NoError(err) {
+			return
+		}
+		uptime := families["microbus_uptime_duration_seconds"]
+		if assert.NotNil(uptime) {
+			ids := map[string]bool{}
+			for _, m := range uptime.GetMetric() {
+				for _, l := range m.GetLabel() {
+					if l.GetName() == "id" {
+						ids[l.GetValue()] = true
+					}
+				}
+			}
+			assert.True(ids[svc.ID()], ids)
+			assert.True(ids[con1.ID()], ids)
+			assert.True(ids[con2.ID()], ids)
+		}
+	})
 
 	t.Run("detect_all_services", func(t *testing.T) {
 		assert := testarossa.For(t)
@@ -269,6 +299,45 @@ func TestMetrics_Collect(t *testing.T) {
 		// Acks should be logged
 		assert.Contains(body, "microbus_client_ack_roundtrip_latency_seconds_bucket")
 	})
+}
+
+func TestMetrics_MergeFamilies(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	decode := func(text string) []*dto.MetricFamily {
+		families, err := decodeFamilies(strings.NewReader(text), expfmt.FmtText)
+		assert.NoError(err)
+		return families
+	}
+
+	merged := map[string]*dto.MetricFamily{}
+	conflicts := mergeFamilies(merged, decode(`# HELP requests Requests
+# TYPE requests counter
+requests{id="a"} 1
+# HELP up Up
+# TYPE up gauge
+up{id="a"} 1
+`))
+	assert.Len(conflicts, 0)
+	conflicts = mergeFamilies(merged, decode(`# HELP requests Requests served
+# TYPE requests counter
+requests{id="b"} 2
+# HELP up Up
+# TYPE up counter
+up{id="b"} 1
+`))
+
+	// The family of the same type is merged, keeping the first help text
+	assert.Len(merged["requests"].GetMetric(), 2)
+	assert.Equal("Requests", merged["requests"].GetHelp())
+	// The family of a conflicting type is left out
+	assert.Equal([]string{"up"}, conflicts)
+	assert.Len(merged["up"].GetMetric(), 1)
+
+	// A response that cannot be decoded is rejected whole
+	_, err := decodeFamilies(strings.NewReader("# TYPE x counter\nx{id=\"a\" 1\n"), expfmt.FmtText)
+	assert.Error(err)
 }
 
 func TestMetrics_Gzip(t *testing.T) {

@@ -19,7 +19,7 @@ general:
   hostname: metrics.core
   description: The Metrics service is a core microservice that aggregates metrics from other microservices and makes them available for collection.
   package: github.com/microbus-io/fabric/coreservices/metrics
-  modifiedAt: "2026-07-07T23:35:07Z"
+  modifiedAt: "2026-11-23T00:36:29Z"
 
 configs:
   SecretKey:
@@ -33,7 +33,8 @@ configs:
 webs:
   Collect:
     description: |-
-      Collect returns the latest aggregated metrics.
+      Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
+      across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
       The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
     method: GET
     route: /collect

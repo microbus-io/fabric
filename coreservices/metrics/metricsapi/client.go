@@ -72,7 +72,8 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
 }
 
-// Collect returns the latest aggregated metrics.
+// Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
+// across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
 // The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
 func (_c Client) Collect(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Collect
 	return _c.svc.Request(
@@ -84,7 +85,8 @@ func (_c Client) Collect(ctx context.Context, relativeURL string) (res *http.Res
 	)
 }
 
-// Collect returns the latest aggregated metrics.
+// Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
+// across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
 // The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
 func (_c MulticastClient) Collect(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Collect
 	return _c.svc.Publish(
