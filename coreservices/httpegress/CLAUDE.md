@@ -31,6 +31,12 @@ Closing the idle connections first keeps the transport's pool consistent for a r
 client right after, and it cancels dials that no request still waits for, so a dial left over from a canceled
 request does not add a connection after the close.
 
+The check that no request is in flight and the closing happen under one lock. Checking first and closing after
+releasing it let a handler accepted before shutdown acquire the client in between and be handed one of the
+connections about to be closed, failing its response part way. A request that acquires the client meanwhile now waits
+for the close to finish, and finds only live connections or dials new ones. The tracked connections are the raw
+dialed sockets, with TLS layered above them, so closing them under the lock does not block on the network.
+
 The client lives in an atomic pointer, and each request acquires and releases the client it loaded. A request from a
 previous lifetime that is still running after a restart therefore releases the retired client, whose connections it
 closes as the last request, and leaves the new client's pool alone.

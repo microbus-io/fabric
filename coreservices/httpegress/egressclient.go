@@ -82,19 +82,18 @@ func (c *egressClient) retire() {
 	}
 }
 
-// closeConns closes the idle connections, and then every other connection that is still open.
+// closeConns closes the idle connections, and then every other connection that is still open, as long as the client
+// is retired and has no requests in flight. A request cannot acquire the client while the connections are closing.
 func (c *egressClient) closeConns() {
 	c.CloseIdleConnections()
 	c.mu.Lock()
-	var open []*trackedConn
-	if c.retired && c.inFlight == 0 {
-		for conn := range c.conns {
-			open = append(open, conn)
-		}
+	defer c.mu.Unlock()
+	if !c.retired || c.inFlight != 0 {
+		return
 	}
-	c.mu.Unlock()
-	for _, conn := range open {
-		conn.Close()
+	for conn := range c.conns {
+		delete(c.conns, conn)
+		conn.Conn.Close()
 	}
 }
 
@@ -111,15 +110,12 @@ func (c *egressClient) track(conn net.Conn) net.Conn {
 type trackedConn struct {
 	net.Conn
 	client *egressClient
-	once   sync.Once
 }
 
 // Close closes the connection and stops tracking it.
 func (tc *trackedConn) Close() error {
-	tc.once.Do(func() {
-		tc.client.mu.Lock()
-		delete(tc.client.conns, tc)
-		tc.client.mu.Unlock()
-	})
+	tc.client.mu.Lock()
+	delete(tc.client.conns, tc)
+	tc.client.mu.Unlock()
 	return tc.Conn.Close()
 }

@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -628,6 +629,54 @@ func TestHttpegress_RetiredClientOutlivesRestart(t *testing.T) { // MARKER: Make
 	assert.Zero(retiring.openConns())
 	assert.True(ts.isOpen(freshAddr), "new client's connection closed")
 	assert.Equal(freshAddr, readAddr(client.Get(ctx, ts.URL+"/ok")))
+}
+
+// closeProbe is a connection that only reports being closed.
+type closeProbe struct {
+	net.Conn
+	onClose func()
+}
+
+// Close implements net.Conn.
+func (p *closeProbe) Close() error {
+	p.onClose()
+	return nil
+}
+
+func TestHttpegress_RetiredClientSparesConnectionsInUse(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	c := newEgressClient(&http.Transport{})
+	var inUse, closedInUse atomic.Bool
+	acquired := make(chan struct{})
+	var once sync.Once
+	onClose := func() {
+		if inUse.Load() {
+			closedInUse.Store(true)
+		}
+		// While the first connection closes, a request acquires the client, as a handler accepted before
+		// shutdown may
+		once.Do(func() {
+			go func() {
+				c.acquire()
+				inUse.Store(true)
+				close(acquired)
+			}()
+			select {
+			case <-acquired:
+			case <-time.After(50 * time.Millisecond):
+			}
+		})
+	}
+	c.track(&closeProbe{onClose: onClose})
+	c.track(&closeProbe{onClose: onClose})
+
+	c.retire()
+	<-acquired
+	// No connection was closed while the request was in flight
+	assert.False(closedInUse.Load())
+	c.release()
 }
 
 func TestHttpegress_RetiresHTTP2Connections(t *testing.T) { // MARKER: MakeRequest
