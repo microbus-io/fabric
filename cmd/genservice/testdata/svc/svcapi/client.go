@@ -603,11 +603,10 @@ func (c Hook) OnPeerSeen(handler func(ctx context.Context, peer netip.Addr) (ack
 	doOnPeerSeen := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnPeerSeenIn
 		var out OnPeerSeenOut
-		err = marshalFunction(w, r, OnPeerSeen.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnPeerSeen.Route, &in, &out, func(_ any, _ any) (err error) {
 			out.Ack, err = handler(r.Context(), in.Peer)
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnPeerSeen"
 	path := httpx.JoinHostAndPath(c.host, OnPeerSeen.Route)
@@ -615,7 +614,8 @@ func (c Hook) OnPeerSeen(handler func(ctx context.Context, peer netip.Addr) (ack
 		sub.At(OnPeerSeen.Method, path),
 		sub.InboundEvent(OnPeerSeenIn{}, OnPeerSeenOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnPeerSeen, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnPeerSeen, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil

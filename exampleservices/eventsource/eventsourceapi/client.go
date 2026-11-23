@@ -278,11 +278,10 @@ func (c Hook) OnAllowRegister(handler func(ctx context.Context, email string) (a
 	doOnAllowRegister := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnAllowRegisterIn
 		var out OnAllowRegisterOut
-		err = marshalFunction(w, r, OnAllowRegister.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnAllowRegister.Route, &in, &out, func(_ any, _ any) (err error) {
 			out.Allow, err = handler(r.Context(), in.Email)
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnAllowRegister"
 	path := httpx.JoinHostAndPath(c.host, OnAllowRegister.Route)
@@ -290,7 +289,8 @@ func (c Hook) OnAllowRegister(handler func(ctx context.Context, email string) (a
 		sub.At(OnAllowRegister.Method, path),
 		sub.InboundEvent(OnAllowRegisterIn{}, OnAllowRegisterOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnAllowRegister, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnAllowRegister, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil
@@ -325,11 +325,10 @@ func (c Hook) OnRegistered(handler func(ctx context.Context, email string) (err 
 	doOnRegistered := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnRegisteredIn
 		var out OnRegisteredOut
-		err = marshalFunction(w, r, OnRegistered.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnRegistered.Route, &in, &out, func(_ any, _ any) (err error) {
 			err = handler(r.Context(), in.Email)
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnRegistered"
 	path := httpx.JoinHostAndPath(c.host, OnRegistered.Route)
@@ -337,7 +336,8 @@ func (c Hook) OnRegistered(handler func(ctx context.Context, email string) (err 
 		sub.At(OnRegistered.Method, path),
 		sub.InboundEvent(OnRegisteredIn{}, OnRegisteredOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnRegistered, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnRegistered, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil

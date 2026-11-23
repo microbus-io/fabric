@@ -516,11 +516,10 @@ func (c Hook) OnResolveProvider(handler func(ctx context.Context, model string) 
 	doOnResolveProvider := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnResolveProviderIn
 		var out OnResolveProviderOut
-		err = marshalFunction(w, r, OnResolveProvider.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnResolveProvider.Route, &in, &out, func(_ any, _ any) (err error) {
 			out.OK, err = handler(r.Context(), in.Model)
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnResolveProvider"
 	path := httpx.JoinHostAndPath(c.host, OnResolveProvider.Route)
@@ -528,7 +527,8 @@ func (c Hook) OnResolveProvider(handler func(ctx context.Context, model string) 
 		sub.At(OnResolveProvider.Method, path),
 		sub.InboundEvent(OnResolveProviderIn{}, OnResolveProviderOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnResolveProvider, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnResolveProvider, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil

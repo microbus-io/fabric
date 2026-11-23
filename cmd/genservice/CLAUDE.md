@@ -207,6 +207,16 @@ handler sees it, so the copy's `Body` field is the last root.
 `http.NoBody` rather than `nil` because a nil `Body` panics anything that later reads or closes it, which is
 exactly the failure the connector's own release path hit on the short-circuit transport.
 
+## Hook callbacks keep their state per delivery
+
+`Hook.<Event>` registers a callback that the connector runs once per delivery, on as many goroutines as there are
+deliveries in flight, long after the registration method has returned. Anything the callback captures from the
+registration is therefore shared by every delivery, so it captures only what is read-only (the handler, the route, the
+options) and declares its `in`, `out` and `err` inside, returning `marshalFunction`'s result directly. The
+registration's named `err` return must not be assigned from inside the callback: when it was, concurrent deliveries
+raced on it and could return each other's errors. `TestEventsource_OnAllowRegister` fires concurrent deliveries with
+distinct errors and checks each response's own, which catches a regression under `-race`.
+
 ## Feature-selective emission, conditional imports, no var guards
 
 The client emits only the proxy types a microservice actually needs: no `MulticastTrigger` without outbound

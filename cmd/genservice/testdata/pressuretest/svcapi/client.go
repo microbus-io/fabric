@@ -631,11 +631,10 @@ func (c Hook) OnLocalEvent(handler func(ctx context.Context, note string) (ack b
 	doOnLocalEvent := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnLocalEventIn
 		var out OnLocalEventOut
-		err = marshalFunction(w, r, OnLocalEvent.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnLocalEvent.Route, &in, &out, func(_ any, _ any) (err error) {
 			out.Ack, err = handler(r.Context(), in.Note)
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnLocalEvent"
 	path := httpx.JoinHostAndPath(c.host, OnLocalEvent.Route)
@@ -643,7 +642,8 @@ func (c Hook) OnLocalEvent(handler func(ctx context.Context, note string) (ack b
 		sub.At(OnLocalEvent.Method, path),
 		sub.InboundEvent(OnLocalEventIn{}, OnLocalEventOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnLocalEvent, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnLocalEvent, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil

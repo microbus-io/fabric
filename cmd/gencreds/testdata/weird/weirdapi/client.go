@@ -614,11 +614,10 @@ func (c Hook) OnSomething(handler func(ctx context.Context, detail string) (ok b
 	doOnSomething := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnSomethingIn
 		var out OnSomethingOut
-		err = marshalFunction(w, r, OnSomething.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnSomething.Route, &in, &out, func(_ any, _ any) (err error) {
 			out.OK, err = handler(r.Context(), in.Detail)
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnSomething"
 	path := httpx.JoinHostAndPath(c.host, OnSomething.Route)
@@ -626,7 +625,8 @@ func (c Hook) OnSomething(handler func(ctx context.Context, detail string) (ok b
 		sub.At(OnSomething.Method, path),
 		sub.InboundEvent(OnSomethingIn{}, OnSomethingOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnSomething, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnSomething, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil

@@ -410,11 +410,10 @@ func (c Hook) OnNewSubs(handler func(ctx context.Context) (err error)) (unsub fu
 	doOnNewSubs := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnNewSubsIn
 		var out OnNewSubsOut
-		err = marshalFunction(w, r, OnNewSubs.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnNewSubs.Route, &in, &out, func(_ any, _ any) (err error) {
 			err = handler(r.Context())
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnNewSubs"
 	path := httpx.JoinHostAndPath(c.host, OnNewSubs.Route)
@@ -422,7 +421,8 @@ func (c Hook) OnNewSubs(handler func(ctx context.Context) (err error)) (unsub fu
 		sub.At(OnNewSubs.Method, path),
 		sub.InboundEvent(OnNewSubsIn{}, OnNewSubsOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnNewSubs, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnNewSubs, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil

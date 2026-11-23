@@ -21,6 +21,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +30,7 @@ import (
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 
 	"github.com/microbus-io/fabric/exampleservices/eventsink"
@@ -256,6 +259,45 @@ func TestEventsource_OnAllowRegister(t *testing.T) { // MARKER: OnAllowRegister
 				assert.Expect(allow, false, err, nil)
 			}
 		}
+	})
+
+	t.Run("concurrent_deliveries_keep_their_errors", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The hook rejects odd-numbered registrations with an error naming the email
+		unsub, err := hook.WithOptions(sub.Queue("ConcurrentDeliveries")).OnAllowRegister(
+			func(ctx context.Context, email string) (allow bool, err error) {
+				n, _ := strconv.Atoi(strings.TrimSuffix(email, "@example.com"))
+				if n%2 == 1 {
+					return false, errors.New("rejected " + email)
+				}
+				return true, nil
+			},
+		)
+		if assert.NoError(err) {
+			defer unsub()
+		}
+
+		// Each concurrent delivery must return its own result
+		var wg sync.WaitGroup
+		for n := range 32 {
+			wg.Go(func() {
+				email := strconv.Itoa(n) + "@example.com"
+				for e := range trigger.OnAllowRegister(ctx, email) {
+					if frame.Of(e.HTTPResponse).FromHost() != tester.Hostname() {
+						continue
+					}
+					allow, err := e.Get()
+					if n%2 == 1 {
+						assert.Contains(err, "rejected "+email)
+						assert.False(allow)
+					} else {
+						assert.Expect(allow, true, err, nil)
+					}
+				}
+			})
+		}
+		wg.Wait()
 	})
 }
 

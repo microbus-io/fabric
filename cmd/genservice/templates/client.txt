@@ -507,11 +507,10 @@ func (_res *{{.Name}}Response) Get() ({{.Returns}}err error) { // MARKER: {{.Nam
 	do{{.Name}} := func(w http.ResponseWriter, r *http.Request) error {
 		var in {{.In}}
 		var out {{.Out}}
-		err = marshalFunction(w, r, {{.Name}}.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, {{.Name}}.Route, &in, &out, func(_ any, _ any) (err error) {
 			{{.Dot "out"}}err = handler(r.Context(){{.InArgs "in"}})
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "{{.Name}}"
 	path := httpx.JoinHostAndPath(c.host, {{.Name}}.Route)
@@ -519,7 +518,8 @@ func (_res *{{.Name}}Response) Get() ({{.Returns}}err error) { // MARKER: {{.Nam
 		sub.At({{.Name}}.Method, path),
 		sub.InboundEvent({{.In}}{}, {{.Out}}{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, do{{.Name}}, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, do{{.Name}}, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil

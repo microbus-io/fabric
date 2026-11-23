@@ -69,7 +69,6 @@ func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 	listener.Close()
 	svc := NewService()
 	svc.SetPort(port)
-	svc.SetWorkers(1) // Sessions still run concurrently; only the event dispatch is serialized
 
 	// Initialize the testers
 	tester := connector.New("tester.client")

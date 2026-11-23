@@ -175,11 +175,10 @@ func (c Hook) OnIncomingEmail(handler func(ctx context.Context, email *Email) (e
 	doOnIncomingEmail := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnIncomingEmailIn
 		var out OnIncomingEmailOut
-		err = marshalFunction(w, r, OnIncomingEmail.Route, &in, &out, func(_ any, _ any) error {
+		return marshalFunction(w, r, OnIncomingEmail.Route, &in, &out, func(_ any, _ any) (err error) {
 			err = handler(r.Context(), in.Email)
 			return err
-		})
-		return err // No trace
+		}) // No trace
 	}
 	const name = "OnIncomingEmail"
 	path := httpx.JoinHostAndPath(c.host, OnIncomingEmail.Route)
@@ -187,7 +186,8 @@ func (c Hook) OnIncomingEmail(handler func(ctx context.Context, email *Email) (e
 		sub.At(OnIncomingEmail.Method, path),
 		sub.InboundEvent(OnIncomingEmailIn{}, OnIncomingEmailOut{}),
 	}, c.opts...)
-	if err := c.svc.Subscribe(name, doOnIncomingEmail, subOpts...); err != nil {
+	err = c.svc.Subscribe(name, doOnIncomingEmail, subOpts...)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return func() error { return c.svc.Unsubscribe(name) }, nil
