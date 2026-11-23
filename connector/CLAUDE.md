@@ -249,6 +249,12 @@ Because the release mutates `req.Body`, the locality-aware retry in `Publish` (w
 `pub.Request` at the original URL) stashes the body beforehand and restores it before retrying. That case genuinely
 holds its body for the first attempt's duration, and is the one path that cannot benefit.
 
+The stashed `BodyReader` itself is never sent. `makeRequest` wraps its bytes in a new `BodyReader` on every attempt,
+because the short-circuit receiver of the localized attempt can still be reading when the retry goes out: its ack may
+have been lost or delayed while its handler runs. Rewinding one shared reader would move that handler's cursor, or
+race with its reads, and hand it a truncated body. A fragmented body needs no such care, since each attempt builds a
+new fragmentor whose fragments get readers of their own.
+
 ### Fragment reassembly
 
 Reassembly state lives in `defragCache` (`defragcache.go`), a plain map keyed `fromID|msgID`. Each entry carries

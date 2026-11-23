@@ -205,17 +205,18 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 // makeRequest makes an HTTP request over NATS, then awaits and pushes the responses to the output channel.
 func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[*pub.Response] {
 	// Prepare the HTTP request (first fragment only)
-	httpReq, err := http.NewRequest(req.Method, req.URL, req.Body)
+	body := req.Body
+	if br, ok := body.(*httpx.BodyReader); ok {
+		// Each attempt reads the body through its own cursor
+		body = httpx.NewBodyReader(br.Bytes())
+	}
+	httpReq, err := http.NewRequest(req.Method, req.URL, body)
 	if err != nil {
 		err = errors.Trace(err, c.Span(ctx).TraceID())
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
 	}
 	if req.Body == nil {
 		req.Body = http.NoBody
-	}
-	// Rewind the body, which a prior attempt at this request may have consumed
-	if br, ok := req.Body.(*httpx.BodyReader); ok {
-		br.Reset()
 	}
 	for name, value := range req.Header {
 		httpReq.Header[name] = value

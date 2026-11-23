@@ -2283,6 +2283,91 @@ func TestConnector_LocalityRetryBody(t *testing.T) {
 	}
 }
 
+func TestConnector_LocalityRetryIndependentBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	const payload = "Lorem ipsum dolor sit amet, consectetur adipiscing elit"
+	const half = len(payload) / 2
+
+	// Create the microservices
+	alpha := New("alpha.locality.retry.independent.body.connector")
+	alpha.SetLocality("az1.dc2.west.us")
+
+	betaHost := "beta.locality.retry.independent.body.connector"
+	beta := New(betaHost)
+	beta.SetLocality("az1.dc2.west.us")
+
+	var attempts atomic.Int32
+	paused := make(chan struct{})
+	resume := make(chan struct{})
+	firstBody := make(chan string, 1)
+	beta.Subscribe("Read",
+		func(w http.ResponseWriter, r *http.Request) error {
+			if attempts.Add(1) == 1 {
+				// The localized attempt reads half its body and pauses while the retry runs
+				buf := make([]byte, half)
+				_, err := io.ReadFull(r.Body, buf)
+				assert.NoError(err)
+				close(paused)
+				<-resume
+				rest, err := io.ReadAll(r.Body)
+				assert.NoError(err)
+				firstBody <- string(buf) + string(rest)
+				return nil
+			}
+			select {
+			case <-paused:
+			case <-time.After(5 * time.Second):
+				return errors.New("localized attempt never paused")
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			_, err = w.Write(body)
+			return errors.Trace(err)
+		},
+		sub.At("POST", "read"),
+		sub.Web(),
+	)
+
+	// Startup the microservices
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+	var resumeOnce sync.Once
+	release := func() { resumeOnce.Do(func() { close(resume) }) }
+	defer release()
+
+	// Prime the locality cache so the first attempt is addressed to the locality slot, and drop its ack so the
+	// sender retries at the original URL while the localized handler is still reading
+	alpha.localResponder.Store("https://"+betaHost+":443/read", "us-west-dc2-az1")
+	beta.seams.Inject(faultDropAck("Read"))
+
+	res, err := alpha.POST(ctx, "https://"+betaHost+"/read", payload)
+	if assert.NoError(err) {
+		echoed, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		assert.Equal(payload, string(echoed))
+	}
+	assert.Equal(int32(2), attempts.Load())
+
+	// The localized handler resumes reading after the retry consumed its own body
+	release()
+	select {
+	case body := <-firstBody:
+		assert.Equal(payload, body)
+	case <-time.After(5 * time.Second):
+		t.Error("localized handler did not finish")
+	}
+}
+
 func TestConnector_ReleaseRequestBody(t *testing.T) {
 	t.Parallel()
 
