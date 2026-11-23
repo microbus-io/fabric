@@ -208,6 +208,9 @@ func (c *Connector) runTicker(job *tickerCallback) {
 					"runtime", dur,
 				)
 			}
+			if c.seams.Enabled() {
+				c.seams.Checkpoint(lifetime, checkpointAfterTick(job.Name))
+			}
 		}
 	}()
 }

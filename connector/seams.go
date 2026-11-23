@@ -52,3 +52,9 @@ const (
 	checkpointBeforeResponseSend    = "beforeResponseSend"    // handleRequest, after the handler ran, just before the response is published
 	checkpointAfterResponseDelivery = "afterResponseDelivery" // handleResponse, just after the response is handed to its awaiting request
 )
+
+// checkpointAfterTick names the checkpoint a ticker reaches after one invocation of its handler has returned and
+// released its pending op, before the ticker waits for its next tick.
+func checkpointAfterTick(tickerName string) string {
+	return "afterTick:" + tickerName
+}

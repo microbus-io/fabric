@@ -103,21 +103,26 @@ func TestConnector_TickerPendingOps(t *testing.T) {
 	con := New("ticker.pending.ops.connector")
 	con.SetDeployment(LAB) // Tickers are disabled in TESTING
 
-	interval := 200 * time.Millisecond
-	step1 := make(chan bool)
-	hold1 := make(chan bool)
-	step2 := make(chan bool)
-	hold2 := make(chan bool)
-	con.StartTicker("myticker1", interval, func(ctx context.Context) error {
-		step1 <- true
-		hold1 <- true
-		return nil
-	})
-	con.StartTicker("myticker2", interval, func(ctx context.Context) error {
-		step2 <- true
-		hold2 <- true
-		return nil
-	})
+	// The first invocation of each ticker blocks until released, later ones return at once
+	blockFirst := func(entered chan struct{}, release chan struct{}) func(ctx context.Context) error {
+		var calls atomic.Int32
+		return func(ctx context.Context) error {
+			if calls.Add(1) > 1 {
+				return nil
+			}
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return nil
+		}
+	}
+	entered1, release1 := make(chan struct{}), make(chan struct{})
+	entered2, release2 := make(chan struct{}), make(chan struct{})
+	interval := 50 * time.Millisecond
+	con.StartTicker("myticker1", interval, blockFirst(entered1, release1))
+	con.StartTicker("myticker2", interval, blockFirst(entered2, release2))
 
 	assert.Zero(con.pendingOps.Load())
 
@@ -126,14 +131,22 @@ func TestConnector_TickerPendingOps(t *testing.T) {
 	defer con.Shutdown(ctx)
 
 	// Each running ticker goroutine holds one pending op; invocations hold one more
-	<-step1 // at 1 intervals
-	<-step2 // at 1 intervals
+	<-entered1
+	<-entered2
 	assert.Equal(int32(4), con.pendingOps.Load())
-	<-hold1
-	time.Sleep(interval / 4) // at 1.25 intervals
+
+	// Hold each ticker once its first invocation is done, so that a later tick cannot change the count.
+	// Resuming before the deferred shutdown lets the tickers exit.
+	for _, name := range []string{"myticker1", "myticker2"} {
+		con.seams.Break(checkpointAfterTick(name))
+		defer con.seams.Resume(checkpointAfterTick(name))
+	}
+
+	close(release1)
+	assert.True(con.seams.WaitTimeout(ctx, checkpointAfterTick("myticker1"), 5*time.Second))
 	assert.Equal(int32(3), con.pendingOps.Load())
-	<-hold2 // at 1.5 intervals
-	time.Sleep(interval / 4)
+	close(release2)
+	assert.True(con.seams.WaitTimeout(ctx, checkpointAfterTick("myticker2"), 5*time.Second))
 	assert.Equal(int32(2), con.pendingOps.Load())
 }
 
