@@ -236,7 +236,7 @@ Feature declarations and In/Out structs belong in `definition.go`. The OpenAPI d
   all:
     SharedConfig: true
   ```
-- `env.yaml` overrides OS environment variables. Secrets go in git-ignored `env.local.yaml`
+- `env.yaml` sets OS environment variables that are not already set. Secrets go in git-ignored `env.local.yaml`
 
 ## Common Patterns
 

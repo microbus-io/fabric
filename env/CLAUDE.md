@@ -41,7 +41,12 @@ The `Load` call at `init()` is the standard dotenv pattern - values are present 
 - **Construction-time env reads** in third-party SDKs (e.g. `otlptracegrpc.New(ctx)`) only see env vars that exist when they're called. With load-on-init, by the time any constructor runs, yaml has already populated.
 - **`os.Environ()` snapshots** taken by anything (subprocess `exec.Command` env inheritance, telemetry resource attribute capture, etc.) include yaml values automatically.
 
-A user who needs yaml reload after process start can call `Load` again. In normal use the init-time invocation is sufficient.
+Calling `Load` again only adds variables that are still unset, as calling `godotenv.Load` twice does. Once `Load` has
+set a value, it is an ordinary OS env entry, indistinguishable from one set before launch, so a later call cannot tell
+its own writes from operator overrides: a changed yaml value does not take effect, and a key removed from the yaml stays
+set. Reloading was considered and rejected. Telling its own writes apart takes a record of what `Load` wrote, and the
+edge cases that follow (values pushed by tests, a value set elsewhere to the same string, a yaml file caught mid-save)
+outweigh a feature nothing uses.
 
 ### Subprocess inheritance is a feature *and* a footgun
 

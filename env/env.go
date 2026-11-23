@@ -52,8 +52,9 @@ func init() {
 // who set values via systemd/k8s/docker get those values; yaml is a fallback for keys that
 // are otherwise unset.
 //
-// Load is called automatically at package init. It can be called again to reload yaml
-// changes, but in normal use the init-time invocation is sufficient.
+// Load is called automatically at package init. Calling it again only adds variables that are
+// not set: a value set by an earlier call is neither updated when the yaml changes nor unset when
+// its key is removed.
 func Load() {
 	wd, err := os.Getwd()
 	if err != nil {
