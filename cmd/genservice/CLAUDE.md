@@ -68,7 +68,8 @@ have to be *valid* Go, not *pretty* Go: alignment, import grouping, and spacing 
 keep the code skeleton readable as code rather than buried in string concatenation.
 
 `manifest.yaml` is emitted by hand in `manifest.go` instead. YAML has no gofmt to lean on: quoting, key order, and
-block-scalar formatting all have to be exactly right in the emitted bytes. A custom emitter with deterministic key
+block-scalar formatting all have to be exactly right in the emitted bytes. A blank line inside a block scalar, such as
+the break between two paragraphs of a description, is written without indentation, so no line ends in whitespace. A custom emitter with deterministic key
 order per section is more predictable than `yaml.v3`, which quotes inconsistently and reorders keys.
 
 Do not embed Go (or YAML) source as string constants inside the `.go` emitters. Code skeletons live in the `.txt`

@@ -35,11 +35,13 @@ import (
 
 	"github.com/andybalholm/brotli"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/testarossa"
+	"golang.org/x/net/http/httpproxy"
 
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 )
@@ -82,10 +84,12 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
 		r.Write(w)
 	})
+	slowCancelled := make(chan struct{}, 1)
 	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
 		select {
-		case <-time.After(time.Second):
+		case <-time.After(time.Minute):
 		case <-r.Context().Done():
+			slowCancelled <- struct{}{}
 		}
 	})
 	mux.HandleFunc("/br-compressed", func(w http.ResponseWriter, r *http.Request) {
@@ -136,13 +140,18 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 		_, err = client.Get(ctx, "not a url")
 		assert.Error(err)
 
-		// Shorter deadline: the egress call is now bounded by the caller's context, so the outbound request
-		// is cancelled at the deadline instead of running to completion (or leaking) behind the bus timeout.
+		// Shorter deadline: the egress call is bounded by the caller's context, so the outbound request is cancelled
+		// at the deadline instead of running to completion (or leaking) behind the bus timeout. Whether the caller
+		// sees egress's own deadline error or its own timeout first depends on scheduling, so the test checks that
+		// the upstream saw its request cancelled.
 		shortCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		_, err = client.Get(shortCtx, ts.URL+"/slow")
 		cancel()
-		if assert.Error(err) {
-			assert.Contains(err.Error(), "deadline exceeded")
+		assert.Error(err)
+		select {
+		case <-slowCancelled:
+		case <-time.After(10 * time.Second):
+			assert.True(false, "the outbound request was not cancelled at the deadline")
 		}
 	})
 
@@ -294,7 +303,14 @@ func TestHttpegress_IsBlockedIP(t *testing.T) { // MARKER: MakeRequest
 		"10.1.2.3", "172.16.0.1", "192.168.1.1", // RFC1918 private
 		"fd00:ec2::254", // IPv6 unique-local (AWS metadata)
 		"0.0.0.0", "::", // unspecified
-		"::ffff:127.0.0.1", // IPv4-mapped loopback
+		"::ffff:127.0.0.1",              // IPv4-mapped loopback
+		"100.64.0.1", "100.127.255.254", // shared address space (carrier-grade NAT)
+		"0.1.2.3", "192.0.0.1", "198.18.0.1", "198.19.255.255", "240.0.0.1", "255.255.255.255", // reserved
+		"fec0::1",                              // IPv6 site-local
+		"64:ff9b::a9fe:a9fe", "64:ff9b::a00:1", // NAT64 of the metadata endpoint and of 10.0.0.1
+		"64:ff9b:1::808:808",                // local-use NAT64
+		"2002:a9fe:a9fe::1", "2002:a00:1::", // 6to4 of the metadata endpoint and of 10.0.0.1
+		"::7f00:1", "::a9fe:a9fe", // IPv4-compatible loopback and metadata endpoint
 	}
 	for _, s := range blocked {
 		assert.True(isBlockedIP(net.ParseIP(s)), "expected %s to be blocked", s)
@@ -302,10 +318,176 @@ func TestHttpegress_IsBlockedIP(t *testing.T) { // MARKER: MakeRequest
 
 	allowed := []string{
 		"8.8.8.8", "1.1.1.1", "93.184.216.34", // public IPv4
-		"2001:4860:4860::8888", // public IPv6
+		"2001:4860:4860::8888",                                          // public IPv6
+		"100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1", // just outside the blocked ranges
+		"64:ff9b::808:808", "2002:808:808::1", // NAT64 and 6to4 of 8.8.8.8
 	}
 	for _, s := range allowed {
 		assert.False(isBlockedIP(net.ParseIP(s)), "expected %s to be allowed", s)
+	}
+}
+
+func TestHttpegress_CheckProxiedHost(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	allowed := []string{
+		"example.com", "Example.COM", "example.com.", "www.example.co.uk", "123.example.com", "xn--bcher-kva.de",
+		"b\u00fccher.de", "8.8.8.8", "2001:4860:4860::8888",
+	}
+	for _, host := range allowed {
+		assert.NoError(checkProxiedHost(host), "expected %s to be allowed", host)
+	}
+	blocked := []string{
+		"169.254.169.254", "10.0.0.1", "127.0.0.1", "::1", "::ffff:127.0.0.1", // non-public IP literals
+		"localhost", "LOCALHOST", "localhost.", "api.localhost", // localhost and names under it
+		"2852039166", "0x7f000001", "0177.0.0.1", "0x7f.0.0.1", "127.1", "127.0.1", "0x", // non-standard IPv4 forms
+		"example.123", "under_score.example.com", "-example.com", "example-.com", "a..b", "", // not standard hostnames
+		"fe80::1%eth0",
+	}
+	for _, host := range blocked {
+		err := checkProxiedHost(host)
+		if assert.Error(err, "expected %s to be blocked", host) {
+			assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+		}
+	}
+}
+
+func TestHttpegress_GuardedTransportThroughProxy(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// A proxy on a loopback address, which the guard would refuse to dial directly
+	var proxied atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied.Add(1)
+		w.Write([]byte("via proxy to " + r.URL.Host))
+	}))
+	defer proxy.Close()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("direct"))
+	}))
+	defer upstream.Close()
+
+	transport := newEgressTransport(true, &httpproxy.Config{HTTPProxy: proxy.URL})
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport}
+	get := func(u string) (string, error) {
+		res, err := client.Get(u)
+		if err != nil {
+			return "", err
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		return string(body), err
+	}
+
+	// A public destination goes through the proxy
+	body, err := get("http://public.example/path")
+	if assert.NoError(err) {
+		assert.Equal("via proxy to public.example", body)
+	}
+	assert.Equal(int32(1), proxied.Load())
+
+	// Internal destinations are refused before they reach the proxy
+	for _, u := range []string{
+		"http://169.254.169.254/latest/meta-data/", "http://10.0.0.1/", "http://api.localhost/",
+		"http://2852039166/", "http://0177.0.0.1/", "http://0x7f.0.0.1/",
+	} {
+		_, err := get(u)
+		if assert.Error(err, "expected %s to be refused", u) {
+			assert.Equal(http.StatusForbidden, errors.StatusCode(err), u)
+		}
+	}
+	assert.Equal(int32(1), proxied.Load())
+
+	// The config never proxies loopback destinations, so they are dialed directly and the dial check refuses them,
+	// including the proxy itself
+	for _, u := range []string{upstream.URL, proxy.URL} {
+		_, err := get(u)
+		if assert.Error(err, "expected %s to be refused", u) {
+			assert.Equal(http.StatusForbidden, errors.StatusCode(err), u)
+		}
+	}
+	assert.Equal(int32(1), proxied.Load())
+}
+
+func TestHttpegress_DirectRequestToProxyIsRefused(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var reached atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+	}))
+	defer proxy.Close()
+	port := proxy.URL[strings.LastIndex(proxy.URL, ":")+1:]
+
+	// The proxy is named by hostname, and no request is sent through it
+	transport := newEgressTransport(true, &httpproxy.Config{HTTPProxy: "http://localhost:" + port, NoProxy: "*"})
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport}
+
+	// Every spelling of the proxy's address that the transport dials as the proxy is refused, including one in
+	// fullwidth letters that IDNA maps to localhost
+	for _, host := range []string{"localhost", "LOCALHOST", "\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54"} {
+		res, err := client.Get("http://" + host + ":" + port + "/")
+		if err == nil {
+			res.Body.Close()
+		}
+		if assert.Error(err, host) {
+			assert.Equal(http.StatusForbidden, errors.StatusCode(err), host)
+		}
+	}
+	assert.Equal(int32(0), reached.Load())
+}
+
+func TestHttpegress_CheckProxyConfig(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, valid := range []string{"", "http://proxy.example:3128", "proxy.example:3128", "https://user:pass@proxy.example",
+		"socks5://127.0.0.1:1080"} {
+		assert.NoError(checkProxyConfig(&httpproxy.Config{HTTPProxy: valid, HTTPSProxy: valid}), valid)
+	}
+	for _, invalid := range []string{"%zz", "http://user:s3cret@proxy%zz:3128"} {
+		err := checkProxyConfig(&httpproxy.Config{HTTPSProxy: invalid})
+		if assert.Error(err, invalid) {
+			assert.Contains(err.Error(), "HTTPS_PROXY")
+			assert.NotContains(err.Error(), "s3cret")
+		}
+	}
+}
+
+func TestHttpegress_RefusedDestinationIsForbidden(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("reached"))
+	}))
+	defer upstream.Close()
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+	)
+	app.RunInTest(t)
+
+	// Replace the client with the one an internet-reachable deployment uses
+	svc.client.Store(newEgressClient(newEgressTransport(true, &httpproxy.Config{})))
+
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err := callMakeRequest(reqCtx, svc, httptest.NewRecorder(), upstream.URL)
+	if assert.Error(err) {
+		assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 	}
 }
 

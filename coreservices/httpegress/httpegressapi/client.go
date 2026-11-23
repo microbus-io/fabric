@@ -74,6 +74,12 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 
 // MakeRequest proxies a request to a URL and returns the HTTP response, respecting the timeout set in the context.
 // The proxied request is expected to be posted in the body of the request in binary form (RFC7231).
+//
+// In PROD and LAB deployments, a request to a non-public destination is refused with a 403: loopback, private,
+// link-local (including the cloud metadata endpoint) and other non-public addresses. A request that the environment
+// routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
+// localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
+// connects to every other destination, and is responsible for enforcing the policy on them.
 func (_c Client) MakeRequest(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: MakeRequest
 	return _c.svc.Request(
 		ctx,
@@ -87,6 +93,12 @@ func (_c Client) MakeRequest(ctx context.Context, relativeURL string, body any) 
 
 // MakeRequest proxies a request to a URL and returns the HTTP response, respecting the timeout set in the context.
 // The proxied request is expected to be posted in the body of the request in binary form (RFC7231).
+//
+// In PROD and LAB deployments, a request to a non-public destination is refused with a 403: loopback, private,
+// link-local (including the cloud metadata endpoint) and other non-public addresses. A request that the environment
+// routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
+// localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
+// connects to every other destination, and is responsible for enforcing the policy on them.
 func (_c MulticastClient) MakeRequest(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: MakeRequest
 	return _c.svc.Publish(
 		ctx,

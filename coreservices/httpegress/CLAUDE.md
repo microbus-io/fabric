@@ -40,3 +40,56 @@ dialed sockets, with TLS layered above them, so closing them under the lock does
 The client lives in an atomic pointer, and each request acquires and releases the client it loaded. A request from a
 previous lifetime that is still running after a restart therefore releases the retired client, whose connections it
 closes as the last request, and leaves the new client's pool alone.
+
+### Destinations are checked where the connection is made, or by the proxy
+
+In PROD and LAB the egress refuses non-public destinations, to keep a caller from using it to reach internal systems or
+the cloud metadata endpoint. A connection it dials directly is checked in the dialer's `Control` callback, on the exact
+IP being dialed, which also covers DNS rebinding and redirect targets.
+
+Which addresses count as non-public goes beyond the `net.IP` predicates (loopback, private, link-local, multicast,
+unspecified). `isBlockedIP` adds the shared address space of carrier-grade NAT (`100.64.0.0/10`), which Tailscale and
+some cloud and Kubernetes networks use internally, and reserved ranges that are never public destinations. It also reads
+the IPv4 address that some IPv6 addresses carry, and judges the IPv6 address by it: NAT64 under `64:ff9b::/96`, 6to4
+under `2002::/16`, and the deprecated IPv4-compatible form `::a.b.c.d`. On an IPv6-only network with NAT64,
+`64:ff9b::a9fe:a9fe` reaches the metadata endpoint, yet blocking NAT64 outright would cut such a network off from every
+IPv4 site. The local-use NAT64 range `64:ff9b:1::/48` is blocked whole instead, because its operator chooses where the
+IPv4 address sits. Reading the embedded address is a few byte comparisons on the destination, no lookup.
+
+An HTTP proxy changes what that check sees. When the environment routes a request through a proxy (`HTTP_PROXY`,
+`HTTPS_PROXY`, `NO_PROXY`), the transport dials the proxy, not the destination, and the proxy resolves and connects to
+the destination itself. Checking the proxy's IP would refuse every request through a proxy on a private address, which
+is the usual place for one, and approve every request through a proxy on a public one, whatever it then reached. The
+transport therefore decides per request, in its `Proxy` function, which runs before every request it sends, redirect
+hops included. A direct request keeps the dial check. A request sent through a proxy is checked by the host in its URL
+instead, and its dial to the proxy skips the dial check: the proxy is trusted to enforce the policy on whatever its
+hostname resolves to. Proxy settings come from the operator's environment, not from callers, and `OnStartup` logs the
+proxy hosts so an operator can see that the guarantee has moved to the proxy.
+
+The check on a proxied request refuses what can be decided without resolving the hostname: an IP literal that is not
+public, `localhost` and names under it, and any host that is not a standard IP address or hostname. That last rule
+closes the alternative IPv4 spellings that a proxy or its resolver may accept, such as `2852039166`, `0177.0.0.1` or
+`0x7f.0.0.1`: a hostname whose last label is a decimal or `0x` number is read as an IPv4 address by URL parsers, and is
+refused. A hostname that resolves to an internal address passes, and is the proxy's to refuse. Resolving it here first
+was considered and rejected: the proxy resolves on its own and can get a different answer, through split DNS or a record
+changed between the two lookups, so the check would cost a lookup per request and guarantee nothing.
+
+The proxy config never proxies loopback destinations, and a sidecar proxy often listens on loopback. Because the dial to
+a proxy skips the dial check, a direct request to the proxy's own address would reach it unchecked, so the `Proxy`
+function refuses a direct request to any configured proxy address. Both decisions compare one canonical form,
+`dialAddr`: the host as the transport dials it, a non-ASCII host converted by IDNA as the transport converts it,
+lowercased, with the scheme's default port. Comparing the raw hostname in one place and the transport's converted
+address in the other let a fullwidth spelling of a proxy named by hostname, sent directly by `NO_PROXY`, pass the
+request check and then match the dial exemption (`TestHttpegress_DirectRequestToProxyIsRefused`). The proxy addresses
+are parsed from the config the same way the config parses them.
+
+The config silently ignores a proxy address it cannot parse, and sends requests directly instead, so a typo in
+`HTTPS_PROXY` would quietly drop the policy the operator expected the proxy to enforce. In PROD and LAB, `OnStartup`
+therefore fails on a non-empty proxy setting that does not parse. The error names the setting but not its value, which
+can carry credentials.
+
+The config is read with `httpproxy.FromEnvironment` at startup rather than through `http.ProxyFromEnvironment`, which
+reads the environment once per process, so a restart picks up a change and tests can supply their own config. A refusal
+is a `TracedError` with a 403, which the dialer and the HTTP client wrap in a `*net.OpError` and a `*url.Error`.
+`MakeRequest` returns it with `errors.Trace`, which keeps the 403 because the errors package inherits the status of a
+`TracedError` wrapped further down a chain.

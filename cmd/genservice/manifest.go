@@ -474,9 +474,11 @@ func writeManifestKV(sb *strings.Builder, indent, key, value string) {
 	if strings.Contains(value, "\n") {
 		sb.WriteString("|-\n")
 		for _, line := range strings.Split(value, "\n") {
-			sb.WriteString(indent)
-			sb.WriteString("  ")
-			sb.WriteString(line)
+			if line != "" {
+				sb.WriteString(indent)
+				sb.WriteString("  ")
+				sb.WriteString(line)
+			}
 			sb.WriteByte('\n')
 		}
 		return

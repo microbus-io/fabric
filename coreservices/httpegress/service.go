@@ -23,17 +23,16 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
-	"syscall"
-	"time"
 
 	"github.com/andybalholm/brotli"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/trc"
+	"golang.org/x/net/http/httpproxy"
 )
 
 /*
@@ -53,45 +52,23 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	// A client shared by all requests of this lifetime, backed by its own transport (cloned from the default
 	// so connection pooling and timeouts are sane, and so the transport is ours to extend). Per-request time
 	// bounds come from the caller's context deadline attached in MakeRequest, not a static Client.Timeout.
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-
-	// SSRF guard. In internet-reachable deployments, refuse to connect to non-public destinations (loopback,
-	// link-local including the 169.254.169.254 cloud-metadata endpoint, private/unique-local ranges). The
-	// check runs in the dialer's Control callback, which fires on the resolved IP of each connection attempt,
-	// so it also defeats DNS rebinding (the IP checked is the exact IP dialed) and covers redirect targets.
-	// LOCAL and TESTING allow all destinations for dev ergonomics.
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	if svc.Deployment() == connector.PROD || svc.Deployment() == connector.LAB {
-		dialer.Control = func(network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return errors.Trace(err)
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || isBlockedIP(ip) {
-				return errors.New("egress to non-public address is blocked", "address", address, http.StatusForbidden)
-			}
-			return nil
+	// Internet-reachable deployments refuse non-public destinations; LOCAL and TESTING allow all of them.
+	guarded := svc.Deployment() == connector.PROD || svc.Deployment() == connector.LAB
+	proxy := httpproxy.FromEnvironment()
+	if guarded {
+		err = checkProxyConfig(proxy)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		hosts := proxyHosts(proxy)
+		if len(hosts) > 0 {
+			svc.LogInfo(ctx, "Sending requests through a proxy, which enforces their destinations",
+				"proxies", strings.Join(hosts, ", "),
+			)
 		}
 	}
-	transport.DialContext = dialer.DialContext
-
-	svc.client.Store(newEgressClient(transport))
+	svc.client.Store(newEgressClient(newEgressTransport(guarded, proxy)))
 	return nil
-}
-
-// isBlockedIP reports whether ip is a non-public destination the egress proxy must refuse to reach: loopback,
-// link-local unicast (which includes the 169.254.169.254 cloud-metadata endpoint) and multicast, private and
-// unique-local ranges, the unspecified address, and multicast. IPv4-mapped IPv6 addresses are normalized by the
-// net.IP predicates, so e.g. ::ffff:127.0.0.1 is caught as loopback.
-func isBlockedIP(ip net.IP) bool {
-	return ip.IsLoopback() ||
-		ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() ||
-		ip.IsMulticast() ||
-		ip.IsPrivate() ||
-		ip.IsUnspecified()
 }
 
 // OnShutdown is called when the microservice is shut down.
@@ -106,6 +83,12 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 /*
 MakeRequest proxies a request to a URL and returns the HTTP response, respecting the timeout set in the context.
 The proxied request is expected to be posted in the body of the request in binary form (RFC7231).
+
+In PROD and LAB deployments, a request to a non-public destination is refused with a 403: loopback, private,
+link-local (including the cloud metadata endpoint) and other non-public addresses. A request that the environment
+routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
+localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
+connects to every other destination, and is responsible for enforcing the policy on them.
 */
 func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: MakeRequest
 	ctx := r.Context()

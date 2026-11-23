@@ -31,13 +31,21 @@ const Hostname = "http.egress.core"
 const Name = "HTTPEgress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 159
+const Version = 160
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP egress microservice relays HTTP requests to the internet.`
 
-// MakeRequest proxies a request to a URL and returns the HTTP response, respecting the timeout set in the context.
-// The proxied request is expected to be posted in the body of the request in binary form (RFC7231).
+/*
+MakeRequest proxies a request to a URL and returns the HTTP response, respecting the timeout set in the context.
+The proxied request is expected to be posted in the body of the request in binary form (RFC7231).
+
+In PROD and LAB deployments, a request to a non-public destination is refused with a 403: loopback, private,
+link-local (including the cloud metadata endpoint) and other non-public addresses. A request that the environment
+routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
+localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
+connects to every other destination, and is responsible for enforcing the policy on them.
+*/
 var MakeRequest = define.Web{ // MARKER: MakeRequest
 	Host: Hostname, Method: "POST", Route: ":444/make-request",
 }

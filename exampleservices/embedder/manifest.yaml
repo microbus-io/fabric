@@ -19,7 +19,7 @@ general:
   hostname: embedder.example
   description: Embedder is a sentence-embedding microservice backed by sentence-transformers running in an in-process Python virtual environment via github.com/microbus-io/pyvenv.
   package: github.com/microbus-io/fabric/exampleservices/embedder
-  modifiedAt: "2026-07-02T02:27:26Z"
+  modifiedAt: "2026-11-23T04:43:03Z"
 
 configs:
   MaxWorkers:
@@ -60,7 +60,7 @@ webs:
         - holds the connection (polling every 500ms) until the snapshot changes;
         - returns 204 No Content when the request is within ~1s of its deadline without any change, so the
           client can immediately re-issue the request with the same ETag.
-      
+
       A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.
     method: GET
     route: :443/demo/status

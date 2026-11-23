@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-11-23T02:26:06Z"
+  modifiedAt: "2026-11-23T04:43:03Z"
 
 configs:
   TimeBudget:
@@ -49,7 +49,7 @@ configs:
       AllowedUncredentialedOrigins so that an origin's access to credentials is always explicit.
       Setting this config to any non-empty value causes the microservice to refuse to start,
       rather than silently ignore an operator's intended posture.
-      
+
       Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
     callback: true
   AllowedCredentialedOrigins:

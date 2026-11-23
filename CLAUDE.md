@@ -105,3 +105,8 @@ User-facing documentation lives in the separate [`microbus-io/cloudflarepages`](
 - **Use "source code" or "code", not bare "source".** The bare word "source" is ambiguous (it collides with the `<src>` segment in NATS subjects, with "source" as a verb meaning to fetch, and with `git source`). When referring to a microservice's program source, write "source code" or "code". The verb form ("to source claims from a backend") stays as-is.
 - **Quote `PUB` and `SUB` in backticks.** When referring to the NATS ACL verbs, format `PUB` and `SUB` in backticks. They are wire-protocol tokens, not English words. Inside a larger backticked subject pattern (e.g. `` `PUB <plane>.safe...` ``) the surrounding backticks already cover them, so no extra formatting is needed.
 - **Wrap lines at 120 characters, not 80.** Applies to `.go`, `.md`, and other text files in the repo. Long lines are fine when they aid readability (a single godoc sentence, a table row, a URL), but soft-wrap prose and multi-clause expressions at the 120-column boundary rather than the older 80-column convention.
+
+## Commits
+
+- **Do not add a co-author line to commit messages.** Never add a `Co-Authored-By:` trailer, or any other AI
+  attribution, to a commit.
