@@ -206,7 +206,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	// Configure the fragment-reassembly caches now that the round-trip time is known.
 	c.requestDefrags.configureSweeper(8 * c.ackTimeout)
 	c.responseDefrags.configureSweeper(8 * c.ackTimeout)
-	err = c.cachedMulticasts.SetMaxAge(c.ackTimeout / 2)
+	err = c.cachedMulticasts.SetMaxAge(c.ackTimeout)
 	if err != nil {
 		return errors.Trace(err)
 	}

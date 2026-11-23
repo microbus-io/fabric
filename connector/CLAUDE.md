@@ -139,20 +139,31 @@ An announcement can fail to reach a publisher. A connector disconnected from NAT
 it, and in a NATS cluster interest can reach the publisher's server after the announcement did. The publisher then
 completes every multicast on a set that misses the new responder, before it replies, and nothing corrects the set.
 The new responder's ack or response still arrives, after the multicast completed. `handleLateResponse` evicts the
-set, through the generation fence, if the message is from a queue outside the set and arrived within half an ack
-timeout of the multicast's publishing. The multicast that missed the responder has already returned without it;
-the eviction makes the next one complete.
+set, through the generation fence, if the message is from a queue outside the set and arrived within an ack timeout
+of the multicast's publishing. The multicast that missed the responder has already returned without it; the
+eviction makes the next one complete.
 
-The window decides which late replies are worth an eviction. A multicast without a cached set accepts acks for
-`ackTimeout` from publishing, so a responder that replied within half of that will most likely be heard by the
-multicast that relearns the set. A slower responder would most likely be missed again, and evicting for it would
-make every multicast wait out the ack timeout and still miss it. Such a responder is left to the announcement. Acks,
-responses and errors all count, because a response can arrive before its ack. A message with any other op code
-does not.
+The window is the ack timeout because that is how long a multicast without a cached set accepts acks. A responder
+that replied within it would be heard by the multicast that relearns the set, so the cache converges on what a cold
+multicast sees. A responder slower than the ack timeout cannot evict: a cold multicast misses it too, and evicting
+for it would make every multicast wait out the ack timeout and still miss it. The window is measured from just
+before publishing, while the ack timer starts after the publish returns, so it never admits a reply that a cold
+multicast with the same timing would miss.
+
+A narrower window would leave out responders that a cold multicast hears. A multicast in which a responder's ack
+overran the ack timeout stores a set without it, every later multicast then completes early without it, and its
+usual reply arrives late each time. Only a window that covers its usual latency brings it back. The cost of the full
+window falls on a responder whose ack time straddles the ack timeout: each overrun drops it from the set, and the
+next multicast returns without it and then relearns. That happens as often as the responder overruns the ack
+timeout, the same rate at which a cold multicast misses it, and a responder that churns often calls for a longer ack
+timeout.
+
+Acks, responses and errors all count, because a response can arrive before its ack. A message with any other op
+code does not.
 
 The multicast's marker outlives its registration in `cachedMulticasts`, keyed by message ID. Its max age is the
-window, set at startup from the ack timeout, so the cache holds only the markers of multicasts published within the
-last half an ack timeout, and an expired marker reads as a miss. The marker is written before the multicast is
+window, set at startup to the ack timeout, so the cache holds only the markers of multicasts published within the
+last ack timeout, and an expired marker reads as a miss. The marker is written before the multicast is
 published, because the short-circuit transport dispatches to local subscribers in the publisher's goroutine, and a
 marker written after a slow dispatch would stretch the window. Keeping the request registered through the window
 instead would hold the registration, goroutine and timer of a multicast that completes in a few milliseconds for

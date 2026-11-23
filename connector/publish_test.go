@@ -2036,8 +2036,8 @@ func TestConnector_LateResponderRules(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	// The window is half an ack timeout from publishing
-	assert.Equal(con.ackTimeout/2, con.cachedMulticasts.MaxAge())
+	// The window is an ack timeout from publishing
+	assert.Equal(con.ackTimeout, con.cachedMulticasts.MaxAge())
 	err = con.cachedMulticasts.SetMaxAge(time.Minute)
 	assert.NoError(err)
 

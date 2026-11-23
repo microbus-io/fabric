@@ -155,7 +155,7 @@ func NewConnector() *Connector {
 		maxCallDepth:      64,
 		tickers:           map[string]*tickerCallback{},
 		knownResponders:   lru.New[string, map[string]bool](64<<10, 24*time.Hour), // 64KB
-		cachedMulticasts:  lru.New[string, cachedMulticast](64<<10, 150*time.Millisecond),
+		cachedMulticasts:  lru.New[string, cachedMulticast](64<<10, 300*time.Millisecond),
 		postRequestData:   lru.New[string, string](256<<10, time.Minute), // 256KB
 		localResponder:    lru.New[string, string](64<<10, 24*time.Hour), // 64KB
 		multicastChanCap:  32,

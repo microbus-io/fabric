@@ -679,7 +679,7 @@ func (c *Connector) drainLateResponses(msgID string, ch *transferChan) {
 }
 
 // handleLateResponse handles a message that arrived after its request completed. If the request is a multicast
-// published less than half an ack timeout earlier, and the message is from a responder outside of the known
+// published less than an ack timeout earlier, and the message is from a responder outside of the known
 // responders that the multicast expected, those known responders are evicted.
 func (c *Connector) handleLateResponse(msgID string, response *http.Response) {
 	switch frame.Of(response).OpCode() {
