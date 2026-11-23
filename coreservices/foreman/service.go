@@ -110,31 +110,33 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 // inbound flow-creating call.
 const maxTimeBudget = 15 * time.Minute
 
-// resolveOptions validates the caller's time budget, injects the caller's actor claims as opaque baggage,
-// and defaults the fairness key to the caller's tenant. Every inbound flow-creating endpoint
-// (Create/Run/Continue) routes through it.
+// resolveOptions returns a copy of the caller's options with the time budget validated, the baggage set to the
+// caller's actor claims (none for an anonymous caller), and the fairness key defaulted to the caller's tenant.
+// Baggage in opts is ignored. Create and Run route through it.
 func (svc *Service) resolveOptions(ctx context.Context, opts *workflow.FlowOptions) (*workflow.FlowOptions, error) {
-	if opts == nil {
-		opts = &workflow.FlowOptions{}
+	var ro workflow.FlowOptions
+	if opts != nil {
+		ro = *opts
 	}
-	if opts.TimeBudget > maxTimeBudget {
-		return nil, errors.New("time budget %s exceeds the maximum %s", opts.TimeBudget, maxTimeBudget, http.StatusBadRequest)
+	if ro.TimeBudget > maxTimeBudget {
+		return nil, errors.New("time budget %s exceeds the maximum %s", ro.TimeBudget, maxTimeBudget, http.StatusBadRequest)
 	}
+	ro.Baggage = nil
 	var claims map[string]any
 	frame.Of(ctx).ParseActor(&claims)
 	if len(claims) > 0 {
-		opts.Baggage = claims
+		ro.Baggage = claims
 	}
-	if opts.FairnessKey == "" {
+	if ro.FairnessKey == "" {
 		if tid, _ := frame.Of(ctx).Tenant(); tid != 0 {
-			opts.FairnessKey = strconv.Itoa(tid)
+			ro.FairnessKey = strconv.Itoa(tid)
 		}
 	}
-	return opts, nil
+	return &ro, nil
 }
 
 /*
-Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready.
+Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 */
 func (svc *Service) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) { // MARKER: Create
 	ro, err := svc.resolveOptions(ctx, opts)
@@ -266,7 +268,7 @@ func (svc *Service) Poll(ctx context.Context, flowKey string) (outcome *workflow
 }
 
 /*
-Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome.
+Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 */
 func (svc *Service) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	ro, err := svc.resolveOptions(ctx, opts)

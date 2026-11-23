@@ -132,7 +132,7 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready.
+// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 func (_c Client) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) { // MARKER: Create
 	_in := CreateIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := CreateOut{}
@@ -149,7 +149,7 @@ func (_res *CreateResponse) Get() (flowKey string, err error) { // MARKER: Creat
 	return _d.FlowKey, _res.err
 }
 
-// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready.
+// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 func (_c MulticastClient) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) iter.Seq[*CreateResponse] { // MARKER: Create
 	_in := CreateIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := CreateOut{}
@@ -758,7 +758,7 @@ func (_c MulticastClient) Poll(ctx context.Context, flowKey string) iter.Seq[*Po
 	}
 }
 
-// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome.
+// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 func (_c Client) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := RunOut{}
@@ -775,7 +775,7 @@ func (_res *RunResponse) Get() (outcome *workflow.FlowOutcome, err error) { // M
 	return _d.Outcome, _res.err
 }
 
-// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome.
+// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 func (_c MulticastClient) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) iter.Seq[*RunResponse] { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := RunOut{}

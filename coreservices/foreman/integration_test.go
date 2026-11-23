@@ -28,9 +28,12 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 
+	"github.com/microbus-io/fabric/coreservices/accesstoken"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 )
 
@@ -114,6 +117,29 @@ func TestForemanIntegration(t *testing.T) {
 
 	wf := connector.New(host).Init(func(c *connector.Connector) error {
 		registerLinear(c, host)
+
+		// WhoAmI: W -> END, where W records the actor it runs as
+		subscribeGraph(c, "WhoAmIGraph", ":428/whoami-graph", func() *workflow.Graph {
+			g := workflow.NewGraph("WhoAmI")
+			g.SetURL("W", host+":428/whoami")
+			g.AddTransition("W", workflow.End)
+			return g
+		})
+		c.Subscribe("WhoAmI", func(w http.ResponseWriter, r *http.Request) error {
+			var actor struct {
+				Sub   string   `json:"sub"`
+				Roles []string `json:"roles"`
+			}
+			_, err := frame.Of(r).ParseActor(&actor)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			return taskHandler(func(f *workflow.Flow) error {
+				f.SetString("sub", actor.Sub)
+				f.SetStrings("roles", actor.Roles)
+				return nil
+			})(w, r)
+		}, sub.At("POST", ":428/whoami"), sub.Task(struct{}{}, struct{}{}))
 
 		// Subgraph: Parent P -> END, where P calls flow.Subgraph(Child) and adopts its output. Child K -> END.
 		subscribeGraph(c, "ParentGraph", ":428/parent", func() *workflow.Graph {
@@ -269,10 +295,45 @@ func TestForemanIntegration(t *testing.T) {
 	fmn.SetTimeBudget(time.Second)
 
 	app := application.New()
-	app.Add(fmn, wf, tester)
+	app.Add(fmn, wf, tester, accesstoken.NewService())
 	app.RunInTest(t)
 
 	client := foremanapi.NewClient(tester)
+
+	// Baggage that claims an admin identity, as a caller might plant in the flow options
+	planted := map[string]any{
+		"iss":   "https://access.token.core",
+		"idp":   "planted.idp",
+		"sub":   "mallory",
+		"roles": []string{"admin"},
+	}
+
+	t.Run("anonymous_caller_cannot_plant_baggage", func(t *testing.T) {
+		assert := testarossa.For(t)
+		out, err := client.Run(ctx, host+":428/whoami-graph", nil, &workflow.FlowOptions{Baggage: planted})
+		if assert.NoError(err) && assert.Equal(workflow.StatusCompleted, out.Status) {
+			// The task runs with no actor
+			assert.Equal("", out.State.GetString("sub"))
+			assert.Len(out.State.GetStrings("roles"), 0)
+		}
+	})
+
+	t.Run("caller_baggage_is_replaced_by_actor", func(t *testing.T) {
+		assert := testarossa.For(t)
+		actor := map[string]any{
+			"iss":   "https://access.token.core",
+			"idp":   "test.idp",
+			"sub":   "alice",
+			"roles": []string{"user"},
+		}
+		out, err := client.WithOptions(pub.Actor(actor)).Run(ctx, host+":428/whoami-graph", nil,
+			&workflow.FlowOptions{Baggage: planted})
+		if assert.NoError(err) && assert.Equal(workflow.StatusCompleted, out.Status) {
+			// The task runs as the caller's actor
+			assert.Equal("alice", out.State.GetString("sub"))
+			assert.Equal([]string{"user"}, out.State.GetStrings("roles"))
+		}
+	})
 
 	t.Run("linear_happy_path", func(t *testing.T) {
 		assert := testarossa.For(t)

@@ -18,7 +18,8 @@ schema, metrics, and tracing. This service owns only the Microbus seam:
   undecorated). The engine has no stop-notification callback and no cross-replica transport, so `Host`
   carries neither.
 - **Identity**: actor claims + tenant are read from `frame.Of(ctx)` at `Create`/`Run` and passed to the
-  engine as opaque `FlowOptions.Baggage`; the engine never interprets them.
+  engine as opaque `FlowOptions.Baggage`; the engine never interprets them. Baggage sent by the caller is always
+  replaced, and left empty for a caller with no actor.
 - **Config / lifecycle**: `OnStartup` builds the engine from the config (`Shards`, `Workers`, `TimeBudget`,
   `MaxPriority`, `Retention`, `FlowExpiration`), injects the connector's meter/tracer/slog providers, and starts it.
 
@@ -132,6 +133,15 @@ whole life. Each task dispatch mints a *fresh* access token from those claims so
 the original actor, even hours later. The `iss`/`idp` swap sets the minted token's issuer to the actor's
 original identity provider, so the downstream authorizes against the right issuer. No claims → empty token →
 unauthenticated dispatch.
+
+Because `access.token.core` signs whatever claims it is given, the baggage must hold only claims the connector has
+verified. `resolveOptions` therefore replaces any `Baggage` in the caller's options, leaving it empty for a caller with
+no actor, and works on a copy so an in-process caller's options are not modified. Replacing it only when the caller had
+an actor let an anonymous caller plant arbitrary claims and have them signed for every task of the flow. The field
+reaches the wire at all because `Create`/`Run` take the engine's `FlowOptions` as is; a separate wire type without it
+would change `*workflow.FlowOptions` in every generated client and in the `WorkflowRunner` interface, for a field that
+is ignored anyway. Nothing else can set baggage: `flow.Subgraph` takes no options and the carrier holds none, and
+`Continue`/`Fork` inherit the baggage of their source flow.
 
 **Only the genesis endpoints route through `resolveOptions`.** Policy (`FlowOptions`) is authored once at
 genesis - `Create` and `Run` - so only those two inject the caller's actor claims and tenant fairness key

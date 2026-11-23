@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-11-20T04:43:51Z"
+  modifiedAt: "2026-11-23T02:13:58Z"
 
 configs:
   Shards:
@@ -58,7 +58,7 @@ metrics:
 functions:
   Create:
     signature: Create(workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string)
-    description: Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready.
+    description: Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
     method: ANY
     route: :444/create
   Snapshot:
@@ -156,7 +156,7 @@ functions:
     route: :444/poll
   Run:
     signature: Run(workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome)
-    description: Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome.
+    description: Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
     method: POST
     route: :444/run
   Continue:

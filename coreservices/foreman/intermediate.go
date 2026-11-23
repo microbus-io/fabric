@@ -120,7 +120,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Create
 		"Create", svc.doCreate,
 		sub.At(foremanapi.Create.Method, foremanapi.Create.Route),
-		sub.Description(`Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready.`),
+		sub.Description(`Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.`),
 		sub.Function(foremanapi.CreateIn{}, foremanapi.CreateOut{}),
 	)
 	svc.Subscribe( // MARKER: Snapshot
@@ -236,7 +236,7 @@ bridging an open-ended flow to a bounded request can answer within its budget an
 	svc.Subscribe( // MARKER: Run
 		"Run", svc.doRun,
 		sub.At(foremanapi.Run.Method, foremanapi.Run.Route),
-		sub.Description(`Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome.`),
+		sub.Description(`Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.`),
 		sub.Function(foremanapi.RunIn{}, foremanapi.RunOut{}),
 	)
 	svc.Subscribe( // MARKER: Continue

@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 59
+const Version = 60
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -74,7 +74,7 @@ var FlowExpiration = define.Config{ // MARKER: FlowExpiration
 	Validation: "dur [0s,]",
 }
 
-// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready.
+// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 var Create = define.Function{ // MARKER: Create
 	Host: Hostname, Method: "ANY", Route: ":444/create",
 	In: CreateIn{}, Out: CreateOut{},
@@ -84,7 +84,7 @@ var Create = define.Function{ // MARKER: Create
 type CreateIn struct { // MARKER: Create
 	WorkflowURL  string                `json:"workflowURL,omitzero"`
 	InitialState any                   `json:"initialState,omitzero"`
-	Opts         *workflow.FlowOptions `json:"opts,omitzero"`
+	Opts         *workflow.FlowOptions `json:"opts,omitzero" jsonschema_description:"Options of the flow. Baggage is ignored and replaced by the caller's actor claims"`
 }
 
 // CreateOut are the output arguments of Create.
@@ -384,7 +384,7 @@ type PollOut struct { // MARKER: Poll
 	Outcome *workflow.FlowOutcome `json:"outcome,omitzero"`
 }
 
-// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome.
+// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
 var Run = define.Function{ // MARKER: Run
 	Host: Hostname, Method: "POST", Route: ":444/run",
 	In: RunIn{}, Out: RunOut{},
@@ -394,7 +394,7 @@ var Run = define.Function{ // MARKER: Run
 type RunIn struct { // MARKER: Run
 	WorkflowURL  string                `json:"workflowURL,omitzero"`
 	InitialState any                   `json:"initialState,omitzero"`
-	Opts         *workflow.FlowOptions `json:"opts,omitzero"`
+	Opts         *workflow.FlowOptions `json:"opts,omitzero" jsonschema_description:"Options of the flow. Baggage is ignored and replaced by the caller's actor claims"`
 }
 
 // RunOut are the output arguments of Run.
