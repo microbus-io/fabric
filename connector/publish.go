@@ -269,6 +269,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	releaseAwaitCh := func() {
 		c.reqs.Delete(msgID)
 		close(awaitCh.Done)
+		c.drainLateResponses(msgID, awaitCh)
 	}
 	c.seams.Checkpoint(ctx, checkpointReqRegistered)
 
@@ -305,6 +306,30 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		respondersGen = c.knownRespondersGeneration(respondersHostKey)
 		cacheResponders = c.isPhase(startedUp)
 	}
+	enumResponders := func(responders map[string]bool) string {
+		var b strings.Builder
+		for k := range responders {
+			if b.Len() != 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(k)
+		}
+		return b.String()
+	}
+	var expectedResponders map[string]bool
+	if req.Multicast && cacheResponders {
+		// Known responders optimization
+		expectedResponders, _ = c.knownResponders.Load(subject, lru.Bump(true))
+		if len(expectedResponders) > 0 {
+			c.LogDebug(ctx, "Expecting responders",
+				"msg", msgID,
+				"subject", subject,
+				"responders", enumResponders(expectedResponders),
+			)
+			c.cachedMulticasts.Store(msgID, cachedMulticast{subject: subject, hostKey: respondersHostKey})
+		}
+	}
+
 	publishTime := time.Now()
 	if req.Multicast {
 		err = c.transportConn.Publish(subject, httpReq)
@@ -331,32 +356,6 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		releaseBody()
 	}
 
-	// Await and return the responses
-	enumResponders := func(responders map[string]bool) string {
-		var b strings.Builder
-		for k := range responders {
-			if b.Len() != 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(k)
-		}
-		return b.String()
-	}
-
-	var expectedResponders map[string]bool
-	if req.Multicast && cacheResponders {
-		// Known responders optimization
-		expectedResponders, _ = c.knownResponders.Load(subject, lru.Bump(true))
-		if len(expectedResponders) > 0 {
-			c.LogDebug(ctx, "Expecting responders",
-				"msg", msgID,
-				"subject", subject,
-				"responders", enumResponders(expectedResponders),
-			)
-		}
-		c.postRequestData.Store("multicast:"+msgID, subject)
-	}
-
 	// Wait for the responses in a separate goroutine
 	var output *pub.ResponseQueue
 	var soloResponse *pub.Response
@@ -365,6 +364,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	}
 	awaitResponses := func() {
 		defer func() {
+			c.seams.Checkpoint(ctx, checkpointBeforeRelease)
 			releaseAwaitCh()
 			if output != nil {
 				output.Close()
@@ -394,10 +394,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			case response := <-awaitCh.C:
 				opCode := frame.Of(response).OpCode()
 				fromID := frame.Of(response).FromID()
-				queue := frame.Of(response).Queue()
-				if queue == "" {
-					queue = fromID + "." + frame.Of(response).FromHost()
-				}
+				queue := responderQueue(response)
 
 				// Known responders optimization
 				if req.Multicast {
@@ -647,6 +644,64 @@ type knownRespondersGen struct {
 // maxKnownRespondersHosts bounds the number of hosts whose generation is tracked individually.
 const maxKnownRespondersHosts = 4096
 
+// cachedMulticast identifies the known responders that a multicast expected when it was published.
+type cachedMulticast struct {
+	subject string
+	hostKey string
+}
+
+// responderQueue returns the queue that identifies the responder of a message among the responders of a multicast.
+func responderQueue(response *http.Response) string {
+	frm := frame.Of(response)
+	queue := frm.Queue()
+	if queue == "" {
+		queue = frm.FromID() + "." + frm.FromHost()
+	}
+	return queue
+}
+
+// drainLateResponses hands the messages left in the channel of a released request to [Connector.handleLateResponse].
+// It does nothing while the request is still awaiting messages.
+func (c *Connector) drainLateResponses(msgID string, ch *transferChan) {
+	select {
+	case <-ch.Done:
+	default:
+		return
+	}
+	for {
+		select {
+		case response := <-ch.C:
+			c.handleLateResponse(msgID, response)
+		default:
+			return
+		}
+	}
+}
+
+// handleLateResponse handles a message that arrived after its request completed. If the request is a multicast
+// published less than half an ack timeout earlier, and the message is from a responder outside of the known
+// responders that the multicast expected, those known responders are evicted.
+func (c *Connector) handleLateResponse(msgID string, response *http.Response) {
+	switch frame.Of(response).OpCode() {
+	case frame.OpCodeAck, frame.OpCodeResponse, frame.OpCodeError:
+	default:
+		return
+	}
+	marker, ok := c.cachedMulticasts.Load(msgID, lru.NoBump())
+	if !ok {
+		return
+	}
+	queue := responderQueue(response)
+	if c.evictKnownRespondersWithout(marker.subject, marker.hostKey, queue) {
+		c.cachedMulticasts.Delete(msgID)
+		c.LogDebug(c.Lifetime(), "Clearing responders",
+			"msg", msgID,
+			"subject", marker.subject,
+			"queue", queue,
+		)
+	}
+}
+
 // knownRespondersHostKey returns the hostname as it is encoded in the destination segment of a NATS subject, so that
 // spellings that map to the same subject share a generation.
 func knownRespondersHostKey(host string) string {
@@ -689,6 +744,27 @@ func (c *Connector) evictKnownResponders(hostKeys []string, evict func()) {
 	c.knownRespondersLock.Lock()
 	defer c.knownRespondersLock.Unlock()
 	evict()
+	c.advanceKnownRespondersGenerations(hostKeys)
+}
+
+// evictKnownRespondersWithout evicts the responders cached for a subject to a host, identified by its
+// [knownRespondersHostKey], if they do not include the queue, and then advances the generation of the host.
+// It returns whether the responders were evicted.
+func (c *Connector) evictKnownRespondersWithout(subject string, hostKey string, queue string) bool {
+	c.knownRespondersLock.Lock()
+	defer c.knownRespondersLock.Unlock()
+	responders, ok := c.knownResponders.Load(subject, lru.NoBump())
+	if !ok || responders[queue] {
+		return false
+	}
+	c.knownResponders.Delete(subject)
+	c.advanceKnownRespondersGenerations([]string{hostKey})
+	return true
+}
+
+// advanceKnownRespondersGenerations advances the generation of the hosts, identified by their
+// [knownRespondersHostKey], or of all hosts if none are indicated. The caller must hold the known-responders lock.
+func (c *Connector) advanceKnownRespondersGenerations(hostKeys []string) {
 	if len(hostKeys) == 0 {
 		c.knownRespondersEpoch++
 		c.knownRespondersHostEpochs = nil
@@ -749,13 +825,18 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 	msgID := frame.Of(response).MessageID()
 	ch, ok := c.reqs.Load(msgID)
 	if !ok {
+		c.handleLateResponse(msgID, response)
 		return nil
+	}
+	if c.seams.Enabled() {
+		c.seams.Checkpoint(c.Lifetime(), checkpointBeforeResponseDelivery(frame.Of(response).FromHost()))
 	}
 
 	deliver := func(response *http.Response) {
 		// Try to push inline for when the channel has enough capacity
 		select {
 		case ch.C <- response:
+			c.drainLateResponses(msgID, ch)
 			return
 		default:
 		}
@@ -764,18 +845,15 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 		go func() {
 			select {
 			case ch.C <- response:
+				c.drainLateResponses(msgID, ch)
 				return
 			case <-ch.Done:
 				// Handle message that arrive after the request is done.
+				c.handleLateResponse(msgID, response)
 				frm := frame.Of(response)
 				opCode := frm.OpCode()
 				if opCode != frame.OpCodeAck {
-					subject, ok := c.postRequestData.Load("multicast:"+msgID, lru.NoBump())
-					if ok {
-						c.knownResponders.Delete(subject)
-						c.postRequestData.Delete("multicast:" + msgID)
-					}
-					subject, ok = c.postRequestData.Load("timeout:"+msgID, lru.NoBump())
+					subject, ok := c.postRequestData.Load("timeout:"+msgID, lru.NoBump())
 					if ok {
 						c.LogInfo(c.Lifetime(), "Response received after timeout",
 							"msg", msgID,

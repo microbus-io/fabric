@@ -133,6 +133,41 @@ subscription off-bus before `OnShutdown`, so from then on cached entries could n
 read either. `Startup` also clears the cache, through `evictKnownResponders`, so a restarted connector does not reuse
 responders learned in its previous lifetime, and a multicast still in flight from that lifetime cannot store into it.
 
+### A late reply evicts the known responders it was missing from
+
+An announcement can fail to reach a publisher. A connector disconnected from NATS while a peer announces never hears
+it, and in a NATS cluster interest can reach the publisher's server after the announcement did. The publisher then
+completes every multicast on a set that misses the new responder, before it replies, and nothing corrects the set.
+The new responder's ack or response still arrives, after the multicast completed. `handleLateResponse` evicts the
+set, through the generation fence, if the message is from a queue outside the set and arrived within half an ack
+timeout of the multicast's publishing. The multicast that missed the responder has already returned without it;
+the eviction makes the next one complete.
+
+The window decides which late replies are worth an eviction. A multicast without a cached set accepts acks for
+`ackTimeout` from publishing, so a responder that replied within half of that will most likely be heard by the
+multicast that relearns the set. A slower responder would most likely be missed again, and evicting for it would
+make every multicast wait out the ack timeout and still miss it. Such a responder is left to the announcement. Acks,
+responses and errors all count, because a response can arrive before its ack. A message with any other op code
+does not.
+
+The multicast's marker outlives its registration in `cachedMulticasts`, keyed by message ID. Its max age is the
+window, set at startup from the ack timeout, so the cache holds only the markers of multicasts published within the
+last half an ack timeout, and an expired marker reads as a miss. The marker is written before the multicast is
+published, because the short-circuit transport dispatches to local subscribers in the publisher's goroutine, and a
+marker written after a slow dispatch would stretch the window. Keeping the request registered through the window
+instead would hold the registration, goroutine and timer of a multicast that completes in a few milliseconds for
+many times its duration. Only a multicast that expected a cached set writes a marker. One that did not completes on
+the ack timer, past the window.
+
+The set is evicted only while it still lacks the queue. The most common late message is an expected responder's ack
+arriving after its own response, which must not evict. Once the set is gone, the late replies of overlapping
+multicasts must not advance the generation again, or they would fence the multicast that is relearning the set.
+
+A message that finds the request still registered can reach its channel after the multicast's last read, either
+before or after the registration is released. Nothing reads the channel after that, so both sides drain it into
+`handleLateResponse` once `Done` is closed: the release right after closing it, and each delivery right after its
+push. A push before the release's drain is drained by the release, and a push after it finds `Done` closed.
+
 ### Locality-aware routing is a NATS subscription trick, not a router
 
 A connector with `locality = "us-west-b-1"` subscribes its handlers to *several* NATS subjects derived from the same route: the bare-slot subject, the per-instance subject (`id-<id>` slot), and one slot per locality prefix (`loc-us`, `loc-us-west`, `loc-us-west-b`, `loc-us-west-b-1`). The locality is stored hyphen-joined and broadest-first (the AWS region/AZ shape), and `escapeLocality` simply prepends `loc-`. `SetLocality` also accepts DNS-style dot notation with the most specific identifier first (`1.b.west.us`); when the input contains a dot, the segments are reversed and joined with hyphens before storage, so legacy dot-form values continue to work without behavior change.

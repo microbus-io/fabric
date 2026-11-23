@@ -1843,6 +1843,262 @@ func TestConnector_KnownRespondersOwnAnnouncement(t *testing.T) {
 	assert.True(con.knownResponders.Exists(subject))
 }
 
+func TestConnector_LateResponderEvictsKnownResponders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	cast := func(w http.ResponseWriter, r *http.Request) error {
+		return nil
+	}
+	alpha := New("alpha.late.responder.connector")
+	alpha.Subscribe("Cast", cast, sub.At("GET", "https://late.responder.connector/cast"), sub.Web())
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+
+	publisher := New("publisher.late.responder.connector")
+	err = publisher.Startup(ctx)
+	assert.NoError(err)
+	defer publisher.Shutdown(ctx)
+	// Widen the window so that the outcome does not depend on load
+	err = publisher.cachedMulticasts.SetMaxAge(time.Minute)
+	assert.NoError(err)
+
+	host := "late.responder.connector"
+	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, "", "GET", "/cast")
+	multicast := func() (count int) {
+		for r := range publisher.Publish(ctx, pub.GET("https://late.responder.connector/cast"), pub.Multicast()) {
+			_, err := r.Get()
+			if assert.NoError(err) {
+				count++
+			}
+		}
+		return count
+	}
+	assert.Equal(1, multicast())
+	stale, ok := publisher.knownResponders.Load(subject)
+	assert.True(ok)
+
+	// A new responder starts up, and the publisher misses its announcement
+	beta := New("beta.late.responder.connector")
+	beta.Subscribe("Cast", cast, sub.At("GET", "https://late.responder.connector/cast"), sub.Web())
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+	publisher.knownResponders.Store(subject, stale)
+
+	// The multicast completes on the stale responders, and the new responder's response arrives after it, without an ack
+	beta.seams.Inject(faultDropAck("Cast"))
+	beta.seams.Break(checkpointBeforeResponseSend)
+	defer beta.seams.Resume(checkpointBeforeResponseSend)
+	assert.Equal(1, multicast())
+	assert.True(beta.seams.WaitTimeout(ctx, checkpointBeforeResponseSend, 5*time.Second))
+	assert.True(publisher.knownResponders.Exists(subject))
+	beta.seams.Resume(checkpointBeforeResponseSend)
+	awaitEviction := func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for publisher.knownResponders.Exists(subject) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		assert.False(publisher.knownResponders.Exists(subject))
+	}
+	awaitEviction()
+
+	// The next multicast relearns the responders
+	assert.Equal(2, multicast())
+	assert.Equal(2, multicast())
+
+	// The new responder's response finds the multicast awaiting, but is delivered to it only after it completed
+	publisher.knownResponders.Store(subject, stale)
+	beta.seams.Inject(faultDropAck("Cast"))
+	alpha.seams.Break(checkpointBeforeResponseSend)
+	defer alpha.seams.Resume(checkpointBeforeResponseSend)
+	betaDelivery := checkpointBeforeResponseDelivery(beta.Hostname())
+	publisher.seams.Break(betaDelivery)
+	defer publisher.seams.Resume(betaDelivery)
+	ch := publisher.Publish(ctx, pub.GET("https://late.responder.connector/cast"), pub.Multicast())
+	assert.True(publisher.seams.WaitTimeout(ctx, betaDelivery, 5*time.Second))
+	alpha.seams.Resume(checkpointBeforeResponseSend)
+	count := 0
+	for r := range ch {
+		_, err := r.Get()
+		if assert.NoError(err) {
+			count++
+		}
+	}
+	assert.Equal(1, count)
+	assert.True(publisher.knownResponders.Exists(subject))
+	publisher.seams.Resume(betaDelivery)
+	awaitEviction()
+	assert.Equal(2, multicast())
+
+	// The new responder's response is delivered to the multicast after its last read, before it is released
+	publisher.knownResponders.Store(subject, stale)
+	beta.seams.Inject(faultDropAck("Cast"))
+	alpha.seams.Break(checkpointBeforeResponseSend)
+	publisher.seams.Break(betaDelivery)
+	ch = publisher.Publish(ctx, pub.GET("https://late.responder.connector/cast"), pub.Multicast())
+	assert.True(publisher.seams.WaitTimeout(ctx, betaDelivery, 5*time.Second))
+	publisher.seams.Break(checkpointBeforeRelease)
+	defer publisher.seams.Resume(checkpointBeforeRelease)
+	alpha.seams.Resume(checkpointBeforeResponseSend)
+	assert.True(publisher.seams.WaitTimeout(ctx, checkpointBeforeRelease, 5*time.Second))
+	delivered := publisher.seams.Waiter(checkpointAfterResponseDelivery)
+	publisher.seams.Resume(betaDelivery)
+	select {
+	case <-delivered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("response not delivered")
+	}
+	assert.True(publisher.knownResponders.Exists(subject))
+	publisher.seams.Resume(checkpointBeforeRelease)
+	count = 0
+	for r := range ch {
+		_, err := r.Get()
+		if assert.NoError(err) {
+			count++
+		}
+	}
+	assert.Equal(1, count)
+	awaitEviction()
+	assert.Equal(2, multicast())
+}
+
+func TestConnector_LateResponderWindowStartsAtPublish(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	responder := New("responder.late.window.connector")
+	responder.Subscribe("Cast",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "https://late.window.connector/cast"),
+		sub.Web(),
+	)
+	err := responder.Startup(ctx)
+	assert.NoError(err)
+	defer responder.Shutdown(ctx)
+
+	publisher := New("publisher.late.window.connector")
+	err = publisher.Startup(ctx)
+	assert.NoError(err)
+	defer publisher.Shutdown(ctx)
+	err = publisher.cachedMulticasts.SetMaxAge(time.Minute)
+	assert.NoError(err)
+
+	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, "late.window.connector", "", "GET", "/cast")
+	marked := func() bool {
+		for _, marker := range publisher.cachedMulticasts.ToMap() {
+			if marker.subject == subject {
+				return true
+			}
+		}
+		return false
+	}
+	multicast := func() (count int) {
+		for r := range publisher.Publish(ctx, pub.GET("https://late.window.connector/cast"), pub.Multicast()) {
+			_, err := r.Get()
+			if assert.NoError(err) {
+				count++
+			}
+		}
+		return count
+	}
+	assert.Equal(1, multicast())
+	assert.False(marked())
+
+	// The multicast is marked before its dispatch, which the short-circuit transport runs in the publisher's goroutine
+	responder.seams.Break(checkpointAfterAck)
+	defer responder.seams.Resume(checkpointAfterAck)
+	done := make(chan int)
+	go func() {
+		done <- multicast()
+	}()
+	assert.True(responder.seams.WaitTimeout(ctx, checkpointAfterAck, 5*time.Second))
+	assert.True(marked())
+	responder.seams.Resume(checkpointAfterAck)
+	assert.Equal(1, <-done)
+}
+
+func TestConnector_LateResponderRules(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("late.responder.rules.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	// The window is half an ack timeout from publishing
+	assert.Equal(con.ackTimeout/2, con.cachedMulticasts.MaxAge())
+	err = con.cachedMulticasts.SetMaxAge(time.Minute)
+	assert.NoError(err)
+
+	hostKey := knownRespondersHostKey("rules.example")
+	subject := SubjectOfRequest(con.plane, "443", con.hostname, "rules.example", "", "GET", "/cast")
+	expect := func(msgID string) knownRespondersGen {
+		con.knownResponders.Store(subject, map[string]bool{"alpha": true})
+		con.cachedMulticasts.Store(msgID, cachedMulticast{subject: subject, hostKey: hostKey})
+		return con.knownRespondersGeneration(hostKey)
+	}
+	late := func(msgID string, opCode string, queue string) {
+		res := &http.Response{StatusCode: http.StatusAccepted, Header: http.Header{}}
+		frm := frame.Of(res)
+		frm.SetOpCode(opCode)
+		frm.SetMessageID(msgID)
+		frm.SetQueue(queue)
+		con.handleLateResponse(msgID, res)
+	}
+
+	// An expected responder leaves the known responders alone
+	gen := expect("expected")
+	late("expected", frame.OpCodeAck, "alpha")
+	assert.True(con.knownResponders.Exists(subject))
+	assert.Equal(gen, con.knownRespondersGeneration(hostKey))
+
+	// An unexpected responder's ack evicts them, and fences multicasts that may have read them
+	gen = expect("ack")
+	late("ack", frame.OpCodeAck, "beta")
+	assert.False(con.knownResponders.Exists(subject))
+	assert.False(con.storeKnownResponders(subject, hostKey, map[string]bool{"alpha": true}, gen, true))
+	assert.False(con.cachedMulticasts.Exists("ack"))
+
+	// So does an unexpected responder's response
+	gen = expect("response")
+	late("response", frame.OpCodeResponse, "beta")
+	assert.False(con.knownResponders.Exists(subject))
+	assert.NotEqual(gen, con.knownRespondersGeneration(hostKey))
+
+	// Once they are evicted, there is nothing to fence
+	gen = expect("evicted")
+	con.knownResponders.Delete(subject)
+	late("evicted", frame.OpCodeAck, "beta")
+	assert.True(con.storeKnownResponders(subject, hostKey, map[string]bool{"alpha": true}, gen, true))
+
+	// A message that is not a reply leaves them alone
+	gen = expect("unrecognized")
+	late("unrecognized", "Unrecognized", "beta")
+	assert.True(con.knownResponders.Exists(subject))
+	assert.Equal(gen, con.knownRespondersGeneration(hostKey))
+
+	// A message past the window, or of a multicast that expected no responders, leaves them alone
+	err = con.cachedMulticasts.SetMaxAge(time.Millisecond)
+	assert.NoError(err)
+	gen = expect("expired")
+	time.Sleep(10 * time.Millisecond)
+	late("expired", frame.OpCodeAck, "beta")
+	late("unexpected", frame.OpCodeAck, "beta")
+	assert.True(con.knownResponders.Exists(subject))
+	assert.Equal(gen, con.knownRespondersGeneration(hostKey))
+}
+
 func TestConnector_LifetimeCancellation(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

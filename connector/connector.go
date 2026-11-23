@@ -111,6 +111,7 @@ type Connector struct {
 	knownRespondersEpoch      uint64
 	knownRespondersHostEpochs map[string]uint64
 	knownRespondersLock       sync.Mutex
+	cachedMulticasts          *lru.Cache[string, cachedMulticast]
 	postRequestData           *lru.Cache[string, string]
 	localResponder            *lru.Cache[string, string]
 
@@ -154,8 +155,9 @@ func NewConnector() *Connector {
 		maxCallDepth:      64,
 		tickers:           map[string]*tickerCallback{},
 		knownResponders:   lru.New[string, map[string]bool](64<<10, 24*time.Hour), // 64KB
-		postRequestData:   lru.New[string, string](256<<10, time.Minute),          // 256KB
-		localResponder:    lru.New[string, string](64<<10, 24*time.Hour),          // 64KB
+		cachedMulticasts:  lru.New[string, cachedMulticast](64<<10, 150*time.Millisecond),
+		postRequestData:   lru.New[string, string](256<<10, time.Minute), // 256KB
+		localResponder:    lru.New[string, string](64<<10, 24*time.Hour), // 64KB
 		multicastChanCap:  32,
 		metricInstruments: map[string]*metricInstrument{},
 		requestDefrags:    newDefragCache[*httpx.DefragRequest](),

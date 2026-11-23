@@ -51,7 +51,14 @@ const (
 	checkpointAfterAck              = "afterAck"              // the request dispatcher, after the ack is sent, before the handler goroutine is spawned
 	checkpointBeforeResponseSend    = "beforeResponseSend"    // handleRequest, after the handler ran, just before the response is published
 	checkpointAfterResponseDelivery = "afterResponseDelivery" // handleResponse, just after the response is handed to its awaiting request
+	checkpointBeforeRelease         = "beforeRelease"         // makeRequest, after the request stops awaiting messages, before its registration is released
 )
+
+// checkpointBeforeResponseDelivery names the checkpoint handleResponse reaches after it finds the request that a
+// message from one responder hostname (the verified From-Host) answers, before it hands the message to the request.
+func checkpointBeforeResponseDelivery(responderHost string) string {
+	return "beforeResponseDelivery:" + responderHost
+}
 
 // checkpointAfterTick names the checkpoint a ticker reaches after one invocation of its handler has returned and
 // released its pending op, before the ticker waits for its next tick.
