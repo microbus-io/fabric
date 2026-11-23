@@ -129,9 +129,13 @@ lets two files of one package bind the same alias to different
 packages. Resolving aliases once across the whole directory let one
 file's binding replace another's, so a call through the shadowed
 binding lost its `PUB` rule, or got a rule for the other package's
-endpoint of the same name. The `aliased` fixture pins this: two files
-bind `clientapi` to the foreman's and the yellow pages' clients, and
-each calls `Delete`.
+endpoint of the same name. An import counts as an `*api` package when
+either its path's last segment or its alias ends in `api`, so a
+renamed import such as `fm ".../foremanapi"` is still scanned;
+checking the alias alone dropped such calls, and the broker then
+denied them at runtime. The `aliased` fixture pins both: two files
+bind `clientapi` to the foreman's and the yellow pages' clients and
+each call `Delete`, and a third calls `Terminate` through `fm`.
 
 Cross-package resolution: each foreign `*api` package is loaded via
 `go list -json -e <pkgPath>` and its `definition.go` parsed for the

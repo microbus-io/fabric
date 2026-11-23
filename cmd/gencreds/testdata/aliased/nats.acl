@@ -5,6 +5,7 @@
 PUB {{plane}}.reply._.aliased_fixture.>
 PUB {{plane}}.safe.443.aliased_fixture.yellowpages_example.*.*.delete
 PUB {{plane}}.safe.444.aliased_fixture.foreman_core.*.POST.delete
+PUB {{plane}}.safe.444.aliased_fixture.foreman_core.*.POST.terminate
 PUB {{plane}}.safe.888.aliased_fixture.>
 
 SUB {{plane}}.reply._.*.aliased_fixture.*

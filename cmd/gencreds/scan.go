@@ -461,6 +461,8 @@ func resolveHook(h hookCall, fromFile, fromDir string, resolver *pkgresolver.Res
 
 // importAliases returns alias→importPath for every import in f, scoped to
 // *api packages only (anything else can't be a typed-client / hook source).
+// An import counts as an *api package when its path or its alias names one,
+// so a renamed import such as `fm ".../foremanapi"` is included.
 func importAliases(f *ast.File) map[string]string {
 	out := map[string]string{}
 	for _, imp := range f.Imports {
@@ -469,12 +471,20 @@ func importAliases(f *ast.File) map[string]string {
 		if imp.Name != nil {
 			alias = imp.Name.Name
 		}
-		if !strings.HasSuffix(alias, "api") || alias == "api" {
+		if alias == "_" || alias == "." {
+			continue
+		}
+		if !isAPIPackageName(lastSegment(path)) && !isAPIPackageName(alias) {
 			continue
 		}
 		out[alias] = path
 	}
 	return out
+}
+
+// isAPIPackageName reports whether name follows the *api package naming convention.
+func isAPIPackageName(name string) bool {
+	return strings.HasSuffix(name, "api") && name != "api"
 }
 
 // aliasImportPath looks up a single alias's import path in a file's
