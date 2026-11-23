@@ -22,7 +22,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
-	"regexp"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -578,12 +578,8 @@ func (c *Connector) Parallel(ctx context.Context, jobs ...func(ctx context.Conte
 	return nil
 }
 
-// localNATSServer matches a NATS server URL whose host is on the local machine.
-var localNATSServer = regexp.MustCompile(
-	`(?i)^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/]*@)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d*)?(?:/.*)?$`,
-)
-
 // isLocalNATS reports whether every broker of a comma-separated NATS server URL list is on the local machine.
+// Each URL is parsed as nats.go parses it, with a scheme assumed when it has none.
 func isLocalNATS(natsURL string) bool {
 	found := false
 	for server := range strings.SplitSeq(natsURL, ",") {
@@ -591,7 +587,16 @@ func isLocalNATS(natsURL string) bool {
 		if server == "" {
 			continue
 		}
-		if !localNATSServer.MatchString(server) {
+		if !strings.Contains(server, "://") {
+			server = "nats://" + server
+		}
+		u, err := url.Parse(server)
+		if err != nil {
+			return false
+		}
+		switch strings.ToLower(u.Hostname()) {
+		case "localhost", "127.0.0.1", "0.0.0.0", "::1":
+		default:
 			return false
 		}
 		found = true

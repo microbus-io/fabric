@@ -469,6 +469,9 @@ func TestConnector_IsLocalNATS(t *testing.T) {
 		"localhost.example.com:4222",
 		"nats://nats.example.com:4222,nats://localhost:4222",
 		"nats://localhost:4222, nats.example.com:4222",
+		"nats://nats.example.com:4222?x=@localhost",
+		"nats://nats.example.com:4222#x@localhost",
+		"nats.example.com:4222?x=@localhost",
 		"",
 		",",
 	} {
