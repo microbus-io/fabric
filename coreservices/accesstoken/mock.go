@@ -29,10 +29,10 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockMint      func(ctx context.Context, claims any) (token string, err error)  // MARKER: Mint
-	mockJWKS      func(ctx context.Context) (keys []accesstokenapi.JWK, err error) // MARKER: JWKS
-	mockLocalKeys func(ctx context.Context) (keys []accesstokenapi.JWK, err error) // MARKER: LocalKeys
-	mockRotateKey func(ctx context.Context) (err error)                            // MARKER: RotateKey
+	mockMint      func(ctx context.Context, claims any) (token string, err error)                     // MARKER: Mint
+	mockJWKS      func(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
+	mockLocalKeys func(ctx context.Context) (keys []accesstokenapi.JWK, err error)                    // MARKER: LocalKeys
+	mockRotateKey func(ctx context.Context) (err error)                                               // MARKER: RotateKey
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -71,17 +71,17 @@ func (svc *Mock) Mint(ctx context.Context, claims any) (token string, err error)
 }
 
 // MockJWKS sets up a mock handler for JWKS.
-func (svc *Mock) MockJWKS(handler func(ctx context.Context) (keys []accesstokenapi.JWK, err error)) *Mock { // MARKER: JWKS
+func (svc *Mock) MockJWKS(handler func(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error)) *Mock { // MARKER: JWKS
 	svc.mockJWKS = handler
 	return svc
 }
 
 // JWKS executes the mock handler.
-func (svc *Mock) JWKS(ctx context.Context) (keys []accesstokenapi.JWK, err error) { // MARKER: JWKS
+func (svc *Mock) JWKS(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	if svc.mockJWKS != nil {
-		keys, err = svc.mockJWKS(ctx)
+		keys, maxAgeSeconds, err = svc.mockJWKS(ctx)
 	}
-	return keys, errors.Trace(err)
+	return keys, maxAgeSeconds, errors.Trace(err)
 }
 
 // MockLocalKeys sets up a mock handler for LocalKeys.

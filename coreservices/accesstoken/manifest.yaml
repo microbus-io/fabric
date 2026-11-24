@@ -19,7 +19,7 @@ general:
   hostname: access.token.core
   description: AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.
   package: github.com/microbus-io/fabric/coreservices/accesstoken
-  modifiedAt: "2026-07-07T22:49:47Z"
+  modifiedAt: "2026-11-24T05:27:55Z"
 
 configs:
   KeyRotationInterval:
@@ -37,6 +37,11 @@ configs:
     description: MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
     validation: dur [1s,15m]
     default: 15m
+  JWKSMaxAge:
+    signature: JWKSMaxAge() (value time.Duration)
+    description: JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+    validation: dur [1m,24h]
+    default: 15m
 
 functions:
   Mint:
@@ -47,10 +52,12 @@ functions:
     method: ANY
     route: :666/mint
   JWKS:
-    signature: JWKS() (keys []JWK)
+    signature: JWKS() (keys []JWK, maxAgeSeconds int)
     description: |-
-      JWKS aggregates public keys from all replicas and returns them in JWKS format.
-      Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
+      JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+      caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
+      key. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
+      unless a later response renews it.
     method: ANY
     route: :888/jwks
   LocalKeys:

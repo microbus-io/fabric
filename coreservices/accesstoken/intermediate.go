@@ -44,10 +44,10 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Mint(ctx context.Context, claims any) (token string, err error)       // MARKER: Mint
-	JWKS(ctx context.Context) (keys []accesstokenapi.JWK, err error)      // MARKER: JWKS
-	LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error) // MARKER: LocalKeys
-	RotateKey(ctx context.Context) (err error)                            // MARKER: RotateKey
+	Mint(ctx context.Context, claims any) (token string, err error)                     // MARKER: Mint
+	JWKS(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
+	LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error)               // MARKER: LocalKeys
+	RotateKey(ctx context.Context) (err error)                                          // MARKER: RotateKey
 }
 
 // NewService creates a new instance of the microservice.
@@ -104,8 +104,10 @@ falling back to DefaultTokenLifetime if no budget is set, and capped at MaxToken
 	svc.Subscribe( // MARKER: JWKS
 		"JWKS", svc.doJWKS,
 		sub.At(accesstokenapi.JWKS.Method, accesstokenapi.JWKS.Route),
-		sub.Description(`JWKS aggregates public keys from all replicas and returns them in JWKS format.
-Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.`),
+		sub.Description(`JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
+key. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
+unless a later response renews it.`),
 		sub.Function(accesstokenapi.JWKSIn{}, accesstokenapi.JWKSOut{}),
 	)
 	svc.Subscribe( // MARKER: LocalKeys
@@ -133,6 +135,12 @@ Callers may cache the response, or debounce fetches to this endpoint, for up to 
 		cfg.Description(`MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.`),
 		cfg.DefaultValue(`15m`),
 		cfg.Validation(`dur [1s,15m]`),
+	)
+	svc.DefineConfig( // MARKER: JWKSMaxAge
+		"JWKSMaxAge",
+		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
+		cfg.DefaultValue(`15m`),
+		cfg.Validation(`dur [1m,24h]`),
 	)
 
 	return svc
@@ -187,7 +195,7 @@ func (svc *Intermediate) doJWKS(w http.ResponseWriter, r *http.Request) (err err
 	var in accesstokenapi.JWKSIn
 	var out accesstokenapi.JWKSOut
 	err = marshalFunction(w, r, accesstokenapi.JWKS.Route, &in, &out, func(_ any, _ any) error {
-		out.Keys, err = svc.JWKS(r.Context())
+		out.Keys, out.MaxAgeSeconds, err = svc.JWKS(r.Context())
 		return err // No trace
 	})
 	return err // No trace
@@ -238,4 +246,16 @@ func (svc *Intermediate) MaxTokenLifetime() (value time.Duration) { // MARKER: M
 // SetMaxTokenLifetime sets the value of the configuration property.
 func (svc *Intermediate) SetMaxTokenLifetime(value time.Duration) (err error) { // MARKER: MaxTokenLifetime
 	return svc.SetConfig("MaxTokenLifetime", value.String())
+}
+
+// JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
+	_val := svc.Config("JWKSMaxAge")
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetJWKSMaxAge sets the value of the configuration property.
+func (svc *Intermediate) SetJWKSMaxAge(value time.Duration) (err error) { // MARKER: JWKSMaxAge
+	return svc.SetConfig("JWKSMaxAge", value.String())
 }

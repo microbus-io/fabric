@@ -33,7 +33,7 @@ const Hostname = "access.token.core"
 const Name = "AccessToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 4
+const Version = 5
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.`
@@ -59,6 +59,13 @@ var MaxTokenLifetime = define.Config{ // MARKER: MaxTokenLifetime
 	Validation: "dur [1s,15m]",
 }
 
+// JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
+	Value:      time.Duration(0),
+	Default:    "15m",
+	Validation: "dur [1m,24h]",
+}
+
 // Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
 // falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
 var Mint = define.Function{ // MARKER: Mint
@@ -77,8 +84,10 @@ type MintOut struct { // MARKER: Mint
 }
 
 /*
-JWKS aggregates public keys from all replicas and returns them in JWKS format.
-Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
+JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
+key. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
+unless a later response renews it.
 */
 var JWKS = define.Function{ // MARKER: JWKS
 	Host: Hostname, Method: "ANY", Route: ":888/jwks",
@@ -91,7 +100,8 @@ type JWKSIn struct { // MARKER: JWKS
 
 // JWKSOut are the output arguments of JWKS.
 type JWKSOut struct { // MARKER: JWKS
-	Keys []JWK `json:"keys,omitzero"`
+	Keys          []JWK `json:"keys"`
+	MaxAgeSeconds int   `json:"maxAgeSeconds,omitzero"`
 }
 
 // LocalKeys returns this replica's current and previous public keys in JWKS format.

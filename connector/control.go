@@ -123,7 +123,7 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 			if actor == "" || !utils.LooksLikeJWT(actor) {
 				continue
 			}
-			if _, err := c.verifyToken(actor, s.RequiredClaims); err != nil {
+			if _, err := c.verifyToken(r.Context(), actor, s.RequiredClaims); err != nil {
 				continue
 			}
 		}

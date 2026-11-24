@@ -18,7 +18,6 @@ package connector
 
 import (
 	"context"
-	"crypto/ed25519"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -33,13 +32,13 @@ import (
 	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/lru"
 	"github.com/microbus-io/fabric/service"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/seamster"
-	"golang.org/x/sync/singleflight"
 
 	"go.opentelemetry.io/otel/metric"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
@@ -133,10 +132,7 @@ type Connector struct {
 	resourcesFS  fs.FS
 	stringBundle map[string]map[string]string
 
-	actorKeysLock sync.RWMutex
-	actorKeys     map[string]map[string]ed25519.PublicKey
-	lastJWKSFetch map[string]time.Time
-	jwksFlight    singleflight.Group
+	actorKeys *keystore.Store
 
 	underTest     bool
 	underTestName string
@@ -166,6 +162,7 @@ func NewConnector() *Connector {
 	}
 	c.underTestName, c.underTest = utils.Testing()
 	c.seams = seamster.New(c.underTest)
+	c.actorKeys = keystore.New(c.fetchActorKeys, c.Go, keystore.FetchTimeout(c.jwksFetchTimeout))
 	c.SetResFSDir(".")
 	return c
 }

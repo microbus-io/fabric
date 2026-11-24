@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
@@ -1456,18 +1458,23 @@ func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	kid1, kid2 := kidOf(pub1), kidOf(pub2)
 
 	// The mocked bearer token service serves whichever key `served`/`servedKid` point at.
+	var mux sync.Mutex
 	served, servedKid := pub1, kid1
 	bearerMock := bearertoken.NewMock()
-	bearerMock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, err error) {
+	bearerMock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
+		mux.Lock()
+		defer mux.Unlock()
 		return []bearertokenapi.JWK{{
 			KTY: "OKP",
 			CRV: "Ed25519",
 			X:   base64.RawURLEncoding.EncodeToString(served),
 			KID: servedKid,
-		}}, nil
+		}}, 60, nil
 	})
 
 	svc := NewService()
+	err = svc.SetPorts("") // No listener is needed
+	assert.NoError(err)
 	tester := connector.New("tester.client")
 	_ = tester
 
@@ -1479,29 +1486,122 @@ func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	)
 	app.RunInTest(t)
 
+	now := time.Now()
+	svc.bearerKeys = keystore.New(svc.fetchBearerTokenKeys, svc.Go, keystore.Clock(func() time.Time {
+		mux.Lock()
+		defer mux.Unlock()
+		return now
+	}))
 	host := bearertokenapi.Hostname
 
-	// First fetch caches key1.
-	err = svc.fetchBearerTokenKeys(ctx, host)
-	assert.NoError(err)
-	_, found := svc.lookupBearerTokenKey(host, kid1)
-	assert.True(found, "key1 should be cached after the first fetch")
+	// The first fetch caches key1
+	_, err = svc.bearerKeys.Key(ctx, host, kid1)
+	assert.NoError(err, "key1 should be cached after the first fetch")
 
-	// The issuer rotates key1 out; it now publishes only key2.
+	// The issuer rotates key1 out, and a token with key2 triggers a fetch
+	mux.Lock()
 	served, servedKid = pub2, kid2
+	now = now.Add(keystore.MinFetchInterval)
+	mux.Unlock()
+	_, err = svc.bearerKeys.Key(ctx, host, kid2)
+	assert.NoError(err, "key2 should be cached after the rotation fetch")
 
-	// Clear the 1s debounce so the next fetch actually reaches the issuer.
-	svc.bearerTokenMu.Lock()
-	delete(svc.lastJWKSFetch, host)
-	svc.bearerTokenMu.Unlock()
+	// The bearer token service returns its complete key set, so key1 is evicted at once
+	_, err = svc.bearerKeys.Key(ctx, host, kid1)
+	assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must be evicted once the issuer stops publishing it")
+}
 
-	// The rotation fetch replaces the issuer's key set: key2 is cached, key1 is evicted.
-	err = svc.fetchBearerTokenKeys(ctx, host)
+// TestHTTPIngress_ExchangeTokenOutcomes verifies how the exchange treats each outcome of looking up the bearer
+// token's key: an unknown key and an absent bearer token service leave the request anonymous, while any other
+// failure, including the request's deadline passing while it waits for the keys, is returned with its status.
+func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	pubKey, privKey, err := ed25519.GenerateKey(rand.Reader)
 	assert.NoError(err)
-	_, found = svc.lookupBearerTokenKey(host, kid2)
-	assert.True(found, "key2 should be cached after the rotation fetch")
-	_, found = svc.lookupBearerTokenKey(host, kid1)
-	assert.False(found, "key1 must be evicted once the issuer stops publishing it")
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": "https://" + bearertokenapi.Hostname,
+		"sub": "harry@hogwarts.edu",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	token.Header["kid"] = "kid1"
+	bearerToken, err := token.SignedString(privKey)
+	assert.NoError(err)
+
+	accessMock := accesstoken.NewMock()
+	accessMock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+		return "access-token", nil
+	})
+	svc := NewService()
+	err = svc.SetPorts("") // No listener is needed
+	assert.NoError(err)
+
+	app := application.New()
+	app.Add(
+		accessMock,
+		svc,
+	)
+	app.RunInTest(t)
+
+	// useFetcher replaces the key store with one over a fake fetcher
+	useFetcher := func(fetch keystore.Fetcher) {
+		svc.bearerKeys = keystore.New(fetch, svc.Go)
+	}
+
+	t.Run("valid_key", func(t *testing.T) {
+		assert := testarossa.For(t)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		})
+		accessToken, err := svc.exchangeToken(ctx, bearerToken)
+		assert.NoError(err)
+		assert.Equal("access-token", accessToken)
+	})
+
+	t.Run("unknown_key", func(t *testing.T) {
+		assert := testarossa.For(t)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid2": pubKey}, 60, true, nil
+		})
+		accessToken, err := svc.exchangeToken(ctx, bearerToken)
+		assert.NoError(err)
+		assert.Zero(accessToken)
+	})
+
+	t.Run("absent_issuer", func(t *testing.T) {
+		assert := testarossa.For(t)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return nil, 0, false, errors.New("ack timeout", http.StatusNotFound)
+		})
+		accessToken, err := svc.exchangeToken(ctx, bearerToken)
+		assert.NoError(err)
+		assert.Zero(accessToken)
+	})
+
+	t.Run("failing_issuer", func(t *testing.T) {
+		assert := testarossa.For(t)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return nil, 0, false, errors.New("unavailable", http.StatusServiceUnavailable)
+		})
+		_, err := svc.exchangeToken(ctx, bearerToken)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	})
+
+	t.Run("deadline_while_waiting", func(t *testing.T) {
+		assert := testarossa.For(t)
+		release := make(chan struct{})
+		defer close(release)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			<-release
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		})
+		shortCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		_, err := svc.exchangeToken(shortCtx, bearerToken)
+		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	})
 }
 
 // TestHTTPIngress_StopReleasesPorts verifies that stopping the HTTP servers frees their ports at once, even when a

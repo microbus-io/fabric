@@ -227,17 +227,30 @@ func (svc *Service) LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, e
 }
 
 /*
-JWKS aggregates public keys from all replicas and returns them in JWKS format.
-Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
+JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
+key. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
+unless a later response renews it.
 */
-func (svc *Service) JWKS(ctx context.Context) (keys []accesstokenapi.JWK, err error) { // MARKER: JWKS
-	var result []accesstokenapi.JWK
+func (svc *Service) JWKS(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
+	keys = []accesstokenapi.JWK{}
+	var peerErr error
+	answered := false
 	for e := range accesstokenapi.NewMulticastClient(svc).LocalKeys(ctx) {
 		peerKeys, err := e.Get()
 		if err != nil {
-			return nil, errors.Trace(err)
+			svc.LogWarn(ctx, "Leaving out the keys of a replica", "error", err)
+			peerErr = err
+			continue
 		}
-		result = append(result, peerKeys...)
+		answered = true
+		keys = append(keys, peerKeys...)
 	}
-	return result, nil
+	if !answered {
+		if peerErr != nil {
+			return nil, 0, errors.Trace(peerErr)
+		}
+		return nil, 0, errors.New("no replica returned its keys", http.StatusServiceUnavailable)
+	}
+	return keys, int(svc.JWKSMaxAge() / time.Second), nil
 }

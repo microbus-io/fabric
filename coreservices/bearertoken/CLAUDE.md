@@ -25,8 +25,8 @@ controls.
 When `PrivateKey` changes to a different key at runtime, `OnChangedPrivateKey` records the rotation time, and `Mint`
 keeps signing with the alternate key (`AltPrivateKey`) for `keyActivationDelay` (10s) before switching to the new
 primary. The new primary is published in JWKS immediately, so verifiers fetch it in advance of the first token it
-signs. This mirrors the access token service's delayed activation and is what keeps the ingress's JWKS fetch debounce
-safe (the coupling is documented in the connector's "JWKS fetch is debounced per issuer").
+signs. This mirrors the access token service's delayed activation and is what keeps the ingress's JWKS fetch limit
+safe (the coupling is documented in `internal/keystore`, under "One fetch per issuer, at most one a second").
 
 The rotation procedure follows from this: set `AltPrivateKey` to the outgoing key, then set `PrivateKey` to the
 incoming key. The alternate must hold the *outgoing* key for the delay to help; if the alternate is set to the
@@ -34,3 +34,12 @@ incoming key instead, the delay signs with a key verifiers may not yet have, whi
 no alternate is configured, the new primary signs immediately with no overlap. The delay triggers only on a runtime
 change between two distinct keys, never at startup.
 
+### JWKS is the replica's complete key set, with a max age
+
+`JWKS` returns the keys of the replica's own config, primary and alternate, and nothing else, so verifiers treat a
+response as complete and drop at once any key it omits. That is what ends trust in a withdrawn key: bearer tokens live
+for weeks and keep presenting the withdrawn key's `kid`, so no new `kid` prompts verifiers to fetch. Each response
+also carries `maxAgeSeconds`, from the `JWKSMaxAge` config (15m by default), and verifiers refresh each key before
+that much time has passed since they requested it. A withdrawn key therefore stops verifying within the max age of
+the last replica applying the config. Until every replica has applied it, a verifier may fetch from one that has not,
+and trust the key again for another max age.

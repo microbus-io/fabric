@@ -181,26 +181,30 @@ func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintRe
 	}
 }
 
-// JWKS aggregates public keys from all replicas and returns them in JWKS format.
-// Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
-func (_c Client) JWKS(ctx context.Context) (keys []JWK, err error) { // MARKER: JWKS
+// JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+// caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
+// key. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
+// unless a later response renews it.
+func (_c Client) JWKS(ctx context.Context) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	_in := JWKSIn{}
 	_out := JWKSOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, JWKS.Method, JWKS.Route, &_in, &_out)
-	return _out.Keys, err // No trace
+	return _out.Keys, _out.MaxAgeSeconds, err // No trace
 }
 
 // JWKSResponse packs the response of JWKS.
 type JWKSResponse multicastResponse // MARKER: JWKS
 
 // Get unpacks the return arguments of JWKS.
-func (_res *JWKSResponse) Get() (keys []JWK, err error) { // MARKER: JWKS
+func (_res *JWKSResponse) Get() (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	_d := _res.data.(*JWKSOut)
-	return _d.Keys, _res.err
+	return _d.Keys, _d.MaxAgeSeconds, _res.err
 }
 
-// JWKS aggregates public keys from all replicas and returns them in JWKS format.
-// Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
+// JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+// caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
+// key. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
+// unless a later response renews it.
 func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { // MARKER: JWKS
 	_in := JWKSIn{}
 	_out := JWKSOut{}

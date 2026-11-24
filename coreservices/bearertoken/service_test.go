@@ -22,10 +22,12 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -318,7 +320,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			keys, err := client.JWKS(ctx)
+			keys, _, err := client.JWKS(ctx)
 			assert.NoError(err)
 		})
 	*/
@@ -326,7 +328,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 	t.Run("returns_primary_key", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		keys, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx)
 		if assert.NoError(err) {
 			assert.Len(keys, 1)
 			assert.Expect(keys[0].KTY, "OKP")
@@ -346,7 +348,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		assert.NoError(err)
 		defer svc.SetAltPrivateKey("")
 
-		keys, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx)
 		if assert.NoError(err) {
 			assert.Len(keys, 2)
 			assert.NotEqual(keys[0].KID, keys[1].KID)
@@ -361,7 +363,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		assert.NoError(err)
 
 		// Get JWKS
-		jwks, err := client.JWKS(ctx)
+		jwks, _, err := client.JWKS(ctx)
 		assert.NoError(err)
 
 		// Parse unverified to get kid
@@ -388,6 +390,49 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		})
 		if assert.NoError(err) {
 			assert.True(verified.Valid)
+		}
+	})
+	t.Run("max_age", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, maxAgeSeconds, err := client.JWKS(ctx)
+		if assert.NoError(err) {
+			assert.Equal(int((15 * time.Minute).Seconds()), maxAgeSeconds)
+		}
+
+		err = svc.SetJWKSMaxAge(5 * time.Minute)
+		assert.NoError(err)
+		defer svc.ResetConfig("JWKSMaxAge")
+		_, maxAgeSeconds, err = client.JWKS(ctx)
+		if assert.NoError(err) {
+			assert.Equal(int((5 * time.Minute).Seconds()), maxAgeSeconds)
+		}
+
+		err = svc.SetJWKSMaxAge(time.Second)
+		assert.Error(err)
+	})
+
+	t.Run("keys_always_present", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		svc.mu.Lock()
+		primary, alt := svc.primary, svc.alt
+		svc.primary, svc.alt = nil, nil
+		svc.mu.Unlock()
+		defer func() {
+			svc.mu.Lock()
+			svc.primary, svc.alt = primary, alt
+			svc.mu.Unlock()
+		}()
+
+		res, err := tester.Request(ctx, pub.GET("https://"+Hostname+":888/jwks"))
+		if assert.NoError(err) {
+			var body map[string]any
+			err = json.NewDecoder(res.Body).Decode(&body)
+			assert.NoError(err)
+			keys, ok := body["keys"].([]any)
+			assert.True(ok, "%v", body)
+			assert.Len(keys, 0)
 		}
 	})
 }

@@ -262,16 +262,17 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 }
 
 /*
-JWKS returns the public keys of the token issuer in JWKS format.
-Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
+JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
+The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
+sent the request, and must not trust it longer unless a later response renews it.
 */
-func (svc *Service) JWKS(ctx context.Context) (keys []bearertokenapi.JWK, err error) { // MARKER: JWKS
+func (svc *Service) JWKS(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	svc.mu.RLock()
 	primary := svc.primary
 	alt := svc.alt
 	svc.mu.RUnlock()
 
-	var result []bearertokenapi.JWK
+	result := []bearertokenapi.JWK{}
 	for _, ke := range []*keyEntry{primary, alt} {
 		if ke == nil {
 			continue
@@ -286,5 +287,5 @@ func (svc *Service) JWKS(ctx context.Context) (keys []bearertokenapi.JWK, err er
 		}
 		result = append(result, jwk)
 	}
-	return result, nil
+	return result, int(svc.JWKSMaxAge() / time.Second), nil
 }

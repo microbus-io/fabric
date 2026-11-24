@@ -19,7 +19,7 @@ general:
   hostname: bearer.token.core
   description: BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.
   package: github.com/microbus-io/fabric/coreservices/bearertoken
-  modifiedAt: "2026-07-07T22:49:48Z"
+  modifiedAt: "2026-11-24T05:27:55Z"
 
 configs:
   AuthTokenTTL:
@@ -37,6 +37,11 @@ configs:
     description: AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
     secret: true
     callback: true
+  JWKSMaxAge:
+    signature: JWKSMaxAge() (value time.Duration)
+    description: JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+    validation: dur [1m,24h]
+    default: 15m
 
 functions:
   Mint:
@@ -45,9 +50,10 @@ functions:
     method: ANY
     route: :666/mint
   JWKS:
-    signature: JWKS() (keys []JWK)
+    signature: JWKS() (keys []JWK, maxAgeSeconds int)
     description: |-
-      JWKS returns the public keys of the token issuer in JWKS format.
-      Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
+      JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
+      The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
+      sent the request, and must not trust it longer unless a later response renews it.
     method: ANY
     route: :888/jwks

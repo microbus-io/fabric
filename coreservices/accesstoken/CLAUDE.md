@@ -4,9 +4,24 @@ The access token service exists to replace plain JSON claims in the `Microbus-Ac
 
 Key rotation happens on a configurable interval (default 6h, minimum 2h). The ticker fires every 10 minutes and checks elapsed time against the configured interval, allowing dynamic config changes without restart. Each replica keeps at most two keys (current + previous) to allow verification of tokens signed just before rotation.
 
-The JWKS endpoint multicasts to `LocalKeys` on all peers to aggregate public keys. Downstream connectors cache these keys and refresh on unknown `kid`. The `LocalKeys` endpoint uses `sub.NoQueue()` so every replica responds to the multicast.
+The JWKS endpoint multicasts to `LocalKeys` on all peers to aggregate public keys. The `LocalKeys` endpoint uses `sub.NoQueue()` so every replica responds to the multicast.
 
 Token expiration is tied to the request's time budget, reinforcing the maximum transaction lifetime set at the HTTP ingress.
+
+### JWKS returns what it gathered, and how long to trust it
+
+The multicast ends on its ack timeout, so a replica that acks late is left out, and `JWKS` cannot tell. It therefore
+returns the keys of the replicas that answered and leaves out a replica that errors, rather than failing the whole
+call for one replica. Verifiers treat each key separately, renewing the keys a response returns and letting the
+others expire, so a response that misses a replica costs nothing as long as a later one includes it. `JWKS` fails only
+when no replica returned its keys: no ack at all, or every replica erred. An empty success would tell verifiers the
+issuer has no keys, where the truth is that it could not be reached.
+
+Each response carries `maxAgeSeconds`, from the `JWKSMaxAge` config (15m by default): how long a verifier may trust
+each key after it requested it. The verifiers' rules, in `internal/keystore`, refresh each key before then and stop
+trusting it once the max age passes without a response that renews it. A key leaves the set at the rotation after it
+was replaced, so a withdrawn access key is normally evicted sooner, by the fetch that the next key's first token
+triggers.
 
 ### Mint is a trust root
 
@@ -21,6 +36,6 @@ allow-list (in the production deployment guide's trust-root hardening section) a
 `generateKey` promotes a new key to `currentKey`, but `Mint` keeps signing with `previousKey` until the current key
 has existed for `keyActivationDelay` (10s). The new key is published in JWKS (via `LocalKeys`) from the moment it is
 generated, so verifiers can fetch it in advance of the first token it signs. This is what makes the JWKS fetch
-debounce in the connector and the ingress safe: a verifier always has `keyActivationDelay` to pick up a new `kid`
-before any token carries it, far longer than the 1s fetch cooldown those verifiers apply. At startup there is no
+limit in the connector and the ingress safe: a verifier always has `keyActivationDelay` to pick up a new `kid`
+before any token carries it, far longer than the one fetch per second those verifiers allow. At startup there is no
 previous key, so the first key signs immediately.

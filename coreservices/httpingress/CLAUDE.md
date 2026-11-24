@@ -120,24 +120,26 @@ connector enforces methods and `requiredClaims` downstream. Every reflected (non
 a shared cache never serves one origin's ACAO to another. When both lists are empty, ACAO is pinned to the request's
 own `scheme://host`, permitting only same-origin reads.
 
-`exchangeToken` resolves an external bearer token's `kid` to a public key, fetching JWKS on a cache miss.
-`fetchBearerTokenKeys` debounces those fetches per issuer at `jwksFetchCooldown` (1s), so internet-origin tokens
-carrying unrecognized kids cannot amplify into bus calls to the bearer token service - the ingress being the
-internet-facing verifier makes this the primary surface for that amplification. The 1s window is safe by the contract
-on the bearer token service's `JWKS` endpoint, whose godoc declares it cacheable for that long.
+### Bearer keys come from the key store
 
-The cooldown timestamp is written only after a successful fetch, so a failed fetch (e.g. the token service briefly
-unreachable at a key-rotation boundary) does not suppress retries for a second of synchronized 401s. Concurrent
-callers for the same issuer are collapsed into a single in-flight fetch via `singleflight`, which both spares them
-a spurious miss while the fetch is in flight and preserves the anti-amplification property that the deferred
-timestamp write would otherwise open up (every unknown-kid request launching its own fetch until the first lands).
+`exchangeToken` resolves an external bearer token's `kid` to a public key through `bearerKeys`, an
+`internal/keystore` store, which caches the bearer token service's keys until their max age and fetches them one at a
+time, at most once a second; the store's `CLAUDE.md` explains its rules. The ingress is the internet-facing verifier,
+so the one-a-second limit is what keeps tokens with made-up kids from turning into a bus call each.
 
-The key cache is keyed by issuer host, and a successful fetch **replaces** that issuer's whole key set rather than
-merging into it (`svc.bearerTokenKeys[host] = fresh`). Because bearer keys are manually rotated - the operator sets
-`AltPrivateKey` to the outgoing key and `PrivateKey` to the incoming one, then drops the compromised key - a merge
-would keep the pulled key trusted for the life of the process (bearer tokens default to a 720h lifetime), a
-revocation gap the cooldown does not address. Wholesale replacement evicts it on the next fetch.
-`TestHTTPIngress_BearerKeyRotationEvictsStaleKey` pins the eviction; the connector's actor-key cache mirrors it.
+A `bearer.token.core` response is the complete key set of the replica that answers, so the fetcher reports it as
+complete and the store drops a key the moment a fetch omits it. Bearer keys are rotated by hand: the operator sets
+`AltPrivateKey` to the outgoing key and `PrivateKey` to the incoming one, then drops the outgoing key. Bearer tokens
+live 720 hours by default and keep presenting the dropped key's `kid`, so no new `kid` ever prompts a fetch, and it is
+the store's refresh before each key's max age that evicts the dropped key
+(`TestHTTPIngress_BearerKeyRotationEvictsStaleKey`).
+
+The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
+a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid
+signature does, so endpoints that require claims reject it and public ones serve it. Any other failure is returned
+with its status, including a 408 when the request's deadline passes while it waits for the keys; reporting it as
+anonymous would hide an outage behind a stream of 401s. The fetch timeout is a fixed 2s: the ingress cannot read the
+connector's round-trip time, and a bearer fetch is a single round trip with no multicast behind it.
 
 ### X-Forwarded trust is positional, and the ingress is the single trust boundary
 

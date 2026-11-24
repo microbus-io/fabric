@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 3
+const Version = 4
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -59,6 +59,13 @@ var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
 	Callback: true,
 }
 
+// JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
+	Value:      time.Duration(0),
+	Default:    "15m",
+	Validation: "dur [1m,24h]",
+}
+
 // Mint signs a JWT with the given claims.
 var Mint = define.Function{ // MARKER: Mint
 	Host: Hostname, Method: "ANY", Route: ":666/mint",
@@ -76,8 +83,9 @@ type MintOut struct { // MARKER: Mint
 }
 
 /*
-JWKS returns the public keys of the token issuer in JWKS format.
-Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.
+JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
+The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
+sent the request, and must not trust it longer unless a later response renews it.
 */
 var JWKS = define.Function{ // MARKER: JWKS
 	Host: Hostname, Method: "ANY", Route: ":888/jwks",
@@ -90,5 +98,6 @@ type JWKSIn struct { // MARKER: JWKS
 
 // JWKSOut are the output arguments of JWKS.
 type JWKSOut struct { // MARKER: JWKS
-	Keys []JWK `json:"keys,omitzero"`
+	Keys          []JWK `json:"keys"`
+	MaxAgeSeconds int   `json:"maxAgeSeconds,omitzero"`
 }

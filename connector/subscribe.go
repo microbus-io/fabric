@@ -34,6 +34,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
@@ -606,7 +607,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 			}
 		} else {
 			var claims jwt.MapClaims
-			claims, handlerErr = c.verifyToken(actor, s.RequiredClaims)
+			claims, handlerErr = c.verifyToken(ctx, actor, s.RequiredClaims)
 			if handlerErr == nil {
 				ctx = logActorClaims(ctx, claims)
 				httpReq = httpReq.WithContext(ctx)
@@ -798,8 +799,8 @@ var (
 // verifyToken verifies the signature of an actor JWT and evaluates requiredClaims, unless empty, against
 // its payload. On success it returns the verified claims, which the caller may cache for
 // downstream non-security uses such as logging.
-// If the kid is unknown, it fetches JWKS from the issuer host.
-func (c *Connector) verifyToken(token string, requiredClaims string) (jwt.MapClaims, error) {
+// The issuer's public key comes from the actor key store, which fetches the issuer's JWKS when it has no valid key.
+func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaims string) (jwt.MapClaims, error) {
 	validMethods := actorTokenMethods
 	if c.deployment == TESTING {
 		validMethods = testingActorTokenMethods
@@ -832,17 +833,13 @@ func (c *Connector) verifyToken(token string, requiredClaims string) (jwt.MapCla
 			return nil, jwt.ErrTokenUnverifiable
 		}
 
-		// Look up the public key, refresh cache if needed
-		key, found := c.lookupActorKey(issuerHost, kid)
-		if !found {
-			fetchErr = c.fetchActorKeys(issuerHost)
-			if fetchErr != nil {
-				return nil, fetchErr
-			}
-			key, found = c.lookupActorKey(issuerHost, kid)
-			if !found {
-				return nil, jwt.ErrTokenUnverifiable
-			}
+		key, err := c.actorKeys.Key(ctx, issuerHost, kid)
+		if errors.Is(err, keystore.ErrUnknownKey) {
+			return nil, jwt.ErrTokenUnverifiable
+		}
+		if err != nil {
+			fetchErr = err
+			return nil, err
 		}
 		return key, nil
 	}, jwt.WithValidMethods(validMethods))
@@ -871,77 +868,48 @@ func (c *Connector) verifyToken(token string, requiredClaims string) (jwt.MapCla
 	return claims, nil
 }
 
-// lookupActorKey returns the cached Ed25519 public key for the given issuer host and kid.
-func (c *Connector) lookupActorKey(host, kid string) (ed25519.PublicKey, bool) {
-	c.actorKeysLock.RLock()
-	defer c.actorKeysLock.RUnlock()
-	key, ok := c.actorKeys[host][kid]
-	return key, ok
+// jwksFetchTimeout is the timeout of a fetch of an issuer's JWKS: four network round trips, and at least a second.
+func (c *Connector) jwksFetchTimeout() time.Duration {
+	return max(4*c.networkRoundtrip, time.Second)
 }
 
-// fetchActorKeys fetches JWKS from the given host at :888/jwks and updates the key cache.
-// It is a no-op when the last fetch for the host was within 1s.
-// Concurrent calls for the same host share a single fetch.
-func (c *Connector) fetchActorKeys(host string) error {
-	_, err, _ := c.jwksFlight.Do(host, func() (any, error) {
-		c.actorKeysLock.Lock()
-		if c.lastJWKSFetch == nil {
-			c.lastJWKSFetch = map[string]time.Time{}
+// fetchActorKeys fetches the JWKS of an issuer at :888/jwks. A response of bearer.token.core is the replica's complete
+// key set; one of access.token.core can miss a replica.
+func (c *Connector) fetchActorKeys(ctx context.Context, host string) (
+	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
+) {
+	if c.seams.Enabled() && c.seams.IsFault(faultJWKSFetchErr(host)) {
+		return nil, 0, false, errors.New("injected JWKS fetch failure")
+	}
+	resp, err := c.Request(ctx, pub.GET("https://"+host+":888/jwks"))
+	if err != nil {
+		return nil, 0, false, errors.Trace(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, 0, false, errors.Trace(err)
+	}
+	var jwksResp struct {
+		Keys []struct {
+			KID string `json:"kid"`
+			X   string `json:"x"`
+		} `json:"keys"`
+		MaxAgeSeconds int `json:"maxAgeSeconds"`
+	}
+	err = json.Unmarshal(body, &jwksResp)
+	if err != nil {
+		return nil, 0, false, errors.Trace(err)
+	}
+	keys = make(map[string]ed25519.PublicKey, len(jwksResp.Keys))
+	for _, jwk := range jwksResp.Keys {
+		pubBytes, err := base64.RawURLEncoding.DecodeString(jwk.X)
+		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+			continue
 		}
-		if last, ok := c.lastJWKSFetch[host]; ok && time.Since(last) < time.Second {
-			c.actorKeysLock.Unlock()
-			return nil, nil
-		}
-		c.actorKeysLock.Unlock()
-
-		if c.seams.Enabled() && c.seams.IsFault(faultJWKSFetchErr(host)) {
-			return nil, errors.New("injected JWKS fetch failure")
-		}
-
-		resp, err := c.Request(
-			c.Lifetime(),
-			pub.GET("https://"+host+":888/jwks"),
-		)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		var jwksResp struct {
-			Keys []struct {
-				KID string `json:"kid"`
-				X   string `json:"x"`
-			} `json:"keys"`
-		}
-		err = json.Unmarshal(body, &jwksResp)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-
-		// Build the issuer's fresh key set, then swap it in wholesale so a successful fetch is
-		// authoritative: a kid the issuer has rotated out of its JWKS is evicted, not retained.
-		fresh := make(map[string]ed25519.PublicKey, len(jwksResp.Keys))
-		for _, jwk := range jwksResp.Keys {
-			pubBytes, err := base64.RawURLEncoding.DecodeString(jwk.X)
-			if err != nil {
-				continue
-			}
-			fresh[jwk.KID] = ed25519.PublicKey(pubBytes)
-		}
-
-		c.actorKeysLock.Lock()
-		defer c.actorKeysLock.Unlock()
-		c.lastJWKSFetch[host] = time.Now()
-		if c.actorKeys == nil {
-			c.actorKeys = make(map[string]map[string]ed25519.PublicKey)
-		}
-		c.actorKeys[host] = fresh
-		return nil, nil
-	})
-	return errors.Trace(err)
+		keys[jwk.KID] = ed25519.PublicKey(pubBytes)
+	}
+	return keys, jwksResp.MaxAgeSeconds, host == "bearer.token.core", nil
 }
 
 // invalidateKnownRespondersCache clears known responder cache for any of the indicated hosts.

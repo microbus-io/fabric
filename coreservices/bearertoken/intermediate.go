@@ -44,10 +44,10 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Mint(ctx context.Context, claims any) (token string, err error)  // MARKER: Mint
-	JWKS(ctx context.Context) (keys []bearertokenapi.JWK, err error) // MARKER: JWKS
-	OnChangedPrivateKey(ctx context.Context) (err error)             // MARKER: PrivateKey
-	OnChangedAltPrivateKey(ctx context.Context) (err error)          // MARKER: AltPrivateKey
+	Mint(ctx context.Context, claims any) (token string, err error)                     // MARKER: Mint
+	JWKS(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
+	OnChangedPrivateKey(ctx context.Context) (err error)                                // MARKER: PrivateKey
+	OnChangedAltPrivateKey(ctx context.Context) (err error)                             // MARKER: AltPrivateKey
 }
 
 // NewService creates a new instance of the microservice.
@@ -102,8 +102,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: JWKS
 		"JWKS", svc.doJWKS,
 		sub.At(bearertokenapi.JWKS.Method, bearertokenapi.JWKS.Route),
-		sub.Description(`JWKS returns the public keys of the token issuer in JWKS format.
-Callers may cache the response, or debounce fetches to this endpoint, for up to 1 second.`),
+		sub.Description(`JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
+The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
+sent the request, and must not trust it longer unless a later response renews it.`),
 		sub.Function(bearertokenapi.JWKSIn{}, bearertokenapi.JWKSOut{}),
 	)
 	svc.DefineConfig( // MARKER: AuthTokenTTL
@@ -121,6 +122,12 @@ Callers may cache the response, or debounce fetches to this endpoint, for up to 
 		"AltPrivateKey",
 		cfg.Description(`AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.`),
 		cfg.Secret(),
+	)
+	svc.DefineConfig( // MARKER: JWKSMaxAge
+		"JWKSMaxAge",
+		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
+		cfg.DefaultValue(`15m`),
+		cfg.Validation(`dur [1m,24h]`),
 	)
 
 	return svc
@@ -187,7 +194,7 @@ func (svc *Intermediate) doJWKS(w http.ResponseWriter, r *http.Request) (err err
 	var in bearertokenapi.JWKSIn
 	var out bearertokenapi.JWKSOut
 	err = marshalFunction(w, r, bearertokenapi.JWKS.Route, &in, &out, func(_ any, _ any) error {
-		out.Keys, err = svc.JWKS(r.Context())
+		out.Keys, out.MaxAgeSeconds, err = svc.JWKS(r.Context())
 		return err // No trace
 	})
 	return err // No trace
@@ -223,4 +230,16 @@ func (svc *Intermediate) AltPrivateKey() (value string) { // MARKER: AltPrivateK
 // SetAltPrivateKey sets the value of the configuration property.
 func (svc *Intermediate) SetAltPrivateKey(value string) (err error) { // MARKER: AltPrivateKey
 	return svc.SetConfig("AltPrivateKey", value)
+}
+
+// JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
+	_val := svc.Config("JWKSMaxAge")
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetJWKSMaxAge sets the value of the configuration property.
+func (svc *Intermediate) SetJWKSMaxAge(value time.Duration) (err error) { // MARKER: JWKSMaxAge
+	return svc.SetConfig("JWKSMaxAge", value.String())
 }

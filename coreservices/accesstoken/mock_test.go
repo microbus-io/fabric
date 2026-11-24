@@ -60,10 +60,10 @@ func TestAccesstoken_Mock(t *testing.T) {
 	t.Run("j_w_k_s", func(t *testing.T) { // MARKER: JWKS
 		assert := testarossa.For(t)
 
-		mock.MockJWKS(func(ctx context.Context) (keys []accesstokenapi.JWK, err error) {
+		mock.MockJWKS(func(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) {
 			return
 		})
-		_, err := mock.JWKS(ctx)
+		_, _, err := mock.JWKS(ctx)
 		assert.NoError(err)
 	})
 

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/microbus-io/errors"
 
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
@@ -380,7 +381,7 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			keys, err := client.JWKS(ctx)
+			keys, _, err := client.JWKS(ctx)
 			assert.NoError(err)
 		})
 	*/
@@ -388,7 +389,7 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 	t.Run("aggregates_keys", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		keys, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx)
 		if assert.NoError(err) {
 			// Single replica, should have at least 1 key
 			assert.True(len(keys) >= 1)
@@ -409,9 +410,78 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 		err = svc.RotateKey(ctx)
 		assert.NoError(err)
 
-		keys, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx)
 		if assert.NoError(err) {
 			assert.Len(keys, 2)
+		}
+	})
+	t.Run("max_age", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, maxAgeSeconds, err := client.JWKS(ctx)
+		if assert.NoError(err) {
+			assert.Equal(int((15 * time.Minute).Seconds()), maxAgeSeconds)
+		}
+
+		err = svc.SetJWKSMaxAge(5 * time.Minute)
+		assert.NoError(err)
+		defer svc.ResetConfig("JWKSMaxAge")
+		_, maxAgeSeconds, err = client.JWKS(ctx)
+		if assert.NoError(err) {
+			assert.Equal(int((5 * time.Minute).Seconds()), maxAgeSeconds)
+		}
+	})
+}
+
+func TestAccessToken_JWKSPartial(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	// Initialize the microservice under test, and a second replica whose LocalKeys fails
+	svc := NewService()
+	failing := NewMock()
+	failing.MockLocalKeys(func(ctx context.Context) (keys []accesstokenapi.JWK, err error) {
+		return nil, errors.New("replica is failing", http.StatusInternalServerError)
+	})
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		svc,
+		failing,
+	)
+	app.RunInTest(t)
+
+	t.Run("leaves_out_failing_replica", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		keys, maxAgeSeconds, err := svc.JWKS(ctx)
+		if assert.NoError(err) {
+			assert.Len(keys, 1)
+			assert.NotZero(maxAgeSeconds)
+		}
+	})
+
+	t.Run("fails_when_no_replica_returns_keys", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Only the failing replica answers
+		err := svc.DeactivateSubscription("LocalKeys")
+		assert.NoError(err)
+		_, _, err = svc.JWKS(ctx)
+		assert.Error(err)
+
+		// No replica answers
+		err = failing.DeactivateSubscription("LocalKeys")
+		assert.NoError(err)
+		_, _, err = svc.JWKS(ctx)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+
+		err = svc.ActivateSubscription("LocalKeys")
+		assert.NoError(err)
+		keys, _, err := svc.JWKS(ctx)
+		if assert.NoError(err) {
+			assert.Len(keys, 1)
 		}
 	})
 }

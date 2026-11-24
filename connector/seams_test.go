@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
@@ -360,9 +362,9 @@ func TestConnector_CheckpointAfterResponseDelivery(t *testing.T) {
 }
 
 // TestConnector_JWKSFetchErrRotation arms one JWKS fetch failure (the key-rotation-boundary case)
-// and presents a valid token whose kid is not yet cached. The first verification fails 401, but the
-// failed fetch must not poison the 1s cooldown: an immediate retry re-fetches, caches the key, and
-// succeeds. Pre-N1-fix the second call would 401 for up to a second on the poisoned cooldown.
+// and presents a valid token whose kid is not yet cached. The first verification fails 401. A failed
+// fetch counts toward the one-fetch-per-second limit, so a retry within that second fails without
+// fetching, and a retry once it ends fetches, caches the key, and succeeds.
 func TestConnector_JWKSFetchErrRotation(t *testing.T) {
 	// No parallel - Time sensitive
 	assert := testarossa.For(t)
@@ -406,7 +408,15 @@ func TestConnector_JWKSFetchErrRotation(t *testing.T) {
 		sub.Web(),
 	)
 
+	var mux sync.Mutex
+	now := time.Now()
+	clock := func() time.Time {
+		mux.Lock()
+		defer mux.Unlock()
+		return now
+	}
 	con := New("jwks.fetch.err.connector")
+	con.actorKeys = keystore.New(con.fetchActorKeys, con.Go, keystore.Clock(clock))
 	con.Subscribe("Gated",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return nil
@@ -438,8 +448,14 @@ func TestConnector_JWKSFetchErrRotation(t *testing.T) {
 	assert.Error(err)
 	assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
-	// Immediate retry (well within the 1s cooldown): a poisoned cooldown would short-circuit the
-	// fetch and 401 again. With N1 fixed the cooldown was never set, so this re-fetches and accepts.
+	// An immediate retry, within the second of the failed fetch, fails without fetching
+	_, err = con.Request(ctx, pub.GET("https://jwks.fetch.err.connector/gated"), pub.Token(token))
+	assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+
+	// Once the second ends, the retry fetches, caches the key, and is accepted
+	mux.Lock()
+	now = now.Add(keystore.MinFetchInterval)
+	mux.Unlock()
 	_, err = con.Request(ctx, pub.GET("https://jwks.fetch.err.connector/gated"), pub.Token(token))
 	assert.NoError(err)
 }

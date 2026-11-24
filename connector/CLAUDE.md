@@ -444,26 +444,19 @@ about 7%. A compiled form in `boolexp` would cost a rewrite of its evaluator for
 
 `refreshConfig` skips the call to `configurator.core` when `deployment == TESTING` and uses YAML defaults plus values set via `SetConfig`. Tests that want to override config call `SetConfig` / `ResetConfig` directly; outside of TESTING those calls error out.
 
-### JWKS fetch is debounced per issuer
+### Actor keys come from the key store
 
-`verifyToken` resolves an actor token's `kid` to a public key, fetching JWKS on a cache miss. Only an EdDSA token
-with a `kid` from a pinned issuer can cause a fetch: the parser rejects other algorithms before the key callback
-runs, and the callback rejects a missing `kid` and an unpinned issuer before the lookup. `fetchActorKeys`
-debounces those fetches per issuer at `jwksFetchCooldown` (1s), so a flood of tokens carrying unrecognized kids
-cannot amplify one-to-one into bus calls to the token services on the auth hot path - reachable by any mesh peer,
-since a present actor token is verified even under empty `requiredClaims` (see "Actor tokens are verified whenever
-present"). The 1s window is safe by the contract on the token services' `JWKS` endpoint, whose godoc declares it
-cacheable for that long.
+`verifyToken` resolves an actor token's `kid` to a public key through `actorKeys`, an `internal/keystore` store,
+which caches each issuer's keys until their max age and fetches them one at a time, at most once a second; the
+store's `CLAUDE.md` explains its rules. Only an EdDSA token with a `kid` from a pinned issuer reaches the store: the
+parser rejects other algorithms before the key callback runs, and the callback rejects a missing `kid` and an unpinned
+issuer before the lookup. Since a present actor token is verified even under empty `requiredClaims` (see "Actor tokens
+are verified whenever present"), any mesh peer can present a token with a made-up kid, and the store's one-a-second
+limit is what keeps that from turning into a bus call per request.
 
-The cooldown timestamp is written only after a successful fetch, so a failed fetch (e.g. the token service briefly
-unreachable at a key-rotation boundary) does not suppress retries for a second of synchronized 401s across the mesh.
-Concurrent callers for the same issuer are collapsed into a single in-flight fetch via `singleflight`, which both
-spares them a spurious miss while the fetch is in flight and preserves the anti-amplification property that the
-deferred timestamp write would otherwise open up (every unknown-kid request launching its own fetch until the first
-lands). The same structure is mirrored in the HTTP ingress's bearer-token JWKS fetch.
-
-The cache is keyed by issuer host, and a successful fetch **replaces** that issuer's whole key set rather than
-merging into it (`c.actorKeys[host] = fresh`). A `kid` the issuer has rotated out of its published JWKS is therefore
-evicted on the next fetch, not retained. Merging would leave a rotated-out key - notably a compromised bearer key an
-operator has pulled - trusted for the life of the process, a revocation gap unrelated to the cooldown: even a fresh,
-successful fetch would not drop it.
+The connector's fetcher is a raw `GET :888/jwks`, since the connector cannot import the token services' api packages.
+It reports a `bearer.token.core` response as complete, so a key the operator withdrew is dropped at the next fetch,
+and an `access.token.core` response as incomplete, since its multicast can miss a replica. Its timeout is four
+network round trips, and at least a second: an access-token fetch is four hops plus the ack window of the issuer's
+own multicast, and the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup
+failure of any kind is a 401, with the fetch's error wrapped when there is one.

@@ -83,7 +83,7 @@ project can no longer import them: `github.com/microbus-io/fabric/transport`, `g
 and `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`,
 and Step 2's `genservice` rewrites it, so only hand-written code needs an edit (3a). The foreman now ignores the
 `Baggage` of the flow options passed to `Create` and `Run` (3b). A few other changes can alter what a project sees at
-runtime (3c).
+runtime (3c). The token services' `JWKS` endpoint gains an output (3d).
 
 #### 3a. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -145,6 +145,23 @@ These need no edit, but can change what a project sees at runtime:
 - **Error statuses.** An error that wraps a `TracedError`, for example through `fmt.Errorf("...: %w", err)`, now
   returns the wrapped error's status code rather than a 500. A test that expected the 500 may fail.
 - **The ingress `Ports` config** rejects a malformed value as invalid, where the ingress used to drop its listeners.
+- **Token keys expire.** Verifiers trust each key a token service publishes for its `JWKSMaxAge` config (15m by
+  default), refreshing it before then, so a bearer key removed from `PrivateKey` or `AltPrivateKey` stops verifying
+  within that time of every replica applying the change.
+
+#### 3d. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
+
+The `JWKS` endpoint of `access.token.core` and `bearer.token.core` gains a `maxAgeSeconds` output: the generated
+`JWKS` client method returns `(keys, maxAgeSeconds, err)`, a multicast client's `JWKS` yields responses whose `Get()`
+returns the same three values, and a `MockJWKS` handler returns them too. Find hand-written callers:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\.JWKS\(|MockJWKS\(' . | grep -v '/mock.go:\|/mock_test.go:\|/client.go:'
+```
+
+A match on a `JWKS` of anything other than the two token services is unrelated: leave it. Add the output at each call (`keys, _, err := ...JWKS(ctx)` where the max age is not needed, or `keys, _, err :=
+r.Get()` on each response of a multicast call), and return a max age
+from each `MockJWKS` handler, such as `int((15 * time.Minute).Seconds())`.
 
 ### Step 4: Phase 2 - Chain to the Next Release, or Finish
 

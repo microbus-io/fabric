@@ -40,7 +40,7 @@ func faultDuplicateResponse(responderHost string) string {
 }
 
 // faultJWKSFetchErr names the fault that fails fetchActorKeys for one issuer host (access.token.core /
-// bearer.token.core) before the network fetch, without poisoning the 1s cooldown.
+// bearer.token.core) before the network fetch.
 func faultJWKSFetchErr(issuerHost string) string {
 	return "jwksFetchErr:" + issuerHost
 }

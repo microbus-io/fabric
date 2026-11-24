@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
@@ -1510,13 +1512,11 @@ func TestConnector_ActorVerifiedWithoutRequiredClaims(t *testing.T) {
 	assert.Equal(2, entered)
 }
 
-// TestConnector_JWKSRotationEvictsStaleKey verifies that a successful JWKS fetch replaces the
-// issuer's cached key set rather than merging into it, so a kid the issuer has rotated out of its
-// JWKS stops being trusted. Without eviction a rotated-out (e.g. compromised) key would remain
-// usable for the life of the process.
+// TestConnector_JWKSRotationEvictsStaleKey verifies that a kid the issuer has rotated out of its JWKS stops being
+// trusted. A bearer.token.core response is the complete key set, so it evicts the omitted kid at once. An
+// access.token.core response can miss a replica, so the omitted kid stays trusted until its max age, and no longer.
 func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
 	t.Parallel()
-	assert := testarossa.For(t)
 
 	type JWK struct {
 		KTY string `json:"kty"`
@@ -1530,67 +1530,96 @@ func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
 		return base64.RawURLEncoding.EncodeToString(hash[:8])
 	}
 
-	// Two key pairs: the issuer serves key1 first, then rotates to key2 only.
-	pub1, _, err := ed25519.GenerateKey(rand.Reader)
-	assert.NoError(err)
-	pub2, _, err := ed25519.GenerateKey(rand.Reader)
-	assert.NoError(err)
-	kid1, kid2 := kidOf(pub1), kidOf(pub2)
+	for _, tc := range []struct {
+		host         string
+		evictsAtOnce bool
+	}{
+		{"bearer.token.core", true},
+		{"access.token.core", false},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			assert := testarossa.For(t)
+			ctx := t.Context()
 
-	// The issuer serves whichever key `served`/`servedKid` currently point at.
-	served, servedKid := pub1, kid1
-	issuer := New("access.token.core")
-	issuer.Subscribe("JWKS",
-		func(w http.ResponseWriter, r *http.Request) error {
-			jwks := struct {
-				Keys []JWK `json:"keys"`
-			}{}
-			jwks.Keys = append(jwks.Keys, JWK{
-				KTY: "OKP",
-				CRV: "Ed25519",
-				X:   base64.RawURLEncoding.EncodeToString(served),
-				KID: servedKid,
-			})
-			w.Header().Set("Content-Type", "application/json")
-			return json.NewEncoder(w).Encode(jwks)
-		},
-		sub.At("GET", ":888/jwks"),
-		sub.Web(),
-	)
+			// Two key pairs: the issuer serves key1 first, then rotates to key2 only.
+			pub1, _, err := ed25519.GenerateKey(rand.Reader)
+			assert.NoError(err)
+			pub2, _, err := ed25519.GenerateKey(rand.Reader)
+			assert.NoError(err)
+			kid1, kid2 := kidOf(pub1), kidOf(pub2)
 
-	con := New("con.jwks.rotation.connector")
+			var mux sync.Mutex
+			served, servedKid := pub1, kid1
+			issuer := New(tc.host)
+			issuer.Subscribe("JWKS",
+				func(w http.ResponseWriter, r *http.Request) error {
+					mux.Lock()
+					jwks := struct {
+						Keys          []JWK `json:"keys"`
+						MaxAgeSeconds int   `json:"maxAgeSeconds"`
+					}{
+						Keys: []JWK{{
+							KTY: "OKP",
+							CRV: "Ed25519",
+							X:   base64.RawURLEncoding.EncodeToString(served),
+							KID: servedKid,
+						}},
+						MaxAgeSeconds: 60,
+					}
+					mux.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					return json.NewEncoder(w).Encode(jwks)
+				},
+				sub.At("GET", ":888/jwks"),
+				sub.Web(),
+			)
 
-	ctx := t.Context()
-	err = issuer.Startup(ctx)
-	assert.NoError(err)
-	defer issuer.Shutdown(ctx)
-	err = con.Startup(ctx)
-	assert.NoError(err)
-	defer con.Shutdown(ctx)
+			now := time.Now()
+			clock := func() time.Time {
+				mux.Lock()
+				defer mux.Unlock()
+				return now
+			}
+			advance := func(d time.Duration) {
+				mux.Lock()
+				now = now.Add(d)
+				mux.Unlock()
+			}
+			con := New("con.jwks.rotation.connector")
+			con.actorKeys = keystore.New(con.fetchActorKeys, con.Go, keystore.Clock(clock))
 
-	host := "access.token.core"
+			err = issuer.Startup(ctx)
+			assert.NoError(err)
+			defer issuer.Shutdown(ctx)
+			err = con.Startup(ctx)
+			assert.NoError(err)
+			defer con.Shutdown(ctx)
 
-	// First fetch caches key1.
-	err = con.fetchActorKeys(host)
-	assert.NoError(err)
-	_, found := con.lookupActorKey(host, kid1)
-	assert.True(found, "key1 should be cached after the first fetch")
+			// The first fetch caches key1
+			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
+			assert.NoError(err, "key1 should be cached after the first fetch")
 
-	// The issuer rotates key1 out; it now publishes only key2.
-	served, servedKid = pub2, kid2
+			// The issuer rotates key1 out, and a token with key2 triggers a fetch
+			mux.Lock()
+			served, servedKid = pub2, kid2
+			mux.Unlock()
+			advance(30 * time.Second)
+			_, err = con.actorKeys.Key(ctx, tc.host, kid2)
+			assert.NoError(err, "key2 should be cached after the rotation fetch")
 
-	// Clear the 1s debounce so the next fetch actually reaches the issuer.
-	con.actorKeysLock.Lock()
-	delete(con.lastJWKSFetch, host)
-	con.actorKeysLock.Unlock()
+			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
+			if tc.evictsAtOnce {
+				assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must be evicted by a complete key set")
+				return
+			}
+			assert.NoError(err, "key1 must stay trusted until its max age")
 
-	// The rotation fetch replaces the issuer's key set: key2 is cached, key1 is evicted.
-	err = con.fetchActorKeys(host)
-	assert.NoError(err)
-	_, found = con.lookupActorKey(host, kid2)
-	assert.True(found, "key2 should be cached after the rotation fetch")
-	_, found = con.lookupActorKey(host, kid1)
-	assert.False(found, "key1 must be evicted once the issuer stops publishing it")
+			// Past its max age, key1 is no longer trusted
+			advance(31 * time.Second)
+			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
+			assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must expire at its max age")
+		})
+	}
 }
 
 // TestConnector_ActorPinnedIssuer verifies that the JWKS-pinning gate rejects tokens
@@ -2149,66 +2178,86 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 	for _, deployment := range []string{TESTING, LAB} {
 		t.Run(deployment, func(t *testing.T) {
 			assert := testarossa.For(t)
+			ctx := t.Context()
 			con := New("verify.token.connector")
 			err := con.SetDeployment(deployment)
 			assert.NoError(err)
-			con.actorKeys = map[string]map[string]ed25519.PublicKey{
-				"access.token.core": {"kid1": pub25519},
-			}
+			var mux sync.Mutex
+			now := time.Now()
+			con.actorKeys = keystore.New(
+				func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+					if con.seams.IsFault(faultJWKSFetchErr(issuer)) {
+						return nil, 0, false, errors.New("injected JWKS fetch failure")
+					}
+					return map[string]ed25519.PublicKey{"kid1": pub25519}, 0, false, nil
+				},
+				func(ctx context.Context, f func(ctx context.Context) error) error {
+					go f(ctx)
+					return nil
+				},
+				keystore.Clock(func() time.Time {
+					mux.Lock()
+					defer mux.Unlock()
+					return now
+				}),
+			)
 
 			// A valid token is accepted with or without requiredClaims, which are evaluated when present
 			token := signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"roles": []string{"admin"}, "exp": future})
-			claims, err := con.verifyToken(token, "")
+			claims, err := con.verifyToken(ctx, token, "")
 			if assert.NoError(err) {
 				assert.Equal("https://access.token.core", claims["iss"])
 			}
-			_, err = con.verifyToken(token, "roles.admin")
+			_, err = con.verifyToken(ctx, token, "roles.admin")
 			assert.NoError(err)
-			_, err = con.verifyToken(token, "roles.viewer")
+			_, err = con.verifyToken(ctx, token, "roles.viewer")
 			assert.Equal(http.StatusForbidden, errors.StatusCode(err))
 
 			// A malformed expression fails closed
-			_, err = con.verifyToken(token, "(((")
+			_, err = con.verifyToken(ctx, token, "(((")
 			assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 
 			// Expired and not yet valid tokens are rejected
 			token = signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"exp": past})
-			_, err = con.verifyToken(token, "")
+			_, err = con.verifyToken(ctx, token, "")
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 			token = signed(jwt.SigningMethodEdDSA, priv25519, jwt.MapClaims{"nbf": future})
-			_, err = con.verifyToken(token, "")
+			_, err = con.verifyToken(ctx, token, "")
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 			// A token with an unknown kid triggers a JWKS fetch, whose failure is wrapped into the 401. A kid-less
 			// token, or one signed with another algorithm, is rejected before any fetch. The fault fires only
-			// once, so either would consume it if it reached the fetch.
+			// once, so either would consume it if it reached the fetch. A second must pass since the last fetch.
+			mux.Lock()
+			now = now.Add(keystore.MinFetchInterval)
+			mux.Unlock()
 			con.seams.Inject(faultJWKSFetchErr("access.token.core"))
 			for _, token := range []string{
 				signedWithKid(jwt.SigningMethodEdDSA, priv25519, "", jwt.MapClaims{}),
 				signedWithKid(jwt.SigningMethodHS256, []byte(pub25519), "unknown", jwt.MapClaims{}),
 			} {
-				_, err = con.verifyToken(token, "")
+				_, err = con.verifyToken(ctx, token, "")
 				if assert.Equal(http.StatusUnauthorized, errors.StatusCode(err)) {
 					assert.NotContains(err.Error(), "injected JWKS fetch failure")
 				}
 			}
 			token = signedWithKid(jwt.SigningMethodEdDSA, priv25519, "unknown", jwt.MapClaims{})
-			_, err = con.verifyToken(token, "")
+			_, err = con.verifyToken(ctx, token, "")
 			if assert.Equal(http.StatusUnauthorized, errors.StatusCode(err)) {
 				assert.Contains(err.Error(), "injected JWKS fetch failure")
 			}
 
 			// An unsigned token is accepted only in TESTING, only with an empty signature, and only until it expires
 			token = unsigned(jwt.MapClaims{"roles": []string{"admin"}})
-			_, err = con.verifyToken(token, "roles.admin")
+			_, err = con.verifyToken(ctx, token, "roles.admin")
 			if deployment == TESTING {
 				assert.NoError(err)
 			} else {
 				assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 			}
-			_, err = con.verifyToken(token+"c2lnbmVk", "roles.admin")
+			_, err = con.verifyToken(ctx, token+"c2lnbmVk", "roles.admin")
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
-			_, err = con.verifyToken(unsigned(jwt.MapClaims{"exp": past}), "")
+			_, err = con.verifyToken(ctx, unsigned(jwt.MapClaims{"exp": past}), "")
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 		})
 	}
@@ -2218,9 +2267,16 @@ func BenchmarkConnector_VerifyToken(b *testing.B) {
 	pub25519, priv25519, err := ed25519.GenerateKey(rand.Reader)
 	testarossa.NoError(b, err)
 	con := New("verify.token.connector")
-	con.actorKeys = map[string]map[string]ed25519.PublicKey{
-		"access.token.core": {"kid1": pub25519},
-	}
+	con.actorKeys = keystore.New(
+		func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pub25519}, 0, false, nil
+		},
+		func(ctx context.Context, f func(ctx context.Context) error) error {
+			go f(ctx)
+			return nil
+		},
+	)
+	ctx := b.Context()
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
 		"iss":   "https://access.token.core",
 		"sub":   "harry@hogwarts.edu",
@@ -2243,7 +2299,7 @@ func BenchmarkConnector_VerifyToken(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				_, err := con.verifyToken(signed, tc.requiredClaims)
+				_, err := con.verifyToken(ctx, signed, tc.requiredClaims)
 				if err != nil {
 					b.Fatal(err)
 				}

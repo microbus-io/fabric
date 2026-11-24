@@ -13,7 +13,7 @@ A `RotateKey` ticker fires every 10 minutes and compares `time.Since(currentKey.
 ### Endpoints
 
 - `Mint` on `:666/mint` - accepts arbitrary claims (typed as `any`), converts them to `jwt.MapClaims` via a JSON round-trip, saves the original `iss` claim as `idp`, runs any registered `ClaimsTransformer` functions in order, then sets non-overridable claims: `idp` (original issuer before transformers), `iss` (`"https://access.token.core"`), `iat` (5 seconds in the past for clock skew), `exp` (lifetime + 5 seconds grace), and a random `jti`. Signs with EdDSA using the current key, embeds `kid` in the JWT header. Token lifetime is `min(timeBudget, MaxTokenLifetime)`, falling back to `DefaultTokenLifetime` when no time budget is set in the request frame. Lives on `:666` because compromise allows minting tokens with arbitrary claims, defeating every `requiredClaims` gate downstream.
-- `JWKS` on `:888/jwks` - multicasts to `LocalKeys` on all peers and aggregates the results into a single `[]JWK` slice.
+- `JWKS` on `:888/jwks` - multicasts to `LocalKeys` on all peers and aggregates the results into a single `[]JWK` slice, with `maxAgeSeconds` from `JWKSMaxAge`. A peer that errors is left out with a warning; the call fails with the peer's error, or a 503, only when no peer returned its keys.
 - `LocalKeys` on `:888/local-keys` (no-queue multicast, so every replica responds) - returns this replica's current and previous public keys as `[]JWK` in standard format (`kty: OKP`, `crv: Ed25519`, `alg: EdDSA`, `use: sig`, `x: base64url`). Lives on `:888` (control plane) because it is read-only key distribution used by the framework's verifiers; it is not state-changing and not a trust root.
 
 The `JWK` type lives in `accesstokenapi/jwks.go`.
@@ -27,3 +27,4 @@ Expose a public `AddClaimsTransformer(ClaimsTransformer)` method on the `Service
 - `KeyRotationInterval` - duration between key rotations, default `6h`, minimum `2h`
 - `DefaultTokenLifetime` - fallback token lifetime when no request time budget exists, default `20s`, range `[1s, 15m]`
 - `MaxTokenLifetime` - hard cap on token lifetime regardless of request budget, default `15m`, range `[1s, 15m]`
+- `JWKSMaxAge` - how long verifiers may trust a key that `JWKS` returns, default `15m`, range `[1m, 24h]`

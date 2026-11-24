@@ -44,11 +44,11 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/trc"
 	"go.opentelemetry.io/otel/propagation"
-	"golang.org/x/sync/singleflight"
 )
 
 /*
@@ -76,10 +76,7 @@ type Service struct {
 	blockedPaths          map[string]bool
 	middleware            *middleware.Chain
 	handler               connector.HTTPHandler
-	bearerTokenMu         sync.RWMutex
-	bearerTokenKeys       map[string]map[string]ed25519.PublicKey
-	lastJWKSFetch         map[string]time.Time
-	jwksFlight            singleflight.Group
+	bearerKeys            *keystore.Store
 }
 
 // OnStartup is called when the microservice is started up.
@@ -105,6 +102,9 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	svc.OnChangedBlockedPaths(ctx)
+	svc.bearerKeys = keystore.New(svc.fetchBearerTokenKeys, svc.Go,
+		keystore.FetchTimeout(func() time.Duration { return bearerKeysFetchTimeout }),
+	)
 
 	// Setup the middleware chain
 	svc.handler = svc.serveHTTP
@@ -902,54 +902,27 @@ func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // 
 	return nil
 }
 
-// lookupBearerTokenKey returns the cached Ed25519 public key for the given issuer host and kid.
-func (svc *Service) lookupBearerTokenKey(host, kid string) (ed25519.PublicKey, bool) {
-	svc.bearerTokenMu.RLock()
-	defer svc.bearerTokenMu.RUnlock()
-	key, ok := svc.bearerTokenKeys[host][kid]
-	return key, ok
-}
+// bearerKeysFetchTimeout is the timeout of a fetch of the bearer token service's JWKS.
+const bearerKeysFetchTimeout = 2 * time.Second
 
-// fetchBearerTokenKeys fetches JWKS from the given host and updates the key cache.
-// It is a no-op when the last fetch for the host was within 1s.
-// Concurrent calls for the same host share a single fetch.
-func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string) error {
-	_, err, _ := svc.jwksFlight.Do(host, func() (any, error) {
-		svc.bearerTokenMu.Lock()
-		if svc.lastJWKSFetch == nil {
-			svc.lastJWKSFetch = map[string]time.Time{}
+// fetchBearerTokenKeys fetches the JWKS of the bearer token service at the given host. Its response is the complete
+// key set of the replica that answers.
+func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string) (
+	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
+) {
+	jwks, maxAgeSeconds, err := bearertokenapi.NewClient(svc).ForHost(host).JWKS(ctx)
+	if err != nil {
+		return nil, 0, false, errors.Trace(err)
+	}
+	keys = make(map[string]ed25519.PublicKey, len(jwks))
+	for _, jwk := range jwks {
+		pubBytes, err := base64.RawURLEncoding.DecodeString(jwk.X)
+		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+			continue
 		}
-		if last, ok := svc.lastJWKSFetch[host]; ok && time.Since(last) < time.Second {
-			svc.bearerTokenMu.Unlock()
-			return nil, nil
-		}
-		svc.bearerTokenMu.Unlock()
-
-		jwks, err := bearertokenapi.NewClient(svc).ForHost(host).JWKS(ctx)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		// Build the issuer's fresh key set, then swap it in wholesale so a successful fetch is
-		// authoritative: a kid the issuer has rotated out of its JWKS is evicted, not retained.
-		fresh := make(map[string]ed25519.PublicKey, len(jwks))
-		for _, jwk := range jwks {
-			pubBytes, err := base64.RawURLEncoding.DecodeString(jwk.X)
-			if err != nil {
-				continue
-			}
-			fresh[jwk.KID] = ed25519.PublicKey(pubBytes)
-		}
-
-		svc.bearerTokenMu.Lock()
-		defer svc.bearerTokenMu.Unlock()
-		svc.lastJWKSFetch[host] = time.Now()
-		if svc.bearerTokenKeys == nil {
-			svc.bearerTokenKeys = make(map[string]map[string]ed25519.PublicKey)
-		}
-		svc.bearerTokenKeys[host] = fresh
-		return nil, nil
-	})
-	return errors.Trace(err)
+		keys[jwk.KID] = ed25519.PublicKey(pubBytes)
+	}
+	return keys, maxAgeSeconds, true, nil
 }
 
 // exchangeToken validates the external bearer token and returns a corresponding internal access token.
@@ -986,20 +959,13 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 		return "", nil
 	}
 
-	// Look up the public key, refresh cache if needed
-	key, found := svc.lookupBearerTokenKey(issuerHost, kid)
-	if !found {
-		err = svc.fetchBearerTokenKeys(ctx, issuerHost)
-		if err != nil {
-			if errors.StatusCode(err) == http.StatusNotFound {
-				return "", nil
-			}
-			return "", errors.Trace(err)
-		}
-		key, found = svc.lookupBearerTokenKey(issuerHost, kid)
-		if !found {
-			return "", nil
-		}
+	// Look up the public key. An unknown key, or an absent bearer token service, leaves the request anonymous
+	key, err := svc.bearerKeys.Key(ctx, issuerHost, kid)
+	if errors.Is(err, keystore.ErrUnknownKey) || errors.StatusCode(err) == http.StatusNotFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Trace(err)
 	}
 
 	// Verify the JWT signature
