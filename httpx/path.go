@@ -23,7 +23,7 @@ import (
 	"strings"
 
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/utils"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 // JoinHostAndPath combines the route with a hostname.

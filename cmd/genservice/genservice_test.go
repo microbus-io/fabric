@@ -19,8 +19,12 @@ package main
 import (
 	"bytes"
 	"flag"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
@@ -75,6 +79,32 @@ func TestGoldens(t *testing.T) {
 					o.path, want, o.content)
 			}
 		})
+	}
+}
+
+// TestNoInternalImports asserts that no generated file imports a package under fabric/internal, which a
+// downstream project cannot import.
+func TestNoInternalImports(t *testing.T) {
+	for _, dir := range goldenFixtures {
+		outs, err := emitAll(dir, goldenNow)
+		if err != nil {
+			t.Fatalf("emitAll: %v", err)
+		}
+		for _, o := range outs {
+			if !strings.HasSuffix(o.path, ".go") {
+				continue
+			}
+			f, err := parser.ParseFile(token.NewFileSet(), o.path, o.content, parser.ImportsOnly)
+			if err != nil {
+				t.Fatalf("parse %s: %v", o.path, err)
+			}
+			for _, imp := range f.Imports {
+				path, _ := strconv.Unquote(imp.Path.Value)
+				if strings.HasPrefix(path, "github.com/microbus-io/fabric/internal/") {
+					t.Errorf("%s imports %s", o.path, path)
+				}
+			}
+		}
 	}
 }
 

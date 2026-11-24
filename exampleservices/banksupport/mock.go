@@ -5,7 +5,9 @@ package banksupport
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -13,7 +15,6 @@ import (
 	"github.com/microbus-io/fabric/exampleservices/banksupport/banksupportapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
-	"github.com/microbus-io/fabric/utils"
 )
 
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
@@ -161,8 +162,9 @@ func (svc *Mock) MockSupport(handler func(ctx context.Context, flow *workflow.Fl
 		svc.mockSupportGraph = nil
 		return svc
 	}
-	mockName := "MockSupport" + utils.RandomIdentifier(8)
-	mockRoute := ":428/mock-support-" + utils.RandomIdentifier(8)
+	suffix := strconv.FormatUint(rand.Uint64(), 16)
+	mockName := "MockSupport" + suffix
+	mockRoute := ":428/mock-support-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockSupportGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
 		g := workflow.NewGraph("Support")

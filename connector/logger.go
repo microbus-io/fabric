@@ -29,7 +29,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
-	"github.com/microbus-io/fabric/mem"
+	"github.com/microbus-io/fabric/internal/mem"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"

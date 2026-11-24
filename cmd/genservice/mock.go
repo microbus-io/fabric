@@ -307,7 +307,8 @@ func mockImports(m *mockModel, aliases map[string]string) importSet {
 		imports[impJSON] = true
 		imports[impHTTPX] = true
 		imports[impSub] = true
-		imports[impUtils] = true
+		imports[impRand] = true
+		imports[impStrconv] = true
 	}
 	return splitImports(imports)
 }

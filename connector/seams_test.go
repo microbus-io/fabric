@@ -32,9 +32,9 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
-	"github.com/microbus-io/fabric/transport"
 	"github.com/microbus-io/testarossa"
 )
 

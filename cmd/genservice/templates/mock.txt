@@ -52,8 +52,9 @@ func (svc *Mock) Mock{{.Name}}(handler {{.HandlerSig}}) *Mock { // MARKER: {{.Ma
 		svc.mock{{.Name}}Graph = nil
 		return svc
 	}
-	mockName := "Mock{{.Name}}" + utils.RandomIdentifier(8)
-	mockRoute := ":428/mock-{{.KebabRoute}}-" + utils.RandomIdentifier(8)
+	suffix := strconv.FormatUint(rand.Uint64(), 16)
+	mockName := "Mock{{.Name}}" + suffix
+	mockRoute := ":428/mock-{{.KebabRoute}}-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mock{{.Name}}Graph = func(ctx context.Context) (graph *workflow.Graph, err error) {
 		g := workflow.NewGraph("{{.Name}}")

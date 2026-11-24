@@ -31,10 +31,10 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/mem"
+	"github.com/microbus-io/fabric/internal/mem"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
-	"github.com/microbus-io/fabric/utils"
 	"github.com/microbus-io/testarossa"
 )
 

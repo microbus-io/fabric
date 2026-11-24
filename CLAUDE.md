@@ -2,13 +2,18 @@ This repository is the **Microbus framework** itself - the foundation that downs
 
 ## Two kinds of code in this repo
 
-1. **Framework packages** - `connector/`, `service/`, `application/`, `transport/`, `frame/`, `httpx/`, `pub/`, `sub/`, `cfg/`, `env/`, `lru/`, `dlru/`, `mem/`, `openapi/`, `trc/`, `utils/`, `setup/`, `workflow/`. These are library code consumed by every Microbus application. Changes here affect all downstream projects.
+1. **Framework packages** - `connector/`, `service/`, `application/`, `frame/`, `httpx/`, `pub/`, `sub/`, `cfg/`, `env/`, `lru/`, `dlru/`, `openapi/`, `trc/`, `setup/`, `workflow/`. These are library code consumed by every Microbus application. Changes here affect all downstream projects. The packages under `internal/` (`transport/`, `utils/`, `mem/`) are framework plumbing that downstream projects cannot import.
 
 2. **Microservices built with the framework** - `coreservices/` and `exampleservices/` contain microservices that follow the same conventions as any downstream application. When working in these directories, follow the patterns and skills described in `.claude/rules/microbus.md`.
 
 ## Working on framework packages
 
 - **Public API surface matters.** Exported types, functions, and interfaces in framework packages are consumed by downstream projects. Avoid breaking changes to exported signatures.
+- **Plumbing goes under `internal/`.** A package that only the framework itself uses belongs under `internal/`,
+  where Go keeps downstream projects from importing it, so its API can change without a migration. Moving a package
+  out of `internal/` makes it public API. `transport` stays internal until pluggable transports are designed.
+- **Generated code and skill templates never import `internal/`.** They compile inside downstream projects, where an
+  internal import fails. genservice's `TestNoInternalImports` checks the generated files.
 - **`connector/`** is the backbone - it implements the messaging bus, subscriptions, lifecycle, and configuration machinery that every microservice relies on.
 - **`service/`** builds on `connector/` to provide the higher-level `Service` base type with convenience methods (`LogInfo`, `DistribCache`, `Now`, etc.).
 - **`application/`** handles microservice orchestration, startup/shutdown sequencing, and the test harness (`RunInTest`).

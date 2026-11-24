@@ -22,9 +22,9 @@ import (
 	"time"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/service"
 	"github.com/microbus-io/fabric/trc"
-	"github.com/microbus-io/fabric/utils"
 )
 
 // tickerCallback holds settings for a user tickerCallback handler, such as the OnStartup and OnShutdown callbacks.

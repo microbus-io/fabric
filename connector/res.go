@@ -33,7 +33,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/utils"
+	"github.com/microbus-io/fabric/internal/utils"
 	"go.yaml.in/yaml/v3"
 )
 

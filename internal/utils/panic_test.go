@@ -29,7 +29,7 @@ func TestUtils_Testing(t *testing.T) {
 	// Should detect when running inside the main test
 	fn, ok := Testing()
 	assert.Expect(
-		fn, "github.com/microbus-io/fabric/utils.TestUtils_Testing",
+		fn, "github.com/microbus-io/fabric/internal/utils.TestUtils_Testing",
 		ok, true,
 	)
 
@@ -49,7 +49,7 @@ func TestUtils_Testing(t *testing.T) {
 		// Should detect when running inside a sub-test
 		fn, ok := Testing()
 		assert.Expect(
-			fn, "github.com/microbus-io/fabric/utils.TestUtils_Testing",
+			fn, "github.com/microbus-io/fabric/internal/utils.TestUtils_Testing",
 			ok, true,
 		)
 	})

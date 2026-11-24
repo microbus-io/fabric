@@ -20,7 +20,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/microbus-io/fabric/utils"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/sirupsen/logrus"
 )
 

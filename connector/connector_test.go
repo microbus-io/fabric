@@ -23,7 +23,7 @@ import (
 
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/utils"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/testarossa"
 )
 

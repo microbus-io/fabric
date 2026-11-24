@@ -21,7 +21,9 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -29,7 +31,6 @@ import (
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
-	"github.com/microbus-io/fabric/utils"
 )
 
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
@@ -162,8 +163,9 @@ func (svc *Mock) MockChatLoop(handler func(ctx context.Context, flow *workflow.F
 		svc.mockChatLoopGraph = nil
 		return svc
 	}
-	mockName := "MockChatLoop" + utils.RandomIdentifier(8)
-	mockRoute := ":428/mock-chat-loop-" + utils.RandomIdentifier(8)
+	suffix := strconv.FormatUint(rand.Uint64(), 16)
+	mockName := "MockChatLoop" + suffix
+	mockRoute := ":428/mock-chat-loop-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockChatLoopGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
 		g := workflow.NewGraph("ChatLoop")

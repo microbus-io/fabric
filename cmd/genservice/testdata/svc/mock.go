@@ -5,8 +5,10 @@ package svc
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
@@ -15,7 +17,6 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
-	"github.com/microbus-io/fabric/utils"
 )
 
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
@@ -182,8 +183,9 @@ func (svc *Mock) MockMainFlow(handler func(ctx context.Context, flow *workflow.F
 		svc.mockMainFlowGraph = nil
 		return svc
 	}
-	mockName := "MockMainFlow" + utils.RandomIdentifier(8)
-	mockRoute := ":428/mock-main-flow-" + utils.RandomIdentifier(8)
+	suffix := strconv.FormatUint(rand.Uint64(), 16)
+	mockName := "MockMainFlow" + suffix
+	mockRoute := ":428/mock-main-flow-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockMainFlowGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
 		g := workflow.NewGraph("MainFlow")

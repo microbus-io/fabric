@@ -21,8 +21,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/sub"
-	"github.com/microbus-io/fabric/utils"
 	"github.com/microbus-io/testarossa"
 )
 

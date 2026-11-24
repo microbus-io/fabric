@@ -25,8 +25,8 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
-	"github.com/microbus-io/fabric/transport"
-	"github.com/microbus-io/fabric/utils"
+	"github.com/microbus-io/fabric/internal/transport"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 // knownMethods is the set of HTTP method tokens accepted on subscriptions: the standard

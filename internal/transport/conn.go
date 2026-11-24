@@ -31,7 +31,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
-	"github.com/microbus-io/fabric/mem"
+	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/nats-io/nats.go"
 )
 

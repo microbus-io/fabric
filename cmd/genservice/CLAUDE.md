@@ -304,6 +304,9 @@ invoke the graph directly: the Foreman runtime executes its tasks by posting sta
 incoming flow, parses the workflow's In struct, calls the typed handler, writes each of its results back with
 `flow.Set`, and replaces the graph with a single transition to that task.
 
+The random suffix comes from `math/rand/v2`. Generated code compiles inside downstream projects, which cannot import
+the framework's `internal/utils`, so no template may use it (`TestNoInternalImports`).
+
 ## Mode detection
 
 `emitAll` decides what to generate from the directory shape. A directory with an `<x>api` subdirectory containing

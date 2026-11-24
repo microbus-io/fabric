@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/microbus-io/fabric/utils"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/testarossa"
 	"github.com/nats-io/nats.go"
 )
@@ -84,7 +84,7 @@ func BenchmarkTransport_NATSDirectPublishing(b *testing.B) {
 
 	// goos: darwin
 	// goarch: arm64
-	// pkg: github.com/microbus-io/fabric/transport
+	// pkg: github.com/microbus-io/fabric/internal/transport
 	// cpu: Apple M1 Pro
 	// BenchmarkTransport_NATSDirectPublishing/128B-10         	 2970085	       392.6 ns/op	     255 B/op	       2 allocs/op
 	// BenchmarkTransport_NATSDirectPublishing/256B-10         	 2683281	       442.1 ns/op	     384 B/op	       3 allocs/op

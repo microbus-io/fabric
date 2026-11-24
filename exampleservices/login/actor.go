@@ -20,8 +20,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-
-	"github.com/microbus-io/fabric/utils"
 )
 
 // Actor represents the authenticated user.
@@ -70,5 +68,5 @@ func (a Actor) HasRole(role string) bool {
 func (a Actor) String() string {
 	var buf bytes.Buffer
 	json.NewEncoder(&buf).Encode(a)
-	return utils.UnsafeBytesToString(buf.Bytes())
+	return buf.String()
 }

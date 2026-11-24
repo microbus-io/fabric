@@ -5,7 +5,9 @@ package weather
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -13,7 +15,6 @@ import (
 	"github.com/microbus-io/fabric/exampleservices/weather/weatherapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
-	"github.com/microbus-io/fabric/utils"
 )
 
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
@@ -116,8 +117,9 @@ func (svc *Mock) MockAskAgent(handler func(ctx context.Context, flow *workflow.F
 		svc.mockAskAgentGraph = nil
 		return svc
 	}
-	mockName := "MockAskAgent" + utils.RandomIdentifier(8)
-	mockRoute := ":428/mock-ask-agent-" + utils.RandomIdentifier(8)
+	suffix := strconv.FormatUint(rand.Uint64(), 16)
+	mockName := "MockAskAgent" + suffix
+	mockRoute := ":428/mock-ask-agent-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockAskAgentGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
 		g := workflow.NewGraph("AskAgent")
