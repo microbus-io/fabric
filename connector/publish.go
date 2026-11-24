@@ -230,6 +230,10 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	deadline, deadlineOK := ctx.Deadline()
 	if deadlineOK {
 		timeout = time.Until(deadline)
+		if timeout <= c.networkRoundtrip {
+			err = errors.New("timeout", http.StatusRequestTimeout, c.Span(ctx).TraceID())
+			return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		}
 	}
 	if req.Timeout > 0 && (timeout == 0 || req.Timeout < timeout) {
 		timeout = req.Timeout

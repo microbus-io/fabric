@@ -2696,3 +2696,26 @@ func TestConnector_ReleaseRequestBody(t *testing.T) {
 		})
 	}
 }
+
+func TestConnector_MakeRequestExpiredDeadline(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// Keep the transport closed so any attempted send fails with a transport error.
+	con := New("make.request.expired.deadline.connector")
+
+	// Publish rejects an exhausted budget before sending, but its locality-aware retry calls makeRequest directly
+	for _, remaining := range []time.Duration{-time.Second, 0, con.networkRoundtrip} {
+		req, err := pub.NewRequest(pub.GET("https://"+con.hostname+"/handle"), pub.Unicast())
+		assert.NoError(err)
+
+		shortCtx, cancel := context.WithDeadline(t.Context(), time.Now().Add(remaining))
+		var res *http.Response
+		for r := range con.makeRequest(shortCtx, req) {
+			res, err = r.Get()
+		}
+		cancel()
+		assert.Nil(res)
+		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err), "remaining %v", remaining)
+	}
+}
