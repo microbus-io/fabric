@@ -78,10 +78,12 @@ Otherwise the project is exactly one version behind this release. Migrate it:
 
 *Invoked by Step 2. This is `DEST`'s migration; a release author replaces it when cutting the next release (see "Authoring framework upgrade skills" in the repo-root `CLAUDE.md`). Confine it to source edits - Step 2 owns the per-increment `genservice` + `go vet`, and Step 4 owns the final `go test`.*
 
-v1.52.0 moves three framework packages under `internal/`, where a project can no longer import them:
-`github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
-`github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`, and
-Step 2's `genservice` rewrites it, so only hand-written code needs an edit (3a).
+v1.52.0 is mostly stability fixes, which need no edit. It moves three framework packages under `internal/`, where a
+project can no longer import them: `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils`
+and `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`,
+and Step 2's `genservice` rewrites it, so only hand-written code needs an edit (3a). The foreman now ignores the
+`Baggage` of the flow options passed to `Create` and `Run` (3b). A few other changes can alter what a project sees at
+runtime (3c).
 
 #### 3a. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -107,6 +109,42 @@ Rewrite each use with the standard library, or with a copy of the function in th
   needs it for.
 
 A new import can land out of order, so run `gofmt -w` on each file edited.
+
+#### 3b. Stop Setting `Baggage` in the Foreman's Flow Options (Grep-Guided)
+
+The foreman sets a flow's `Baggage` from the verified actor claims of whoever calls `Create` or `Run`, leaves it empty
+for a caller with no actor, and ignores any `Baggage` in the `workflow.FlowOptions` passed to it. The flow's tasks run
+as that actor. Find code that sets it:
+
+```bash
+grep -rlE --include='*.go' --exclude-dir=vendor '\bBaggage\s*:|\.Baggage\s*=[^=]' . \
+  | xargs -r grep -L 'Code generated .* DO NOT EDIT' | xargs -r grep -nE '\bBaggage\s*:|\.Baggage\s*=[^=]'
+```
+
+A match that is not a `workflow.FlowOptions` is unrelated: leave it. At each other site:
+
+- **In a test**, where the baggage stood in for the caller's actor, drop it and make the call as that actor instead,
+  e.g. `foremanapi.NewClient(tester).WithOptions(pub.Actor(claims)).Create(ctx, ...)`.
+- **In production code**, a flow started from inside a request already runs as that request's actor, so drop the
+  baggage. Code that used the baggage to run a flow as a different identity than its caller no longer can: tell the
+  user, and ask how that flow should get its identity.
+
+#### 3c. Tell the User About the Runtime Changes
+
+These need no edit, but can change what a project sees at runtime:
+
+- **LOCAL inference.** Without `MICROBUS_DEPLOYMENT`, a `MICROBUS_NATS` list selects LOCAL only when every broker in
+  it is on the local machine. A list that mixes a local and a remote broker now selects PROD, which enforces the
+  ingress port firewall and the egress destination guard.
+- **The egress guard** in PROD and LAB also refuses `100.64.0.0/10` (carrier-grade NAT, and Tailscale addresses),
+  reserved ranges, and IPv6 addresses that embed a refused IPv4 address. With `HTTP_PROXY` or `HTTPS_PROXY` set, a
+  request through the proxy is checked by the host in its URL and the proxy must enforce the rest, and the egress
+  fails to start if the setting cannot be parsed.
+- **TESTING tokens.** A test that calls with `pub.Actor` claims whose `exp` is in the past, or whose `exp` or `nbf` is
+  not a number, now gets a 401.
+- **Error statuses.** An error that wraps a `TracedError`, for example through `fmt.Errorf("...: %w", err)`, now
+  returns the wrapped error's status code rather than a 500. A test that expected the 500 may fail.
+- **The ingress `Ports` config** rejects a malformed value as invalid, where the ingress used to drop its listeners.
 
 ### Step 4: Phase 2 - Chain to the Next Release, or Finish
 
