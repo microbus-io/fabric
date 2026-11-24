@@ -23,14 +23,14 @@ Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and
 
 Fetch the OpenAPI portal aggregate via `openapiportalapi.NewClient(svc).WithOptions(pub.URL(overrideURL)).Document(...)` where `overrideURL` replaces the `:0` port in `openapiportalapi.Document.URL()` with the request's actual port (defaulting to `443`). This forces the portal to filter tools to the caller's port.
 
-Iterate paths and methods in sorted order (for deterministic name disambiguation). Skip operations with an empty `x-name`. Disambiguate name collisions by appending `_2`, `_3`, ... suffixes in order. Build `inputSchema` by inlining `$ref` entries from `#/components/schemas/` recursively (cycle-protected via a `visiting` set), falling back to a synthesized object schema from operation parameters when no request body is present.
+Iterate paths and methods in sorted order. Skip operations with an empty `x-name`. Name each tool `utils.ToolName(x-name, method, pathKey)`, passing the path key without its leading slash (e.g. `Arithmetic_1a2b3c4d5e6f`), and skip an operation whose name is already taken. Build `inputSchema` by inlining `$ref` entries from `#/components/schemas/` recursively (cycle-protected via a `visiting` set), falling back to a synthesized object schema from operation parameters when no request body is present.
 
 ### Tool Call
 
-Re-fetch the aggregate on every `tools/call` (the portal's distributed cache absorbs the cost). Match the named tool by iterating in the same sorted order as `tools/list`. Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`). Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
+Re-fetch the aggregate on every `tools/call` (the portal's distributed cache absorbs the cost). Resolve the named tool from the same catalog that `tools/list` reads. Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`). Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
 
 ### Design Notes
 
 - The service is stateless per request - no session state, no SSE, no `listChanged` notifications.
 - Tool discovery is claim-filtered at the source (the OpenAPI portal); no authorization logic lives here.
-- Name disambiguation order is deterministic across calls because both `tools/list` and `tools/call` iterate in the same sorted order.
+- Tool names end with a hash of the operation's method and URL, so a name depends only on its own operation, and both `tools/list` and `tools/call` read them from the same catalog.

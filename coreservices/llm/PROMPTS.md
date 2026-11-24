@@ -14,7 +14,7 @@ Create a core microservice at hostname `llm.core` that bridges LLM tool-calling 
 
 ### Tool Resolution (`fetchTools`)
 
-Group tool URLs by `host:port` (default port `443`). Fetch each host's OpenAPI document in parallel via `controlapi.NewClient(svc).ForHost(host).OpenAPI(ctx)` (the `:888/openapi.json` endpoint). For each requested URL, canonicalize path arguments (strip `...` from greedy args, name anonymous args `path1`, `path2`, ...) to match the OpenAPI document's path keys, then resolve the operation. Only `FeatureFunction`, `FeatureWeb`, and `FeatureWorkflow` operations are accepted. Disambiguate name collisions with `_2`, `_3`, ... suffixes in argument order.
+Group tool URLs by `host:port` (default port `443`). Fetch each host's OpenAPI document in parallel via `controlapi.NewClient(svc).ForHost(host).OpenAPI(ctx)` (the `:888/openapi.json` endpoint). Reject a URL that has query arguments with a `400`. For each requested URL, canonicalize path arguments (strip `...` from greedy args, name anonymous args `path1`, `path2`, ...) to match the OpenAPI document's path keys, then resolve the operation. Only `FeatureFunction`, `FeatureWeb`, and `FeatureWorkflow` operations are accepted. Name each tool `utils.ToolName(operationName, method, pathKey)`, passing the path key without its leading slash (e.g. `Arithmetic_1a2b3c4d5e6f`), and include a tool whose name repeats an earlier one only once.
 
 ### Tool Execution (`executeTool`)
 

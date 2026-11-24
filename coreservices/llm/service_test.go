@@ -33,6 +33,7 @@ import (
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
@@ -293,12 +294,14 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 	t.Run("tool_calling", func(t *testing.T) {
 		assert := testarossa.For(t)
 		callCount := 0
+		var toolName string
 		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			callCount++
 			if callCount == 1 {
+				toolName = tools[0].Name
 				return []llmapi.Item{llmapi.ToolCall{
 					ID:        "call_1",
-					Name:      "Arithmetic",
+					Name:      tools[0].Name,
 					Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
 				}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{InputTokens: 10, OutputTokens: 5, Model: model, Turns: 1}, nil
 			}
@@ -315,6 +318,8 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 			assert.Expect(last.Message.Role, "assistant")
 			assert.Expect(last.Message.Content, "3 + 5 = 8")
 			assert.Expect(usage.Turns, 2)
+			assert.Expect(toolName, utils.ToolName("Arithmetic", "GET", "calculator.example:443/arithmetic"))
+			assert.True(strings.HasPrefix(toolName, "Arithmetic_"))
 		}
 	})
 
@@ -379,6 +384,27 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 			assert.Contains(err.Error(), "unsupported feature type")
 		}
 	})
+
+	t.Run("tool_url_with_query_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+		turned := false
+		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+			turned = true
+			return []llmapi.Item{llmapi.NewMessage("assistant", "unreachable").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{Model: model, Turns: 1}, nil
+		})
+		defer providerMock.MockTurn(nil)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
+		tools := []string{calculatorapi.Arithmetic.URL() + "?op=%2B"}
+		_, _, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
+		if assert.Error(err) {
+			assert.Expect(
+				errors.StatusCode(err), http.StatusBadRequest,
+				turned, false,
+			)
+			assert.Contains(err.Error(), "query arguments not allowed")
+		}
+	})
 }
 
 func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
@@ -431,7 +457,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 				// First turn: ask for a tool call.
 				return []llmapi.Item{llmapi.ToolCall{
 					ID:        "call_1",
-					Name:      "Arithmetic",
+					Name:      tools[0].Name,
 					Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
 				}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{InputTokens: 10, OutputTokens: 5, Model: model, Turns: 1}, nil
 			}
@@ -472,7 +498,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 			}
 			return []llmapi.Item{llmapi.ToolCall{
 				ID:        "call_x",
-				Name:      "Arithmetic",
+				Name:      tools[0].Name,
 				Arguments: json.RawMessage(`{"x":1,"op":"+","y":1}`),
 			}.AsItem()}, llmapi.StopReasonToolUse, llmapi.Usage{InputTokens: 10, OutputTokens: 5, Model: model, Turns: 1}, nil
 		})

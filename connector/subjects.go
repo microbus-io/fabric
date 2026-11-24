@@ -44,11 +44,11 @@ const subjectHexDigits = "0123456789abcdef"
 //   - '.' becomes '_' (the segment-separator workaround the framework has used since
 //     v1; preserves readability for typical service identities like "payments.core").
 //   - URL-special characters that the route validator allows (e.g. '$', '!', '~')
-//     are percent-encoded as %XX with uppercase hex digits.
+//     are percent-encoded as %xx with lowercase hex digits.
 //   - '_' and the canonical alphanumerics + '-' pass through unchanged.
 //
 // The asymmetry between '.' (gets the legacy `_` flattening) and other specials
-// (get `%XX`) is intentional: typical hostnames carry only `.` and stay readable
+// (get `%xx`) is intentional: typical hostnames carry only `.` and stay readable
 // in subjects, while the rare special-char route hostname remains representable.
 //
 // Note: '_' in the input is preserved (no encoding), so a route hostname with a
@@ -66,7 +66,7 @@ func escapeHostname(hostname string) string {
 }
 
 // unescapeHostname is the inverse of escapeHostname. It first reverses the
-// '_' → '.' substitution, then percent-decodes any %XX sequences. Returns the
+// '_' → '.' substitution, then percent-decodes any %xx sequences. Returns the
 // input as-is on a malformed escape - the framework only consumes its own
 // output, so failure indicates a non-framework subject.
 func unescapeHostname(escaped string) string {
@@ -283,7 +283,7 @@ func subjectOf(wildcards bool, plane, port, srcHostname, hostname, idOrLocality,
 }
 
 // escapePathPart percent-encodes a single path segment for inclusion in a NATS
-// subject. Every byte outside [A-Za-z0-9-] becomes %XX with uppercase hex
+// subject. Every byte outside [A-Za-z0-9-] becomes %xx with lowercase hex
 // digits, including '.', '_', and any URL-special character. Path segments are
 // case-sensitive: uppercase letters pass through unchanged.
 //

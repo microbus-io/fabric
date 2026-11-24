@@ -455,8 +455,8 @@ actor context, so the host's OpenAPI handler omits operations the actor cannot s
 whose endpoint declares `requiredClaims` the actor does not satisfy fails `InitChat` the same way,
 rather than disappearing from the LLM's tool list.
 
-When two endpoints across the supplied URLs share the same operation name, the first keeps the
-bare name and subsequent ones get `_2`, `_3`, ... suffixes in argument order.
+Each tool is named after its operation name and a hash of its method and URL (e.g.
+`Arithmetic_1a2b3c4d5e6f`), so same-named endpoints stay distinct.
 
 ### Notes
 

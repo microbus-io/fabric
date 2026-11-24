@@ -23,12 +23,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
 
@@ -97,12 +97,11 @@ func (svc *Service) fetchTools(ctx context.Context, toolURLs []string) ([]llmapi
 			if err != nil {
 				return nil, errors.Trace(err, "url", info.raw)
 			}
-			name := tool.Name
-			for i := 2; usedNames[name]; i++ {
-				name = tool.Name + "_" + strconv.Itoa(i)
+			tool.Name = utils.ToolName(tool.Name, tool.Method, strings.TrimPrefix(info.docKey, "/"))
+			if usedNames[tool.Name] {
+				continue
 			}
-			usedNames[name] = true
-			tool.Name = name
+			usedNames[tool.Name] = true
 			tools = append(tools, tool)
 		}
 	}
@@ -141,6 +140,9 @@ func canonicalizeToolURL(raw string) (hostPort, docKey string, err error) {
 	}
 	if u.Hostname() == "" {
 		return "", "", errors.New("missing hostname in tool URL")
+	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return "", "", errors.New("query arguments not allowed in tool URL", http.StatusBadRequest)
 	}
 	port := u.Port()
 	if port == "" {

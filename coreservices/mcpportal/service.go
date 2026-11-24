@@ -29,6 +29,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
 	"github.com/microbus-io/fabric/coreservices/openapiportal/openapiportalapi"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
 )
@@ -148,24 +149,24 @@ func (svc *Service) handleInitialize() (any, *jsonrpcError) {
 	}, nil
 }
 
-// handleToolsList converts each operation in the OpenAPI aggregate into an MCP tool
-// descriptor. The `inputSchema` is the operation's request body schema for body-bearing
-// methods, otherwise an object schema synthesized from the operation's parameters.
-func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
-	doc, err := svc.fetchAggregate(r)
-	if err != nil {
-		return nil, &jsonrpcError{Code: rpcInternalError, Message: err.Error()}
-	}
-	tools := make([]map[string]any, 0)
-	usedNames := map[string]bool{}
-	// Iterate paths and methods in sorted order so name disambiguation (the `_2`, `_3`
-	// suffix scheme) is deterministic across calls. Path keys begin with `/host:port/...`
-	// so lexical order also groups by hostname.
+// toolEntry is an operation of the OpenAPI aggregate exposed as an MCP tool.
+type toolEntry struct {
+	name   string
+	method string
+	path   string
+	op     *openapi.Operation
+}
+
+// toolCatalog returns the operations of the OpenAPI aggregate that are exposed as MCP tools, each under its tool name,
+// sorted by path and method.
+func toolCatalog(doc *openapi.Document) []toolEntry {
 	pathKeys := make([]string, 0, len(doc.Paths))
 	for p := range doc.Paths {
 		pathKeys = append(pathKeys, p)
 	}
 	sort.Strings(pathKeys)
+	var catalog []toolEntry
+	usedNames := map[string]bool{}
 	for _, path := range pathKeys {
 		methods := doc.Paths[path]
 		methodKeys := make([]string, 0, len(methods))
@@ -175,31 +176,41 @@ func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
 		sort.Strings(methodKeys)
 		for _, method := range methodKeys {
 			op := methods[method]
-			if op == nil || op.XName == "" {
+			if op == nil || op.XName == "" || !exposedFeatureType(op.XFeatureType) {
 				continue
 			}
-			if !exposedFeatureType(op.XFeatureType) {
-				continue
-			}
-			name := op.XName
-			// Disambiguate name collisions: first occurrence keeps the bare name, later
-			// ones get `_2`, `_3`, ... suffixes so the LLM can address them distinctly.
+			// Path keys are `/host:port/route`
+			name := utils.ToolName(op.XName, method, strings.TrimPrefix(path, "/"))
 			if usedNames[name] {
-				for i := 2; ; i++ {
-					candidate := name + "_" + strconv.Itoa(i)
-					if !usedNames[candidate] {
-						name = candidate
-						break
-					}
-				}
+				continue
 			}
 			usedNames[name] = true
-			tools = append(tools, map[string]any{
-				"name":        name,
-				"description": op.Description,
-				"inputSchema": buildToolInputSchema(doc, op),
+			catalog = append(catalog, toolEntry{
+				name:   name,
+				method: strings.ToUpper(method),
+				path:   path,
+				op:     op,
 			})
 		}
+	}
+	return catalog
+}
+
+// handleToolsList converts each operation in the OpenAPI aggregate into an MCP tool
+// descriptor. The `inputSchema` is the operation's request body schema for body-bearing
+// methods, otherwise an object schema synthesized from the operation's parameters.
+func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
+	doc, err := svc.fetchAggregate(r)
+	if err != nil {
+		return nil, &jsonrpcError{Code: rpcInternalError, Message: err.Error()}
+	}
+	tools := make([]map[string]any, 0)
+	for _, entry := range toolCatalog(doc) {
+		tools = append(tools, map[string]any{
+			"name":        entry.name,
+			"description": entry.op.Description,
+			"inputSchema": buildToolInputSchema(doc, entry.op),
+		})
 	}
 	return map[string]any{"tools": tools}, nil
 }
@@ -224,53 +235,25 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 		return nil, &jsonrpcError{Code: rpcInternalError, Message: err.Error()}
 	}
 
-	var (
-		toolMethod string
-		toolPath   string
-		toolOp     *openapi.Operation
-	)
-	// Iterate in sorted order so a tool name that maps to multiple operations resolves
-	// to the same one across calls, matching handleToolsList's disambiguation order.
-	pathKeys := make([]string, 0, len(doc.Paths))
-	for p := range doc.Paths {
-		pathKeys = append(pathKeys, p)
-	}
-	sort.Strings(pathKeys)
-	for _, path := range pathKeys {
-		methods := doc.Paths[path]
-		methodKeys := make([]string, 0, len(methods))
-		for m := range methods {
-			methodKeys = append(methodKeys, m)
-		}
-		sort.Strings(methodKeys)
-		for _, method := range methodKeys {
-			op := methods[method]
-			if op == nil || !exposedFeatureType(op.XFeatureType) {
-				continue
-			}
-			if op.XName == p.Name {
-				toolMethod = strings.ToUpper(method)
-				toolPath = path
-				toolOp = op
-				break
-			}
-		}
-		if toolOp != nil {
+	var tool *toolEntry
+	for _, entry := range toolCatalog(doc) {
+		if entry.name == p.Name {
+			tool = &entry
 			break
 		}
 	}
-	if toolOp == nil {
+	if tool == nil {
 		return errorContent(errors.New("tool not found", "name", p.Name, http.StatusNotFound)), nil
 	}
 
 	// Path keys are `/host:port/route`; reconstruct the full bus URL.
-	toolURL := "https:/" + toolPath
+	toolURL := "https:/" + tool.path
 	body := []byte(p.Arguments)
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
 	res, err := svc.Request(r.Context(),
-		pub.Method(toolMethod),
+		pub.Method(tool.method),
 		pub.URL(toolURL),
 		pub.Body(body),
 		pub.ContentType("application/json"),

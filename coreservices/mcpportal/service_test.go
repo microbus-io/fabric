@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/openapiportal"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
@@ -269,8 +271,9 @@ func TestMcpportal_Dispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	// Synthetic aggregate: one function tool, a duplicate-named operation to exercise
-	// the dedup path, and a task and a workflow that must not be exposed.
+	// Synthetic aggregate: same-named functions on different hosts, same-named functions on one
+	// path with different methods, web handlers on route hostnames that are not plain, and a task
+	// and a workflow that must not be exposed.
 	doc := &openapi.Document{
 		OpenAPI: "3.1.0",
 		Info:    openapi.Info{Title: "Microbus", Version: "1"},
@@ -286,9 +289,35 @@ func TestMcpportal_Dispatch(t *testing.T) {
 					},
 				},
 			},
-			"/calc.example:443/square-too": {
+			"/calc_example:443/text": {
 				"get": {
-					XName:        "Square", // collision; should be renamed to Square_2
+					XName:        "Square",
+					XFeatureType: "web",
+					Description:  "Squares text, on a route hostname with an underscore.",
+				},
+			},
+			"/shared.example:443/record": {
+				"get": {
+					XName:        "Record",
+					XFeatureType: "function",
+					Description:  "Loads a record, from one microservice on a shared hostname.",
+				},
+				"post": {
+					XName:        "Record",
+					XFeatureType: "function",
+					Description:  "Stores a record, from another microservice on a shared hostname.",
+				},
+			},
+			"/my$.xml:443/lookup": {
+				"get": {
+					XName:        "Lookup",
+					XFeatureType: "web",
+					Description:  "Looks up, on a route hostname with a URL special character.",
+				},
+			},
+			"/geometry.example:443/square": {
+				"get": {
+					XName:        "Square",
 					XFeatureType: "function",
 					Description:  "Other square.",
 				},
@@ -348,15 +377,21 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.NoError(err)
 		result := resp["result"].(map[string]any)
 		tools := result["tools"].([]any)
-		assert.Equal(2, len(tools))
-		// Both names must be unique; the second `Square` becomes `Square_2`.
+		assert.Equal(6, len(tools))
+		// Same-named operations are told apart by the hash of their URLs
+		valid := regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,47}$`)
 		names := map[string]bool{}
 		for _, raw := range tools {
-			tool := raw.(map[string]any)
-			names[tool["name"].(string)] = true
+			name := raw.(map[string]any)["name"].(string)
+			assert.True(valid.MatchString(name), "invalid tool name %q", name)
+			names[name] = true
 		}
-		assert.True(names["Square"])
-		assert.True(names["Square_2"])
+		assert.Equal(6, len(names))
+		assert.True(names[utils.ToolName("Square", "GET", "calc.example:443/square")])
+		assert.True(names[utils.ToolName("Square", "GET", "geometry.example:443/square")])
+		assert.True(names[utils.ToolName("Record", "GET", "shared.example:443/record")])
+		assert.True(names[utils.ToolName("Record", "POST", "shared.example:443/record")])
+		assert.True(strings.HasPrefix(utils.ToolName("Square", "GET", "calc.example:443/square"), "Square_"))
 	})
 
 	t.Run("tools_call_not_found", func(t *testing.T) {
@@ -380,7 +415,10 @@ func TestMcpportal_Dispatch(t *testing.T) {
 			"jsonrpc": "2.0",
 			"id":      "tcw",
 			"method":  "tools/call",
-			"params":  map[string]any{"name": "Power", "arguments": map[string]any{}},
+			"params": map[string]any{
+				"name":      utils.ToolName("Power", "POST", "calc.example:428/power"),
+				"arguments": map[string]any{},
+			},
 		})
 		assert.NoError(err)
 		result := resp["result"].(map[string]any)
@@ -456,59 +494,98 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.NoError(err)
 		result := resp["result"].(map[string]any)
 		tools := result["tools"].([]any)
-		// The synthetic doc declares the `Cube` task and `Power` workflow alongside the `Square` functions
+		// The synthetic doc declares the `Cube` task and `Power` workflow alongside the functions and web handlers
 		for _, raw := range tools {
 			tool := raw.(map[string]any)
 			name := tool["name"].(string)
-			assert.True(strings.HasPrefix(name, "Square"), "unexpected tool exposed: %q", name)
+			assert.False(strings.Contains(name, "Cube") || strings.Contains(name, "Power"), "unexpected tool exposed: %q", name)
 		}
 	})
 }
 
-// doubleIn / doubleOut are the typed input/output of the synthetic tool service used in
-// TestMcpportal_ToolsCallEndToEnd. They live at file scope so the openapi portal's
-// reflector can see exported field names.
+// doubleIn / doubleOut and doubleTextIn / doubleTextOut are the typed inputs/outputs of the
+// synthetic tool services used in TestMcpportal_ToolsCallEndToEnd. They live at file scope so
+// the openapi portal's reflector can see exported field names.
 type doubleIn struct {
 	X int `json:"x"`
 }
 type doubleOut struct {
 	Result int `json:"result"`
 }
+type doubleTextIn struct {
+	S string `json:"s"`
+}
+type doubleTextOut struct {
+	Result string `json:"result"`
+}
 
 // TestMcpportal_ToolsCallEndToEnd verifies the full tools/call happy path through real
-// services: a tiny `tool.test` connector exposes a `Double` function on the bus, the real
-// openapi portal aggregates its OpenAPI doc, and the mcpportal handler resolves the tool
-// from that aggregate and forwards the call. No mocks - the bus does the work end-to-end.
+// services: two tool connectors each expose a `Double` function with a different schema,
+// the real openapi portal aggregates their OpenAPI docs, and the mcpportal handler resolves
+// each tool by its URL-hashed name from that aggregate and forwards the call to its own host.
 func TestMcpportal_ToolsCallEndToEnd(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	assert := testarossa.For(t)
 
-	// Tool service: one function endpoint that doubles its input.
+	// Tool service: one function endpoint that doubles a number.
 	toolSvc := connector.New("tool.test")
 	err := toolSvc.Subscribe("Double", func(w http.ResponseWriter, r *http.Request) error {
 		var in doubleIn
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		err := json.NewDecoder(r.Body).Decode(&in)
+		if err != nil {
 			return errors.Trace(err)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		return errors.Trace(json.NewEncoder(w).Encode(doubleOut{Result: in.X * 2}))
 	}, sub.Function(doubleIn{}, doubleOut{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	assert.Must(assert.NoError(err))
+
+	// Text service: a same-named function endpoint that doubles a string.
+	textSvc := connector.New("text.test")
+	err = textSvc.Subscribe("Double", func(w http.ResponseWriter, r *http.Request) error {
+		var in doubleTextIn
+		err := json.NewDecoder(r.Body).Decode(&in)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		return errors.Trace(json.NewEncoder(w).Encode(doubleTextOut{Result: in.S + in.S}))
+	}, sub.Function(doubleTextIn{}, doubleTextOut{}))
+	assert.Must(assert.NoError(err))
 
 	mcpSvc := NewService()
 	portalSvc := openapiportal.NewService()
 	tester := connector.New("tester.client")
 
 	app := application.New()
-	app.Add(mcpSvc, portalSvc, toolSvc, tester)
+	app.Add(mcpSvc, portalSvc, toolSvc, textSvc, tester)
 	app.RunInTest(t)
 
-	t.Run("tool_listed_then_called", func(t *testing.T) {
+	doubleTool := utils.ToolName("Double", "POST", "tool.test:443/double")
+	doubleTextTool := utils.ToolName("Double", "POST", "text.test:443/double")
+
+	callTool := func(t *testing.T, name string, args map[string]any) (text string, isError bool) {
+		assert := testarossa.For(t)
+		resp, _, err := rpcCall(ctx, tester, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      2,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      name,
+				"arguments": args,
+			},
+		})
+		assert.Must(assert.NoError(err))
+		result := resp["result"].(map[string]any)
+		isError, _ = result["isError"].(bool)
+		content := result["content"].([]any)
+		return content[0].(map[string]any)["text"].(string), isError
+	}
+
+	t.Run("same_name_tools_listed_separately", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// tools/list should include the Double tool with an `x` integer in its inputSchema.
 		resp, _, err := rpcCall(ctx, tester, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      1,
@@ -516,44 +593,44 @@ func TestMcpportal_ToolsCallEndToEnd(t *testing.T) {
 		})
 		assert.NoError(err)
 		result := resp["result"].(map[string]any)
-		tools := result["tools"].([]any)
-		var found map[string]any
-		for _, raw := range tools {
+		tools := map[string]map[string]any{}
+		for _, raw := range result["tools"].([]any) {
 			tool := raw.(map[string]any)
-			if tool["name"] == "Double" {
-				found = tool
-				break
-			}
+			tools[tool["name"].(string)] = tool
 		}
-		if !assert.NotNil(found) {
-			return
+		if assert.NotNil(tools[doubleTool]) {
+			props := tools[doubleTool]["inputSchema"].(map[string]any)["properties"].(map[string]any)
+			assert.Equal("integer", props["x"].(map[string]any)["type"])
 		}
-		inputSchema := found["inputSchema"].(map[string]any)
-		assert.Equal("object", inputSchema["type"])
-		props := inputSchema["properties"].(map[string]any)
-		x := props["x"].(map[string]any)
-		assert.Equal("integer", x["type"])
+		if assert.NotNil(tools[doubleTextTool]) {
+			props := tools[doubleTextTool]["inputSchema"].(map[string]any)["properties"].(map[string]any)
+			assert.Equal("string", props["s"].(map[string]any)["type"])
+		}
+		assert.Nil(tools["Double"])
+	})
 
-		// tools/call invokes Double with x=21 and expects result=42.
-		resp, _, err = rpcCall(ctx, tester, map[string]any{
-			"jsonrpc": "2.0",
-			"id":      2,
-			"method":  "tools/call",
-			"params": map[string]any{
-				"name":      "Double",
-				"arguments": map[string]any{"x": 21},
-			},
-		})
-		assert.NoError(err)
-		result = resp["result"].(map[string]any)
-		isError, _ := result["isError"].(bool)
-		assert.False(isError)
-		content := result["content"].([]any)
-		block := content[0].(map[string]any)
+	t.Run("each_tool_reaches_its_host", func(t *testing.T) {
+		assert := testarossa.For(t)
+
 		// `text` is the JSON-encoded response body from the tool, e.g. `{"result":42}`.
+		text, isError := callTool(t, doubleTool, map[string]any{"x": 21})
+		assert.False(isError)
 		var out doubleOut
-		assert.NoError(json.Unmarshal([]byte(block["text"].(string)), &out))
+		assert.NoError(json.Unmarshal([]byte(text), &out))
 		assert.Equal(42, out.Result)
+
+		text, isError = callTool(t, doubleTextTool, map[string]any{"s": "ab"})
+		assert.False(isError)
+		var textOut doubleTextOut
+		assert.NoError(json.Unmarshal([]byte(text), &textOut))
+		assert.Equal("abab", textOut.Result)
+	})
+
+	t.Run("bare_name_not_found", func(t *testing.T) {
+		assert := testarossa.For(t)
+		text, isError := callTool(t, "Double", map[string]any{"x": 21})
+		assert.True(isError)
+		assert.Contains(text, "tool not found")
 	})
 }
 

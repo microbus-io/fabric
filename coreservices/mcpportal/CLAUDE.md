@@ -44,9 +44,27 @@ The error message is plain text, prefixed with the HTTP status code when present
 
 In Microbus, `svc.Request` returns a non-nil `error` for every real failure - transport problems, panics, or handlers that returned an error (status code is attached to the error, not delivered as a non-2XX response with `err == nil`). A nil error means the round-trip completed normally; the response status code is whatever the handler chose to write. Web handlers in particular can legitimately return 4XX with `err == nil` to express normal negative results (e.g. 404 for a lookup miss, 304 for not-modified). Treating those as `isError: true` would mislabel normal responses as failures and push the model to retry or apologize when it should just read the body and continue. So `isError: true` is set exactly when `Request` returned an error, never based on the response status code.
 
-### Name disambiguation in `tools/list`
+### Tool names end with a hash of the endpoint's URL
 
-When two operations across services share an `x-name`, the second occurrence becomes `<name>_2`, the third `<name>_3`, etc. This lets the MCP client address each tool unambiguously without forcing service authors to negotiate globally unique names.
+A tool is named after its `x-name` and a 12-digit hex hash of its method and canonical URL (`host:port/route`, the
+aggregate's path key without the leading slash): `Arithmetic_1a2b3c4d5e6f`. Feature names are unique only within a
+microservice, but MCP needs unique tool names. The hash supplies the uniqueness. It derives from the operation's method
+and route alone, so a name depends only on its own operation, not on what else is deployed or visible to the caller, and
+a name never comes to address a different operation. Two routes that declare the same feature get distinct names,
+whether they are on different hostnames, on one hostname during a rolling deploy that changes the route, or on a custom
+route hostname shared by two microservices. So do same-named operations that share a route with different methods, and
+operations on one route whose long names trim to the same prefix. A route change renames the tool, as it already breaks
+every other caller of the old route; a rollout that keeps its routes merges into one path key and one name. `tools/list`
+and `tools/call` both read the names from one catalog (`toolCatalog`), so a call always resolves the name that was
+advertised.
+
+Names are kept to 48 characters, trimming the `x-name` when needed (`utils.ToolName`). Model APIs accept at most 64
+characters of letters, digits, `_` and `-`, and MCP clients prefix the tools they forward, as Claude Code does with
+`mcp__<server>__`, so 48 leaves room for the prefix. Gemini also requires a leading letter, which the `x-name`
+supplies since subscription names are upper-case identifiers. The name carries no hostname: route hostnames may
+contain `_` and URL specials (the ingress maps an external URL's first path segment to the internal hostname, so a
+route on `//$.xml` serves `/$.xml`), and a hostname would crowd the 48 characters. The tool's description is the
+operation's description, the feature's godoc, which is what tells the model what the tool does.
 
 ### Protocol version
 

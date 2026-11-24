@@ -83,7 +83,8 @@ project can no longer import them: `github.com/microbus-io/fabric/transport`, `g
 and `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`,
 and Step 2's `genservice` rewrites it, so only hand-written code needs an edit (3a). The foreman now ignores the
 `Baggage` of the flow options passed to `Create` and `Run` (3b). A few other changes can alter what a project sees at
-runtime (3c). The token services' `JWKS` endpoint gains an output (3d).
+runtime (3c). The token services' `JWKS` endpoint gains an output (3d). LLM and MCP tool names change, and `Chat`
+rejects tool URLs with query arguments (3e).
 
 #### 3a. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -162,6 +163,26 @@ grep -rnE --include='*.go' --exclude-dir=vendor '\.JWKS\(|MockJWKS\(' . | grep -
 A match on a `JWKS` of anything other than the two token services is unrelated: leave it. Add the output at each call (`keys, _, err := ...JWKS(ctx)` where the max age is not needed, or `keys, _, err :=
 r.Get()` on each response of a multicast call), and return a max age
 from each `MockJWKS` handler, such as `int((15 * time.Minute).Seconds())`.
+
+#### 3e. Take Tool Names From the Tools a Mock LLM Receives (Grep-Guided)
+
+`llm.core` and the MCP portal name each tool after its endpoint name and a hash of its method and URL: the
+`Arithmetic` endpoint of `calculator.example` is now the tool `Arithmetic_` followed by 12 hex digits, where it was
+`Arithmetic`, or `Arithmetic_2` when another endpoint shared the name. A test that mocks a
+provider's `Turn` and returns a tool call by the old name now gets `tool not found`. Find them:
+
+```bash
+grep -rnE --include='*_test.go' --exclude-dir=vendor -A4 'llmapi\.ToolCall\{' . | grep -E 'Name:'
+```
+
+At each match that names a tool the test passed to `Chat` or `ChatLoop`, take the name from the `tools` argument the
+mock `Turn` receives rather than writing it out: `tools[0].Name` when the test passes one tool, otherwise the `Name` of
+the tool whose `URL` equals the URL the test passed, e.g. `calculatorapi.Arithmetic.URL()`, also comparing `Method`
+when the endpoints at that URL differ only by method. Do not match on the name's prefix: same-named endpoints share it,
+and a long name is trimmed.
+
+Tell the user that MCP clients which refer to the portal's tools by name, such as a permission allow-list, need the
+new names, and that `Chat` and `ChatLoop` now reject a tool URL with query arguments with a `400`.
 
 ### Step 4: Phase 2 - Chain to the Next Release, or Finish
 

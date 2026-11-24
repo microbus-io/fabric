@@ -127,6 +127,8 @@ func TestCanonicalizeToolURL_Errors(t *testing.T) {
 	}{
 		{name: "missing hostname", raw: ":443/path"},
 		{name: "empty string", raw: ""},
+		{name: "query arguments", raw: "https://calculator.example/arithmetic?op=%2B"},
+		{name: "empty query", raw: "https://calculator.example/arithmetic?"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -64,8 +64,8 @@ Each rendered `Operation` carries two non-standard extensions:
 
 Three internal consumers read these fields today:
 
-- `llm.core` reads `x-feature-type` to decide whether an operation is a regular tool call (function/web) or a dynamic subgraph dispatch (workflow), and uses `x-name` for tool naming.
-- `mcpportal` uses `x-name` to match MCP tool calls back to operations.
+- `llm.core` reads `x-feature-type` to decide whether an operation is a regular tool call (function/web) or a dynamic subgraph dispatch (workflow), and combines `x-name` with the path key for tool naming.
+- `mcpportal` combines `x-name` with the path key to name MCP tools and match tool calls back to operations.
 - `openapiportal` carries `x-name` and `x-feature-type` through to its aggregated output.
 
 Nothing prevents external callers from depending on these extensions if `mcpportal` or `openapiportal` exposes the doc to them. Treat them as load-bearing.
