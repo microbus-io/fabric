@@ -32,6 +32,7 @@ import (
 
 // SetRequestBody sets the body of the request.
 // Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
+// A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
 // [url.Values] and [QArgs] are serialized as form data.
 // All other types are serialized as JSON.
 // The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.
@@ -47,11 +48,11 @@ func SetRequestBody(r *http.Request, body any) error {
 			return SetRequestBody(r, bodyReader.Bytes())
 		}
 		b, err := io.ReadAll(v)
-		if err != nil {
-			return errors.Trace(err)
-		}
 		if closer, ok := v.(io.Closer); ok {
 			_ = closer.Close()
+		}
+		if err != nil {
+			return errors.Trace(err)
 		}
 		return SetRequestBody(r, b)
 	case []byte:
@@ -134,6 +135,7 @@ func SetRequestBody(r *http.Request, body any) error {
 
 // NewRequestWithContext returns a new [http.Request] given a method, URL, and optional body.
 // Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
+// A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
 // [url.Values] and [QArgs] are serialized as form data.
 // All other types are serialized as JSON.
 // The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.
@@ -151,6 +153,7 @@ func NewRequestWithContext(ctx context.Context, method string, url string, body 
 
 // MustNewRequestWithContext returns a new [http.Request] given a method, URL, and optional body. It panics on error.
 // Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
+// A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
 // [url.Values] and [QArgs] are serialized as form data.
 // All other types are serialized as JSON.
 // The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.

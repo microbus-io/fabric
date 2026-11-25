@@ -53,6 +53,7 @@ func (st *DefragRequest) LastActivity() time.Duration {
 }
 
 // Integrated returns all the fragments have been collected as a single HTTP request.
+// Closing the integrated body does not close the fragment bodies, which remain the caller's to close.
 func (st *DefragRequest) Integrated() (integrated *http.Request, err error) {
 	st.mux.Lock()
 	defer st.mux.Unlock()

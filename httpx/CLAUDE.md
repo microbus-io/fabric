@@ -188,6 +188,19 @@ This is what allows the connector's NATS subscriber to call `Add` from its recei
 
 `Add` also enforces the framing rather than trusting the sender: the receiver reassembles a transfer sized by its declared fragment count (`connector/CLAUDE.md`, "Fragment reassembly"). The count is pinned from the first fragment seen: a later fragment declaring a different `max`, an index outside `1..max`, or a duplicate index is rejected instead of silently rewriting the declared size or double-counting `arrived` (which would let completion fire with fragments genuinely missing). `DefragResponse.Add` enforces the same. A rejection is the connector's cue to tombstone the whole transfer.
 
+### `SetRequestBody` closes the reader it reads, the reassemblers close nothing
+
+`SetRequestBody` reads an `io.Reader` body to its end and closes it if it is an `io.Closer`, whether or not the read
+succeeds, so a caller that hands over a file or a network body never has to work out which path was taken.
+`NewRequestWithContext` closes it the same way once its URL parses. A URL that does not parse fails before the body
+is accepted and leaves the body with the caller, as `http.NewRequestWithContext` does.
+
+`DefragRequest` and `DefragResponse` take no ownership of fragment bodies. The integrated body reads them in sequence,
+and closing it does not close them, so a caller holding resource-backed fragment bodies closes them itself, including
+those of a transfer it abandons. Taking ownership would mean an integrated body that closes every part and a disposal
+method for an abandoned transfer, which the connector would call on every drop for nothing: its fragments are
+`BodyReader`s over message bytes, whose `Close` is a no-op, and it is the only caller of the reassemblers.
+
 ### `CertStore` matches on SAN, not on file name
 
 `CertStore` serves TLS certificates by SNI from `{token}-cert.pem` / `{token}-key.pem` pairs in a directory. The file name only pairs a cert with its key (by sharing the full prefix portion before `-cert.pem` / `-key.pem`); certificate matching is done on the parsed leaf's `DNSNames`, not on the file name. The reason is correctness: a Go TLS listener can already select among many certificates per handshake via SNI (`tls.Config.GetCertificate`), and a misnamed file should never be able to cause a wrong-certificate mis-serve. SAN-driven matching makes that impossible by construction, and wildcard plus multi-SAN certificates work without special handling.

@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
@@ -130,6 +131,37 @@ func TestHttpx_Request(t *testing.T) {
 		body, _ := io.ReadAll(req.Body)
 		assert.Equal(`{"s":"String","i":123,"b":true}`, string(body))
 	}
+}
+
+// countingBody is a body that counts how many times it is closed.
+type countingBody struct {
+	io.Reader
+	closes int
+}
+
+func (cb *countingBody) Close() error {
+	cb.closes++
+	return nil
+}
+
+func TestHttpx_RequestClosesReaderBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// A reader read to the end is closed
+	body := &countingBody{Reader: strings.NewReader("hello")}
+	r, err := NewRequest("POST", "https://example.com/", body)
+	if assert.NoError(err) {
+		b, _ := io.ReadAll(r.Body)
+		assert.Equal("hello", string(b))
+	}
+	assert.Equal(1, body.closes)
+
+	// A reader whose read fails is closed too
+	body = &countingBody{Reader: iotest.ErrReader(io.ErrUnexpectedEOF)}
+	_, err = NewRequest("POST", "https://example.com/", body)
+	assert.Error(err)
+	assert.Equal(1, body.closes)
 }
 
 func TestHttpx_MustRequest(t *testing.T) {
