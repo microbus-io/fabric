@@ -79,39 +79,6 @@ func TestConfigurator_Mock(t *testing.T) {
 		assert.NoError(err)
 	})
 
-	t.Run("values443", func(t *testing.T) { // MARKER: Values443
-		assert := testarossa.For(t)
-
-		mock.MockValues443(func(ctx context.Context, names []string) (values map[string]string, err error) {
-			return
-		})
-		var names []string
-		_, err := mock.Values443(ctx, names)
-		assert.NoError(err)
-	})
-
-	t.Run("refresh443", func(t *testing.T) { // MARKER: Refresh443
-		assert := testarossa.For(t)
-
-		mock.MockRefresh443(func(ctx context.Context) (err error) {
-			return
-		})
-		err := mock.Refresh443(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("sync443", func(t *testing.T) { // MARKER: Sync443
-		assert := testarossa.For(t)
-
-		mock.MockSync443(func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
-			return
-		})
-		var timestamp time.Time
-		var values map[string]map[string]string
-		err := mock.Sync443(ctx, timestamp, values)
-		assert.NoError(err)
-	})
-
 	t.Run("periodic_refresh", func(t *testing.T) { // MARKER: PeriodicRefresh
 		assert := testarossa.For(t)
 

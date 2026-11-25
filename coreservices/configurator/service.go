@@ -286,39 +286,3 @@ func (svc *Service) loadYAML(configYAML string) error {
 	svc.lock.Unlock()
 	return nil
 }
-
-/*
-Deprecated.
-*/
-func (svc *Service) Values443(ctx context.Context, names []string) (values map[string]string, err error) {
-	if frame.Of(ctx).XForwardedBaseURL() != "" {
-		// Disallow external requests
-		return nil, errors.New("", http.StatusNotFound)
-	}
-	svc.LogWarn(ctx, "Port 443 is deprecated")
-	return svc.Values(ctx, names)
-}
-
-/*
-Deprecated.
-*/
-func (svc *Service) Refresh443(ctx context.Context) (err error) {
-	if frame.Of(ctx).XForwardedBaseURL() != "" {
-		// Disallow external requests
-		return errors.New("", http.StatusNotFound)
-	}
-	svc.LogWarn(ctx, "Port 443 is deprecated")
-	return svc.Refresh(ctx)
-}
-
-/*
-Deprecated.
-*/
-func (svc *Service) Sync443(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
-	if frame.Of(ctx).XForwardedBaseURL() != "" {
-		// Disallow external requests
-		return errors.New("", http.StatusNotFound)
-	}
-	svc.LogWarn(ctx, "Port 443 is deprecated")
-	return svc.SyncRepo(ctx, timestamp, values)
-}

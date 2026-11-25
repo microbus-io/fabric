@@ -19,7 +19,7 @@ general:
   hostname: configurator.core
   description: The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.
   package: github.com/microbus-io/fabric/coreservices/configurator
-  modifiedAt: "2026-07-02T02:27:26Z"
+  modifiedAt: "2026-11-25T18:11:39Z"
 
 functions:
   Values:
@@ -40,21 +40,6 @@ functions:
     method: ANY
     route: :888/sync-repo
     loadBalancing: none
-  Values443:
-    signature: Values443(names []string) (values map[string]string)
-    description: Deprecated.
-    method: ANY
-    route: :443/values
-  Refresh443:
-    signature: Refresh443()
-    description: Deprecated.
-    method: ANY
-    route: :443/refresh
-  Sync443:
-    signature: Sync443(timestamp time.Time, values map[string]map[string]string)
-    description: Deprecated.
-    method: ANY
-    route: :443/sync
 
 tickers:
   PeriodicRefresh:

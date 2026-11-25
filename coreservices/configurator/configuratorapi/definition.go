@@ -32,7 +32,7 @@ const Hostname = "configurator.core"
 const Name = "Configurator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 255
+const Version = 256
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.`
@@ -83,52 +83,6 @@ type SyncRepoIn struct { // MARKER: SyncRepo
 
 // SyncRepoOut are the output arguments of SyncRepo.
 type SyncRepoOut struct { // MARKER: SyncRepo
-}
-
-// Deprecated.
-var Values443 = define.Function{ // MARKER: Values443
-	Host: Hostname, Method: "ANY", Route: ":443/values",
-	In: Values443In{}, Out: Values443Out{},
-}
-
-// Values443In are the input arguments of Values443.
-type Values443In struct { // MARKER: Values443
-	Names []string `json:"names,omitzero"`
-}
-
-// Values443Out are the output arguments of Values443.
-type Values443Out struct { // MARKER: Values443
-	Values map[string]string `json:"values,omitzero"`
-}
-
-// Deprecated.
-var Refresh443 = define.Function{ // MARKER: Refresh443
-	Host: Hostname, Method: "ANY", Route: ":443/refresh",
-	In: Refresh443In{}, Out: Refresh443Out{},
-}
-
-// Refresh443In are the input arguments of Refresh443.
-type Refresh443In struct { // MARKER: Refresh443
-}
-
-// Refresh443Out are the output arguments of Refresh443.
-type Refresh443Out struct { // MARKER: Refresh443
-}
-
-// Deprecated.
-var Sync443 = define.Function{ // MARKER: Sync443
-	Host: Hostname, Method: "ANY", Route: ":443/sync",
-	In: Sync443In{}, Out: Sync443Out{},
-}
-
-// Sync443In are the input arguments of Sync443.
-type Sync443In struct { // MARKER: Sync443
-	Timestamp time.Time                    `json:"timestamp,omitzero"`
-	Values    map[string]map[string]string `json:"values,omitzero"`
-}
-
-// Sync443Out are the output arguments of Sync443.
-type Sync443Out struct { // MARKER: Sync443
 }
 
 // PeriodicRefresh tells all microservices to contact the configurator and refresh their configs. An error

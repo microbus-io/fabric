@@ -265,23 +265,18 @@ func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error
 			pub.POST("https://configurator.core:888/values"),
 			pub.Body(req),
 		)
-		if err != nil && errors.StatusCode(err) == http.StatusNotFound {
-			// Backward compatibility
-			response, err = c.Request(
-				ctx,
-				pub.POST("https://configurator.core/values"),
-				pub.Body(req),
-			)
+		if isAckTimeout(err) {
+			return errors.New("no response from configurator", err, http.StatusServiceUnavailable)
 		}
 		if err != nil {
-			return errors.Trace(err)
+			return errors.New("fetching config", err)
 		}
 		var responseObj struct {
 			Values map[string]string `json:"values"`
 		}
 		err = json.NewDecoder(response.Body).Decode(&responseObj)
 		if err != nil {
-			return errors.Trace(err)
+			return errors.New("decoding config", err)
 		}
 		maps.Copy(fetchedValues, responseObj.Values)
 	}

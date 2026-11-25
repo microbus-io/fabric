@@ -93,6 +93,84 @@ func TestConnector_SetConfig(t *testing.T) {
 	assert.Error(err)
 }
 
+func TestConnector_FetchConfigFailures(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// mockConfigurator starts a configurator whose values handler at route replies as given
+	mockConfigurator := func(plane string, route string, handler sub.HTTPHandler) {
+		mockCfg := New("configurator.core")
+		mockCfg.SetDeployment(LAB) // Configs are disabled in TESTING
+		mockCfg.SetPlane(plane)
+		mockCfg.Subscribe("Values", handler, sub.At("POST", route), sub.Web())
+		err := mockCfg.Startup(ctx)
+		assert.NoError(err)
+		t.Cleanup(func() { mockCfg.Shutdown(ctx) })
+	}
+	// startup starts a connector with a config and returns its startup error
+	startup := func(plane string) error {
+		con := New("fetch.config.failures.connector")
+		con.SetDeployment(LAB) // Configs are disabled in TESTING
+		con.SetPlane(plane)
+		con.DefineConfig("s", cfg.DefaultValue("default"))
+		err := con.Startup(ctx)
+		if err == nil {
+			con.Shutdown(ctx)
+		}
+		return err
+	}
+
+	t.Run("no_configurator", func(t *testing.T) {
+		assert := testarossa.For(t)
+		err := startup(utils.RandomIdentifier(12))
+		if assert.Error(err) {
+			assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+			assert.Contains(err.Error(), "no response from configurator")
+		}
+	})
+
+	t.Run("configurator_error", func(t *testing.T) {
+		assert := testarossa.For(t)
+		plane := utils.RandomIdentifier(12)
+		mockConfigurator(plane, ":888/values", func(w http.ResponseWriter, r *http.Request) error {
+			return errors.New("no values", http.StatusNotFound)
+		})
+		err := startup(plane)
+		if assert.Error(err) {
+			assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+			assert.Contains(err.Error(), "fetching config")
+		}
+	})
+
+	t.Run("undecodable_reply", func(t *testing.T) {
+		assert := testarossa.For(t)
+		plane := utils.RandomIdentifier(12)
+		mockConfigurator(plane, ":888/values", func(w http.ResponseWriter, r *http.Request) error {
+			w.Write([]byte("not json"))
+			return nil
+		})
+		err := startup(plane)
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "decoding config")
+		}
+	})
+
+	t.Run("legacy_route_is_not_asked", func(t *testing.T) {
+		assert := testarossa.For(t)
+		plane := utils.RandomIdentifier(12)
+		mockConfigurator(plane, "/values", func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"values":{"s":"legacy"}}`))
+			return nil
+		})
+		err := startup(plane)
+		if assert.Error(err) {
+			assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+		}
+	})
+}
+
 func TestConnector_FetchConfig(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

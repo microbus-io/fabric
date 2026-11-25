@@ -46,9 +46,6 @@ type ToDo interface {
 	Values(ctx context.Context, names []string) (values map[string]string, err error)                   // MARKER: Values
 	Refresh(ctx context.Context) (err error)                                                            // MARKER: Refresh
 	SyncRepo(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) // MARKER: SyncRepo
-	Values443(ctx context.Context, names []string) (values map[string]string, err error)                // MARKER: Values443
-	Refresh443(ctx context.Context) (err error)                                                         // MARKER: Refresh443
-	Sync443(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error)  // MARKER: Sync443
 	PeriodicRefresh(ctx context.Context) (err error)                                                    // MARKER: PeriodicRefresh
 }
 
@@ -90,12 +87,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
-			configuratorapi.ValuesIn{},     // MARKER: Values
-			configuratorapi.RefreshIn{},    // MARKER: Refresh
-			configuratorapi.SyncRepoIn{},   // MARKER: SyncRepo
-			configuratorapi.Values443In{},  // MARKER: Values443
-			configuratorapi.Refresh443In{}, // MARKER: Refresh443
-			configuratorapi.Sync443In{},    // MARKER: Sync443
+			configuratorapi.ValuesIn{},   // MARKER: Values
+			configuratorapi.RefreshIn{},  // MARKER: Refresh
+			configuratorapi.SyncRepoIn{}, // MARKER: SyncRepo
 		)
 	})
 
@@ -118,24 +112,6 @@ An error is returned if any of the values sent to the microservices fails valida
 		sub.Description(`SyncRepo is used to synchronize values among replica peers of the configurator.`),
 		sub.NoQueue(),
 		sub.Function(configuratorapi.SyncRepoIn{}, configuratorapi.SyncRepoOut{}),
-	)
-	svc.Subscribe( // MARKER: Values443
-		"Values443", svc.doValues443,
-		sub.At(configuratorapi.Values443.Method, configuratorapi.Values443.Route),
-		sub.Description(`Deprecated.`),
-		sub.Function(configuratorapi.Values443In{}, configuratorapi.Values443Out{}),
-	)
-	svc.Subscribe( // MARKER: Refresh443
-		"Refresh443", svc.doRefresh443,
-		sub.At(configuratorapi.Refresh443.Method, configuratorapi.Refresh443.Route),
-		sub.Description(`Deprecated.`),
-		sub.Function(configuratorapi.Refresh443In{}, configuratorapi.Refresh443Out{}),
-	)
-	svc.Subscribe( // MARKER: Sync443
-		"Sync443", svc.doSync443,
-		sub.At(configuratorapi.Sync443.Method, configuratorapi.Sync443.Route),
-		sub.Description(`Deprecated.`),
-		sub.Function(configuratorapi.Sync443In{}, configuratorapi.Sync443Out{}),
 	)
 	svc.StartTicker("PeriodicRefresh", 20*time.Minute, svc.PeriodicRefresh) // MARKER: PeriodicRefresh
 
@@ -203,39 +179,6 @@ func (svc *Intermediate) doSyncRepo(w http.ResponseWriter, r *http.Request) (err
 	var out configuratorapi.SyncRepoOut
 	err = marshalFunction(w, r, configuratorapi.SyncRepo.Route, &in, &out, func(_ any, _ any) error {
 		err = svc.SyncRepo(r.Context(), in.Timestamp, in.Values)
-		return err // No trace
-	})
-	return err // No trace
-}
-
-// doValues443 handles marshaling for Values443.
-func (svc *Intermediate) doValues443(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Values443
-	var in configuratorapi.Values443In
-	var out configuratorapi.Values443Out
-	err = marshalFunction(w, r, configuratorapi.Values443.Route, &in, &out, func(_ any, _ any) error {
-		out.Values, err = svc.Values443(r.Context(), in.Names)
-		return err // No trace
-	})
-	return err // No trace
-}
-
-// doRefresh443 handles marshaling for Refresh443.
-func (svc *Intermediate) doRefresh443(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Refresh443
-	var in configuratorapi.Refresh443In
-	var out configuratorapi.Refresh443Out
-	err = marshalFunction(w, r, configuratorapi.Refresh443.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.Refresh443(r.Context())
-		return err // No trace
-	})
-	return err // No trace
-}
-
-// doSync443 handles marshaling for Sync443.
-func (svc *Intermediate) doSync443(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Sync443
-	var in configuratorapi.Sync443In
-	var out configuratorapi.Sync443Out
-	err = marshalFunction(w, r, configuratorapi.Sync443.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.Sync443(r.Context(), in.Timestamp, in.Values)
 		return err // No trace
 	})
 	return err // No trace

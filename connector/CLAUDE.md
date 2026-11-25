@@ -452,6 +452,16 @@ subscription is registered. The Ed25519 signature check is nearly all of the cos
 (`BenchmarkConnector_VerifyToken`); evaluating a typical expression adds about 2%, and one with a `=~` regexp
 about 7%. A compiled form in `boolexp` would cost a rewrite of its evaluator for little gain.
 
+### An unreachable configurator is its own startup error
+
+A microservice with configs fetches their values during `Startup`, so a configurator that is down fails every
+startup attempt, and the application retries each one a second later until its startup budget runs out. Each failed
+attempt is logged by `Startup`, so what matters is that its error says what is wrong. `refreshConfig` asks
+`configurator.core:888/values`, and an ack timeout, meaning no configurator took the request, is a `503` saying so. A
+configurator that answers with an error is a different failure and keeps its own status, and a reply that does not
+decode is a third. The log is not rate limited: one line per microservice per attempt, a second apart, is the signal
+an operator needs while the configurator is down.
+
 ### Configurator is disabled in TESTING
 
 `refreshConfig` skips the call to `configurator.core` when `deployment == TESTING` and uses YAML defaults plus values set via `SetConfig`. Tests that want to override config call `SetConfig` / `ResetConfig` directly; outside of TESTING those calls error out.

@@ -85,6 +85,11 @@ These need no edit, but can change what a project sees at runtime:
 - **The LOCAL plane.** In LOCAL, a microservice without `MICROBUS_PLANE` now runs on a plane named after the project,
   the directory that contains `go.mod`, rather than on `microbus`. A process that joins the local bus from outside
   the project, such as the NATS CLI, needs `MICROBUS_PLANE` set to match.
+- **The configurator's deprecated routes are gone.** `configurator.core` no longer serves `:443/values`,
+  `:443/refresh` and `:443/sync`, and connectors no longer fall back to them, so a microservice built with a release
+  before v1.9 cannot fetch its config from it. Code that called the `Values443`, `Refresh443` or `Sync443` client
+  methods calls `Values`, `Refresh` or `SyncRepo` instead. A microservice that finds no configurator now fails its
+  startup with a `503`, `no response from configurator`.
 - **The egress guard** in PROD and LAB also refuses `100.64.0.0/10` (carrier-grade NAT, and Tailscale addresses),
   reserved ranges, and IPv6 addresses that embed a refused IPv4 address. With `HTTP_PROXY` or `HTTPS_PROXY` set, a
   request through the proxy is checked by the host in its URL and the proxy must enforce the rest, and the egress

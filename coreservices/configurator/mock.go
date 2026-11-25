@@ -32,9 +32,6 @@ type Mock struct {
 	mockValues          func(ctx context.Context, names []string) (values map[string]string, err error)                 // MARKER: Values
 	mockRefresh         func(ctx context.Context) (err error)                                                           // MARKER: Refresh
 	mockSyncRepo        func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) // MARKER: SyncRepo
-	mockValues443       func(ctx context.Context, names []string) (values map[string]string, err error)                 // MARKER: Values443
-	mockRefresh443      func(ctx context.Context) (err error)                                                           // MARKER: Refresh443
-	mockSync443         func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) // MARKER: Sync443
 	mockPeriodicRefresh func(ctx context.Context) (err error)                                                           // MARKER: PeriodicRefresh
 }
 
@@ -97,48 +94,6 @@ func (svc *Mock) MockSyncRepo(handler func(ctx context.Context, timestamp time.T
 func (svc *Mock) SyncRepo(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) { // MARKER: SyncRepo
 	if svc.mockSyncRepo != nil {
 		err = svc.mockSyncRepo(ctx, timestamp, values)
-	}
-	return errors.Trace(err)
-}
-
-// MockValues443 sets up a mock handler for Values443.
-func (svc *Mock) MockValues443(handler func(ctx context.Context, names []string) (values map[string]string, err error)) *Mock { // MARKER: Values443
-	svc.mockValues443 = handler
-	return svc
-}
-
-// Values443 executes the mock handler.
-func (svc *Mock) Values443(ctx context.Context, names []string) (values map[string]string, err error) { // MARKER: Values443
-	if svc.mockValues443 != nil {
-		values, err = svc.mockValues443(ctx, names)
-	}
-	return values, errors.Trace(err)
-}
-
-// MockRefresh443 sets up a mock handler for Refresh443.
-func (svc *Mock) MockRefresh443(handler func(ctx context.Context) (err error)) *Mock { // MARKER: Refresh443
-	svc.mockRefresh443 = handler
-	return svc
-}
-
-// Refresh443 executes the mock handler.
-func (svc *Mock) Refresh443(ctx context.Context) (err error) { // MARKER: Refresh443
-	if svc.mockRefresh443 != nil {
-		err = svc.mockRefresh443(ctx)
-	}
-	return errors.Trace(err)
-}
-
-// MockSync443 sets up a mock handler for Sync443.
-func (svc *Mock) MockSync443(handler func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error)) *Mock { // MARKER: Sync443
-	svc.mockSync443 = handler
-	return svc
-}
-
-// Sync443 executes the mock handler.
-func (svc *Mock) Sync443(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) { // MARKER: Sync443
-	if svc.mockSync443 != nil {
-		err = svc.mockSync443(ctx, timestamp, values)
 	}
 	return errors.Trace(err)
 }
