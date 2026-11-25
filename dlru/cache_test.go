@@ -20,7 +20,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net/http"
+	"net/url"
 	"runtime"
 	"slices"
 	"strconv"
@@ -34,6 +37,8 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -216,7 +221,7 @@ func TestDLRU_GenerationGate(t *testing.T) {
 	}
 	numRemote := len(remote)
 	assert.Equal(2, numRemote)
-	keyHeld, keyRejected := remote[0], remote[1]
+	keyHeld, keyStale := remote[0], remote[1]
 
 	// Baseline: a remote store with a matching generation lands and loads back.
 	err = alphaCache.Store(ctx, keyHeld, []byte("v"))
@@ -226,13 +231,15 @@ func TestDLRU_GenerationGate(t *testing.T) {
 	assert.True(ok)
 	assert.Equal("v", string(val))
 
-	// A stale-generation store is refused by the owner (417) and never lands.
+	// A stale-generation store still lands: the owner places a store by its own membership view, and the
+	// 417 it returns only tells the caller to re-derive its membership.
 	alphaCache.Seams().Inject(dlru.FaultStaleGen)
-	err = alphaCache.Store(ctx, keyRejected, []byte("v2"))
+	err = alphaCache.Store(ctx, keyStale, []byte("v2"))
 	assert.NoError(err)
-	_, rejectedFound, err := alphaCache.Load(ctx, keyRejected)
+	val, ok, err = alphaCache.Load(ctx, keyStale)
 	assert.NoError(err)
-	assert.False(rejectedFound)
+	assert.True(ok)
+	assert.Equal("v2", string(val))
 
 	// A stale-generation load is refused even though the owner holds the value; the prev-gen retry
 	// falls back to this replica, which is not the owner, so it is a clean miss.
@@ -455,6 +462,10 @@ func TestDLRU_Delete(t *testing.T) {
 	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
+
+	assert.NoError(alphaCache.Store(ctx, "singleton", []byte("V1")))
+	assert.NoError(alphaCache.Delete(ctx, "singleton"))
+	assert.Equal(0, alphaCache.Seams().Visits(dlru.CheckpointBeforeInvalidateKey))
 
 	beta := connector.New("del.cache.dlru")
 	err = beta.Startup(ctx)
@@ -2171,10 +2182,9 @@ func TestDLRU_ClearDuringShedNotResurrected(t *testing.T) {
 
 // TestDLRU_StoreGateDuringTopologyChange freezes a Store after it has chosen its owner and stamped the
 // current generation onto the request, then changes the topology (a third replica joins, bumping the
-// generation) before releasing it. The store carries the now-previous generation to its owner, which
-// still accepts it within the overlap window (previous-generation acceptance), so the value lands rather
-// than being dropped. This exercises the generation gate against a real concurrent membership change,
-// deterministically, rather than the forged staleGen fault.
+// generation) before releasing it. The store carries the now-previous generation to beta, which places
+// it by its own current view: it keeps the value if it still owns the key and forwards it to gamma
+// otherwise. Either way the value lands rather than being dropped.
 func TestDLRU_StoreGateDuringTopologyChange(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -2240,16 +2250,525 @@ func TestDLRU_StoreGateDuringTopologyChange(t *testing.T) {
 	})
 	assert.True(converged)
 
-	// Release the store. It carries the previous generation to beta, which still accepts it within the
-	// overlap window.
+	// Release the store. It carries the previous generation to beta, which places it by its current view.
 	alphaCache.Seams().Resume(dlru.CheckpointBeforeSend)
 	<-done
 	assert.NoError(storeErr)
 
-	// The value landed and is retrievable (from beta directly, or via a previous-generation retry if
-	// ownership moved to gamma under the new generation).
+	// The value landed on the owner under the new generation, beta or gamma, and is retrievable.
 	val, ok, err := betaCache.Load(ctx, key)
 	assert.NoError(err)
 	assert.True(ok)
 	assert.Equal("V", string(val))
+}
+
+// TestDLRU_MembershipChangeAfterRoute freezes a Store or Delete once it has chosen the key's owner, lets a third
+// replica join and take ownership of the key, then releases the operation. During the join the old owner sheds
+// the key's earlier value to the newcomer, so an operation that still acts on the old owner leaves that value in
+// place. Whatever the operation does, it must not report success while a later Load serves the earlier value.
+func TestDLRU_MembershipChangeAfterRoute(t *testing.T) {
+	t.Parallel()
+
+	store := func(ctx context.Context, cache *dlru.Cache, key string) error {
+		return cache.Store(ctx, key, []byte("V2"))
+	}
+	del := func(ctx context.Context, cache *dlru.Cache, key string) error {
+		return cache.Delete(ctx, key)
+	}
+	testCases := []struct {
+		name       string
+		callerOwns bool
+		op         func(ctx context.Context, cache *dlru.Cache, key string) error
+		want       string
+	}{
+		{name: "StoreRemote", op: store, want: "V2"},
+		{name: "StoreLocal", callerOwns: true, op: store, want: "V2"},
+		{name: "DeleteRemote", op: del},
+		{name: "DeleteLocal", callerOwns: true, op: del},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			ctx := context.Background()
+			host := strings.ToLower(tc.name) + ".afterroute.dlru"
+
+			alpha := startConn(t, ctx, host)
+			defer alpha.Shutdown(ctx)
+			alphaCache := newCache(t, ctx, alpha)
+			defer alphaCache.Close(ctx)
+			beta := startConn(t, ctx, host)
+			defer beta.Shutdown(ctx)
+			betaCache := newCache(t, ctx, beta)
+			defer betaCache.Close(ctx)
+			converge(t, alphaCache, betaCache)
+
+			// A connector's ID is assigned at construction, so pick a key that moves to gamma once it joins
+			gamma := connector.New(host)
+			oldOwner := beta.ID()
+			if tc.callerOwns {
+				oldOwner = alpha.ID()
+			}
+			var key string
+			for i := 0; key == ""; i++ {
+				k := "k" + strconv.Itoa(i)
+				if dlru.OwnerOfIn(k, []string{alpha.ID(), beta.ID()}) == oldOwner &&
+					dlru.OwnerOfIn(k, []string{alpha.ID(), beta.ID(), gamma.ID()}) == gamma.ID() {
+					key = k
+				}
+			}
+			err := alphaCache.Store(ctx, key, []byte("V1"))
+			assert.NoError(err)
+
+			// Freeze the operation after it has routed to the old owner
+			alphaCache.Seams().Break(dlru.CheckpointAfterRoute)
+			defer alphaCache.Seams().Resume(dlru.CheckpointAfterRoute)
+			opErr := make(chan error, 1)
+			go func() {
+				opErr <- tc.op(ctx, alphaCache, key)
+			}()
+			assert.True(alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointAfterRoute, time.Second))
+
+			// gamma joins and takes ownership of the key, and the old owner sheds V1 to it
+			err = gamma.Startup(ctx)
+			assert.NoError(err)
+			defer gamma.Shutdown(ctx)
+			gammaCache := newCache(t, ctx, gamma)
+			defer gammaCache.Close(ctx)
+			converge(t, alphaCache, betaCache, gammaCache)
+			val, ok, err := gammaCache.Load(ctx, key)
+			assert.NoError(err)
+			assert.True(ok)
+			assert.Equal("V1", string(val))
+
+			// Release the operation
+			alphaCache.Seams().Resume(dlru.CheckpointAfterRoute)
+			err = <-opErr
+			assert.NoError(err)
+
+			val, ok, err = alphaCache.Load(ctx, key)
+			assert.NoError(err)
+			assert.Equal(tc.want != "", ok)
+			assert.Equal(tc.want, string(val))
+		})
+	}
+}
+
+func TestDLRU_LocalStoreRerouteDuringShed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const host = "localstore-during-shed.dlru"
+	const path = ":444/testcache"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache, err := dlru.NewCache(ctx, alpha, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alphaCache.Close(ctx)
+
+	beta := startConn(t, ctx, host)
+	defer beta.Shutdown(ctx)
+	members := []string{alpha.ID(), beta.ID()}
+	key := keyOwnedByJoiner("forwarded-", members, beta.ID())
+	directKey := keyOwnedByJoiner("direct-", members, beta.ID())
+	prevGen := alphaCache.Generation()
+	for _, k := range []string{key, directKey} {
+		if err := alphaCache.Store(ctx, k, []byte("V1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	alphaCache.Seams().Break(dlru.CheckpointAfterRoute)
+	var storeErr error
+	stored := make(chan struct{})
+	go func() {
+		defer close(stored)
+		storeErr = alphaCache.Store(ctx, key, []byte("V2"))
+	}()
+	defer func() {
+		alphaCache.Seams().Resume(dlru.CheckpointAfterRoute)
+		<-stored
+	}()
+	if !alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointAfterRoute, time.Second) {
+		t.Fatal("Store did not pause after routing to alpha")
+	}
+
+	alphaCache.Seams().Break(dlru.CheckpointOffloadBeforeStore)
+	var betaCache *dlru.Cache
+	var joinErr error
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		betaCache, joinErr = dlru.NewCache(ctx, beta, path)
+	}()
+	defer func() {
+		alphaCache.Seams().Resume(dlru.CheckpointOffloadBeforeStore)
+		<-joined
+		if joinErr != nil {
+			t.Error(joinErr)
+		}
+		if betaCache != nil {
+			betaCache.Close(ctx)
+		}
+	}()
+	if !alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointOffloadBeforeStore, time.Second) {
+		t.Fatal("alpha did not pause before shedding V1")
+	}
+	if owner := alphaCache.OwnerOf(key); owner != beta.ID() {
+		t.Fatalf("alpha routes to %q after the join, want beta", owner)
+	}
+
+	// Send the request a reader still using the previous membership would send.
+	loadFrom := func(reader, owner *connector.Connector, k, gen string, maxAge time.Duration) (string, bool) {
+		u := fmt.Sprintf("https://%s.%s%s/one?do=load&key=%s&gen=%s&ttl=%s",
+			owner.ID(), host, path, url.QueryEscape(k), url.QueryEscape(gen), url.QueryEscape(maxAge.String()))
+		res, err := reader.GET(ctx, u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Body != nil {
+			defer res.Body.Close()
+		}
+		switch res.StatusCode {
+		case http.StatusNotFound, http.StatusExpectationFailed:
+			return "", false
+		case http.StatusOK:
+			if res.Body == nil {
+				t.Fatal("Load returned an empty response")
+			}
+			value, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(value), true
+		default:
+			t.Fatalf("Load returned HTTP %d", res.StatusCode)
+			return "", false
+		}
+	}
+	if value, ok := loadFrom(beta, alpha, key, prevGen, time.Hour); !ok || value != "V1" {
+		t.Fatalf("previous-generation load before Store = %q, %t, want V1", value, ok)
+	}
+
+	alphaCache.Seams().Resume(dlru.CheckpointAfterRoute)
+	<-stored
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
+	if value, ok := loadFrom(beta, alpha, key, prevGen, time.Hour); ok && value != "V2" {
+		t.Errorf("previous-generation load after Store served %q, want V2 or a miss", value)
+	}
+	if err := alphaCache.Store(ctx, directKey, []byte("V2")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Expire both hard stores at beta while alpha still holds the old shed snapshot.
+	for _, k := range []string{key, directKey} {
+		gen := alphaCache.Generation()
+		if value, ok := loadFrom(alpha, beta, k, gen, time.Hour); !ok || value != "V2" {
+			t.Fatalf("current owner after Store of %s = %q, %t, want V2", k, value, ok)
+		}
+		if value, ok := loadFrom(alpha, beta, k, gen, -time.Nanosecond); ok {
+			t.Fatalf("forced expiry of %s returned %q, want a miss", k, value)
+		}
+	}
+	alphaCache.Seams().Resume(dlru.CheckpointOffloadBeforeStore)
+	<-joined
+	if joinErr != nil {
+		t.Fatal(joinErr)
+	}
+	for _, k := range []string{key, directKey} {
+		if value, ok, err := betaCache.Load(ctx, k); err != nil || ok {
+			t.Errorf("load of %s after the delayed shed = %q, %t, %v, want a miss", k, value, ok, err)
+		}
+	}
+	if err := betaCache.Store(ctx, key, []byte("V3")); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok, err := betaCache.Load(ctx, key); err != nil || !ok || string(value) != "V3" {
+		t.Errorf("load after a hard refill = %q, %t, %v, want V3", value, ok, err)
+	}
+}
+
+func TestDLRU_DeleteBroadcastPreservesRefill(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	const host = "delete-preserves-refill.dlru"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache := newCache(t, ctx, alpha)
+	defer alphaCache.Close(ctx)
+	beta := startConn(t, ctx, host)
+	defer beta.Shutdown(ctx)
+	key := keyOwnedByJoiner("k", []string{alpha.ID(), beta.ID()}, beta.ID())
+	if err := alphaCache.Store(ctx, key, []byte("V1")); err != nil {
+		t.Fatal(err)
+	}
+	betaCache, err := dlru.NewCache(ctx, beta, ":444/testcache")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer betaCache.Close(ctx)
+	converge(t, alphaCache, betaCache)
+	if value, ok := betaCache.LocalCache().Load(key); !ok || string(value) != "V1" {
+		t.Fatalf("current owner after handoff = %q, %t, want V1", value, ok)
+	}
+
+	// Hold the broadcast at the previous owner while the current owner applies it.
+	alphaCache.Seams().Break(dlru.CheckpointBeforeInvalidateKey)
+	var deleteErr error
+	deleted := make(chan struct{})
+	go func() {
+		defer close(deleted)
+		deleteErr = betaCache.Delete(ctx, key)
+	}()
+	defer func() {
+		alphaCache.Seams().Resume(dlru.CheckpointBeforeInvalidateKey)
+		<-deleted
+	}()
+	if !alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointBeforeInvalidateKey, time.Second) {
+		t.Fatal("the broadcast did not reach the previous owner")
+	}
+	if !eventually(time.Second, func() bool {
+		return !betaCache.LocalCache().Exists(key)
+	}) {
+		t.Fatal("the broadcast did not delete the current owner's copy")
+	}
+
+	// The current owner has made the deletion visible, so a reader can refill the key.
+	if value, ok, err := betaCache.Load(ctx, key); err != nil || ok {
+		t.Fatalf("Load during Delete = %q, %t, %v, want a miss", value, ok, err)
+	}
+	if err := betaCache.Store(ctx, key, []byte("V2")); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok, err := betaCache.Load(ctx, key); err != nil || !ok || string(value) != "V2" {
+		t.Fatalf("Load after refill = %q, %t, %v, want V2", value, ok, err)
+	}
+
+	alphaCache.Seams().Resume(dlru.CheckpointBeforeInvalidateKey)
+	<-deleted
+	if deleteErr != nil {
+		t.Fatal(deleteErr)
+	}
+	if value, ok, err := betaCache.Load(ctx, key); err != nil || !ok || string(value) != "V2" {
+		t.Errorf("Load after the broadcast completed = %q, %t, %v, want V2", value, ok, err)
+	}
+	for _, cache := range []*dlru.Cache{alphaCache, betaCache} {
+		if count := cache.Seams().Visits(dlru.CheckpointBeforeInvalidateKey); count != 1 {
+			t.Errorf("replica handled %d invalidations, want one", count)
+		}
+	}
+}
+
+func TestDLRU_StoreBroadcastsWhenForwardCannotPlace(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"SecondHandoff", "OwnerDeparted"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			host := strings.ToLower(name) + ".store-fallback.dlru"
+			alpha := startConn(t, ctx, host)
+			defer alpha.Shutdown(ctx)
+			alphaCache := newCache(t, ctx, alpha)
+			defer alphaCache.Close(ctx)
+			beta := startConn(t, ctx, host)
+			defer beta.Shutdown(ctx)
+			gamma := startConn(t, ctx, host)
+			defer gamma.Shutdown(ctx)
+
+			var key string
+			for i := 0; key == ""; i++ {
+				candidate := "k" + strconv.Itoa(i)
+				if dlru.OwnerOfIn(candidate, []string{alpha.ID(), beta.ID()}) == beta.ID() &&
+					dlru.OwnerOfIn(candidate, []string{alpha.ID(), beta.ID(), gamma.ID()}) == gamma.ID() {
+					key = candidate
+				}
+			}
+			if err := alphaCache.Store(ctx, key, []byte("V1")); err != nil {
+				t.Fatal(err)
+			}
+
+			alphaCache.Seams().Break(dlru.CheckpointAfterRoute)
+			alphaCache.Seams().Break(dlru.CheckpointBeforeSend)
+			var storeErr error
+			stored := make(chan struct{})
+			go func() {
+				defer close(stored)
+				storeErr = alphaCache.Store(ctx, key, []byte("V2"))
+			}()
+			defer func() {
+				alphaCache.Seams().Resume(dlru.CheckpointAfterRoute)
+				alphaCache.Seams().Resume(dlru.CheckpointBeforeSend)
+				<-stored
+			}()
+			if !alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointAfterRoute, time.Second) {
+				t.Fatal("Store did not pause after routing to alpha")
+			}
+
+			betaCache := newCache(t, ctx, beta)
+			defer func() {
+				if betaCache != nil {
+					betaCache.Close(ctx)
+				}
+			}()
+			converge(t, alphaCache, betaCache)
+			alphaCache.Seams().Resume(dlru.CheckpointAfterRoute)
+			if !alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointBeforeSend, time.Second) {
+				t.Fatal("Store did not pause before forwarding to beta")
+			}
+			gammaCache := newCache(t, ctx, gamma)
+			defer gammaCache.Close(ctx)
+			converge(t, alphaCache, betaCache, gammaCache)
+			if name == "OwnerDeparted" {
+				if err := betaCache.Close(ctx); err != nil {
+					t.Fatal(err)
+				}
+				betaCache = nil
+				converge(t, alphaCache, gammaCache)
+			}
+			if value, ok := gammaCache.LocalCache().Load(key); !ok || string(value) != "V1" {
+				t.Fatalf("current owner before the fallback = %q, %t, want V1", value, ok)
+			}
+			// Leave a copy outside both the forwarding target and the current owner.
+			alphaCache.LocalCache().Store(key, []byte("V1"))
+
+			alphaCache.Seams().Resume(dlru.CheckpointBeforeSend)
+			<-stored
+			if storeErr != nil {
+				t.Fatal(storeErr)
+			}
+			if value, ok, err := gammaCache.Load(ctx, key); err != nil || ok {
+				t.Errorf("Load after fallback = %q, %t, %v, want a miss", value, ok, err)
+			}
+			if value, ok := alphaCache.LocalCache().Load(key); ok {
+				t.Errorf("non-owner still has %q after broadcast", value)
+			}
+			if count := gammaCache.Seams().Visits(dlru.CheckpointBeforeInvalidateKey); count != 1 {
+				t.Errorf("current owner handled %d invalidations, want one", count)
+			}
+		})
+	}
+}
+
+func keyOwnedByJoiner(prefix string, members []string, joiner string) string {
+	for i := 0; ; i++ {
+		key := prefix + strconv.Itoa(i)
+		if dlru.OwnerOfIn(key, members) == joiner {
+			return key
+		}
+	}
+}
+
+// TestDLRU_InvalidationFallback broadcasts an invalidation that the key's owner misses and that another replica
+// rejects, as a replica running a release that predates invalidateKey does. The rejection must not fail the
+// Delete, and the owner must still drop and tombstone the key through an addressed fallback.
+func TestDLRU_InvalidationFallback(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	const host = "invalidation-fallback.dlru"
+	const path = ":444/test"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache, err := dlru.NewCache(ctx, alpha, path)
+	assert.NoError(err)
+	defer alphaCache.Close(ctx)
+
+	// A replica whose broadcast handler rejects every action, and so stays out of the membership set
+	old := startConn(t, ctx, host)
+	defer old.Shutdown(ctx)
+	err = old.Subscribe("OldAll", func(w http.ResponseWriter, r *http.Request) error {
+		return errors.New("invalid action '%s'", r.URL.Query().Get("do"))
+	}, sub.At("ANY", path+"/all"), sub.Web(), sub.NoQueue())
+	assert.NoError(err)
+
+	// alpha sheds a key to beta when beta joins
+	beta := connector.New(host)
+	key := keyOwnedByJoiner("k", []string{alpha.ID(), beta.ID()}, beta.ID())
+	err = alphaCache.Store(ctx, key, []byte("V1"))
+	assert.NoError(err)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+	betaCache, err := dlru.NewCache(ctx, beta, path)
+	assert.NoError(err)
+	defer betaCache.Close(ctx)
+	converge(t, alphaCache, betaCache)
+	assert.True(betaCache.LocalCache().Exists(key))
+
+	// beta misses broadcasts, so only the fallback can reach it
+	err = beta.DeactivateSubscription("TestAll")
+	assert.NoError(err)
+
+	// alpha sees the key change owners and broadcasts the invalidation
+	err = alphaCache.Delete(ctx, key)
+	assert.NoError(err)
+	assert.False(betaCache.LocalCache().Exists(key))
+	assert.False(alphaCache.LocalCache().Exists(key))
+
+	// A late shed of the earlier value must not refill the owner
+	u := fmt.Sprintf("https://%s.%s%s/one?do=store&key=%s&gen=%s&soft=true",
+		beta.ID(), host, path, url.QueryEscape(key), url.QueryEscape(betaCache.Generation()))
+	_, err = alpha.Request(ctx, pub.Method("PUT"), pub.URL(u), pub.Body([]byte("V1")))
+	assert.NoError(err)
+	assert.False(betaCache.LocalCache().Exists(key))
+}
+
+// TestDLRU_RecipientRediscoversOnUnknownGeneration makes beta miss gamma's join, then has alpha send beta a load
+// stamped with the generation that includes gamma. With a one-minute ping interval, only beta's reaction to a
+// generation it does not recognize can explain its convergence.
+func TestDLRU_RecipientRediscoversOnUnknownGeneration(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	const host = "recipient-rediscovers.dlru"
+	const path = ":444/test"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache, err := dlru.NewCache(ctx, alpha, path)
+	assert.NoError(err)
+	defer alphaCache.Close(ctx)
+	beta := startConn(t, ctx, host)
+	defer beta.Shutdown(ctx)
+	betaCache, err := dlru.NewCache(ctx, beta, path)
+	assert.NoError(err)
+	defer betaCache.Close(ctx)
+	converge(t, alphaCache, betaCache)
+
+	// beta goes deaf while gamma joins
+	err = beta.DeactivateSubscription("TestAll")
+	assert.NoError(err)
+	gamma := startConn(t, ctx, host)
+	defer gamma.Shutdown(ctx)
+	gammaCache, err := dlru.NewCache(ctx, gamma, path)
+	assert.NoError(err)
+	defer gammaCache.Close(ctx)
+	all := []string{alpha.ID(), beta.ID(), gamma.ID()}
+	slices.Sort(all)
+	assert.True(eventually(2*time.Second, func() bool {
+		return slices.Equal(alphaCache.Members(), all)
+	}))
+	assert.Len(betaCache.Members(), 2)
+	err = beta.ActivateSubscription("TestAll")
+	assert.NoError(err)
+
+	// alpha routes a load to beta, stamped with the generation that includes gamma
+	var key string
+	for i := 0; key == ""; i++ {
+		k := "k" + strconv.Itoa(i)
+		if alphaCache.OwnerOf(k) == beta.ID() {
+			key = k
+		}
+	}
+	_, _, err = alphaCache.Load(ctx, key)
+	assert.NoError(err)
+	assert.True(eventually(2*time.Second, func() bool {
+		return slices.Equal(betaCache.Members(), all)
+	}))
 }

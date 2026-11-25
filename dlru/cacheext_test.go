@@ -34,8 +34,19 @@ const FaultSkipOffload = faultSkipOffload
 // CheckpointOffloadBeforeStore fires in offload before a displaced key's soft store. Test-only.
 const CheckpointOffloadBeforeStore = checkpointOffloadBeforeStore
 
-// CheckpointBeforeSend fires in Store after the request is stamped but before it is sent. Test-only.
+// CheckpointBeforeSend fires before sending a hard store, including a forwarded store. Test-only.
 const CheckpointBeforeSend = checkpointBeforeSend
+
+// CheckpointAfterRoute fires in Store and Delete after the owner is chosen but before anything is sent. Test-only.
+const CheckpointAfterRoute = checkpointAfterRoute
+
+// CheckpointBeforeInvalidateKey fires before a broadcast invalidation performs its local delete. Test-only.
+const CheckpointBeforeInvalidateKey = checkpointBeforeInvalidateKey
+
+// OwnerOfIn returns the HRW owner of a key among the given members. Test-only.
+func OwnerOfIn(key string, members []string) string {
+	return ownerOfIn(key, members)
+}
 
 // Members returns a snapshot of the membership set. Test-only.
 func (c *Cache) Members() []string {
@@ -53,7 +64,7 @@ func (c *Cache) Generation() string {
 
 // OwnerOf returns the computed HRW owner of a key. Test-only.
 func (c *Cache) OwnerOf(key string) string {
-	return c.ownerOf(key)
+	return c.routeOf(key).owner
 }
 
 // Seams exposes the cache's fault-injection seams so tests can arm any fault. Test-only.

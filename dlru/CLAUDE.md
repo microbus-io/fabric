@@ -32,10 +32,49 @@ are pure functions of that agreement.
 Owner routing is correct only when caller and owner share the same view, and during a membership change they briefly
 will not. Rather than block or coordinate, each request is stamped with the caller's generation and the owner runs a
 gate: accept if the stamp equals the owner's current generation, or, within an overlap window, the owner's
-immediately-previous generation; otherwise reject with `417 Expectation Failed`. A rejected `Store` is dropped and
-tolerated as a future miss (the value recomputes); a genuine `Load` miss is `404`. The gate is enforced at request
-time off the cache-level generation. Values are stored as bare `[]byte` with no per-element version stamp; an earlier
-per-element generation/monotonic pair was write-only dead code and was removed.
+immediately-previous generation; otherwise reject with `417 Expectation Failed`. The gate governs loads and soft
+stores: a rejected `Load` is a miss, a rejected soft store is dropped (it never overwrites, so dropping it cannot
+leave a stale value), and a genuine `Load` miss is `404`. Hard stores and deletes are placed differently, below. The
+gate is enforced at request time off the cache-level generation. Values are stored as bare `[]byte` with no
+per-element version stamp; an earlier per-element generation/monotonic pair was write-only dead code and was removed.
+
+The caller reads the owner, the generation, and the previous owner and generation from one snapshot of the
+membership sets. For a load, that is what makes the gate sufficient: the generation is a hash of the very set the
+caller computed the owner from, so a recipient that accepts the stamp owns the key under the stamped view.
+
+### Writes use the recipient's view and broadcast a single-key invalidation when needed
+
+The gate cannot fence writes. A routing decision can go stale before it is acted on - the membership changes between
+routing and dispatch, or the caller simply has not yet processed a join - and the old owner still accepts the
+previous generation, so it would take a write for a key it has already shed. Rejecting the write is no better: a
+dropped overwrite leaves the earlier value serving on the new owner, which is a stale serve, not a miss.
+
+The recipient checks ownership and writes a hard store under the membership write lock. The local fast path uses the
+same check. A recipient that no longer owns the key clears its local copy under that lock and forwards the value
+once to the owner in its view. The owner applies it as a hard store, which wins over an earlier soft store in
+either order. If the forward reaches a replica that also lacks ownership, or an addressed store gets no ack, a
+single-key broadcast invalidates the key on the responding replicas. A hard store's `417` asks the caller to
+rediscover membership after the request has been handled.
+
+A caller that sees a handoff for the key broadcasts a `Delete` immediately. Otherwise it sends the delete to the
+owner. The recipient uses its current view and broadcasts if it sees a handoff or no longer owns the key. It makes
+that decision under the same membership lock as a local delete. Each receiver applies the broadcast locally once.
+A refill at the current owner can survive while another receiver is still applying the same invalidation.
+
+When the caller and recipient share a stale view, neither sees the handoff. A hard store lands on the old owner,
+and its later shed yields to whatever the newcomer already holds. A delete removes the old owner's copy and misses
+the newcomer's. The newcomer can then keep serving an older value after the store or delete returns. A recipient
+that receives a generation it does not recognize re-derives membership itself (below), so a replica that missed a
+join stays stale only until the first request from a replica that saw it.
+
+The broadcast is best effort, and the replicas that matter are confirmed. The broadcasting replica checks the
+responses for the key's owner and previous owner in its own view. It sends each one that did not confirm an
+addressed delete marked as forwarded, which the recipient applies locally with a tombstone and does not broadcast
+again. That covers an owner that missed the broadcast, and one running a release that predates `invalidateKey`,
+which rejects the action but handles an addressed delete. Failures at other replicas are logged rather than
+failing the operation, so one unhealthy or older replica cannot fail every invalidation during a rolling deploy. A
+replica that is neither owner nor previous owner and misses the broadcast keeps no tombstone. It can hold a copy
+only if the key changed owners twice within the window, the depth limit below.
 
 ### Previous-generation retry covers the ownership handoff
 
@@ -45,10 +84,13 @@ that owner still accepts because its own gate honors its recent-previous generat
 sequential retry (depth 1), not a parallel multi-generation gather. This is the read-side safety net for the handoff
 window; the write side is handled by offload plus soft store, below.
 
+If a hard store at the new owner expires before the shed finishes, the retry can still read the retained copy
+from the previous owner. The new owner's tombstone prevents the shed from restoring that copy there.
+
 ### Two subscriptions: control broadcasts vs. addressed data
 
-`/all` is a no-queue multicast (`sub.NoQueue`) reached by every peer; it carries the control plane - `ping`
-(discovery), `join`, `leave`, `clear`, `deletePredicate` - plus the cluster-wide aggregates `weight` and `len`.
+`/all` is a no-queue multicast (`sub.NoQueue`) reached by every peer. It carries `ping` (discovery), `join`,
+`leave`, `clear`, `deletePredicate`, and `invalidateKey`, plus the cluster-wide aggregates `weight` and `len`.
 `/one` is addressed directly to one replica through the `id-<owner>` hostname prefix; it carries the data plane -
 `store`, `load`, `delete` - to exactly the owning replica. Splitting them keeps the hot data path a unicast to one
 peer, while the rare control operations that genuinely need every peer stay a broadcast. Both dispatch on a `do` query
@@ -95,23 +137,19 @@ live write, in either interleaving. The offloaded V1 cannot overwrite V2 (soft s
 write of V2 always wins over a soft-stored V1. `TestDLRU_ShedInFlight` freezes the shed mid-pass, via a checkpoint, to
 pin both this no-clobber property and the read liveness the previous-generation retry provides during the window.
 
-### Delete tombstones keep deletes deleted during a shed
+### Per-key tombstones fence late sheds
 
-Soft store resolves the write/shed race, but a *delete* leaves absence, and absence is exactly what a soft store
-fills: a shed of key K fired by the old owner but not yet landed races a `Delete` of K - the delete removes the key
-from both owners, then the late soft store lands on the new owner and resurrects the stale value. The owner
-therefore records a tombstone when it deletes a key within the transition window (the only time sheds can be in
-flight), and the soft store consults it: fill-if-absent becomes fill-if-absent-and-not-recently-deleted. Each
-tombstone stores the timestamp until which it is valid (the transition window), and the soft store re-checks after
-filling - a delete records its tombstone *before* removing the value, so any interleaving of a concurrent delete is
-caught by one of the two checks.
+Each invalidation broadcast recipient records a per-key tombstone for twice its offload duration, even if its own
+membership has yet to change. A routed local delete records one during its local transition window. An owner also
+records a tombstone when it accepts a forwarded hard store or sees that the key changed owners. This keeps an old
+shed from refilling the key if the hard-stored value expires or is evicted before the shed arrives. The write and its
+tombstone share the membership write lock. A soft store holds the read lock from its tombstone check through its
+fill. A hard store can refill a tombstoned key.
 
 `Clear`, `DeletePrefix`, and `DeleteContains` cannot tombstone the keys they must suppress by name: a key mid-shed
 sits on no replica, so no walk can match it. They instead record a blanket "accept no soft stores until" timestamp
 covering the window - heavier, but these are rare invalidation events, and a rejected shed is just a miss.
-Tombstones live in a side map rather than as marker values in the lru, so `Len` and `Weight` stay truthful. The map
-only accrues entries within the window; expired entries are swept on the next delete, and the whole map is dropped
-on the first delete outside the window.
+Tombstones live in a side map, so `Len` and `Weight` count cached entries. Peer discovery removes expired tombstones.
 
 ### Offload fires and drains within a bounded budget
 
@@ -125,13 +163,15 @@ same knob defines the overlap window used by the gate and the previous-generatio
 
 ### A dead owner is a 404, and it coalesces into one re-discovery
 
-If a request routes to an owner that has crashed, the owner acks with a 404 timeout. The caller treats it as a miss (a
-`Store` is dropped, a `Load` misses, a `Delete` is done, since a dead owner cannot hold the key) and signals the
-discovery loop to re-derive membership immediately rather than waiting for the next ping. The signal is coalesced
+If an addressed request gets no ack, the connector reports a 404. A `Load` treats it as a miss. A `Store` or
+`Delete` broadcasts a single-key invalidation because the unavailable owner might have already handed the key off.
+The caller signals the discovery loop to re-derive membership immediately. The signal is coalesced
 through a capacity-1 channel, so a burst of timeouts to a departed owner queues at most one re-derivation. A 417
 gen-mismatch triggers the same signal: mid-transition it is redundant (the caller converges through the join and
 leave broadcasts anyway, and re-derivation is a no-op once views agree), but a caller that missed a membership
-broadcast would otherwise keep stamping a stale generation until the next periodic ping.
+broadcast would otherwise keep stamping a stale generation until the next periodic ping. The recipient of a
+generation it does not recognize signals its own discovery loop for the same reason: either view may be the stale
+one, and a recipient that missed a join would otherwise keep accepting writes for keys it no longer owns.
 
 ### The failure boundary: crash is safe, partition is lossy
 
@@ -202,7 +242,7 @@ delete-on-shed, prev-gen retry) does not change if they are added.
 The cache embeds a `seamster.Seamster` (inert in production). Faults make a site misbehave: `skipLeave` (drop the
 departure announcement, exercising periodic rediscovery), `staleGen` (stamp a mismatching generation, exercising the
 gate), and `skipOffload` (skip shedding, parking a stale copy on the old owner for previous-generation tests).
-Checkpoints make a site pausable so a test can drive a precise interleaving deterministically: `offloadBeforeStore`
-(freeze a shed just before a displaced key ships) and `beforeSend` (freeze a `Store` after the owner and generation
-are stamped onto the request, before it is sent). Both are reached from tests through the `Seams()` accessor plus
-exported fault and checkpoint name constants. All are free in production, gated on the seams' disabled state.
+Checkpoints pause a precise interleaving. `offloadBeforeStore` pauses a shed just before a displaced key ships.
+`afterRoute` pauses a `Store` or `Delete` after choosing its owner. `beforeSend` pauses a hard store before
+it is sent, including a forward. `beforeInvalidateKey` pauses a broadcast recipient before its local delete.
+Tests use the `Seams()` accessor and exported checkpoint constants. The seams are disabled in production.

@@ -77,9 +77,15 @@ const faultSkipOffload = "skipOffload"
 // cache mid-shed. Free in production (the seams are disabled).
 const checkpointOffloadBeforeStore = "offloadBeforeStore"
 
-// checkpointBeforeSend fires in Store once the owner and generation have been chosen and stamped onto the
-// request, but before it is sent, so a test can change the topology underneath an in-flight store.
+// checkpointBeforeSend fires before sending a hard store, including a forwarded store.
 const checkpointBeforeSend = "beforeSend"
+
+// checkpointAfterRoute fires in Store and Delete once the key's owner has been chosen, before anything is
+// stamped or sent, so a test can change the membership between routing and dispatch.
+const checkpointAfterRoute = "afterRoute"
+
+// checkpointBeforeInvalidateKey fires before a broadcast invalidation deletes a replica's local copy.
+const checkpointBeforeInvalidateKey = "beforeInvalidateKey"
 
 // defaultOffloadDuration caps how long offload runs, both when shedding everything on shutdown and
 // when shedding displaced keys to a new joiner. It is kept short so Close does not linger. The
@@ -351,6 +357,12 @@ func (c *Cache) discoverPeers(ctx context.Context) {
 	c.mux.Lock()
 	changed := c.applyMembersLocked(ids)
 	gen := c.generation
+	now := time.Now()
+	for key, until := range c.tombstones {
+		if !now.Before(until) {
+			delete(c.tombstones, key)
+		}
+	}
 	c.mux.Unlock()
 
 	if changed {
@@ -567,6 +579,8 @@ func (c *Cache) handleAll(w http.ResponseWriter, r *http.Request) error {
 		return c.handleLeave(w, r)
 	case "clear":
 		return c.handleClear(w, r)
+	case "invalidateKey":
+		return c.handleInvalidateKey(r)
 	case "deletePredicate":
 		return c.handleDeletePredicate(w, r)
 	case "weight":
@@ -595,6 +609,17 @@ func (c *Cache) handleLen(w http.ResponseWriter, r *http.Request) error {
 func (c *Cache) handleClear(w http.ResponseWriter, r *http.Request) error {
 	c.blanketTombstone()
 	c.localCache.Clear()
+	return nil
+}
+
+// handleInvalidateKey deletes and tombstones one key in response to an invalidation broadcast.
+func (c *Cache) handleInvalidateKey(r *http.Request) error {
+	key := r.URL.Query().Get("key")
+	if key == "" {
+		return errors.New("missing key")
+	}
+	c.seams.Checkpoint(r.Context(), checkpointBeforeInvalidateKey)
+	c.invalidateLocal(key)
 	return nil
 }
 
@@ -660,27 +685,35 @@ func (c *Cache) handleOne(w http.ResponseWriter, r *http.Request) error {
 	}
 }
 
-// handleDelete removes a key from this replica's local cache. It is unconditional - deleting is
-// idempotent and safe, so it is not gated on the generation. Within the transition window it records
-// a tombstone so an in-flight shed cannot resurrect the key.
+// handleDelete handles a routed delete, broadcasting if this replica detects a handoff. A forwarded
+// delete is the fallback for a missed invalidation broadcast, so it deletes and tombstones locally.
 func (c *Cache) handleDelete(w http.ResponseWriter, r *http.Request) error {
 	key := r.URL.Query().Get("key")
 	if key == "" {
 		return errors.New("missing key")
 	}
-	c.deleteLocal(key)
-	return nil
+	if r.URL.Query().Get("fwd") == "true" {
+		c.invalidateLocal(key)
+		return nil
+	}
+	return c.deleteAsOwner(r.Context(), key)
 }
 
-// handleStore stores an element routed to this replica as the key's owner. The generation gate
-// rejects the store with 417 when the caller's generation differs from this replica's current view,
-// since a topology disagreement means this replica may not be the rightful owner.
+// handleStore stores an element routed to this replica. A soft store is gated on the generation and
+// dropped with 417 on a mismatch. A hard store is placed by this replica's current membership view,
+// kept if this replica owns the key and forwarded to the owner otherwise; a 417 then only tells the
+// caller that its generation is stale.
 func (c *Cache) handleStore(w http.ResponseWriter, r *http.Request) error {
 	key := r.URL.Query().Get("key")
 	if key == "" {
 		return errors.New("missing key")
 	}
-	if !c.generationMatches(r.URL.Query().Get("gen")) {
+	genMatches := c.generationMatches(r.URL.Query().Get("gen"))
+	if !genMatches {
+		c.triggerDiscover()
+	}
+	soft := r.URL.Query().Get("soft") == "true"
+	if soft && !genMatches {
 		w.WriteHeader(http.StatusExpectationFailed)
 		return nil
 	}
@@ -688,7 +721,17 @@ func (c *Cache) handleStore(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	c.storeLocal(key, value, r.URL.Query().Get("soft") == "true")
+	if soft {
+		c.storeSoft(key, value)
+		return nil
+	}
+	err = c.storeAsOwner(r.Context(), key, value, r.URL.Query().Get("fwd") == "true")
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if !genMatches {
+		w.WriteHeader(http.StatusExpectationFailed)
+	}
 	return nil
 }
 
@@ -701,6 +744,7 @@ func (c *Cache) handleLoad(w http.ResponseWriter, r *http.Request) error {
 		return errors.New("missing key")
 	}
 	if !c.generationMatches(r.URL.Query().Get("gen")) {
+		c.triggerDiscover()
 		w.WriteHeader(http.StatusExpectationFailed)
 		return nil
 	}
@@ -781,30 +825,46 @@ func ownerOfIn(key string, members []string) string {
 	return owner
 }
 
-// ownerOf returns the ID of the peer that owns the key under the current membership set.
-func (c *Cache) ownerOf(key string) string {
-	c.mux.RLock()
-	defer c.mux.RUnlock()
-	return ownerOfIn(key, c.members)
+// route is a key's owner under one membership snapshot, paired with that set's generation, and,
+// within the transition window, the key's owner under the previous set, paired with its generation.
+type route struct {
+	owner     string
+	gen       string
+	prevOwner string
+	prevGen   string // Empty outside the transition window
 }
 
-// prevOwnerOf returns the owner of the key under the previous membership set and that set's
-// generation, but only within the transition window after a recent membership change. Outside the
-// window, or with no recorded previous generation, ok is false.
-func (c *Cache) prevOwnerOf(key string) (owner, gen string, ok bool) {
+// routeOf returns the key's route under a single snapshot of the membership sets.
+func (c *Cache) routeOf(key string) route {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
-	if c.prevGeneration == "" || time.Since(c.genChangedAt) >= 2*c.offloadDuration {
-		return "", "", false
+	return c.routeLocked(key)
+}
+
+// routeLocked returns the key's route. Caller holds c.mux.
+func (c *Cache) routeLocked(key string) route {
+	rt := route{
+		owner: ownerOfIn(key, c.members),
+		gen:   c.generation,
 	}
-	return ownerOfIn(key, c.prevMembers), c.prevGeneration, true
+	if c.prevGeneration != "" && time.Since(c.genChangedAt) < 2*c.offloadDuration {
+		rt.prevOwner = ownerOfIn(key, c.prevMembers)
+		rt.prevGen = c.prevGeneration
+	}
+	return rt
 }
 
-// currentGeneration returns the generation of the current membership set.
-func (c *Cache) currentGeneration() string {
-	c.mux.RLock()
-	defer c.mux.RUnlock()
-	return c.generation
+// handoff reports whether the key changed owners in the most recent membership change, within the
+// transition window. An empty owner stands for self.
+func (rt route) handoff(self string) bool {
+	owner, prevOwner := rt.owner, rt.prevOwner
+	if owner == "" {
+		owner = self
+	}
+	if prevOwner == "" {
+		prevOwner = self
+	}
+	return rt.prevGen != "" && prevOwner != owner
 }
 
 // generationMatches reports whether the given generation is acceptable: it equals this replica's
@@ -820,10 +880,9 @@ func (c *Cache) generationMatches(gen string) bool {
 	return c.prevGeneration != "" && gen == c.prevGeneration && time.Since(c.genChangedAt) < 2*c.offloadDuration
 }
 
-// outgoingGeneration returns the generation to stamp on an outgoing request. Under the staleGen
-// fault it returns a deliberately mismatching value to drive the recipient's gate in tests.
-func (c *Cache) outgoingGeneration() string {
-	gen := c.currentGeneration()
+// stampGeneration returns the generation to stamp on an outgoing request. Under the staleGen fault
+// it returns a deliberately mismatching value to drive the recipient's gate in tests.
+func (c *Cache) stampGeneration(gen string) string {
 	if c.seams.IsFault(faultStaleGen) {
 		return gen + "-stale"
 	}
@@ -836,31 +895,23 @@ func (c *Cache) ownerURL(owner string) string {
 	return strings.Replace(c.basePath, "https://", "https://"+owner+".", 1)
 }
 
-// deleteLocal removes a key from the local cache, first recording a tombstone within the transition
-// window so an in-flight offload soft store cannot resurrect the deleted key. Each tombstone holds
-// the timestamp until which it is valid. The tombstone is recorded before the removal: a concurrent
-// soft store re-checks the tombstones after filling, so one of its two checks always observes the
-// delete. Expired tombstones are swept on the way in, and the whole map is dropped on the first
-// delete outside the window.
-func (c *Cache) deleteLocal(key string) {
-	c.mux.Lock()
-	window := 2 * c.offloadDuration
-	if time.Since(c.genChangedAt) < window {
-		now := time.Now()
-		for k, until := range c.tombstones {
-			if now.After(until) {
-				delete(c.tombstones, k)
-			}
-		}
-		if c.tombstones == nil {
-			c.tombstones = map[string]time.Time{}
-		}
-		c.tombstones[key] = now.Add(window)
-	} else {
-		c.tombstones = nil
+// deleteLocalLocked removes a key and optionally fences offloads of that key. Caller holds c.mux for writing.
+func (c *Cache) deleteLocalLocked(key string, tombstone bool) {
+	if tombstone {
+		c.tombstoneLocked(key)
 	}
-	c.mux.Unlock()
 	c.localCache.Delete(key)
+}
+
+// tombstoneLocked fences offloads of one key for the transition window. Caller holds c.mux for writing.
+func (c *Cache) tombstoneLocked(key string) {
+	if c.tombstones == nil {
+		c.tombstones = map[string]time.Time{}
+	}
+	until := time.Now().Add(2 * c.offloadDuration)
+	if until.After(c.tombstones[key]) {
+		c.tombstones[key] = until
+	}
 }
 
 // blanketTombstone rejects all soft stores for the transition window. Clear and predicate deletes
@@ -869,46 +920,76 @@ func (c *Cache) deleteLocal(key string) {
 func (c *Cache) blanketTombstone() {
 	c.mux.Lock()
 	c.blanketUntil = time.Now().Add(2 * c.offloadDuration)
-	c.tombstones = nil
 	c.mux.Unlock()
 }
 
-// rejectSoftStore reports whether a soft store of the key must be dropped because the key was
-// deleted, or the cache cleared, recently enough that the soft store may be an in-flight shed of a
-// stale value.
-func (c *Cache) rejectSoftStore(key string) bool {
+// storeSoft fills an absent key while holding the read lock against tombstone creation and deletion.
+func (c *Cache) storeSoft(key string, value []byte) {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
 	now := time.Now()
-	if now.Before(c.blanketUntil) {
-		return true
-	}
-	until, ok := c.tombstones[key]
-	return ok && now.Before(until)
-}
-
-// storeLocal writes a value into the local cache. A soft store only fills an absent key, using the
-// lru's atomic store-if-absent, so an offloaded value cannot clobber a newer value that an upstream
-// write placed on the new owner while the old owner was still shedding; nor can it resurrect a
-// tombstoned key that a delete removed while the shed was in flight.
-func (c *Cache) storeLocal(key string, value []byte, soft bool) {
-	if soft {
-		if c.rejectSoftStore(key) {
-			return
-		}
-		c.localCache.LoadOrStore(key, value, lru.Weight(len(value)))
-		// Re-check after the fill: a delete records its tombstone before removing the value, so a delete
-		// that interleaved with the fill is caught here and the resurrected value is removed.
-		if c.rejectSoftStore(key) {
-			c.localCache.Delete(key)
-		}
+	if now.Before(c.blanketUntil) || now.Before(c.tombstones[key]) {
 		return
 	}
-	c.localCache.Store(key, value, lru.Weight(len(value)))
+	c.localCache.LoadOrStore(key, value, lru.Weight(len(value)))
 }
 
-// Store an element in the cache, routed to the peer that owns the key. The owner drops the store if
-// its generation disagrees with this replica's, which is tolerated as a future miss.
+// storeIfOwner stores a hard write and fences late sheds during a known handoff. A non-owner
+// removes its local copy and returns the current owner and generation.
+func (c *Cache) storeIfOwner(key string, value []byte, forwarded bool) (owner, gen string, stored bool) {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	rt := c.routeLocked(key)
+	self := c.svc.ID()
+	if rt.owner != "" && rt.owner != self {
+		c.localCache.Delete(key)
+		return rt.owner, rt.gen, false
+	}
+	if forwarded || rt.handoff(self) {
+		c.tombstoneLocked(key)
+	}
+	c.localCache.Store(key, value, lru.Weight(len(value)))
+	return rt.owner, rt.gen, true
+}
+
+// storeAsOwner places a store locally, forwards it once, or invalidates it if the forward misses.
+func (c *Cache) storeAsOwner(ctx context.Context, key string, value []byte, forwarded bool) error {
+	owner, gen, stored := c.storeIfOwner(key, value, forwarded)
+	if stored {
+		return nil
+	}
+	if forwarded {
+		return c.broadcastInvalidateKey(ctx, key, "")
+	}
+	return c.sendStore(ctx, owner, key, gen, value, true)
+}
+
+// sendStore sends a hard store to the given owner, stamped with gen. An owner that does not ack may have
+// already handed the key off, so the key is then invalidated instead.
+func (c *Cache) sendStore(ctx context.Context, owner, key, gen string, value []byte, forwarded bool) error {
+	u := fmt.Sprintf("%s/one?do=store&key=%s&gen=%s",
+		c.ownerURL(owner), url.QueryEscape(key), url.QueryEscape(gen))
+	if forwarded {
+		u += "&fwd=true"
+	}
+	c.seams.Checkpoint(ctx, checkpointBeforeSend)
+	res, err := c.svc.Request(ctx, pub.Method("PUT"), pub.URL(u), pub.Body(value))
+	if err != nil {
+		if errors.StatusCode(err) == http.StatusNotFound {
+			c.triggerDiscover()
+			return c.broadcastInvalidateKey(ctx, key, owner)
+		}
+		return errors.Trace(err)
+	}
+	if res.StatusCode == http.StatusExpectationFailed {
+		c.svc.LogDebug(ctx, "Cache store stamped with a stale generation", "key", key)
+		c.triggerDiscover()
+	}
+	return nil
+}
+
+// Store an element in the cache, routed to the peer that owns the key. The recipient places the
+// store by its own membership view, forwarding it to the owner if the routing was stale.
 func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
 	if key == "" {
 		return errors.New("missing key")
@@ -924,31 +1005,18 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 		}
 		value = compressed
 	}
-	owner := c.ownerOf(key)
-	if owner == "" || owner == c.svc.ID() {
+	rt := c.routeOf(key)
+	c.seams.Checkpoint(ctx, checkpointAfterRoute)
+	var err error
+	if rt.owner == "" || rt.owner == c.svc.ID() {
 		// Clone so a caller mutating its slice after the store cannot corrupt the cached value, matching
 		// the value semantics the remote path gets from serialization.
-		c.storeLocal(key, slices.Clone(value), false)
-		c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "store")
-		return nil
+		err = c.storeAsOwner(ctx, key, slices.Clone(value), false)
+	} else {
+		err = c.sendStore(ctx, rt.owner, key, c.stampGeneration(rt.gen), value, false)
 	}
-	u := fmt.Sprintf("%s/one?do=store&key=%s&gen=%s", c.ownerURL(owner), url.QueryEscape(key), url.QueryEscape(c.outgoingGeneration()))
-	c.seams.Checkpoint(ctx, checkpointBeforeSend)
-	res, err := c.svc.Request(ctx, pub.Method("PUT"), pub.URL(u), pub.Body(value))
 	if err != nil {
-		// A dead owner acks with a 404 timeout; the store is dropped (a future miss), and membership
-		// is re-derived so the next store routes to a live owner.
-		if errors.StatusCode(err) == http.StatusNotFound {
-			c.triggerDiscover()
-			return nil
-		}
 		return errors.Trace(err)
-	}
-	if res.StatusCode == http.StatusExpectationFailed {
-		// The owner disagreed on the generation and dropped the store; a future load recomputes.
-		// Re-derive membership promptly in case this replica missed a membership broadcast.
-		c.svc.LogDebug(ctx, "Cache store rejected on generation mismatch", "key", key)
-		c.triggerDiscover()
 	}
 	c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "store")
 	return nil
@@ -968,23 +1036,20 @@ func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (va
 	for _, opt := range options {
 		opt(&opts)
 	}
-	owner := c.ownerOf(key)
-	value, ok, err = c.loadFromOwner(ctx, owner, key, c.outgoingGeneration(), opts)
+	rt := c.routeOf(key)
+	value, ok, err = c.loadFromOwner(ctx, rt.owner, key, c.stampGeneration(rt.gen), opts)
 	if err != nil {
 		return nil, false, errors.Trace(err)
 	}
-	served := owner
-	if !ok {
+	served := rt.owner
+	if !ok && rt.prevGen != "" && rt.prevOwner != rt.owner {
 		// Previous-generation retry: a key whose ownership just moved is a miss on the new owner but may
 		// still sit on the old owner.
-		prevOwner, prevGen, within := c.prevOwnerOf(key)
-		if within && prevOwner != owner {
-			value, ok, err = c.loadFromOwner(ctx, prevOwner, key, prevGen, opts)
-			if err != nil {
-				return nil, false, errors.Trace(err)
-			}
-			served = prevOwner
+		value, ok, err = c.loadFromOwner(ctx, rt.prevOwner, key, rt.prevGen, opts)
+		if err != nil {
+			return nil, false, errors.Trace(err)
 		}
+		served = rt.prevOwner
 	}
 	if ok {
 		value, err = decompress(value)
@@ -1043,48 +1108,111 @@ func (c *Cache) loadFromOwner(ctx context.Context, owner, key, gen string, opts 
 	return data, true, nil
 }
 
-// Delete a key from the cache. It is removed from the current owner and, within the transition
-// window, from the previous owner too, so a key still sitting on the old owner is not left behind.
-// Each owner records a tombstone for the window, so an in-flight offload soft store cannot
-// resurrect the deleted key.
+// Delete removes a key from its owner. During a known ownership handoff it broadcasts the invalidation.
 func (c *Cache) Delete(ctx context.Context, key string) error {
 	if key == "" {
 		return errors.New("missing key")
 	}
-	owner := c.ownerOf(key)
-	err := c.deleteFromOwner(ctx, owner, key)
+	rt := c.routeOf(key)
+	c.seams.Checkpoint(ctx, checkpointAfterRoute)
+	var err error
+	if rt.handoff(c.svc.ID()) {
+		err = c.broadcastInvalidateKey(ctx, key, "")
+	} else {
+		err = c.deleteFromOwner(ctx, rt.owner, key)
+	}
 	if err != nil {
 		return errors.Trace(err)
-	}
-	prevOwner, _, within := c.prevOwnerOf(key)
-	if within && prevOwner != owner {
-		err = c.deleteFromOwner(ctx, prevOwner, key)
-		if err != nil {
-			return errors.Trace(err)
-		}
 	}
 	c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "delete")
 	return nil
 }
 
-// deleteFromOwner removes a key from a specific owner, deleting locally when this replica is the
-// owner and otherwise routing a unicast. A dead owner cannot hold the key, so its 404 ack timeout is
-// treated as done and triggers a membership re-derivation.
+// deleteAsOwner decides whether to broadcast under the same lock that protects a local delete.
+func (c *Cache) deleteAsOwner(ctx context.Context, key string) error {
+	c.mux.Lock()
+	rt := c.routeLocked(key)
+	self := c.svc.ID()
+	if rt.handoff(self) || (rt.owner != "" && rt.owner != self) {
+		c.mux.Unlock()
+		return c.broadcastInvalidateKey(ctx, key, "")
+	}
+	c.deleteLocalLocked(key, rt.prevGen != "")
+	c.mux.Unlock()
+	return nil
+}
+
+// deleteFromOwner sends a delete to the owner and broadcasts if the owner cannot be reached.
 func (c *Cache) deleteFromOwner(ctx context.Context, owner, key string) error {
 	if owner == "" || owner == c.svc.ID() {
-		c.deleteLocal(key)
-		return nil
+		return c.deleteAsOwner(ctx, key)
 	}
 	u := fmt.Sprintf("%s/one?do=delete&key=%s", c.ownerURL(owner), url.QueryEscape(key))
 	_, err := c.svc.Request(ctx, pub.Method("DELETE"), pub.URL(u))
-	if err != nil {
-		if errors.StatusCode(err) == http.StatusNotFound {
-			c.triggerDiscover()
-			return nil
+	if errors.StatusCode(err) == http.StatusNotFound {
+		c.triggerDiscover()
+		return c.broadcastInvalidateKey(ctx, key, owner)
+	}
+	return errors.Trace(err)
+}
+
+// broadcastInvalidateKey deletes and tombstones one key at every replica that receives the broadcast.
+// The key's owner and previous owner, as this replica sees them, must confirm it; each that does not,
+// other than the unreachable replica, is invalidated by an addressed request instead. Failures at
+// other replicas are logged.
+func (c *Cache) broadcastInvalidateKey(ctx context.Context, key string, unreachable string) error {
+	u := fmt.Sprintf("%s/all?do=invalidateKey&key=%s", c.basePath, url.QueryEscape(key))
+	confirmed := map[string]bool{}
+	for r := range c.svc.Publish(ctx, pub.DELETE(u)) {
+		res, err := r.Get()
+		if err == nil && res.StatusCode != http.StatusOK {
+			err = errors.New("cache invalidation returned HTTP %d", res.StatusCode)
 		}
-		return errors.Trace(err)
+		if err != nil {
+			c.svc.LogDebug(ctx, "Cache invalidation failed at a replica", "key", key, "error", err)
+			continue
+		}
+		confirmed[frame.Of(res).FromID()] = true
+	}
+	rt := c.routeOf(key)
+	self := c.svc.ID()
+	for _, id := range []string{rt.owner, rt.prevOwner} {
+		if id == "" {
+			id = self
+		}
+		if id == unreachable || confirmed[id] {
+			continue
+		}
+		confirmed[id] = true
+		err := c.invalidateAt(ctx, id, key)
+		if err != nil {
+			return errors.Trace(err)
+		}
 	}
 	return nil
+}
+
+// invalidateAt deletes and tombstones one key at the given replica through an addressed request that
+// does not broadcast again. A replica that does not ack cannot hold the key, so that counts as done.
+func (c *Cache) invalidateAt(ctx context.Context, id, key string) error {
+	if id == c.svc.ID() {
+		c.invalidateLocal(key)
+		return nil
+	}
+	u := fmt.Sprintf("%s/one?do=delete&key=%s&fwd=true", c.ownerURL(id), url.QueryEscape(key))
+	_, err := c.svc.Request(ctx, pub.Method("DELETE"), pub.URL(u))
+	if errors.StatusCode(err) == http.StatusNotFound {
+		c.triggerDiscover()
+		return nil
+	}
+	return errors.Trace(err)
+}
+
+// invalidateLocal deletes a key from the local cache and tombstones it for the transition window.
+func (c *Cache) invalidateLocal(key string) {
+	c.mux.Lock()
+	c.deleteLocalLocked(key, true)
+	c.mux.Unlock()
 }
 
 // Clear empties the cache on every replica. The broadcast reaches this replica too, so it clears its
