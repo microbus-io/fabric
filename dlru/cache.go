@@ -135,6 +135,7 @@ type Cache struct {
 	tombstones      map[string]time.Time
 	blanketUntil    time.Time
 	discoverNow     chan struct{}
+	pingReset       chan struct{}
 	hits            atomic.Int64
 	misses          atomic.Int64
 	sf              singleflight.Group
@@ -158,6 +159,7 @@ func NewCache(ctx context.Context, svc Service, path string) (*Cache, error) {
 		pingInterval:    time.Minute,
 		offloadDuration: defaultOffloadDuration,
 		discoverNow:     make(chan struct{}, 1),
+		pingReset:       make(chan struct{}, 1),
 		seams:           seamster.New(underTest),
 	}
 	err := c.start(ctx)
@@ -214,6 +216,7 @@ func (c *Cache) MaxMemory() int {
 }
 
 // SetPingInterval sets how often this replica discovers its peers to recompute the membership set.
+// The next discovery is due one new interval after the call.
 func (c *Cache) SetPingInterval(interval time.Duration) error {
 	if interval <= 0 {
 		return errors.New("non-positive interval")
@@ -221,6 +224,10 @@ func (c *Cache) SetPingInterval(interval time.Duration) error {
 	c.mux.Lock()
 	c.pingInterval = interval
 	c.mux.Unlock()
+	select {
+	case c.pingReset <- struct{}{}:
+	default:
+	}
 	return nil
 }
 
@@ -316,21 +323,22 @@ func (c *Cache) start(ctx context.Context) error {
 }
 
 // pingLoop rediscovers peers on every ping interval, or promptly when a request to an owner times
-// out, until the cache is closed.
+// out, until the cache is closed. A change of the ping interval re-arms the timer.
 func (c *Cache) pingLoop(ctx context.Context) {
 	defer c.wg.Done()
+	t := time.NewTimer(c.PingInterval())
+	defer t.Stop()
 	for {
-		t := time.NewTimer(c.PingInterval())
 		select {
 		case <-ctx.Done():
-			t.Stop()
 			return
 		case <-t.C:
 			c.discoverPeers(ctx)
 		case <-c.discoverNow:
-			t.Stop()
 			c.discoverPeers(ctx)
+		case <-c.pingReset:
 		}
+		t.Reset(c.PingInterval())
 	}
 }
 

@@ -115,10 +115,12 @@ itself from the set through the same handler that removes any other peer.
 ### Membership is learned by broadcast, and startup convergence is synchronous
 
 A replica discovers peers by broadcasting `ping` on `/all` and collecting responder IDs. It re-discovers periodically
-(default one minute) and immediately when a request to an owner times out (see below). On startup it announces itself
-with `join`. The subtle part is that a freshly-started cluster must converge *without* waiting for the periodic ping,
-or replicas would disagree on ownership for up to a minute. Two invariants make convergence complete by the time every
-`NewCache` returns:
+(default one minute) and immediately when a request to an owner times out (see below). The discovery loop starts
+inside `NewCache`, so it is already waiting out the default minute when a caller sets a shorter interval;
+`SetPingInterval` therefore wakes the loop to re-arm its timer, or the new interval would apply only after that minute.
+On startup a replica announces itself with `join`. The subtle part is that a freshly-started cluster must converge
+*without* waiting for the periodic ping, or replicas would disagree on ownership for up to a minute. Two invariants
+make convergence complete by the time every `NewCache` returns:
 
 1. **The join exchange is two-way.** `broadcastJoin` both announces this replica (peers add it in their join handler)
    and absorbs each responder's ID into its own set. For any pair of replicas, at least one broadcasts after the other

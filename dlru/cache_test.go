@@ -70,8 +70,6 @@ func TestDLRU_Membership(t *testing.T) {
 	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
-	err = alphaCache.SetPingInterval(time.Second)
-	assert.NoError(err)
 
 	members := alphaCache.Members()
 	assert.Equal([]string{alpha.ID()}, members)
@@ -106,7 +104,10 @@ func TestDLRU_Membership(t *testing.T) {
 	assert.NotEqual(gen1, gen2) // and it is not the single-replica generation
 
 	// Simulate an ungraceful departure: beta closes but its leave announcement is lost (fault-injected).
-	// alpha's periodic ping should then drop beta on its own.
+	// alpha's periodic ping should then drop beta on its own. alpha's discovery loop has been waiting
+	// out the default interval since NewCache, so the shorter interval must take effect at once.
+	err = alphaCache.SetPingInterval(time.Second)
+	assert.NoError(err)
 	betaCache.Seams().Inject(dlru.FaultSkipLeave)
 	err = betaCache.Close(ctx)
 	assert.NoError(err)
