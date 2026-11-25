@@ -17,7 +17,11 @@ limitations under the License.
 package configurator
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/microbus-io/errors"
@@ -122,6 +126,31 @@ func (r *repository) Value(host string, name string) (value string, ok bool) {
 		}
 	}
 	return value, ok
+}
+
+// digest returns a hash of the repo's values that does not depend on map order.
+// Two repos have the same digest exactly when [repository.Equals] holds, barring a hash collision.
+func (r *repository) digest() [sha256.Size]byte {
+	h := sha256.New()
+	var buf []byte
+	writeLen := func(n int) {
+		buf = binary.BigEndian.AppendUint64(buf[:0], uint64(n))
+		h.Write(buf)
+	}
+	writeString := func(s string) {
+		writeLen(len(s))
+		h.Write([]byte(s))
+	}
+	for _, domain := range slices.Sorted(maps.Keys(r.values)) {
+		names := r.values[domain]
+		writeString(domain)
+		writeLen(len(names))
+		for _, name := range slices.Sorted(maps.Keys(names)) {
+			writeString(name)
+			writeString(names[name])
+		}
+	}
+	return [sha256.Size]byte(h.Sum(nil))
 }
 
 // Equals checks for equality of two repos.

@@ -17,6 +17,7 @@ limitations under the License.
 package configurator
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"os"
@@ -204,28 +205,32 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 		return nil
 	}
 
-	// Compare incoming and current repos
-	localRepo := &repository{
+	// Compare and install under one lock
+	incoming := &repository{
 		values: values,
 	}
-	svc.lock.RLock()
-	same := localRepo.Equals(svc.repo)
-	newness := svc.repoTimestamp.Sub(timestamp)
-	svc.lock.RUnlock()
-
-	// If repos are the same, do nothing
-	if same {
+	svc.lock.Lock()
+	if incoming.Equals(svc.repo) {
+		// Keep the later timestamp of the same repo
+		if timestamp.After(svc.repoTimestamp) {
+			svc.repoTimestamp = timestamp
+		}
+		svc.lock.Unlock()
 		return nil
 	}
-
-	// If incoming repo is newer, override the current one
-	if newness <= 0 {
-		svc.lock.Lock()
-		svc.repo = localRepo
+	// The later timestamp wins, and the higher digest breaks a tie
+	newer := timestamp.After(svc.repoTimestamp)
+	if timestamp.Equal(svc.repoTimestamp) {
+		incomingDigest, currentDigest := incoming.digest(), svc.repo.digest()
+		newer = bytes.Compare(incomingDigest[:], currentDigest[:]) > 0
+	}
+	if newer {
+		svc.repo = incoming
 		svc.repoTimestamp = timestamp
 		svc.lock.Unlock()
 		return nil
 	}
+	svc.lock.Unlock()
 
 	// Sync the current repo to peers
 	err = svc.publishSync(ctx)

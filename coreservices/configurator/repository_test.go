@@ -173,4 +173,13 @@ www.example.com:
 
 	assert.False(r.Equals(&rrr))
 	assert.False(rrr.Equals(&r))
+
+	// The digest agrees with Equals
+	assert.Equal(r.digest(), rr.digest())
+	assert.NotEqual(r.digest(), rrr.digest())
+	empty := repository{values: map[string]map[string]string{}}
+	emptyDomain := repository{values: map[string]map[string]string{"all": {}}}
+	assert.False(empty.Equals(&emptyDomain))
+	assert.NotEqual(empty.digest(), emptyDomain.digest())
+	assert.Equal(empty.digest(), (&repository{}).digest())
 }

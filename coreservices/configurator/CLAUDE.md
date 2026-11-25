@@ -60,7 +60,15 @@ its own first round's result; later waiters get the round they waited on.
 ### Replicas reconcile by timestamp
 
 Configurator replicas gossip their loaded repositories to each other via `SyncRepo` and pick a winner by comparing
-the wall-clock time at which each loaded its files. There is no generation counter or content hash, so the
-reconciliation assumes replica clocks are loosely synchronized: a replica whose clock runs fast while holding stale
-config can win over a freshly-deployed replica during a rollout. Keep this in mind when changing `SyncRepo` - the
+the wall-clock time at which each loaded its files. A replica that receives a repository compares and installs it
+under one write lock, so two concurrent deliveries cannot both pass the comparison and then commit in the wrong
+order. A repository with the same timestamp and different content is ordered by a digest of its values, so every
+replica picks the same winner whatever order the repositories arrive in. The digest must agree with `Equals`: two
+repositories that differ but share a digest would each keep its own and send it back, without end. A replica that
+receives its own content with a later timestamp keeps the later timestamp, so it does not go on to accept an older
+conflicting repository that its peers reject.
+
+The timestamp orders loads, not configurations. It assumes replica clocks are loosely synchronized and that the
+replica that loaded last holds the newest file. A replica whose clock runs fast, or one that restarts late with a
+stale file, wins and spreads its configuration to every peer. Keep this in mind when changing `SyncRepo` - the
 arbitration is time-based, not version-based.

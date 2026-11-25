@@ -19,7 +19,9 @@ package configurator
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -492,8 +494,8 @@ func TestConfigurator_SyncRepo(t *testing.T) { // MARKER: SyncRepo
 	// Initialize the microservice under test
 	svc := NewService()
 
-	// Initialize the tester client
-	tester := connector.New("tester.client")
+	// Initialize the tester client, named as a configurator peer since SyncRepo ignores any other caller
+	tester := connector.New("configurator.core")
 	client := configuratorapi.NewClient(tester)
 	_ = client
 
@@ -516,6 +518,95 @@ func TestConfigurator_SyncRepo(t *testing.T) { // MARKER: SyncRepo
 			assert.NoError(err)
 		})
 	*/
+
+	repoOf := func(foo string) map[string]map[string]string {
+		return map[string]map[string]string{"www.example.com": {"Foo": foo}}
+	}
+	setRepo := func(timestamp time.Time, foo string) {
+		svc.lock.Lock()
+		svc.repo = &repository{values: repoOf(foo)}
+		svc.repoTimestamp = timestamp
+		svc.lock.Unlock()
+	}
+	currentRepo := func() (timestamp time.Time, foo string) {
+		svc.lock.RLock()
+		defer svc.lock.RUnlock()
+		foo, _ = svc.repo.Value("www.example.com", "Foo")
+		return svc.repoTimestamp, foo
+	}
+	t0 := time.Now().UTC().Truncate(time.Millisecond)
+
+	t.Run("newer_repo_wins", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		setRepo(t0, "old")
+		err := client.SyncRepo(ctx, t0.Add(time.Second), repoOf("new"))
+		assert.NoError(err)
+		ts, foo := currentRepo()
+		assert.Equal("new", foo)
+		assert.True(ts.Equal(t0.Add(time.Second)))
+	})
+
+	t.Run("older_repo_loses", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		setRepo(t0.Add(time.Second), "new")
+		err := client.SyncRepo(ctx, t0, repoOf("old"))
+		assert.NoError(err)
+		ts, foo := currentRepo()
+		assert.Equal("new", foo)
+		assert.True(ts.Equal(t0.Add(time.Second)))
+	})
+
+	t.Run("tie_resolves_the_same_in_either_order", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		setRepo(t0, "alpha")
+		err := client.SyncRepo(ctx, t0, repoOf("beta"))
+		assert.NoError(err)
+		_, winner1 := currentRepo()
+
+		setRepo(t0, "beta")
+		err = client.SyncRepo(ctx, t0, repoOf("alpha"))
+		assert.NoError(err)
+		_, winner2 := currentRepo()
+
+		assert.Equal(winner1, winner2)
+	})
+
+	t.Run("same_repo_keeps_later_timestamp", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		setRepo(t0, "current")
+		err := client.SyncRepo(ctx, t0.Add(2*time.Second), repoOf("current"))
+		assert.NoError(err)
+		ts, _ := currentRepo()
+		assert.True(ts.Equal(t0.Add(2 * time.Second)))
+
+		// A different repo stamped between the two is older than the current repo's later timestamp
+		err = client.SyncRepo(ctx, t0.Add(time.Second), repoOf("stale"))
+		assert.NoError(err)
+		_, foo := currentRepo()
+		assert.Equal("current", foo)
+	})
+
+	t.Run("concurrent_deliveries_keep_the_newest", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		const n = 32
+		setRepo(t0, "v0")
+		var wg sync.WaitGroup
+		for _, i := range rand.Perm(n) {
+			wg.Go(func() {
+				err := client.SyncRepo(ctx, t0.Add(time.Duration(i+1)*time.Second), repoOf(strconv.Itoa(i+1)))
+				assert.NoError(err)
+			})
+		}
+		wg.Wait()
+		ts, foo := currentRepo()
+		assert.Equal(strconv.Itoa(n), foo)
+		assert.True(ts.Equal(t0.Add(n * time.Second)))
+	})
 }
 
 func TestConfigurator_Values443(t *testing.T) { // MARKER: Values443
