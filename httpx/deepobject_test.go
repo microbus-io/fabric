@@ -18,12 +18,14 @@ package httpx
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -426,22 +428,280 @@ func TestHttpx_DeepObjectTargetTypes(t *testing.T) {
 	}
 }
 
-func TestHttpx_DeepObjectRetype(t *testing.T) {
+// deepTestID is a string type that decodes itself from a JSON string only.
+type deepTestID string
+
+func (id *deepTestID) UnmarshalJSON(b []byte) error {
+	var s string
+	err := json.Unmarshal(b, &s)
+	if err != nil {
+		return err
+	}
+	*id = deepTestID(s)
+	return nil
+}
+
+// deepTestCountedCalls counts the calls to deepTestCountedID.UnmarshalJSON.
+var deepTestCountedCalls atomic.Int64
+
+// deepTestCountedID is a deepTestID that counts how often it is decoded.
+type deepTestCountedID string
+
+func (id *deepTestCountedID) UnmarshalJSON(b []byte) error {
+	deepTestCountedCalls.Add(1)
+	return (*deepTestID)(id).UnmarshalJSON(b)
+}
+
+// DeepTestCode is a string type that a struct can embed as a field.
+type DeepTestCode string
+
+func TestHttpx_DeepObjectValueParsing(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	// The interface hides the target type, so only the type error reveals that zip takes a string
+	// A type that decodes itself from a string gets the string
+	var ids struct {
+		ID  deepTestID   `json:"id"`
+		On  deepTestID   `json:"on"`
+		IDs []deepTestID `json:"ids"`
+	}
+	err := DecodeDeepObject(url.Values{"id": {"123"}, "on": {"true"}, "ids[0]": {"1"}, "ids[1]": {"x"}}, &ids)
+	if assert.NoError(err) {
+		assert.Equal(deepTestID("123"), ids.ID)
+		assert.Equal(deepTestID("true"), ids.On)
+		assert.Equal([]deepTestID{"1", "x"}, ids.IDs)
+	}
+
+	// An embedded string type, inside a slice and inside a map
+	type Item struct {
+		DeepTestCode
+	}
+	var nested struct {
+		Items []Item          `json:"items"`
+		M     map[string]Item `json:"m"`
+	}
+	err = DecodeDeepObject(url.Values{"items[0][DeepTestCode]": {"1"}, "m[k][DeepTestCode]": {"2"}}, &nested)
+	if assert.NoError(err) {
+		assert.Equal([]Item{{DeepTestCode: "1"}}, nested.Items)
+		assert.Equal(map[string]Item{"k": {DeepTestCode: "2"}}, nested.M)
+	}
+
+	// The arguments under one map value update it together
+	type Place struct {
+		Zip   string `json:"zip"`
+		Count int    `json:"count"`
+	}
+	var merged struct {
+		M map[string]Place `json:"m"`
+	}
+	err = DecodeDeepObject(url.Values{"m[k][zip]": {"94110"}, "m[k][count]": {"5"}}, &merged)
+	if assert.NoError(err) {
+		assert.Equal(map[string]Place{"k": {Zip: "94110", Count: 5}}, merged.M)
+	}
+
+	// The string option is not needed, and a number beyond float64 is a string in an interface
+	var untyped struct {
+		QA  any `json:"qa,string"`
+		Big any `json:"big"`
+	}
+	err = DecodeDeepObject(url.Values{"qa": {"5"}, "big": {"1e400"}}, &untyped)
+	if assert.NoError(err) {
+		assert.Equal(float64(5), untyped.QA)
+		assert.Equal("1e400", untyped.Big)
+	}
+	var tooBig struct {
+		F float64 `json:"f"`
+	}
+	err = DecodeDeepObject(url.Values{"f": {"1e400"}}, &tooBig)
+	assert.Error(err)
+
+	// Each value is parsed once at its path, so a type's own decoder runs at most twice per value
+	const n = 100
+	values := url.Values{}
+	for i := range n {
+		values.Set(fmt.Sprintf("items[%d][id]", i), strconv.Itoa(i))
+	}
+	var counted struct {
+		Items []struct {
+			ID deepTestCountedID `json:"id"`
+		} `json:"items"`
+	}
+	deepTestCountedCalls.Store(0)
+	err = DecodeDeepObject(values, &counted)
+	if assert.NoError(err) && assert.Equal(n, len(counted.Items)) {
+		assert.Equal(deepTestCountedID("99"), counted.Items[99].ID)
+	}
+	calls := deepTestCountedCalls.Load()
+	assert.True(calls <= 2*n, calls)
+}
+
+// deepTestShared is embedded twice at the same depth by deepTestAmbiguous, which makes its field ambiguous.
+type deepTestShared struct {
+	Code string `json:"code"`
+}
+
+type deepTestSharedA struct{ deepTestShared }
+
+type deepTestSharedB struct{ deepTestShared }
+
+type deepTestAmbiguous struct {
+	deepTestSharedA
+	deepTestSharedB
+	Other string `json:"other"`
+}
+
+func TestHttpx_DeepObjectMatchesBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// A field promoted ambiguously is left unset
+	var ambiguousQuery, ambiguousBody deepTestAmbiguous
+	err := DecodeDeepObject(url.Values{"code": {"x"}, "other": {"y"}}, &ambiguousQuery)
+	assert.NoError(err)
+	err = json.Unmarshal([]byte(`{"code":"x","other":"y"}`), &ambiguousBody)
+	assert.NoError(err)
+	assert.Equal(ambiguousBody, ambiguousQuery)
+	assert.Equal("", ambiguousQuery.deepTestSharedA.Code)
+	assert.Equal("y", ambiguousQuery.Other)
+
+	// A field tagged case:strict matches regardless of case only on an engine that ignores the option
+	type Strict struct {
+		Name string `json:"name,case:strict"`
+	}
+	var strictQuery, strictBody Strict
+	err = DecodeDeepObject(url.Values{"NAME": {"Ada"}}, &strictQuery)
+	assert.NoError(err)
+	err = json.Unmarshal([]byte(`{"NAME":"Ada"}`), &strictBody)
+	assert.NoError(err)
+	assert.Equal(strictBody, strictQuery)
+
+	// A json.Number takes only a number
+	var num struct {
+		N json.Number `json:"n"`
+	}
+	err = DecodeDeepObject(url.Values{"n": {"12.5"}}, &num)
+	if assert.NoError(err) {
+		assert.Equal(json.Number("12.5"), num.N)
+	}
+	for _, value := range []string{"alpha", "", "1."} {
+		err = DecodeDeepObject(url.Values{"n": {value}}, &num)
+		if assert.Error(err, value) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		}
+	}
+}
+
+// deepTestUpper is a map key that decodes itself from text, in upper case.
+type deepTestUpper string
+
+func (u *deepTestUpper) UnmarshalText(b []byte) error {
+	*u = deepTestUpper(strings.ToUpper(string(b)))
+	return nil
+}
+
+// deepTestMoney decodes itself from a JSON object.
+type deepTestMoney struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+	viaJSON  bool
+}
+
+func (m *deepTestMoney) UnmarshalJSON(b []byte) error {
+	type plain deepTestMoney
+	err := json.Unmarshal(b, (*plain)(m))
+	m.viaJSON = true
+	return err
+}
+
+func TestHttpx_DeepObjectTargetedUpdates(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type XY struct{ X, Y int }
+	var in struct {
+		M    map[string]int            `json:"m"`
+		MS   map[string]XY             `json:"ms"`
+		MM   map[string]map[string]int `json:"mm"`
+		Any  any                       `json:"any"`
+		Tags []string                  `json:"tags"`
+		Objs []XY                      `json:"objs"`
+		P    *XY                       `json:"p"`
+	}
+	// Each argument sets only its path, so the values that the body set stay
+	err := json.Unmarshal([]byte(`{"m":{"y":1},"ms":{"k":{"X":1}},"mm":{"k":{"a":1}},"any":{"y":1},`+
+		`"tags":["a","b","c"],"objs":[{"X":1},{"X":2}],"p":{"X":1}}`), &in)
+	assert.NoError(err)
+	err = DecodeDeepObject(url.Values{
+		"m.x": {"5"}, "ms.k.Y": {"2"}, "mm.k.b": {"2"}, "any.x": {"5"},
+		"tags.1": {"B"}, "tags.3": {"d"}, "objs.0.Y": {"5"}, "p.Y": {"2"},
+	}, &in)
+	if assert.NoError(err) {
+		assert.Equal(map[string]int{"x": 5, "y": 1}, in.M)
+		assert.Equal(map[string]XY{"k": {X: 1, Y: 2}}, in.MS)
+		assert.Equal(map[string]map[string]int{"k": {"a": 1, "b": 2}}, in.MM)
+		assert.Equal(map[string]any{"x": float64(5), "y": float64(1)}, in.Any)
+		assert.Equal([]string{"a", "B", "c", "d"}, in.Tags)
+		assert.Equal([]XY{{X: 1, Y: 5}, {X: 2}}, in.Objs)
+		assert.Equal(&XY{X: 1, Y: 2}, in.P)
+	}
+
+	// A slice grows one element at a time
+	err = DecodeDeepObject(url.Values{"tags.9": {"x"}}, &in)
+	if assert.Error(err) {
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	}
+
+	// null sets the zero value
+	err = DecodeDeepObject(url.Values{"m.x": {"null"}, "p": {"null"}, "tags": {"null"}}, &in)
+	if assert.NoError(err) {
+		assert.Equal(map[string]int{"x": 0, "y": 1}, in.M)
+		assert.Nil(in.P)
+		assert.Nil(in.Tags)
+	}
+
+	// A pointer that an interface holds is followed
 	var target struct {
 		Zip string `json:"zip"`
 	}
-	in := struct {
+	holder := struct {
 		Val   any `json:"val"`
 		Count int `json:"count"`
 	}{Val: &target}
-	err := DecodeDeepObject(url.Values{"val[zip]": {"94110"}, "count": {"5"}}, &in)
+	err = DecodeDeepObject(url.Values{"val[zip]": {"94110"}, "count": {"5"}}, &holder)
 	if assert.NoError(err) {
 		assert.Equal("94110", target.Zip)
-		assert.Equal(5, in.Count)
+		assert.Equal(5, holder.Count)
+	}
+
+	// A key that looks like an index is a key of a map
+	var keyed struct {
+		M  map[string]string     `json:"m"`
+		MI map[int]string        `json:"mi"`
+		MU map[deepTestUpper]int `json:"mu"`
+	}
+	err = DecodeDeepObject(url.Values{"m[0]": {"x"}, "mi[0]": {"y"}, "mi[7]": {"z"}, "mu[abc]": {"1"}}, &keyed)
+	if assert.NoError(err) {
+		assert.Equal(map[string]string{"0": "x"}, keyed.M)
+		assert.Equal(map[int]string{0: "y", 7: "z"}, keyed.MI)
+		assert.Equal(map[deepTestUpper]int{"ABC": 1}, keyed.MU)
+	}
+
+	// A type that decodes itself takes the arguments under it as one JSON object
+	var priced struct {
+		Price deepTestMoney `json:"price"`
+	}
+	err = DecodeDeepObject(url.Values{"price[amount]": {"5.5"}, "price[currency]": {"USD"}}, &priced)
+	if assert.NoError(err) {
+		assert.Equal(deepTestMoney{Amount: 5.5, Currency: "USD", viaJSON: true}, priced.Price)
+	}
+
+	// A fixed-size array ignores the elements beyond its length, as encoding/json does
+	var fixed struct {
+		A [2]int `json:"a"`
+	}
+	err = DecodeDeepObject(url.Values{"a[0]": {"1"}, "a[1]": {"2"}, "a[2]": {"3"}}, &fixed)
+	if assert.NoError(err) {
+		assert.Equal([2]int{1, 2}, fixed.A)
 	}
 }
 
@@ -484,10 +744,14 @@ func TestHttpx_DeepObjectUnmarshalerKeepsInput(t *testing.T) {
 
 var deepTestNumberRegexp = regexp.MustCompile(`^(\-?)(0|([1-9][0-9]*))(\.[0-9]+)?([eE][\+\-]?[0-9]+)?$`)
 
-// decodeDeepObjectReference is the decoder that preceded the direct JSON writer, without its string retry.
+// decodeDeepObjectReference is the decoder that preceded the direct JSON writer, without its string retry. A number
+// beyond float64 is kept as a string, as the decoder does for an untyped target.
 func decodeDeepObjectReference(values url.Values, obj any) error {
 	tree := make(map[string]any)
 	for k, vv := range values {
+		// A key is made valid UTF-8 first, as a JSON round trip makes it
+		buf, _ := json.Marshal(k)
+		_ = json.Unmarshal(buf, &k)
 		k = strings.ReplaceAll(k, "]", "")
 		k = strings.ReplaceAll(k, "[", ".")
 		segments := strings.Split(k, ".")
@@ -509,7 +773,12 @@ func decodeDeepObjectReference(values url.Values, obj any) error {
 				case v == "false":
 					node[seg] = false
 				case deepTestNumberRegexp.MatchString(v):
-					node[seg] = json.Number(v)
+					_, err := strconv.ParseFloat(v, 64)
+					if err != nil {
+						node[seg] = v
+					} else {
+						node[seg] = json.Number(v)
+					}
 				default:
 					node[seg] = v
 				}
@@ -561,6 +830,7 @@ func FuzzHttpx_DeepObject(f *testing.F) {
 		"q=\"\\\x01\n\t&r=\xff\xfe&s= <>&&t=-0.5e10&u=007&v=1.",
 		"k\x00=v&[=1&]=2&.=3&a..b=4&a[]=5",
 		"A=1&a=2&\xff=1&�=2",
+		"\xf4.0&\xf6.",
 	} {
 		f.Add(seed)
 	}

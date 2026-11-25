@@ -35,6 +35,9 @@ The string-name convention exists because Go does not allow struct tags on *func
 
 Last write wins. So a query-string argument can override a body field, which can override a path arg. This is deliberate but easy to forget when debugging "why did the query value take effect?"
 
+The query overrides the body one path at a time. Each argument sets only the value it names, so `m[k][y]=2` changes
+`y` in the body's `m["k"]` and keeps its other fields, and `tags[1]=b` replaces one element of the body's slice.
+
 ### `BodyReader` is the framework's reusable-buffered body
 
 `BodyReader` wraps a `[]byte` as both an `io.Reader` and `io.Closer`, plus exposes `Bytes()` and `Reset()`. It exists because the framework needs to:
@@ -119,51 +122,84 @@ resolved by precedence. The keys come from a Go map, so any overwrite rule would
 the same request differently from one call to the next, and a proxy or WAF in front may already have resolved the
 duplicate its own way. Once sorted, a key sits next to its extensions, so comparing neighbors catches every colliding
 pair. A repeated identical key (`a=1&a=2`) is not a conflict: `url.Values` holds its values in order and the last one
-wins, as with `url.Values.Get`. The check runs within one source, so the path < body < query precedence of
-`ReadInputPayload` is unchanged.
+wins, unlike `url.Values.Get`, which returns the first. The check runs within one source, so the path < body < query
+precedence of `ReadInputPayload` is unchanged.
 
-### Sequential integer keys decode as arrays, not objects
+Keys that differ only in case (`S=1&s=2`) are not conflicts either, though both reach the same struct field, since
+field names match regardless of case. The later key in sort order wins, as the later member does in a JSON body with
+the same two names. Map keys are case-sensitive, so only the target could tell the two cases apart, and the body
+accepts them.
 
-If a decoded sub-tree has keys exactly equal to `"0"`, `"1"`, ..., `"len-1"` (no gaps, contiguous from 0), it is converted to a slice rather than a map. So `x[0]=a&x[1]=b&x[2]=c` becomes `{"x": ["a","b","c"]}`, not `{"x": {"0":"a","1":"b","2":"c"}}`.
+### Sequential integer keys index a slice, and make an empty interface a slice
 
-A gap or out-of-range key disables the conversion for that sub-tree - `x[1]=b` alone produces a map, since "0" is missing. Nested sub-trees are evaluated independently.
+The target decides what a segment means: a struct field name, a map key, or a slice index. `m[0]=x` sets the key
+`"0"` in a map, and `x[0]=a&x[1]=b` sets elements of a slice. A slice grows one element at a time, so a new index
+must equal the slice's length: `x[1]=b` into an empty slice is a 400 rather than a slice with a zero element before
+`b`. That also keeps `x[1000000]=b` from allocating a million elements. A fixed-size array ignores the indexes
+beyond its length, as `encoding/json` does.
 
-### `DecodeDeepObject` writes the JSON itself, typed by the target
+Only an empty interface has no type to decide by. It becomes a slice when the keys under it are exactly the indexes
+`"0"`, `"1"`, ..., `"n-1"`, and a map otherwise, so `x[0]=a&x[1]=b&x[2]=c` decodes into `any` as `["a","b","c"]` and
+`x[1]=b` alone as `{"1":"b"}`. An interface that already holds a map or a slice keeps it and is updated in place.
 
-`DecodeDeepObject` turns the arguments into one JSON document and hands it to `json.Unmarshal`, so the target's own
-JSON behavior applies: tags, `UnmarshalJSON`, `UnmarshalText` and nested types. It normalizes and sorts the keys and
-writes the document straight into a buffer sized from the keys and values, rather than building a tree of maps and
-marshaling it. The sort goes segment by segment, digits first by numeric value. That makes the output deterministic,
-puts each key next to its extensions for the conflict check, and lists array indexes in order. An empty input returns
-at once, because every functional endpoint decodes its path arguments and its query string even when both are empty.
+### `DecodeDeepObject` sets each argument at its path
 
-The buffer is a plain allocation, not a pooled `mem` block, and each retry writes a new one. `json.Unmarshal` hands
-a target's `UnmarshalJSON` and `UnmarshalText` slices of the buffer. A method that keeps its input breaks their
-contract but is a common mistake, and with a pooled buffer it would hold bytes that a later request overwrites, one
-user's value turning into another's. Checking the target type for such methods cannot settle it: an interface field
-that holds a pointer decodes into the pointer's type, which the static type does not show. At query-string sizes the
-pool measured no faster, so it bought nothing for the risk. `TestHttpx_DeepObjectUnmarshalerKeepsInput` pins it.
+`DecodeDeepObject` sorts the normalized keys and walks the target with reflection, setting each argument at its own
+path. It does not build a JSON document of the arguments: `encoding/json` rebuilds a map value or an interface it
+decodes into, and decodes a slice to the document's length, so decoding the query as a document after the body would
+lose what the body set beside each argument. `m[k][y]=2` would drop `m["k"].x`, and `tags[0]=A` would cut a slice of
+three to one. The sort goes segment by segment, digits first by numeric value. It puts each key next to its
+extensions for the conflict check, groups the keys under one map value or slice element so they are set together,
+and lists slice indexes in order, which lets a slice grow one element at a time. An empty input returns at once,
+because every functional endpoint decodes its path arguments and its query string even when both are empty.
 
-A query value has no type of its own: `?x=42` may mean a number or the string `"42"`. A `true`, `false` or
-number-like value is written as a JSON string when its target takes a string (a string kind, a `[]byte`, a
-`TextUnmarshaler`, or a field with the `,string` option) and as a literal otherwise. `null` is always null and any
-other value is always a string. Number-like values are written verbatim, so large integers keep their precision. The
-target is found by walking the target type alongside the keys: struct fields by json tag name, including fields
-promoted from embedded structs, matched exactly and then regardless of case, and the element type of slices and maps.
-A value whose target is an interface, or a type with its own `UnmarshalJSON`, is written as a literal.
+The walk allocates nil pointers and creates nil maps on the way. Struct fields are matched as `encoding/json` matches
+the members of a body: by json tag or name, exactly and then regardless of case, including fields promoted from
+embedded structs and embedded non-struct types, with the shallowest field winning. A field promoted through a struct
+embedded twice at the same depth is ambiguous and is not set, and unknown fields are ignored. A field tagged
+`case:strict` matches only exactly when the engine honors that option: v2 does and the legacy engine does not, so
+the decoder asks the engine once, at startup, with a probe decode. Matching the body matters because the query
+overrides the same struct the body filled, and a field that only one of them can reach would surprise. A map value
+is not addressable, so the arguments under it are set in a copy that is stored back. A pointer held by an interface
+is followed, so `val[zip]=94110` sets the field of the struct the pointer leads to.
 
-The decision has to be made per value. Deciding per document, by retrying the whole document with every value as a
-string, fails as soon as one request mixes a number-like string with a number, such as `?zip=94110&count=5` into a
-string `Zip` and an int `Count`: the retry fixes `zip` and breaks `count`.
+A query value has no type of its own: `?x=42` may mean a number or the string `"42"`. The walk reaches the field the
+value sets, so the field's type decides. A string, bool, integer or float that does not decode itself is parsed
+directly: a string takes the value as it is, so a zip code needs no quoting, and a number, a bool or a `json.Number`
+must follow JSON syntax, as it would in a body. Any other type, and a type with its own `UnmarshalJSON` or
+`UnmarshalText`, is decoded by `encoding/json` from the value alone, as a JSON literal and then as a JSON string.
+That covers `time.Time`, `[]byte`, `json.RawMessage`, an interface, and a custom ID type whose `UnmarshalJSON` takes
+only a string. `null` sets the zero value of any type, clearing the value rather than leaving a non-nullable one as
+it was.
 
-The walk only approximates how `encoding/json` resolves fields. The v1 and v2 engines differ in the details
-(case-insensitive precedence, a struct embedded more than once, the `case:` and quoted-name tag options), and a build
-can select either engine, so the walk does not try to match one exactly. A wrong guess costs a retry rather than an
-error. An `*json.UnmarshalTypeError` names the rejected field in `Field` and the Go type that wanted it in `Type`, and
-the decoder switches the number-like and boolean values at that path between string and literal, then decodes again.
-The v2 engine reports the exact input path (`items.0.name`). The v1 engine reports struct names without indexes or map
-keys (`items.name`, `tags`), so a path also matches the values under it, and the match ignores case. Each retry
-changes at least one value, and there is at most one retry per argument.
+The `,string` tag option matters only to a string field. A number or bool field parses its value either way, but
+`encoding/json` writes a string field with the option as a quoted JSON string, so a generated client's GET request
+carries `code="94110"`, quotes included. A string field with the option therefore takes a value that is a JSON
+string without its quotes, and any other value as it is. `TestHttpx_InputPayloadQueryRoundTrip` sends such fields
+through `WriteInputPayload` and `ReadInputPayload`.
+
+Guessing the types from the outside was tried twice and dropped. A walk that guessed each value's type from the
+target and corrected wrong guesses from the path in a type error could not find every value: v2 leaves the path
+empty for an error from a type's own `UnmarshalJSON`, and v1 leaves out slice indexes and map keys. Checking each
+value alone against a zero value of the target, and then decoding one document, typed every value correctly but kept
+the document's replacement of map values and slices, and took five decodes for a request with a zip code.
+
+A type that decodes itself cannot be walked into. When arguments continue below one, such as `price[amount]=5` and
+`price[currency]=USD` for a `Money` type with its own `UnmarshalJSON`, they are written as one JSON object, `true`,
+`false`, `null` and numbers as literals and anything else as strings, and decoded into it.
+
+Each value that `encoding/json` decodes, and each object written for a type that decodes itself, gets a buffer of its
+own. `UnmarshalJSON` and `UnmarshalText` receive slices of it, and a method that keeps its input breaks their contract
+but is a common mistake. With a pooled or shared buffer it would hold bytes that a later value or request overwrites,
+one user's value turning into another's. `TestHttpx_DeepObjectUnmarshalerKeepsInput` pins it.
+
+Strings are valid UTF-8 after decoding, as they are after a JSON body. Keys are cleaned up before sorting, so two keys
+that differ only in invalid bytes collide in the conflict check rather than in the target, and a string value set
+directly has its invalid bytes replaced as `encoding/json` replaces them.
+
+`BenchmarkHttpx_DecodeDeepObject` measured about 240ns for two integers, 250ns for a zip code and an integer, and
+480ns for three arguments one of which is nested. A value that `encoding/json` decodes costs one or two decodes of
+that value alone. `TestHttpx_DeepObjectValueParsing` bounds the calls to a type's `UnmarshalJSON` at two per value.
 
 ### `SetPathValues` / `PathValues` round-trip uses Go 1.22 `r.PathValue`
 

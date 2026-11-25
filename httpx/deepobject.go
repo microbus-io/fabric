@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/internal/utils"
@@ -93,44 +94,40 @@ func encodeOne(prefix string, obj any, values url.Values) {
 
 // deepEntry is one argument of a deep object, with its name normalized to dot notation.
 type deepEntry struct {
-	key      string
-	val      string
-	mode     int8 // How a true, false or number value is written
-	asString bool // Whether the value was last written as a JSON string
+	key string
+	val string
 }
-
-// Modes of writing a true, false or number value
-const (
-	deepByTarget int8 = iota
-	deepAsString
-	deepAsLiteral
-)
 
 /*
 DecodeDeepObject decodes an object from a string representation with bracketed or dot-notation
 nested field names. For example, color[R]=100&color[G]=200&color[B]=150 or color.R=100&color.G=200.
-Maps whose keys are sequential integers starting from 0 are decoded as arrays. For example,
-x[0]=a&x[1]=b&x[2]=c is decoded as {"x":["a","b","c"]}.
 
-A value is decoded by the type of the field it targets: true, false and numbers decode as strings into string
-fields and as literals elsewhere, and null decodes as null. Only the last value of a repeated argument is used.
-Keys that name the same field in different notations, or a field that another key nests into, are rejected
-with a Bad Request error.
+Each argument sets only the value at its path, and leaves the rest of obj as it was: a map keeps its other keys and
+a slice its other elements. Struct fields are matched by their json tag or name, exactly and then regardless of case.
+A slice grows one element at a time, so a new index must equal the slice's length. An empty interface becomes a
+slice when its keys are the indexes 0 to n-1, and a map otherwise. For example, x[0]=a&x[1]=b&x[2]=c decodes into an
+empty interface as []any{"a", "b", "c"}.
+
+A value is parsed by the type it sets. Strings, numbers and bools are parsed directly. Any other type, and a type
+with its own UnmarshalJSON or UnmarshalText, is decoded by encoding/json, as a JSON literal and then as a JSON string.
+null sets the zero value. Only the last value of a repeated argument is used. Keys that name the same field in
+different notations, or a field that another key nests into, are rejected with a Bad Request error.
 */
 func DecodeDeepObject(values url.Values, obj any) error {
 	if len(values) == 0 {
 		return nil
 	}
+	v := reflect.ValueOf(obj)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		return errors.New("cannot decode into %T", obj)
+	}
 	entries := make([]deepEntry, 0, len(values))
-	size := 2
 	for k, vv := range values {
-		var v string
+		var val string
 		if len(vv) > 0 {
-			v = vv[len(vv)-1]
+			val = vv[len(vv)-1]
 		}
-		key, seps := normalizeDeepKey(k)
-		entries = append(entries, deepEntry{key: key, val: v})
-		size += len(key) + len(v) + 8 + 4*seps
+		entries = append(entries, deepEntry{key: normalizeDeepKey(validDeepString(k)), val: val})
 	}
 	slices.SortFunc(entries, func(a, b deepEntry) int {
 		return compareDeepKeys(a.key, b.key)
@@ -142,66 +139,212 @@ func DecodeDeepObject(values url.Values, obj any) error {
 			return errors.New("conflicting values for argument '%s'", prev, http.StatusBadRequest)
 		}
 	}
-	root := reflect.TypeOf(obj)
-	// Each retry rewrites at least one value whose JSON type the target rejected
-	for retries := 0; ; retries++ {
-		buf := make([]byte, 0, size)
-		buf = appendDeepLevel(buf, entries, 0, root)
-		err := json.Unmarshal(buf, obj)
+	return setDeepLevel(v.Elem(), entries, 0)
+}
+
+// setDeepLevel sets the entries, which share the path before pos, in v.
+func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		v = v.Elem()
+	}
+	if hasOwnDecoder(v.Type()) {
+		// A type that decodes itself takes the arguments under it as one JSON document
+		err := json.Unmarshal(appendDeepLevel(nil, entries, pos), v.Addr().Interface())
+		if err != nil {
+			return deepValueError(entries[0].key[:max(pos-1, 0)], v.Type())
+		}
+		return nil
+	}
+	switch v.Kind() {
+	case reflect.Struct:
+		fields := deepFieldsOf(v.Type())
+		for i := 0; i < len(entries); {
+			seg, end := deepSegment(entries[i].key, pos)
+			j := deepGroupEnd(entries, i, pos, seg)
+			f := fields.lookup(seg)
+			if f != nil {
+				fv, ok := deepFieldValue(v, f.index)
+				if !ok {
+					return deepValueError(entries[i].key[:end], v.Type())
+				}
+				err := setDeepChild(fv, entries[i:j], end, f.quoted)
+				if err != nil {
+					return err
+				}
+			}
+			i = j
+		}
+	case reflect.Map:
+		if v.IsNil() {
+			v.Set(reflect.MakeMap(v.Type()))
+		}
+		for i := 0; i < len(entries); {
+			seg, end := deepSegment(entries[i].key, pos)
+			j := deepGroupEnd(entries, i, pos, seg)
+			key, ok := deepMapKey(v.Type().Key(), seg)
+			if !ok {
+				return deepValueError(entries[i].key[:end], v.Type().Key())
+			}
+			// A map value is not addressable, so it is updated in a copy that is stored back
+			elem := reflect.New(v.Type().Elem()).Elem()
+			cur := v.MapIndex(key)
+			if cur.IsValid() {
+				elem.Set(cur)
+			}
+			err := setDeepChild(elem, entries[i:j], end, false)
+			if err != nil {
+				return err
+			}
+			v.SetMapIndex(key, elem)
+			i = j
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < len(entries); {
+			seg, end := deepSegment(entries[i].key, pos)
+			j := deepGroupEnd(entries, i, pos, seg)
+			index := -1
+			if seg == "0" || (isDigits(seg) && seg[0] != '0') {
+				index, _ = strconv.Atoi(seg)
+			}
+			if index < 0 || (v.Kind() == reflect.Slice && index > v.Len()) {
+				return errors.New("invalid index in argument '%s'", entries[i].key[:end], http.StatusBadRequest)
+			}
+			if v.Kind() == reflect.Slice && index == v.Len() {
+				v.Set(reflect.Append(v, reflect.Zero(v.Type().Elem())))
+			}
+			// Like encoding/json, an array ignores the elements beyond its length
+			if index < v.Len() {
+				err := setDeepChild(v.Index(index), entries[i:j], end, false)
+				if err != nil {
+					return err
+				}
+			}
+			i = j
+		}
+	case reflect.Interface:
+		if !v.IsNil() {
+			cur := v.Elem()
+			if cur.Kind() == reflect.Pointer && !cur.IsNil() {
+				return setDeepLevel(cur, entries, pos)
+			}
+			if cur.Kind() == reflect.Map || cur.Kind() == reflect.Slice {
+				c := reflect.New(cur.Type()).Elem()
+				c.Set(cur)
+				err := setDeepLevel(c, entries, pos)
+				v.Set(c)
+				return err
+			}
+		}
+		if v.NumMethod() != 0 {
+			return deepValueError(entries[0].key[:max(pos-1, 0)], v.Type())
+		}
+		c := reflect.New(deepAnyMapType).Elem()
+		if deepIsArray(entries, pos) {
+			c = reflect.New(deepAnySliceType).Elem()
+		}
+		err := setDeepLevel(c, entries, pos)
+		v.Set(c)
+		return err
+	default:
+		return deepValueError(entries[0].key[:max(pos-1, 0)], v.Type())
+	}
+	return nil
+}
+
+// setDeepChild sets the entries whose segment ending at end leads to v: a single value, or the entries under it.
+// Quoted marks a struct field with the string option.
+func setDeepChild(v reflect.Value, entries []deepEntry, end int, quoted bool) error {
+	if end == len(entries[0].key) {
+		return setDeepValue(v, &entries[0], quoted)
+	}
+	return setDeepLevel(v, entries, end+1)
+}
+
+// setDeepValue parses the value of an entry into v by the type of v. Quoted marks a struct field with the string
+// option, whose string value arrives as a JSON string.
+func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
+	if e.val == "null" {
+		v.SetZero()
+		return nil
+	}
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		v = v.Elem()
+	}
+	if !hasOwnDecoder(v.Type()) {
+		switch v.Kind() {
+		case reflect.String:
+			val := e.val
+			if quoted && len(val) >= 2 && val[0] == '"' {
+				var unquoted string
+				err := json.Unmarshal([]byte(val), &unquoted)
+				if err == nil {
+					val = unquoted
+				}
+			}
+			if v.Type() == jsonNumberType && !isJSONNumber(val) {
+				return deepValueError(e.key, v.Type())
+			}
+			v.SetString(validDeepString(val))
+			return nil
+		case reflect.Bool:
+			if e.val == "true" || e.val == "false" {
+				v.SetBool(e.val == "true")
+				return nil
+			}
+			return deepValueError(e.key, v.Type())
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			n, err := strconv.ParseInt(e.val, 10, v.Type().Bits())
+			if err != nil || !isJSONNumber(e.val) {
+				return deepValueError(e.key, v.Type())
+			}
+			v.SetInt(n)
+			return nil
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			n, err := strconv.ParseUint(e.val, 10, v.Type().Bits())
+			if err != nil || !isJSONNumber(e.val) {
+				return deepValueError(e.key, v.Type())
+			}
+			v.SetUint(n)
+			return nil
+		case reflect.Float32, reflect.Float64:
+			f, err := strconv.ParseFloat(e.val, v.Type().Bits())
+			if err != nil || !isJSONNumber(e.val) {
+				return deepValueError(e.key, v.Type())
+			}
+			v.SetFloat(f)
+			return nil
+		}
+	}
+	// encoding/json decodes any other type, from a fresh buffer that its unmarshalers may keep
+	target := v.Addr().Interface()
+	if isDeepLiteral(e.val) {
+		err := json.Unmarshal([]byte(e.val), target)
 		if err == nil {
 			return nil
 		}
-		var typeErr *json.UnmarshalTypeError
-		if retries >= len(entries) || !errors.As(err, &typeErr) || !retypeDeepEntries(entries, typeErr) {
-			return errors.Trace(err)
-		}
 	}
+	err := json.Unmarshal(appendJSONString(nil, e.val), target)
+	if err != nil {
+		return deepValueError(e.key, v.Type())
+	}
+	return nil
 }
 
-// retypeDeepEntries switches the true, false and number values at the path of a type error between a JSON string
-// and a literal, to match the Go type the error names. It reports whether any value changed.
-func retypeDeepEntries(entries []deepEntry, typeErr *json.UnmarshalTypeError) bool {
-	asString := takesString(typeErr.Type)
-	changed := false
-	for i := range entries {
-		e := &entries[i]
-		if e.asString == asString || !isDeepLiteral(e.val) || !deepPathMatches(e.key, typeErr.Field) {
-			continue
-		}
-		e.mode = deepAsLiteral
-		if asString {
-			e.mode = deepAsString
-		}
-		changed = true
-	}
-	return changed
+// deepValueError reports a value that the type at the path of an argument does not accept.
+func deepValueError(name string, t reflect.Type) error {
+	return errors.New("invalid value for argument '%s' of type %s", name, t, http.StatusBadRequest)
 }
 
-// deepPathMatches reports whether the field path of a type error refers to key, or to an object or array that
-// contains it, regardless of case.
-func deepPathMatches(key string, path string) bool {
-	if len(key) < len(path) || !strings.EqualFold(key[:len(path)], path) {
-		return false
-	}
-	return len(key) == len(path) || key[len(path)] == '.'
-}
-
-// normalizeDeepKey converts bracket notation a[b][c] to dot notation a.b.c and counts the separators.
-func normalizeDeepKey(k string) (key string, seps int) {
-	brackets := false
-	for i := range len(k) {
-		switch k[i] {
-		case '.':
-			seps++
-		case '[':
-			seps++
-			brackets = true
-		case ']':
-			brackets = true
-		}
-	}
-	if !brackets {
-		return k, seps
+// normalizeDeepKey converts bracket notation a[b][c] to dot notation a.b.c.
+func normalizeDeepKey(k string) string {
+	if strings.IndexAny(k, "[]") < 0 {
+		return k
 	}
 	var b strings.Builder
 	b.Grow(len(k))
@@ -214,7 +357,7 @@ func normalizeDeepKey(k string) (key string, seps int) {
 			b.WriteByte(k[i])
 		}
 	}
-	return b.String(), seps
+	return b.String()
 }
 
 // compareDeepKeys orders dot-notation keys segment by segment, a key before its extensions.
@@ -301,19 +444,22 @@ func deepGroupEnd(entries []deepEntry, i int, pos int, seg string) int {
 	return j
 }
 
-// appendDeepLevel writes the entries that share the prefix before pos as a JSON object, or as an array when their
-// segments at pos are the indexes 0 to n-1. The target type t directs how leaf values are written.
-func appendDeepLevel(buf []byte, entries []deepEntry, pos int, t reflect.Type) []byte {
-	t = derefType(t)
-	array := true
+// deepIsArray reports whether the segments at pos of the entries are the indexes 0 to n-1.
+func deepIsArray(entries []deepEntry, pos int) bool {
 	for i, n := 0, 0; i < len(entries); n++ {
 		seg, _ := deepSegment(entries[i].key, pos)
 		if !isDeepIndex(seg, n) {
-			array = false
-			break
+			return false
 		}
 		i = deepGroupEnd(entries, i, pos, seg)
 	}
+	return true
+}
+
+// appendDeepLevel writes the entries that share the prefix before pos as a JSON object, or as an array when their
+// segments at pos are the indexes 0 to n-1.
+func appendDeepLevel(buf []byte, entries []deepEntry, pos int) []byte {
+	array := deepIsArray(entries, pos)
 	if array {
 		buf = append(buf, '[')
 	} else {
@@ -329,11 +475,10 @@ func appendDeepLevel(buf []byte, entries []deepEntry, pos int, t reflect.Type) [
 			buf = appendJSONString(buf, seg)
 			buf = append(buf, ':')
 		}
-		childType, quoted := deepChildType(t, seg, array)
 		if end == len(entries[i].key) {
-			buf = appendDeepValue(buf, &entries[i], childType, quoted)
+			buf = appendDeepValue(buf, &entries[i])
 		} else {
-			buf = appendDeepLevel(buf, entries[i:j], end+1, childType)
+			buf = appendDeepLevel(buf, entries[i:j], end+1)
 		}
 		i = j
 	}
@@ -343,26 +488,13 @@ func appendDeepLevel(buf []byte, entries []deepEntry, pos int, t reflect.Type) [
 	return append(buf, '}')
 }
 
-// appendDeepValue writes a leaf value as a JSON literal, or as a JSON string when the target type takes a string.
-// A value that is not true, false, null or a number is always a JSON string.
-func appendDeepValue(buf []byte, e *deepEntry, t reflect.Type, quoted bool) []byte {
-	if e.val == "null" {
-		e.asString = false
-		return append(buf, "null"...)
+// appendDeepValue writes a leaf value: a true, false, null or number value as a JSON literal, and any other value as
+// a JSON string.
+func appendDeepValue(buf []byte, e *deepEntry) []byte {
+	if e.val == "null" || isDeepLiteral(e.val) {
+		return append(buf, e.val...)
 	}
-	e.asString = true
-	if isDeepLiteral(e.val) {
-		switch e.mode {
-		case deepAsLiteral:
-			e.asString = false
-		case deepByTarget:
-			e.asString = quoted || takesString(t)
-		}
-	}
-	if e.asString {
-		return appendJSONString(buf, e.val)
-	}
-	return append(buf, e.val...)
+	return appendJSONString(buf, e.val)
 }
 
 // isDeepLiteral reports whether v can be written as a JSON true, false or number.
@@ -372,75 +504,80 @@ func isDeepLiteral(v string) bool {
 
 var (
 	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	jsonNumberType      = reflect.TypeFor[json.Number]()
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+	deepAnyMapType      = reflect.TypeFor[map[string]any]()
+	deepAnySliceType    = reflect.TypeFor[[]any]()
 )
 
-// derefType strips pointers from t.
-func derefType(t reflect.Type) reflect.Type {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return t
+// hasOwnDecoder reports whether a pointer to t implements json.Unmarshaler or encoding.TextUnmarshaler.
+func hasOwnDecoder(t reflect.Type) bool {
+	pt := reflect.PointerTo(t)
+	return pt.Implements(jsonUnmarshalerType) || pt.Implements(textUnmarshalerType)
 }
 
-// takesString reports whether encoding/json decodes a value of type t only from a JSON string.
-func takesString(t reflect.Type) bool {
-	t = derefType(t)
-	if t == nil {
-		return false
+// validDeepString replaces the invalid UTF-8 in s as encoding/json does, so a string set directly matches the one a
+// JSON body would set.
+func validDeepString(s string) string {
+	if utf8.ValidString(s) {
+		return s
 	}
-	pt := reflect.PointerTo(t)
-	if pt.Implements(jsonUnmarshalerType) {
-		return false
+	var out string
+	err := json.Unmarshal(appendJSONString(nil, s), &out)
+	if err != nil {
+		return strings.ToValidUTF8(s, string(utf8.RuneError))
 	}
-	if pt.Implements(textUnmarshalerType) {
-		return true
+	return out
+}
+
+// deepMapKey converts a segment to a key of type kt, as encoding/json converts the name of a JSON object member.
+func deepMapKey(kt reflect.Type, seg string) (reflect.Value, bool) {
+	if reflect.PointerTo(kt).Implements(textUnmarshalerType) {
+		k := reflect.New(kt)
+		err := k.Interface().(encoding.TextUnmarshaler).UnmarshalText([]byte(seg))
+		return k.Elem(), err == nil
 	}
-	switch t.Kind() {
+	k := reflect.New(kt).Elem()
+	switch kt.Kind() {
 	case reflect.String:
-		return true
-	case reflect.Slice:
-		return t.Elem().Kind() == reflect.Uint8
-	}
-	return false
-}
-
-// deepChildType returns the type that a member named seg of a value of type t decodes into, and whether its field
-// has the string option. It returns nil when the type is unknown.
-func deepChildType(t reflect.Type, seg string, array bool) (reflect.Type, bool) {
-	if t == nil {
-		return nil, false
-	}
-	pt := reflect.PointerTo(t)
-	if pt.Implements(jsonUnmarshalerType) || pt.Implements(textUnmarshalerType) {
-		return nil, false
-	}
-	switch t.Kind() {
-	case reflect.Struct:
-		f := deepFieldsOf(t).lookup(seg)
-		if f == nil {
-			return nil, false
+		k.SetString(seg)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, err := strconv.ParseInt(seg, 10, kt.Bits())
+		if err != nil {
+			return k, false
 		}
-		return f.typ, f.quoted
-	case reflect.Map:
-		return t.Elem(), false
-	case reflect.Slice, reflect.Array:
-		if array {
-			return t.Elem(), false
+		k.SetInt(n)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		n, err := strconv.ParseUint(seg, 10, kt.Bits())
+		if err != nil {
+			return k, false
 		}
+		k.SetUint(n)
+	default:
+		return k, false
 	}
-	return nil, false
+	return k, true
 }
 
 // deepField is a struct field that a JSON object member decodes into.
 type deepField struct {
 	name   string
-	typ    reflect.Type
-	quoted bool
+	index  []int
 	tagged bool
-	depth  int
+	quoted bool // The string option on a bool, number or string field
+	strict bool // The case:strict option
 	order  int
 }
+
+// deepCaseStrict reports whether encoding/json honors the case:strict option. Its v2 engine does, and the legacy
+// engine ignores the option.
+var deepCaseStrict = func() bool {
+	var probe struct {
+		A int `json:"a,case:strict"`
+	}
+	_ = json.Unmarshal([]byte(`{"A":1}`), &probe)
+	return probe.A == 0
+}()
 
 // deepFields are the fields of a struct type, in breadth-first order.
 type deepFields struct {
@@ -451,14 +588,14 @@ type deepFields struct {
 var deepFieldsCache sync.Map // reflect.Type -> *deepFields
 
 // lookup finds the field that a JSON member name decodes into: an exact match, else the first field whose name
-// matches regardless of case.
+// matches regardless of case and that does not require its case.
 func (df *deepFields) lookup(name string) *deepField {
 	f := df.exact[name]
 	if f != nil {
 		return f
 	}
 	for i := range df.fields {
-		if strings.EqualFold(df.fields[i].name, name) {
+		if strings.EqualFold(df.fields[i].name, name) && !(df.fields[i].strict && deepCaseStrict) {
 			return &df.fields[i]
 		}
 	}
@@ -466,7 +603,9 @@ func (df *deepFields) lookup(name string) *deepField {
 }
 
 // deepFieldsOf resolves the fields of struct type t by json tag name, including the fields promoted from embedded
-// structs. Of the fields that share a name, only the shallowest survives, or the one tagged among the shallowest.
+// structs, as encoding/json does. Of the fields that share a name, only the shallowest survives, or the one tagged
+// among the shallowest. A field promoted from a struct embedded more than once at the same depth is ambiguous and
+// does not survive.
 func deepFieldsOf(t reflect.Type) *deepFields {
 	cached, ok := deepFieldsCache.Load(t)
 	if ok {
@@ -474,44 +613,69 @@ func deepFieldsOf(t reflect.Type) *deepFields {
 	}
 	type embedded struct {
 		typ   reflect.Type
-		depth int
+		index []int
+		count int // How many times the type is embedded at its depth
 	}
 	var fields []deepField
-	queue := []embedded{{typ: t}}
-	seen := map[reflect.Type]bool{t: true}
-	for q := 0; q < len(queue); q++ {
-		st := queue[q]
-		for i := range st.typ.NumField() {
-			sf := st.typ.Field(i)
-			tag := sf.Tag.Get("json")
-			if tag == "-" || (!sf.IsExported() && !sf.Anonymous) {
+	visited := map[reflect.Type]bool{}
+	next := []embedded{{typ: t, count: 1}}
+	for len(next) > 0 {
+		current := next
+		next = nil
+		queued := map[reflect.Type]int{} // Position in next
+		for _, st := range current {
+			if visited[st.typ] {
 				continue
 			}
-			name, opts, _ := strings.Cut(tag, ",")
-			ft := sf.Type
-			if ft.Kind() == reflect.Pointer && ft.Name() == "" {
-				ft = ft.Elem()
-			}
-			if sf.Anonymous && name == "" {
-				if ft.Kind() == reflect.Struct && !seen[ft] {
-					seen[ft] = true
-					queue = append(queue, embedded{typ: ft, depth: st.depth + 1})
+			visited[st.typ] = true
+			for i := range st.typ.NumField() {
+				sf := st.typ.Field(i)
+				tag := sf.Tag.Get("json")
+				if tag == "-" {
+					continue
 				}
-				continue
-			}
-			if !sf.IsExported() {
-				continue
-			}
-			f := deepField{name: name, typ: sf.Type, tagged: name != "", depth: st.depth, order: len(fields)}
-			if f.name == "" {
-				f.name = sf.Name
-			}
-			for opt := range strings.SplitSeq(opts, ",") {
-				if opt == "string" {
-					f.quoted = true
+				name, opts, _ := strings.Cut(tag, ",")
+				ft := sf.Type
+				if ft.Kind() == reflect.Pointer && ft.Name() == "" {
+					ft = ft.Elem()
+				}
+				index := append(slices.Clip(st.index), i)
+				if sf.Anonymous && name == "" && ft.Kind() == reflect.Struct {
+					k, ok := queued[ft]
+					if ok {
+						next[k].count++
+					} else {
+						queued[ft] = len(next)
+						next = append(next, embedded{typ: ft, index: index, count: 1})
+					}
+					continue
+				}
+				if !sf.IsExported() {
+					continue
+				}
+				f := deepField{name: name, index: index, tagged: name != "", order: len(fields)}
+				if f.name == "" {
+					f.name = sf.Name
+				}
+				for opt := range strings.SplitSeq(opts, ",") {
+					switch opt {
+					case "string":
+						switch ft.Kind() {
+						case reflect.Bool, reflect.String, reflect.Float32, reflect.Float64,
+							reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+							reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+							f.quoted = true
+						}
+					case "case:strict":
+						f.strict = true
+					}
+				}
+				fields = append(fields, f)
+				if st.count > 1 {
+					// A second copy makes the shallowest-field rule below drop the ambiguous field
+					fields = append(fields, f)
 				}
 			}
-			fields = append(fields, f)
 		}
 	}
 	slices.SortFunc(fields, func(a, b deepField) int {
@@ -519,7 +683,7 @@ func deepFieldsOf(t reflect.Type) *deepFields {
 		if c != 0 {
 			return c
 		}
-		c = cmp.Compare(a.depth, b.depth)
+		c = cmp.Compare(len(a.index), len(b.index))
 		if c != 0 {
 			return c
 		}
@@ -537,7 +701,7 @@ func deepFieldsOf(t reflect.Type) *deepFields {
 		for j < len(fields) && fields[j].name == fields[i].name {
 			j++
 		}
-		if j-i == 1 || fields[i].depth != fields[i+1].depth || fields[i].tagged != fields[i+1].tagged {
+		if j-i == 1 || len(fields[i].index) != len(fields[i+1].index) || fields[i].tagged != fields[i+1].tagged {
 			out = append(out, fields[i])
 		}
 		i = j
@@ -552,6 +716,24 @@ func deepFieldsOf(t reflect.Type) *deepFields {
 	}
 	actual, _ := deepFieldsCache.LoadOrStore(t, df)
 	return actual.(*deepFields)
+}
+
+// deepFieldValue returns the field of struct v at index, allocating the embedded struct pointers on the way. It
+// reports false for a nil pointer to an unexported embedded struct, which cannot be allocated.
+func deepFieldValue(v reflect.Value, index []int) (reflect.Value, bool) {
+	for i, x := range index {
+		if i > 0 && v.Kind() == reflect.Pointer {
+			if v.IsNil() {
+				if !v.CanSet() {
+					return v, false
+				}
+				v.Set(reflect.New(v.Type().Elem()))
+			}
+			v = v.Elem()
+		}
+		v = v.Field(x)
+	}
+	return v, true
 }
 
 // isJSONNumber reports whether s is a number in JSON syntax.

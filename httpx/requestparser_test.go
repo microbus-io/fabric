@@ -230,12 +230,16 @@ func TestHttpx_InputPayloadQueryRoundTrip(t *testing.T) {
 	assert := testarossa.For(t)
 
 	type In struct {
-		Zip   string `json:"zip,omitzero"`
-		Count int    `json:"count,omitzero"`
-		On    bool   `json:"on,omitzero"`
-		Label string `json:"label,omitzero"`
+		Zip    string  `json:"zip,omitzero"`
+		Count  int     `json:"count,omitzero"`
+		On     bool    `json:"on,omitzero"`
+		Label  string  `json:"label,omitzero"`
+		Code   string  `json:"code,string,omitzero"`
+		PCode  *string `json:"pcode,string,omitzero"`
+		Amount int     `json:"amount,string,omitzero"`
 	}
-	sent := In{Zip: "94110", Count: 5, On: true, Label: "true"}
+	pcode := "02134"
+	sent := In{Zip: "94110", Count: 5, On: true, Label: "true", Code: "94110", PCode: &pcode, Amount: 7}
 	query, _, err := WriteInputPayload(http.MethodGet, &sent)
 	if !assert.NoError(err) {
 		return
