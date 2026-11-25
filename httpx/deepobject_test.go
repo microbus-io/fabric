@@ -17,8 +17,13 @@ limitations under the License.
 package httpx
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,5 +324,255 @@ func TestHttpx_DeepObjectNesting(t *testing.T) {
 		assert.Equal(1, data.X.Y.C)
 		assert.Equal(2, data.X.Y.D)
 		assert.Equal("str", data.S)
+	}
+}
+
+type deepTestVersion struct {
+	Major int
+	Minor int
+}
+
+func (v *deepTestVersion) UnmarshalText(b []byte) error {
+	major, minor, _ := strings.Cut(string(b), ".")
+	var err error
+	v.Major, err = strconv.Atoi(major)
+	if err != nil {
+		return err
+	}
+	v.Minor, err = strconv.Atoi(minor)
+	return err
+}
+
+type deepTestBase struct {
+	Code string `json:"code"`
+}
+
+func TestHttpx_DeepObjectTargetTypes(t *testing.T) {
+	t.Parallel()
+
+	type Item struct {
+		Name string `json:"name"`
+		Qty  int    `json:"qty"`
+	}
+	type In struct {
+		deepTestBase
+		Zip     string            `json:"zip"`
+		Count   int               `json:"count"`
+		Flag    string            `json:"flag"`
+		On      bool              `json:"on"`
+		Tags    []string          `json:"tags"`
+		Nums    []int             `json:"nums"`
+		M       map[string]string `json:"m"`
+		Bytes   []byte            `json:"bytes"`
+		Quoted  int               `json:"quoted,string"`
+		Version deepTestVersion   `json:"version"`
+		Ptr     *string           `json:"ptr"`
+		Raw     json.RawMessage   `json:"raw"`
+		Any     any               `json:"any"`
+		Items   []Item            `json:"items"`
+	}
+	assert := testarossa.For(t)
+	var in In
+	err := DecodeDeepObject(url.Values{
+		"ZIP":           {"94110"},
+		"count":         {"5"},
+		"flag":          {"true"},
+		"on":            {"true"},
+		"tags[0]":       {"1"},
+		"tags[1]":       {"a"},
+		"nums[0]":       {"7"},
+		"m[k]":          {"3"},
+		"bytes":         {"1234"},
+		"quoted":        {"9"},
+		"version":       {"1.2"},
+		"ptr":           {"7"},
+		"raw":           {"5"},
+		"any":           {"5"},
+		"code":          {"12"},
+		"items[0].name": {"1"},
+		"items[0].qty":  {"2"},
+	}, &in)
+	if assert.NoError(err) {
+		assert.Equal("94110", in.Zip)
+		assert.Equal(5, in.Count)
+		assert.Equal("true", in.Flag)
+		assert.Equal(true, in.On)
+		assert.Equal([]string{"1", "a"}, in.Tags)
+		assert.Equal([]int{7}, in.Nums)
+		assert.Equal(map[string]string{"k": "3"}, in.M)
+		assert.Equal([]byte{0xd7, 0x6d, 0xf8}, in.Bytes)
+		assert.Equal(9, in.Quoted)
+		assert.Equal(deepTestVersion{Major: 1, Minor: 2}, in.Version)
+		if assert.NotNil(in.Ptr) {
+			assert.Equal("7", *in.Ptr)
+		}
+		assert.Equal(json.RawMessage("5"), in.Raw)
+		assert.Equal(float64(5), in.Any)
+		assert.Equal("12", in.Code)
+		assert.Equal([]Item{{Name: "1", Qty: 2}}, in.Items)
+	}
+
+	var nulls In
+	err = DecodeDeepObject(url.Values{"ptr": {"null"}, "zip": {"null"}}, &nulls)
+	if assert.NoError(err) {
+		assert.Nil(nulls.Ptr)
+		assert.Equal("", nulls.Zip)
+	}
+
+	for _, value := range []string{"abc", "1.5", ""} {
+		var bad In
+		err = DecodeDeepObject(url.Values{"count": {value}, "zip": {"94110"}}, &bad)
+		assert.Error(err, value)
+	}
+}
+
+func TestHttpx_DeepObjectRetype(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// The interface hides the target type, so only the type error reveals that zip takes a string
+	var target struct {
+		Zip string `json:"zip"`
+	}
+	in := struct {
+		Val   any `json:"val"`
+		Count int `json:"count"`
+	}{Val: &target}
+	err := DecodeDeepObject(url.Values{"val[zip]": {"94110"}, "count": {"5"}}, &in)
+	if assert.NoError(err) {
+		assert.Equal("94110", target.Zip)
+		assert.Equal(5, in.Count)
+	}
+}
+
+var deepTestNumberRegexp = regexp.MustCompile(`^(\-?)(0|([1-9][0-9]*))(\.[0-9]+)?([eE][\+\-]?[0-9]+)?$`)
+
+// decodeDeepObjectReference is the decoder that preceded the direct JSON writer, without its string retry.
+func decodeDeepObjectReference(values url.Values, obj any) error {
+	tree := make(map[string]any)
+	for k, vv := range values {
+		k = strings.ReplaceAll(k, "]", "")
+		k = strings.ReplaceAll(k, "[", ".")
+		segments := strings.Split(k, ".")
+		v := vv[len(vv)-1]
+		node := tree
+		for i, seg := range segments {
+			leaf := i == len(segments)-1
+			cur, exists := node[seg]
+			next, isMap := cur.(map[string]any)
+			if exists && (leaf || !isMap) {
+				return errors.New("conflict")
+			}
+			if leaf {
+				switch {
+				case v == "null":
+					node[seg] = nil
+				case v == "true":
+					node[seg] = true
+				case v == "false":
+					node[seg] = false
+				case deepTestNumberRegexp.MatchString(v):
+					node[seg] = json.Number(v)
+				default:
+					node[seg] = v
+				}
+			} else {
+				if !exists {
+					next = make(map[string]any)
+					node[seg] = next
+				}
+				node = next
+			}
+		}
+	}
+	var toSlices func(v any) any
+	toSlices = func(v any) any {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return v
+		}
+		for k, child := range m {
+			m[k] = toSlices(child)
+		}
+		for i := range len(m) {
+			_, ok := m[strconv.Itoa(i)]
+			if !ok {
+				return m
+			}
+		}
+		s := make([]any, len(m))
+		for i := range s {
+			s[i] = m[strconv.Itoa(i)]
+		}
+		return s
+	}
+	buf, err := json.Marshal(toSlices(tree))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(buf, obj)
+}
+
+func FuzzHttpx_DeepObject(f *testing.F) {
+	for _, seed := range []string{
+		"a=1&b=x",
+		"a[b]=1&a.c=2&a[d][e]=null",
+		"x[0]=a&x[1]=b&x[2]=c",
+		"x.1=a&x.0=b&x.10=c",
+		"0=a&1=b",
+		"a=1&a[b]=2",
+		"q=\"\\\x01\n\t&r=\xff\xfe&s= <>&&t=-0.5e10&u=007&v=1.",
+		"k\x00=v&[=1&]=2&.=3&a..b=4&a[]=5",
+		"A=1&a=2&\xff=1&�=2",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, query string) {
+		values := url.Values{}
+		for pair := range strings.SplitSeq(query, "&") {
+			k, v, _ := strings.Cut(pair, "=")
+			values.Add(k, v)
+			if isJSONNumber(v) != deepTestNumberRegexp.MatchString(v) {
+				t.Fatalf("number check disagrees on %q", v)
+			}
+		}
+		var got, want any
+		errGot := DecodeDeepObject(values, &got)
+		errWant := decodeDeepObjectReference(values, &want)
+		if (errGot == nil) != (errWant == nil) {
+			t.Fatalf("error mismatch: got %v, want %v", errGot, errWant)
+		}
+		if errGot == nil && !reflect.DeepEqual(got, want) {
+			t.Fatalf("result mismatch:\n got %#v\nwant %#v", got, want)
+		}
+	})
+}
+
+func BenchmarkHttpx_DecodeDeepObject(b *testing.B) {
+	type In struct {
+		X   int    `json:"x"`
+		Y   int    `json:"y"`
+		Zip string `json:"zip"`
+		A   struct {
+			B int    `json:"b"`
+			C string `json:"c"`
+		} `json:"a"`
+	}
+	for _, bench := range []struct {
+		name   string
+		values url.Values
+	}{
+		{"empty", nil},
+		{"flat", url.Values{"x": {"5"}, "y": {"6"}}},
+		{"nested", url.Values{"a[b]": {"1"}, "a.c": {"hi"}, "x": {"5"}}},
+		{"numeric_string", url.Values{"zip": {"94110"}, "x": {"5"}}},
+	} {
+		b.Run(bench.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				var in In
+				_ = DecodeDeepObject(bench.values, &in)
+			}
+		})
 	}
 }

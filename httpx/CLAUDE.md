@@ -108,9 +108,10 @@ Because the two notations are aliases, two distinct keys can name the same field
 a field that another key nests into (`a=1&a[b]=2`). Either is rejected with a 400 that names the field, rather than
 resolved by precedence. The keys come from a Go map, so any overwrite rule would depend on iteration order and decode
 the same request differently from one call to the next, and a proxy or WAF in front may already have resolved the
-duplicate its own way. Rejection catches every colliding pair whichever key is visited first. A repeated identical key
-(`a=1&a=2`) is not a conflict: `url.Values` holds its values in order and the last one wins, as with `url.Values.Get`.
-The check runs within one source, so the path < body < query precedence of `ReadInputPayload` is unchanged.
+duplicate its own way. Once sorted, a key sits next to its extensions, so comparing neighbors catches every colliding
+pair. A repeated identical key (`a=1&a=2`) is not a conflict: `url.Values` holds its values in order and the last one
+wins, as with `url.Values.Get`. The check runs within one source, so the path < body < query precedence of
+`ReadInputPayload` is unchanged.
 
 ### Sequential integer keys decode as arrays, not objects
 
@@ -118,13 +119,36 @@ If a decoded sub-tree has keys exactly equal to `"0"`, `"1"`, ..., `"len-1"` (no
 
 A gap or out-of-range key disables the conversion for that sub-tree - `x[1]=b` alone produces a map, since "0" is missing. Nested sub-trees are evaluated independently.
 
-### Two-pass type fallback in `DecodeDeepObject`
+### `DecodeDeepObject` writes the JSON itself, typed by the target
 
-`detectValue` infers a type per query value: `null` → nil, `true`/`false` → bool, JSON-number-looking strings → `json.Number`, else string. The decoded tree is JSON-marshalled, then unmarshalled into the user's struct.
+`DecodeDeepObject` turns the arguments into one JSON document and hands it to `json.Unmarshal`, so the target's own
+JSON behavior applies: tags, `UnmarshalJSON`, `UnmarshalText` and nested types. It normalizes and sorts the keys and
+writes the document straight into a `mem` buffer sized from the keys and values, rather than building a tree of maps
+and marshaling it. The sort goes segment by segment, digits first by numeric value. That makes the output
+deterministic, puts each key next to its extensions for the conflict check, and lists array indexes in order. An
+empty input returns at once, because every functional endpoint decodes its path arguments and its query string even
+when both are empty. `json.Unmarshal` copies whatever it keeps, so the buffer is freed as soon as it returns.
 
-If unmarshal fails with `*json.UnmarshalTypeError` (e.g., decoded a number but the target field is a string), the decoder retries with *all* leaf values forced to strings (`leafsToStrings`). This means a target field that's typed as `string` will receive `"42"` even if the URL had `?x=42`. The cost is one wasted marshal/unmarshal round-trip on the mismatch path; the benefit is that user types don't need to match query-string literal types.
+A query value has no type of its own: `?x=42` may mean a number or the string `"42"`. A `true`, `false` or
+number-like value is written as a JSON string when its target takes a string (a string kind, a `[]byte`, a
+`TextUnmarshaler`, or a field with the `,string` option) and as a literal otherwise. `null` is always null and any
+other value is always a string. Number-like values are written verbatim, so large integers keep their precision. The
+target is found by walking the target type alongside the keys: struct fields by json tag name, including fields
+promoted from embedded structs, matched exactly and then regardless of case, and the element type of slices and maps.
+A value whose target is an interface, or a type with its own `UnmarshalJSON`, is written as a literal.
 
-`json.Number` is used (rather than `float64`) per the in-code comment: *"to preserve precision through marshal/unmarshal."* Avoids the IEEE-754 round-trip that would clobber large integers.
+The decision has to be made per value. Deciding per document, by retrying the whole document with every value as a
+string, fails as soon as one request mixes a number-like string with a number, such as `?zip=94110&count=5` into a
+string `Zip` and an int `Count`: the retry fixes `zip` and breaks `count`.
+
+The walk only approximates how `encoding/json` resolves fields. The v1 and v2 engines differ in the details
+(case-insensitive precedence, a struct embedded more than once, the `case:` and quoted-name tag options), and a build
+can select either engine, so the walk does not try to match one exactly. A wrong guess costs a retry rather than an
+error. An `*json.UnmarshalTypeError` names the rejected field in `Field` and the Go type that wanted it in `Type`, and
+the decoder switches the number-like and boolean values at that path between string and literal, then decodes again.
+The v2 engine reports the exact input path (`items.0.name`). The v1 engine reports struct names without indexes or map
+keys (`items.name`, `tags`), so a path also matches the values under it, and the match ignores case. Each retry
+changes at least one value, and there is at most one retry per argument.
 
 ### `SetPathValues` / `PathValues` round-trip uses Go 1.22 `r.PathValue`
 

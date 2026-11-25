@@ -225,6 +225,29 @@ func TestHttpx_ReadInputPayloadArgumentErrors(t *testing.T) {
 	}
 }
 
+func TestHttpx_InputPayloadQueryRoundTrip(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type In struct {
+		Zip   string `json:"zip,omitzero"`
+		Count int    `json:"count,omitzero"`
+		On    bool   `json:"on,omitzero"`
+		Label string `json:"label,omitzero"`
+	}
+	sent := In{Zip: "94110", Count: 5, On: true, Label: "true"}
+	query, _, err := WriteInputPayload(http.MethodGet, &sent)
+	if !assert.NoError(err) {
+		return
+	}
+	r := httptest.NewRequest(http.MethodGet, "/path?"+query.Encode(), nil)
+	var received In
+	err = ReadInputPayload(r, "/path", &received)
+	if assert.NoError(err) {
+		assert.Equal(sent, received)
+	}
+}
+
 func TestHttpx_ParseRequestBodyEmptyJSON(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
