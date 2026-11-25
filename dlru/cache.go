@@ -72,6 +72,10 @@ const faultStaleGen = "staleGen"
 // replica so the previous-generation retry path can be exercised in tests.
 const faultSkipOffload = "skipOffload"
 
+// faultLegacyStore, when armed, makes the next hard store with a mismatching generation draw an unmarked 417
+// without being applied, as an owner on an earlier release does, so tests can play a rolling upgrade.
+const faultLegacyStore = "legacyStore"
+
 // checkpointOffloadBeforeStore fires in offload just before a displaced key's soft store is sent to its
 // new owner - the key is still held locally and nothing has been deleted yet, so a test can observe the
 // cache mid-shed. Free in production (the seams are disabled).
@@ -86,6 +90,10 @@ const checkpointAfterRoute = "afterRoute"
 
 // checkpointBeforeInvalidateKey fires before a broadcast invalidation deletes a replica's local copy.
 const checkpointBeforeInvalidateKey = "beforeInvalidateKey"
+
+// appliedHeader marks a hard store's 417 response as applied, which tells it apart from the rejection of an earlier
+// release.
+const appliedHeader = "Dlru-Applied"
 
 // defaultOffloadDuration caps how long offload runs, both when shedding everything on shutdown and
 // when shedding displaced keys to a new joiner. It is kept short so Close does not linger. The
@@ -701,8 +709,8 @@ func (c *Cache) handleDelete(w http.ResponseWriter, r *http.Request) error {
 
 // handleStore stores an element routed to this replica. A soft store is gated on the generation and
 // dropped with 417 on a mismatch. A hard store is placed by this replica's current membership view,
-// kept if this replica owns the key and forwarded to the owner otherwise; a 417 then only tells the
-// caller that its generation is stale.
+// kept if this replica owns the key and forwarded to the owner otherwise; a 417 then carries the applied
+// header and only tells the caller that its generation is stale.
 func (c *Cache) handleStore(w http.ResponseWriter, r *http.Request) error {
 	key := r.URL.Query().Get("key")
 	if key == "" {
@@ -713,7 +721,7 @@ func (c *Cache) handleStore(w http.ResponseWriter, r *http.Request) error {
 		c.triggerDiscover()
 	}
 	soft := r.URL.Query().Get("soft") == "true"
-	if soft && !genMatches {
+	if !genMatches && (soft || c.seams.IsFault(faultLegacyStore)) {
 		w.WriteHeader(http.StatusExpectationFailed)
 		return nil
 	}
@@ -730,6 +738,7 @@ func (c *Cache) handleStore(w http.ResponseWriter, r *http.Request) error {
 		return errors.Trace(err)
 	}
 	if !genMatches {
+		w.Header().Set(appliedHeader, "true")
 		w.WriteHeader(http.StatusExpectationFailed)
 	}
 	return nil
@@ -982,8 +991,12 @@ func (c *Cache) sendStore(ctx context.Context, owner, key, gen string, value []b
 		return errors.Trace(err)
 	}
 	if res.StatusCode == http.StatusExpectationFailed {
-		c.svc.LogDebug(ctx, "Cache store stamped with a stale generation", "key", key)
 		c.triggerDiscover()
+		if res.Header.Get(appliedHeader) == "" {
+			// An owner on an earlier release rejects the store without applying it
+			return c.broadcastInvalidateKey(ctx, key, "")
+		}
+		c.svc.LogDebug(ctx, "Cache store stamped with a stale generation", "key", key)
 	}
 	return nil
 }
@@ -1193,7 +1206,7 @@ func (c *Cache) broadcastInvalidateKey(ctx context.Context, key string, unreacha
 }
 
 // invalidateAt deletes and tombstones one key at the given replica through an addressed request that
-// does not broadcast again. A replica that does not ack cannot hold the key, so that counts as done.
+// does not broadcast again. A replica that does not ack is taken to have left, so that counts as done.
 func (c *Cache) invalidateAt(ctx context.Context, id, key string) error {
 	if id == c.svc.ID() {
 		c.invalidateLocal(key)

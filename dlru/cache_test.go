@@ -255,6 +255,41 @@ func TestDLRU_GenerationGate(t *testing.T) {
 	assert.Equal("v", string(val))
 }
 
+// TestDLRU_LegacyOwnerRejectsStore plays an owner on an earlier release, which rejects a stale-generation hard
+// store with a 417 without applying it. The caller must not take that 417 for an applied store, which would leave
+// the earlier value serving.
+func TestDLRU_LegacyOwnerRejectsStore(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+
+	alpha := startConn(t, ctx, "legacystore.dlru")
+	defer alpha.Shutdown(ctx)
+	alphaCache := newCache(t, ctx, alpha)
+	defer alphaCache.Close(ctx)
+	beta := startConn(t, ctx, "legacystore.dlru")
+	defer beta.Shutdown(ctx)
+	betaCache := newCache(t, ctx, beta)
+	defer betaCache.Close(ctx)
+	converge(t, alphaCache, betaCache)
+
+	key := keyOwnedBy(alphaCache, "legacy", beta.ID())
+	err := alphaCache.Store(ctx, key, []byte("V1"))
+	assert.NoError(err)
+
+	betaCache.Seams().Inject(dlru.FaultLegacyStore)
+	alphaCache.Seams().Inject(dlru.FaultStaleGen)
+	err = alphaCache.Store(ctx, key, []byte("V2"))
+	assert.NoError(err)
+
+	// The rejected store invalidates the key, so V1 is not served
+	_, ok := betaCache.LocalCache().Load(key)
+	assert.False(ok)
+	val, ok, err := alphaCache.Load(ctx, key)
+	assert.NoError(err)
+	assert.False(ok, "loaded %q", string(val))
+}
+
 func TestDLRU_OffloadOnShutdown(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

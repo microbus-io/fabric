@@ -31,6 +31,10 @@ const FaultStaleGen = faultStaleGen
 // FaultSkipOffload is the fault that makes offload return without shedding. Test-only.
 const FaultSkipOffload = faultSkipOffload
 
+// FaultLegacyStore is the fault that makes the next stale-generation hard store draw an unmarked 417 without
+// being applied, as on an earlier release. Test-only.
+const FaultLegacyStore = faultLegacyStore
+
 // CheckpointOffloadBeforeStore fires in offload before a displaced key's soft store. Test-only.
 const CheckpointOffloadBeforeStore = checkpointOffloadBeforeStore
 

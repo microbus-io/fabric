@@ -56,6 +56,12 @@ either order. If the forward reaches a replica that also lacks ownership, or an 
 single-key broadcast invalidates the key on the responding replicas. A hard store's `417` asks the caller to
 rediscover membership after the request has been handled.
 
+That `417` carries a `Dlru-Applied` header, because an owner on a release before this placement rejects a
+stale-generation hard store with a `417` and does not apply it. A caller that gets a `417` without the header
+invalidates the key, as it does when an owner does not ack. Taking every `417` as applied would bring back, for the
+length of a rolling upgrade, the stale serve that placing writes by the recipient's view removes, and an upgrade is
+when membership changes most.
+
 A caller that sees a handoff for the key broadcasts a `Delete` immediately. Otherwise it sends the delete to the
 owner. The recipient uses its current view and broadcasts if it sees a handoff or no longer owns the key. It makes
 that decision under the same membership lock as a local delete. Each receiver applies the broadcast locally once.
@@ -75,6 +81,11 @@ which rejects the action but handles an addressed delete. Failures at other repl
 failing the operation, so one unhealthy or older replica cannot fail every invalidation during a rolling deploy. A
 replica that is neither owner nor previous owner and misses the broadcast keeps no tombstone. It can hold a copy
 only if the key changed owners twice within the window, the depth limit below.
+
+An owner that applied the broadcast but whose confirmation was lost gets the addressed delete too, and applies the
+invalidation a second time. A value refilled in between is erased. That is a miss, not a stale serve: the refill is
+newer than the invalidation, and nothing older comes back. Applying each invalidation once would take an ID that
+every replica remembers for the window, which is state kept to save one miss.
 
 ### Previous-generation retry covers the ownership handoff
 
@@ -165,6 +176,8 @@ same knob defines the overlap window used by the gate and the previous-generatio
 
 If an addressed request gets no ack, the connector reports a 404. A `Load` treats it as a miss. A `Store` or
 `Delete` broadcasts a single-key invalidation because the unavailable owner might have already handed the key off.
+The unavailable owner itself is taken to have left, with its copy, which holds for a crash but not for a replica
+that was only cut off (see the failure boundary below).
 The caller signals the discovery loop to re-derive membership immediately. The signal is coalesced
 through a capacity-1 channel, so a burst of timeouts to a departed owner queues at most one re-derivation. A 417
 gen-mismatch triggers the same signal: mid-transition it is redundant (the caller converges through the join and
@@ -181,6 +194,15 @@ generation, and computes different owners, so the same key can be written indepe
 split-brain). The cache does not attempt to prevent this - preventing it would require the coordination the design
 deliberately avoids - and it is CAP-unavoidable for an available cache. Cache only what you can afford to lose and
 recompute.
+
+A replica that is alive but unreachable for a while is a small partition, and the cache treats it as a crash. An
+addressed store, delete, or invalidation that gets no ack counts as done, on the assumption that the replica is gone
+and its copy with it. A replica that was only cut off, for example while its NATS connection was down, missed the
+operation and keeps the earlier value. Once it is reachable again, every replica that still lists it routes the key
+to it, so a `Store` or `Delete` that returned without error is followed by the earlier value. Dropping the replica
+from the caller's membership does not prevent this, since the other replicas keep listing it. Failing the operation
+instead would not tell a crash from a cut-off either, and would fail every store and delete of a crashed or
+restarted replica's keys until the transition window passes, through every rolling deploy.
 
 ### Subscriptions are owned by the cache; Close unsubscribes before offloading
 
@@ -241,7 +263,8 @@ delete-on-shed, prev-gen retry) does not change if they are added.
 
 The cache embeds a `seamster.Seamster` (inert in production). Faults make a site misbehave: `skipLeave` (drop the
 departure announcement, exercising periodic rediscovery), `staleGen` (stamp a mismatching generation, exercising the
-gate), and `skipOffload` (skip shedding, parking a stale copy on the old owner for previous-generation tests).
+gate), `skipOffload` (skip shedding, parking a stale copy on the old owner for previous-generation tests), and
+`legacyStore` (reject a stale-generation hard store as an earlier release does, for rolling-upgrade tests).
 Checkpoints pause a precise interleaving. `offloadBeforeStore` pauses a shed just before a displaced key ships.
 `afterRoute` pauses a `Store` or `Delete` after choosing its owner. `beforeSend` pauses a hard store before
 it is sent, including a forward. `beforeInvalidateKey` pauses a broadcast recipient before its local delete.
