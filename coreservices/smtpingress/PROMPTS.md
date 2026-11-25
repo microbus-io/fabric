@@ -6,9 +6,9 @@ The service embeds a `go-guerrilla` SMTP daemon (`github.com/phires/go-guerrilla
 
 The daemon's Logrus output is diverted to the Microbus logger via a `logHook` (implementing `logrus.Hook`) that bridges all six logrus levels to the appropriate `svc.Log*` calls, mapping logrus fields to `slog` name=value pairs.
 
-Register a custom backend processor named `"MessageProcessor"` that intercepts each `TaskSaveMail` event. In the processor, create an OpenTelemetry root span using `svc.StartSpan(svc.Lifetime(), ":"+port, trc.Server())`. Parse the raw email with `letters.ParseEmail` (`github.com/mnako/letters`), log the message ID and date, then multicast `OnIncomingEmail` to all subscribers. Only attach request attributes to the span in `LOCAL` deployment or on error. Force-trace on error.
+Register a custom backend processor named `"MessageProcessor"` that intercepts each `TaskSaveMail` event. In the processor, create an OpenTelemetry root span using `svc.StartSpan(svc.Lifetime(), ":"+port, trc.Server())`. Parse the raw email with `letters.ParseEmail` (`github.com/go-letters/letters`), log the message ID and date, then multicast `OnIncomingEmail` to all subscribers. Reply with a fixed `554 5.6.0` when the message cannot be parsed and a fixed `451 4.3.0` when any subscriber returns an error or the processor panics, never with the error text; no responses at all still accepts the message. Only attach request attributes to the span in `LOCAL` deployment or on error. Force-trace on error.
 
-The `Email` type in `smtpingressapi` is a type alias for `letters.Email` (the parsed email struct from the `mnako/letters` library).
+The `Email` type in `smtpingressapi` is a type alias for `letters.Email` (the parsed email struct from the `go-letters/letters` library).
 
 Before starting the daemon, format each of go-guerrilla's shared `response.Canned` replies once by calling `String()` on every field, guarded by a package-level `sync.Once`. The library caches a reply's text on first use without synchronization, so concurrent first replies would otherwise race.
 

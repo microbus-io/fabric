@@ -18,7 +18,6 @@ package smtpingress
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"reflect"
@@ -40,6 +39,12 @@ import (
 )
 
 const processorName = "MessageProcessor"
+
+// SMTP replies to a message that is not accepted. They carry no internal detail.
+const (
+	replyUnparseable      = "554 5.6.0 Error: message could not be parsed"
+	replyTemporaryFailure = "451 4.3.0 Error: temporary failure, try again later"
+)
 
 var warmRepliesOnce sync.Once
 
@@ -180,7 +185,10 @@ func (svc *Service) startDaemon(ctx context.Context) (err error) {
 						svc.ForceTrace(ctx)
 						span.End()
 						spanEnded = true
-						return backends.NewResult(fmt.Sprintf("554 Error: %s", err)), err // No trace
+						if res == nil {
+							res = backends.NewResult(replyTemporaryFailure)
+						}
+						return res, err // No trace
 					}
 					// OpenTelemetry: record the status code
 					span.SetOK(res.Code())
@@ -221,9 +229,11 @@ func (svc *Service) processEnvelope(ctx context.Context, p backends.Processor, e
 		startTime := time.Now()
 		envelopeSize := e.Data.Len()
 		var processErr error
+		reply := replyTemporaryFailure
 		parsed, err := letters.ParseEmail(e.NewReader())
 		if err != nil {
 			processErr = errors.Trace(err)
+			reply = replyUnparseable
 		} else {
 			svc.LogInfo(
 				ctx,
@@ -264,7 +274,7 @@ func (svc *Service) processEnvelope(ctx context.Context, p backends.Processor, e
 			"error", errLabel,
 		)
 		if processErr != nil {
-			return nil, processErr
+			return backends.NewResult(reply), processErr
 		}
 	}
 	return p.Process(e, task)

@@ -17,3 +17,19 @@ The cold state exists only until the first reply in the process is formatted, so
 is the first to deliver mail in its test binary. `TestSMTPIngress_OnIncomingEmail` delivers several messages at once to
 a fresh daemon and is the package's only delivery test; another test that delivers mail before it would warm the replies
 and hide a regression of the warm-up.
+
+### Replies say whether to retry, never why
+
+The processor's reply tells the sending server one thing: whether to retry. A message that cannot be parsed gets a
+permanent `554 5.6.0`, since a retry would fail the same way. Any other failure, an error from an `OnIncomingEmail`
+handler or a recovered panic, gets a transient `451 4.3.0`, so the sender keeps the message and tries again later. A
+permanent reply to a temporary failure would make the sender bounce mail that a retry could deliver, and a handler
+that failed tells nothing about whether the failure lasts. The reply texts are fixed and carry no internal detail; the
+error goes to the log and the span. The processor always returns a result, because go-guerrilla builds a `554` from
+the error's text when the result is nil.
+
+No replies at all is not a failure: an event without subscribers completes with no responses, which can simply mean
+there are no consumers, so the message is accepted with `250`.
+
+Retrying after a handler failed re-delivers the message to every handler, including those that already succeeded, so
+handlers must tolerate duplicates.

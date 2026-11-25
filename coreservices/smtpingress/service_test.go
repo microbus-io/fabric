@@ -21,10 +21,12 @@ import (
 	"fmt"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strconv"
 	"sync"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
@@ -150,5 +152,49 @@ func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 		for i := range n {
 			assert.True(subjects[fmt.Sprintf("Message %d", i)], i)
 		}
+	})
+
+	t.Run("handler_error_is_transient", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		unsub, err := hook.WithOptions(sub.Queue("FailingHandler")).OnIncomingEmail(
+			func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+				return errors.New("internal detail")
+			},
+		)
+		if assert.NoError(err) {
+			defer unsub()
+		}
+		msg := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Failing\r\n\r\nHello\r\n"
+		err = smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(451, reply.Code)
+			assert.NotContains(reply.Msg, "internal detail")
+		}
+	})
+
+	t.Run("unparseable_message_is_permanent", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		msg := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Unparseable\r\n" +
+			"Content-Transfer-Encoding: bogus\r\n\r\nHello\r\n"
+		err := smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(554, reply.Code)
+			assert.NotContains(reply.Msg, "Content-Transfer-Encoding")
+		}
+	})
+
+	t.Run("no_subscribers_is_accepted", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		msg := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Unheard\r\n\r\nHello\r\n"
+		err := smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+		assert.NoError(err)
 	})
 }
