@@ -166,6 +166,8 @@ func AddHeader(name string, value string) Option {
 }
 
 // CopyHeaders copies all headers from an upstream request.
+// The header values are not copied: the request takes ownership of them, and they must not be modified afterwards,
+// even after the call returns.
 func CopyHeaders(headers http.Header) Option {
 	return func(req *Request) error {
 		for h, vv := range headers {
@@ -265,6 +267,8 @@ func Query(args url.Values) Option {
 // url.Values is serialized as form data.
 // All other types are serialized as JSON.
 // The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.
+// A []byte or an [httpx.BodyReader] is not copied: the request takes ownership of its bytes, and they must not be
+// modified or reused afterwards, even after the call returns. Pass a clone to keep using the original.
 func Body(body any) Option {
 	return func(req *Request) error {
 		r, _ := http.NewRequest("POST", "", nil)
