@@ -168,8 +168,8 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 			return rr
 		}
 		res, err := firstResponse(queue).Get()
-		if lastKnownLocality != "" && errors.StatusCode(err) == http.StatusNotFound {
-			// No response from the localized URL so retry at the original URL
+		if lastKnownLocality != "" && isAckTimeout(err) {
+			// No responder at the localized URL so retry at the original URL
 			c.localResponder.Delete(localityCacheKey)
 			lastKnownLocality = ""
 			req.URL = origURL
@@ -200,6 +200,11 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 
 	// Return the iterator
 	return queue
+}
+
+// isAckTimeout reports whether err is the 404 that a unicast request raises when no responder acks it.
+func isAckTimeout(err error) bool {
+	return errors.StatusCode(err) == http.StatusNotFound && strings.Contains(err.Error(), "ack timeout")
 }
 
 // makeRequest makes an HTTP request over NATS, then awaits and pushes the responses to the output channel.

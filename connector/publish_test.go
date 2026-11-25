@@ -2479,9 +2479,10 @@ func TestConnector_LocalityRetryBody(t *testing.T) {
 			alpha := New("alpha." + testCase.kind + ".locality.retry.body.connector")
 			alpha.SetLocality("az1.dc2.west.us")
 
+			// Beta is in another AZ, so the cached AZ slot has no responder and the localized attempt times out
 			betaHost := "beta." + testCase.kind + ".locality.retry.body.connector"
 			beta := New(betaHost)
-			beta.SetLocality("az1.dc2.west.us")
+			beta.SetLocality("az2.dc2.west.us")
 
 			var mux sync.Mutex
 			var bodies []string
@@ -2493,12 +2494,7 @@ func TestConnector_LocalityRetryBody(t *testing.T) {
 					mux.Lock()
 					bodies = append(bodies, string(body))
 					hosts = append(hosts, r.Host)
-					attempt := len(bodies)
 					mux.Unlock()
-					if attempt == 1 {
-						// Fail the localized attempt to force a retry at the original URL
-						return errors.New("no responder in locality", http.StatusNotFound)
-					}
 					_, err = w.Write(body)
 					return errors.Trace(err)
 				},
@@ -2522,13 +2518,10 @@ func TestConnector_LocalityRetryBody(t *testing.T) {
 
 			mux.Lock()
 			defer mux.Unlock()
-			// Both the localized attempt and the retry must have reached the handler
-			if assert.Equal(2, len(bodies)) {
-				assert.True(strings.HasPrefix(hosts[0], "loc-us-west-dc2-az1."), "%s", hosts[0])
-				assert.False(strings.HasPrefix(hosts[1], "loc-"), "%s", hosts[1])
-				// The retry must carry the same body as the original attempt
+			// Only the retry at the original URL reached the handler, and it carried the whole body
+			if assert.Equal(1, len(bodies)) {
+				assert.False(strings.HasPrefix(hosts[0], "loc-"), "%s", hosts[0])
 				assert.Equal(payload, bodies[0])
-				assert.Equal(payload, bodies[1])
 			}
 			if res != nil {
 				echoed, err := io.ReadAll(res.Body)
@@ -2537,6 +2530,61 @@ func TestConnector_LocalityRetryBody(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConnector_LocalityNoRetryOnHandlerNotFound(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	// Create the microservices
+	alpha := New("alpha.locality.no.retry.not.found.connector")
+	alpha.SetLocality("az1.dc2.west.us")
+
+	betaHost := "beta.locality.no.retry.not.found.connector"
+	beta := New(betaHost)
+	beta.SetLocality("az1.dc2.west.us")
+
+	var mux sync.Mutex
+	var hosts []string
+	beta.Subscribe("Find",
+		func(w http.ResponseWriter, r *http.Request) error {
+			mux.Lock()
+			hosts = append(hosts, r.Host)
+			mux.Unlock()
+			return errors.New("object not found", http.StatusNotFound)
+		},
+		sub.At("GET", "find"),
+		sub.Web(),
+	)
+
+	// Startup the microservices
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+
+	// Prime the locality cache so the first attempt is addressed to the locality slot
+	cacheKey := "https://" + betaHost + ":443/find"
+	alpha.localResponder.Store(cacheKey, "us-west-dc2-az1")
+
+	// The handler's own 404 is its answer, so it is returned without a retry at the original URL
+	_, err = alpha.GET(ctx, "https://"+betaHost+"/find")
+	assert.Error(err)
+	assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+	assert.Contains(err.Error(), "object not found")
+	mux.Lock()
+	if assert.Equal(1, len(hosts)) {
+		assert.True(strings.HasPrefix(hosts[0], "loc-us-west-dc2-az1."), "%s", hosts[0])
+	}
+	mux.Unlock()
+
+	// The localized responder answered, so its locality stays cached
+	locality, _ := alpha.localResponder.Load(cacheKey)
+	assert.Equal("us-west-dc2-az1", locality)
 }
 
 func TestConnector_LocalityRetryIndependentBody(t *testing.T) {
