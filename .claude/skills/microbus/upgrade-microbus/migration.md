@@ -1,0 +1,159 @@
+# Release Migration
+
+*This release's part of the `upgrade-microbus` skill, read by `SKILL.md` next to it. A release author replaces this
+file when cutting a release, and leaves `SKILL.md` alone (see "Authoring framework upgrade skills" in the repo-root
+`CLAUDE.md`).*
+
+## Release Constants
+
+- **`SOURCE`** = the version this release upgrades **from** (the previous release), e.g. `v1.44.0`.
+- **`DEST`** = this release's own version, e.g. `v1.45.0`.
+
+Keep the block below in this form: the previous release's `SKILL.md` reads `DEST` from it to check that it
+downloaded the right release.
+
+```
+SOURCE = v1.51.0
+DEST   = v1.52.0
+```
+
+## Migration (v1.51.0 -> v1.52.0)
+
+*Phase 1 of `SKILL.md` applies this after it pins `go.mod` to `DEST`, and then regenerates the boilerplate and runs
+`go vet` itself. Confine it to source edits. When the release has no breaking change, it is empty.*
+
+v1.52.0 is mostly stability fixes, which need no edit. It moves three framework packages under `internal/`, where a
+project can no longer import them: `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils`
+and `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`,
+and Phase 1's `genservice` rewrites it, so only hand-written code needs an edit (1). The foreman now ignores the
+`Baggage` of the flow options passed to `Create` and `Run` (2). A few other changes can alter what a project sees at
+runtime (3). The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat`
+rejects tool URLs with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant,
+and requires a metric's `Kind` (6).
+
+### 1. Replace the Imports of the Moved Packages (Grep-Guided)
+
+Find the code that imports them:
+
+```bash
+grep -rlE --include='*.go' --exclude-dir=vendor '"github.com/microbus-io/fabric/(transport|utils|mem)"' . \
+  | xargs -r grep -L 'Code generated .* DO NOT EDIT'
+```
+
+Rewrite each use with the standard library, or with a copy of the function in the project:
+
+- `utils.RandomIdentifier(n)`: `rand.Text()` from `crypto/rand` for an unguessable string of 26 characters, or a
+  hex-formatted `rand.Uint64()` from `math/rand/v2` for a short unique suffix. Where the code needs exactly `n`
+  alphanumeric characters, copy the function.
+- `utils.SyncMap[K, V]`: a map guarded by a `sync.RWMutex`, or `sync.Map` where its untyped API is acceptable.
+- `utils.UnsafeBytesToString(b)` and `utils.UnsafeStringToBytes(s)`: `string(b)` and `[]byte(s)`, which copy.
+- `mem.Alloc(n)`, `mem.Free(b)` and `mem.Copy(b)`: `make([]byte, n)`, nothing, and `bytes.Clone(b)`.
+- `utils.ToKebabCase`, `utils.ToSnakeCase`, `utils.IsUpperCaseIdentifier`, `utils.IsLowerCaseIdentifier`,
+  `utils.LooksLikeJWT`, `utils.AnyToString`, `utils.IsNil` and `utils.Testing`: copy the function from this release's
+  module cache, where it lives at `$(go env GOMODCACHE)/github.com/microbus-io/fabric@v1.52.0/internal/utils`.
+- Anything in `transport`: it was the connector's own plumbing, with no replacement. Ask the user what the code
+  needs it for.
+
+A new import can land out of order, so run `gofmt -w` on each file edited.
+
+### 2. Stop Setting `Baggage` in the Foreman's Flow Options (Grep-Guided)
+
+The foreman sets a flow's `Baggage` from the verified actor claims of whoever calls `Create` or `Run`, leaves it empty
+for a caller with no actor, and ignores any `Baggage` in the `workflow.FlowOptions` passed to it. The flow's tasks run
+as that actor. Find code that sets it:
+
+```bash
+grep -rlE --include='*.go' --exclude-dir=vendor '\bBaggage\s*:|\.Baggage\s*=[^=]' . \
+  | xargs -r grep -L 'Code generated .* DO NOT EDIT' | xargs -r grep -nE '\bBaggage\s*:|\.Baggage\s*=[^=]'
+```
+
+A match that is not a `workflow.FlowOptions` is unrelated: leave it. At each other site:
+
+- **In a test**, where the baggage stood in for the caller's actor, drop it and make the call as that actor instead,
+  e.g. `foremanapi.NewClient(tester).WithOptions(pub.Actor(claims)).Create(ctx, ...)`.
+- **In production code**, a flow started from inside a request already runs as that request's actor, so drop the
+  baggage. Code that used the baggage to run a flow as a different identity than its caller no longer can: tell the
+  user, and ask how that flow should get its identity.
+
+### 3. Tell the User About the Runtime Changes
+
+These need no edit, but can change what a project sees at runtime:
+
+- **LOCAL inference.** Without `MICROBUS_DEPLOYMENT`, a `MICROBUS_NATS` list selects LOCAL only when every broker in
+  it is on the local machine. A list that mixes a local and a remote broker now selects PROD, which enforces the
+  ingress port firewall and the egress destination guard.
+- **The LOCAL plane.** In LOCAL, a microservice without `MICROBUS_PLANE` now runs on a plane named after the project,
+  the directory that contains `go.mod`, rather than on `microbus`. A process that joins the local bus from outside
+  the project, such as the NATS CLI, needs `MICROBUS_PLANE` set to match.
+- **The egress guard** in PROD and LAB also refuses `100.64.0.0/10` (carrier-grade NAT, and Tailscale addresses),
+  reserved ranges, and IPv6 addresses that embed a refused IPv4 address. With `HTTP_PROXY` or `HTTPS_PROXY` set, a
+  request through the proxy is checked by the host in its URL and the proxy must enforce the rest, and the egress
+  fails to start if the setting cannot be parsed.
+- **TESTING tokens.** A test that calls with `pub.Actor` claims whose `exp` is in the past, or whose `exp` or `nbf` is
+  not a number, now gets a 401.
+- **Error statuses.** An error that wraps a `TracedError`, for example through `fmt.Errorf("...: %w", err)`, now
+  returns the wrapped error's status code rather than a 500. A test that expected the 500 may fail.
+- **The ingress `Ports` config** rejects a malformed value as invalid, where the ingress used to drop its listeners.
+- **Token keys expire.** Verifiers trust each key a token service publishes for its `JWKSMaxAge` config (15m by
+  default), refreshing it before then, so a bearer key removed from `PrivateKey` or `AltPrivateKey` stops verifying
+  within that time of every replica applying the change.
+
+### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
+
+The `JWKS` endpoint of `access.token.core` and `bearer.token.core` gains a `maxAgeSeconds` output: the generated
+`JWKS` client method returns `(keys, maxAgeSeconds, err)`, a multicast client's `JWKS` yields responses whose `Get()`
+returns the same three values, and a `MockJWKS` handler returns them too. Find hand-written callers:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\.JWKS\(|MockJWKS\(' . | grep -v '/mock.go:\|/mock_test.go:\|/client.go:'
+```
+
+A match on a `JWKS` of anything other than the two token services is unrelated: leave it. Add the output at each
+call (`keys, _, err := ...JWKS(ctx)` where the max age is not needed, or `keys, _, err := r.Get()` on each response
+of a multicast call), and return a max age from each `MockJWKS` handler, such as `int((15 * time.Minute).Seconds())`.
+
+### 5. Take Tool Names From the Tools a Mock LLM Receives (Grep-Guided)
+
+`llm.core` and the MCP portal name each tool after its endpoint name and a hash of its method and URL: the
+`Arithmetic` endpoint of `calculator.example` is now the tool `Arithmetic_` followed by 12 hex digits, where it was
+`Arithmetic`, or `Arithmetic_2` when another endpoint shared the name. A test that mocks a provider's `Turn` and
+returns a tool call by the old name now gets `tool not found`. Find them:
+
+```bash
+grep -rnE --include='*_test.go' --exclude-dir=vendor -A4 'llmapi\.ToolCall\{' . | grep -E 'Name:'
+```
+
+At each match that names a tool the test passed to `Chat` or `ChatLoop`, take the name from the `tools` argument the
+mock `Turn` receives rather than writing it out: the `Name` of the tool whose `URL` equals the URL the test passed,
+e.g. `calculatorapi.Arithmetic.URL()`, and whose `Method` equals that endpoint's method. Do not take `tools[0]`, even
+when the test passes one URL: a URL yields a tool for every method at its route, in no fixed order. Do not match on
+the name's prefix either: same-named endpoints share it, and a long name is trimmed.
+
+Tell the user that MCP clients which refer to the portal's tools by name, such as a permission allow-list, need the
+new names, and that `Chat` and `ChatLoop` now reject a tool URL with query arguments with a `400`.
+
+### 6. Inline Named Constants in `definition.go` Fields, and Declare Metric Kinds (Grep-Guided)
+
+`genservice` reads `definition.go` without evaluating it. It already rejected a `Method`, `Route` or `RequiredClaims`
+set from a named constant or variable, but generated any other such field as if it were unset, so a config's
+`Validation`, `Default` or `Secret` could be silently dropped. It now fails instead. Find those fields:
+
+```bash
+find . -path ./vendor -prune -o -name definition.go -path '*api/definition.go' -print \
+  | xargs -r grep -HnoE '\b(Default|Validation|OTelName|Secret|Callback|Manual|Observable|LoadBalancing|Kind|Tags|Labels|Buckets|TimeBudget|Interval):\s*[A-Za-z_][A-Za-z0-9_.]*' \
+  | grep -vE ': *(true|false|define\.[A-Za-z]+|time\.[A-Za-z]+)$'
+```
+
+Replace the name at each match with its literal value, e.g. `Validation: rule` with `Validation: "int [1,]"` where
+`const rule = "int [1,]"`. The grep misses some forms, such as `time.Minute * every` or a slice literal with a named
+element; Phase 1's `genservice` names any field it still cannot read, so inline those the same way.
+
+`genservice` also requires a metric's `Kind` now. A `define.Metric` without one used to generate a gauge, so add
+`Kind: define.Gauge` to keep it one. Another kind changes the instrument and the generated method the code calls:
+a counter's is `Increment<Name>` rather than `Record<Name>`.
+
+Tell the user about each field that was a `Validation` or `Secret` setting, since the generated code was missing it
+before this release: the microservice did not validate that config, or logged its value as a non-secret. Both now
+take effect. A config now marked secret makes the microservice refuse to start in LAB or PROD over a transport
+without TLS, and a validation now enforced can reject a value already configured, which is then replaced by the
+default with a warning.
