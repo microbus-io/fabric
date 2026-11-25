@@ -44,6 +44,15 @@ Last write wins. So a query-string argument can override a body field, which can
 
 `Close()` is a no-op - there's nothing to close, but the type satisfies `io.ReadCloser` for `http.Request.Body` / `http.Response.Body`. The connector substitutes `BodyReader` into incoming requests when it has a buffered body to give them; user handlers can therefore depend on `Reset()` working on inbound requests but should not depend on it on arbitrary `io.ReadCloser` bodies.
 
+The bytes behind `Bytes()` are shared, and read-only by contract. The short-circuit transport hands a single
+in-process recipient the sender's own `*http.Request`, so its `BodyReader` wraps the caller's bytes, which
+`pub.Body` takes without copying. When several in-process handlers match, the request is serialized once and every
+recipient's `BodyReader` wraps the same buffer. Sharing is what makes in-process delivery cheap, so the bytes are not
+copied per recipient. Instead, framework code reads them and never writes them, and the usual ways of reading a body
+(`io.ReadAll`, `ReadInputPayload`, a JSON decoder) copy whatever they keep. `Copy` is the one exception, adopting a
+response's bytes under an explicit ownership transfer. `TestConnector_FanOutSharesBodyBytes` decodes one fanned-out
+request in two recipients under `-race`, which flags a write in place anywhere on the receive path.
+
 ### `ReadRequest` splits headers from body to hand back a `BodyReader`
 
 `ReadRequest([]byte)` is the connector's inbound-request parser. It runs the standard `http.ReadRequest` over the

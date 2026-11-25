@@ -35,7 +35,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/internal/utils"
@@ -1793,6 +1795,84 @@ func TestConnector_SubscribeOverrides(t *testing.T) {
 	assert.Equal("does X", s.Description)
 	assert.Equal(sub.TypeFunction, s.Type)
 	assert.Equal("", s.Queue)
+}
+
+func TestConnector_FanOutSharesBodyBytes(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	v := env.Get("MICROBUS_SHORT_CIRCUIT")
+	if v == "0" || strings.EqualFold(v, "false") {
+		t.Skip("fan-out shares bytes only over the short-circuit")
+	}
+
+	type In struct {
+		Data string `json:"data"`
+		Q    int    `json:"q"`
+	}
+	data := strings.Repeat("0123456789", 1000)
+	payload, err := json.Marshal(In{Data: data})
+	if !assert.NoError(err) {
+		return
+	}
+
+	// Both recipients decode their input the way a functional endpoint does
+	type received struct {
+		in   In
+		body []byte
+		err  error
+	}
+	results := make(chan received, 2)
+	handler := func(w http.ResponseWriter, r *http.Request) error {
+		var rcv received
+		br, ok := r.Body.(*httpx.BodyReader)
+		if ok {
+			rcv.body = br.Bytes()
+		}
+		rcv.err = httpx.ReadInputPayload(r, "/fan-out", &rcv.in)
+		results <- rcv
+		return nil
+	}
+	client := New("fan.out.body.client.connector")
+	cons := []*Connector{client}
+	for range 2 {
+		con := New("fan.out.body.connector")
+		con.Subscribe("FanOut", handler, sub.At("POST", "fan-out"), sub.Web(), sub.NoQueue())
+		cons = append(cons, con)
+	}
+	for _, con := range cons {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	// A unicast tries the short-circuit first, which serializes the request once for both recipients
+	_, err = client.Request(ctx,
+		pub.POST("https://fan.out.body.connector/fan-out?q=7"),
+		pub.ContentType("application/json"),
+		pub.Body(payload),
+	)
+	assert.NoError(err)
+	var bodies [][]byte
+	for range 2 {
+		select {
+		case rcv := <-results:
+			if assert.NoError(rcv.err) {
+				assert.Equal(In{Data: data, Q: 7}, rcv.in)
+			}
+			assert.Equal(payload, rcv.body)
+			bodies = append(bodies, rcv.body)
+		case <-time.After(5 * time.Second):
+			assert.True(false, "recipient did not receive the request")
+		}
+	}
+	// Both recipients read one backing array, so a write by either would race with the other's reads
+	if assert.Len(bodies, 2) && assert.True(len(bodies[0]) > 0 && len(bodies[1]) > 0) {
+		assert.True(&bodies[0][0] == &bodies[1][0])
+	}
 }
 
 func TestConnector_SubscribeInvalidName(t *testing.T) {

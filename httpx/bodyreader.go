@@ -48,6 +48,7 @@ func (br *BodyReader) Close() error {
 }
 
 // Bytes gives access to the underlying bytes, including any that were already read.
+// The bytes may be shared with the sender and with other recipients of the same message, and must not be modified.
 func (br *BodyReader) Bytes() []byte {
 	return br.bytes
 }
