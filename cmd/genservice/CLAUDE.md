@@ -32,6 +32,13 @@ In/Out type names. Keeping the raw AST expressions lets each emitter render exac
 `5s` for the manifest but as `5 * time.Second` for a `sub.TimeBudget` call) without the extractor having to
 anticipate every consumer.
 
+The manifest renders a duration so that it reads, and parses, as one. A count of a time unit keeps the form it was
+written in (`90 * time.Second` is `90s`, not `1m30s`), so the manifests of existing microservices do not change.
+Any other constant expression that `TimeBudget` and `Interval` accept, such as `time.Second * 5` or
+`time.Duration(1500) * time.Millisecond`, is evaluated with `go/constant`, Go's own exact constant arithmetic, and
+printed as `time.Duration` prints it. The time package is recognized under any import alias. An expression with no
+constant value in the definition alone, such as another package's constant, is rendered as its source text.
+
 ### Literals only
 
 Field values in `definition.go` must be statically resolvable by AST walking: constant literals, struct composite
