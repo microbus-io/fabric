@@ -170,6 +170,20 @@ Resolution is exact SAN, then wildcard, then the listener's port-named default (
 
 The pure synchronous `ReloadIfChanged` method exists alongside the goroutine-based `Watch` so that the reload *action* stays unit-testable without timing or goroutines. `Watch` is just the trigger; `ReloadIfChanged` is the action, fingerprint-guarded so spurious events are cheap no-ops. The store's internal index is swapped via `atomic.Pointer` so `Get` (called on every handshake) takes no locks.
 
+### A `CertStore` reload serves what the directory holds
+
+Each reload rebuilds the index from the files alone. A pair that fails to load, such as a malformed file or a key that
+does not match its certificate, is skipped with a warning naming the file and the error, and drops out of the index
+even if an earlier load served it. The store does not keep the last pair that loaded. That would leave the running
+store disagreeing with the directory, and the next restart, which loads only what is on disk, would drop the pair
+anyway, at a time nobody connects with the change that broke it. It would also keep serving a key its replacement was
+meant to retire, which matters most when the key was replaced because it leaked. The HTTP ingress treats its listener
+config the same way: the config is the target, and the ingress never falls back to an earlier one that worked.
+
+A pair read mid-write heals without a retry. The write that completes it fires another directory event and changes the
+fingerprint, so the debounced reload rebuilds the index. A rotation that stops partway leaves a broken pair on disk,
+and the index reflects it until the files are fixed.
+
 ### `CertStore` lives in `httpx`, not in the ingress
 
 The cert store is a public package primitive rather than internal to `coreservices/httpingress` because any microservice that terminates TLS - not just core ingresses - has the same correctness needs (SAN-driven matching, dynamic rotation, server-wide default). Putting it in `httpx` lets downstream code wire `tls.Config{GetCertificate: store.GetCertificate(port)}` on its own listener without rewriting the loader. The `CertLogger` interface matches the connector's `LogInfo`/`LogWarn` signatures so a microservice's `*Service` satisfies it directly with no adapter.
