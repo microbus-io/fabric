@@ -232,7 +232,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 	for _, tk := range m.Tickers {
 		addResolved(imports, svc.imports, tk.Interval)
 	}
-	for _, group := range [][]*featureView{m.Funcs, m.Webs, m.Tasks, m.Workflows} {
+	for _, group := range [][]*featureView{m.Funcs, m.Webs, m.Tasks, m.Workflows, m.InboundEvents} {
 		for _, fv := range group {
 			addResolved(imports, svc.imports, fv.TimeBudget)
 		}
@@ -386,6 +386,10 @@ func inboundView(svc *service, f feature, resolveSource func(string) (*service, 
 	for p := range typeImports {
 		paths = append(paths, p)
 	}
+	timeBudget := ""
+	if tb, ok := f.attrs["TimeBudget"]; ok {
+		timeBudget = exprSource(svc.fset, tb)
+	}
 	return &featureView{
 		Name:        f.name,
 		Doc:         f.doc,
@@ -394,6 +398,7 @@ func inboundView(svc *service, f feature, resolveSource func(string) (*service, 
 		SrcPkg:      f.srcPkg,
 		SrcEvent:    f.srcEvent,
 		HookOptions: hookOptions(svc, f),
+		TimeBudget:  timeBudget,
 		apiPkg:      f.srcPkg, // inbound handler params reference the source api package's types
 		inFields:    inFields,
 		outFields:   outFields,

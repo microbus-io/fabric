@@ -24,11 +24,12 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// writeDefinition writes a minimal api-package definition.go into a temp dir and returns the dir.
+// writeDefinition writes a minimal api-package definition.go, importing define and time, into a temp dir and
+// returns the dir.
 func writeDefinition(t *testing.T, body string) string {
 	t.Helper()
 	dir := t.TempDir()
-	src := "package svcapi\n\nimport \"github.com/microbus-io/fabric/define\"\n\n" +
+	src := "package svcapi\n\nimport (\n\t\"time\"\n\n\t\"github.com/microbus-io/fabric/define\"\n)\n\n" +
 		"const Hostname = \"my.service\"\n\n" + body + "\n"
 	err := os.WriteFile(filepath.Join(dir, "definition.go"), []byte(src), 0o644)
 	testarossa.For(t).NoError(err)
@@ -68,26 +69,87 @@ func TestParseServiceRejectsBacktickGodoc(t *testing.T) {
 	}
 }
 
-// TestParseServiceRejectsNonLiteralRequiredClaims pins that a RequiredClaims factored into a const is
-// rejected with an actionable error rather than silently producing an ungated endpoint.
-func TestParseServiceRejectsNonLiteralRequiredClaims(t *testing.T) {
+// TestParseServiceRejectsNonLiteralAttributes pins that a define.* field the readers cannot read, such as one
+// backed by a named constant, is rejected rather than generated as if it were unset.
+func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 	assert := testarossa.For(t)
-	body := "const gate = \"roles.customer\"\n" +
-		"var Secret = define.Function{ Host: Hostname, Method: \"GET\", Route: \"/secret\", RequiredClaims: gate }"
-	_, err := parseService(writeDefinition(t, body))
-	if assert.Error(err) {
-		assert.Contains(err.Error(), "Secret")
-		assert.Contains(err.Error(), "RequiredClaims")
-		assert.Contains(err.Error(), "string literal")
+	consts := "const (\n\tstr = \"x\"\n\tflag = true\n\tbudget = 5 * time.Second\n\tlimit = 10.0\n)\n" +
+		"var (\n\tstrs = []string{\"a\"}\n\tnums = []float64{1}\n\tzero = 0\n)\n"
+	for _, tc := range []struct{ field, want, decl string }{
+		{"Method", "string literal", `define.Function{Host: Hostname, Method: str, Route: "/f"}`},
+		{"Route", "string literal", `define.Function{Host: Hostname, Method: "GET", Route: str}`},
+		{"RequiredClaims", "string literal", `define.Function{Host: Hostname, Method: "GET", Route: "/f", RequiredClaims: str}`},
+		{"LoadBalancing", "define.None", `define.Function{Host: Hostname, Method: "GET", Route: "/f", LoadBalancing: str}`},
+		{"LoadBalancing", "define.None", `define.InboundEvent{LoadBalancing: define.Other}`},
+		{"Manual", "true or false", `define.Function{Host: Hostname, Method: "GET", Route: "/f", Manual: flag}`},
+		{"Tags", "[]string literal", `define.Function{Host: Hostname, Method: "GET", Route: "/f", Tags: strs}`},
+		{"Tags", "[]string literal", `define.Web{Host: Hostname, Method: "GET", Route: "/f", Tags: []string{"a", str}}`},
+		{"TimeBudget", "imported constants", `define.Function{Host: Hostname, Method: "GET", Route: "/f", TimeBudget: budget}`},
+		{"TimeBudget", "imported constants", `define.InboundEvent{TimeBudget: 2 * budget}`},
+		{"Default", "string literal", `define.Config{Value: string(""), Default: str}`},
+		{"Validation", "string literal", `define.Config{Value: int(0), Validation: str}`},
+		{"Secret", "true or false", `define.Config{Value: string(""), Secret: flag}`},
+		{"Secret", "true or false", `define.Config{Value: string(""), Secret: !false}`},
+		{"Callback", "true or false", `define.Config{Value: string(""), Callback: flag}`},
+		{"Value", "type carrier", `define.Config{Value: zero}`},
+		{"Kind", "define.Counter", `define.Metric{Kind: str, Value: int(0)}`},
+		{"Kind", "define.Counter", `define.Metric{Kind: "Counter", Value: int(0)}`},
+		{"OTelName", "string literal", `define.Metric{Kind: define.Counter, Value: int(0), OTelName: str}`},
+		{"Labels", "[]string literal", `define.Metric{Kind: define.Counter, Value: int(0), Labels: strs}`},
+		{"Buckets", "[]float64 literal", `define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: nums}`},
+		{"Buckets", "[]float64 literal", `define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{1, limit}}`},
+		{"Observable", "true or false", `define.Metric{Kind: define.Gauge, Value: int(0), Observable: flag}`},
+		{"Interval", "imported constants", `define.Ticker{Interval: budget}`},
+	} {
+		_, err := parseService(writeDefinition(t, consts+"var Feature = "+tc.decl))
+		if assert.Error(err, tc.decl) {
+			assert.Contains(err.Error(), tc.field+" field of Feature", tc.decl)
+			assert.Contains(err.Error(), tc.want, tc.decl)
+		}
 	}
 }
 
-// TestParseServiceAcceptsLiteralRequiredClaims pins that the inlined literal form parses cleanly.
-func TestParseServiceAcceptsLiteralRequiredClaims(t *testing.T) {
+// TestParseServiceAcceptsLiteralAttributes pins that the literal forms of each define.* field parse, and that the
+// readers return their values.
+func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	assert := testarossa.For(t)
-	body := "var Secret = define.Function{ Host: Hostname, Method: \"GET\", Route: \"/secret\", RequiredClaims: \"roles.customer\" }"
-	_, err := parseService(writeDefinition(t, body))
-	assert.NoError(err)
+	body := "var F = define.Function{Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles.a\",\n" +
+		"\tTimeBudget: 5 * time.Second, LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}}\n" +
+		"var G = define.Function{Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: time.Minute, LoadBalancing: define.None, Manual: false}\n" +
+		"var H = define.Web{Host: Hostname, Method: \"GET\", Route: \"/h\", TimeBudget: time.Duration(1500) * time.Millisecond, LoadBalancing: define.Default}\n" +
+		"var C = define.Config{Value: time.Duration(0), Default: \"5s\", Validation: `dur [1s,]`, Secret: true, Callback: false}\n" +
+		"var S = define.Config{Value: Policy{}, Validation: \"json\"}\n" +
+		"var M = define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{0.1, 1e3, -1, 2 * 5}, Labels: []string{\"op\"}, OTelName: \"m_seconds\", Observable: true}\n" +
+		"var N = define.Metric{Kind: \"counter\", Value: int(0)}\n" +
+		"var T = define.Ticker{Interval: 30 * time.Second}\n" +
+		"type Policy struct{}\n"
+	svc, err := parseService(writeDefinition(t, body))
+	if !assert.NoError(err) {
+		return
+	}
+	features := map[string]feature{}
+	for _, f := range svc.features {
+		features[f.name] = f
+	}
+	c := buildConfig(features["C"])
+	assert.Expect(
+		c.Validation, "dur [1s,]",
+		c.Default, "5s",
+		c.Secret, true,
+		stringSlice(features["F"].attrs["Tags"]), []string{"python", "gpu"},
+		loadBalancingValue(features["F"].attrs["LoadBalancing"]), "my.queue",
+		loadBalancingValue(features["G"].attrs["LoadBalancing"]), "none",
+		metricKind(features["N"].attrs["Kind"]), "counter",
+	)
+}
+
+// TestParseServiceRequiresMetricKind pins that a metric must declare its kind.
+func TestParseServiceRequiresMetricKind(t *testing.T) {
+	assert := testarossa.For(t)
+	_, err := parseService(writeDefinition(t, "var M = define.Metric{Value: int(0)}"))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "Kind field of M is required")
+	}
 }
 
 // TestParseServiceFieldJSONNames pins the state key a task output is written under: the json tag's name, else the

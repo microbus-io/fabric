@@ -84,7 +84,8 @@ and `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservi
 and Step 2's `genservice` rewrites it, so only hand-written code needs an edit (3a). The foreman now ignores the
 `Baggage` of the flow options passed to `Create` and `Run` (3b). A few other changes can alter what a project sees at
 runtime (3c). The token services' `JWKS` endpoint gains an output (3d). LLM and MCP tool names change, and `Chat`
-rejects tool URLs with query arguments (3e).
+rejects tool URLs with query arguments (3e). `genservice` rejects a `definition.go` field set from a named constant
+(3f).
 
 #### 3a. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -183,6 +184,24 @@ and a long name is trimmed.
 
 Tell the user that MCP clients which refer to the portal's tools by name, such as a permission allow-list, need the
 new names, and that `Chat` and `ChatLoop` now reject a tool URL with query arguments with a `400`.
+
+#### 3f. Inline Named Constants in `definition.go` Fields (Grep-Guided)
+
+`genservice` reads `definition.go` without evaluating it. It used to generate a field set from a named constant or
+variable as if the field were unset, so a config's `Validation`, `Default` or `Secret` could be silently dropped,
+and it now fails instead. Find those fields:
+
+```bash
+find . -path ./vendor -prune -o -name definition.go -path '*api/definition.go' -print \
+  | xargs -r grep -HnoE '\b(Method|Route|RequiredClaims|Default|Validation|OTelName|Secret|Callback|Manual|Observable|LoadBalancing|Kind|Tags|Labels|Buckets|TimeBudget|Interval):\s*[A-Za-z_][A-Za-z0-9_.]*' \
+  | grep -vE ': *(true|false|define\.[A-Za-z]+|time\.[A-Za-z]+)$'
+```
+
+Replace the name at each match with its literal value, e.g. `Validation: rule` with `Validation: "int [1,]"` where
+`const rule = "int [1,]"`. Step 2's `genservice` names any field it still cannot read, such as a slice literal with a
+named element; inline those the same way. Tell the user if a field was a `Validation` or `Secret` setting, since the
+generated code was missing it before this release: the microservice did not validate that config, or logged its
+value as a non-secret.
 
 ### Step 4: Phase 2 - Chain to the Next Release, or Finish
 

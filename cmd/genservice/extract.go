@@ -126,18 +126,9 @@ func parseService(dir string) (*service, error) {
 		if ft.kind == "Config" && strings.Contains(attrString(ft.attrs, "Default"), "`") {
 			return nil, fmt.Errorf("default value for config %s must not contain backticks: it is embedded into a Go raw string literal in the generated code; rephrase without backticks", ft.name)
 		}
-		// String-valued fields are read by AST walking with no evaluation, so a const, variable, or
-		// expression is silently dropped and the setting lost (e.g. a factored-out RequiredClaims const
-		// leaves the endpoint ungated). Reject a non-string-literal here with an actionable message
-		// instead of emitting an empty setting.
-		for _, field := range []string{"Method", "Route", "RequiredClaims"} {
-			e, ok := ft.attrs[field]
-			if !ok {
-				continue
-			}
-			if bl, ok := e.(*ast.BasicLit); !ok || bl.Kind != token.STRING {
-				return nil, fmt.Errorf("%s field of %s must be a string literal, not %q: genservice reads definition.go by AST walking and cannot resolve a const, variable, or expression here, so a non-literal is silently dropped and the setting is lost; inline the literal value", field, ft.name, exprSource(svc.fset, e))
-			}
+		err := validateAttrs(svc, ft)
+		if err != nil {
+			return nil, err
 		}
 		// Each field of a task's or workflow's In and Out structs is a state field
 		if ft.kind == "Task" || ft.kind == "Workflow" {
@@ -182,6 +173,132 @@ func collectStructs(svc *service, f *ast.File) {
 			svc.structs[sd.name] = sd
 		}
 	}
+}
+
+// validateAttrs rejects a define.* field whose value is not a form the attribute readers can read. A reader
+// returns its zero value for any other form, which would silently drop the setting from the generated code.
+func validateAttrs(svc *service, ft feature) error {
+	for _, field := range slices.Sorted(maps.Keys(ft.attrs)) {
+		e := ft.attrs[field]
+		want := ""
+		switch field {
+		case "Method", "Route", "RequiredClaims", "Default", "Validation", "OTelName":
+			if !isStringLit(e) {
+				want = "a string literal"
+			}
+		case "Secret", "Callback", "Manual", "Observable":
+			if !isBoolLit(e) {
+				want = "true or false"
+			}
+		case "LoadBalancing":
+			if !isStringLit(e) && !isDefineConst(e, "Default", "None") {
+				want = "define.Default, define.None, or a string literal"
+			}
+		case "Kind":
+			if !isDefineConst(e, "Counter", "Gauge", "Histogram") && !isStringLitOf(e, "counter", "gauge", "histogram") {
+				want = "define.Counter, define.Gauge, or define.Histogram"
+			}
+		case "Tags", "Labels":
+			if !isSliceLitOf(e, isStringLit) {
+				want = "a []string literal of string literals"
+			}
+		case "Buckets":
+			if !isSliceLitOf(e, isNumericLit) {
+				want = "a []float64 literal of numeric literals"
+			}
+		case "TimeBudget", "Interval":
+			if !isSelfContained(e, svc.imports) {
+				want = "an expression of literals and imported constants, such as 5 * time.Second"
+			}
+		case "Value":
+			if carrierTypeName(e) == "" {
+				want = "a type carrier, such as int(0), string(\"\"), or MyStruct{}"
+			}
+		}
+		if want != "" {
+			return fmt.Errorf("%s field of %s must be %s, not %q: genservice reads definition.go by AST walking and cannot resolve a const, variable, or expression here, so the setting would be lost; inline the literal value", field, ft.name, want, exprSource(svc.fset, e))
+		}
+	}
+	if _, ok := ft.attrs["Kind"]; ft.kind == "Metric" && !ok {
+		return fmt.Errorf("Kind field of %s is required: set it to define.Counter, define.Gauge, or define.Histogram", ft.name)
+	}
+	return nil
+}
+
+// isStringLit reports whether e is a string literal.
+func isStringLit(e ast.Expr) bool {
+	bl, ok := e.(*ast.BasicLit)
+	return ok && bl.Kind == token.STRING
+}
+
+// isStringLitOf reports whether e is a string literal whose value is one of values.
+func isStringLitOf(e ast.Expr, values ...string) bool {
+	return isStringLit(e) && slices.Contains(values, stringLitValue(e.(*ast.BasicLit)))
+}
+
+// isBoolLit reports whether e is the identifier true or false.
+func isBoolLit(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && (id.Name == "true" || id.Name == "false")
+}
+
+// isDefineConst reports whether e is one of the named constants of the define package, e.g. define.None.
+func isDefineConst(e ast.Expr, names ...string) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "define" && slices.Contains(names, sel.Sel.Name)
+}
+
+// isNumericLit reports whether e is a numeric literal, possibly signed or combined by a binary operator.
+func isNumericLit(e ast.Expr) bool {
+	switch t := e.(type) {
+	case *ast.BasicLit:
+		return t.Kind == token.INT || t.Kind == token.FLOAT
+	case *ast.UnaryExpr:
+		return (t.Op == token.SUB || t.Op == token.ADD) && isNumericLit(t.X)
+	case *ast.BinaryExpr:
+		return isNumericLit(t.X) && isNumericLit(t.Y)
+	}
+	return false
+}
+
+// isSliceLitOf reports whether e is a composite literal whose every element satisfies elem.
+func isSliceLitOf(e ast.Expr, elem func(ast.Expr) bool) bool {
+	cl, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return false
+	}
+	for _, elt := range cl.Elts {
+		if !elem(elt) {
+			return false
+		}
+	}
+	return true
+}
+
+// isSelfContained reports whether e names nothing declared in the api package: it holds only literals,
+// operators, builtins, and selectors of the packages the api package imports, such as 5 * time.Second.
+func isSelfContained(e ast.Expr, imports map[string]string) bool {
+	ok := true
+	ast.Inspect(e, func(n ast.Node) bool {
+		switch t := n.(type) {
+		case *ast.SelectorExpr:
+			pkg, isIdent := t.X.(*ast.Ident)
+			if !isIdent || imports[pkg.Name] == "" {
+				ok = false
+			}
+			return false
+		case *ast.Ident:
+			if !builtinTypes[t.Name] {
+				ok = false
+			}
+		}
+		return ok
+	})
+	return ok
 }
 
 // jsonName returns the name encoding/json marshals a field under: the json tag's name, else the Go name. It
@@ -402,10 +519,7 @@ func exprSource(fset *token.FileSet, e ast.Expr) string {
 	return b.String()
 }
 
-// attrString returns the unquoted value of a string-literal attribute, or "". A backtick raw string is
-// taken literally; a double-quoted string is unescaped (strconv.Unquote), so escape sequences such as
-// \n in a multi-line default or \" in a requiredClaims regexp resolve to their real characters rather
-// than passing through as literal backslash sequences.
+// attrString returns the unquoted value of a string-literal attribute, or "".
 func attrString(attrs map[string]ast.Expr, key string) string {
 	e, ok := attrs[key]
 	if !ok {
@@ -415,6 +529,14 @@ func attrString(attrs map[string]ast.Expr, key string) string {
 	if !ok {
 		return ""
 	}
+	return stringLitValue(bl)
+}
+
+// stringLitValue returns the value of a string literal. A backtick raw string is taken literally; a
+// double-quoted string is unescaped (strconv.Unquote), so escape sequences such as \n in a multi-line
+// default or \" in a requiredClaims regexp resolve to their real characters rather than passing through
+// as literal backslash sequences.
+func stringLitValue(bl *ast.BasicLit) string {
 	if strings.HasPrefix(bl.Value, "`") {
 		return strings.Trim(bl.Value, "`")
 	}
@@ -453,7 +575,7 @@ func stringSlice(e ast.Expr) []string {
 	for _, elt := range cl.Elts {
 		bl, ok := elt.(*ast.BasicLit)
 		if ok {
-			out = append(out, strings.Trim(bl.Value, "`\""))
+			out = append(out, stringLitValue(bl))
 		}
 	}
 	return out
@@ -465,7 +587,7 @@ func metricKind(e ast.Expr) string {
 	case *ast.SelectorExpr:
 		return strings.ToLower(t.Sel.Name)
 	case *ast.BasicLit:
-		return strings.Trim(t.Value, "`\"")
+		return stringLitValue(t)
 	}
 	return ""
 }
@@ -482,7 +604,7 @@ func loadBalancingValue(e ast.Expr) string {
 			return "default"
 		}
 	case *ast.BasicLit:
-		return strings.Trim(t.Value, "`\"")
+		return stringLitValue(t)
 	}
 	return ""
 }

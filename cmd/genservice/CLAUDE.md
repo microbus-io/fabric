@@ -40,14 +40,27 @@ references (`Source: srcapi.OnRegistered`). There is no `go/types` pass and no e
 keeping `definition.go` a declarative spec rather than code with logic, and it is why the `define` package models
 config and metric value types as explicit type carriers (`Value: int(0)`) instead of inferring them.
 
-The string-literal fields `Method`, `Route`, and `RequiredClaims` are the sharp edge of this rule: a value like
-`RequiredClaims: myGateConst` walks to an `*ast.Ident`, which `attrString` returns as `""` - so before the guard
-was added, factoring a claims expression into a shared const silently produced an *ungated* endpoint with no
-error. `parseService` now rejects a non-string-literal in any of those three fields up front, naming the feature
-and field (the same shape as the backtick checks alongside it). `Host` is deliberately excluded: it is idiomatically
+The attribute readers (`attrString`, `attrBool`, `stringSlice`, `metricKind`, `loadBalancingValue`,
+`carrierTypeName`) are the sharp edge of this rule. Each returns its zero value for a form it does not recognize, so
+a field backed by a named constant would be generated as if it were unset: `RequiredClaims: myGateConst` walks to an
+`*ast.Ident` that `attrString` returns as `""`, leaving the endpoint *ungated*; a `Validation` const drops the
+config's validation rule from both the manifest and `cfg.Validation`; and a `Secret` const leaves the config
+unmarked, so its value is logged and a deployed connector no longer refuses an unencrypted transport for it.
+`validateAttrs` therefore checks every field a reader consumes against the forms that reader recognizes, and
+`parseService` rejects a mismatch before anything is written, naming the feature and field:
+
+- a string literal for `Method`, `Route`, `RequiredClaims`, `Default`, `Validation`, and `OTelName`;
+- `true` or `false` for `Secret`, `Callback`, `Manual`, and `Observable`;
+- `define.Default`, `define.None`, or a string literal for `LoadBalancing`, and `define.Counter`, `define.Gauge`, or
+  `define.Histogram` for `Kind`, which a metric must declare;
+- a slice literal of string literals for `Tags` and `Labels`, and of numeric literals for `Buckets`;
+- a type carrier for `Value`.
+
+`TimeBudget` and `Interval` are not read but rendered verbatim into the service package, where a name declared in
+the api package does not resolve, so they may hold any expression of literals, builtins, and selectors of imported
+packages (`5 * time.Second`, but not a `defaultBudget` const). `Host` is not checked: it is idiomatically
 `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature `Host` attr entirely, using the
-service's `Hostname` const instead. `LoadBalancing` is also excluded because `define.None`/`define.Default` are
-valid `*ast.SelectorExpr` values resolved separately.
+service's `Hostname` const instead. `In`, `Out`, and `Source` are checked where they are resolved.
 
 ## Verbatim-embedded strings must not contain a backtick
 
@@ -112,7 +125,8 @@ generic `addResolved` over the rendered handler signatures already covers the so
 
 In/Out fields are not the only types `intermediate.go` renders. A config getter (`RefreshInterval() time.Duration`),
 a metric recorder (`RecordLatency(ctx, value time.Duration)`), a ticker interval (`30 * time.Second`), and a
-`sub.TimeBudget(5 * time.Second)` option all emit Go fragments that may reference a non-stdlib-default package. So
+`sub.TimeBudget(5 * time.Second)` option, on a subscription or on an inbound event's hook, all emit Go fragments that
+may reference a non-stdlib-default package. So
 `emitIntermediate` runs each of those rendered fragments through `addResolved` against the api package's aliases,
 exactly as In/Out fields are resolved, rather than hard-coding which kinds happen to need `time`. The hazard this
 closes: a `Value: time.Duration(0)` metric renders `time.Duration` into the recorder, and without resolving the
