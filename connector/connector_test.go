@@ -18,6 +18,8 @@ package connector
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -112,6 +114,39 @@ func TestConnector_PlaneEnv(t *testing.T) {
 	defer con.Shutdown(ctx)
 
 	assert.Equal(randomPlane, con.Plane())
+}
+
+func TestConnector_PlaneOfProject(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	root := t.TempDir()
+	mkdir := func(dir string) string {
+		dir = filepath.Join(root, dir)
+		err := os.MkdirAll(dir, 0o755)
+		assert.NoError(err)
+		return dir
+	}
+	project := func(dir string) string {
+		dir = mkdir(dir)
+		err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example\n"), 0o644)
+		assert.NoError(err)
+		return dir
+	}
+
+	// The directory that contains go.mod names the plane, from it or any directory below it
+	shop := project("Shop")
+	assert.Equal("shop", planeOfProject(shop))
+	assert.Equal("shop", planeOfProject(mkdir("Shop/main/sub")))
+
+	// A name with characters a plane cannot hold is hashed, regardless of case
+	hashed := planeOfProject(project("a/My-Shop"))
+	assert.True(regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(hashed), hashed)
+	assert.Equal(hashed, planeOfProject(project("b/my-shop")))
+
+	// A directory named go.mod does not count, and no go.mod above yields no plane
+	mkdir("odd/go.mod")
+	assert.Equal("", planeOfProject(mkdir("odd/sub")))
 }
 
 func TestConnector_Deployment(t *testing.T) {

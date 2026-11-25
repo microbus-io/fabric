@@ -23,6 +23,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -75,39 +77,6 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		return c.initErr
 	}
 
-	// Determine the communication plane
-	if c.plane == "" {
-		if plane := env.Get("MICROBUS_PLANE"); plane != "" {
-			err := c.SetPlane(plane)
-			if err != nil {
-				return errors.Trace(err)
-			}
-		}
-		if c.plane == "" && c.underTest {
-			// Generate a unique plane from the test name
-			h := sha256.New()
-			h.Write([]byte(c.underTestName))
-			c.plane = strings.ToLower(hex.EncodeToString(h.Sum(nil)[:8]))
-		}
-		if c.plane == "" {
-			c.plane = "microbus"
-		}
-	}
-
-	// Determine the geographic locality
-	if c.locality == "" {
-		if locality := env.Get("MICROBUS_LOCALITY"); locality != "" {
-			err := c.SetLocality(locality)
-			if err != nil {
-				return errors.Trace(err)
-			}
-		}
-	}
-	c.locality, err = determineCloudLocality(c.locality)
-	if err != nil {
-		return errors.Trace(err)
-	}
-
 	// Identify the environment deployment
 	if c.deployment == "" {
 		if deployment := env.Get("MICROBUS_DEPLOYMENT"); deployment != "" {
@@ -126,6 +95,42 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 				c.deployment = PROD
 			}
 		}
+	}
+
+	// Determine the communication plane
+	if c.plane == "" {
+		if plane := env.Get("MICROBUS_PLANE"); plane != "" {
+			err := c.SetPlane(plane)
+			if err != nil {
+				return errors.Trace(err)
+			}
+		}
+		if c.plane == "" && c.underTest {
+			// Generate a unique plane from the test name
+			h := sha256.New()
+			h.Write([]byte(c.underTestName))
+			c.plane = strings.ToLower(hex.EncodeToString(h.Sum(nil)[:8]))
+		}
+		if c.plane == "" && c.deployment == LOCAL {
+			c.plane = projectPlane()
+		}
+		if c.plane == "" {
+			c.plane = "microbus"
+		}
+	}
+
+	// Determine the geographic locality
+	if c.locality == "" {
+		if locality := env.Get("MICROBUS_LOCALITY"); locality != "" {
+			err := c.SetLocality(locality)
+			if err != nil {
+				return errors.Trace(err)
+			}
+		}
+	}
+	c.locality, err = determineCloudLocality(c.locality)
+	if err != nil {
+		return errors.Trace(err)
 	}
 
 	// Call shutdown to clean up, if there's an error.
@@ -580,6 +585,41 @@ func (c *Connector) Parallel(ctx context.Context, jobs ...func(ctx context.Conte
 		}
 	}
 	return nil
+}
+
+// projectPlane returns the plane of the project that contains the working directory, or an empty string if there is
+// no go.mod in the working directory or any of its ancestors. It is computed once per process.
+var projectPlane = sync.OnceValue(func() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return planeOfProject(wd)
+})
+
+// planeOfProject returns a plane named after the nearest directory, starting at dir and walking up, that contains a
+// go.mod file. The name is lowercased, and hashed if it contains characters other than letters and digits. An empty
+// string is returned if no such directory exists.
+func planeOfProject(dir string) string {
+	for {
+		info, err := os.Stat(filepath.Join(dir, "go.mod"))
+		if err == nil && !info.IsDir() {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+	name := strings.ToLower(filepath.Base(dir))
+	if name != "" && strings.IndexFunc(name, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	}) < 0 {
+		return name
+	}
+	h := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(h[:8])
 }
 
 // isLocalNATS reports whether every broker of a comma-separated NATS server URL list is on the local machine.

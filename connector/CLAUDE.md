@@ -53,7 +53,13 @@ The plane prefixes every NATS subject this connector subscribes to or publishes 
 
 - **Test parallelism.** When no plane is set and the binary is running under `go test`, the plane is derived from `sha256(testFuncName)[:8]`. Concurrent `go test` runs against the same NATS cluster therefore cannot leak messages into each other.
 - **Multi-tenant prod.** Multiple production apps can share NATS infrastructure by each setting their own plane.
-- **Default development.** Outside of tests the default plane is `microbus`, which is what local dev typically runs on.
+- **Default development.** In `LOCAL`, the default plane is named after the project: the directory that contains
+  `go.mod`, found by walking up from the working directory, lowercased, or a hash of that name when it has
+  characters a plane cannot hold. Two projects run on one machine share the local NATS server, and on a shared plane
+  their microservices would answer each other's requests, and their configurators would overwrite each other's
+  configuration. Every microservice of one project finds the same `go.mod`, so the processes of one project still
+  share a plane. The plane is computed once per process, so a working directory that changes between connectors
+  cannot split a bundle. A binary run outside any project, and every other deployment, defaults to `microbus`.
 
 `MICROBUS_PLANE` env var or `SetPlane` overrides the default. The plane is otherwise opaque - it has no parsing rules beyond `[0-9a-zA-Z]*`.
 
