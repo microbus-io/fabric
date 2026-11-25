@@ -228,6 +228,17 @@ has a known collision: an uncompressed value that happens to begin with the pref
 load and fails to decode. At roughly 2^-32 per arbitrary binary value this is an accepted trade-off of coexistence;
 callers storing adversarial or high-volume raw binary should compress uniformly.
 
+### Compute fills hand each caller its own bytes
+
+`LoadOrCompute` runs one maker per key per process through `singleflight` and hands its result to every caller that
+waited on the key. A caller may edit the slice it gets, as it may the one `Load` returns, which clones a local hit and
+reads a remote one into a new buffer. A result that `singleflight` reports as shared is therefore cloned for each
+caller. An unshared result is the maker's own slice going back to the caller that made it, and is not copied.
+
+`marshalValue` turns a string into a read-only view of its memory. That is safe for `Set`, because `Store` clones a
+local value and serializes a remote one. It is not safe for `GetOrCompute`, whose bytes can reach a `*[]byte` value
+unshared, where a write would fault or change the string. `GetOrCompute` copies a string instead.
+
 ### Weight and Len sum disjoint shards
 
 Because each key lives on exactly one owner, cluster-wide `Weight` and `Len` are a broadcast over `/all` that sums each

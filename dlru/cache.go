@@ -1366,6 +1366,7 @@ func decompress(value []byte) ([]byte, error) {
 
 // marshalValue converts an untyped value into bytes.
 // The value must be either []byte, string, or an object that can be marshaled to JSON.
+// The bytes of a string are a read-only view of its memory, so they must not reach a caller.
 func marshalValue(value any) ([]byte, error) {
 	switch v := value.(type) {
 	case string:
@@ -1471,7 +1472,7 @@ func (c *Cache) Has(ctx context.Context, key string, options ...LoadOption) (fou
 
 // LoadOrCompute returns the value for key from the cache. On miss, maker is called to produce the
 // value, which is stored in the cache and returned. Concurrent callers in the same process for the
-// same key share a single maker invocation, preventing cache stampede.
+// same key share a single maker invocation, preventing cache stampede, and each gets its own copy of the value.
 //
 // If maker returns an error, the value is not cached, the error is returned to all waiters, and the
 // next caller will retry. Stampede protection is per-process: with N peers, up to N concurrent maker
@@ -1495,7 +1496,7 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 		return value, nil
 	}
 	// Slow path: dedup concurrent makers per key.
-	v, err, _ := c.sf.Do(key, func() (any, error) {
+	v, err, shared := c.sf.Do(key, func() (any, error) {
 		// Re-check after acquiring the singleflight slot in case the cache was populated between our
 		// fast-path miss and entering the group.
 		value, ok, err := c.Load(ctx, key)
@@ -1518,7 +1519,11 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 	if err != nil {
 		return nil, err // No trace
 	}
-	return v.([]byte), nil
+	value = v.([]byte)
+	if shared {
+		value = slices.Clone(value)
+	}
+	return value, nil
 }
 
 // GetOrCompute retrieves the value for key from the cache. On miss, maker is called to produce the
@@ -1541,6 +1546,10 @@ func (c *Cache) GetOrCompute(ctx context.Context, key string, value any, maker f
 		v, err := maker(ctx)
 		if err != nil {
 			return nil, err // No trace
+		}
+		if s, ok := v.(string); ok {
+			// Copy, since the bytes can reach a *[]byte value
+			return []byte(s), nil
 		}
 		return marshalValue(v)
 	}, options...)

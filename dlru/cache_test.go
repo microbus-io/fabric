@@ -32,6 +32,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
@@ -1260,6 +1261,120 @@ func TestDLRU_ComputeStampede(t *testing.T) {
 		assert.NoError(err)
 		assert.True(ok)
 		assert.Equal(payload, got)
+	})
+}
+
+// TestDLRU_ComputeFillCopies checks that callers sharing one fill each get their own bytes, and that the bytes of
+// a string returned by a maker never reach a caller as a view of the string's memory.
+func TestDLRU_ComputeFillCopies(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	con := startConn(t, ctx, "compute.copies.cache.dlru")
+	defer con.Shutdown(ctx)
+	cache := newCache(t, ctx, con)
+	defer cache.Close(ctx)
+
+	t.Run("shared_fill", func(t *testing.T) {
+		assert := testarossa.For(t)
+		const goroutines = 32
+		var calls atomic.Int64
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		results := make([][]byte, goroutines)
+		for i := range goroutines {
+			go func() {
+				defer wg.Done()
+				<-release
+				value, err := cache.LoadOrCompute(ctx, "shared-fill", func(ctx context.Context) ([]byte, error) {
+					calls.Add(1)
+					time.Sleep(50 * time.Millisecond) // Widen the singleflight window
+					return []byte("fill"), nil
+				})
+				if assert.NoError(err) && assert.Len(value, 4) {
+					value[0] = byte(i)
+					results[i] = value
+				}
+			}()
+		}
+		close(release)
+		wg.Wait()
+		assert.Equal(int64(1), calls.Load())
+		for i := range goroutines {
+			assert.Equal([]byte{byte(i), 'i', 'l', 'l'}, results[i])
+		}
+		cached, ok, err := cache.Load(ctx, "shared-fill")
+		assert.NoError(err)
+		assert.True(ok)
+		assert.Equal([]byte("fill"), cached)
+	})
+
+	t.Run("typed_and_byte_consumers", func(t *testing.T) {
+		assert := testarossa.For(t)
+		fill := strings.Repeat("typed", 4)
+		const goroutines = 30
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(goroutines)
+		byteResults := make([][]byte, goroutines)
+		stringResults := make([]string, goroutines)
+		for i := range goroutines {
+			go func() {
+				defer wg.Done()
+				<-release
+				typedMaker := func(ctx context.Context) (any, error) {
+					time.Sleep(50 * time.Millisecond) // Widen the singleflight window
+					return fill, nil
+				}
+				var value []byte
+				var err error
+				switch i % 3 {
+				case 0:
+					value, err = cache.LoadOrCompute(ctx, "typed-fill", func(ctx context.Context) ([]byte, error) {
+						time.Sleep(50 * time.Millisecond) // Widen the singleflight window
+						return []byte(fill), nil
+					})
+				case 1:
+					err = cache.GetOrCompute(ctx, "typed-fill", &value, typedMaker)
+				case 2:
+					err = cache.GetOrCompute(ctx, "typed-fill", &stringResults[i], typedMaker)
+					assert.NoError(err)
+					return
+				}
+				if assert.NoError(err) && assert.Len(value, len(fill)) {
+					assert.True(unsafe.SliceData(value) != unsafe.StringData(fill))
+					value[0] = byte(i)
+					byteResults[i] = value
+				}
+			}()
+		}
+		close(release)
+		wg.Wait()
+		for i := range goroutines {
+			if i%3 == 2 {
+				assert.Equal(fill, stringResults[i])
+			} else {
+				assert.Equal(append([]byte{byte(i)}, fill[1:]...), byteResults[i])
+			}
+		}
+		var cached string
+		ok, err := cache.Get(ctx, "typed-fill", &cached)
+		assert.NoError(err)
+		assert.True(ok)
+		assert.Equal(fill, cached)
+	})
+
+	t.Run("string_maker_to_bytes", func(t *testing.T) {
+		assert := testarossa.For(t)
+		fill := strings.Repeat("solo", 4)
+		var value []byte
+		err := cache.GetOrCompute(ctx, "solo-fill", &value, func(ctx context.Context) (any, error) {
+			return fill, nil
+		})
+		assert.NoError(err)
+		assert.Equal([]byte(fill), value)
+		assert.True(unsafe.SliceData(value) != unsafe.StringData(fill))
 	})
 }
 
