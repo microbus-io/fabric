@@ -200,6 +200,31 @@ func TestHttpx_ReadInputPayloadContentType(t *testing.T) {
 	}
 }
 
+func TestHttpx_ReadInputPayloadArgumentErrors(t *testing.T) {
+	t.Parallel()
+
+	type In struct {
+		ID    int `json:"id"`
+		Value int `json:"value"`
+	}
+	for _, test := range []struct {
+		name, target, pathValue string
+	}{
+		{"query type mismatch", "/path/1?value=abc", "1"},
+		{"query conflict", "/path/1?value=1&value[x]=2", "1"},
+		{"path type mismatch", "/path/abc", "abc"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			var in In
+			r := httptest.NewRequest(http.MethodGet, test.target, nil)
+			r.SetPathValue("id", test.pathValue)
+			err := ReadInputPayload(r, "/path/{id}", &in)
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		})
+	}
+}
+
 func TestHttpx_ParseRequestBodyEmptyJSON(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

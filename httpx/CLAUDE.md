@@ -104,6 +104,14 @@ A nil source header map is not adopted, since a nil `Header()` would panic on th
 
 `DecodeDeepObject(values, target)` accepts both `a[b][c]=v` and `a.b.c=v` for the same key path. The first step normalizes brackets to dots (`strings.ReplaceAll("[", ".")` and drop `]`), so callers don't need to pick one syntax. This matches the OpenAPI deepObject style on the input side and the human-friendly dot style on the output side.
 
+Because the two notations are aliases, two distinct keys can name the same field (`a[b]=1&a.b=2`), and a key can name
+a field that another key nests into (`a=1&a[b]=2`). Either is rejected with a 400 that names the field, rather than
+resolved by precedence. The keys come from a Go map, so any overwrite rule would depend on iteration order and decode
+the same request differently from one call to the next, and a proxy or WAF in front may already have resolved the
+duplicate its own way. Rejection catches every colliding pair whichever key is visited first. A repeated identical key
+(`a=1&a=2`) is not a conflict: `url.Values` holds its values in order and the last one wins, as with `url.Values.Get`.
+The check runs within one source, so the path < body < query precedence of `ReadInputPayload` is unchanged.
+
 ### Sequential integer keys decode as arrays, not objects
 
 If a decoded sub-tree has keys exactly equal to `"0"`, `"1"`, ..., `"len-1"` (no gaps, contiguous from 0), it is converted to a slice rather than a map. So `x[0]=a&x[1]=b&x[2]=c` becomes `{"x": ["a","b","c"]}`, not `{"x": {"0":"a","1":"b","2":"c"}}`.

@@ -18,6 +18,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -93,6 +94,8 @@ func encodeOne(prefix string, obj any, values url.Values) {
 // Maps whose keys are sequential integers starting from 0 are decoded as arrays. For example,
 // x[0]=a&x[1]=b&x[2]=c is decoded as {"x":["a","b","c"]}.
 // It builds a single JSON object from all values and unmarshals it in one pass.
+// Keys that name the same field in different notations, or a field that another key nests into, are rejected
+// with a Bad Request error.
 func DecodeDeepObject(values url.Values, obj any) error {
 	tree := make(map[string]any)
 	for k, vv := range values {
@@ -107,13 +110,21 @@ func DecodeDeepObject(values url.Values, obj any) error {
 		// Walk down the tree, creating nested maps as needed
 		node := tree
 		for i, seg := range segments {
-			if i == len(segments)-1 {
+			leaf := i == len(segments)-1
+			cur, exists := node[seg]
+			next, isMap := cur.(map[string]any)
+			// A leaf must be new, and an intermediate may only share a nested map
+			if exists && (leaf || !isMap) {
+				return errors.New("conflicting values for argument '%s'", strings.Join(segments[:i+1], "."),
+					http.StatusBadRequest,
+				)
+			}
+			if leaf {
 				// Leaf: detect the value type
 				node[seg] = detectValue(v)
 			} else {
 				// Intermediate: ensure a nested map exists
-				next, ok := node[seg].(map[string]any)
-				if !ok {
+				if !exists {
 					next = make(map[string]any)
 					node[seg] = next
 				}

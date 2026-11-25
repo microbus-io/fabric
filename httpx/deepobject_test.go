@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -109,6 +110,56 @@ func TestHttpx_DeepObjectRequestPath(t *testing.T) {
 	assert.Equal("str", data.S)
 	assert.Equal(true, data.B)
 	assert.Equal("", data.E)
+}
+
+func TestHttpx_DeepObjectConflicts(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name     string
+		values   url.Values
+		conflict string
+	}{
+		{"bracket and dot", url.Values{"a[b]": {"1"}, "a.b": {"2"}}, "a.b"},
+		{"bracket and dot same value", url.Values{"a[b]": {"1"}, "a.b": {"1"}}, "a.b"},
+		{"array index", url.Values{"x[0]": {"a"}, "x.0": {"b"}}, "x.0"},
+		{"value and nested", url.Values{"a": {"1"}, "a[b]": {"2"}}, "a"},
+		{"null and nested", url.Values{"a": {"null"}, "a.b": {"2"}}, "a"},
+		{"deep value and nested", url.Values{"a[b]": {"1"}, "a.b.c": {"2"}}, "a.b"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			// Map iteration order varies, so repeat to see the keys in both orders
+			for range 50 {
+				var out map[string]any
+				err := DecodeDeepObject(test.values, &out)
+				if !assert.Error(err) {
+					return
+				}
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+				assert.Contains(err.Error(), "'"+test.conflict+"'")
+			}
+		})
+	}
+
+	t.Run("no_conflict", func(t *testing.T) {
+		assert := testarossa.For(t)
+		var data struct {
+			A struct {
+				B int `json:"b"`
+				C int `json:"c"`
+			} `json:"a"`
+			D int `json:"d"`
+		}
+		for range 50 {
+			err := DecodeDeepObject(url.Values{"a[b]": {"1"}, "a.c": {"2"}, "d": {"3", "4"}}, &data)
+			if assert.NoError(err) {
+				assert.Equal(1, data.A.B)
+				assert.Equal(2, data.A.C)
+				assert.Equal(4, data.D)
+			}
+		}
+	})
 }
 
 func TestHttpx_DeepObjectArrays(t *testing.T) {

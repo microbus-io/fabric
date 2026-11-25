@@ -68,7 +68,7 @@ func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 	}
 	err = DecodeDeepObject(pathValues, in)
 	if err != nil {
-		return errors.Trace(err)
+		return errors.Trace(err, http.StatusBadRequest)
 	}
 	// If body has an HTTPRequestBody field, parse into that field instead
 	bodyTarget := in
@@ -88,7 +88,7 @@ func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 	}
 	err = DecodeDeepObject(r.URL.Query(), in)
 	if err != nil {
-		return errors.Trace(err)
+		return errors.Trace(err, http.StatusBadRequest)
 	}
 	return nil
 }
