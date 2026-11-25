@@ -445,6 +445,43 @@ func TestHttpx_DeepObjectRetype(t *testing.T) {
 	}
 }
 
+// deepTestKeptJSON keeps the bytes its UnmarshalJSON is given, which the json.Unmarshaler contract forbids.
+type deepTestKeptJSON []byte
+
+func (k *deepTestKeptJSON) UnmarshalJSON(b []byte) error {
+	*k = b
+	return nil
+}
+
+// deepTestKeptText keeps the bytes its UnmarshalText is given, which the encoding.TextUnmarshaler contract forbids.
+type deepTestKeptText []byte
+
+func (k *deepTestKeptText) UnmarshalText(b []byte) error {
+	*k = b
+	return nil
+}
+
+func TestHttpx_DeepObjectUnmarshalerKeepsInput(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type target struct {
+		J deepTestKeptJSON `json:"j"`
+		T deepTestKeptText `json:"t"`
+	}
+	var first target
+	err := DecodeDeepObject(url.Values{"j": {"secret-of-user-A"}, "t": {"secret-of-user-A"}}, &first)
+	assert.NoError(err)
+	// Later decodes must not write over the bytes the first one handed out
+	for range 16 {
+		var later target
+		err = DecodeDeepObject(url.Values{"j": {"XXXXXXXXXXXXXXXX"}, "t": {"XXXXXXXXXXXXXXXX"}}, &later)
+		assert.NoError(err)
+	}
+	assert.Equal(`"secret-of-user-A"`, string(first.J))
+	assert.Equal("secret-of-user-A", string(first.T))
+}
+
 var deepTestNumberRegexp = regexp.MustCompile(`^(\-?)(0|([1-9][0-9]*))(\.[0-9]+)?([eE][\+\-]?[0-9]+)?$`)
 
 // decodeDeepObjectReference is the decoder that preceded the direct JSON writer, without its string retry.

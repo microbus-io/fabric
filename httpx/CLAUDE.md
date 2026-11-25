@@ -132,11 +132,17 @@ A gap or out-of-range key disables the conversion for that sub-tree - `x[1]=b` a
 
 `DecodeDeepObject` turns the arguments into one JSON document and hands it to `json.Unmarshal`, so the target's own
 JSON behavior applies: tags, `UnmarshalJSON`, `UnmarshalText` and nested types. It normalizes and sorts the keys and
-writes the document straight into a `mem` buffer sized from the keys and values, rather than building a tree of maps
-and marshaling it. The sort goes segment by segment, digits first by numeric value. That makes the output
-deterministic, puts each key next to its extensions for the conflict check, and lists array indexes in order. An
-empty input returns at once, because every functional endpoint decodes its path arguments and its query string even
-when both are empty. `json.Unmarshal` copies whatever it keeps, so the buffer is freed as soon as it returns.
+writes the document straight into a buffer sized from the keys and values, rather than building a tree of maps and
+marshaling it. The sort goes segment by segment, digits first by numeric value. That makes the output deterministic,
+puts each key next to its extensions for the conflict check, and lists array indexes in order. An empty input returns
+at once, because every functional endpoint decodes its path arguments and its query string even when both are empty.
+
+The buffer is a plain allocation, not a pooled `mem` block, and each retry writes a new one. `json.Unmarshal` hands
+a target's `UnmarshalJSON` and `UnmarshalText` slices of the buffer. A method that keeps its input breaks their
+contract but is a common mistake, and with a pooled buffer it would hold bytes that a later request overwrites, one
+user's value turning into another's. Checking the target type for such methods cannot settle it: an interface field
+that holds a pointer decodes into the pointer's type, which the static type does not show. At query-string sizes the
+pool measured no faster, so it bought nothing for the risk. `TestHttpx_DeepObjectUnmarshalerKeepsInput` pins it.
 
 A query value has no type of its own: `?x=42` may mean a number or the string `"42"`. A `true`, `false` or
 number-like value is written as a JSON string when its target takes a string (a string kind, a `[]byte`, a

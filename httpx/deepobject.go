@@ -29,7 +29,6 @@ import (
 	"sync"
 
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
@@ -146,10 +145,9 @@ func DecodeDeepObject(values url.Values, obj any) error {
 	root := reflect.TypeOf(obj)
 	// Each retry rewrites at least one value whose JSON type the target rejected
 	for retries := 0; ; retries++ {
-		buf := mem.Alloc(size)
+		buf := make([]byte, 0, size)
 		buf = appendDeepLevel(buf, entries, 0, root)
 		err := json.Unmarshal(buf, obj)
-		mem.Free(buf)
 		if err == nil {
 			return nil
 		}
