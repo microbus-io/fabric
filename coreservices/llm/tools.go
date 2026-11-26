@@ -85,7 +85,7 @@ func (svc *Service) fetchTools(ctx context.Context, toolURLs []string) ([]llmapi
 	}
 
 	tools := make([]llmapi.Tool, 0, len(infos))
-	usedNames := map[string]bool{}
+	names := utils.ToolNames{}
 	for _, info := range infos {
 		doc := docs[info.hostPort]
 		ops, ok := doc.Paths[info.docKey]
@@ -97,12 +97,16 @@ func (svc *Service) fetchTools(ctx context.Context, toolURLs []string) ([]llmapi
 			if err != nil {
 				return nil, errors.Trace(err, "url", info.raw)
 			}
-			tool.Name = utils.ToolName(tool.Name, tool.Method, strings.TrimPrefix(info.docKey, "/"))
-			if usedNames[tool.Name] {
-				continue
+			canonicalURL := strings.TrimPrefix(info.docKey, "/")
+			tool.Name = utils.ToolName(tool.Name, tool.Method, canonicalURL)
+			// A URL listed twice names the same operation, so it is included once
+			added, err := names.Claim(tool.Name, tool.Method, canonicalURL)
+			if err != nil {
+				return nil, errors.Trace(err, "url", info.raw)
 			}
-			usedNames[tool.Name] = true
-			tools = append(tools, tool)
+			if added {
+				tools = append(tools, tool)
+			}
 		}
 	}
 	return tools, nil

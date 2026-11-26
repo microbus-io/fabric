@@ -158,15 +158,16 @@ type toolEntry struct {
 }
 
 // toolCatalog returns the operations of the OpenAPI aggregate that are exposed as MCP tools, each under its tool name,
-// sorted by path and method.
-func toolCatalog(doc *openapi.Document) []toolEntry {
+// sorted by path and method. Of two operations whose names collide, only the first is exposed, and the collision is
+// logged.
+func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []toolEntry {
 	pathKeys := make([]string, 0, len(doc.Paths))
 	for p := range doc.Paths {
 		pathKeys = append(pathKeys, p)
 	}
 	sort.Strings(pathKeys)
 	var catalog []toolEntry
-	usedNames := map[string]bool{}
+	names := utils.ToolNames{}
 	for _, path := range pathKeys {
 		methods := doc.Paths[path]
 		methodKeys := make([]string, 0, len(methods))
@@ -180,11 +181,13 @@ func toolCatalog(doc *openapi.Document) []toolEntry {
 				continue
 			}
 			// Path keys are `/host:port/route`
-			name := utils.ToolName(op.XName, method, strings.TrimPrefix(path, "/"))
-			if usedNames[name] {
+			canonicalURL := strings.TrimPrefix(path, "/")
+			name := utils.ToolName(op.XName, method, canonicalURL)
+			_, err := names.Claim(name, method, canonicalURL)
+			if err != nil {
+				svc.LogError(ctx, "Tool name collision", "error", err)
 				continue
 			}
-			usedNames[name] = true
 			catalog = append(catalog, toolEntry{
 				name:   name,
 				method: strings.ToUpper(method),
@@ -205,7 +208,7 @@ func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
 		return nil, &jsonrpcError{Code: rpcInternalError, Message: err.Error()}
 	}
 	tools := make([]map[string]any, 0)
-	for _, entry := range toolCatalog(doc) {
+	for _, entry := range svc.toolCatalog(r.Context(), doc) {
 		tools = append(tools, map[string]any{
 			"name":        entry.name,
 			"description": entry.op.Description,
@@ -236,7 +239,7 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 	}
 
 	var tool *toolEntry
-	for _, entry := range toolCatalog(doc) {
+	for _, entry := range svc.toolCatalog(r.Context(), doc) {
 		if entry.name == p.Name {
 			tool = &entry
 			break

@@ -456,7 +456,7 @@ whose endpoint declares `requiredClaims` the actor does not satisfy fails `InitC
 rather than disappearing from the LLM's tool list.
 
 Each tool is named after its operation name and a hash of its method and URL (e.g.
-`Arithmetic_1a2b3c4d5e6f`), so same-named endpoints stay distinct.
+`Arithmetic_770e749299d7`), so same-named endpoints stay distinct.
 
 ### Notes
 

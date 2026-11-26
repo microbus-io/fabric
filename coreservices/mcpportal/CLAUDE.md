@@ -47,7 +47,7 @@ In Microbus, `svc.Request` returns a non-nil `error` for every real failure - tr
 ### Tool names end with a hash of the endpoint's URL
 
 A tool is named after its `x-name` and a 12-digit hex hash of its method and canonical URL (`host:port/route`, the
-aggregate's path key without the leading slash): `Arithmetic_1a2b3c4d5e6f`. Feature names are unique only within a
+aggregate's path key without the leading slash): `Arithmetic_770e749299d7`. Feature names are unique only within a
 microservice, but MCP needs unique tool names. The hash supplies the uniqueness. It derives from the operation's method
 and route alone, so a name depends only on its own operation, not on what else is deployed or visible to the caller, and
 a name never comes to address a different operation. Two routes that declare the same feature get distinct names,
@@ -58,13 +58,27 @@ every other caller of the old route; a rollout that keeps its routes merges into
 and `tools/call` both read the names from one catalog (`toolCatalog`), so a call always resolves the name that was
 advertised.
 
-Names are kept to 48 characters, trimming the `x-name` when needed (`utils.ToolName`). Model APIs accept at most 64
-characters of letters, digits, `_` and `-`, and MCP clients prefix the tools they forward, as Claude Code does with
-`mcp__<server>__`, so 48 leaves room for the prefix. Gemini also requires a leading letter, which the `x-name`
-supplies since subscription names are upper-case identifiers. The name carries no hostname: route hostnames may
-contain `_` and URL specials (the ingress maps an external URL's first path segment to the internal hostname, so a
-route on `//$.xml` serves `/$.xml`), and a hostname would crowd the 48 characters. The tool's description is the
-operation's description, the feature's godoc, which is what tells the model what the tool does.
+Two operations under one name, which only a collision of the 48-bit hash between operations whose `x-name`s trim to
+the same prefix can cause, are logged as an error, and only the first in path and method order is exposed. `llm.core`
+fails the call instead, but the portal serves one catalog to every caller, so failing would take every tool away from
+everyone over one pair. The order is sorted, so both `tools/list` and `tools/call` keep the same operation.
+
+A tool name keeps up to 24 characters of the `x-name` (`utils.ToolName`), so with the underscore and the 12-digit
+hash it is at most 37 characters long. Model APIs accept at most 64 characters of letters, digits, `_` and `-`, and MCP
+clients prefix the tools they forward, as Claude Code does with `mcp__<server>__`. The 37 characters leave 27 for the
+prefix, so Claude Code's fits a server name of up to 20 characters (64 - 37 - 7). With a longer server name only long
+`x-name`s overflow: a 21-character server name overflows from an `x-name` of 24 characters, and each further character
+of the server name lowers that by one. A longer `x-name` is trimmed, and the hash keeps a trimmed name unique. A cap
+configured per portal would let an operator with a longer server name lower it, but only an operator who knew to; one
+fixed cap serves the common server names without a setting. The hash is 48 bits rather than more because a collision
+is reported rather than silent (above), so the odds need only be negligible, and each further hex digit would take a
+character from the `x-name` or the prefix.
+
+Gemini also requires a leading letter, which the `x-name` supplies since subscription names are upper-case
+identifiers. The name carries no hostname: route hostnames may contain `_` and URL specials (the ingress maps an
+external URL's first path segment to the internal hostname, so a route on `//$.xml` serves `/$.xml`), and a hostname
+would crowd the name. The tool's description is the operation's description, the feature's godoc, which is
+what tells the model what the tool does.
 
 ### Protocol version
 

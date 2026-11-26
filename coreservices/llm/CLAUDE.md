@@ -69,15 +69,19 @@ The endpoint stub is registered (rather than removed) because `llmapi.Turn.URL()
 The public `Chat` endpoint takes `[]string` of canonical Microbus URLs (e.g. `calculatorapi.Arithmetic.URL()`). At chat time `InitChat` fetches each host's `:888/openapi.json` in parallel (the connector's built-in handler, reached via `controlapi.NewClient(svc).ForHost(host).OpenAPI(ctx)`) and resolves the requested URL against the document's port-qualified path keys to build `[]llmapi.Tool` - capturing operation name, description, request-body JSON Schema, method, URL, and feature type. Authorization piggybacks on the OpenAPI fetch: the handler omits operations the caller's actor cannot satisfy. Resolution is strict. A tool URL with query arguments fails with a `400`, `query arguments not allowed in tool URL`: the request would carry them as fixed values that override whatever the LLM passes for the same argument, while the tool schema still offers that argument to the LLM. A tool URL with no operation in the document (unauthorized, unknown, or an outbound event) fails with a `400`, `no openapi entry for tool URL`, and one whose feature type is not `FeatureFunction`/`FeatureWeb`/`FeatureWorkflow` (a task, which the document does include) fails with a `400`, `unsupported feature type`. Either error fails `Chat`, or `InitChat` and with it the `ChatLoop` flow, before the first turn. Failing loudly beats handing the LLM a quietly shorter tool list than the caller asked for.
 
 Tool names are made unique during resolution: the operation name followed by an underscore and a 12-digit hex hash of
-the method and canonical URL (the document's path key without the leading slash), e.g. `Arithmetic_1a2b3c4d5e6f`.
+the method and canonical URL (the document's path key without the leading slash), e.g. `Arithmetic_770e749299d7`.
 Feature names are unique only within a microservice, so this lets callers concatenate URLs across multiple `*api`
 packages without collision, and a tool's name never depends on which other URLs share the call. Hashing the canonical
 URL also gives an endpoint the same name however the caller spelled its URL, and the same name the MCP portal gives it.
-Names are kept to 48 characters by trimming the operation name (`utils.ToolName`): provider APIs accept at most 64
-characters of letters, digits, `_` and `-`, and the same names reach MCP clients that prefix them. Gemini also requires
+The operation name is trimmed to 24 characters (`utils.ToolName`), so a name is at most 37 characters: provider APIs
+accept at most 64 characters of letters, digits, `_` and `-`, and the same names reach MCP clients that prefix them,
+which leaves 27 characters for the prefix (see the MCP portal's notes). Gemini also requires
 a leading letter, which the operation name supplies since subscription names are upper-case identifiers. The tool's
 description is the operation's description, the endpoint's godoc. A URL repeated in the list resolves to the same name
-and is included once.
+and is included once. Two different operations under one name fail the call with an error that names both, for the
+same reason resolution is strict elsewhere: the LLM would otherwise get a shorter tool list than the caller asked for.
+Only a collision of the 48-bit hash between operations whose names trim to the same prefix can cause it, about
+n^2/2^49 among n such operations, so the check guards against silence rather than against a likely event.
 
 The internal `ChatLoop` workflow and `InitChat`/`ExecuteTool` tasks carry already-resolved `[]llmapi.Tool` between steps via flow state - only the caller-facing `Chat` shape is `[]string`. `ExecuteTool` branches on `Tool.Type == FeatureWorkflow` to dispatch workflow tools as dynamic subgraphs; all other types go through a direct bus call.
 

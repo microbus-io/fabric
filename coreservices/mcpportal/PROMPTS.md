@@ -23,7 +23,7 @@ Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and
 
 Fetch the OpenAPI portal aggregate via `openapiportalapi.NewClient(svc).WithOptions(pub.URL(overrideURL)).Document(...)` where `overrideURL` replaces the `:0` port in `openapiportalapi.Document.URL()` with the request's actual port (defaulting to `443`). This forces the portal to filter tools to the caller's port.
 
-Iterate paths and methods in sorted order. Skip operations with an empty `x-name`. Name each tool `utils.ToolName(x-name, method, pathKey)`, passing the path key without its leading slash (e.g. `Arithmetic_1a2b3c4d5e6f`), and skip an operation whose name is already taken. Build `inputSchema` by inlining `$ref` entries from `#/components/schemas/` recursively (cycle-protected via a `visiting` set), falling back to a synthesized object schema from operation parameters when no request body is present.
+Iterate paths and methods in sorted order. Skip operations with an empty `x-name`. Name each tool `utils.ToolName(x-name, method, pathKey)`, passing the path key without its leading slash (e.g. `Arithmetic_770e749299d7`). Record each name with `utils.ToolNames.Claim`; if a name already stands for a different operation, log the collision as an error and skip the later operation. Build `inputSchema` by inlining `$ref` entries from `#/components/schemas/` recursively (cycle-protected via a `visiting` set), falling back to a synthesized object schema from operation parameters when no request body is present.
 
 ### Tool Call
 

@@ -379,7 +379,7 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		tools := result["tools"].([]any)
 		assert.Equal(6, len(tools))
 		// Same-named operations are told apart by the hash of their URLs
-		valid := regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,47}$`)
+		valid := regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,36}$`)
 		names := map[string]bool{}
 		for _, raw := range tools {
 			name := raw.(map[string]any)["name"].(string)
