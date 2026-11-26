@@ -121,18 +121,34 @@ of a multicast call), and return a max age from each `MockJWKS` handler, such as
 
 `llm.core` and the MCP portal name each tool after its endpoint name and a hash of its method and URL: the
 `Arithmetic` endpoint of `calculator.example` is now the tool `Arithmetic_` followed by 12 hex digits, where it was
-`Arithmetic`, or `Arithmetic_2` when another endpoint shared the name. A test that mocks a provider's `Turn` and
-returns a tool call by the old name now gets `tool not found`. Find them:
+`Arithmetic`, or `Arithmetic_2` when another endpoint shared the name. Code that writes a tool's name out no longer
+finds the tool: a test that mocks a provider's `Turn` and returns a tool call by the old name gets `tool not found`,
+and code that looks for a tool call by name in a conversation finds none. Search every Go file that imports `llmapi`,
+under any name:
 
 ```bash
-grep -rnE --include='*_test.go' --exclude-dir=vendor -A4 'llmapi\.ToolCall\{' . | grep -E 'Name:'
+grep -rlE --include='*.go' --exclude-dir=vendor '"github.com/microbus-io/fabric/coreservices/llm/llmapi"' . \
+  | xargs -r grep -HnE '(^|[^A-Za-z0-9_])ToolCall\{|\.Name *(==|!=) *"|switch [^{]*\.Name *\{'
 ```
 
-At each match that names a tool the test passed to `Chat` or `ChatLoop`, take the name from the `tools` argument the
-mock `Turn` receives rather than writing it out: the `Name` of the tool whose `URL` equals the URL the test passed,
-e.g. `calculatorapi.Arithmetic.URL()`, and whose `Method` equals that endpoint's method. Do not take `tools[0]`, even
-when the test passes one URL: a URL yields a tool for every method at its route, in no fixed order. Do not match on
-the name's prefix either: same-named endpoints share it, and a long name is trimmed.
+It lists each `ToolCall` literal, with any package name or none, and each comparison or switch of a `.Name` with a
+string. Read the name at each match. Most need no change: a provider that builds tool calls from a model's response,
+and a mock that copies the `Name` of a tool it received, already use the new name, and a `.Name` that is not a
+tool's, such as a parameter's, is unrelated.
+
+In a test, take the name from the `tools` argument the mock `Turn` receives rather than writing it out: the `Name` of
+the tool whose `URL` equals the URL the test passed to `Chat` or `ChatLoop`, e.g. `calculatorapi.Arithmetic.URL()`,
+and whose `Method` equals that endpoint's method. Do not take `tools[0]`, even when the test passes one URL: a URL
+yields a tool for every method at its route, in no fixed order. Do not match on the name's prefix either:
+same-named endpoints share it, and a long name is trimmed.
+
+Outside a test, code that reads the tool calls of a finished conversation, for example to find the call to an
+endpoint that collects the model's answer, has no tools to look the name up in. Compare the name without its last 13
+characters, the underscore and the hash, with the endpoint's name cut to 24 characters, and tell the user that two
+endpoints with the same name can no longer be told apart there.
+
+The grep does not see a name built some other way, such as from a variable. A test that still uses an old name fails
+with `tool not found` in the `go test` run that ends the upgrade.
 
 Tell the user that MCP clients which refer to the portal's tools by name, such as a permission allow-list, need the
 new names, and that `Chat` and `ChatLoop` now reject a tool URL with query arguments with a `400`.
