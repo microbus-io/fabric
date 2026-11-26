@@ -36,7 +36,7 @@ type serviceTestModel struct {
 
 // scaffoldView drives one placeholder test function in service_test.txt. Kind selects the template
 // branch; the remaining fields fill in the feature's names. imports is Go-only (the template does not
-// read it) and lists the paths the compiling part of the scaffold references.
+// read it) and lists the packages the compiling part of the scaffold references.
 type scaffoldView struct {
 	Kind     string // function | web | task | workflow | inbound | outbound | ticker | config | metric
 	FuncName string // full test function name, e.g. TestMyService_MyFunction; also the coverage key
@@ -46,7 +46,7 @@ type scaffoldView struct {
 	Handler  string // the method the HINT block invokes, e.g. MyFunction, SetMyConfig, OnObserveMyMetric
 	HintBody string // the fully-rendered t.Run pattern for the HINT comment, tailored to the feature's signature
 
-	imports []string
+	imports []importRef
 }
 
 // emitServiceTests generates a placeholder test in service_test.go for each feature that does not yet
@@ -71,15 +71,13 @@ func emitServiceTests(dir, pkg string, svc *service, apiPath string, resolveSour
 		return nil, err
 	}
 	var missing []scaffoldView
-	needed := map[string]bool{}
+	needed := importSet{}
 	for _, v := range views {
 		if existing[v.FuncName] {
 			continue
 		}
 		missing = append(missing, v)
-		for _, p := range v.imports {
-			needed[p] = true
-		}
+		needed.add(v.imports...)
 	}
 	if len(missing) == 0 {
 		return nil, nil
@@ -106,39 +104,39 @@ func emitServiceTests(dir, pkg string, svc *service, apiPath string, resolveSour
 // matching the kinds that have a *Service method to test.
 func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) (*service, error)) ([]scaffoldView, error) {
 	var views []scaffoldView
+	apiRef := importRef{name: svc.apiPkg, path: apiPath}
 	for _, f := range svc.features {
-		base := []string{impTesting, impApplication}
+		base := []importRef{pathRef(impTesting), pathRef(impApplication)}
 		v := scaffoldView{Marker: f.name, APIPkg: svc.apiPkg}
 		switch f.kind {
 		case "Function":
 			v.Kind, v.Handler, v.FuncName = "function", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, impConnector, apiPath)
+			v.imports = append(base, pathRef(impConnector), apiRef)
 			claims := attrString(f.attrs, "RequiredClaims")
 			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(callInner(hintCaller("client", f.name, claims), mv, claims))
 		case "Web":
 			v.Kind, v.Handler, v.FuncName = "web", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, impConnector, apiPath)
+			v.imports = append(base, pathRef(impConnector), apiRef)
 			v.HintBody = wrapRun(webInner(f.name, attrString(f.attrs, "Method"), attrString(f.attrs, "RequiredClaims")))
 		case "Task":
 			v.Kind, v.Handler, v.FuncName = "task", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, impConnector, apiPath)
+			v.imports = append(base, pathRef(impConnector), apiRef)
 			claims := attrString(f.attrs, "RequiredClaims")
 			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(callInner(hintCaller("exec", f.name, claims), mv, claims))
 		case "Workflow":
 			v.Kind, v.Handler, v.FuncName = "workflow", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, impConnector, apiPath, impForeman, impForemanAPI)
+			v.imports = append(base, pathRef(impConnector), apiRef, pathRef(impForeman), pathRef(impForemanAPI))
 			claims := attrString(f.attrs, "RequiredClaims")
 			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(workflowInner(hintCaller("exec", f.name, claims), mv, claims))
 		case "InboundEvent":
-			srcPath, ok := svc.imports[f.srcPkg]
-			if !ok {
+			if f.srcRef.path == "" {
 				return nil, fmt.Errorf("inbound event %q: unknown source package %q", f.name, f.srcPkg)
 			}
 			v.Kind, v.Handler, v.SrcPkg, v.FuncName = "inbound", f.name, f.srcPkg, testFuncName(svc, f.name)
-			v.imports = append(base, impConnector, srcPath)
+			v.imports = append(base, pathRef(impConnector), f.srcRef)
 			iv, _, _, err := inboundView(svc, f, resolveSource)
 			if err != nil {
 				return nil, err
@@ -148,7 +146,7 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.HintBody = wrapRun(inboundInner(hintCaller("trigger", f.name, claims), mv, claims))
 		case "OutboundEvent":
 			v.Kind, v.Handler, v.FuncName = "outbound", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, impConnector, apiPath)
+			v.imports = append(base, pathRef(impConnector), apiRef)
 			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(outboundInner(f.name, mv))
 		case "Ticker":
@@ -400,8 +398,8 @@ func renderTestScaffolds(views []scaffoldView) ([]byte, error) {
 
 // createGoFile assembles a fresh source file from the package clause, the needed imports, and the
 // rendered declarations, then gofmts the whole thing. Used when service_test.go does not yet exist.
-func createGoFile(pkg string, needed map[string]bool, decls []byte) ([]byte, error) {
-	set := splitImports(needed)
+func createGoFile(pkg string, needed importSet, decls []byte) ([]byte, error) {
+	set := needed.lines()
 	var b bytes.Buffer
 	b.WriteString("package ")
 	b.WriteString(pkg)
@@ -416,42 +414,35 @@ func createGoFile(pkg string, needed map[string]bool, decls []byte) ([]byte, err
 	return format.Source(b.Bytes())
 }
 
-// mergeTestFile appends the rendered scaffolds to an existing service_test.go and adds any imports they
-// reference that the file does not already have. The added imports go into the existing import block; the
+// appendGoDecls appends the rendered scaffolds to an existing service_test.go and adds any imports they
+// reference that the file does not already bind, by name and path. The added imports go into the existing import block; the
 // final gofmt sorts them into their group without disturbing the file's other imports or hand-written
 // code. gofmt operates on source text (not an AST reprint), so comments are preserved. Shared by the
 // service_test.go and service.go emitters.
-func appendGoDecls(orig []byte, needed map[string]bool, decls []byte) ([]byte, error) {
+func appendGoDecls(orig []byte, needed importSet, decls []byte) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", orig, parser.ParseComments)
 	if err != nil {
 		return nil, err
 	}
 	var importDecl *ast.GenDecl
-	existing := map[string]bool{}
 	for _, d := range f.Decls {
 		gd, ok := d.(*ast.GenDecl)
-		if !ok || gd.Tok != token.IMPORT {
-			continue
+		if ok && gd.Tok == token.IMPORT {
+			importDecl = gd
+			break
 		}
-		importDecl = gd
-		for _, s := range gd.Specs {
-			if p, err := strconv.Unquote(s.(*ast.ImportSpec).Path.Value); err == nil {
-				existing[p] = true
-			}
-		}
-		break
 	}
-	toAdd := map[string]bool{}
-	for p := range needed {
-		if !existing[p] {
-			toAdd[p] = true
+	toAdd := importSet{}
+	for k, aliased := range needed {
+		if !importBinds(f.Imports, k[0], k[1], aliased) {
+			toAdd[k] = aliased
 		}
 	}
 
 	out := orig
 	if len(toAdd) > 0 {
-		set := splitImports(toAdd)
+		set := toAdd.lines()
 		var ins bytes.Buffer
 		writeImportLines(&ins, append(set.Std, set.Ext...))
 		if importDecl != nil && importDecl.Rparen.IsValid() {
@@ -469,11 +460,39 @@ func appendGoDecls(orig []byte, needed map[string]bool, decls []byte) ([]byte, e
 	return format.Source(out)
 }
 
-// writeImportLines writes each path as a tab-indented quoted import line.
-func writeImportLines(b *bytes.Buffer, paths []string) {
-	for _, p := range paths {
+// importBinds reports whether one of a hand-written file's imports already binds name to path, as an import the
+// file needs would: an import with that alias, or an unaliased one, which binds the name its path suggests (or the
+// same name as the unaliased import needed). An unaliased import does not count when another import aliases the
+// name to a different path: the needed import is then added, so that the compiler reports the collision instead of
+// the new code referring to the other package. A wrong guess leaves the hand-written file failing go vet, where the
+// agent may fix it.
+func importBinds(imports []*ast.ImportSpec, name, path string, aliased bool) bool {
+	for _, imp := range imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err == nil && p != path && imp.Name != nil && imp.Name.Name == name {
+			return false
+		}
+	}
+	for _, imp := range imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || p != path {
+			continue
+		}
+		switch {
+		case imp.Name == nil && (!aliased || name == pathPackageName(path)):
+			return true
+		case imp.Name != nil && imp.Name.Name == name:
+			return true
+		}
+	}
+	return false
+}
+
+// writeImportLines writes each import spec as a tab-indented import line.
+func writeImportLines(b *bytes.Buffer, specs []string) {
+	for _, spec := range specs {
 		b.WriteByte('\t')
-		b.WriteString(strconv.Quote(p))
+		b.WriteString(spec)
 		b.WriteByte('\n')
 	}
 }

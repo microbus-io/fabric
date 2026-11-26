@@ -17,8 +17,6 @@ limitations under the License.
 package litellmapi
 
 import (
-	"time"
-
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/define"
 )
@@ -66,7 +64,7 @@ var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
 
 // RefreshModels periodically repopulates the model_name set from the LiteLLM proxy's models-list API.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
-	Interval: 6 * time.Hour,
+	Interval: "6h",
 }
 
 // Turn executes a single LLM turn through the LiteLLM proxy.

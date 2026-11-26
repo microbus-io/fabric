@@ -24,20 +24,12 @@ microservice authors a `definition.go` and genservice produces everything else.
 
 `extract.go` parses every non-test `.go` file in the api package into one `service` model: the api package name,
 the `Hostname`/`Name`/`Version`/`Description` consts, the ordered list of `feature`s (one per `define.*` var), the
-In/Out and domain `struct`s, and the file's import aliases. Every emitter is a pure projection of that one model,
+In/Out and domain `struct`s, and each file's imports. Every emitter is a pure projection of that one model,
 so the five outputs cannot drift from each other - they are computed from the same tree in a single pass.
 
 A `feature` keeps the var's raw keyed fields as `map[string]ast.Expr` (`attrs`) plus the godoc and the resolved
-In/Out type names. Keeping the raw AST expressions lets each emitter render exactly what it needs (a duration as
-`5s` for the manifest but as `5 * time.Second` for a `sub.TimeBudget` call) without the extractor having to
-anticipate every consumer.
-
-The manifest renders a duration so that it reads, and parses, as one. A count of a time unit keeps the form it was
-written in (`90 * time.Second` is `90s`, not `1m30s`), so the manifests of existing microservices do not change.
-Any other constant expression that `TimeBudget` and `Interval` accept, such as `time.Second * 5` or
-`time.Duration(1500) * time.Millisecond`, is evaluated with `go/constant`, Go's own exact constant arithmetic, and
-printed as `time.Duration` prints it. The time package is recognized under any import alias. An expression with no
-constant value in the definition alone, such as another package's constant, is rendered as its source text.
+In/Out type names. Keeping the raw AST expressions lets each emitter render exactly what it needs without the
+extractor having to anticipate every consumer.
 
 ### Literals only
 
@@ -56,18 +48,39 @@ unmarked, so its value is logged and a deployed connector no longer refuses an u
 `validateAttrs` therefore checks every field a reader consumes against the forms that reader recognizes, and
 `parseService` rejects a mismatch before anything is written, naming the feature and field:
 
-- a string literal for `Method`, `Route`, `RequiredClaims`, `Default`, `Validation`, and `OTelName`;
+- a string literal for `Method`, `Route`, `RequiredClaims`, `Default`, `Validation`, `OTelName`, `TimeBudget`, and
+  `Interval`;
 - `true` or `false` for `Secret`, `Callback`, `Manual`, and `Observable`;
 - `define.Default`, `define.None`, or a string literal for `LoadBalancing`, and `define.Counter`, `define.Gauge`, or
   `define.Histogram` for `Kind`, which a metric must declare;
 - a slice literal of string literals for `Tags` and `Labels`, and of numeric literals for `Buckets`;
 - a type carrier for `Value`.
 
-`TimeBudget` and `Interval` are not read but rendered verbatim into the service package, where a name declared in
-the api package does not resolve, so they may hold any expression of literals, builtins, and selectors of imported
-packages (`5 * time.Second`, but not a `defaultBudget` const). `Host` is not checked: it is idiomatically
-`Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature `Host` attr entirely, using the
-service's `Hostname` const instead. `In`, `Out`, and `Source` are checked where they are resolved.
+`Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
+`Host` attr entirely, using the service's `Hostname` const instead. `In`, `Out`, and `Source` are checked where they
+are resolved.
+
+A feature's name is checked before anything else: every `var X = define.<Kind>` must be an exported identifier. It
+names the handler, the `MARKER`, and the `define` var that generated code in the service package refers to (e.g.
+`sub.At(svcapi.X.Method, ...)`), so it is PascalCase like every feature the scaffolding creates. The rule covers every
+kind, also those whose generated code would compile unexported, such as a ticker, for one convention.
+
+### Durations are strings
+
+`TimeBudget` and `Interval` are duration strings (`"5s"`, `"1m30s"`), string literals like `Method`, so a value cannot
+be computed by a function or a constant. `validateDurations` parses each with `time.ParseDuration` and rejects a value
+it cannot parse or that is not positive, and a ticker without an `Interval`; an empty `TimeBudget` means the
+framework default. The manifest shows the string as written. Generated code writes the parsed value as Go
+(`goDuration`): a count of the largest unit that divides it exactly (`"90s"` is `90 * time.Second`, `"1.5s"` is
+`1500 * time.Millisecond`), or the bare unit for a count of one (`"1s"` is `time.Second`), so the generated code of a
+microservice that wrote `time.Second` before is unchanged.
+
+They were `time.Duration` expressions before, copied verbatim into `intermediate.go`. That made the generated code
+depend on how the api package named the time package, and showing them in the manifest needed an evaluator for Go's
+typed constant arithmetic, which a `go/constant` evaluator got wrong (`time.Duration(1) / 2.0 * time.Second` rendered
+`500ms`; Go computes `0s`). They are parsed at generation rather than at run time: genservice reads the literal
+anyway, so a bad value fails before the code builds, and `sub.TimeBudget` and `StartTicker` keep their
+`time.Duration` parameters. Nothing at run time reads a `define` var's duration; only generated code uses it.
 
 ## Verbatim-embedded strings must not contain a backtick
 
@@ -108,39 +121,66 @@ non-builtin identifier with `apiPkg` while leaving already-qualified selectors (
 `*errors.TracedError`) and builtins alone. Inbound-event views qualify with the *source* package alias instead,
 since an inbound handler's parameters are the source event's types.
 
-Because qualified field types pull in packages the api struct imported (`time`, another api package),
-`featureSelectorImports(svc, kinds)` walks the In/Out fields of the features whose kind is in `kinds` and resolves
-each `pkg.Type` selector against the api package's own import aliases, feeding the computed import set. The `kinds`
-filter exists because the emitters reference different feature subsets, and an import that no emitted code uses is a
-compile error in a file the agent may not hand-edit:
+## Package names in copied code
+
+The types genservice copies from the api package, In/Out field types (a source event's, for an inbound event) and
+config and metric value types, name packages, and every generated file must import those packages under the same
+names. genservice does not load packages, so it takes a package's name by convention (`pathPackageName`): the last
+element of its import path, or the element before a major version element (`math/rand/v2` is `rand`,
+`github.com/golang-jwt/jwt/v5` is `jwt`). An alias is taken as written. A package whose name differs from the one its
+path suggests (`go.opentelemetry.io/proto/otlp/trace/v1` declares `v1`) is imported under an alias in the api package,
+as `.claude/rules/microbus.md` asks.
+
+`resolveAll` resolves each package qualifier of a copied type in the file that declares it, to an `importRef`: the
+name, the path, and whether the api file aliased it. There is no package-wide name map, so two files that give one
+name to different packages each keep their own meaning. A qualifier that no import of its file binds, by alias or by
+the name its path suggests, fails generation with a message asking for an alias, and so does one that the paths of
+two imports both suggest. Any other wrong guess surfaces as a compile error in a generated file, and the agent fixes
+it with an alias in `definition.go`. The design solves the common case by convention and keeps the fix for the rest
+in a file the agent may edit: a DO-NOT-EDIT file is never what blocks it.
+
+The convention can be fooled without a compile error in one case, which is accepted rather than engineered around:
+two packages, imported bare by files whose copied types use them, that each declare the other's path element
+(`example.com/limits` declaring `flags`, `example.com/wire` declaring `limits`). The guesses then cover each other,
+and the generated code compiles against the wrong types. An earlier design established names exactly, by reading
+package clauses from the module and from `GOROOT` and by elimination across files, and was dropped as too much
+machinery for a case that an alias fixes.
+
+The name `time` is reserved for the standard time package. `checkTimeImports` rejects an alias on `"time"`, an alias
+`time` on another path, and a bare import of another package whose path ends in `time`. Generated code imports `time`
+in several places and relies on it, and with the rule a `time.Duration` in the api package is the standard type,
+which is how a duration config is recognized (`buildConfig`). The generated `client.go` is checked like any file of
+the api package. One that genservice writes passes, since its imports are those of the api files, which pass, and
+the framework's own. One left by an earlier genservice can fail, with a bare import of a path ending in `time` copied
+from a `definition.go` that has since been fixed, and would then block its own regeneration: the upgrade's
+migration tells the agent to delete it and regenerate.
+
+Each emitter collects the references of what it renders in an `importSet`, one import per name and path, written with
+its alias when the api package aliased it, with the framework's own imports added by path. A redundant `time "time"`
+is the same import as the generated `time`, written with its alias. genservice does not check for two packages under
+one name in a generated file, or for a package whose name a local of the generated code hides (an api package named
+`svc`): the compiler reports both, and the agent fixes them by renaming in `definition.go`. `featureRefs(svc, kinds)`
+takes a `kinds` filter because the emitters render different feature subsets, and an import that no emitted code
+uses is a compile error in a file the agent may not hand-edit:
 
 - `client.go` renders the In/Out of *every* feature, so it passes `nil` (all kinds). An outbound event's field
   types reach `client.go` through its `Trigger`, and an inbound event's through its `Hook`.
-- `intermediate.go` generates handlers only for functions, web handlers, tasks, and workflows, so it passes exactly
-  that set. An outbound event has no handler in `intermediate.go` (it is fired from the `Trigger` in `client.go`),
-  so pulling its field types' packages into `intermediate.go`'s imports would leave an unused import - e.g. an
-  outbound event with a `time.Time` field would import `time` into an `intermediate.go` that never references it.
+- `intermediate.go` writes the field types into handler signatures only for functions and tasks, so it passes
+  exactly that set. A web handler has no In/Out, and a workflow's handler returns its graph, its In/Out appearing
+  only as api types (`sub.Workflow(svcapi.FlowIn{}, svcapi.FlowOut{})`). An outbound event has no handler in
+  `intermediate.go` (it is fired from the `Trigger` in `client.go`). Pulling the field types' packages of any of
+  those into `intermediate.go`'s imports would leave an unused import - e.g. a workflow with a `netip.Addr` input
+  would import `net/netip` into an `intermediate.go` that never references it, which the aliased fixture pins.
 
-Inbound events are a third case, handled outside `featureSelectorImports`: an inbound handler's parameters are the
-*source* event's types, declared in the source api package, not this one. `inboundView` resolves those field
-selectors against the *source* package's aliases and returns both the source api package's import path (for the
-handler's bare domain types, which qualify to `srcPkg.Type`) and the packages of any `pkg.Type` selectors in the
-source fields (`time.Time`, another api package's type). Without the latter, an inbound handler taking a
-`time.Time` from its source event would reference `time` in `intermediate.go` with no import. `mock.go` reaches the
-same result by a different route: `mockAliases` merges the source package's aliases into its resolution set, so its
-generic `addResolved` over the rendered handler signatures already covers the source field types.
+Inbound events are a third case: an inbound handler's parameters are the *source* event's types. `inboundView`
+returns the source package's reference, resolved in the sink's declaring file, and the source fields' references,
+resolved in the source package's own files. The mocks and the `service.go` stubs carry the references of the fields
+they render and the package that qualifies their bare types (the api package, or the source package for an inbound
+event), which they import when the rendered signature uses it.
 
-In/Out fields are not the only types `intermediate.go` renders. A config getter (`RefreshInterval() time.Duration`),
-a metric recorder (`RecordLatency(ctx, value time.Duration)`), a ticker interval (`30 * time.Second`), and a
-`sub.TimeBudget(5 * time.Second)` option, on a subscription or on an inbound event's hook, all emit Go fragments that
-may reference a non-stdlib-default package. So
-`emitIntermediate` runs each of those rendered fragments through `addResolved` against the api package's aliases,
-exactly as In/Out fields are resolved, rather than hard-coding which kinds happen to need `time`. The hazard this
-closes: a `Value: time.Duration(0)` metric renders `time.Duration` into the recorder, and without resolving the
-metric value type's package the generated `intermediate.go` referenced `time` with no import - leaving a file the
-agent is forbidden to hand-edit uncompilable. This is intermediate-only: `client.go` has no config/metric/ticker
-surface, and a metric's `OnObserve`/`OnChanged` callbacks (the only metric/config methods on `mock.go`) are
-`(ctx) error` and carry no value type.
+`intermediate.go` also renders a config getter and a metric recorder, whose value types import their packages
+through their references, and it imports `time` when it writes a time budget, a ticker interval, or a duration
+config.
 
 ## Struct-valued configs
 
@@ -360,6 +400,12 @@ timestamp-stability property. The goldens are compared in place rather than in a
 directory generation needs `findModule`/`go.mod` resolution, which fails for a directory copied outside the module
 tree. The committed fixture files therefore *are* the goldens.
 
+Byte equality proves that output is stable, not that it compiles, and `./...` skips `testdata`. `TestFixturesCompile`
+therefore runs `go vet` on every package of the golden fixtures, which type-checks the generated files together with
+the hand-written ones and the tests. It runs the go command, so `-short` skips it. After a change to what a fixture
+generates, also run its own tests (`go test ./cmd/genservice/testdata/aliased/`): only a run catches a microservice
+that compiles but fails at startup, as one did when a duration config was classified as a struct config.
+
 ## Fixtures
 
 - `testdata/svc` is a full service exercising every feature kind: functions (with magic HTTP args and the `xxxOut`
@@ -377,7 +423,13 @@ tree. The committed fixture files therefore *are* the goldens.
 - `testdata/configonly` is an endpoint-less service (only configs and one metric). Beyond pinning the no-Subscribe
   import mix, its `time.Duration`-valued metric is the *sole* `time` user, so the golden regresses if a metric
   value type's package stops being resolved into `intermediate.go`'s imports. `svc` cannot pin this because its
-  duration config and ticker import `time` regardless.
+  duration config imports `time` regardless.
+- `testdata/aliased` and its inbound-event source `testdata/aliasedsrcapi` name packages under aliases and by their
+  paths: a redundant `time "time"`, a redundant alias of a versioned path (`jwt`), the alias that a package declaring
+  another name needs (`trace` for `.../trace/v1`), a versioned path left bare (`yaml`), and an aliased source package
+  whose own fields use an alias (`u "net/url"`). It also has a `url.URL` config, a duration metric, a fractional time
+  budget, and a workflow whose input type no other feature uses. Its generated files import each package under the
+  name its types use, and none imports a package it does not use.
 
 ## Syncing handler godoc
 
@@ -422,9 +474,13 @@ single `service.go` output.
   field qualification as the mock (`standardMock`, so a domain type is written `svcapi.T` in the service package),
   and the godoc is `handlerDocs`' entry for that handler - the identical value the sync path would enforce. Web and
   workflow signatures are fixed shapes (`w, r` / the graph builder). Imports the signature needs (`context`,
-  `net/http`, the `workflow` package for a task's `flow` or a workflow's graph, `time`, the api or source package
-  for a domain field) are resolved via `mockAliases` + `addResolved` and merged into `service.go`'s import block by
-  the shared `appendGoDecls`.
+  `net/http`, the `workflow` package for a task's `flow` or a workflow's graph, the packages of the field types, and
+  the api or source package for a domain field) are merged into `service.go`'s import block by the shared
+  `appendGoDecls`. It adds an import unless one of the file's imports already binds the same name to the same path:
+  an import with that alias, or an unaliased one, which binds the name its path suggests, or the same name as an
+  unaliased import the stub needs. So an api alias `jwt "github.com/golang-jwt/jwt/v5"` beside a bare import of it in
+  `service.go` reuses the bare import, and a stub that needs `payload "example.net/foreign"` beside a bare import of
+  that path gets its alias. A wrong guess leaves the hand-written file failing `go vet`, where the agent may fix it.
 - **The body is a TODO plus a naked return; a workflow gets a `NewGraph` starter** that returns an empty graph,
   which fails `graph.Validate()` at run time until the agent defines it - a loud "not implemented" for the one kind
   where a silent zero return would look valid.
@@ -483,8 +539,12 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
 
 ## Known limitations
 
-- The import-alias heuristic uses the last path segment as the package name, which is wrong for a `/v2`-style
-  module path. It has not bitten any project package.
+- genservice takes a package's name from its path. A package whose name differs must be imported under an alias in
+  the api package, and two such packages that each declare the other's path element compile against the wrong types
+  in generated code without an error (Package names in copied code).
+- Dot imports are not supported: genservice does not resolve dot-imported names in the types it copies, and it
+  leaves dot imports in hand-written files as they are, so a collision with a name they bring in surfaces at
+  `go vet`.
 - Embedded In/Out struct fields are not flattened (rejected outright for tasks and workflows); In/Out types are
   assumed to be declared in the api package.
 - Metric labels are assumed to be string-typed, which holds for every current metric.

@@ -29,14 +29,14 @@ Read the local `CLAUDE.md` file in the microservice's directory. It contains mic
 
 #### Step 2: Declare the Ticker in `definition.go`
 
-Append the `define.Ticker` var to `myserviceapi/definition.go`. `Interval` is how often the ticker runs; add the `"time"` import for the duration.
+Append the `define.Ticker` var to `myserviceapi/definition.go`. `Interval` is how often the ticker runs, as a duration string such as `"1m"` or `"1m30s"`.
 
 ```go
 /*
 MyTicker does X.
 */
 var MyTicker = define.Ticker{ // MARKER: MyTicker
-	Interval: time.Minute,
+	Interval: "1m",
 }
 ```
 

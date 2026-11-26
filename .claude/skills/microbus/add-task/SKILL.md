@@ -127,7 +127,7 @@ type MyTaskOut struct { // MARKER: MyTask
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
 - Add the gating fields only when needed:
   - `RequiredClaims: "roles.manager && level>2"` for the claims from Step 5 (omit when open)
-  - `TimeBudget: 5 * time.Minute` if the task has a known runtime ceiling shorter than the foreman default (2m, hard ceiling 15m); add the `"time"` import. For work that does not fit within 15m, use the Interrupt-and-Resume or Polling-with-Retry pattern
+  - `TimeBudget: "5m"` if the task has a known runtime ceiling shorter than the foreman default (2m, hard ceiling 15m). For work that does not fit within 15m, use the Interrupt-and-Resume or Polling-with-Retry pattern
 
 #### Step 8: Generate the Boilerplate
 

@@ -69,8 +69,7 @@ func (svc *Service) Ping(ctx context.Context) (err error) { return nil }
 	assert.NoError(err)
 
 	svc := &service{
-		apiPkg:  "svcapi",
-		imports: map[string]string{},
+		apiPkg: "svcapi",
 		features: []feature{
 			{name: "Ping", kind: "Function"},
 			{name: "Reconcile", kind: "Ticker", doc: "Reconcile syncs state."},
@@ -116,7 +115,6 @@ func (svc *Service) Ping(ctx context.Context) (err error) { return nil }
 
 	svc := &service{
 		apiPkg:   "svcapi",
-		imports:  map[string]string{},
 		features: []feature{{name: "Ping", kind: "Function"}},
 	}
 	noSource := func(string) (*service, error) { return nil, nil }

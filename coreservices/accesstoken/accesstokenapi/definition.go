@@ -122,5 +122,5 @@ type LocalKeysOut struct { // MARKER: LocalKeys
 
 // RotateKey checks if the current key has exceeded the rotation interval and generates a new key pair if so.
 var RotateKey = define.Ticker{ // MARKER: RotateKey
-	Interval: 10 * time.Minute,
+	Interval: "10m",
 }

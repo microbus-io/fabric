@@ -112,10 +112,8 @@ func TestSvc_Greet(t *testing.T) { // MARKER: Greet
 }
 `)
 	funcs := []byte("func TestSvc_MainFlow(t *testing.T) { // MARKER: MainFlow\n}\n")
-	needed := map[string]bool{
-		impTesting: true, impApplication: true, impConnector: true,
-		impForeman: true, impForemanAPI: true,
-	}
+	needed := importSet{}
+	needed.addPaths(impTesting, impApplication, impConnector, impForeman, impForemanAPI)
 	out, err := appendGoDecls(orig, needed, funcs)
 	assert.NoError(err)
 

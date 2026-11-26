@@ -64,7 +64,7 @@ InitIdentityVerification -> (fan-out)
 ```
 
 `IdentityDecision` is the fan-in. Declare a 1-second time budget on the VerifyPhoneNumber task with
-`TimeBudget: time.Second` in its `define.Task`, so the task is cancelled if it exceeds the deadline.
+`TimeBudget: "1s"` in its `define.Task`, so the task is cancelled if it exceeds the deadline.
 
 ## Task Endpoints
 

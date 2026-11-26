@@ -21,14 +21,13 @@ InboundEvent, Config, Metric, and Ticker. cmd/genservice generates the rest of t
 these declarations.
 
 Write only statically resolvable values: literals, the In/Out/Value type carriers (e.g. In: FooIn{},
-Value: int(0)), and references to other define.* vars (e.g. an InboundEvent's Source). Design rationale
-is in CLAUDE.md.
+Value: int(0)), and references to other define.* vars (e.g. an InboundEvent's Source). A duration is a
+string that time.ParseDuration accepts, e.g. TimeBudget: "5s". Design rationale is in CLAUDE.md.
 */
 package define
 
 import (
 	"strings"
-	"time"
 )
 
 // LoadBalancing values for an endpoint's queue behavior. The empty string (the default) uses a
@@ -47,16 +46,16 @@ const (
 
 // Function is a unicast or multicast request-response RPC endpoint.
 type Function struct {
-	Host           string        // the api package's Hostname const
-	Method         string        // GET, POST, ..., or ANY
-	Route          string        // e.g. ":443/my-func" or "//host/path"
-	RequiredClaims string        // boolean expression over JWT claims; empty means open
-	TimeBudget     time.Duration // per-endpoint max duration; zero means the framework default
-	LoadBalancing  string        // "" (default), define.None, or a custom queue name
-	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
-	Tags           []string      // sub.Tag labels for grouping subscriptions (e.g. "python")
-	In             any           // the FooIn{} struct, as a type carrier
-	Out            any           // the FooOut{} struct, as a type carrier
+	Host           string   // the api package's Hostname const
+	Method         string   // GET, POST, ..., or ANY
+	Route          string   // e.g. ":443/my-func" or "//host/path"
+	RequiredClaims string   // boolean expression over JWT claims; empty means open
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	LoadBalancing  string   // "" (default), define.None, or a custom queue name
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
+	In             any      // the FooIn{} struct, as a type carrier
+	Out            any      // the FooOut{} struct, as a type carrier
 }
 
 // URL is the full URL of the endpoint, joined with its Host.
@@ -64,14 +63,14 @@ func (f Function) URL() string { return joinHostAndPath(f.Host, f.Route) }
 
 // Web is a raw http.ResponseWriter / *http.Request handler endpoint. It carries no In/Out.
 type Web struct {
-	Host           string        // the api package's Hostname const
-	Method         string        // GET, POST, ..., or ANY
-	Route          string        // e.g. ":443/my-func" or "//host/path"
-	RequiredClaims string        // boolean expression over JWT claims; empty means open
-	TimeBudget     time.Duration // per-endpoint max duration; zero means the framework default
-	LoadBalancing  string        // "" (default), define.None, or a custom queue name
-	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
-	Tags           []string      // sub.Tag labels for grouping subscriptions (e.g. "python")
+	Host           string   // the api package's Hostname const
+	Method         string   // GET, POST, ..., or ANY
+	Route          string   // e.g. ":443/my-func" or "//host/path"
+	RequiredClaims string   // boolean expression over JWT claims; empty means open
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	LoadBalancing  string   // "" (default), define.None, or a custom queue name
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
 }
 
 // URL is the full URL of the endpoint, joined with its Host.
@@ -79,16 +78,16 @@ func (w Web) URL() string { return joinHostAndPath(w.Host, w.Route) }
 
 // Task is a workflow task endpoint, invoked with a *workflow.Flow carrier.
 type Task struct {
-	Host           string        // the api package's Hostname const
-	Method         string        // GET, POST, ..., or ANY
-	Route          string        // e.g. ":443/my-func" or "//host/path"
-	RequiredClaims string        // boolean expression over JWT claims; empty means open
-	TimeBudget     time.Duration // per-endpoint max duration; zero means the framework default
-	LoadBalancing  string        // "" (default), define.None, or a custom queue name
-	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
-	Tags           []string      // sub.Tag labels for grouping subscriptions (e.g. "python")
-	In             any           // the FooIn{} struct, as a type carrier
-	Out            any           // the FooOut{} struct, as a type carrier
+	Host           string   // the api package's Hostname const
+	Method         string   // GET, POST, ..., or ANY
+	Route          string   // e.g. ":443/my-func" or "//host/path"
+	RequiredClaims string   // boolean expression over JWT claims; empty means open
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	LoadBalancing  string   // "" (default), define.None, or a custom queue name
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
+	In             any      // the FooIn{} struct, as a type carrier
+	Out            any      // the FooOut{} struct, as a type carrier
 }
 
 // URL is the full URL of the endpoint, joined with its Host.
@@ -96,16 +95,16 @@ func (t Task) URL() string { return joinHostAndPath(t.Host, t.Route) }
 
 // Workflow is a workflow graph endpoint.
 type Workflow struct {
-	Host           string        // the api package's Hostname const
-	Method         string        // GET, POST, ..., or ANY
-	Route          string        // e.g. ":443/my-func" or "//host/path"
-	RequiredClaims string        // boolean expression over JWT claims; empty means open
-	TimeBudget     time.Duration // per-endpoint max duration; zero means the framework default
-	LoadBalancing  string        // "" (default), define.None, or a custom queue name
-	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
-	Tags           []string      // sub.Tag labels for grouping subscriptions (e.g. "python")
-	In             any           // the FooIn{} struct, as a type carrier
-	Out            any           // the FooOut{} struct, as a type carrier
+	Host           string   // the api package's Hostname const
+	Method         string   // GET, POST, ..., or ANY
+	Route          string   // e.g. ":443/my-func" or "//host/path"
+	RequiredClaims string   // boolean expression over JWT claims; empty means open
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	LoadBalancing  string   // "" (default), define.None, or a custom queue name
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
+	In             any      // the FooIn{} struct, as a type carrier
+	Out            any      // the FooOut{} struct, as a type carrier
 }
 
 // URL is the full URL of the endpoint, joined with its Host.
@@ -113,14 +112,14 @@ func (g Workflow) URL() string { return joinHostAndPath(g.Host, g.Route) }
 
 // OutboundEvent is an event this microservice fires for subscribers to consume.
 type OutboundEvent struct {
-	Host           string        // the api package's Hostname const
-	Method         string        // GET, POST, ..., or ANY
-	Route          string        // e.g. ":417/on-my-event"
-	RequiredClaims string        // boolean expression over JWT claims; empty means open
-	TimeBudget     time.Duration // per-endpoint max duration; zero means the framework default
-	LoadBalancing  string        // "" (default), define.None, or a custom queue name
-	In             any           // the FooIn{} struct, as a type carrier
-	Out            any           // the FooOut{} struct, as a type carrier
+	Host           string // the api package's Hostname const
+	Method         string // GET, POST, ..., or ANY
+	Route          string // e.g. ":417/on-my-event"
+	RequiredClaims string // boolean expression over JWT claims; empty means open
+	TimeBudget     string // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	LoadBalancing  string // "" (default), define.None, or a custom queue name
+	In             any    // the FooIn{} struct, as a type carrier
+	Out            any    // the FooOut{} struct, as a type carrier
 }
 
 // URL is the full URL of the endpoint, joined with its Host.
@@ -132,7 +131,7 @@ func (e OutboundEvent) URL() string { return joinHostAndPath(e.Host, e.Route) }
 type InboundEvent struct {
 	Source         OutboundEvent // the source microservice's OutboundEvent var
 	RequiredClaims string        // boolean expression over JWT claims; empty means open
-	TimeBudget     time.Duration // per-endpoint max duration; zero means the framework default
+	TimeBudget     string        // per-endpoint max duration, e.g. "5s"; empty means the framework default
 	LoadBalancing  string        // "" (default), define.None, or a custom queue name
 	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
 	Tags           []string      // sub.Tag labels for grouping subscriptions (e.g. "python")
@@ -159,7 +158,7 @@ type Metric struct {
 
 // Ticker runs a recurring operation on a schedule.
 type Ticker struct {
-	Interval time.Duration // duration between iterations
+	Interval string // duration between iterations, e.g. "30s"
 }
 
 // joinHostAndPath mirrors httpx.JoinHostAndPath.

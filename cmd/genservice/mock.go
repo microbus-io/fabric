@@ -20,8 +20,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
-	"maps"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -34,8 +33,8 @@ type mockModel struct {
 	Package      string // service package name, e.g. "svc"
 	APIPkg       string // api package name, e.g. "svcapi"
 	TestFuncName string // e.g. "TestSvc_Mock"
-	Imports      importSet
-	TestImports  importSet
+	Imports      importLines
+	TestImports  importLines
 	Methods      []*mockView
 }
 
@@ -53,6 +52,9 @@ type mockView struct {
 	RetNoErr  string // standard: output names for the return statement, e.g. "done"
 	SingleErr bool   // standard: the result list is just (err error)
 	usesFlow  bool   // standard: the method carries a *workflow.Flow param (a task)
+
+	refs []importRef // the packages the field types refer to
+	pkg  importRef   // the package that qualifies the bare field types, if any
 
 	// Graph-only.
 	APIPkg      string       // api package alias, for the synthetic task's In/Out references
@@ -119,24 +121,29 @@ func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource fun
 		TestFuncName: "Test" + pascalCase(pkg) + "_Mock",
 	}
 
+	apiRef := importRef{name: svc.apiPkg, path: apiPath}
+	withPkg := func(mv *mockView, pkg importRef) *mockView {
+		mv.pkg = pkg
+		return mv
+	}
 	// Methods are grouped by kind in the same order the ToDo interface declares them.
 	var funcs, webs, tasks, workflows, inbound, tickers, observe, changed []*mockView
 	for _, f := range svc.features {
 		switch f.kind {
 		case "Function":
-			funcs = append(funcs, standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out)))
+			funcs = append(funcs, withPkg(standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "Web":
 			webs = append(webs, &mockView{Name: f.name, Marker: f.name, Kind: "web"})
 		case "Task":
-			tasks = append(tasks, standardMock(f.name, f.name, svc.apiPkg, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out)))
+			tasks = append(tasks, withPkg(standardMock(f.name, f.name, svc.apiPkg, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "Workflow":
-			workflows = append(workflows, graphMock(f.name, svc.apiPkg, svc.fieldsOf(f.in), svc.fieldsOf(f.out)))
+			workflows = append(workflows, withPkg(graphMock(f.name, svc.apiPkg, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "InboundEvent":
 			iv, _, _, err := inboundView(svc, f, resolveSource)
 			if err != nil {
 				return nil, err
 			}
-			inbound = append(inbound, standardMock(f.name, f.name, f.srcPkg, false, iv.inFields, iv.outFields))
+			inbound = append(inbound, withPkg(standardMock(f.name, f.name, f.srcPkg, false, iv.inFields, iv.outFields), f.srcRef))
 		case "Ticker":
 			tickers = append(tickers, standardMock(f.name, f.name, "", false, nil, nil))
 		case "Metric":
@@ -158,12 +165,8 @@ func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource fun
 	m.Methods = append(m.Methods, observe...)
 	m.Methods = append(m.Methods, changed...)
 
-	aliases, err := mockAliases(svc, apiPath, resolveSource)
-	if err != nil {
-		return nil, err
-	}
-	m.Imports = mockImports(m, aliases)
-	m.TestImports = mockTestImports(m, aliases)
+	m.Imports = mockImports(m)
+	m.TestImports = mockTestImports(m)
 	return m, nil
 }
 
@@ -205,6 +208,7 @@ func standardMock(method, marker, apiPkg string, hasFlow bool, in, out []fieldDe
 		usesFlow:     hasFlow,
 		TestVarDecls: varDecls,
 		TestArgs:     strings.Join(testArgs, ", "),
+		refs:         refsOf(in, out),
 	}
 	if len(out) > 0 {
 		mv.LValues = strings.Join(append(append([]string{}, outNames...), "err"), ", ")
@@ -228,6 +232,7 @@ func graphMock(name, apiPkg string, in, out []fieldDef) *mockView {
 		APIPkg:     apiPkg,
 		KebabRoute: kebabCase(name),
 		InType:     apiPkg + "." + name + "In",
+		refs:       refsOf(in, out),
 	}
 	sig := "func(ctx context.Context, flow *workflow.Flow"
 	for _, x := range in {
@@ -255,35 +260,11 @@ func graphMock(name, apiPkg string, in, out []fieldDef) *mockView {
 	return mv
 }
 
-// mockAliases maps every package alias that may appear in a qualified In/Out type to its import path:
-// the api package's own imports, the api package itself, and (for inbound events) each source package
-// and its imports.
-func mockAliases(svc *service, apiPath string, resolveSource func(string) (*service, error)) (map[string]string, error) {
-	aliases := map[string]string{}
-	maps.Copy(aliases, svc.imports)
-	aliases[svc.apiPkg] = apiPath
-	for _, f := range svc.features {
-		if f.kind != "InboundEvent" {
-			continue
-		}
-		srcPath, ok := svc.imports[f.srcPkg]
-		if !ok {
-			continue
-		}
-		srcSvc, err := resolveSource(srcPath)
-		if err != nil {
-			return nil, err
-		}
-		aliases[f.srcPkg] = srcPath
-		maps.Copy(aliases, srcSvc.imports)
-	}
-	return aliases, nil
-}
-
 // mockImports computes the import set for mock.go: a per-kind base plus the paths resolved from the
 // qualified type expressions the generated code references.
-func mockImports(m *mockModel, aliases map[string]string) importSet {
-	imports := map[string]bool{impContext: true, impErrors: true, impConnector: true}
+func mockImports(m *mockModel) importLines {
+	imports := importSet{}
+	imports.addPaths(impContext, impErrors, impConnector)
 	var hasWeb, hasGraph, hasFlow bool
 	for _, mv := range m.Methods {
 		switch mv.Kind {
@@ -295,27 +276,28 @@ func mockImports(m *mockModel, aliases map[string]string) importSet {
 		if mv.usesFlow {
 			hasFlow = true
 		}
-		addResolved(imports, aliases, mv.Sig, mv.Results, mv.HandlerSig, mv.InType)
+		imports.add(mv.importRefs(mv.Sig, mv.Results, mv.HandlerSig, mv.InType)...)
 	}
 	if hasWeb || hasGraph {
-		imports[impHTTP] = true
+		imports.addPaths(impHTTP)
 	}
 	if hasFlow || hasGraph {
-		imports[impWorkflow] = true
+		imports.addPaths(impWorkflow)
 	}
 	if hasGraph {
-		imports[impJSON] = true
-		imports[impHTTPX] = true
-		imports[impSub] = true
-		imports[impRand] = true
-		imports[impStrconv] = true
+		imports.addPaths(impJSON)
+		imports.addPaths(impHTTPX)
+		imports.addPaths(impSub)
+		imports.addPaths(impRand)
+		imports.addPaths(impStrconv)
 	}
-	return splitImports(imports)
+	return imports.lines()
 }
 
 // mockTestImports computes the import set for mock_test.go.
-func mockTestImports(m *mockModel, aliases map[string]string) importSet {
-	imports := map[string]bool{impTesting: true, impConnector: true, impTestarossa: true}
+func mockTestImports(m *mockModel) importLines {
+	imports := importSet{}
+	imports.addPaths(impTesting, impConnector, impTestarossa)
 	var hasWeb, hasGraph, hasFlow bool
 	for _, mv := range m.Methods {
 		switch mv.Kind {
@@ -331,44 +313,26 @@ func mockTestImports(m *mockModel, aliases map[string]string) importSet {
 		// rather than relying on it leaking in via the api package's client.go (which a config-only or
 		// web-only microservice does not import).
 		if mv.Kind != "web" {
-			imports[impContext] = true
+			imports.addPaths(impContext)
 		}
-		addResolved(imports, aliases, mv.Sig, mv.Results, mv.HandlerSig)
+		imports.add(mv.importRefs(mv.Sig, mv.Results, mv.HandlerSig)...)
 	}
 	if hasWeb {
-		imports[impHTTP] = true
-		imports[impHTTPX] = true
+		imports.addPaths(impHTTP)
+		imports.addPaths(impHTTPX)
 	}
 	if hasFlow || hasGraph {
-		imports[impWorkflow] = true
+		imports.addPaths(impWorkflow)
 	}
-	return splitImports(imports)
+	return imports.lines()
 }
 
-// addResolved adds, for each type expression, the import paths of its pkg.Type selectors resolved
-// against aliases. Selectors with no alias entry (context, workflow, http, ...) are left to the
-// per-kind base set.
-func addResolved(imports map[string]bool, aliases map[string]string, exprs ...string) {
-	for _, e := range exprs {
-		for _, sel := range selectorsIn(e) {
-			if path, ok := aliases[sel]; ok {
-				imports[path] = true
-			}
-		}
+// importRefs returns the references of the method's field types, and the package that qualifies their bare types
+// when one of the rendered exprs refers to it.
+func (mv *mockView) importRefs(exprs ...string) []importRef {
+	refs := slices.Clone(mv.refs)
+	if mv.pkg.name != "" && slices.Contains(selectorsIn(strings.Join(exprs, " ")), mv.pkg.name) {
+		refs = append(refs, mv.pkg)
 	}
-}
-
-// splitImports partitions a path set into the std and external groups, each sorted.
-func splitImports(imports map[string]bool) importSet {
-	var set importSet
-	for p := range imports {
-		if isStdlib(p) {
-			set.Std = append(set.Std, p)
-		} else {
-			set.Ext = append(set.Ext, p)
-		}
-	}
-	sort.Strings(set.Std)
-	sort.Strings(set.Ext)
-	return set
+	return refs
 }

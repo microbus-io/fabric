@@ -20,12 +20,8 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
-	"go/constant"
-	"go/printer"
-	"go/token"
 	"regexp"
 	"strings"
-	"time"
 )
 
 // manifestMarker is the machine-generated marker stamped before the general: section.
@@ -162,7 +158,7 @@ func emitManifestEndpoints(sb *strings.Builder, svc *service, section string, fs
 			writeManifestKV(sb, "    ", "loadBalancing", lb)
 		}
 		writeManifestKV(sb, "    ", "requiredClaims", attrString(f.attrs, "RequiredClaims"))
-		if tb := renderDurationExpr(f.attrs["TimeBudget"], svc.imports); tb != "" {
+		if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
 			writeManifestKV(sb, "    ", "timeBudget", tb)
 		}
 	}
@@ -186,7 +182,7 @@ func emitManifestWebs(sb *strings.Builder, svc *service, fs []feature) {
 			writeManifestKV(sb, "    ", "loadBalancing", lb)
 		}
 		writeManifestKV(sb, "    ", "requiredClaims", attrString(f.attrs, "RequiredClaims"))
-		if tb := renderDurationExpr(f.attrs["TimeBudget"], svc.imports); tb != "" {
+		if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
 			writeManifestKV(sb, "    ", "timeBudget", tb)
 		}
 	}
@@ -297,7 +293,7 @@ func emitManifestTickers(sb *strings.Builder, svc *service, fs []feature) {
 		sb.WriteString(":\n")
 		writeManifestKV(sb, "    ", "signature", f.name+"()")
 		writeManifestKV(sb, "    ", "description", f.doc)
-		if iv := renderDurationExpr(f.attrs["Interval"], svc.imports); iv != "" {
+		if iv := attrString(f.attrs, "Interval"); iv != "" {
 			writeManifestKV(sb, "    ", "interval", iv)
 		}
 	}
@@ -347,147 +343,6 @@ func metricSignature(m *metricView) string {
 	}
 	sb.WriteByte(')')
 	return sb.String()
-}
-
-// renderDurationExpr renders a duration expression for the manifest. A count of a time unit keeps its compact
-// form as written ("5 * time.Second" -> "5s", "time.Hour" -> "1h"). Any other constant expression is evaluated
-// and rendered as time.Duration prints it ("time.Second * 90" -> "1m30s"), and one that cannot be evaluated,
-// such as another package's constant, as its source text. The time package is found under any import alias.
-// Returns "" when the expression is absent.
-func renderDurationExpr(e ast.Expr, imports map[string]string) string {
-	if e == nil {
-		return ""
-	}
-	if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.MUL {
-		if count, ok := bin.X.(*ast.BasicLit); ok && decimalRE.MatchString(count.Value) {
-			if unit, ok := timeUnitOf(bin.Y, imports); ok {
-				return count.Value + unit.suffix
-			}
-		}
-	}
-	if unit, ok := timeUnitOf(e, imports); ok {
-		return "1" + unit.suffix
-	}
-	if v := evalConstant(e, imports); v != nil {
-		if n, exact := constant.Int64Val(constant.ToInt(v)); exact {
-			return time.Duration(n).String()
-		}
-	}
-	var buf bytes.Buffer
-	err := printer.Fprint(&buf, token.NewFileSet(), e)
-	if err != nil {
-		return exprString(e)
-	}
-	return buf.String()
-}
-
-// decimalRE matches a count written in plain decimal, which reads as a duration once a unit suffix is appended.
-var decimalRE = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
-
-// timeUnit is a unit constant of the time package.
-type timeUnit struct {
-	suffix string
-	nanos  int64
-}
-
-// timeUnits are the unit constants of the time package, by name.
-var timeUnits = map[string]timeUnit{
-	"Nanosecond":  {"ns", int64(time.Nanosecond)},
-	"Microsecond": {"us", int64(time.Microsecond)},
-	"Millisecond": {"ms", int64(time.Millisecond)},
-	"Second":      {"s", int64(time.Second)},
-	"Minute":      {"m", int64(time.Minute)},
-	"Hour":        {"h", int64(time.Hour)},
-}
-
-// timeSelector reports whether e selects a member of the time package, under any import alias, and returns the
-// member's name.
-func timeSelector(e ast.Expr, imports map[string]string) (name string, ok bool) {
-	sel, isSel := e.(*ast.SelectorExpr)
-	if !isSel {
-		return "", false
-	}
-	pkg, isIdent := sel.X.(*ast.Ident)
-	if !isIdent {
-		return "", false
-	}
-	path, imported := imports[pkg.Name]
-	if !imported && pkg.Name == "time" {
-		path = "time"
-	}
-	return sel.Sel.Name, path == "time"
-}
-
-// timeUnitOf returns the time unit that e names, such as time.Second.
-func timeUnitOf(e ast.Expr, imports map[string]string) (timeUnit, bool) {
-	name, ok := timeSelector(e, imports)
-	if !ok {
-		return timeUnit{}, false
-	}
-	unit, ok := timeUnits[name]
-	return unit, ok
-}
-
-// numericConversions are the builtin types whose conversion of a constant keeps its value.
-var numericConversions = map[string]bool{
-	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
-	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true,
-	"float32": true, "float64": true,
-}
-
-// evalConstant evaluates a constant duration expression made of numeric literals, time units, conversions to
-// time.Duration or a numeric type, parentheses, and arithmetic, in nanoseconds. Division of two integers truncates,
-// as it does in Go. It returns nil for anything else.
-func evalConstant(e ast.Expr, imports map[string]string) constant.Value {
-	switch t := e.(type) {
-	case *ast.BasicLit:
-		if t.Kind == token.INT || t.Kind == token.FLOAT {
-			return constant.MakeFromLiteral(t.Value, t.Kind, 0)
-		}
-	case *ast.ParenExpr:
-		return evalConstant(t.X, imports)
-	case *ast.UnaryExpr:
-		if t.Op != token.ADD && t.Op != token.SUB {
-			return nil
-		}
-		x := evalConstant(t.X, imports)
-		if x == nil {
-			return nil
-		}
-		return constant.UnaryOp(t.Op, x, 0)
-	case *ast.BinaryExpr:
-		x := evalConstant(t.X, imports)
-		y := evalConstant(t.Y, imports)
-		if x == nil || y == nil {
-			return nil
-		}
-		switch t.Op {
-		case token.ADD, token.SUB, token.MUL:
-			return constant.BinaryOp(x, t.Op, y)
-		case token.QUO:
-			if constant.Sign(y) == 0 {
-				return nil
-			}
-			if x.Kind() == constant.Int && y.Kind() == constant.Int {
-				return constant.BinaryOp(x, token.QUO_ASSIGN, y) // Integer division
-			}
-			return constant.BinaryOp(x, token.QUO, y)
-		}
-	case *ast.SelectorExpr:
-		if unit, ok := timeUnitOf(t, imports); ok {
-			return constant.MakeInt64(unit.nanos)
-		}
-	case *ast.CallExpr:
-		if len(t.Args) != 1 {
-			return nil
-		}
-		name, isTime := timeSelector(t.Fun, imports)
-		ident, isIdent := t.Fun.(*ast.Ident)
-		if (isTime && name == "Duration") || (isIdent && numericConversions[ident.Name]) {
-			return evalConstant(t.Args[0], imports)
-		}
-	}
-	return nil
 }
 
 // bucketElements renders the elements of a []float64 composite literal as plain text, preserving the

@@ -120,7 +120,7 @@ type MyFunctionOut struct { // MARKER: MyFunction
 - If an In/Out field's type comes from another package (e.g. a `time.Time` field needs `"time"`), add that import to `definition.go`
 - Add the gating and routing fields only when needed:
   - `RequiredClaims: "roles.manager && level>2"` for the claims from Step 5 (omit when public)
-  - `TimeBudget: 30 * time.Second` to cap the handler's duration (omit for the default; add the `time` import if used)
+  - `TimeBudget: "30s"` to cap the handler's duration (omit for the default)
   - `LoadBalancing: define.None` to multicast to all replicas, or `LoadBalancing: "my-queue"` for a named queue; omit for the default hostname queue (load-balanced among peers)
 
 #### Step 8: Generate the Boilerplate

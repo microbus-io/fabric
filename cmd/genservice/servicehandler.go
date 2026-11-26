@@ -38,7 +38,7 @@ type handlerStub struct {
 	Kind     string // feature kind; Workflow selects the NewGraph body
 	Name     string // the feature name, used in the TODO text and NewGraph label
 
-	imports []string
+	imports importSet
 }
 
 // emitServiceCode performs genservice's in-place edits of the microservice's hand-written Go: it syncs
@@ -80,25 +80,19 @@ func emitServiceHandlers(dir string, svc *service, apiPath string, resolveSource
 		return nil, false, err
 	}
 	docs := handlerDocs(svc)
-	aliases, err := mockAliases(svc, apiPath, resolveSource)
-	if err != nil {
-		return nil, false, err
-	}
 	var stubs []handlerStub
-	needed := map[string]bool{}
+	needed := importSet{}
 	for _, f := range svc.features {
 		name, kind, ok := handlerMethodName(f)
 		if !ok || existing[name] {
 			continue
 		}
-		stub, err := buildHandlerStub(svc, f, name, kind, docs[name], aliases, resolveSource)
+		stub, err := buildHandlerStub(svc, f, name, kind, docs[name], apiPath, resolveSource)
 		if err != nil {
 			return nil, false, err
 		}
 		stubs = append(stubs, stub)
-		for _, p := range stub.imports {
-			needed[p] = true
-		}
+		needed.merge(stub.imports)
 	}
 	if len(stubs) == 0 {
 		return serviceSrc, false, nil
@@ -136,53 +130,51 @@ func handlerMethodName(f feature) (name, kind string, ok bool) {
 
 // buildHandlerStub renders one handler's signature (reusing the same field-qualification as the mock, so
 // domain types are written svcapi.T in the service package) and computes the imports it references.
-func buildHandlerStub(svc *service, f feature, name, kind, godoc string, aliases map[string]string, resolveSource func(string) (*service, error)) (handlerStub, error) {
-	imports := map[string]bool{}
+func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string, resolveSource func(string) (*service, error)) (handlerStub, error) {
+	imports := importSet{}
+	apiRef := importRef{name: svc.apiPkg, path: apiPath}
 	var params, results string
 	switch kind {
 	case "Web":
 		params, results = "w http.ResponseWriter, r *http.Request", "err error"
-		imports[impHTTP] = true
+		imports.addPaths(impHTTP)
 	case "Workflow":
 		params, results = "ctx context.Context", "graph *workflow.Graph, err error"
-		imports[impContext] = true
-		imports[impWorkflow] = true
+		imports.addPaths(impContext, impWorkflow)
 	case "InboundEvent":
 		iv, _, _, err := inboundView(svc, f, resolveSource)
 		if err != nil {
 			return handlerStub{}, err
 		}
 		mv := standardMock(name, f.name, f.srcPkg, false, iv.inFields, iv.outFields)
+		mv.pkg = f.srcRef
 		params, results = mv.Sig, mv.Results
-		imports[impContext] = true
-		addResolved(imports, aliases, params, results)
+		imports.addPaths(impContext)
+		imports.add(mv.importRefs(params, results)...)
 	case "Task":
 		mv := standardMock(name, f.name, svc.apiPkg, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
+		mv.pkg = apiRef
 		params, results = mv.Sig, mv.Results
-		imports[impContext] = true
-		imports[impWorkflow] = true
-		addResolved(imports, aliases, params, results)
+		imports.addPaths(impContext, impWorkflow)
+		imports.add(mv.importRefs(params, results)...)
 	default: // Function, Ticker, and the OnObserve/OnChanged callbacks
 		var in, out []fieldDef
 		if kind == "Function" {
 			in, out = svc.fieldsOf(f.in), svc.fieldsOf(f.out)
 		}
 		mv := standardMock(name, f.name, svc.apiPkg, false, in, out)
+		mv.pkg = apiRef
 		params, results = mv.Sig, mv.Results
-		imports[impContext] = true
-		addResolved(imports, aliases, params, results)
+		imports.addPaths(impContext)
+		imports.add(mv.importRefs(params, results)...)
 	}
 	godocBlock := ""
 	if godoc != "" {
 		godocBlock = "/*\n" + godoc + "\n*/\n"
 	}
-	var imps []string
-	for p := range imports {
-		imps = append(imps, p)
-	}
 	return handlerStub{
 		Godoc: godocBlock, FuncName: name, Params: params, Results: results,
-		Marker: f.name, Kind: kind, Name: f.name, imports: imps,
+		Marker: f.name, Kind: kind, Name: f.name, imports: imports,
 	}, nil
 }
 

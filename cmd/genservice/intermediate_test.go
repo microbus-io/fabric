@@ -27,9 +27,9 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// TestEmitIntermediateInboundTimeBudgetImport pins that the package of an inbound event's TimeBudget is imported
-// into intermediate.go, which renders it in the hook's sub.TimeBudget option.
-func TestEmitIntermediateInboundTimeBudgetImport(t *testing.T) {
+// TestEmitIntermediateInboundTimeBudget pins that an inbound event's hook writes its TimeBudget string as a Go
+// duration, which needs the time package imported into intermediate.go.
+func TestEmitIntermediateInboundTimeBudget(t *testing.T) {
 	assert := testarossa.For(t)
 	srcDir := t.TempDir()
 	err := os.WriteFile(filepath.Join(srcDir, "definition.go"), []byte("package srcapi\n\n"+
@@ -45,7 +45,7 @@ func TestEmitIntermediateInboundTimeBudgetImport(t *testing.T) {
 	err = os.WriteFile(filepath.Join(sinkDir, "definition.go"), []byte("package sinkapi\n\n"+
 		"import (\n\t\"time\"\n\n\t\"example.com/src/srcapi\"\n\t\"github.com/microbus-io/fabric/define\"\n)\n\n"+
 		"const (\n\tHostname = \"sink.example\"\n\tVersion = 1\n\tDescription = `Sink.`\n)\n\n"+
-		"var OnThing = define.InboundEvent{Source: srcapi.OnThing, TimeBudget: 5 * time.Second}\n"), 0o644)
+		"var OnThing = define.InboundEvent{Source: srcapi.OnThing, TimeBudget: \"5s\"}\n"), 0o644)
 	if !assert.NoError(err) {
 		return
 	}
@@ -72,4 +72,25 @@ func TestEmitIntermediateInboundTimeBudgetImport(t *testing.T) {
 		imported[path] = true
 	}
 	assert.True(imported["time"], "intermediate.go does not import time:\n%s", out)
+	assert.Contains(string(out), "sub.TimeBudget(5 * time.Second)")
+}
+
+func TestGoDuration(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for s, expected := range map[string]string{
+		"5s":     "5 * time.Second",
+		"1s":     "time.Second",
+		"90s":    "90 * time.Second",
+		"1.5s":   "1500 * time.Millisecond",
+		"1h30m":  "90 * time.Minute",
+		"6h":     "6 * time.Hour",
+		"1m":     "time.Minute",
+		"250ms":  "250 * time.Millisecond",
+		"3us":    "3 * time.Microsecond",
+		"1ns":    "time.Nanosecond",
+		"1500ns": "1500 * time.Nanosecond",
+	} {
+		assert.Equal(expected, goDuration(s), s)
+	}
 }

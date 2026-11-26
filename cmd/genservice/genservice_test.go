@@ -21,7 +21,9 @@ import (
 	"flag"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -42,12 +44,14 @@ var updateGoldens = flag.Bool("update", false, "rewrite committed generated file
 const goldenNow = "2099-01-01T00:00:00Z"
 
 // goldenFixtures are the api-only and full-service fixtures whose generated files are committed and
-// serve as goldens. srcapi precedes svcapi so the latter's inbound-event source resolves.
+// serve as goldens. Each inbound-event source precedes the fixtures that resolve it.
 var goldenFixtures = []string{
 	"testdata/pressuretest/srcapi",
 	"testdata/pressuretest/svcapi",
 	"testdata/svc",
 	"testdata/configonly",
+	"testdata/aliasedsrcapi",
+	"testdata/aliased",
 }
 
 // TestGoldens regenerates each fixture and asserts byte equality against its committed output. A
@@ -105,6 +109,35 @@ func TestNoInternalImports(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestFixturesCompile vets the packages of every golden fixture, so a golden that does not compile fails here: go vet
+// type-checks each package and its tests, which nothing else does for testdata. It runs the go command, so -short
+// skips it.
+func TestFixturesCompile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go command")
+	}
+	var pkgs []string
+	for _, fixture := range goldenFixtures {
+		err := filepath.WalkDir(fixture, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return err
+			}
+			files, err := filepath.Glob(filepath.Join(path, "*.go"))
+			if len(files) > 0 {
+				pkgs = append(pkgs, "./"+filepath.ToSlash(path))
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", fixture, err)
+		}
+	}
+	out, err := exec.Command("go", append([]string{"vet"}, pkgs...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("go vet %s: %v\n%s", strings.Join(pkgs, " "), err, out)
 	}
 }
 

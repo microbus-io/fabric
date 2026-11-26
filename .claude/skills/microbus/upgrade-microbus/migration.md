@@ -29,7 +29,8 @@ and Phase 1's `genservice` rewrites it, so only hand-written code needs an edit 
 `Baggage` of the flow options passed to `Create` and `Run` (2). A few other changes can alter what a project sees at
 runtime (3). The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat`
 rejects tool URLs with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant,
-and requires a metric's `Kind` (6).
+and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and
+`genservice` checks a few more things, each with the fix in its message (8).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -161,13 +162,14 @@ set from a named constant or variable, but generated any other such field as if 
 
 ```bash
 find . -path ./vendor -prune -o -name definition.go -path '*api/definition.go' -print \
-  | xargs -r grep -HnoE '\b(Default|Validation|OTelName|Secret|Callback|Manual|Observable|LoadBalancing|Kind|Tags|Labels|Buckets|TimeBudget|Interval):\s*[A-Za-z_][A-Za-z0-9_.]*' \
-  | grep -vE ': *(true|false|define\.[A-Za-z]+|time\.[A-Za-z]+)$'
+  | xargs -r grep -HnoE '\b(Default|Validation|OTelName|Secret|Callback|Manual|Observable|LoadBalancing|Kind|Tags|Labels|Buckets):\s*[A-Za-z_][A-Za-z0-9_.]*' \
+  | grep -vE ': *(true|false|define\.[A-Za-z]+)$'
 ```
 
 Replace the name at each match with its literal value, e.g. `Validation: rule` with `Validation: "int [1,]"` where
-`const rule = "int [1,]"`. The grep misses some forms, such as `time.Minute * every` or a slice literal with a named
-element; Phase 1's `genservice` names any field it still cannot read, so inline those the same way.
+`const rule = "int [1,]"`. The grep misses some forms, such as a slice literal with a named element; Phase 1's
+`genservice` names any field it still cannot read, so inline those the same way. `TimeBudget` and `Interval` are
+left out of this grep: step 7 rewrites them as duration strings.
 
 `genservice` also requires a metric's `Kind` now. A `define.Metric` without one used to generate a gauge, so add
 `Kind: define.Gauge` to keep it one. Another kind changes the instrument and the generated method the code calls:
@@ -178,3 +180,61 @@ before this release: the microservice did not validate that config, or logged it
 take effect. A config now marked secret makes the microservice refuse to start in LAB or PROD over a transport
 without TLS, and a validation now enforced can reject a value already configured, which is then replaced by the
 default with a warning.
+
+### 7. Write `TimeBudget` and `Interval` as Duration Strings (Grep-Guided)
+
+The `TimeBudget` field of `define.Function`, `Web`, `Task`, `Workflow`, `OutboundEvent` and `InboundEvent`, and the
+`Interval` field of `define.Ticker`, are now duration strings such as `"5s"`, so a `definition.go` that sets them to a
+`time.Duration` no longer compiles. `genservice` parses the string and writes the same duration into the generated
+code, so nothing changes at run time, and the manifest shows the string as written. List the candidates:
+
+```bash
+find . -path ./vendor -prune -o -path '*api/*.go' -name '*.go' ! -name '*_test.go' -print \
+  | xargs -r grep -HnE '\b(TimeBudget|Interval):'
+```
+
+For each match that is a field of a `define.<Kind>` literal, write its duration as a string: `5 * time.Second` as
+`"5s"`, `1.5 * time.Second` as `"1.5s"`, `time.Minute` as `"1m"`, `time.Second * 90` as `"90s"`, and a constant as
+the string of its value. A zero or negative `TimeBudget` meant the framework default: remove the field. Leave every
+other match alone, such as a field of the project's own types (`RetryPolicy{Interval: ...}`) or text in a string.
+Check first that `time` in the file is the standard library's package: under another package named `time`, a unit
+such as `time.Second` need not be one second.
+
+A file whose only use of `time` was a duration now imports it unused, which Phase 1's `go vet` reports. Remove the
+`"time"` import from each api file that no longer refers to `time.`:
+
+```bash
+find . -path ./vendor -prune -o -path '*api/*.go' -name '*.go' -print \
+  | xargs -r grep -L 'time\.' | xargs -r grep -l '"time"'
+```
+
+A constant that held a duration and is now unused can be deleted.
+
+### 8. Fix What `genservice`'s Checks Report (Genservice-Guided)
+
+`genservice` now checks a few more things, and imports each package that a copied type names (an In/Out field type,
+or a config or metric value type) under the name its `definition.go` uses. Nothing needs doing ahead of it: Phase 1's
+`genservice` stops with a message that says what to change, so fix each one it reports:
+
+- **"declare poll as Poll"**: a feature declared with an unexported name. Every `var X = define.<Kind>` must be
+  exported. The rename also renames its handler on `*Service` and its `MARKER` comments, and must be carried to
+  references by name, such as `svc.StopTicker("poll")`.
+- **"must be a positive duration"** or **"must be a duration string literal"**: a `TimeBudget` or `Interval` that
+  step 7 missed, or that does not parse. Write it as a duration string.
+- **"Interval field of ... is required"**: a ticker without an `Interval`, which failed with an opaque gofmt error
+  before. Set it.
+- **"import the time package without an alias"** or **"under an alias other than time"**: the name `time` in an api
+  file must mean the standard `time` package. Import `"time"` without an alias, and give any other package another
+  name, including one whose path ends in `time`. If the message names an api package's generated `client.go` rather
+  than a file you can edit, that file was written by the earlier `genservice` from the import you are fixing: delete
+  it and run `genservice` again, which writes it anew from `definition.go`.
+- **"no import binds ..."** or **"... all suggest the name ..."**: `genservice` names an unaliased import by the last
+  element of its path, or the element before a major version element (`.../jwt/v5` is `jwt`). Import a package whose
+  name differs from that under an alias, e.g. `trace "go.opentelemetry.io/proto/otlp/trace/v1"`, whose package is
+  named `v1`.
+- **"declare it as a named type"**: an In/Out field has a type `genservice` cannot write in generated code, such as an
+  inline struct. Declare a named type in the api package and use it.
+
+A wrong guess that `genservice` cannot see surfaces as a compile error in a generated file at Phase 1's `go vet`, such
+as `undefined: v1`, or two packages under one name. Fix it in `definition.go` with an alias, and regenerate; never in
+the generated file.

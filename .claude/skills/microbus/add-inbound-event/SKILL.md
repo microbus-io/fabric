@@ -67,7 +67,7 @@ var OnMyEvent = define.InboundEvent{ // MARKER: OnMyEvent
 - Add the gating and routing fields only when needed:
   - `LoadBalancing: define.None` to process the event on every replica of this service (broadcast, e.g. cache invalidation), or `LoadBalancing: "my-queue"` for a named queue; omit for the default queue (one replica processes each delivery)
   - `RequiredClaims: "roles.user"` to process the event only when its carried actor satisfies the expression; omit to accept all
-  - `TimeBudget: 30 * time.Second` to cap the handler's duration; add the `"time"` import if used
+  - `TimeBudget: "30s"` to cap the handler's duration
 
 #### Step 5: Generate the Boilerplate
 

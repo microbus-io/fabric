@@ -5,9 +5,9 @@
 package {{.Package}}
 
 import (
-{{range .Imports.Std}}	{{quote .}}
+{{range .Imports.Std}}	{{.}}
 {{end}}{{if and .Imports.Std .Imports.Ext}}
-{{end}}{{range .Imports.Ext}}	{{quote .}}
+{{end}}{{range .Imports.Ext}}	{{.}}
 {{end}})
 
 const (

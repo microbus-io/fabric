@@ -19,7 +19,6 @@ package creditflowapi
 import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/define"
-	"time"
 )
 
 // HINT: This file is the single source of truth for the microservice's API. After editing it, run
@@ -151,7 +150,7 @@ type VerifyAddressOut struct { // MARKER: VerifyAddress
 // VerifyPhoneNumber checks the applicant's phone number.
 var VerifyPhoneNumber = define.Task{ // MARKER: VerifyPhoneNumber
 	Host: Hostname, Method: "POST", Route: ":428/verify-phone-number",
-	TimeBudget: time.Second,
+	TimeBudget: "1s",
 	In:         VerifyPhoneNumberIn{}, Out: VerifyPhoneNumberOut{},
 }
 

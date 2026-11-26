@@ -18,7 +18,6 @@ package helloapi
 
 import (
 	"github.com/microbus-io/fabric/define"
-	"time"
 )
 
 // HINT: This file is the single source of truth for the microservice's API. After editing it, run
@@ -87,5 +86,5 @@ var Root = define.Web{ // MARKER: Root
 
 // TickTock is executed every 10 seconds.
 var TickTock = define.Ticker{ // MARKER: TickTock
-	Interval: 10 * time.Second,
+	Interval: "10s",
 }

@@ -19,6 +19,7 @@ package svc
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
@@ -96,7 +97,7 @@ func (svc *Service) MainFlow(ctx context.Context) (graph *workflow.Graph, err er
 /*
 OnSrcEvent handles the upstream srcapi.OnSrcEvent event.
 */
-func (svc *Service) OnSrcEvent(ctx context.Context, detail string) (ok bool, err error) {
+func (svc *Service) OnSrcEvent(ctx context.Context, detail string, origin url.URL) (ok bool, err error) {
 	return false, nil
 }
 

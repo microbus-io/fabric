@@ -37,7 +37,7 @@ const Hostname = "svc.pressuretest"
 var DoThing = define.Function{
 	Host: Hostname, Method: "POST", Route: ":443/do-thing",
 	RequiredClaims: `roles.admin || roles.elevated`,
-	TimeBudget:     5 * time.Second,
+	TimeBudget:     "5s",
 	In:             DoThingIn{}, Out: DoThingOut{},
 }
 
@@ -140,7 +140,7 @@ type ProcessStepOut struct {
 // exercising the xxxOut suffix convention (Go field CountOut, JSON tag count).
 var ReviewStep = define.Task{
 	Host: Hostname, Method: "POST", Route: ":428/review-step",
-	TimeBudget: 1 * time.Second,
+	TimeBudget: "1s",
 	In:         ReviewStepIn{}, Out: ReviewStepOut{},
 }
 
@@ -253,5 +253,5 @@ var LatencySeconds = define.Metric{
 
 // Reconcile runs a periodic reconciliation.
 var Reconcile = define.Ticker{
-	Interval: 30 * time.Second,
+	Interval: "30s",
 }

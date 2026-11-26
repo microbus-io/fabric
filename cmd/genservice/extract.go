@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
 )
@@ -45,7 +46,6 @@ type service struct {
 	hasDescription bool                  // whether definition.go declares a Description const
 	features       []feature             // declared in source order
 	structs        map[string]*structDef // In/Out and domain structs, by type name
-	imports        map[string]string     // alias -> import path, from the api package files
 	fset           *token.FileSet        // for rendering value expressions back to source
 }
 
@@ -59,14 +59,18 @@ type feature struct {
 	srcPkg   string // InboundEvent only: the Source's package alias, e.g. "eventsourceapi"
 	srcEvent string // InboundEvent only: the Source outbound event name, e.g. "OnRegistered"
 
-	attrs map[string]ast.Expr // the literal's keyed fields (Method, RequiredClaims, Default, Kind, ...)
+	attrs     map[string]ast.Expr // the literal's keyed fields (Method, RequiredClaims, Default, Kind, ...)
+	file      *fileImports        // the imports of the file that declares the feature
+	valueRefs []importRef         // Config and Metric only: the packages the Value type refers to
+	srcRef    importRef           // InboundEvent only: the Source's package
 }
 
 // structDef is a struct type and its (flattened) fields.
 type structDef struct {
 	name     string
 	fields   []fieldDef
-	embedded []string // rendered types of the anonymous (embedded) fields, which are not flattened into fields
+	embedded []string     // rendered types of the anonymous (embedded) fields, which are not flattened into fields
+	file     *fileImports // the imports of the file that declares the struct
 }
 
 // fieldDef is a single struct field.
@@ -75,6 +79,8 @@ type fieldDef struct {
 	typ      string // rendered Go type, e.g. "int", "[]string", "*Pet"
 	jsonName string // name encoding/json marshals the field under, e.g. "creditScore"; empty if it is not marshaled
 	asString bool   // the json tag carries the ",string" option
+
+	refs []importRef // the packages the type refers to
 }
 
 // defineKinds is the set of define.* type names recognized as feature declarations.
@@ -92,27 +98,46 @@ func parseService(dir string) (*service, error) {
 	fset := token.NewFileSet()
 	svc := &service{
 		structs: map[string]*structDef{},
-		imports: map[string]string{},
 		fset:    fset,
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(fset, filepath.Join(dir, e.Name()), nil, parser.ParseComments)
+		path := filepath.Join(dir, e.Name())
+		f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 		if err != nil {
 			return nil, err
 		}
 		if svc.apiPkg == "" {
 			svc.apiPkg = f.Name.Name
 		}
-		maps.Copy(svc.imports, importMap(f))
-		collectStructs(svc, f)
+		file := importsOf(path, f)
+		err = checkTimeImports(file)
+		if err != nil {
+			return nil, err
+		}
+		collectStructs(svc, f, file)
 		collectConsts(svc, f)
-		collectFeatures(svc, f)
+		collectFeatures(svc, f, file)
 	}
 	if svc.apiPkg == "" {
 		return nil, fmt.Errorf("no Go package found in %s", dir)
+	}
+	// A feature's name names its handler, its MARKER, and its define var, which generated code in the service
+	// package refers to
+	for _, ft := range svc.features {
+		if !ast.IsExported(ft.name) {
+			exported := strings.TrimLeft(ft.name, "_")
+			if exported != "" {
+				exported = strings.ToUpper(exported[:1]) + exported[1:]
+			}
+			return nil, fmt.Errorf("declare %s as %s: the name of a feature must be an exported identifier; the rename also renames its handler and its MARKER, and must be carried to references by name such as svc.StopTicker(%q)", ft.name, exported, ft.name)
+		}
+	}
+	err = svc.resolveAll()
+	if err != nil {
+		return nil, err
 	}
 	// A feature's godoc, and a config's Default value, are each embedded verbatim into a Go raw string
 	// literal (sub.Description(`...`), cfg.Description(`...`), cfg.DefaultValue(`...`), the metric describe
@@ -130,6 +155,10 @@ func parseService(dir string) (*service, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = validateDurations(ft)
+		if err != nil {
+			return nil, err
+		}
 		// Each field of a task's or workflow's In and Out structs is a state field
 		if ft.kind == "Task" || ft.kind == "Workflow" {
 			err := validateStateFields(svc, ft)
@@ -141,8 +170,31 @@ func parseService(dir string) (*service, error) {
 	return svc, nil
 }
 
+// validateDurations rejects a TimeBudget or Interval that time.ParseDuration does not accept or that is not
+// positive, and a ticker without an Interval. An empty TimeBudget means the framework default. validateAttrs has
+// checked that each is a string literal.
+func validateDurations(ft feature) error {
+	for _, field := range []string{"TimeBudget", "Interval"} {
+		if _, ok := ft.attrs[field]; !ok {
+			continue
+		}
+		v := attrString(ft.attrs, field)
+		if v == "" && field == "TimeBudget" {
+			continue
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return fmt.Errorf("%s field of %s must be a positive duration such as \"5s\" or \"1m30s\", not %q", field, ft.name, v)
+		}
+	}
+	if _, ok := ft.attrs["Interval"]; ft.kind == "Ticker" && !ok {
+		return fmt.Errorf("Interval field of %s is required: set the duration between iterations, such as \"30s\"", ft.name)
+	}
+	return nil
+}
+
 // collectStructs records every struct type definition and its fields.
-func collectStructs(svc *service, f *ast.File) {
+func collectStructs(svc *service, f *ast.File, file *fileImports) {
 	for _, decl := range f.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.TYPE {
@@ -157,7 +209,7 @@ func collectStructs(svc *service, f *ast.File) {
 			if !ok {
 				continue
 			}
-			sd := &structDef{name: ts.Name.Name}
+			sd := &structDef{name: ts.Name.Name, file: file}
 			if st.Fields != nil {
 				for _, field := range st.Fields.List {
 					typ := exprString(field.Type)
@@ -186,6 +238,10 @@ func validateAttrs(svc *service, ft feature) error {
 			if !isStringLit(e) {
 				want = "a string literal"
 			}
+		case "TimeBudget", "Interval":
+			if !isStringLit(e) {
+				want = "a duration string literal, such as \"5s\""
+			}
 		case "Secret", "Callback", "Manual", "Observable":
 			if !isBoolLit(e) {
 				want = "true or false"
@@ -205,10 +261,6 @@ func validateAttrs(svc *service, ft feature) error {
 		case "Buckets":
 			if !isSliceLitOf(e, isNumericLit) {
 				want = "a []float64 literal of numeric literals"
-			}
-		case "TimeBudget", "Interval":
-			if !isSelfContained(e, svc.imports) {
-				want = "an expression of literals and imported constants, such as 5 * time.Second"
 			}
 		case "Value":
 			if carrierTypeName(e) == "" {
@@ -277,28 +329,6 @@ func isSliceLitOf(e ast.Expr, elem func(ast.Expr) bool) bool {
 		}
 	}
 	return true
-}
-
-// isSelfContained reports whether e names nothing declared in the api package: it holds only literals,
-// operators, builtins, and selectors of the packages the api package imports, such as 5 * time.Second.
-func isSelfContained(e ast.Expr, imports map[string]string) bool {
-	ok := true
-	ast.Inspect(e, func(n ast.Node) bool {
-		switch t := n.(type) {
-		case *ast.SelectorExpr:
-			pkg, isIdent := t.X.(*ast.Ident)
-			if !isIdent || imports[pkg.Name] == "" {
-				ok = false
-			}
-			return false
-		case *ast.Ident:
-			if !builtinTypes[t.Name] {
-				ok = false
-			}
-		}
-		return ok
-	})
-	return ok
 }
 
 // jsonName returns the name encoding/json marshals a field under: the json tag's name, else the Go name. It
@@ -392,7 +422,7 @@ func collectConsts(svc *service, f *ast.File) {
 }
 
 // collectFeatures records every var bound to a define.* composite literal.
-func collectFeatures(svc *service, f *ast.File) {
+func collectFeatures(svc *service, f *ast.File, file *fileImports) {
 	for _, decl := range f.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.VAR {
@@ -415,7 +445,7 @@ func collectFeatures(svc *service, f *ast.File) {
 			if !ok || pkg.Name != "define" || !defineKinds[sel.Sel.Name] {
 				continue
 			}
-			ft := feature{name: vs.Names[0].Name, kind: sel.Sel.Name, attrs: attrsOf(cl)}
+			ft := feature{name: vs.Names[0].Name, kind: sel.Sel.Name, attrs: attrsOf(cl), file: file}
 			ft.doc = cleanDoc(vs.Doc, gen.Doc)
 			ft.in, ft.out = inOutOf(cl)
 			if ft.kind == "InboundEvent" {
@@ -619,23 +649,6 @@ func cleanDoc(groups ...*ast.CommentGroup) string {
 	return ""
 }
 
-// importMap maps each import's alias (or default package name) to its path.
-func importMap(f *ast.File) map[string]string {
-	out := map[string]string{}
-	for _, imp := range f.Imports {
-		path := strings.Trim(imp.Path.Value, "\"")
-		alias := path
-		if i := strings.LastIndex(alias, "/"); i >= 0 {
-			alias = alias[i+1:]
-		}
-		if imp.Name != nil {
-			alias = imp.Name.Name
-		}
-		out[alias] = path
-	}
-	return out
-}
-
 // exprString renders a type expression as Go source.
 func exprString(e ast.Expr) string {
 	switch t := e.(type) {
@@ -661,24 +674,16 @@ func exprString(e ast.Expr) string {
 	}
 }
 
-// featureSelectorImports returns the import paths referenced by pkg.Type selectors in the In/Out
-// struct fields of features whose kind is in kinds, resolved against the api package's own import
-// aliases. A nil kinds set includes every feature; callers pass the subset whose In/Out they render.
-func featureSelectorImports(svc *service, kinds map[string]bool) map[string]bool {
-	out := map[string]bool{}
+// featureRefs returns the import references of the In/Out struct fields of the features whose kind is in kinds.
+// A nil kinds set includes every feature; callers pass the subset whose In/Out they render.
+func featureRefs(svc *service, kinds map[string]bool) []importRef {
+	var refs []importRef
 	for _, f := range svc.features {
-		if kinds != nil && !kinds[f.kind] {
-			continue
-		}
-		for _, fld := range append(svc.fieldsOf(f.in), svc.fieldsOf(f.out)...) {
-			for _, sel := range selectorsIn(fld.typ) {
-				if path, ok := svc.imports[sel]; ok {
-					out[path] = true
-				}
-			}
+		if kinds == nil || kinds[f.kind] {
+			refs = append(refs, refsOf(svc.fieldsOf(f.in), svc.fieldsOf(f.out))...)
 		}
 	}
-	return out
+	return refs
 }
 
 // selectorsIn returns the leading identifiers of any pkg.Type selectors in a rendered type string.

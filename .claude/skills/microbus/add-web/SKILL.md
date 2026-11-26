@@ -72,7 +72,7 @@ var MyWeb = define.Web{ // MARKER: MyWeb
 - `Host` is always `Hostname`. `Method` and `Route` come from Step 2
 - Add the gating and routing fields only when needed:
   - `RequiredClaims: "roles.manager && level>2"` for the claims from Step 4 (omit when public)
-  - `TimeBudget: 30 * time.Second` to cap the handler's duration (omit for the default; add the `"time"` import if used)
+  - `TimeBudget: "30s"` to cap the handler's duration (omit for the default)
   - `LoadBalancing: define.None` to multicast to all replicas, or `LoadBalancing: "my-queue"` for a named queue; omit for the default hostname queue
 
 #### Step 6: Generate the Boilerplate

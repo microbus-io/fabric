@@ -18,7 +18,6 @@ package weirdapi
 
 import (
 	"github.com/microbus-io/fabric/define"
-	"time"
 )
 
 // HINT: This file is the single source of truth for the microservice's API. After editing it, run
@@ -56,7 +55,7 @@ type OnSomethingOut struct {
 // Plain is a baseline function on the safe trust segment.
 var Plain = define.Function{ // MARKER: Plain
 	Host: Hostname, Method: "GET", Route: ":443/plain",
-	TimeBudget: 30 * time.Second,
+	TimeBudget: "30s",
 	In:         PlainIn{}, Out: PlainOut{},
 }
 

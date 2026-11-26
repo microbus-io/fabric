@@ -73,7 +73,7 @@ func TestParseServiceRejectsBacktickGodoc(t *testing.T) {
 // backed by a named constant, is rejected rather than generated as if it were unset.
 func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 	assert := testarossa.For(t)
-	consts := "const (\n\tstr = \"x\"\n\tflag = true\n\tbudget = 5 * time.Second\n\tlimit = 10.0\n)\n" +
+	consts := "const (\n\tstr = \"x\"\n\tflag = true\n\tlimit = 10.0\n)\n" +
 		"var (\n\tstrs = []string{\"a\"}\n\tnums = []float64{1}\n\tzero = 0\n)\n"
 	for _, tc := range []struct{ field, want, decl string }{
 		{"Method", "string literal", `define.Function{Host: Hostname, Method: str, Route: "/f"}`},
@@ -84,8 +84,9 @@ func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 		{"Manual", "true or false", `define.Function{Host: Hostname, Method: "GET", Route: "/f", Manual: flag}`},
 		{"Tags", "[]string literal", `define.Function{Host: Hostname, Method: "GET", Route: "/f", Tags: strs}`},
 		{"Tags", "[]string literal", `define.Web{Host: Hostname, Method: "GET", Route: "/f", Tags: []string{"a", str}}`},
-		{"TimeBudget", "imported constants", `define.Function{Host: Hostname, Method: "GET", Route: "/f", TimeBudget: budget}`},
-		{"TimeBudget", "imported constants", `define.InboundEvent{TimeBudget: 2 * budget}`},
+		{"TimeBudget", "duration string literal", `define.Function{Host: Hostname, Method: "GET", Route: "/f", TimeBudget: str}`},
+		{"TimeBudget", "duration string literal", `define.InboundEvent{TimeBudget: 5 * time.Second}`},
+		{"Interval", "duration string literal", `define.Ticker{Interval: time.Minute}`},
 		{"Default", "string literal", `define.Config{Value: string(""), Default: str}`},
 		{"Validation", "string literal", `define.Config{Value: int(0), Validation: str}`},
 		{"Secret", "true or false", `define.Config{Value: string(""), Secret: flag}`},
@@ -99,7 +100,6 @@ func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 		{"Buckets", "[]float64 literal", `define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: nums}`},
 		{"Buckets", "[]float64 literal", `define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{1, limit}}`},
 		{"Observable", "true or false", `define.Metric{Kind: define.Gauge, Value: int(0), Observable: flag}`},
-		{"Interval", "imported constants", `define.Ticker{Interval: budget}`},
 	} {
 		_, err := parseService(writeDefinition(t, consts+"var Feature = "+tc.decl))
 		if assert.Error(err, tc.decl) {
@@ -114,14 +114,14 @@ func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	assert := testarossa.For(t)
 	body := "var F = define.Function{Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles.a\",\n" +
-		"\tTimeBudget: 5 * time.Second, LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}}\n" +
-		"var G = define.Function{Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: time.Minute, LoadBalancing: define.None, Manual: false}\n" +
-		"var H = define.Web{Host: Hostname, Method: \"GET\", Route: \"/h\", TimeBudget: time.Duration(1500) * time.Millisecond, LoadBalancing: define.Default}\n" +
+		"\tTimeBudget: \"5s\", LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}}\n" +
+		"var G = define.Function{Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: `1m`, LoadBalancing: define.None, Manual: false}\n" +
+		"var H = define.Web{Host: Hostname, Method: \"GET\", Route: \"/h\", TimeBudget: \"1.5s\", LoadBalancing: define.Default}\n" +
 		"var C = define.Config{Value: time.Duration(0), Default: \"5s\", Validation: `dur [1s,]`, Secret: true, Callback: false}\n" +
 		"var S = define.Config{Value: Policy{}, Validation: \"json\"}\n" +
 		"var M = define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{0.1, 1e3, -1, 2 * 5}, Labels: []string{\"op\"}, OTelName: \"m_seconds\", Observable: true}\n" +
 		"var N = define.Metric{Kind: \"counter\", Value: int(0)}\n" +
-		"var T = define.Ticker{Interval: 30 * time.Second}\n" +
+		"var T = define.Ticker{Interval: \"30s\"}\n" +
 		"type Policy struct{}\n"
 	svc, err := parseService(writeDefinition(t, body))
 	if !assert.NoError(err) {

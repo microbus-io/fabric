@@ -43,7 +43,7 @@ const Description = `The svc microservice is a fixture exercising every feature 
 var Greet = define.Function{
 	Host: Hostname, Method: "POST", Route: ":443/greet",
 	RequiredClaims: "roles.user",
-	TimeBudget:     5 * time.Second,
+	TimeBudget:     "5s",
 	In:             GreetIn{}, Out: GreetOut{},
 }
 
@@ -239,5 +239,5 @@ var RefreshInterval = define.Config{
 
 // Reconcile runs a periodic reconciliation.
 var Reconcile = define.Ticker{
-	Interval: 30 * time.Second,
+	Interval: "30s",
 }

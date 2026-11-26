@@ -5,9 +5,9 @@
 package {{.Package}}
 
 import (
-{{range .TestImports.Std}}	{{quote .}}
+{{range .TestImports.Std}}	{{.}}
 {{end}}{{if and .TestImports.Std .TestImports.Ext}}
-{{end}}{{range .TestImports.Ext}}	{{quote .}}
+{{end}}{{range .TestImports.Ext}}	{{.}}
 {{end}})
 
 func {{.TestFuncName}}(t *testing.T) {

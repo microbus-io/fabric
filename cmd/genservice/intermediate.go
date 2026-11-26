@@ -20,8 +20,8 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
-	"sort"
 	"strings"
+	"time"
 )
 
 // intermediateModel is the tree handed to intermediate.txt. Unlike client.go, intermediate.go lives in
@@ -33,7 +33,7 @@ type intermediateModel struct {
 	APIPkg        string // api package name, e.g. "svcapi"
 	APIPath       string // import path of the api package
 	ResourcesPath string // import path of the resources package
-	Imports       importSet
+	Imports       importLines
 
 	Funcs         []*featureView
 	Webs          []*featureView
@@ -132,7 +132,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 		Header: header, Package: pkg,
 		APIPkg: svc.apiPkg, APIPath: apiPath, ResourcesPath: resourcesPath,
 	}
-	var srcPaths []string
+	var srcRefs []importRef
 	for _, f := range svc.features {
 		switch f.kind {
 		case "Function":
@@ -144,13 +144,12 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 		case "Workflow":
 			m.Workflows = append(m.Workflows, endpointView(svc, f))
 		case "InboundEvent":
-			iv, srcPath, typePaths, err := inboundView(svc, f, resolveSource)
+			iv, _, refs, err := inboundView(svc, f, resolveSource)
 			if err != nil {
 				return nil, err
 			}
 			m.InboundEvents = append(m.InboundEvents, iv)
-			srcPaths = append(srcPaths, srcPath)
-			srcPaths = append(srcPaths, typePaths...)
+			srcRefs = append(srcRefs, refs...)
 		case "Config":
 			cv := buildConfig(f)
 			cv.GoType = qualifyTypes(cv.Type, svc.apiPkg)
@@ -162,42 +161,39 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 		}
 	}
 
-	imports := map[string]bool{
-		impContext: true, impConnector: true,
-		apiPath: true, resourcesPath: true,
-	}
+	imports := importSet{}
+	imports.addPaths(impContext, impConnector, resourcesPath)
+	imports.add(importRef{name: svc.apiPkg, path: apiPath})
 	// Endpoints drive the http/sub/httpx surface: every doXxx handler and the web ToDo signature take
 	// http types and are registered via sub; only functions carry the httpx-based marshalFunction. A
 	// config-only or metric-only microservice needs none of these.
 	hasEndpoints := len(m.Funcs) > 0 || len(m.Webs) > 0 || m.HasTask() || m.HasWorkflow()
 	if hasEndpoints {
-		imports[impHTTP] = true
-		imports[impSub] = true
+		imports.addPaths(impHTTP)
+		imports.addPaths(impSub)
 	}
 	for _, iv := range m.InboundEvents {
 		if iv.HookOptions != "" {
-			imports[impSub] = true // Hook.WithOptions(sub....) references the sub package
+			imports.addPaths(impSub) // Hook.WithOptions(sub....) references the sub package
 		}
 	}
 	if len(m.Funcs) > 0 {
-		imports[impHTTPX] = true
+		imports.addPaths(impHTTPX)
 	}
 	// Functions validate decoded inputs; the startup dv8.Compile covers functions and inbound events
 	if m.HasCompileInputs() {
-		imports[impDV8] = true
+		imports.addPaths(impDV8)
 	}
 	if len(m.Funcs) > 0 || m.HasTask() || m.HasWorkflow() || len(m.CallbackConfigs()) > 0 {
-		imports[impErrors] = true
+		imports.addPaths(impErrors)
 	}
 	if m.HasTask() || m.HasWorkflow() {
-		imports[impJSON] = true
-		imports[impWorkflow] = true
+		imports.addPaths(impJSON)
+		imports.addPaths(impWorkflow)
 	}
-	for _, p := range srcPaths {
-		imports[p] = true
-	}
+	imports.add(srcRefs...)
 	if len(m.Configs) > 0 {
-		imports[impCfg] = true
+		imports.addPaths(impCfg)
 	}
 	// A struct-valued config's getter/setter marshal JSON and its validator runs dv8;
 	// the validation rule on the raw string, if declared, can only be "json".
@@ -206,46 +202,31 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 			if c.Validation != "" && c.Validation != "json" {
 				return nil, fmt.Errorf("config %s: validation of a struct-valued config must be `json`, not `%s`", c.Name, c.Validation)
 			}
-			imports[impJSON] = true
-			imports[impErrors] = true
-			imports[impDV8] = true
+			imports.addPaths(impJSON)
+			imports.addPaths(impErrors)
+			imports.addPaths(impDV8)
 		}
 	}
 	if intermediateNeedsStrconv(m) {
-		imports[impStrconv] = true
+		imports.addPaths(impStrconv)
 	}
-	// Only the kinds whose handlers are emitted here contribute In/Out field-type imports; outbound and
-	// inbound events are excluded (inbound source types are added via inboundView's typePaths).
-	for p := range featureSelectorImports(svc, map[string]bool{
-		"Function": true, "Web": true, "Task": true, "Workflow": true,
-	}) {
-		imports[p] = true
-	}
-	// Config getters, metric recorders, ticker intervals, and time budgets render value-typed fragments;
-	// resolve their selectors' packages against the api aliases, the same as In/Out fields.
-	for _, c := range m.Configs {
-		addResolved(imports, svc.imports, c.Type)
-	}
-	for _, mt := range m.Metrics {
-		addResolved(imports, svc.imports, mt.ValueType)
-	}
-	for _, tk := range m.Tickers {
-		addResolved(imports, svc.imports, tk.Interval)
-	}
-	for _, group := range [][]*featureView{m.Funcs, m.Webs, m.Tasks, m.Workflows, m.InboundEvents} {
-		for _, fv := range group {
-			addResolved(imports, svc.imports, fv.TimeBudget)
+	// Only the kinds whose handler signatures are emitted here contribute In/Out field-type imports. A workflow's
+	// handler returns its graph and its In/Out are referred to as api types, and outbound and inbound events are
+	// excluded (inbound source types come with inboundView's references).
+	imports.add(featureRefs(svc, map[string]bool{
+		"Function": true, "Task": true,
+	})...)
+	// Config getters and metric recorders render the value type, and time budgets, ticker intervals and duration
+	// configs are written with the time package
+	for _, f := range svc.features {
+		if f.kind == "Config" || f.kind == "Metric" {
+			imports.add(f.valueRefs...)
 		}
 	}
-	for p := range imports {
-		if isStdlib(p) {
-			m.Imports.Std = append(m.Imports.Std, p)
-		} else {
-			m.Imports.Ext = append(m.Imports.Ext, p)
-		}
+	if intermediateWritesDurations(m) {
+		imports.addPaths(impTime)
 	}
-	sort.Strings(m.Imports.Std)
-	sort.Strings(m.Imports.Ext)
+	m.Imports = imports.lines()
 
 	var buf bytes.Buffer
 	err = clientTemplate.ExecuteTemplate(&buf, "intermediate.txt", m)
@@ -264,9 +245,8 @@ func endpointView(svc *service, f feature) *featureView {
 	fv := newFeatureView(svc, f)
 	fv.apiPkg = svc.apiPkg
 	fv.ReqClaims = attrString(f.attrs, "RequiredClaims")
-	tb, ok := f.attrs["TimeBudget"]
-	if ok {
-		fv.TimeBudget = exprSource(svc.fset, tb)
+	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
+		fv.TimeBudget = goDuration(tb)
 	}
 	fv.Queue = loadBalancingValue(f.attrs["LoadBalancing"])
 	fv.Manual = attrBool(f.attrs, "Manual")
@@ -280,7 +260,8 @@ func endpointView(svc *service, f feature) *featureView {
 	return fv
 }
 
-// buildConfig builds the view for a config property.
+// buildConfig builds the view for a config property. The name time binds only the standard time package in the api
+// package (checkTimeImports), so a time.Duration is the standard type.
 func buildConfig(f feature) *configView {
 	typ := carrierTypeName(f.attrs["Value"])
 	scalar := typ == "string" || typ == "int" || typ == "float64" || typ == "bool" || typ == "time.Duration"
@@ -340,8 +321,54 @@ func buildTicker(svc *service, f feature) *tickerView {
 	return &tickerView{
 		Name:       f.name,
 		DocComment: docComment(f.doc),
-		Interval:   exprSource(svc.fset, f.attrs["Interval"]),
+		Interval:   goDuration(attrString(f.attrs, "Interval")),
 	}
+}
+
+// intermediateWritesDurations reports whether intermediate.go writes a duration with the time package: a time
+// budget, a ticker interval, or a duration config.
+func intermediateWritesDurations(m *intermediateModel) bool {
+	if len(m.Tickers) > 0 {
+		return true
+	}
+	for _, group := range [][]*featureView{m.Funcs, m.Webs, m.Tasks, m.Workflows, m.InboundEvents} {
+		for _, fv := range group {
+			if fv.TimeBudget != "" {
+				return true
+			}
+		}
+	}
+	for _, c := range m.Configs {
+		if c.Type == "time.Duration" {
+			return true
+		}
+	}
+	return false
+}
+
+// goDuration writes a duration string that validateDurations accepted as a Go expression: a count of the largest
+// time unit that divides it exactly, such as "90s" as 90 * time.Second and "1.5s" as 1500 * time.Millisecond, or
+// the bare unit for a count of one.
+func goDuration(s string) string {
+	d, _ := time.ParseDuration(s)
+	units := []struct {
+		name string
+		d    time.Duration
+	}{
+		{"Hour", time.Hour}, {"Minute", time.Minute}, {"Second", time.Second},
+		{"Millisecond", time.Millisecond}, {"Microsecond", time.Microsecond},
+	}
+	unit, name := time.Nanosecond, "Nanosecond"
+	for _, u := range units {
+		if d%u.d == 0 {
+			unit, name = u.d, u.name
+			break
+		}
+	}
+	if d == unit {
+		return "time." + name
+	}
+	return fmt.Sprintf("%d * time.%s", d/unit, name)
 }
 
 // intermediateNeedsStrconv reports whether any config getter parses an int/bool/float64.
@@ -355,11 +382,11 @@ func intermediateNeedsStrconv(m *intermediateModel) bool {
 }
 
 // inboundView resolves an inbound event's handler signature from its source api package and returns
-// the view, the source api package's import path, and the import paths of any pkg.Type selectors in
-// the source event's fields, resolved against the source package's own aliases.
-func inboundView(svc *service, f feature, resolveSource func(string) (*service, error)) (*featureView, string, []string, error) {
-	srcPath, ok := svc.imports[f.srcPkg]
-	if !ok {
+// the view, the source api package's import path, and the references of the source package and of
+// the source event's field types, which resolved in the source package's own files.
+func inboundView(svc *service, f feature, resolveSource func(string) (*service, error)) (*featureView, string, []importRef, error) {
+	srcPath := f.srcRef.path
+	if srcPath == "" {
 		return nil, "", nil, fmt.Errorf("inbound event %q: unknown source package %q", f.name, f.srcPkg)
 	}
 	srcSvc, err := resolveSource(srcPath)
@@ -378,17 +405,10 @@ func inboundView(svc *service, f feature, resolveSource func(string) (*service, 
 	}
 	inFields := srcSvc.fieldsOf(ev.in)
 	outFields := srcSvc.fieldsOf(ev.out)
-	typeImports := map[string]bool{}
-	for _, fld := range append(append([]fieldDef{}, inFields...), outFields...) {
-		addResolved(typeImports, srcSvc.imports, fld.typ)
-	}
-	var paths []string
-	for p := range typeImports {
-		paths = append(paths, p)
-	}
+	refs := append([]importRef{f.srcRef}, refsOf(inFields, outFields)...)
 	timeBudget := ""
-	if tb, ok := f.attrs["TimeBudget"]; ok {
-		timeBudget = exprSource(svc.fset, tb)
+	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
+		timeBudget = goDuration(tb)
 	}
 	return &featureView{
 		Name:        f.name,
@@ -402,7 +422,7 @@ func inboundView(svc *service, f feature, resolveSource func(string) (*service, 
 		apiPkg:      f.srcPkg, // inbound handler params reference the source api package's types
 		inFields:    inFields,
 		outFields:   outFields,
-	}, srcPath, paths, nil
+	}, srcPath, refs, nil
 }
 
 // hookOptions renders the sub.Options for an inbound event's Hook.WithOptions call from its
@@ -412,8 +432,8 @@ func hookOptions(svc *service, f feature) string {
 	if claims := attrString(f.attrs, "RequiredClaims"); claims != "" {
 		opts = append(opts, fmt.Sprintf("sub.RequiredClaims(`%s`)", claims))
 	}
-	if tb, ok := f.attrs["TimeBudget"]; ok {
-		opts = append(opts, fmt.Sprintf("sub.TimeBudget(%s)", exprSource(svc.fset, tb)))
+	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
+		opts = append(opts, fmt.Sprintf("sub.TimeBudget(%s)", goDuration(tb)))
 	}
 	switch q := loadBalancingValue(f.attrs["LoadBalancing"]); q {
 	case "none":

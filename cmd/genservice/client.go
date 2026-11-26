@@ -22,7 +22,6 @@ import (
 	"go/format"
 	"os"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -35,6 +34,7 @@ const (
 	impHTTP        = "net/http"
 	impReflect     = "reflect"
 	impStrconv     = "strconv"
+	impTime        = "time"
 	impTesting     = "testing"
 	impDV8         = "github.com/microbus-io/dv8"
 	impWorkflow    = "github.com/microbus-io/dwarf/workflow"
@@ -57,18 +57,13 @@ const (
 type clientModel struct {
 	Header  string
 	Package string
-	Imports importSet
+	Imports importLines
 
 	Funcs          []*featureView
 	Webs           []*featureView
 	Tasks          []*featureView
 	Workflows      []*featureView
 	OutboundEvents []*featureView
-}
-
-type importSet struct {
-	Std []string
-	Ext []string
 }
 
 func (m *clientModel) HasFunc() bool     { return len(m.Funcs) > 0 }
@@ -219,7 +214,10 @@ func emitClient(svc *service, header string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := buildClientModel(svc, header)
+	m, err := buildClientModel(svc, header)
+	if err != nil {
+		return nil, err
+	}
 	var buf bytes.Buffer
 	err = clientTemplate.ExecuteTemplate(&buf, "client.txt", m)
 	if err != nil {
@@ -248,7 +246,7 @@ func validateForClient(svc *service) error {
 
 // buildClientModel projects the parsed service into the client.txt model: the feature views grouped
 // by kind and the computed import set.
-func buildClientModel(svc *service, header string) *clientModel {
+func buildClientModel(svc *service, header string) (*clientModel, error) {
 	m := &clientModel{Header: header, Package: svc.apiPkg}
 	for _, f := range svc.features {
 		fv := newFeatureView(svc, f)
@@ -267,12 +265,8 @@ func buildClientModel(svc *service, header string) *clientModel {
 		}
 	}
 
-	imports := map[string]bool{}
-	need := func(paths ...string) {
-		for _, p := range paths {
-			imports[p] = true
-		}
-	}
+	imports := importSet{}
+	need := imports.addPaths
 	if m.NeedResponse() {
 		need(impHTTP)
 	}
@@ -295,24 +289,14 @@ func buildClientModel(svc *service, header string) *clientModel {
 		need(impContext, impService, impPub, impHTTPX, impErrors, impJSON, impWorkflow)
 	}
 	if m.HasWorkflow() {
-		need(impContext, impErrors, impJSON, impWorkflow)
+		need(impContext, impErrors, impWorkflow)
 	}
 	if m.HasWeb() {
 		need(impContext, impIter, impHTTP, impPub, impHTTPX)
 	}
-	for p := range featureSelectorImports(svc, nil) {
-		need(p)
-	}
-	for p := range imports {
-		if isStdlib(p) {
-			m.Imports.Std = append(m.Imports.Std, p)
-		} else {
-			m.Imports.Ext = append(m.Imports.Ext, p)
-		}
-	}
-	sort.Strings(m.Imports.Std)
-	sort.Strings(m.Imports.Ext)
-	return m
+	imports.add(featureRefs(svc, nil)...)
+	m.Imports = imports.lines()
+	return m, nil
 }
 
 // webShape classifies a web endpoint's HTTP method into the client method shape it gets: "any" for the
