@@ -1163,6 +1163,23 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	err = cache.Delete(ctx, "")
 	assert.Equal("missing key", err.Error())
 
+	// An unknown action is answered with 501 rather than an error, on both subscriptions
+	u := fmt.Sprintf("https://%s.invalid.requests.cache.dlru:444/testcache/one?do=unknown", con.ID())
+	res, err := con.Request(ctx, pub.Method("PUT"), pub.URL(u))
+	if assert.NoError(err) {
+		assert.Equal(http.StatusNotImplemented, res.StatusCode)
+	}
+	responses := 0
+	u = "https://invalid.requests.cache.dlru:444/testcache/all?do=unknown"
+	for r := range con.Publish(ctx, pub.Method("DELETE"), pub.URL(u)) {
+		res, err := r.Get()
+		if assert.NoError(err) {
+			assert.Equal(http.StatusNotImplemented, res.StatusCode)
+		}
+		responses++
+	}
+	assert.Equal(1, responses)
+
 	// Subscription names are derived from the last path segment, folding non-alphanumerics at
 	// PascalCase boundaries.
 	_, err = dlru.NewCache(ctx, con, ":444/123")
@@ -2417,6 +2434,9 @@ func TestDLRU_StoreGateDuringTopologyChange(t *testing.T) {
 // replica join and take ownership of the key, then releases the operation. During the join the old owner sheds
 // the key's earlier value to the newcomer, so an operation that still acts on the old owner leaves that value in
 // place. Whatever the operation does, it must not report success while a later Load serves the earlier value.
+// Each operation runs twice: routed within the transition window of beta's join, where the caller sees a handoff for
+// a key that moved to beta, and routed after it has closed, where the caller sees none and the old owner must place
+// the operation by its own view.
 func TestDLRU_MembershipChangeAfterRoute(t *testing.T) {
 	t.Parallel()
 
@@ -2426,16 +2446,25 @@ func TestDLRU_MembershipChangeAfterRoute(t *testing.T) {
 	del := func(ctx context.Context, cache *dlru.Cache, key string) error {
 		return cache.Delete(ctx, key)
 	}
-	testCases := []struct {
-		name       string
-		callerOwns bool
-		op         func(ctx context.Context, cache *dlru.Cache, key string) error
-		want       string
-	}{
+	type testCase struct {
+		name         string
+		callerOwns   bool
+		op           func(ctx context.Context, cache *dlru.Cache, key string) error
+		want         string
+		windowClosed bool
+	}
+	var testCases []testCase
+	for _, tc := range []testCase{
 		{name: "StoreRemote", op: store, want: "V2"},
 		{name: "StoreLocal", callerOwns: true, op: store, want: "V2"},
 		{name: "DeleteRemote", op: del},
 		{name: "DeleteLocal", callerOwns: true, op: del},
+	} {
+		inWindow, outOfWindow := tc, tc
+		inWindow.name += "InWindow"
+		outOfWindow.name += "AfterWindow"
+		outOfWindow.windowClosed = true
+		testCases = append(testCases, inWindow, outOfWindow)
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2453,6 +2482,11 @@ func TestDLRU_MembershipChangeAfterRoute(t *testing.T) {
 			betaCache := newCache(t, ctx, beta)
 			defer betaCache.Close(ctx)
 			converge(t, alphaCache, betaCache)
+			if tc.windowClosed {
+				assert.True(eventually(3*time.Second, func() bool {
+					return !alphaCache.InTransition() && !betaCache.InTransition()
+				}))
+			}
 
 			// A connector's ID is assigned at construction, so pick a key that moves to gamma once it joins
 			gamma := connector.New(host)
@@ -2503,6 +2537,276 @@ func TestDLRU_MembershipChangeAfterRoute(t *testing.T) {
 			assert.Equal(tc.want, string(val))
 		})
 	}
+}
+
+// TestDLRU_SoftFillYieldsToInvalidation holds a soft store after its tombstone check and again after its fill, and
+// deletes the key meanwhile. The delete must wait out both holds, since the read lock spans the check and the fill,
+// and then remove the value.
+func TestDLRU_SoftFillYieldsToInvalidation(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	const host = "soft-fill.dlru"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache := newCache(t, ctx, alpha)
+	defer alphaCache.Close(ctx)
+	converge(t, alphaCache)
+
+	// A shed delivers V1 and is held before the fill
+	alphaCache.Seams().Break(dlru.CheckpointBeforeSoftFill)
+	alphaCache.Seams().Break(dlru.CheckpointAfterSoftFill)
+	defer alphaCache.Seams().Resume(dlru.CheckpointBeforeSoftFill)
+	defer alphaCache.Seams().Resume(dlru.CheckpointAfterSoftFill)
+	u := fmt.Sprintf("https://%s.%s:444/testcache/one?do=store&key=k&gen=%s&soft=true",
+		alpha.ID(), host, url.QueryEscape(alphaCache.Generation()))
+	stored := make(chan error, 1)
+	go func() {
+		_, err := alpha.Request(ctx, pub.Method("PUT"), pub.URL(u), pub.Body([]byte("V1")))
+		stored <- err
+	}()
+	assert.True(alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointBeforeSoftFill, time.Second))
+
+	// The delete reaches the local delete
+	routed := alphaCache.Seams().Waiter(dlru.CheckpointAfterRoute)
+	deleted := make(chan error, 1)
+	go func() {
+		deleted <- alphaCache.Delete(ctx, "k")
+	}()
+	<-routed
+	pending := func(hold string) {
+		select {
+		case err := <-deleted:
+			t.Errorf("delete completed while the soft store was held %s", hold)
+			deleted <- err
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	pending("before its fill")
+
+	// The soft store fills the key and is held again before it releases the read lock
+	alphaCache.Seams().Resume(dlru.CheckpointBeforeSoftFill)
+	assert.True(alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointAfterSoftFill, time.Second))
+	pending("after its fill")
+	assert.True(alphaCache.LocalCache().Exists("k"))
+
+	alphaCache.Seams().Resume(dlru.CheckpointAfterSoftFill)
+	assert.NoError(<-stored)
+	assert.NoError(<-deleted)
+	assert.False(alphaCache.LocalCache().Exists("k"))
+}
+
+// TestDLRU_NonOwnerClearWaitsForSoftFill holds a soft store at alpha after its tombstone check, for a key beta owns,
+// and sends alpha a hard store of the same key meanwhile. Alpha forwards the hard store to beta and clears its own
+// copy. The clear must wait for the held fill, or the fill leaves the earlier value at alpha after the store returned.
+func TestDLRU_NonOwnerClearWaitsForSoftFill(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	const host = "nonowner-clear.dlru"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache := newCache(t, ctx, alpha)
+	defer alphaCache.Close(ctx)
+	beta := startConn(t, ctx, host)
+	defer beta.Shutdown(ctx)
+	betaCache := newCache(t, ctx, beta)
+	defer betaCache.Close(ctx)
+	converge(t, alphaCache, betaCache)
+	// Outside the window of beta's join, alpha sees no handoff and places the hard store without a tombstone
+	assert.True(eventually(3*time.Second, func() bool {
+		return !alphaCache.InTransition() && !betaCache.InTransition()
+	}))
+	key := keyOwnedBy(alphaCache, "k", beta.ID())
+	gen := url.QueryEscape(alphaCache.Generation())
+
+	// A soft store of V1 at alpha is held after its tombstone check
+	alphaCache.Seams().Break(dlru.CheckpointBeforeSoftFill)
+	defer alphaCache.Seams().Resume(dlru.CheckpointBeforeSoftFill)
+	soft := fmt.Sprintf("https://%s.%s:444/testcache/one?do=store&key=%s&gen=%s&soft=true",
+		alpha.ID(), host, url.QueryEscape(key), gen)
+	softStored := make(chan error, 1)
+	go func() {
+		_, err := alpha.Request(ctx, pub.Method("PUT"), pub.URL(soft), pub.Body([]byte("V1")))
+		softStored <- err
+	}()
+	assert.True(alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointBeforeSoftFill, time.Second))
+
+	// A hard store of V2 reaches alpha, which no longer owns the key
+	hard := fmt.Sprintf("https://%s.%s:444/testcache/one?do=store&key=%s&gen=%s",
+		alpha.ID(), host, url.QueryEscape(key), gen)
+	hardStored := make(chan error, 1)
+	go func() {
+		_, err := beta.Request(ctx, pub.Method("PUT"), pub.URL(hard), pub.Body([]byte("V2")))
+		hardStored <- err
+	}()
+	select {
+	case err := <-hardStored:
+		t.Error("hard store completed at a non-owner while a soft fill was held")
+		hardStored <- err
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	alphaCache.Seams().Resume(dlru.CheckpointBeforeSoftFill)
+	assert.NoError(<-softStored)
+	assert.NoError(<-hardStored)
+	assert.False(alphaCache.LocalCache().Exists(key))
+	val, ok, err := alphaCache.Load(ctx, key)
+	assert.NoError(err)
+	assert.True(ok)
+	assert.Equal("V2", string(val))
+}
+
+// TestDLRU_OversizedStoreWaitsForSoftFill holds a soft store after its tombstone check and stores a value too heavy
+// for the local cache meanwhile. That store keeps nothing and removes the key, like a delete, so it must wait for the
+// held fill and remove what the fill brings.
+func TestDLRU_OversizedStoreWaitsForSoftFill(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	const host = "oversized-store.dlru"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache := newCache(t, ctx, alpha)
+	defer alphaCache.Close(ctx)
+	converge(t, alphaCache)
+	// Outside the transition window, alpha stores without a tombstone
+	assert.True(eventually(3*time.Second, func() bool {
+		return !alphaCache.InTransition()
+	}))
+	err := alphaCache.SetMaxMemory(16)
+	assert.NoError(err)
+
+	// A shed delivers V1 and is held before the fill
+	alphaCache.Seams().Break(dlru.CheckpointBeforeSoftFill)
+	defer alphaCache.Seams().Resume(dlru.CheckpointBeforeSoftFill)
+	u := fmt.Sprintf("https://%s.%s:444/testcache/one?do=store&key=k&gen=%s&soft=true",
+		alpha.ID(), host, url.QueryEscape(alphaCache.Generation()))
+	softStored := make(chan error, 1)
+	go func() {
+		_, err := alpha.Request(ctx, pub.Method("PUT"), pub.URL(u), pub.Body([]byte("V1")))
+		softStored <- err
+	}()
+	assert.True(alphaCache.Seams().WaitTimeout(ctx, dlru.CheckpointBeforeSoftFill, time.Second))
+
+	hardStored := make(chan error, 1)
+	go func() {
+		hardStored <- alphaCache.Store(ctx, "k", []byte(strings.Repeat("2", 32)))
+	}()
+	select {
+	case err := <-hardStored:
+		t.Error("an oversized store completed while a soft fill was held")
+		hardStored <- err
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	alphaCache.Seams().Resume(dlru.CheckpointBeforeSoftFill)
+	assert.NoError(<-softStored)
+	assert.NoError(<-hardStored)
+	_, ok, err := alphaCache.Load(ctx, "k")
+	assert.NoError(err)
+	assert.False(ok)
+}
+
+// TestDLRU_ForwardedStoreFencesShed sends beta a forwarded hard store for a key it owns, with no handoff in its view,
+// and evicts the stored value. A late shed of an earlier value must not refill the key.
+func TestDLRU_ForwardedStoreFencesShed(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	const host = "forwarded-fence.dlru"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache := newCache(t, ctx, alpha)
+	defer alphaCache.Close(ctx)
+	beta := startConn(t, ctx, host)
+	defer beta.Shutdown(ctx)
+	betaCache := newCache(t, ctx, beta)
+	defer betaCache.Close(ctx)
+	converge(t, alphaCache, betaCache)
+	assert.True(eventually(3*time.Second, func() bool {
+		return !alphaCache.InTransition() && !betaCache.InTransition()
+	}))
+	key := keyOwnedBy(betaCache, "k", beta.ID())
+	u := fmt.Sprintf("https://%s.%s:444/testcache/one?do=store&key=%s&gen=%s",
+		beta.ID(), host, url.QueryEscape(key), url.QueryEscape(betaCache.Generation()))
+
+	_, err := alpha.Request(ctx, pub.Method("PUT"), pub.URL(u+"&fwd=true"), pub.Body([]byte("V2")))
+	assert.NoError(err)
+	assert.True(betaCache.LocalCache().Exists(key))
+
+	// The value is evicted before a late shed of V1 arrives
+	betaCache.LocalCache().Delete(key)
+	_, err = alpha.Request(ctx, pub.Method("PUT"), pub.URL(u+"&soft=true"), pub.Body([]byte("V1")))
+	assert.NoError(err)
+	assert.False(betaCache.LocalCache().Exists(key))
+}
+
+// TestDLRU_MembershipChangeBeforeWriteLock holds a forwarded hard store at beta between its read lock and its write
+// lock, and lets gamma join and take ownership of the key meanwhile. Beta must place the store by the membership it
+// finds under the write lock: it no longer owns the key, so the key is invalidated rather than kept at beta while
+// gamma serves the earlier value.
+func TestDLRU_MembershipChangeBeforeWriteLock(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	const host = "before-write-lock.dlru"
+
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(ctx)
+	alphaCache := newCache(t, ctx, alpha)
+	defer alphaCache.Close(ctx)
+	beta := startConn(t, ctx, host)
+	defer beta.Shutdown(ctx)
+	betaCache := newCache(t, ctx, beta)
+	defer betaCache.Close(ctx)
+	converge(t, alphaCache, betaCache)
+
+	// A connector's ID is assigned at construction, so pick a key that moves from beta to gamma once it joins
+	gamma := connector.New(host)
+	var key string
+	for i := 0; key == ""; i++ {
+		k := "k" + strconv.Itoa(i)
+		if dlru.OwnerOfIn(k, []string{alpha.ID(), beta.ID()}) == beta.ID() &&
+			dlru.OwnerOfIn(k, []string{alpha.ID(), beta.ID(), gamma.ID()}) == gamma.ID() {
+			key = k
+		}
+	}
+	err := alphaCache.Store(ctx, key, []byte("V1"))
+	assert.NoError(err)
+
+	// A forwarded store of V2 at beta is held before the write lock
+	betaCache.Seams().Break(dlru.CheckpointBeforeWriteLock)
+	defer betaCache.Seams().Resume(dlru.CheckpointBeforeWriteLock)
+	u := fmt.Sprintf("https://%s.%s:444/testcache/one?do=store&key=%s&gen=%s&fwd=true",
+		beta.ID(), host, url.QueryEscape(key), url.QueryEscape(betaCache.Generation()))
+	stored := make(chan error, 1)
+	go func() {
+		_, err := alpha.Request(ctx, pub.Method("PUT"), pub.URL(u), pub.Body([]byte("V2")))
+		stored <- err
+	}()
+	assert.True(betaCache.Seams().WaitTimeout(ctx, dlru.CheckpointBeforeWriteLock, time.Second))
+
+	// gamma joins and takes ownership of the key, and beta sheds V1 to it
+	err = gamma.Startup(ctx)
+	assert.NoError(err)
+	defer gamma.Shutdown(ctx)
+	gammaCache := newCache(t, ctx, gamma)
+	defer gammaCache.Close(ctx)
+	converge(t, alphaCache, betaCache, gammaCache)
+	assert.True(eventually(time.Second, func() bool {
+		return gammaCache.LocalCache().Exists(key)
+	}))
+
+	betaCache.Seams().Resume(dlru.CheckpointBeforeWriteLock)
+	assert.NoError(<-stored)
+	val, ok, err := alphaCache.Load(ctx, key)
+	assert.NoError(err)
+	assert.False(ok, "served %q", val)
 }
 
 func TestDLRU_LocalStoreRerouteDuringShed(t *testing.T) {

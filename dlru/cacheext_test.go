@@ -47,6 +47,15 @@ const CheckpointAfterRoute = checkpointAfterRoute
 // CheckpointBeforeInvalidateKey fires before a broadcast invalidation performs its local delete. Test-only.
 const CheckpointBeforeInvalidateKey = checkpointBeforeInvalidateKey
 
+// CheckpointBeforeSoftFill fires in a soft store after its tombstone check, before it fills the key. Test-only.
+const CheckpointBeforeSoftFill = checkpointBeforeSoftFill
+
+// CheckpointAfterSoftFill fires in a soft store after it fills the key, before it releases the read lock. Test-only.
+const CheckpointAfterSoftFill = checkpointAfterSoftFill
+
+// CheckpointBeforeWriteLock fires in a hard store between its read lock and its write lock. Test-only.
+const CheckpointBeforeWriteLock = checkpointBeforeWriteLock
+
 // OwnerOfIn returns the HRW owner of a key among the given members. Test-only.
 func OwnerOfIn(key string, members []string) string {
 	return ownerOfIn(key, members)
@@ -64,6 +73,13 @@ func (c *Cache) Generation() string {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
 	return c.generation
+}
+
+// InTransition reports whether the previous membership set is still within its transition window. Test-only.
+func (c *Cache) InTransition() bool {
+	c.mux.RLock()
+	defer c.mux.RUnlock()
+	return c.prevGenerationLocked() != ""
 }
 
 // OwnerOf returns the computed HRW owner of a key. Test-only.

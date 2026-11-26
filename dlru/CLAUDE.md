@@ -39,8 +39,10 @@ gate is enforced at request time off the cache-level generation. Values are stor
 per-element version stamp; an earlier per-element generation/monotonic pair was write-only dead code and was removed.
 
 The caller reads the owner, the generation, and the previous owner and generation from one snapshot of the
-membership sets. For a load, that is what makes the gate sufficient: the generation is a hash of the very set the
-caller computed the owner from, so a recipient that accepts the stamp owns the key under the stamped view.
+membership sets. For a load, that pairs the owner with a hash of the very set it was computed from, so a recipient
+that accepts the stamp owns the key under the stamped view. That view can be one the recipient has since left: a
+reader that has not yet processed a join still reaches the previous owner, which serves its copy until it sheds it,
+even after a newer store at the new owner has returned.
 
 ### Writes use the recipient's view and broadcast a single-key invalidation when needed
 
@@ -49,9 +51,10 @@ routing and dispatch, or the caller simply has not yet processed a join - and th
 previous generation, so it would take a write for a key it has already shed. Rejecting the write is no better: a
 dropped overwrite leaves the earlier value serving on the new owner, which is a stale serve, not a miss.
 
-The recipient checks ownership and writes a hard store under the membership write lock. The local fast path uses the
-same check. A recipient that no longer owns the key clears its local copy under that lock and forwards the value
-once to the owner in its view. The owner applies it as a hard store, which wins over an earlier soft store in
+The recipient checks ownership and writes a hard store under the membership lock. The local fast path uses the
+same check, and keeps the route it took before the lock if the membership sets have not changed since. A recipient
+that no longer owns the key clears its local copy under the write lock and forwards the value once to the owner in
+its view. The owner applies it as a hard store, which wins over an earlier soft store in
 either order. If the forward reaches a replica that also lacks ownership, or an addressed store gets no ack, a
 single-key broadcast invalidates the key on the responding replicas. A hard store's `417` asks the caller to
 rediscover membership after the request has been handled.
@@ -60,7 +63,9 @@ That `417` carries a `Dlru-Applied` header, because an owner on a release before
 stale-generation hard store with a `417` and does not apply it. A caller that gets a `417` without the header
 invalidates the key, as it does when an owner does not ack. Taking every `417` as applied would bring back, for the
 length of a rolling upgrade, the stale serve that placing writes by the recipient's view removes, and an upgrade is
-when membership changes most.
+when membership changes most. The header covers only that rejection. An owner on an earlier release accepts a hard
+store stamped with its previous generation without checking ownership, so until every replica runs a release with
+this placement, such an owner can still keep a write for a key it has already shed.
 
 A caller that sees a handoff for the key broadcasts a `Delete` immediately. Otherwise it sends the delete to the
 owner. The recipient uses its current view and broadcasts if it sees a handoff or no longer owns the key. It makes
@@ -77,8 +82,8 @@ The broadcast is best effort, and the replicas that matter are confirmed. The br
 responses for the key's owner and previous owner in its own view. It sends each one that did not confirm an
 addressed delete marked as forwarded, which the recipient applies locally with a tombstone and does not broadcast
 again. That covers an owner that missed the broadcast, and one running a release that predates `invalidateKey`,
-which rejects the action but handles an addressed delete. Failures at other replicas are logged rather than
-failing the operation, so one unhealthy or older replica cannot fail every invalidation during a rolling deploy. A
+which rejects the action but handles an addressed delete. Failures at other replicas are logged at debug level rather
+than failing the operation, so one unhealthy or older replica cannot fail every invalidation during a rolling deploy. A
 replica that is neither owner nor previous owner and misses the broadcast keeps no tombstone. It can hold a copy
 only if the key changed owners twice within the window, the depth limit below.
 
@@ -158,6 +163,16 @@ records a tombstone when it accepts a forwarded hard store or sees that the key 
 shed from refilling the key if the hard-stored value expires or is evicted before the shed arrives. The write and its
 tombstone share the membership write lock. A soft store holds the read lock from its tombstone check through its
 fill. A hard store can refill a tombstoned key.
+
+A hard store that stays on its owner and records no tombstone takes only the read lock, which already keeps out
+membership changes, deletes and tombstones. A soft store that runs beside it needs no ordering: the local `lru`
+cache serializes the two writes, and the hard store wins in either order. Taking the write lock for every hard store
+would make each local store block the routing of every concurrent operation. Anything that removes the key instead
+of replacing it needs the write lock, because a soft store's read lock keeps out only writers: a removal under the
+read lock could run between the soft store's tombstone check and its fill, and the fill would bring back the earlier
+value after the operation returned. That covers a recipient that clears its copy for another owner, and a value too
+heavy for the local cache, whose store keeps nothing and so acts as a delete. The weight limit is mirrored under the
+membership lock by `SetMaxMemory`, so the check needs no lock of the `lru` cache.
 
 `Clear`, `DeletePrefix`, and `DeleteContains` cannot tombstone the keys they must suppress by name: a key mid-shed
 sits on no replica, so no walk can match it. They instead record a blanket "accept no soft stores until" timestamp
@@ -281,4 +296,6 @@ gate), `skipOffload` (skip shedding, parking a stale copy on the old owner for p
 Checkpoints pause a precise interleaving. `offloadBeforeStore` pauses a shed just before a displaced key ships.
 `afterRoute` pauses a `Store` or `Delete` after choosing its owner. `beforeSend` pauses a hard store before
 it is sent, including a forward. `beforeInvalidateKey` pauses a broadcast recipient before its local delete.
+`beforeSoftFill` and `afterSoftFill` pause a soft store after its tombstone check and after its fill, while it holds
+the read lock. `beforeWriteLock` pauses a hard store that needs the write lock after it has left the read lock.
 Tests use the `Seams()` accessor and exported checkpoint constants. The seams are disabled in production.

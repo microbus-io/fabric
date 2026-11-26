@@ -43,8 +43,8 @@ func TestDLRU_BroadcastTombstoneWithoutMembershipChange(t *testing.T) {
 	c.deleteLocalLocked("other", false)
 	c.mux.Unlock()
 
-	c.storeSoft("moved", []byte("V1"))
-	c.storeSoft("other", []byte("unrelated"))
+	c.storeSoft(t.Context(), "moved", []byte("V1"))
+	c.storeSoft(t.Context(), "other", []byte("unrelated"))
 	if value, ok := c.localCache.Load("moved"); ok {
 		t.Errorf("soft store restored %q after a broadcast invalidation", value)
 	}

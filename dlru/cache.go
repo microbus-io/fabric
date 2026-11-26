@@ -91,6 +91,16 @@ const checkpointAfterRoute = "afterRoute"
 // checkpointBeforeInvalidateKey fires before a broadcast invalidation deletes a replica's local copy.
 const checkpointBeforeInvalidateKey = "beforeInvalidateKey"
 
+// checkpointBeforeSoftFill fires in a soft store after its tombstone check, before it fills the key.
+const checkpointBeforeSoftFill = "beforeSoftFill"
+
+// checkpointAfterSoftFill fires in a soft store after it fills the key, before it releases the read lock.
+const checkpointAfterSoftFill = "afterSoftFill"
+
+// checkpointBeforeWriteLock fires in a hard store that needs the write lock, after it releases the read lock and
+// before it takes the write lock.
+const checkpointBeforeWriteLock = "beforeWriteLock"
+
 // appliedHeader marks a hard store's 417 response as applied, which tells it apart from the rejection of an earlier
 // release.
 const appliedHeader = "Dlru-Applied"
@@ -120,6 +130,7 @@ microservice and destroyed in the OnShutdown.
 */
 type Cache struct {
 	localCache      *lru.Cache[string, []byte]
+	maxMemory       int // The local cache's weight limit, as last set through this cache
 	basePath        string
 	svc             Service
 	allSubName      string
@@ -131,6 +142,7 @@ type Cache struct {
 	prevMembers     []string
 	prevGeneration  string
 	genChangedAt    time.Time
+	windowClosed    atomic.Bool // Set once the transition window is seen to have closed
 	offloadDuration time.Duration
 	tombstones      map[string]time.Time
 	blanketUntil    time.Time
@@ -162,6 +174,7 @@ func NewCache(ctx context.Context, svc Service, path string) (*Cache, error) {
 		pingReset:       make(chan struct{}, 1),
 		seams:           seamster.New(underTest),
 	}
+	c.maxMemory = c.localCache.MaxWeight()
 	err := c.start(ctx)
 	if err != nil {
 		return nil, errors.Trace(err)
@@ -194,16 +207,19 @@ func (c *Cache) MaxAge() time.Duration {
 
 // SetMaxMemory limits the memory used by the cache.
 func (c *Cache) SetMaxMemory(bytes int) error {
+	c.mux.Lock()
+	defer c.mux.Unlock()
 	err := c.localCache.SetMaxWeight(bytes)
 	if err != nil {
 		return errors.Trace(err)
 	}
+	c.maxMemory = bytes
 	return nil
 }
 
 // SetMaxMemoryMB limits the memory used by the cache.
 func (c *Cache) SetMaxMemoryMB(megaBytes int) error {
-	err := c.localCache.SetMaxWeight(megaBytes << 20)
+	err := c.SetMaxMemory(megaBytes << 20)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -247,6 +263,7 @@ func (c *Cache) SetOffloadDuration(d time.Duration) error {
 	}
 	c.mux.Lock()
 	c.offloadDuration = d
+	c.windowClosed.Store(false)
 	c.mux.Unlock()
 	return nil
 }
@@ -401,6 +418,7 @@ func (c *Cache) applyMembersLocked(next []string) (changed bool) {
 	c.prevMembers = c.members
 	c.prevGeneration = c.generation
 	c.genChangedAt = time.Now()
+	c.windowClosed.Store(false)
 	c.members = next
 	c.generation = gen
 	return true
@@ -581,6 +599,7 @@ func (c *Cache) subscriptionName(suffix string) string {
 }
 
 // handleAll dispatches a no-queue multicast to the underlying action named by the "do" query argument.
+// An unknown action is logged as a warning and answered with 501.
 func (c *Cache) handleAll(w http.ResponseWriter, r *http.Request) error {
 	// Ignore messages from other hosts
 	if frame.Of(r).FromHost() != c.svc.Hostname() {
@@ -604,8 +623,15 @@ func (c *Cache) handleAll(w http.ResponseWriter, r *http.Request) error {
 	case "len":
 		return c.handleLen(w, r)
 	default:
-		return errors.New("invalid action '%s'", r.URL.Query().Get("do"))
+		return c.handleUnknownAction(w, r)
 	}
+}
+
+// handleUnknownAction logs an action this replica does not recognize as a warning and answers it with 501.
+func (c *Cache) handleUnknownAction(w http.ResponseWriter, r *http.Request) error {
+	c.svc.LogWarn(r.Context(), "Unknown cache action", "action", r.URL.Query().Get("do"), "path", r.URL.Path)
+	w.WriteHeader(http.StatusNotImplemented)
+	return nil
 }
 
 // handleWeight reports this replica's local cache weight in response to a weight broadcast.
@@ -684,6 +710,7 @@ func (c *Cache) handleLeave(w http.ResponseWriter, r *http.Request) error {
 }
 
 // handleOne dispatches a default-queue unicast to the underlying action named by the "do" query argument.
+// An unknown action is logged as a warning and answered with 501.
 func (c *Cache) handleOne(w http.ResponseWriter, r *http.Request) error {
 	// Ignore messages from other hosts
 	if frame.Of(r).FromHost() != c.svc.Hostname() {
@@ -697,7 +724,7 @@ func (c *Cache) handleOne(w http.ResponseWriter, r *http.Request) error {
 	case "delete":
 		return c.handleDelete(w, r)
 	default:
-		return errors.New("invalid action '%s'", r.URL.Query().Get("do"))
+		return c.handleUnknownAction(w, r)
 	}
 }
 
@@ -712,7 +739,7 @@ func (c *Cache) handleDelete(w http.ResponseWriter, r *http.Request) error {
 		c.invalidateLocal(key)
 		return nil
 	}
-	return c.deleteAsOwner(r.Context(), key)
+	return c.deleteAsOwner(r.Context(), key, route{})
 }
 
 // handleStore stores an element routed to this replica. A soft store is gated on the generation and
@@ -738,10 +765,10 @@ func (c *Cache) handleStore(w http.ResponseWriter, r *http.Request) error {
 		return errors.Trace(err)
 	}
 	if soft {
-		c.storeSoft(key, value)
+		c.storeSoft(r.Context(), key, value)
 		return nil
 	}
-	err = c.storeAsOwner(r.Context(), key, value, r.URL.Query().Get("fwd") == "true")
+	err = c.storeAsOwner(r.Context(), key, value, r.URL.Query().Get("fwd") == "true", route{})
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -826,15 +853,30 @@ func (c *Cache) Close(ctx context.Context) error {
 // ownerOfIn returns the ID of the member that owns the key under rendezvous (HRW) hashing: the one
 // whose hash of (key, memberID) is the largest. Returns "" when the set is empty.
 func ownerOfIn(key string, members []string) string {
-	var owner string
-	var best []byte
+	switch len(members) {
+	case 0:
+		return ""
+	case 1:
+		return members[0]
+	}
+	longest := 0
 	for _, id := range members {
-		h := sha256.New()
-		h.Write([]byte(key))
-		h.Write([]byte{0})
-		h.Write([]byte(id))
-		sum := h.Sum(nil)
-		if best == nil || bytes.Compare(sum, best) > 0 {
+		longest = max(longest, len(id))
+	}
+	var scratch [256]byte
+	buf := scratch[:0]
+	if len(key)+1+longest > len(scratch) {
+		buf = make([]byte, 0, len(key)+1+longest)
+	}
+	buf = append(buf, key...)
+	buf = append(buf, 0)
+	n := len(buf)
+	var owner string
+	var best [sha256.Size]byte
+	for i, id := range members {
+		buf = append(buf[:n], id...)
+		sum := sha256.Sum256(buf)
+		if i == 0 || bytes.Compare(sum[:], best[:]) > 0 {
 			best = sum
 			owner = id
 		}
@@ -861,14 +903,36 @@ func (c *Cache) routeOf(key string) route {
 // routeLocked returns the key's route. Caller holds c.mux.
 func (c *Cache) routeLocked(key string) route {
 	rt := route{
-		owner: ownerOfIn(key, c.members),
-		gen:   c.generation,
+		owner:   ownerOfIn(key, c.members),
+		gen:     c.generation,
+		prevGen: c.prevGenerationLocked(),
 	}
-	if c.prevGeneration != "" && time.Since(c.genChangedAt) < 2*c.offloadDuration {
+	if rt.prevGen != "" {
 		rt.prevOwner = ownerOfIn(key, c.prevMembers)
-		rt.prevGen = c.prevGeneration
 	}
 	return rt
+}
+
+// rerouteLocked returns rt if it is the key's route under the current membership sets, and the key's
+// recomputed route otherwise. A zero route is always recomputed. Caller holds c.mux.
+func (c *Cache) rerouteLocked(key string, rt route) route {
+	if rt.gen != "" && rt.gen == c.generation && rt.prevGen == c.prevGenerationLocked() {
+		return rt
+	}
+	return c.routeLocked(key)
+}
+
+// prevGenerationLocked returns the previous generation within the transition window, or "" outside it.
+// Caller holds c.mux.
+func (c *Cache) prevGenerationLocked() string {
+	if c.prevGeneration == "" || c.windowClosed.Load() {
+		return ""
+	}
+	if time.Since(c.genChangedAt) >= 2*c.offloadDuration {
+		c.windowClosed.Store(true)
+		return ""
+	}
+	return c.prevGeneration
 }
 
 // handoff reports whether the key changed owners in the most recent membership change, within the
@@ -894,7 +958,8 @@ func (c *Cache) generationMatches(gen string) bool {
 	if gen == c.generation {
 		return true
 	}
-	return c.prevGeneration != "" && gen == c.prevGeneration && time.Since(c.genChangedAt) < 2*c.offloadDuration
+	prevGen := c.prevGenerationLocked()
+	return prevGen != "" && gen == prevGen
 }
 
 // stampGeneration returns the generation to stamp on an outgoing request. Under the staleGen fault
@@ -941,37 +1006,59 @@ func (c *Cache) blanketTombstone() {
 }
 
 // storeSoft fills an absent key while holding the read lock against tombstone creation and deletion.
-func (c *Cache) storeSoft(key string, value []byte) {
+func (c *Cache) storeSoft(ctx context.Context, key string, value []byte) {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
 	now := time.Now()
 	if now.Before(c.blanketUntil) || now.Before(c.tombstones[key]) {
 		return
 	}
+	c.seams.Checkpoint(ctx, checkpointBeforeSoftFill)
 	c.localCache.LoadOrStore(key, value, lru.Weight(len(value)))
+	c.seams.Checkpoint(ctx, checkpointAfterSoftFill)
 }
 
-// storeIfOwner stores a hard write and fences late sheds during a known handoff. A non-owner
-// removes its local copy and returns the current owner and generation.
-func (c *Cache) storeIfOwner(key string, value []byte, forwarded bool) (owner, gen string, stored bool) {
+// storeIfOwner stores a hard write, and fences late sheds of the key for a forwarded write or during a known
+// handoff. A non-owner removes its local copy and returns the current owner and generation. The caller's route of
+// the key, or a zero route, is checked against the current membership.
+func (c *Cache) storeIfOwner(
+	ctx context.Context, key string, value []byte, forwarded bool, rt route,
+) (owner, gen string, stored bool) {
+	self := c.svc.ID()
+	c.mux.RLock()
+	rt = c.rerouteLocked(key, rt)
+	if !forwarded && !rt.handoff(self) && (rt.owner == "" || rt.owner == self) && len(value) <= c.maxMemory {
+		c.localCache.Store(key, value, lru.Weight(len(value)))
+		c.mux.RUnlock()
+		return rt.owner, rt.gen, true
+	}
+	c.mux.RUnlock()
+
+	c.seams.Checkpoint(ctx, checkpointBeforeWriteLock)
 	c.mux.Lock()
 	defer c.mux.Unlock()
-	rt := c.routeLocked(key)
-	self := c.svc.ID()
-	if rt.owner != "" && rt.owner != self {
+	rt = c.rerouteLocked(key, rt)
+	stored = c.placeLocked(key, value, rt, forwarded || rt.handoff(self))
+	return rt.owner, rt.gen, stored
+}
+
+// placeLocked stores a hard write if the route names this replica as the key's owner, recording a tombstone first
+// if fence is set, and otherwise removes the local copy. Caller holds c.mux for writing.
+func (c *Cache) placeLocked(key string, value []byte, rt route, fence bool) (stored bool) {
+	if rt.owner != "" && rt.owner != c.svc.ID() {
 		c.localCache.Delete(key)
-		return rt.owner, rt.gen, false
+		return false
 	}
-	if forwarded || rt.handoff(self) {
+	if fence {
 		c.tombstoneLocked(key)
 	}
 	c.localCache.Store(key, value, lru.Weight(len(value)))
-	return rt.owner, rt.gen, true
+	return true
 }
 
 // storeAsOwner places a store locally, forwards it once, or invalidates it if the forward misses.
-func (c *Cache) storeAsOwner(ctx context.Context, key string, value []byte, forwarded bool) error {
-	owner, gen, stored := c.storeIfOwner(key, value, forwarded)
+func (c *Cache) storeAsOwner(ctx context.Context, key string, value []byte, forwarded bool, rt route) error {
+	owner, gen, stored := c.storeIfOwner(ctx, key, value, forwarded, rt)
 	if stored {
 		return nil
 	}
@@ -1032,7 +1119,7 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 	if rt.owner == "" || rt.owner == c.svc.ID() {
 		// Clone so a caller mutating its slice after the store cannot corrupt the cached value, matching
 		// the value semantics the remote path gets from serialization.
-		err = c.storeAsOwner(ctx, key, slices.Clone(value), false)
+		err = c.storeAsOwner(ctx, key, slices.Clone(value), false, rt)
 	} else {
 		err = c.sendStore(ctx, rt.owner, key, c.stampGeneration(rt.gen), value, false)
 	}
@@ -1140,7 +1227,7 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 	if rt.handoff(c.svc.ID()) {
 		err = c.broadcastInvalidateKey(ctx, key, "")
 	} else {
-		err = c.deleteFromOwner(ctx, rt.owner, key)
+		err = c.deleteFromOwner(ctx, key, rt)
 	}
 	if err != nil {
 		return errors.Trace(err)
@@ -1149,10 +1236,11 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// deleteAsOwner decides whether to broadcast under the same lock that protects a local delete.
-func (c *Cache) deleteAsOwner(ctx context.Context, key string) error {
+// deleteAsOwner decides whether to broadcast under the same lock that protects a local delete. The caller's
+// route of the key, or a zero route, is checked against the current membership.
+func (c *Cache) deleteAsOwner(ctx context.Context, key string, rt route) error {
 	c.mux.Lock()
-	rt := c.routeLocked(key)
+	rt = c.rerouteLocked(key, rt)
 	self := c.svc.ID()
 	if rt.handoff(self) || (rt.owner != "" && rt.owner != self) {
 		c.mux.Unlock()
@@ -1163,10 +1251,11 @@ func (c *Cache) deleteAsOwner(ctx context.Context, key string) error {
 	return nil
 }
 
-// deleteFromOwner sends a delete to the owner and broadcasts if the owner cannot be reached.
-func (c *Cache) deleteFromOwner(ctx context.Context, owner, key string) error {
+// deleteFromOwner sends a delete to the owner in the route and broadcasts if the owner cannot be reached.
+func (c *Cache) deleteFromOwner(ctx context.Context, key string, rt route) error {
+	owner := rt.owner
 	if owner == "" || owner == c.svc.ID() {
-		return c.deleteAsOwner(ctx, key)
+		return c.deleteAsOwner(ctx, key, rt)
 	}
 	u := fmt.Sprintf("%s/one?do=delete&key=%s", c.ownerURL(owner), url.QueryEscape(key))
 	_, err := c.svc.Request(ctx, pub.Method("DELETE"), pub.URL(u))
@@ -1180,7 +1269,7 @@ func (c *Cache) deleteFromOwner(ctx context.Context, owner, key string) error {
 // broadcastInvalidateKey deletes and tombstones one key at every replica that receives the broadcast.
 // The key's owner and previous owner, as this replica sees them, must confirm it; each that does not,
 // other than the unreachable replica, is invalidated by an addressed request instead. Failures at
-// other replicas are logged.
+// other replicas are logged at debug level.
 func (c *Cache) broadcastInvalidateKey(ctx context.Context, key string, unreachable string) error {
 	u := fmt.Sprintf("%s/all?do=invalidateKey&key=%s", c.basePath, url.QueryEscape(key))
 	confirmed := map[string]bool{}
