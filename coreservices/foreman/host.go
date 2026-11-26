@@ -100,15 +100,21 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 	httpRes, err := svc.Request(ctx, opts...)
 	if err != nil {
 		// The task body never ran on an ack-timeout, so it cannot arm its own retry; the foreman arms it on the
-		// carrier and returns nil, re-probing at a fixed budget/N interval. flow.Retry returns false once the
+		// carrier and returns nil, re-probing at a fixed budget/N interval. flow.Retry stops yielding once the
 		// probe delays would add up to more than the budget, so a permanently-missing microservice fails the step
 		// with a 503 after N probes instead of looping. The ack-timeout is recorded either way: "retry" while
 		// re-probing, "giveup" when the horizon is spent (the alertable "a microservice is missing" signal). The
 		// engine cannot emit this - it never sees the ack-timeout.
 		if isAckTimeout(err) {
-			if retryHorizon > 0 && flow.Retry(retryHorizon/ackTimeoutRetryProbes, 1.0, 0, retryHorizon) {
-				svc.IncrementAckTimeouts(ctx, 1, taskURL, "retry")
-				return nil
+			if retryHorizon > 0 {
+				yield, err := flow.Retry(retryHorizon/ackTimeoutRetryProbes, 1.0, 0, retryHorizon)
+				if err != nil {
+					return errors.Trace(err)
+				}
+				if yield {
+					svc.IncrementAckTimeouts(ctx, 1, taskURL, "retry")
+					return nil
+				}
 			}
 			svc.IncrementAckTimeouts(ctx, 1, taskURL, "giveup")
 			return errors.Trace(err, http.StatusServiceUnavailable)

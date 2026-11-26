@@ -380,10 +380,16 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 			if wait <= 0 {
 				wait = time.Minute // provider marked it retryable but sent a malformed or non-positive retryAfter
 			}
-			if budget := frame.Of(ctx).TimeBudget(); budget > 0 && flow.Retry(wait, 1.0, 0, budget) {
-				// Clean rewind: contribute nothing to `items`, and leave toolResults untouched so the
-				// re-dispatched call re-folds them
-				return nil, nil, llmapi.Usage{}, nil
+			if budget := frame.Of(ctx).TimeBudget(); budget > 0 {
+				yield, err := flow.Retry(wait, 1.0, 0, budget)
+				if err != nil {
+					return nil, nil, llmapi.Usage{}, errors.Trace(err)
+				}
+				if yield {
+					// Clean rewind: contribute nothing to `items`, and leave toolResults untouched so the
+					// re-dispatched call re-folds them
+					return nil, nil, llmapi.Usage{}, nil
+				}
 			}
 		}
 		return nil, nil, llmapi.Usage{}, errors.Trace(err)

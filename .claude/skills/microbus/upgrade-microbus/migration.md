@@ -30,7 +30,8 @@ and Phase 1's `genservice` rewrites it, so only hand-written code needs an edit 
 runtime (3). The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat`
 rejects tool URLs with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant,
 and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and
-`genservice` checks a few more things, each with the fix in its message (8).
+`genservice` checks a few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return
+an error with its `yield` (9), and needs a column added to the foreman's existing databases (10).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -238,3 +239,62 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
 A wrong guess that `genservice` cannot see surfaces as a compile error in a generated file at Phase 1's `go vet`, such
 as `undefined: v1`, or two packages under one name. Fix it in `definition.go` with an alias, and regenerate; never in
 the generated file.
+
+### 9. Handle the Error `flow.Retry` Returns (Grep-Guided)
+
+`flow.Retry` returns `(yield bool, err error)`, as `flow.Interrupt` and `flow.Subgraph` do, where it returned a `bool`.
+`err` is the flow's cancellation, when the step runs after its flow was cancelled, or a `400` for an invalid argument
+(a negative delay, or a negative, NaN or infinite multiplier), where `Retry` used to return `false`. Either way it arms
+nothing. A call whose result is read no longer compiles, and Phase 1's `go vet` reports it. A call made as a
+statement still compiles, but drops the error. Find every call:
+
+```bash
+grep -rlE --include='*.go' --exclude-dir=vendor '\.Retry\(' . \
+  | xargs -r grep -L 'Code generated .* DO NOT EDIT' | xargs -r grep -nE '\.Retry\('
+```
+
+A match on anything other than a `*workflow.Flow`, such as a project's own retry helper, is unrelated: leave it. At
+each other site, return a non-nil `err` as it is, and let `yield` decide as the `bool` did:
+
+```go
+yield, err := flow.Retry(time.Second, 2.0, 30*time.Second, time.Hour)
+if err != nil {
+	return errors.Trace(err)
+}
+if yield {
+	return nil // the retry is scheduled
+}
+```
+
+Return the task's other outputs as zero values on both paths. Where the call sat inside a condition, such as
+`if transient && flow.Retry(...) {`, move it into the body of `if transient {`. Inside a block where `err` already
+holds the failure being retried, `yield, err :=` declares a new `err`, so the outer one still holds that failure
+after the block. A statement call with an unlimited horizon, such as `flow.Retry(0, 1.0, 0, 0)`, becomes
+`_, err = flow.Retry(0, 1.0, 0, 0)` followed by the error check.
+
+### 10. Tell the User About the Foreman's Database Column
+
+The foreman embeds Dwarf v0.17.0, which reads a new `deferrals` column of the steps tables. A database it creates has
+the column. An existing one needs it added to `dwarf_steps` and to every archive day's `dwarf_steps_archive_<n>`
+before the upgraded foreman runs against it, for example in PostgreSQL:
+
+```sql
+ALTER TABLE dwarf_steps ADD COLUMN deferrals INT NOT NULL DEFAULT 0;
+ALTER TABLE dwarf_steps_archive_<n> ADD COLUMN deferrals INT NOT NULL DEFAULT 0; -- each archive day <n>
+```
+
+The statements for MySQL and MariaDB, SQL Server and SQLite, and the rules for a rolling upgrade (add the column
+first, then roll out; an archive day created by an older replica during the rollout needs the statement again), are
+in the "Breaking" section of Dwarf's v0.17.0 release notes, https://github.com/microbus-io/dwarf/releases/tag/v0.17.0.
+
+This is not a source edit, so do not run it. Find the project's foreman databases and tell the user what each needs:
+
+- **LAB and PROD** take theirs from the foreman's `Shards` config, a secret, usually in `config.local.yaml` or the
+  deployment's own configuration. Name the shards you find and give the statements for their engine.
+- **LOCAL** without `Shards` uses the SQLite file `shard_1.local.sqlite` in the working directory of the process that
+  runs `foreman.core`, typically the project root or `main/`. If one exists, tell the user it needs the column, or can
+  be deleted to start empty, at the cost of the local flows it holds.
+- **TESTING** uses throwaway in-memory databases, and needs nothing.
+
+Also tell the user to upgrade every foreman replica before deploying a microservice whose task calls `flow.Defer`: a
+foreman on an earlier release takes a deferred step as finished.

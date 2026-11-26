@@ -93,7 +93,10 @@ func (svc *Service) MyTask(ctx context.Context, flow *workflow.Flow, input1 stri
         return 0, errors.Trace(err)
     }
     if !done {
-        flow.Retry(0, 1.0, 0, 0) // unlimited; the retry polls the same call
+        _, err = flow.Retry(0, 1.0, 0, 0) // unlimited; the retry polls the same call
+        if err != nil {
+            return 0, errors.Trace(err) // the flow was cancelled
+        }
         return 0, nil
     }
     flow.Del("pyCallID") // the call is consumed, so later steps must not see it

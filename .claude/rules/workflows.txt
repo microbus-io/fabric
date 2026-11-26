@@ -115,7 +115,7 @@ Reducers are strict on their input type: `Add`, `Min` and `Max` take numbers, `M
 
 - **Write your contribution, not the value you read.** With `messages` on `ReducerAppend`, `flow.Set("messages", []llmapi.Item{reply})` adds the reply. `flow.Set("messages", append(history, reply))` adds the whole history again. Likewise a `VerifyEmployment` task running once per employer with `graph.SetReducer("failures", workflow.ReducerAdd)` returns `failuresOut` of 0 or 1 (its own count), not the running total.
 - **`Overwrite` to trim or reset a reduced field.** `flow.Overwrite("messages", history[max(0, len(history)-20):])` keeps the last 20, and later writes in the same task add to the new value. `Overwrite` returns an error inside a fan-out branch, and a `Del` or `Clear` of a reduced field there fails the step: reset the field before the fan-out or after its fan-in.
-- **Contribute after `Interrupt` or `Subgraph`.** A step's runs compose: after a `Retry`, a `Resume` of an `Interrupt`, or a `Subgraph` returning, the task runs from the top again and each run's contributions add to the earlier runs'. A contribution made before the park is made twice.
+- **Contribute after `Interrupt` or `Subgraph`.** A step's runs compose: after a `Retry`, a `Defer`, a `Resume` of an `Interrupt`, or a `Subgraph` returning, the task runs from the top again and each run's contributions add to the earlier runs'. A contribution made before the park is made twice.
 - **A subgraph returns only what it adds.** Writing a child's result into a reduced field of the parent is a contribution like any other, so have the child return its new elements, not the history it was given.
 
 **`Out` pairs on a reduced field.** The `items` in, `itemsOut` out pair invites read-modify-write, which is wrong on a reduced field. Return only the contribution: `itemsOut = append(items, reply)` adds the history again, and so does a pass-through branch such as `if nothingToDo { return items }`. On a path that should add nothing, including the `yield` path of a park, return a value that changes nothing under the field's reducer, such as nil for a list. On a field with no reducer the pair stays a plain read-modify-write, and a park's `yield` path returns the input unchanged so the park does not overwrite it.
@@ -262,8 +262,14 @@ if yield {
 }
 if err != nil {
     // The child failed, or could not start. The task may inspect err and retry, route, or propagate.
-    if errors.StatusCode(err) == http.StatusServiceUnavailable && flow.Retry(time.Second, 2.0, 30*time.Second, 5*time.Minute) {
-        return nil      // no microservice serves the graph yet: re-arms a fresh child on re-dispatch
+    if errors.StatusCode(err) == http.StatusServiceUnavailable {
+        yield, err := flow.Retry(time.Second, 2.0, 30*time.Second, 5*time.Minute)
+        if err != nil {
+            return errors.Trace(err) // the flow was cancelled
+        }
+        if yield {
+            return nil  // no microservice serves the graph yet: re-arms a fresh child on re-dispatch
+        }
     }
     return errors.Trace(err)
 }
@@ -319,7 +325,7 @@ Keep fields the body sets with `flow.Set*` out of the task's outputs to avoid ov
 
 **Cancellation cascades the whole tree.** Cancelling a child cancels its parents. There is no "recover from a bad child" via cancel-of-child; that need is served by the failure-as-`err` path (child timeout surfaces as `err` with 408, parent does `flow.Retry`, an `OnError` route, or propagates).
 
-**Single control signal per dispatch.** A task must set at most one of `Goto`, `Retry`, `Interrupt`, or `Subgraph`. Setting multiple fails the step.
+**Single control signal per dispatch.** A task must set at most one of `Goto`, `Retry`, `Defer`, `Interrupt`, or `Subgraph`. Setting multiple fails the step.
 
 ### State Transformation Around a Subgraph
 
@@ -554,10 +560,14 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
     switch status {
     case "running":
         // Not done yet - schedule another poll. The give-up horizon bounds the total backoff.
-        if !flow.Retry(30*time.Second, 1.0, 0, time.Hour) { // poll every 30s, give up after 1h of backoff
+        yield, err := flow.Retry(30*time.Second, 1.0, 0, time.Hour) // poll every 30s, give up after 1h of backoff
+        if err != nil {
+            return "", errors.Trace(err) // the flow was cancelled
+        }
+        if !yield {
             return "", errors.New("job did not complete within poll budget")
         }
-        return "", nil // Retry returned true; foreman will re-run this task after the delay.
+        return "", nil // the foreman runs this task again after the delay
     case "failed":
         return "", errors.New("job failed")
     default:
@@ -566,7 +576,9 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
 }
 ```
 
-`flow.Retry(initialDelay, delayMultiplier, maxIntervalDelay, giveUpAfter)` is bounded by **the total of its backoff delays, not a count and not the time since the step was created**: it returns true while the delays it has asked for, the next one included, add up to at most `giveUpAfter`, and false once they would exceed it. Time the step spends queued, running or sleeping does not count, so a task that wants its run time bounded keeps its own budget. A zero `initialDelay` never reaches the bound, so bound immediate retries by `flow.Attempt()`. The delay before attempt N is `min(initialDelay * delayMultiplier^N, maxIntervalDelay)`: a zero `initialDelay` retries immediately, a `delayMultiplier` of 1.0 gives a fixed interval, and a zero `maxIntervalDelay` leaves it uncapped. Pass `giveUpAfter <= 0` for no horizon, and to bound by count instead, pass `0` and gate on `flow.Attempt()`. `Retry` carries no condition of its own, so the task writes the retryable predicate in the surrounding `if`; timeout-only retry is `if errors.StatusCode(err) == http.StatusRequestTimeout && flow.Retry(...)`, since both foreman-side and handler-side timeouts surface as 408.
+`flow.Retry(initialDelay, delayMultiplier, maxIntervalDelay, giveUpAfter)` is bounded by **the total of its backoff delays, not a count and not the time since the step was created**: it returns `yield` true while the delays it has asked for, the next one included, add up to at most `giveUpAfter`, and false once they would exceed it, when the task returns its own error. It arms nothing and returns an error, which the task returns as it is, when the step runs after its flow was cancelled (an error `workflow.IsCancelled` recognizes) or for an invalid argument (a `400`). Time the step spends queued, running or sleeping does not count, so a task that wants its run time bounded keeps its own budget. A zero `initialDelay` never reaches the bound, so bound immediate retries by `flow.Attempt()`. The delay before attempt N is `min(initialDelay * delayMultiplier^N, maxIntervalDelay)`: a zero `initialDelay` retries immediately, a `delayMultiplier` of 1.0 gives a fixed interval, and a zero `maxIntervalDelay` leaves it uncapped. Pass `giveUpAfter <= 0` for no horizon, and to bound by count instead, pass `0` and gate on `flow.Attempt()`. `Retry` carries no condition of its own, so the task writes the retryable predicate in the surrounding `if`; timeout-only retry calls it only when `errors.StatusCode(err) == http.StatusRequestTimeout`, since both foreman-side and handler-side timeouts surface as 408.
+
+`flow.Defer` takes `Retry`'s arguments and returns its results, but runs the step again as it stands: the next run's `Interrupt` returns the same resume data, its `Subgraph` the same child's result (an error included), and `flow.Attempt()` stays as it was. It exists mainly for the engine's host, to wait for a task microservice it cannot reach, and a task rarely needs it. One that does is a step that cannot go on yet although nothing failed, such as a rate limit met after a human answered its `Interrupt`, where a `Retry` would ask again. A task that calls `Defer` needs a foreman on Microbus v1.52.0 or later: deploy the foreman first, since an earlier one takes a deferred step as finished.
 
 A separate "kick off the job" task should run before the polling task in the graph, writing `jobID` into state for the poller to read. The two patterns can be combined: trigger work in one task, then either interrupt-and-resume or poll in a downstream task to await completion.
 
