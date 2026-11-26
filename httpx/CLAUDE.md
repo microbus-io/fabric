@@ -260,25 +260,96 @@ The token used for port-default detection is the substring after the **last** `-
 
 Resolution is exact SAN, then wildcard, then the listener's port-named default (a cert whose token parses as the listener's port), then the server-wide default (`cert.pem` + `key.pem`, no token at all). With no match the handshake fails closed - a wrong certificate is worse than a clean handshake failure. The numeric-token convention preserves the legacy "one cert per port" deployment style; the no-token convention exists for a single solution-wide cert (for example a SAN cert covering all public hostnames) that doesn't want to be named after a port.
 
-### `CertStore` reload watches the directory, not the files
+### `CertStore` checks its directory periodically
 
-`Watch` runs an fsnotify watch on the directory rather than on individual files. Real cert-rotation deployments use atomic-rename or symlink-swap to install new files (Kubernetes secret mounts, certbot), and a file-level watch misses or double-fires on those operations; a directory watch reliably sees the `CREATE`/`RENAME` event for the new entry. Events are filtered to the store's name prefix and the cert/key suffix to ignore unrelated files in the working directory, and debounced for 500ms so the multi-file burst of a single rotation coalesces into one rebuild and a half-written pair is not read mid-rotation.
+`Watch` checks the directory once a minute by default (`SetPollInterval`, set before `Watch`) and reloads the index
+when the contents of the cert and key files changed. It replaced a directory watch through fsnotify, whose backends
+report the same operation differently from one platform to the next. A Kubernetes Secret or ConfigMap volume links
+each file through a `..data` symlink to a timestamped directory, and updates by renaming a new `..data_tmp` symlink
+over `..data`, so no event of the update names a cert or key file, and on macOS the watcher missed the swap even with
+a filter widened to `..` entries. A network filesystem reports no events at all. A periodic check of the contents
+sees every rotation the same way on every platform: a rewritten file, a new file renamed over an old one, or a swapped
+directory the files link through. `TestHttpx_CertStoreWatchSeesSymlinkSwap` swaps `..data` between two versions that
+already exist. The cost is a read of the tracked files, a few kilobytes each, per check.
 
-The pure synchronous `ReloadIfChanged` method exists alongside the goroutine-based `Watch` so that the reload *action* stays unit-testable without timing or goroutines. `Watch` is just the trigger; `ReloadIfChanged` is the action, fingerprint-guarded so spurious events are cheap no-ops. The store's internal index is swapped via `atomic.Pointer` so `Get` (called on every handshake) takes no locks.
+A completed rotation is picked up within the interval plus the time to read the files. Certificates are renewed
+weeks before they expire, so a minute costs nothing there. Withdrawal takes as long: a certificate whose files or
+directory are removed, because its key leaked for instance, keeps serving for up to the interval. A program that holds
+its own store can call `ReloadIfChanged` for an immediate reload. The built-in HTTP ingress keeps its store private,
+so its immediate path is a restart.
+
+While something is wrong, the next check comes sooner. Two statuses decide it, kept apart. A skipped pair belongs to the
+snapshot an index was built from, so the published index records it and never changes after publication; it lasts until
+a rebuild publishes a new index, whoever runs it (`Load`, `ReloadIfChanged` or the poll), and so survives checks that
+find the same broken pair and rebuild nothing. A failed listing belongs to the latest scan, so the store keeps it next
+to the index, and a listing that succeeds again clears it even when the files are unchanged. While either is set, the
+next check comes after the retry interval: two seconds, or the poll interval if that is shorter, doubling on each check
+that changes nothing, up to the poll interval. A rebuild or a newly failed listing restarts it at two seconds, so a pair
+caught mid-rotation is not left a minute behind an older pair that stays broken. A manual `ReloadIfChanged` between
+checks publishes at once and leaves the poll's timer as it is, but its rebuild still counts: the store records any
+rebuild or newly failed listing since the poll's last check, and the poll's next check restarts the retry interval for
+it, so a pair a manual reload dropped mid-rotation gets the quick re-check too. `nextCertCheck` holds the schedule, and
+`TestHttpx_CertStoreRetrySchedule` drives it.
+
+A check that lands between a rotation's writing of a cert and of its key publishes the index without that pair, as
+any reload of a broken pair does (next section). The pair is unavailable for the rest of the writer's gap, plus up to
+one retry interval and the scan, during which a handshake for it falls back to a default certificate or fails. Waiting
+for two identical readings before publishing was considered and dropped: two readings can agree on a new certificate
+and the old key when the key comes more than the wait later, and the wait would need a lock held through it.
+`TestHttpx_CertStoreRotationGap` writes the key after a check has dropped the pair.
+
+`ReloadIfChanged` is the synchronous action, unit-testable without timing or goroutines, and `Watch` only schedules it.
+One mutex, held from listing the directory through publishing the index, serializes `Load`, `ReloadIfChanged` and the
+poll, so an older snapshot cannot publish after a newer one and restore a withdrawn certificate. No callback runs under
+it: the warnings and the reload's info record are collected during the build and logged after the mutex is released, so
+a `CertLogger` that calls back into the store cannot deadlock it, and the state behind a warning is recorded before the
+warning is logged, so a callback that reloads does not repeat it. The poll checks its context after taking the mutex, so
+a cancelled `Watch` does not start another scan; `Load` and `ReloadIfChanged` run whatever their context, since they
+report no error. The index is swapped via `atomic.Pointer`, so `Get`, called on every handshake, takes no lock.
 
 ### A `CertStore` reload serves what the directory holds
 
-Each reload rebuilds the index from the files alone. A pair that fails to load, such as a malformed file or a key that
-does not match its certificate, is skipped with a warning naming the file and the error, and drops out of the index
-even if an earlier load served it. The store does not keep the last pair that loaded. That would leave the running
-store disagreeing with the directory, and the next restart, which loads only what is on disk, would drop the pair
-anyway, at a time nobody connects with the change that broke it. It would also keep serving a key its replacement was
-meant to retire, which matters most when the key was replaced because it leaked. The HTTP ingress treats its listener
-config the same way: the config is the target, and the ingress never falls back to an earlier one that worked.
+Each reload rebuilds the index from the files alone. A pair that fails to load, such as a malformed file, a file that
+cannot be read, or a key that does not match its certificate, is skipped with a warning naming the file and the error,
+and drops out of the index even if an earlier load served it. The store does not keep the last pair that loaded. That
+would leave the running store disagreeing with the directory, and the next restart, which loads only what is on disk,
+would drop the pair anyway, at a time nobody connects with the change that broke it. It would also keep serving a key
+its replacement was meant to retire, which matters most when the key was replaced because it leaked. The HTTP ingress
+treats its listener config the same way: the config is the target, and the ingress never falls back to an earlier one
+that worked.
 
-A pair read mid-write heals without a retry. The write that completes it fires another directory event and changes the
-fingerprint, so the debounced reload rebuilds the index. A rotation that stops partway leaves a broken pair on disk,
-and the index reflects it until the files are fixed.
+A directory that cannot be listed is not a directory that holds nothing. The scan lists it with `os.ReadDir`, whose
+errors `filepath.Glob` would hide, and a listing that fails for any reason but a missing directory (permission denied,
+an I/O error, a stale network handle) keeps the current index, warns once until a listing succeeds again, and has the
+poll retry. That is not the last pair that loaded: the listing says nothing about what the directory holds, and a
+listing that succeeds and finds a pair gone removes it. A missing directory does hold nothing, so its certificates are
+withdrawn, with one warning until the directory returns. Treating it as unavailable would keep a deliberately removed
+directory's certificates serving indefinitely, and an unmounted volume lists as an empty mount point, which withdraws
+the same. `Load` with a directory it cannot list publishes an empty index, since there is nothing to keep. An empty
+directory argument means the working directory, which `NewCertStore` stores as `"."`, since `os.ReadDir("")` fails and
+the HTTP ingress passes `""`.
+
+A pair read mid-write heals at the next check, because the write that completes it changes the content. The
+fingerprint is a hash of the files' contents, not of their sizes and modification times. A file rewritten in place to
+the same size within the filesystem's timestamp granularity, or written by a tool that sets the final size before the
+content, keeps both, so a reload that read it mid-write would never be repeated. A renewed certificate often has
+exactly the length of the one it replaces. The fingerprint is taken from the same bytes the index is parsed from, so a
+change that lands after they are read always differs from it. `TestHttpx_CertStoreReloadComparesContent` completes a
+file at the same size and modification time. A rotation that stops partway leaves a broken pair on disk, and the
+index reflects it until the files are fixed.
+
+The store reads only the certificates and the key that pairs with each, and only regular files, followed through their
+symlinks. A read of a named pipe blocks until something writes to it, and cancelling `Watch` cannot interrupt a blocked
+read, so a stray pipe would hold up `Load`, and with it the HTTP ingress's startup, or stop the poll for good. A key
+with no certificate is therefore not read at all, and a non-regular cert or key is skipped with a warning. The default
+pair is looked up by its path, `cert.pem` and `key.pem`, rather than among the listed names, so a filesystem that
+ignores case serves `CERT.PEM` as the default, as it did before the listing replaced `filepath.Glob`. Only a missing
+`cert.pem` is absent: a lookup that fails for another reason, such as a directory whose entries cannot be accessed,
+makes the default pair one that cannot be read, which warns and has the poll re-check soon. The check leaves a race: a
+path replaced between the `os.Stat` that checks it and the `os.ReadFile` that reads it can still open a pipe. Closing it
+takes an open with `O_NONBLOCK` and a check of the opened file's mode, which is platform-specific, and the race needs
+the path swapped for a pipe within that window. `TestHttpx_CertStoreKeyWithoutCertNotTracked` pins the paired reads, and
+`TestHttpx_CertStoreWarnsOnUnreadableCert` the check, with a directory where a certificate should be.
 
 ### `CertStore` lives in `httpx`, not in the ingress
 

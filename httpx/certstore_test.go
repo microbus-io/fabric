@@ -24,12 +24,19 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
+	"io/fs"
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -296,6 +303,124 @@ func TestHttpx_CertStoreDynamicReload(t *testing.T) {
 	assert.False(cs.ReloadIfChanged(context.Background()))
 }
 
+func TestHttpx_CertStoreReloadComparesContent(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "a", time.Now().Add(-time.Hour), "a.example.com")
+	certFile := filepath.Join(dir, "a"+certFileSuffix)
+	good, err := os.ReadFile(certFile)
+	if !assert.NoError(err) {
+		return
+	}
+	stamp := time.Now().Add(-time.Minute).Truncate(time.Second)
+
+	// A writer that sets the file's final size before its content leaves a file of the right size that does not parse
+	partial := make([]byte, len(good))
+	for i := range partial {
+		partial[i] = 'x'
+	}
+	err = os.WriteFile(certFile, partial, 0o600)
+	assert.NoError(err)
+	err = os.Chtimes(certFile, stamp, stamp)
+	assert.NoError(err)
+	cs := NewCertStore(dir, nil)
+	cs.Load(ctx)
+	_, err = cs.Get(443, "a.example.com")
+	assert.Error(err)
+
+	// The content is completed in place, at the same size and within the timestamp's granularity
+	err = os.WriteFile(certFile, good, 0o600)
+	assert.NoError(err)
+	err = os.Chtimes(certFile, stamp, stamp)
+	assert.NoError(err)
+	assert.True(cs.ReloadIfChanged(ctx))
+	_, err = cs.Get(443, "a.example.com")
+	assert.NoError(err)
+
+	// Writing the same content again is not a change
+	err = os.WriteFile(certFile, good, 0o600)
+	assert.NoError(err)
+	assert.False(cs.ReloadIfChanged(ctx))
+}
+
+// certTestLogger records the warnings that a CertStore logs.
+type certTestLogger struct {
+	mu     sync.Mutex
+	warns  []string
+	onWarn func() // Called after each warning is recorded, outside the logger's lock
+}
+
+func (l *certTestLogger) LogInfo(context.Context, string, ...any) {}
+
+func (l *certTestLogger) LogWarn(_ context.Context, msg string, args ...any) {
+	l.mu.Lock()
+	l.warns = append(l.warns, fmt.Sprint(append([]any{msg, " "}, args...)...))
+	onWarn := l.onWarn
+	l.mu.Unlock()
+	if onWarn != nil {
+		onWarn()
+	}
+}
+
+// count returns how many warnings mention s.
+func (l *certTestLogger) count(s string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, w := range l.warns {
+		if strings.Contains(w, s) {
+			n++
+		}
+	}
+	return n
+}
+
+// warned reports whether a warning mentions s.
+func (l *certTestLogger) warned(s string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, w := range l.warns {
+		if strings.Contains(w, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// all returns the warnings, for a failure message.
+func (l *certTestLogger) all() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.warns, "\n")
+}
+
+func TestHttpx_CertStoreWarnsOnUnreadableCert(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "a", time.Now().Add(-time.Hour), "a.example.com")
+
+	log := &certTestLogger{}
+	cs := NewCertStore(dir, log)
+	cs.Load(ctx)
+	_, err := cs.Get(443, "a.example.com")
+	assert.NoError(err)
+
+	// A cert that can no longer be read leaves the index with a warning that names it
+	certFile := filepath.Join(dir, "a"+certFileSuffix)
+	err = os.Remove(certFile)
+	assert.NoError(err)
+	err = os.Mkdir(certFile, 0o700)
+	assert.NoError(err)
+	assert.True(cs.ReloadIfChanged(ctx))
+	_, err = cs.Get(443, "a.example.com")
+	assert.Error(err)
+	assert.True(log.warned(certFile), log.all())
+}
+
 func TestHttpx_CertStoreNotLoaded(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -304,7 +429,7 @@ func TestHttpx_CertStoreNotLoaded(t *testing.T) {
 	assert.Error(err)
 }
 
-// TestHttpx_CertStoreWatch verifies the fsnotify watcher reloads the index when a new cert
+// TestHttpx_CertStoreWatch verifies the periodic check reloads the index when a new cert
 // appears, and that it returns when its context is cancelled.
 func TestHttpx_CertStoreWatch(t *testing.T) {
 	assert := testarossa.For(t)
@@ -314,13 +439,15 @@ func TestHttpx_CertStoreWatch(t *testing.T) {
 
 	cs := NewCertStore(dir, nil)
 	cs.Load(context.Background())
+	err := cs.SetPollInterval(50 * time.Millisecond)
+	assert.NoError(err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- cs.Watch(ctx) }()
 
 	// The new SAN is not resolvable until the watcher reloads.
-	_, err := cs.Get(443, "b.example.com")
+	_, err = cs.Get(443, "b.example.com")
 	assert.Error(err)
 
 	writeTokenCert(t, dir, "b", now, "b.example.com")
@@ -345,6 +472,467 @@ func TestHttpx_CertStoreWatch(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("watch did not return after context cancellation")
 	}
+}
+
+// writePairElsewhere writes a pair for the token into a directory of its own and returns its cert and key contents.
+func writePairElsewhere(t *testing.T, token string, notBefore time.Time, dnsNames ...string) (certPEM, keyPEM []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, token, notBefore, dnsNames...)
+	certPEM, err := os.ReadFile(filepath.Join(dir, token+certFileSuffix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM, err = os.ReadFile(filepath.Join(dir, token+keyFileSuffix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certPEM, keyPEM
+}
+
+func TestHttpx_CertStoreKeyWithoutCertNotTracked(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "a", time.Now().Add(-time.Hour), "a.example.com")
+	orphan := filepath.Join(dir, "orphan"+keyFileSuffix)
+	err := os.WriteFile(orphan, []byte("one"), 0o600)
+	assert.NoError(err)
+
+	cs := NewCertStore(dir, nil)
+	cs.Load(ctx)
+	err = os.WriteFile(orphan, []byte("two"), 0o600)
+	assert.NoError(err)
+	assert.False(cs.ReloadIfChanged(ctx))
+}
+
+func TestHttpx_CertStoreWatchSeesSymlinkSwap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot rename a symlink over an existing directory symlink")
+	}
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	now := time.Now().Add(-time.Hour)
+
+	// A Kubernetes Secret volume links each file through ..data to a timestamped directory, and updates by swapping
+	// ..data. Both versions exist before the swap, so only the swap changes.
+	for _, v := range []struct{ name, dnsName string }{
+		{"..2026_11_25_01", "old.example.com"},
+		{"..2026_11_25_02", "new.example.com"},
+	} {
+		err := os.Mkdir(filepath.Join(dir, v.name), 0o700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTokenCert(t, filepath.Join(dir, v.name), "web", now, v.dnsName)
+	}
+	err := os.Symlink("..2026_11_25_01", filepath.Join(dir, "..data"))
+	if err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	for _, name := range []string{"web" + certFileSuffix, "web" + keyFileSuffix} {
+		err = os.Symlink(filepath.Join("..data", name), filepath.Join(dir, name))
+		assert.NoError(err)
+	}
+
+	cs := NewCertStore(dir, nil)
+	cs.Load(context.Background())
+	_, err = cs.Get(443, "old.example.com")
+	assert.NoError(err)
+	err = cs.SetPollInterval(50 * time.Millisecond)
+	assert.NoError(err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go cs.Watch(ctx)
+
+	err = os.Symlink("..2026_11_25_02", filepath.Join(dir, "..data_tmp"))
+	assert.NoError(err)
+	err = os.Rename(filepath.Join(dir, "..data_tmp"), filepath.Join(dir, "..data"))
+	assert.NoError(err)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err = cs.Get(443, "new.example.com")
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the swap was not picked up within the timeout")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_, err = cs.Get(443, "old.example.com")
+	assert.Error(err)
+}
+
+func TestHttpx_CertStoreRotationGap(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "web", time.Now().Add(-2*time.Hour), "web.example.com")
+	cs := NewCertStore(dir, nil)
+	cs.Load(ctx)
+
+	// A check between the writes of the new cert and of its key drops the pair, and schedules a quick re-check
+	newCert, newKey := writePairElsewhere(t, "web", time.Now().Add(-time.Hour), "web.example.com")
+	err := os.WriteFile(filepath.Join(dir, "web"+certFileSuffix), newCert, 0o600)
+	assert.NoError(err)
+	res := cs.reload(ctx, false, true)
+	assert.True(res.published)
+	assert.True(res.unsettled)
+	_, err = cs.Get(443, "web.example.com")
+	assert.Error(err)
+	wait, retry := nextCertCheck(time.Minute, 0, res.unsettled, res.renewed)
+	assert.Equal(certRetryInterval, wait)
+
+	// Checks that find the same broken pair back off
+	res = cs.reload(ctx, false, true)
+	assert.False(res.published)
+	assert.True(res.unsettled)
+	wait, retry = nextCertCheck(time.Minute, retry, res.unsettled, res.renewed)
+	assert.Equal(2*certRetryInterval, wait)
+
+	// Once the key follows, however long after, the next check serves the new pair and returns to the full interval
+	err = os.WriteFile(filepath.Join(dir, "web"+keyFileSuffix), newKey, 0o600)
+	assert.NoError(err)
+	res = cs.reload(ctx, false, true)
+	assert.True(res.published)
+	assert.False(res.unsettled)
+	cert, err := cs.Get(443, "web.example.com")
+	if assert.NoError(err) {
+		assert.True(cert.Leaf.NotBefore.After(time.Now().Add(-90 * time.Minute)))
+	}
+	wait, _ = nextCertCheck(time.Minute, retry, res.unsettled, res.renewed)
+	assert.Equal(time.Minute, wait)
+}
+
+func TestHttpx_CertStoreRetrySchedule(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// An unsettled store backs off from the retry interval to the poll interval
+	wait, retry := nextCertCheck(time.Minute, 0, true, true)
+	assert.Equal(certRetryInterval, wait)
+	for range 10 {
+		wait, retry = nextCertCheck(time.Minute, retry, true, false)
+	}
+	assert.Equal(time.Minute, wait)
+
+	// New damage restarts the retry interval, even after backing off
+	wait, retry = nextCertCheck(time.Minute, retry, true, true)
+	assert.Equal(certRetryInterval, wait)
+
+	// A settled store waits the poll interval and forgets the retry
+	wait, retry = nextCertCheck(time.Minute, retry, false, true)
+	assert.Equal(time.Minute, wait)
+	assert.Equal(time.Duration(0), retry)
+
+	// The retry interval never exceeds a short poll interval
+	wait, _ = nextCertCheck(100*time.Millisecond, 0, true, true)
+	assert.Equal(100*time.Millisecond, wait)
+
+	// The skipped pair outlives checks that rebuild nothing, whoever published the index
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+	err := os.WriteFile(filepath.Join(dir, "broken"+certFileSuffix), []byte("not a certificate"), 0o600)
+	assert.NoError(err)
+	cs := NewCertStore(dir, nil)
+	cs.Load(ctx)
+	for range 3 {
+		res := cs.reload(ctx, false, true)
+		assert.False(res.published)
+		assert.True(res.unsettled)
+	}
+	assert.False(cs.ReloadIfChanged(ctx))
+	res := cs.reload(ctx, false, true)
+	assert.True(res.unsettled)
+}
+
+func TestHttpx_CertStoreManualReloadRenewsBackoff(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "web", time.Now().Add(-2*time.Hour), "web.example.com")
+	err := os.WriteFile(filepath.Join(dir, "broken"+certFileSuffix), []byte("not a certificate"), 0o600)
+	assert.NoError(err)
+	cs := NewCertStore(dir, nil)
+	cs.Load(ctx)
+
+	// A pair that stays broken backs the poll off to the full interval
+	var wait, retry time.Duration
+	for range 10 {
+		res := cs.reload(ctx, false, true)
+		wait, retry = nextCertCheck(time.Minute, retry, res.unsettled, res.renewed)
+	}
+	assert.Equal(time.Minute, wait)
+
+	// A manual reload between the poll's checks drops a second pair mid-rotation, and the poll's next check finds
+	// nothing changed since, but still restarts the quick re-check
+	newCert, _ := writePairElsewhere(t, "web", time.Now().Add(-time.Hour), "web.example.com")
+	err = os.WriteFile(filepath.Join(dir, "web"+certFileSuffix), newCert, 0o600)
+	assert.NoError(err)
+	assert.True(cs.ReloadIfChanged(ctx))
+	res := cs.reload(ctx, false, true)
+	assert.False(res.published)
+	assert.True(res.renewed)
+	wait, _ = nextCertCheck(time.Minute, retry, res.unsettled, res.renewed)
+	assert.Equal(certRetryInterval, wait)
+}
+
+func TestHttpx_CertStoreCancelledContext(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// Load and a manual reload run whatever the context
+	cs := NewCertStore(dir, nil)
+	cs.Load(ctx)
+	_, err := cs.Get(443, "web.example.com")
+	assert.NoError(err)
+	writeTokenCert(t, dir, "api", time.Now().Add(-time.Hour), "api.example.com")
+	assert.True(cs.ReloadIfChanged(ctx))
+
+	// The poll does not start a scan once cancelled
+	writeTokenCert(t, dir, "www", time.Now().Add(-time.Hour), "www.example.com")
+	res := cs.reload(ctx, false, true)
+	assert.False(res.published)
+	_, err = cs.Get(443, "www.example.com")
+	assert.Error(err)
+}
+
+func TestHttpx_CertStoreDefaultPairByPath(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	writePEMPair(t, filepath.Join(dir, "CERT.PEM"), filepath.Join(dir, "KEY.PEM"),
+		time.Now().Add(-time.Hour), "default.example.com")
+	_, err := os.Stat(filepath.Join(dir, serverDefaultCertName))
+	if err != nil {
+		t.Skip("the filesystem distinguishes case")
+	}
+
+	// On a filesystem that ignores case, CERT.PEM is the default pair, as cert.pem
+	cs := NewCertStore(dir, nil)
+	cs.Load(context.Background())
+	cert, err := cs.Get(443, "other.example.com")
+	if assert.NoError(err) {
+		assert.Equal([]string{"default.example.com"}, cert.Leaf.DNSNames)
+	}
+}
+
+func TestHttpx_CertStoreDefaultLookupError(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+
+	// A lookup of cert.pem that fails for a reason other than absence is the default pair's failure to warn about
+	log := &certTestLogger{}
+	cs := NewCertStore(dir, log)
+	cs.lstat = func(name string) (os.FileInfo, error) {
+		if filepath.Base(name) == serverDefaultCertName {
+			return nil, fs.ErrPermission
+		}
+		return os.Lstat(name)
+	}
+	cs.Load(ctx)
+	res := cs.reload(ctx, false, true)
+	assert.True(res.unsettled)
+	assert.True(log.warned(serverDefaultCertName), log.all())
+	_, err := cs.Get(443, "web.example.com")
+	assert.NoError(err)
+
+	// Its absence is not
+	log = &certTestLogger{}
+	cs = NewCertStore(dir, log)
+	cs.Load(ctx)
+	res = cs.reload(ctx, false, true)
+	assert.False(res.unsettled)
+	assert.False(log.warned(serverDefaultCertName), log.all())
+}
+
+func TestHttpx_CertStoreListingFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	failing := func(string) ([]os.DirEntry, error) {
+		return nil, errors.New("permission denied")
+	}
+
+	for _, broken := range []bool{false, true} {
+		t.Run(fmt.Sprint("broken_pair_", broken), func(t *testing.T) {
+			assert := testarossa.For(t)
+			dir := t.TempDir()
+			writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+			if broken {
+				err := os.WriteFile(filepath.Join(dir, "broken"+certFileSuffix), []byte("not a certificate"), 0o600)
+				assert.NoError(err)
+			}
+			log := &certTestLogger{}
+			cs := NewCertStore(dir, log)
+			cs.Load(ctx)
+
+			// A failed listing keeps the current index and warns once
+			cs.readDir = failing
+			res := cs.reload(ctx, false, true)
+			assert.False(res.published)
+			assert.True(res.newFailure)
+			assert.True(res.unsettled)
+			res = cs.reload(ctx, false, true)
+			assert.False(res.newFailure)
+			assert.True(res.unsettled)
+			_, err := cs.Get(443, "web.example.com")
+			assert.NoError(err)
+			assert.Equal(1, log.count("Cannot list"))
+
+			// Listing the same files again clears the failure without a rebuild
+			cs.readDir = os.ReadDir
+			res = cs.reload(ctx, false, true)
+			assert.False(res.published)
+			assert.Equal(broken, res.unsettled)
+
+			// A later failure warns again
+			cs.readDir = failing
+			res = cs.reload(ctx, false, true)
+			assert.True(res.newFailure)
+			assert.Equal(2, log.count("Cannot list"))
+		})
+	}
+}
+
+func TestHttpx_CertStoreMissingDirectory(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "certs")
+	err := os.Mkdir(dir, 0o700)
+	assert.NoError(err)
+	writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+	log := &certTestLogger{}
+	cs := NewCertStore(dir, log)
+	cs.Load(ctx)
+
+	// A missing directory withdraws its certificates, warns once, and stays on the poll interval
+	err = os.RemoveAll(dir)
+	assert.NoError(err)
+	res := cs.reload(ctx, false, true)
+	assert.True(res.published)
+	assert.False(res.unsettled)
+	_, err = cs.Get(443, "web.example.com")
+	assert.Error(err)
+	for range 3 {
+		res = cs.reload(ctx, false, true)
+		assert.False(res.published)
+		assert.False(res.unsettled)
+		wait, _ := nextCertCheck(time.Minute, 0, res.unsettled, res.renewed)
+		assert.Equal(time.Minute, wait)
+	}
+	assert.Equal(1, log.count("Missing TLS certificate directory"))
+
+	// The directory coming back is picked up, and its next disappearance warns again
+	err = os.Mkdir(dir, 0o700)
+	assert.NoError(err)
+	writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+	assert.True(cs.ReloadIfChanged(ctx))
+	_, err = cs.Get(443, "web.example.com")
+	assert.NoError(err)
+	err = os.RemoveAll(dir)
+	assert.NoError(err)
+	assert.True(cs.ReloadIfChanged(ctx))
+	assert.Equal(2, log.count("Missing TLS certificate directory"))
+}
+
+func TestHttpx_CertStoreEmptyDirIsWorkingDir(t *testing.T) {
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+	t.Chdir(dir)
+
+	cs := NewCertStore("", nil)
+	cs.Load(context.Background())
+	_, err := cs.Get(443, "web.example.com")
+	assert.NoError(err)
+}
+
+func TestHttpx_CertStoreLoggerCallsBack(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "certs")
+	log := &certTestLogger{}
+	cs := NewCertStore(dir, log)
+	calls := 0
+	log.onWarn = func() {
+		// A logger that calls back into the store must not deadlock it or repeat the warning
+		if calls < 3 {
+			calls++
+			cs.ReloadIfChanged(ctx)
+		}
+	}
+
+	done := make(chan struct{})
+	go func() {
+		cs.Load(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a logger that calls back into the store deadlocked it")
+	}
+	assert.Equal(1, log.count("Missing TLS certificate directory"))
+}
+
+func TestHttpx_CertStoreReloadsSerialize(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	writeTokenCert(t, dir, "web", time.Now().Add(-time.Hour), "web.example.com")
+	cs := NewCertStore(dir, nil)
+	cs.Load(ctx)
+
+	// A reload that holds the lock while it lists the directory
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	cs.readDir = func(name string) ([]os.DirEntry, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return os.ReadDir(name)
+	}
+	first := make(chan struct{})
+	go func() {
+		cs.reload(ctx, false, true)
+		close(first)
+	}()
+	<-entered
+
+	// A manual reload waits for it, so it cannot publish first and be overwritten by the older snapshot
+	writeTokenCert(t, dir, "api", time.Now().Add(-time.Hour), "api.example.com")
+	second := make(chan bool, 1)
+	go func() {
+		second <- cs.ReloadIfChanged(ctx)
+	}()
+	select {
+	case <-second:
+		t.Fatal("a reload ran while another held the lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	<-first
+	<-second
+	_, err := cs.Get(443, "api.example.com")
+	assert.NoError(err)
 }
 
 // TestHttpx_CertStoreGetCertificate wires through the tls.Config-shaped callback.
