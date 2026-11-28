@@ -136,6 +136,11 @@ func parseService(dir string) (*service, error) {
 			}
 			return nil, fmt.Errorf("declare %s as %s: the name of a feature must be an exported identifier; the rename also renames its handler and its MARKER, and must be carried to references by name such as svc.StopTicker(%q)", ft.name, exported, ft.name)
 		}
+		// Before resolveAll, which would fail on such a Value without saying why
+		err := validateConversion(svc, ft.name, ft.attrs["Value"])
+		if err != nil {
+			return nil, err
+		}
 	}
 	err = svc.resolveAll()
 	if err != nil {
@@ -290,6 +295,46 @@ func validateAttrs(svc *service, ft feature) error {
 	}
 	if ft.kind == "Metric" && metricKind(ft.attrs["Kind"]) == "histogram" && len(bucketElements(ft.attrs["Buckets"])) == 0 {
 		return fmt.Errorf("Buckets field of %s is required for a histogram: set the upper bounds of its buckets, such as []float64{0.1, 1, 10}", ft.name)
+	}
+	return nil
+}
+
+// predeclaredTypes are the names of Go's predeclared types.
+var predeclaredTypes = map[string]bool{
+	"any": true, "bool": true, "byte": true, "complex64": true, "complex128": true, "error": true, "float32": true,
+	"float64": true, "int": true, "int8": true, "int16": true, "int32": true, "int64": true, "rune": true,
+	"string": true, "uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true, "uintptr": true,
+}
+
+// validateConversion rejects a Value written as a call that does not convert to a type genservice can write in
+// generated code: a call to a function, such as new(int) or a function of the api package, or a conversion to a
+// pointer type, such as (*P)(nil). A bare name passes when it is a predeclared type or a type the api package
+// declares. A qualified name, such as time.Duration, passes unchecked, since telling a type from a function of
+// another package takes type-checking.
+func validateConversion(svc *service, feature string, e ast.Expr) error {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	fun := call.Fun
+	for {
+		paren, ok := fun.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		fun = paren.X
+	}
+	switch t := fun.(type) {
+	case *ast.StarExpr:
+		return fmt.Errorf("Value field of %s is %s, a pointer: write a zero value of the type itself, such as %s{}", feature, exprSource(svc.fset, e), exprString(t.X))
+	case *ast.Ident:
+		_, declared := svc.nonStructs[t.Name]
+		if !predeclaredTypes[t.Name] && svc.structs[t.Name] == nil && !declared {
+			return fmt.Errorf("Value field of %s is %s, a call to %s rather than a conversion to a type: write a zero value of the type, such as int(0) or MyStruct{}", feature, exprSource(svc.fset, e), t.Name)
+		}
+	}
+	if fun != call.Fun {
+		return fmt.Errorf("Value field of %s is %s: write the conversion without the parentheses around its type", feature, exprSource(svc.fset, e))
 	}
 	return nil
 }

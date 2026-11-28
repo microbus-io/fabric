@@ -211,6 +211,35 @@ func TestParseServiceRejectsMetricValues(t *testing.T) {
 	}
 }
 
+// TestParseServiceValueConversions pins that a Value written as a call converts to a type: a predeclared type, a type
+// of the api package, a qualified type, or a slice or map type, and not a function call or a pointer.
+func TestParseServiceValueConversions(t *testing.T) {
+	assert := testarossa.For(t)
+	decls := "type P struct{ A int }\ntype Level int\nfunc zero() int { return 0 }\n"
+	for _, tc := range []struct{ value, want string }{
+		{"new(int)", "a call to new rather than a conversion to a type"},
+		{"make([]int, 0)", "a call to make rather than a conversion to a type"},
+		{"max(1, 2)", "a call to max rather than a conversion to a type"},
+		{"zero()", "a call to zero rather than a conversion to a type"},
+		{"(*P)(nil)", "a pointer: write a zero value of the type itself, such as P{}"},
+		{"(int)(0)", "without the parentheses around its type"},
+		{"int(0)", ""},
+		{"Level(0)", ""},
+		{"P{}", ""},
+		{"time.Duration(0)", ""},
+		{"[]int(nil)", ""},
+		{"map[string]int(nil)", ""},
+	} {
+		decl := "var C = define.Config{Value: " + tc.value + "}"
+		_, err := parseService(writeDefinition(t, decl+"\n"+decls))
+		if tc.want == "" {
+			assert.NoError(err, decl)
+		} else if assert.Error(err, decl) {
+			assert.Contains(err.Error(), tc.want, decl)
+		}
+	}
+}
+
 // TestParseServiceRequiresMetricKind pins that a metric must declare its kind.
 func TestParseServiceRequiresMetricKind(t *testing.T) {
 	assert := testarossa.For(t)

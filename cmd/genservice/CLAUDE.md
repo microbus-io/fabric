@@ -59,7 +59,10 @@ unmarked, so its value is logged and a deployed connector no longer refuses an u
 - a type carrier for `Value`, or a bare literal, which has the type Go gives it (`0` an `int`, `0.0` a `float64`, `""` a
   `string`, `false` a `bool`), since its kind is in the syntax. A config without a `Value` is a string and a metric
   without one an `int`, and a metric's value must be numeric. The skills still set `Value` every time, so that the
-  type is explicit.
+  type is explicit. A carrier written as a call must convert to a type (`validateConversion`, run before imports are
+  resolved): to a predeclared type or a type the api package declares, when the name is bare, and never to a pointer.
+  `carrierTypeName` takes the called name as the type, so `new(int)` or a function of the package would otherwise
+  generate code that refers to a type named `new`.
 
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
 `Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.
@@ -561,3 +564,6 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
   leaves dot imports in hand-written files as they are, so a collision with a name they bring in surfaces at
   `go vet`.
 - Metric labels are assumed to be string-typed, which holds for every current metric.
+- A `Value` conversion to a qualified name is not checked: telling `time.Duration(0)` from a call to a function of
+  another package, such as `strconv.Itoa(0)`, takes type-checking, so the latter passes and the generated code fails
+  to compile.
