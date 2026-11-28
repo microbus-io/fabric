@@ -168,8 +168,8 @@ func TestParseServiceNamesAndDurations(t *testing.T) {
 		err  string
 	}{
 		{"var Tick = define.Ticker{Interval: \"30s\"}", ""},
-		{"var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"1.5s\"}", ""},
-		{"var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"\"}", ""},
+		{"var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"1.5s\", In: FIn{}, Out: FOut{}}\ntype FIn struct{}\ntype FOut struct{}", ""},
+		{"var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"\", In: FIn{}, Out: FOut{}}\ntype FIn struct{}\ntype FOut struct{}", ""},
 		{"var Tick = define.Ticker{}", "Interval field of Tick is required"},
 		{"var Tick = define.Ticker{Interval: \"5 sec\"}", "must be a positive duration"},
 		{"var Tick = define.Ticker{Interval: \"0s\"}", "must be a positive duration"},

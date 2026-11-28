@@ -57,8 +57,18 @@ unmarked, so its value is logged and a deployed connector no longer refuses an u
 - a type carrier for `Value`.
 
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
-`Host` attr entirely, using the service's `Hostname` const instead. `In`, `Out`, and `Source` are checked where they
-are resolved.
+`Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.
+
+`In` and `Out` are checked by `validateCarriers`. A function, task, workflow and outbound event must set both, each
+to a literal `X{}` of a struct declared in the api package as `type X struct {...}`, with no anonymous members.
+genservice reads a carrier's fields from the struct declarations it collects (`collectStructs`), without
+type-checking, so it would not see the fields of any other form and would generate the feature with no inputs or
+outputs: a struct of another package (`In: time.Time{}`), an alias (`type FIn = otherapi.Req`), a type defined over
+another (`type FIn otherapi.Req`, whose fields are not in its declaration), a pointer or a call (`&FIn{}`), and an
+omitted carrier. An anonymous member's fields are not flattened into the feature's arguments, so they would be
+dropped the same way. The rule also keeps a microservice's arguments its own: another package's struct could change
+without the microservice's contract noticing. A feature with no inputs sets an empty struct, which every scaffolding
+skill writes.
 
 A feature's name is checked before anything else: every `var X = define.<Kind>` must be an exported identifier. It
 names the handler, the `MARKER`, and the `define` var that generated code in the service package refers to (e.g.
@@ -242,10 +252,10 @@ field also gives each output its own error from `Set`, such as a reducer that ca
 
 Because each field is read and written on its own, a struct-level encoding rule does not apply, so `parseService`
 rejects what would silently misbehave: a field that does not marshal to JSON (unexported or `json:"-"`), which the
-state can never carry; an embedded struct, whose fields are not flattened; the `,string` option, which only an
-enclosing struct's marshal honors, so the state would hold a bare value that the In struct then fails to parse; and
-a JSON name that is not a valid state field name (`workflow.IsValidFieldName`: an ASCII letter or underscore, then
-ASCII letters, digits, underscores or hyphens), which the engine refuses to write.
+state can never carry; the `,string` option, which only an enclosing struct's marshal honors, so the state would hold
+a bare value that the In struct then fails to parse; and a JSON name that is not a valid state field name
+(`workflow.IsValidFieldName`: an ASCII letter or underscore, then ASCII letters, digits, underscores or hyphens),
+which the engine refuses to write.
 
 ## The request body is released before the handler runs
 
@@ -545,6 +555,4 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
 - Dot imports are not supported: genservice does not resolve dot-imported names in the types it copies, and it
   leaves dot imports in hand-written files as they are, so a collision with a name they bring in surfaces at
   `go vet`.
-- Embedded In/Out struct fields are not flattened (rejected outright for tasks and workflows); In/Out types are
-  assumed to be declared in the api package.
 - Metric labels are assumed to be string-typed, which holds for every current metric.

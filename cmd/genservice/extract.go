@@ -46,6 +46,7 @@ type service struct {
 	hasDescription bool                  // whether definition.go declares a Description const
 	features       []feature             // declared in source order
 	structs        map[string]*structDef // In/Out and domain structs, by type name
+	nonStructs     map[string]string     // what each other type the package declares is, by type name, e.g. "an alias of x.Y"
 	fset           *token.FileSet        // for rendering value expressions back to source
 }
 
@@ -97,8 +98,9 @@ func parseService(dir string) (*service, error) {
 	}
 	fset := token.NewFileSet()
 	svc := &service{
-		structs: map[string]*structDef{},
-		fset:    fset,
+		structs:    map[string]*structDef{},
+		nonStructs: map[string]string{},
+		fset:       fset,
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
@@ -159,6 +161,10 @@ func parseService(dir string) (*service, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = validateCarriers(svc, ft)
+		if err != nil {
+			return nil, err
+		}
 		// Each field of a task's or workflow's In and Out structs is a state field
 		if ft.kind == "Task" || ft.kind == "Workflow" {
 			err := validateStateFields(svc, ft)
@@ -207,6 +213,11 @@ func collectStructs(svc *service, f *ast.File, file *fileImports) {
 			}
 			st, ok := ts.Type.(*ast.StructType)
 			if !ok {
+				if ts.Assign.IsValid() {
+					svc.nonStructs[ts.Name.Name] = "an alias of " + exprString(ts.Type)
+				} else {
+					svc.nonStructs[ts.Name.Name] = "a type defined as " + exprString(ts.Type)
+				}
 				continue
 			}
 			sd := &structDef{name: ts.Name.Name, file: file}
@@ -358,13 +369,48 @@ func jsonName(goName string, tag *ast.BasicLit) (name string, asString bool) {
 	return name, slices.Contains(strings.Split(opts, ","), "string")
 }
 
+// carrierKinds are the feature kinds that declare In and Out structs.
+var carrierKinds = map[string]bool{"Function": true, "Task": true, "Workflow": true, "OutboundEvent": true}
+
+// validateCarriers rejects an In or Out of a function, task, workflow or outbound event that is missing or is not a
+// struct declared in the api package, and such a struct with an embedded field. genservice reads only the declared
+// fields of a struct in the package, so any other carrier would generate the feature without its inputs or outputs.
+func validateCarriers(svc *service, ft feature) error {
+	if !carrierKinds[ft.kind] {
+		return nil
+	}
+	for _, side := range []string{"In", "Out"} {
+		want := ft.name + side
+		e, ok := ft.attrs[side]
+		if !ok {
+			return fmt.Errorf("%s of %s is required: declare type %s struct in this api package, with no fields if there are none, and set %s: %s{}", side, ft.name, want, side, want)
+		}
+		cl, ok := e.(*ast.CompositeLit)
+		if !ok || cl.Type == nil {
+			return fmt.Errorf("%s of %s must be a struct literal such as %s{}, of a struct declared in this api package", side, ft.name, want)
+		}
+		id, ok := cl.Type.(*ast.Ident)
+		if !ok {
+			return fmt.Errorf("%s of %s is %s{}, which is not declared in this api package: declare type %s struct here with the fields it needs, and set %s: %s{}", side, ft.name, exprString(cl.Type), want, side, want)
+		}
+		sd := svc.structs[id.Name]
+		if sd == nil {
+			if what, ok := svc.nonStructs[id.Name]; ok {
+				return fmt.Errorf("%s of %s is %s, %s: declare %s as a struct with the fields it needs (type %s struct {...})", side, ft.name, id.Name, what, id.Name, id.Name)
+			}
+			return fmt.Errorf("%s of %s is %s, which is not declared in this api package: declare type %s struct with the fields it needs", side, ft.name, id.Name, id.Name)
+		}
+		if len(sd.embedded) > 0 {
+			return fmt.Errorf("%s struct %s of %s embeds %s, whose fields genservice does not flatten: declare each field explicitly instead", side, id.Name, ft.name, sd.embedded[0])
+		}
+	}
+	return nil
+}
+
 // validateStateFields rejects a task or workflow In or Out field that cannot be carried in the flow's state as
 // the generated code reads and writes it.
 func validateStateFields(svc *service, ft feature) error {
 	for _, side := range []struct{ kind, name string }{{"input", ft.in}, {"output", ft.out}} {
-		if sd := svc.structs[side.name]; sd != nil && len(sd.embedded) > 0 {
-			return fmt.Errorf("%s struct %s of %s embeds %s: declare each state field explicitly instead", side.kind, side.name, ft.name, sd.embedded[0])
-		}
 		for _, x := range svc.fieldsOf(side.name) {
 			if x.jsonName == "" {
 				return fmt.Errorf("%s %s of %s does not marshal to JSON (it is unexported or tagged json:\"-\"), so it cannot be carried in the state; remove it", side.kind, x.goName, ft.name)

@@ -235,6 +235,17 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   named `v1`.
 - **"declare it as a named type"**: an In/Out field has a type `genservice` cannot write in generated code, such as an
   inline struct. Declare a named type in the api package and use it.
+- **"In of F is required"** or **"Out of F is required"**: a function, task, workflow or outbound event without that
+  carrier. Declare an empty struct for it in the api package, e.g. `type FIn struct{}`, and set `In: FIn{}`.
+- **"... which is not declared in this api package"**, **"an alias of ..."**, **"a type defined as ..."** or **"must
+  be a struct literal"**: an `In` or `Out` that is not a struct declared in the api package, such as another package's
+  struct, an alias, or `&FIn{}`. `genservice` could not see its fields, so the feature was generated without those
+  inputs or outputs and never received them. Declare a struct in the api package with the same fields and json tags,
+  which keeps the wire format, and set `In: FIn{}`. The feature's generated signature then gains those fields: tell
+  the user, since its handler and its callers change.
+- **"embeds ..."**: an In/Out struct with an anonymous member, whose fields `genservice` does not flatten, so they were
+  missing from the generated signature. Replace the member with its fields, declared explicitly with the json names
+  `encoding/json` gave them when flattening, and tell the user, since the signature gains them.
 
 A wrong guess that `genservice` cannot see surfaces as a compile error in a generated file at Phase 1's `go vet`, such
 as `undefined: v1`, or two packages under one name. Fix it in `definition.go` with an alias, and regenerate; never in

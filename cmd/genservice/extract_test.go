@@ -114,15 +114,18 @@ func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	assert := testarossa.For(t)
 	body := "var F = define.Function{Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles.a\",\n" +
-		"\tTimeBudget: \"5s\", LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}}\n" +
-		"var G = define.Function{Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: `1m`, LoadBalancing: define.None, Manual: false}\n" +
+		"\tTimeBudget: \"5s\", LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}, In: FIn{}, Out: FOut{}}\n" +
+		"var G = define.Function{Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: `1m`, LoadBalancing: define.None, Manual: false,\n" +
+		"\tIn: FIn{}, Out: FOut{}}\n" +
 		"var H = define.Web{Host: Hostname, Method: \"GET\", Route: \"/h\", TimeBudget: \"1.5s\", LoadBalancing: define.Default}\n" +
 		"var C = define.Config{Value: time.Duration(0), Default: \"5s\", Validation: `dur [1s,]`, Secret: true, Callback: false}\n" +
 		"var S = define.Config{Value: Policy{}, Validation: \"json\"}\n" +
 		"var M = define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{0.1, 1e3, -1, 2 * 5}, Labels: []string{\"op\"}, OTelName: \"m_seconds\", Observable: true}\n" +
 		"var N = define.Metric{Kind: \"counter\", Value: int(0)}\n" +
 		"var T = define.Ticker{Interval: \"30s\"}\n" +
-		"type Policy struct{}\n"
+		"type Policy struct{}\n" +
+		"type FIn struct{}\n" +
+		"type FOut struct{}\n"
 	svc, err := parseService(writeDefinition(t, body))
 	if !assert.NoError(err) {
 		return
@@ -202,18 +205,62 @@ func TestParseServiceRejectsStringOption(t *testing.T) {
 	}
 }
 
-// TestParseServiceRejectsEmbeddedArguments pins that a task or workflow In or Out struct may not embed another
-// struct, whose fields would not be read or written as state fields.
+// TestParseServiceRejectsEmbeddedArguments pins that the In or Out struct of a function, task, workflow or outbound
+// event may not embed another struct, whose fields genservice does not flatten into the feature's arguments.
 func TestParseServiceRejectsEmbeddedArguments(t *testing.T) {
 	assert := testarossa.For(t)
-	dir := writeDefinition(t, "var Flow = define.Workflow{Host: Hostname, Method: \"GET\", Route: \":428/flow\", In: FlowIn{}, Out: FlowOut{}}\n"+
-		"type Common struct {\n\tTenant string `json:\"tenant,omitzero\"`\n}\n"+
-		"type FlowIn struct {\n\tCommon\n}\n"+
-		"type FlowOut struct{}\n")
-	_, err := parseService(dir)
-	if assert.Error(err) {
-		assert.Contains(err.Error(), "embeds Common")
+	for _, tc := range []struct{ decl, in, out, want string }{
+		{decl: `define.Workflow{Host: Hostname, Method: "GET", Route: ":428/f", In: FIn{}, Out: FOut{}}`, in: "\tCommon\n", want: "In struct FIn of F embeds Common"},
+		{decl: `define.Task{Host: Hostname, Method: "POST", Route: ":428/f", In: FIn{}, Out: FOut{}}`, out: "\t*Common\n", want: "Out struct FOut of F embeds *Common"},
+		{decl: `define.Function{Host: Hostname, Method: "GET", Route: "/f", In: FIn{}, Out: FOut{}}`, in: "\tCommon\n\tHello int\n", want: "In struct FIn of F embeds Common"},
+		{decl: `define.OutboundEvent{Host: Hostname, Method: "POST", Route: ":417/f", In: FIn{}, Out: FOut{}}`, out: "\ttime.Time\n", want: "Out struct FOut of F embeds time.Time"},
+	} {
+		dir := writeDefinition(t, "var F = "+tc.decl+"\n"+
+			"type Common struct {\n\tTenant string `json:\"tenant,omitzero\"`\n}\n"+
+			"type FIn struct {\n"+tc.in+"}\n"+
+			"type FOut struct {\n"+tc.out+"}\n")
+		_, err := parseService(dir)
+		if assert.Error(err, tc.decl) {
+			assert.Contains(err.Error(), tc.want, tc.decl)
+		}
 	}
+}
+
+// TestParseServiceRequiresLocalCarriers pins that the In and Out of a function, task, workflow or outbound event are
+// required, and must each be a literal of a struct declared in the api package. genservice reads only the declared
+// fields of such a struct, so any other carrier would generate the feature without its inputs or outputs.
+func TestParseServiceRequiresLocalCarriers(t *testing.T) {
+	assert := testarossa.For(t)
+	decls := "type FIn struct {\n\tHello int `json:\"hello,omitzero\"`\n}\n" +
+		"type FOut struct{}\n" +
+		"type Alias = FIn\n" +
+		"type Defined FIn\n" +
+		"type Number int\n"
+	for _, tc := range []struct{ carriers, want string }{
+		{"Out: FOut{}", "In of F is required"},
+		{"In: FIn{}", "Out of F is required"},
+		{"In: time.Time{}, Out: FOut{}", "In of F is time.Time{}, which is not declared in this api package"},
+		{"In: FIn{}, Out: Alias{}", "Out of F is Alias, an alias of FIn"},
+		{"In: Defined{}, Out: FOut{}", "In of F is Defined, a type defined as FIn"},
+		{"In: Number(0), Out: FOut{}", "In of F must be a struct literal"},
+		{"In: &FIn{}, Out: FOut{}", "In of F must be a struct literal"},
+		{"In: FIn{}, Out: Missing{}", "Out of F is Missing, which is not declared in this api package"},
+	} {
+		for _, kind := range []string{
+			`define.Function{Host: Hostname, Method: "GET", Route: "/f", `,
+			`define.Task{Host: Hostname, Method: "POST", Route: ":428/f", `,
+			`define.Workflow{Host: Hostname, Method: "GET", Route: ":428/f", `,
+			`define.OutboundEvent{Host: Hostname, Method: "POST", Route: ":417/f", `,
+		} {
+			decl := kind + tc.carriers + "}"
+			_, err := parseService(writeDefinition(t, "var F = "+decl+"\n"+decls))
+			if assert.Error(err, decl) {
+				assert.Contains(err.Error(), tc.want, decl)
+			}
+		}
+	}
+	_, err := parseService(writeDefinition(t, "var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", In: FIn{Hello: 1}, Out: FOut{}}\n"+decls))
+	assert.NoError(err)
 }
 
 // TestParseServiceRejectsReservedStateNames pins that a task or workflow argument may not map to a state field
