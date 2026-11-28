@@ -294,23 +294,25 @@ func (svc *Mock) MockIdentityVerification(handler func(ctx context.Context, flow
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in creditflowapi.IdentityVerificationIn
-		f.Parse(&in)
-		identityVerified, err := handler(r.Context(), &f, in.ApplicantName, in.SSN, in.Address, in.Phone)
+		var _in creditflowapi.IdentityVerificationIn
+		_f.Parse(&_in)
+		var _out creditflowapi.IdentityVerificationOut
+		var err error
+		_out.IdentityVerified, err = handler(_r.Context(), &_f, _in.ApplicantName, _in.SSN, _in.Address, _in.Phone)
 		if err != nil {
 			return err // No trace
 		}
-		err = f.Set("identityVerified", &identityVerified)
+		err = _f.Set("identityVerified", &_out.IdentityVerified)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(creditflowapi.IdentityVerificationIn{}, creditflowapi.IdentityVerificationOut{}),
@@ -350,35 +352,37 @@ func (svc *Mock) MockCreditApproval(handler func(ctx context.Context, flow *work
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in creditflowapi.CreditApprovalIn
-		f.Parse(&in)
-		approved, creditVerified, employmentFailures, identityVerified, err := handler(r.Context(), &f, in.Applicant)
+		var _in creditflowapi.CreditApprovalIn
+		_f.Parse(&_in)
+		var _out creditflowapi.CreditApprovalOut
+		var err error
+		_out.Approved, _out.CreditVerified, _out.EmploymentFailures, _out.IdentityVerified, err = handler(_r.Context(), &_f, _in.Applicant)
 		if err != nil {
 			return err // No trace
 		}
-		err = f.Set("approved", &approved)
+		err = _f.Set("approved", &_out.Approved)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("creditVerified", &creditVerified)
+		err = _f.Set("creditVerified", &_out.CreditVerified)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("employmentFailures", &employmentFailures)
+		err = _f.Set("employmentFailures", &_out.EmploymentFailures)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("identityVerified", &identityVerified)
+		err = _f.Set("identityVerified", &_out.IdentityVerified)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(creditflowapi.CreditApprovalIn{}, creditflowapi.CreditApprovalOut{}),

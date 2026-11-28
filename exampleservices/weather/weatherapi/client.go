@@ -387,9 +387,9 @@ func (_c MulticastClient) Ask(ctx context.Context, q string) iter.Seq[*AskRespon
 
 // Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
 func (_c Executor) Answer(ctx context.Context, question string) (answer string, err error) { // MARKER: Answer
-	var out AnswerOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, Answer.Method, Answer.Route, AnswerIn{Question: question}, &out, _c.inFlow, _c.outFlow)
-	return out.Answer, err // No trace
+	var _out AnswerOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, Answer.Method, Answer.Route, AnswerIn{Question: question}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Answer, err // No trace
 }
 
 // AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
@@ -397,17 +397,17 @@ func (_c Executor) AskAgent(ctx context.Context, question string) (answer string
 	if _c.runner == nil {
 		return answer, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out AskAgentOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, AskAgent.URL(), AskAgentIn{Question: question}, &out)
-	return out.Answer, status, err
+	var _out AskAgentOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, AskAgent.URL(), AskAgentIn{Question: question}, &_out)
+	return _out.Answer, status, err
 }
 
 // AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
 func (_sg Subgraph) AskAgent(ctx context.Context, question string) (answer string, yield bool, err error) { // MARKER: AskAgent
-	var out AskAgentOut
-	yield, err = marshalSubgraph(_sg.flow, AskAgent.URL(), AskAgentIn{Question: question}, &out)
+	var _out AskAgentOut
+	yield, err = marshalSubgraph(_sg.flow, AskAgent.URL(), AskAgentIn{Question: question}, &_out)
 	if yield || err != nil {
 		return answer, yield, err
 	}
-	return out.Answer, false, nil
+	return _out.Answer, false, nil
 }

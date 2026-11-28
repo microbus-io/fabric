@@ -568,17 +568,17 @@ func (_c MulticastClient) Dashboard(ctx context.Context, method string, relative
 
 // ProcessStep is a workflow task that transforms state.
 func (_c Executor) ProcessStep(ctx context.Context, item Item) (processed bool, err error) { // MARKER: ProcessStep
-	var out ProcessStepOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProcessStep.Method, ProcessStep.Route, ProcessStepIn{Item: item}, &out, _c.inFlow, _c.outFlow)
-	return out.Processed, err // No trace
+	var _out ProcessStepOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProcessStep.Method, ProcessStep.Route, ProcessStepIn{Item: item}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Processed, err // No trace
 }
 
 // ReviewStep is a workflow task whose output reads-modifies-writes the shared "count" state field,
 // exercising the xxxOut suffix convention (Go field CountOut, JSON tag count).
 func (_c Executor) ReviewStep(ctx context.Context, count int) (countOut int, err error) { // MARKER: ReviewStep
-	var out ReviewStepOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ReviewStep.Method, ReviewStep.Route, ReviewStepIn{Count: count}, &out, _c.inFlow, _c.outFlow)
-	return out.CountOut, err // No trace
+	var _out ReviewStepOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ReviewStep.Method, ReviewStep.Route, ReviewStepIn{Count: count}, &_out, _c.inFlow, _c.outFlow)
+	return _out.CountOut, err // No trace
 }
 
 // MainFlow is the top-level workflow graph.
@@ -586,19 +586,19 @@ func (_c Executor) MainFlow(ctx context.Context, item Item) (done bool, status s
 	if _c.runner == nil {
 		return done, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out MainFlowOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, MainFlow.URL(), MainFlowIn{Item: item}, &out)
-	return out.Done, status, err
+	var _out MainFlowOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, MainFlow.URL(), MainFlowIn{Item: item}, &_out)
+	return _out.Done, status, err
 }
 
 // MainFlow is the top-level workflow graph.
 func (_sg Subgraph) MainFlow(ctx context.Context, item Item) (done bool, yield bool, err error) { // MARKER: MainFlow
-	var out MainFlowOut
-	yield, err = marshalSubgraph(_sg.flow, MainFlow.URL(), MainFlowIn{Item: item}, &out)
+	var _out MainFlowOut
+	yield, err = marshalSubgraph(_sg.flow, MainFlow.URL(), MainFlowIn{Item: item}, &_out)
 	if yield || err != nil {
 		return done, yield, err
 	}
-	return out.Done, false, nil
+	return _out.Done, false, nil
 }
 
 // OnLocalEventResponse packs the response of OnLocalEvent.

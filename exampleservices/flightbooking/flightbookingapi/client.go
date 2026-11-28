@@ -249,53 +249,53 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 
 // SearchFlights looks up the flights serving a route and seeds the candidate list for the workflow to propose.
 func (_c Executor) SearchFlights(ctx context.Context, origin string, destination string) (candidates []Flight, flightIndex int, err error) { // MARKER: SearchFlights
-	var out SearchFlightsOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, SearchFlights.Method, SearchFlights.Route, SearchFlightsIn{Origin: origin, Destination: destination}, &out, _c.inFlow, _c.outFlow)
-	return out.Candidates, out.FlightIndex, err // No trace
+	var _out SearchFlightsOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, SearchFlights.Method, SearchFlights.Route, SearchFlightsIn{Origin: origin, Destination: destination}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Candidates, _out.FlightIndex, err // No trace
 }
 
 // ProposeFlight selects the candidate at the current index, or marks the search exhausted when the list runs out.
 func (_c Executor) ProposeFlight(ctx context.Context, candidates []Flight, flightIndex int) (currentFlight Flight, exhausted bool, err error) { // MARKER: ProposeFlight
-	var out ProposeFlightOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProposeFlight.Method, ProposeFlight.Route, ProposeFlightIn{Candidates: candidates, FlightIndex: flightIndex}, &out, _c.inFlow, _c.outFlow)
-	return out.CurrentFlight, out.Exhausted, err // No trace
+	var _out ProposeFlightOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProposeFlight.Method, ProposeFlight.Route, ProposeFlightIn{Candidates: candidates, FlightIndex: flightIndex}, &_out, _c.inFlow, _c.outFlow)
+	return _out.CurrentFlight, _out.Exhausted, err // No trace
 }
 
 // AwaitDecision parks the flow on a human accept/keep-searching decision for the proposed flight and advances
 // to the next candidate when the traveler keeps searching.
 func (_c Executor) AwaitDecision(ctx context.Context, currentFlight Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) { // MARKER: AwaitDecision
-	var out AwaitDecisionOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, AwaitDecision.Method, AwaitDecision.Route, AwaitDecisionIn{CurrentFlight: currentFlight, FlightIndex: flightIndex}, &out, _c.inFlow, _c.outFlow)
-	return out.Accepted, out.FlightIndexOut, err // No trace
+	var _out AwaitDecisionOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, AwaitDecision.Method, AwaitDecision.Route, AwaitDecisionIn{CurrentFlight: currentFlight, FlightIndex: flightIndex}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Accepted, _out.FlightIndexOut, err // No trace
 }
 
 // ChooseSeat delegates seat selection for the accepted flight to the ChooseSeatAgent child workflow.
 func (_c Executor) ChooseSeat(ctx context.Context, seatPreference string, currentFlight Flight) (seat string, err error) { // MARKER: ChooseSeat
-	var out ChooseSeatOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ChooseSeat.Method, ChooseSeat.Route, ChooseSeatIn{SeatPreference: seatPreference, CurrentFlight: currentFlight}, &out, _c.inFlow, _c.outFlow)
-	return out.Seat, err // No trace
+	var _out ChooseSeatOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ChooseSeat.Method, ChooseSeat.Route, ChooseSeatIn{SeatPreference: seatPreference, CurrentFlight: currentFlight}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Seat, err // No trace
 }
 
 // ConfirmBooking finalizes the booking of the accepted flight and chosen seat into a confirmation.
 func (_c Executor) ConfirmBooking(ctx context.Context, currentFlight Flight, seat string) (confirmation string, airline string, flightNo string, err error) { // MARKER: ConfirmBooking
-	var out ConfirmBookingOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ConfirmBooking.Method, ConfirmBooking.Route, ConfirmBookingIn{CurrentFlight: currentFlight, Seat: seat}, &out, _c.inFlow, _c.outFlow)
-	return out.Confirmation, out.Airline, out.FlightNo, err // No trace
+	var _out ConfirmBookingOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ConfirmBooking.Method, ConfirmBooking.Route, ConfirmBookingIn{CurrentFlight: currentFlight, Seat: seat}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Confirmation, _out.Airline, _out.FlightNo, err // No trace
 }
 
 // NoFlights ends the workflow with a not-booked message when no flight is available or every candidate is
 // declined.
 func (_c Executor) NoFlights(ctx context.Context) (confirmation string, err error) { // MARKER: NoFlights
-	var out NoFlightsOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, NoFlights.Method, NoFlights.Route, NoFlightsIn{}, &out, _c.inFlow, _c.outFlow)
-	return out.Confirmation, err // No trace
+	var _out NoFlightsOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, NoFlights.Method, NoFlights.Route, NoFlightsIn{}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Confirmation, err // No trace
 }
 
 // PickSeat asks the LLM to choose one seat from the available list that best matches the traveler's preference.
 func (_c Executor) PickSeat(ctx context.Context, seatPreference string, availableSeats []string) (seat string, err error) { // MARKER: PickSeat
-	var out PickSeatOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, PickSeat.Method, PickSeat.Route, PickSeatIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &out, _c.inFlow, _c.outFlow)
-	return out.Seat, err // No trace
+	var _out PickSeatOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, PickSeat.Method, PickSeat.Route, PickSeatIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Seat, err // No trace
 }
 
 // BookFlight is the top-level agentic workflow. It searches the route, then loops proposing one candidate flight
@@ -305,21 +305,21 @@ func (_c Executor) BookFlight(ctx context.Context, origin string, destination st
 	if _c.runner == nil {
 		return confirmation, airline, flightNo, seat, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out BookFlightOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, BookFlight.URL(), BookFlightIn{Origin: origin, Destination: destination, SeatPreference: seatPreference}, &out)
-	return out.Confirmation, out.Airline, out.FlightNo, out.Seat, status, err
+	var _out BookFlightOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, BookFlight.URL(), BookFlightIn{Origin: origin, Destination: destination, SeatPreference: seatPreference}, &_out)
+	return _out.Confirmation, _out.Airline, _out.FlightNo, _out.Seat, status, err
 }
 
 // BookFlight is the top-level agentic workflow. It searches the route, then loops proposing one candidate flight
 // at a time and parking on a human accept/keep-searching decision via Interrupt. On acceptance it invokes the
 // ChooseSeatAgent child workflow as an isolated subgraph to pick a seat, then confirms the booking.
 func (_sg Subgraph) BookFlight(ctx context.Context, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, yield bool, err error) { // MARKER: BookFlight
-	var out BookFlightOut
-	yield, err = marshalSubgraph(_sg.flow, BookFlight.URL(), BookFlightIn{Origin: origin, Destination: destination, SeatPreference: seatPreference}, &out)
+	var _out BookFlightOut
+	yield, err = marshalSubgraph(_sg.flow, BookFlight.URL(), BookFlightIn{Origin: origin, Destination: destination, SeatPreference: seatPreference}, &_out)
 	if yield || err != nil {
 		return confirmation, airline, flightNo, seat, yield, err
 	}
-	return out.Confirmation, out.Airline, out.FlightNo, out.Seat, false, nil
+	return _out.Confirmation, _out.Airline, _out.FlightNo, _out.Seat, false, nil
 }
 
 // ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
@@ -328,18 +328,18 @@ func (_c Executor) ChooseSeatAgent(ctx context.Context, seatPreference string, a
 	if _c.runner == nil {
 		return seat, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out ChooseSeatAgentOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, ChooseSeatAgent.URL(), ChooseSeatAgentIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &out)
-	return out.Seat, status, err
+	var _out ChooseSeatAgentOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, ChooseSeatAgent.URL(), ChooseSeatAgentIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &_out)
+	return _out.Seat, status, err
 }
 
 // ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
 // natural-language preference. It is invoked as an isolated subgraph by the BookFlight workflow's ChooseSeat task.
 func (_sg Subgraph) ChooseSeatAgent(ctx context.Context, seatPreference string, availableSeats []string) (seat string, yield bool, err error) { // MARKER: ChooseSeatAgent
-	var out ChooseSeatAgentOut
-	yield, err = marshalSubgraph(_sg.flow, ChooseSeatAgent.URL(), ChooseSeatAgentIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &out)
+	var _out ChooseSeatAgentOut
+	yield, err = marshalSubgraph(_sg.flow, ChooseSeatAgent.URL(), ChooseSeatAgentIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &_out)
 	if yield || err != nil {
 		return seat, yield, err
 	}
-	return out.Seat, false, nil
+	return _out.Seat, false, nil
 }

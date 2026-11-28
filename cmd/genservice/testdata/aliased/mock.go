@@ -89,19 +89,19 @@ func (svc *Mock) MockFlow(handler func(ctx context.Context, flow *workflow.Flow,
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in aliasedapi.FlowIn
-		f.Parse(&in)
-		err := handler(r.Context(), &f, in.Addr)
+		var _in aliasedapi.FlowIn
+		_f.Parse(&_in)
+		err := handler(_r.Context(), &_f, _in.Addr)
 		if err != nil {
 			return err // No trace
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(aliasedapi.FlowIn{}, aliasedapi.FlowOut{}),

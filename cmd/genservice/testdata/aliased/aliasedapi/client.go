@@ -273,8 +273,8 @@ func (_c Executor) Flow(ctx context.Context, addr netip.Addr) (status string, er
 	if _c.runner == nil {
 		return "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out FlowOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, Flow.URL(), FlowIn{Addr: addr}, &out)
+	var _out FlowOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, Flow.URL(), FlowIn{Addr: addr}, &_out)
 	return status, err
 }
 

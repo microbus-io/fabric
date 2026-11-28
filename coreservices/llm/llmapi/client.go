@@ -444,26 +444,26 @@ func (_c Executor) InitChat(ctx context.Context, provider string, model string, 
 // and contributes the folded tool results and the new turn to items, whose append reducer adds them to the
 // conversation.
 func (_c Executor) CallLLM(ctx context.Context, provider string, model string, items []Item, toolResults []ToolResult) (itemsOut []Item, pendingToolCalls []ToolCall, turnUsage Usage, err error) { // MARKER: CallLLM
-	var out CallLLMOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, CallLLM.Method, CallLLM.Route, CallLLMIn{Provider: provider, Model: model, Items: items, ToolResults: toolResults}, &out, _c.inFlow, _c.outFlow)
-	return out.ItemsOut, out.PendingToolCalls, out.TurnUsage, err // No trace
+	var _out CallLLMOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, CallLLM.Method, CallLLM.Route, CallLLMIn{Provider: provider, Model: model, Items: items, ToolResults: toolResults}, &_out, _c.inFlow, _c.outFlow)
+	return _out.ItemsOut, _out.PendingToolCalls, _out.TurnUsage, err // No trace
 }
 
 // ProcessResponse accumulates usage and routes the loop: it fans out one ExecuteTool per pending tool
 // call, or ends the loop. It does not write the conversation - CallLLM owns the items state key.
 func (_c Executor) ProcessResponse(ctx context.Context, pendingToolCalls []ToolCall, turnUsage Usage, toolRounds int) (toolsRequested bool, toolRoundsOut int, usageOut Usage, err error) { // MARKER: ProcessResponse
-	var out ProcessResponseOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProcessResponse.Method, ProcessResponse.Route, ProcessResponseIn{PendingToolCalls: pendingToolCalls, TurnUsage: turnUsage, ToolRounds: toolRounds}, &out, _c.inFlow, _c.outFlow)
-	return out.ToolsRequested, out.ToolRoundsOut, out.UsageOut, err // No trace
+	var _out ProcessResponseOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProcessResponse.Method, ProcessResponse.Route, ProcessResponseIn{PendingToolCalls: pendingToolCalls, TurnUsage: turnUsage, ToolRounds: toolRounds}, &_out, _c.inFlow, _c.outFlow)
+	return _out.ToolsRequested, _out.ToolRoundsOut, _out.UsageOut, err // No trace
 }
 
 // ExecuteTool executes a single tool call, identified by the currentTool forEach variable, and returns
 // its result. The results of all fanned-out ExecuteTool branches are Append-reduced into the
 // toolResults state key, which the next CallLLM folds into the conversation.
 func (_c Executor) ExecuteTool(ctx context.Context, currentTool ToolCall) (toolResults []ToolResult, err error) { // MARKER: ExecuteTool
-	var out ExecuteToolOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ExecuteTool.Method, ExecuteTool.Route, ExecuteToolIn{CurrentTool: currentTool}, &out, _c.inFlow, _c.outFlow)
-	return out.ToolResults, err // No trace
+	var _out ExecuteToolOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ExecuteTool.Method, ExecuteTool.Route, ExecuteToolIn{CurrentTool: currentTool}, &_out, _c.inFlow, _c.outFlow)
+	return _out.ToolResults, err // No trace
 }
 
 // ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
@@ -471,19 +471,19 @@ func (_c Executor) ChatLoop(ctx context.Context, provider string, model string, 
 	if _c.runner == nil {
 		return itemsOut, usage, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out ChatLoopOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, ChatLoop.URL(), ChatLoopIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}, &out)
-	return out.ItemsOut, out.Usage, status, err
+	var _out ChatLoopOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, ChatLoop.URL(), ChatLoopIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}, &_out)
+	return _out.ItemsOut, _out.Usage, status, err
 }
 
 // ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
 func (_sg Subgraph) ChatLoop(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (itemsOut []Item, usage Usage, yield bool, err error) { // MARKER: ChatLoop
-	var out ChatLoopOut
-	yield, err = marshalSubgraph(_sg.flow, ChatLoop.URL(), ChatLoopIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}, &out)
+	var _out ChatLoopOut
+	yield, err = marshalSubgraph(_sg.flow, ChatLoop.URL(), ChatLoopIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}, &_out)
 	if yield || err != nil {
 		return itemsOut, usage, yield, err
 	}
-	return out.ItemsOut, out.Usage, false, nil
+	return _out.ItemsOut, _out.Usage, false, nil
 }
 
 // OnResolveProviderResponse packs the response of OnResolveProvider.

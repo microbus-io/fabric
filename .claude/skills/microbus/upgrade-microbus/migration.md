@@ -251,6 +251,11 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   features share. Rename it to the feature's name followed by `In` or `Out`, giving each sharing feature a struct of
   its own, and update the code that names the old type, which Phase 1's `go vet` lists. The wire format does not
   change, since it carries the fields, not the type's name.
+- **"becomes the parameter ..."**: an In or Out field whose name, with its leading capitals lowered, is one the
+  generated code declares (`ctx`, `err`, `svc`, `error`, `errors`, `t` and `assert` in every feature, `flow` in a task
+  or workflow, `status` and `yield` in a workflow), or that another field of the feature also lowers to, such as an `In`
+  and an `Out` both named `X`. Rename the Go field, keeping its json tag so the wire format does not change, and update
+  the code that names the old field, which Phase 1's `go vet` lists.
 - **"embeds ..."**: an In/Out struct with an anonymous member, whose fields `genservice` does not flatten, so they were
   missing from the generated signature. Replace the member with its fields, declared explicitly with the json names
   `encoding/json` gave them when flattening, and tell the user, since the signature gains them.

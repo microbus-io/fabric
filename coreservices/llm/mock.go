@@ -172,27 +172,29 @@ func (svc *Mock) MockChatLoop(handler func(ctx context.Context, flow *workflow.F
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in llmapi.ChatLoopIn
-		f.Parse(&in)
-		itemsOut, usage, err := handler(r.Context(), &f, in.Provider, in.Model, in.Items, in.ToolURLs, in.Options)
+		var _in llmapi.ChatLoopIn
+		_f.Parse(&_in)
+		var _out llmapi.ChatLoopOut
+		var err error
+		_out.ItemsOut, _out.Usage, err = handler(_r.Context(), &_f, _in.Provider, _in.Model, _in.Items, _in.ToolURLs, _in.Options)
 		if err != nil {
 			return err // No trace
 		}
-		err = f.Set("items", &itemsOut)
+		err = _f.Set("items", &_out.ItemsOut)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("usage", &usage)
+		err = _f.Set("usage", &_out.Usage)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(llmapi.ChatLoopIn{}, llmapi.ChatLoopOut{}),

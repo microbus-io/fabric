@@ -62,8 +62,8 @@ type mockView struct {
 	InType      string       // e.g. "svcapi.MainFlowIn"
 	OutType     string       // e.g. "svcapi.MainFlowOut"
 	HandlerSig  string       // typed handler func signature
-	HandlerArgs string       // ", in.Item, in.Count"
-	HandlerOut  string       // "done, err"
+	HandlerArgs string       // ", _in.Item, _in.Count"
+	HandlerOut  string       // "_out.Done, err"
 	StateWrites []stateWrite // the handler's outputs, written to the flow's state
 
 	// Test-only.
@@ -253,17 +253,17 @@ func graphMock(name, apiPkg, inName, outName string, in, out []fieldDef) *mockVi
 
 	var hargs strings.Builder
 	for _, x := range in {
-		fmt.Fprintf(&hargs, ", in.%s", x.goName)
+		fmt.Fprintf(&hargs, ", _in.%s", x.goName)
 	}
 	mv.HandlerArgs = hargs.String()
 
 	var outNames []string
 	for _, x := range out {
-		outNames = append(outNames, lowerFirst(x.goName))
+		outNames = append(outNames, "_out."+x.goName)
 	}
 	mv.HandlerOut = strings.Join(append(append([]string{}, outNames...), "err"), ", ")
 
-	mv.StateWrites = stateWrites(out, func(x fieldDef) string { return "&" + lowerFirst(x.goName) })
+	mv.StateWrites = stateWrites(out, func(x fieldDef) string { return "&_out." + x.goName })
 	return mv
 }
 

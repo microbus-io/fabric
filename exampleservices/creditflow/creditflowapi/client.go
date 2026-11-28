@@ -264,23 +264,23 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 // SubmitCreditApplication receives a credit application and unpacks the applicant into individual workflow
 // state fields.
 func (_c Executor) SubmitCreditApplication(ctx context.Context, applicant Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) { // MARKER: SubmitCreditApplication
-	var out SubmitCreditApplicationOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, SubmitCreditApplication.Method, SubmitCreditApplication.Route, SubmitCreditApplicationIn{Applicant: applicant}, &out, _c.inFlow, _c.outFlow)
-	return out.ApplicantName, out.SSN, out.Address, out.Phone, out.Employers, out.CreditScore, err // No trace
+	var _out SubmitCreditApplicationOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, SubmitCreditApplication.Method, SubmitCreditApplication.Route, SubmitCreditApplicationIn{Applicant: applicant}, &_out, _c.inFlow, _c.outFlow)
+	return _out.ApplicantName, _out.SSN, _out.Address, _out.Phone, _out.Employers, _out.CreditScore, err // No trace
 }
 
 // VerifyCredit checks the applicant's credit score.
 func (_c Executor) VerifyCredit(ctx context.Context, creditScore int) (creditVerified bool, err error) { // MARKER: VerifyCredit
-	var out VerifyCreditOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyCredit.Method, VerifyCredit.Route, VerifyCreditIn{CreditScore: creditScore}, &out, _c.inFlow, _c.outFlow)
-	return out.CreditVerified, err // No trace
+	var _out VerifyCreditOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyCredit.Method, VerifyCredit.Route, VerifyCreditIn{CreditScore: creditScore}, &_out, _c.inFlow, _c.outFlow)
+	return _out.CreditVerified, err // No trace
 }
 
 // VerifyEmployment checks the applicant's employment status.
 func (_c Executor) VerifyEmployment(ctx context.Context, applicantName string, employerName string) (employmentFailuresOut int, err error) { // MARKER: VerifyEmployment
-	var out VerifyEmploymentOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyEmployment.Method, VerifyEmployment.Route, VerifyEmploymentIn{ApplicantName: applicantName, EmployerName: employerName}, &out, _c.inFlow, _c.outFlow)
-	return out.EmploymentFailuresOut, err // No trace
+	var _out VerifyEmploymentOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyEmployment.Method, VerifyEmployment.Route, VerifyEmploymentIn{ApplicantName: applicantName, EmployerName: employerName}, &_out, _c.inFlow, _c.outFlow)
+	return _out.EmploymentFailuresOut, err // No trace
 }
 
 // InitIdentityVerification is the entry point for the identity verification subgraph.
@@ -291,67 +291,67 @@ func (_c Executor) InitIdentityVerification(ctx context.Context, applicantName s
 
 // VerifySSN checks the applicant's SSN.
 func (_c Executor) VerifySSN(ctx context.Context, ssn string) (ssnVerified bool, err error) { // MARKER: VerifySSN
-	var out VerifySSNOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifySSN.Method, VerifySSN.Route, VerifySSNIn{SSN: ssn}, &out, _c.inFlow, _c.outFlow)
-	return out.SsnVerified, err // No trace
+	var _out VerifySSNOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifySSN.Method, VerifySSN.Route, VerifySSNIn{SSN: ssn}, &_out, _c.inFlow, _c.outFlow)
+	return _out.SsnVerified, err // No trace
 }
 
 // VerifyAddress checks the applicant's address.
 func (_c Executor) VerifyAddress(ctx context.Context, address string) (addressVerified bool, err error) { // MARKER: VerifyAddress
-	var out VerifyAddressOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyAddress.Method, VerifyAddress.Route, VerifyAddressIn{Address: address}, &out, _c.inFlow, _c.outFlow)
-	return out.AddressVerified, err // No trace
+	var _out VerifyAddressOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyAddress.Method, VerifyAddress.Route, VerifyAddressIn{Address: address}, &_out, _c.inFlow, _c.outFlow)
+	return _out.AddressVerified, err // No trace
 }
 
 // VerifyPhoneNumber checks the applicant's phone number.
 func (_c Executor) VerifyPhoneNumber(ctx context.Context, phone string) (phoneVerified bool, err error) { // MARKER: VerifyPhoneNumber
-	var out VerifyPhoneNumberOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyPhoneNumber.Method, VerifyPhoneNumber.Route, VerifyPhoneNumberIn{Phone: phone}, &out, _c.inFlow, _c.outFlow)
-	return out.PhoneVerified, err // No trace
+	var _out VerifyPhoneNumberOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, VerifyPhoneNumber.Method, VerifyPhoneNumber.Route, VerifyPhoneNumberIn{Phone: phone}, &_out, _c.inFlow, _c.outFlow)
+	return _out.PhoneVerified, err // No trace
 }
 
 // IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.
 func (_c Executor) IdentityDecision(ctx context.Context, ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool, err error) { // MARKER: IdentityDecision
-	var out IdentityDecisionOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, IdentityDecision.Method, IdentityDecision.Route, IdentityDecisionIn{SsnVerified: ssnVerified, AddressVerified: addressVerified, PhoneVerified: phoneVerified}, &out, _c.inFlow, _c.outFlow)
-	return out.IdentityVerified, err // No trace
+	var _out IdentityDecisionOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, IdentityDecision.Method, IdentityDecision.Route, IdentityDecisionIn{SsnVerified: ssnVerified, AddressVerified: addressVerified, PhoneVerified: phoneVerified}, &_out, _c.inFlow, _c.outFlow)
+	return _out.IdentityVerified, err // No trace
 }
 
 // RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.
 func (_c Executor) RunIdentityVerification(ctx context.Context, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) { // MARKER: RunIdentityVerification
-	var out RunIdentityVerificationOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, RunIdentityVerification.Method, RunIdentityVerification.Route, RunIdentityVerificationIn{ApplicantName: applicantName, SSN: ssn, Address: address, Phone: phone}, &out, _c.inFlow, _c.outFlow)
-	return out.IdentityVerified, err // No trace
+	var _out RunIdentityVerificationOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, RunIdentityVerification.Method, RunIdentityVerification.Route, RunIdentityVerificationIn{ApplicantName: applicantName, SSN: ssn, Address: address, Phone: phone}, &_out, _c.inFlow, _c.outFlow)
+	return _out.IdentityVerified, err // No trace
 }
 
 // RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.
 func (_c Executor) RequestMoreInfo(ctx context.Context, reviewAttempts int) (reviewAttemptsOut int, err error) { // MARKER: RequestMoreInfo
-	var out RequestMoreInfoOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, RequestMoreInfo.Method, RequestMoreInfo.Route, RequestMoreInfoIn{ReviewAttempts: reviewAttempts}, &out, _c.inFlow, _c.outFlow)
-	return out.ReviewAttemptsOut, err // No trace
+	var _out RequestMoreInfoOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, RequestMoreInfo.Method, RequestMoreInfo.Route, RequestMoreInfoIn{ReviewAttempts: reviewAttempts}, &_out, _c.inFlow, _c.outFlow)
+	return _out.ReviewAttemptsOut, err // No trace
 }
 
 // ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
 // it requests more info up to 2 times before deciding; scores of 580+ are approved and below 550 are
 // rejected.
 func (_c Executor) ReviewCredit(ctx context.Context, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) { // MARKER: ReviewCredit
-	var out ReviewCreditOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ReviewCredit.Method, ReviewCredit.Route, ReviewCreditIn{CreditScore: creditScore, CreditVerified: creditVerified, ReviewAttempts: reviewAttempts}, &out, _c.inFlow, _c.outFlow)
-	return out.CreditVerifiedOut, err // No trace
+	var _out ReviewCreditOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ReviewCredit.Method, ReviewCredit.Route, ReviewCreditIn{CreditScore: creditScore, CreditVerified: creditVerified, ReviewAttempts: reviewAttempts}, &_out, _c.inFlow, _c.outFlow)
+	return _out.CreditVerifiedOut, err // No trace
 }
 
 // HandleCreditError handles a credit verification error by setting creditVerified to false.
 func (_c Executor) HandleCreditError(ctx context.Context, onErr *errors.TracedError) (creditVerified bool, err error) { // MARKER: HandleCreditError
-	var out HandleCreditErrorOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, HandleCreditError.Method, HandleCreditError.Route, HandleCreditErrorIn{OnErr: onErr}, &out, _c.inFlow, _c.outFlow)
-	return out.CreditVerified, err // No trace
+	var _out HandleCreditErrorOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, HandleCreditError.Method, HandleCreditError.Route, HandleCreditErrorIn{OnErr: onErr}, &_out, _c.inFlow, _c.outFlow)
+	return _out.CreditVerified, err // No trace
 }
 
 // Decision determines whether to approve the credit application based on verification results.
 func (_c Executor) Decision(ctx context.Context, creditVerified bool, employmentFailures int, identityVerified bool) (approved bool, err error) { // MARKER: Decision
-	var out DecisionOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, Decision.Method, Decision.Route, DecisionIn{CreditVerified: creditVerified, EmploymentFailures: employmentFailures, IdentityVerified: identityVerified}, &out, _c.inFlow, _c.outFlow)
-	return out.Approved, err // No trace
+	var _out DecisionOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, Decision.Method, Decision.Route, DecisionIn{CreditVerified: creditVerified, EmploymentFailures: employmentFailures, IdentityVerified: identityVerified}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Approved, err // No trace
 }
 
 // IdentityVerification defines the workflow graph for the identity verification process.
@@ -359,19 +359,19 @@ func (_c Executor) IdentityVerification(ctx context.Context, applicantName strin
 	if _c.runner == nil {
 		return identityVerified, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out IdentityVerificationOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, IdentityVerification.URL(), IdentityVerificationIn{ApplicantName: applicantName, SSN: ssn, Address: address, Phone: phone}, &out)
-	return out.IdentityVerified, status, err
+	var _out IdentityVerificationOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, IdentityVerification.URL(), IdentityVerificationIn{ApplicantName: applicantName, SSN: ssn, Address: address, Phone: phone}, &_out)
+	return _out.IdentityVerified, status, err
 }
 
 // IdentityVerification defines the workflow graph for the identity verification process.
 func (_sg Subgraph) IdentityVerification(ctx context.Context, applicantName string, ssn string, address string, phone string) (identityVerified bool, yield bool, err error) { // MARKER: IdentityVerification
-	var out IdentityVerificationOut
-	yield, err = marshalSubgraph(_sg.flow, IdentityVerification.URL(), IdentityVerificationIn{ApplicantName: applicantName, SSN: ssn, Address: address, Phone: phone}, &out)
+	var _out IdentityVerificationOut
+	yield, err = marshalSubgraph(_sg.flow, IdentityVerification.URL(), IdentityVerificationIn{ApplicantName: applicantName, SSN: ssn, Address: address, Phone: phone}, &_out)
 	if yield || err != nil {
 		return identityVerified, yield, err
 	}
-	return out.IdentityVerified, false, nil
+	return _out.IdentityVerified, false, nil
 }
 
 // CreditApproval defines the workflow graph for the full credit approval process.
@@ -379,17 +379,17 @@ func (_c Executor) CreditApproval(ctx context.Context, applicant Applicant) (app
 	if _c.runner == nil {
 		return approved, creditVerified, employmentFailures, identityVerified, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out CreditApprovalOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, CreditApproval.URL(), CreditApprovalIn{Applicant: applicant}, &out)
-	return out.Approved, out.CreditVerified, out.EmploymentFailures, out.IdentityVerified, status, err
+	var _out CreditApprovalOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, CreditApproval.URL(), CreditApprovalIn{Applicant: applicant}, &_out)
+	return _out.Approved, _out.CreditVerified, _out.EmploymentFailures, _out.IdentityVerified, status, err
 }
 
 // CreditApproval defines the workflow graph for the full credit approval process.
 func (_sg Subgraph) CreditApproval(ctx context.Context, applicant Applicant) (approved bool, creditVerified bool, employmentFailures int, identityVerified bool, yield bool, err error) { // MARKER: CreditApproval
-	var out CreditApprovalOut
-	yield, err = marshalSubgraph(_sg.flow, CreditApproval.URL(), CreditApprovalIn{Applicant: applicant}, &out)
+	var _out CreditApprovalOut
+	yield, err = marshalSubgraph(_sg.flow, CreditApproval.URL(), CreditApprovalIn{Applicant: applicant}, &_out)
 	if yield || err != nil {
 		return approved, creditVerified, employmentFailures, identityVerified, yield, err
 	}
-	return out.Approved, out.CreditVerified, out.EmploymentFailures, out.IdentityVerified, false, nil
+	return _out.Approved, _out.CreditVerified, _out.EmploymentFailures, _out.IdentityVerified, false, nil
 }

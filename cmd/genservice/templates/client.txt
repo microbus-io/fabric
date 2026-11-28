@@ -452,9 +452,9 @@ func (_res *{{.Name}}Response) Get() ({{.Returns}}err error) { // MARKER: {{.Nam
 }
 
 {{end}}{{end}}{{range .Tasks}}{{.DocComment}}func (_c Executor) {{.Name}}(ctx context.Context{{.Params}}) ({{.Returns}}err error) { // MARKER: {{.Name}}
-{{if .HasOut}}	var out {{.Out}}
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, {{.Name}}.Method, {{.Name}}.Route, {{.InLit}}, &out, _c.inFlow, _c.outFlow)
-	return {{.Dot "out"}}err // No trace
+{{if .HasOut}}	var _out {{.Out}}
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, {{.Name}}.Method, {{.Name}}.Route, {{.InLit}}, &_out, _c.inFlow, _c.outFlow)
+	return {{.Dot "_out"}}err // No trace
 {{else}}	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, {{.Name}}.Method, {{.Name}}.Route, {{.InLit}}, nil, _c.inFlow, _c.outFlow)
 	return err // No trace
 {{end}}}
@@ -463,19 +463,19 @@ func (_res *{{.Name}}Response) Get() ({{.Returns}}err error) { // MARKER: {{.Nam
 	if _c.runner == nil {
 		return {{.Zeros}}"", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out {{.Out}}
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, {{.Name}}.URL(), {{.InLit}}, &out)
-	return {{.Dot "out"}}status, err
+	var _out {{.Out}}
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, {{.Name}}.URL(), {{.InLit}}, &_out)
+	return {{.Dot "_out"}}status, err
 }
 
 {{.DocComment}}func (_sg Subgraph) {{.Name}}(ctx context.Context{{.Params}}) ({{.Returns}}yield bool, err error) { // MARKER: {{.Name}}
-{{if .HasOut}}	var out {{.Out}}
-	yield, err = marshalSubgraph(_sg.flow, {{.Name}}.URL(), {{.InLit}}, &out)
+{{if .HasOut}}	var _out {{.Out}}
+	yield, err = marshalSubgraph(_sg.flow, {{.Name}}.URL(), {{.InLit}}, &_out)
 {{else}}	yield, err = marshalSubgraph(_sg.flow, {{.Name}}.URL(), {{.InLit}}, nil)
 {{end}}	if yield || err != nil {
 		return {{.Zeros}}yield, err
 	}
-	return {{.Dot "out"}}false, nil
+	return {{.Dot "_out"}}false, nil
 }
 
 {{end}}{{range .OutboundEvents}}// {{.Name}}Response packs the response of {{.Name}}.

@@ -394,6 +394,30 @@ test once declared, can shadow what the subtest needs: a field `Time` declared `
 package from the next line, and fields named `T`, `Assert`, `Mock` or `Err` collide with the template's own names.
 Reading the fields through `in` names nothing after them. The test file imports the package of the In struct for it.
 
+## A field's parameter name is its own
+
+Each In and Out field becomes a parameter or result named `lowerFirst(goName)` (`CreditScore` is `creditScore`, `OK`
+is `ok`) in every generated signature: the client stubs, the `ToDo` interface, the mock and the `service.go` handler.
+Nothing else may take that name where the parameters are in scope, and two rules keep it so.
+
+The locals a template declares beside the parameters start with an underscore (`_in`, `_out`, `_f`, `_w`, `_r`),
+which no name derived from an exported field does. The workflow-graph mock assigns the handler's outputs into the
+fields of one `_out` struct of the Out type: locals named after the outputs, even prefixed, would collide with the
+mock's own locals, since an output `F` would become `_f`.
+
+`validateParamNames` rejects the names the generated code cannot give up, by feature kind:
+
+- `ctx` and `err`, the first parameter and the last result of every signature;
+- `svc`, the receiver of every `Service` and `Mock` method, which an outbound event reserves for its sinks' handlers;
+- `error` and `errors`, so a generated body can always name the type and the package;
+- `t` and `assert`, the `*testing.T` and asserter of the `service_test.go` scaffold, whose example passes the inputs as
+  placeholder arguments and assigns the outputs with `:=` beside them;
+- `flow`, the second parameter of a task's handler and of a workflow's graph mock;
+- `status` and `yield`, the fixed results of a workflow's `Executor` and `Subgraph`.
+
+It also rejects two fields of one feature that lower to the same name, such as an `In` field `X` beside an `Out` field
+`X`, or `OK` beside `Ok`. A field renamed for either rule keeps its json tag, so the wire format does not change.
+
 ## The workflow-graph mock variant
 
 A workflow's `Mock` cannot simply call the user's handler the way a function mock does, because callers do not

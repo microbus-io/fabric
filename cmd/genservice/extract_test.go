@@ -391,6 +391,60 @@ func TestParseServiceRequiresLocalCarriers(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestParseServiceRejectsReservedParamNames pins that a field may not become a parameter whose name the generated
+// code of its feature already declares, or that another of its fields becomes.
+func TestParseServiceRejectsReservedParamNames(t *testing.T) {
+	assert := testarossa.For(t)
+	kinds := map[string]string{
+		"Function":      `define.Function{Host: Hostname, Method: "GET", Route: "/f", In: FIn{}, Out: FOut{}}`,
+		"Task":          `define.Task{Host: Hostname, Method: "POST", Route: ":428/f", In: FIn{}, Out: FOut{}}`,
+		"Workflow":      `define.Workflow{Host: Hostname, Method: "GET", Route: ":428/f", In: FIn{}, Out: FOut{}}`,
+		"OutboundEvent": `define.OutboundEvent{Host: Hostname, Method: "POST", Route: ":417/f", In: FIn{}, Out: FOut{}}`,
+	}
+	parse := func(kind, in, out string) error {
+		body := "var F = " + kinds[kind] + "\n" +
+			"type FIn struct {\n" + in + "}\n" +
+			"type FOut struct {\n" + out + "}\n"
+		_, err := parseService(writeDefinition(t, body))
+		return err
+	}
+	for kind := range kinds {
+		for _, name := range []string{"Ctx", "CTX", "Err", "Svc", "Error", "Errors", "T", "Assert", "Flow", "Status", "Yield"} {
+			rejected := map[string]bool{"Flow": kind == "Task" || kind == "Workflow", "Status": kind == "Workflow", "Yield": kind == "Workflow"}
+			want, ok := rejected[name]
+			if !ok {
+				want = true
+			}
+			field := "\t" + name + " int `json:\"a,omitzero\"`\n"
+			for _, side := range []string{"In", "Out"} {
+				var err error
+				if side == "In" {
+					err = parse(kind, field, "")
+				} else {
+					err = parse(kind, "", field)
+				}
+				if want {
+					if assert.Error(err, kind, side, name) {
+						assert.Contains(err.Error(), side+" field "+name+" of F becomes the parameter "+lowerFirst(name), kind)
+					}
+				} else {
+					assert.NoError(err, kind, side, name)
+				}
+			}
+		}
+		err := parse(kind, "\tX int `json:\"x,omitzero\"`\n", "\tX int `json:\"x,omitzero\"`\n")
+		if assert.Error(err, kind) {
+			assert.Contains(err.Error(), "Out field X of F becomes the parameter x, as In field X does", kind)
+		}
+		err = parse(kind, "\tOK int `json:\"a,omitzero\"`\n\tOk int `json:\"b,omitzero\"`\n", "")
+		if assert.Error(err, kind) {
+			assert.Contains(err.Error(), "In field Ok of F becomes the parameter ok, as In field OK does", kind)
+		}
+		err = parse(kind, "\tX int `json:\"x,omitzero\"`\n", "\tXOut int `json:\"x,omitzero\"`\n")
+		assert.NoError(err, kind)
+	}
+}
+
 // TestParseServiceRejectsReservedStateNames pins that a task or workflow argument may not map to a state field
 // whose name the engine refuses to write.
 func TestParseServiceRejectsReservedStateNames(t *testing.T) {

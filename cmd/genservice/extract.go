@@ -170,6 +170,10 @@ func parseService(dir string) (*service, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = validateParamNames(svc, ft)
+		if err != nil {
+			return nil, err
+		}
 		// Each field of a task's or workflow's In and Out structs is a state field
 		if ft.kind == "Task" || ft.kind == "Workflow" {
 			err := validateStateFields(svc, ft)
@@ -179,6 +183,40 @@ func parseService(dir string) (*service, error) {
 		}
 	}
 	return svc, nil
+}
+
+// reservedParams maps a feature kind to the names its generated code declares beside the parameters and results
+// its fields become: the fixed parameters and results of its signatures, the svc receiver, the error type and
+// package, and the t and assert of a test.
+var reservedParams = map[string][]string{
+	"Function":      {"ctx", "err", "svc", "error", "errors", "t", "assert"},
+	"OutboundEvent": {"ctx", "err", "svc", "error", "errors", "t", "assert"},
+	"Task":          {"ctx", "err", "svc", "error", "errors", "t", "assert", "flow"},
+	"Workflow":      {"ctx", "err", "svc", "error", "errors", "t", "assert", "flow", "status", "yield"},
+}
+
+// validateParamNames rejects a field of a feature's In or Out whose parameter name, its Go name with the leading
+// capitals lowered, is reserved for the feature's kind or is the parameter name of another of its fields.
+func validateParamNames(svc *service, ft feature) error {
+	reserved := reservedParams[ft.kind]
+	if reserved == nil {
+		return nil
+	}
+	seen := map[string]string{}
+	for _, side := range []struct{ kind, typ string }{{"In", ft.in}, {"Out", ft.out}} {
+		for _, x := range svc.fieldsOf(side.typ) {
+			name := lowerFirst(x.goName)
+			field := side.kind + " field " + x.goName
+			if slices.Contains(reserved, name) {
+				return fmt.Errorf("%s of %s becomes the parameter %s, a name the generated code of %s already declares: rename the Go field, keeping its json tag so the wire name does not change", field, ft.name, name, ft.name)
+			}
+			if other, ok := seen[name]; ok {
+				return fmt.Errorf("%s of %s becomes the parameter %s, as %s does: rename one of the Go fields, keeping its json tag so the wire name does not change", field, ft.name, name, other)
+			}
+			seen[name] = field
+		}
+	}
+	return nil
 }
 
 // validateDurations rejects a TimeBudget or Interval that time.ParseDuration does not accept or that is not

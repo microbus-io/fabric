@@ -192,27 +192,29 @@ func (svc *Mock) MockMainFlow(handler func(ctx context.Context, flow *workflow.F
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in svcapi.MainFlowIn
-		f.Parse(&in)
-		done, since, err := handler(r.Context(), &f, in.Item, in.Pet)
+		var _in svcapi.MainFlowIn
+		_f.Parse(&_in)
+		var _out svcapi.MainFlowOut
+		var err error
+		_out.Done, _out.Since, err = handler(_r.Context(), &_f, _in.Item, _in.Pet)
 		if err != nil {
 			return err // No trace
 		}
-		err = f.Set("done", &done)
+		err = _f.Set("done", &_out.Done)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("since", &since)
+		err = _f.Set("since", &_out.Since)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(svcapi.MainFlowIn{}, svcapi.MainFlowOut{}),

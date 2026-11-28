@@ -498,9 +498,9 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 // RunSupport is the single task of the Support workflow. It runs llm.core's ChatLoop as a subgraph with the
 // Balance and Transactions tools and parses the model's final message into the structured verdict.
 func (_c Executor) RunSupport(ctx context.Context, query string) (advice string, blockCard bool, risk int, err error) { // MARKER: RunSupport
-	var out RunSupportOut
-	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, RunSupport.Method, RunSupport.Route, RunSupportIn{Query: query}, &out, _c.inFlow, _c.outFlow)
-	return out.Advice, out.BlockCard, out.Risk, err // No trace
+	var _out RunSupportOut
+	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, RunSupport.Method, RunSupport.Route, RunSupportIn{Query: query}, &_out, _c.inFlow, _c.outFlow)
+	return _out.Advice, _out.BlockCard, _out.Risk, err // No trace
 }
 
 // Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
@@ -512,9 +512,9 @@ func (_c Executor) Support(ctx context.Context, query string) (advice string, bl
 	if _c.runner == nil {
 		return advice, blockCard, risk, "", errors.New("workflow runner not set, use WithWorkflowRunner")
 	}
-	var out SupportOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, Support.URL(), SupportIn{Query: query}, &out)
-	return out.Advice, out.BlockCard, out.Risk, status, err
+	var _out SupportOut
+	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, Support.URL(), SupportIn{Query: query}, &_out)
+	return _out.Advice, _out.BlockCard, _out.Risk, status, err
 }
 
 // Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
@@ -523,10 +523,10 @@ func (_c Executor) Support(ctx context.Context, query string) (advice string, bl
 // synchronous call because the multi-turn agent conversation routinely exceeds a single request's time budget;
 // each turn is its own durable, independently-budgeted foreman step.
 func (_sg Subgraph) Support(ctx context.Context, query string) (advice string, blockCard bool, risk int, yield bool, err error) { // MARKER: Support
-	var out SupportOut
-	yield, err = marshalSubgraph(_sg.flow, Support.URL(), SupportIn{Query: query}, &out)
+	var _out SupportOut
+	yield, err = marshalSubgraph(_sg.flow, Support.URL(), SupportIn{Query: query}, &_out)
 	if yield || err != nil {
 		return advice, blockCard, risk, yield, err
 	}
-	return out.Advice, out.BlockCard, out.Risk, false, nil
+	return _out.Advice, _out.BlockCard, _out.Risk, false, nil
 }

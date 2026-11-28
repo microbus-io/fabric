@@ -171,31 +171,33 @@ func (svc *Mock) MockSupport(handler func(ctx context.Context, flow *workflow.Fl
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in banksupportapi.SupportIn
-		f.Parse(&in)
-		advice, blockCard, risk, err := handler(r.Context(), &f, in.Query)
+		var _in banksupportapi.SupportIn
+		_f.Parse(&_in)
+		var _out banksupportapi.SupportOut
+		var err error
+		_out.Advice, _out.BlockCard, _out.Risk, err = handler(_r.Context(), &_f, _in.Query)
 		if err != nil {
 			return err // No trace
 		}
-		err = f.Set("advice", &advice)
+		err = _f.Set("advice", &_out.Advice)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("blockCard", &blockCard)
+		err = _f.Set("blockCard", &_out.BlockCard)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("risk", &risk)
+		err = _f.Set("risk", &_out.Risk)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(banksupportapi.SupportIn{}, banksupportapi.SupportOut{}),

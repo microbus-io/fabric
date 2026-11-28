@@ -188,35 +188,37 @@ func (svc *Mock) MockBookFlight(handler func(ctx context.Context, flow *workflow
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in flightbookingapi.BookFlightIn
-		f.Parse(&in)
-		confirmation, airline, flightNo, seat, err := handler(r.Context(), &f, in.Origin, in.Destination, in.SeatPreference)
+		var _in flightbookingapi.BookFlightIn
+		_f.Parse(&_in)
+		var _out flightbookingapi.BookFlightOut
+		var err error
+		_out.Confirmation, _out.Airline, _out.FlightNo, _out.Seat, err = handler(_r.Context(), &_f, _in.Origin, _in.Destination, _in.SeatPreference)
 		if err != nil {
 			return err // No trace
 		}
-		err = f.Set("confirmation", &confirmation)
+		err = _f.Set("confirmation", &_out.Confirmation)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("airline", &airline)
+		err = _f.Set("airline", &_out.Airline)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("flightNo", &flightNo)
+		err = _f.Set("flightNo", &_out.FlightNo)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		err = f.Set("seat", &seat)
+		err = _f.Set("seat", &_out.Seat)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(flightbookingapi.BookFlightIn{}, flightbookingapi.BookFlightOut{}),
@@ -256,23 +258,25 @@ func (svc *Mock) MockChooseSeatAgent(handler func(ctx context.Context, flow *wor
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
-	err := svc.Subscribe(mockName, func(w http.ResponseWriter, r *http.Request) error {
-		var f workflow.Flow
-		if err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&f)); err != nil {
+	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
+		var _f workflow.Flow
+		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
 			return errors.Trace(err)
 		}
-		var in flightbookingapi.ChooseSeatAgentIn
-		f.Parse(&in)
-		seat, err := handler(r.Context(), &f, in.SeatPreference, in.AvailableSeats)
+		var _in flightbookingapi.ChooseSeatAgentIn
+		_f.Parse(&_in)
+		var _out flightbookingapi.ChooseSeatAgentOut
+		var err error
+		_out.Seat, err = handler(_r.Context(), &_f, _in.SeatPreference, _in.AvailableSeats)
 		if err != nil {
 			return err // No trace
 		}
-		err = f.Set("seat", &seat)
+		err = _f.Set("seat", &_out.Seat)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
+		_w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(_w).Encode(workflow.ResultCarrier(&_f))
 	},
 		sub.At("POST", mockRoute),
 		sub.Task(flightbookingapi.ChooseSeatAgentIn{}, flightbookingapi.ChooseSeatAgentOut{}),
