@@ -24,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/embedder/embedderapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -53,8 +54,8 @@ func TestEmbedder_Mock(t *testing.T) {
 		mock.MockEmbed(func(ctx context.Context, text string) (vector []float64, err error) {
 			return
 		})
-		var text string
-		_, err := mock.Embed(ctx, text)
+		var in embedderapi.EmbedIn
+		_, err := mock.Embed(ctx, in.Text)
 		assert.NoError(err)
 	})
 
@@ -64,9 +65,8 @@ func TestEmbedder_Mock(t *testing.T) {
 		mock.MockSimilarity(func(ctx context.Context, a string, b string) (score float64, err error) {
 			return
 		})
-		var a string
-		var b string
-		_, err := mock.Similarity(ctx, a, b)
+		var in embedderapi.SimilarityIn
+		_, err := mock.Similarity(ctx, in.A, in.B)
 		assert.NoError(err)
 	})
 

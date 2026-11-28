@@ -25,6 +25,7 @@ import (
 
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
+	"github.com/microbus-io/fabric/exampleservices/chatbox/chatboxapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -54,11 +55,8 @@ func TestChatbox_Mock(t *testing.T) {
 		mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		var model string
-		var items []llmapi.Item
-		var tools []llmapi.Tool
-		var options *llmapi.TurnOptions
-		_, _, _, err := mock.Turn(ctx, model, items, tools, options)
+		var in chatboxapi.TurnIn
+		_, _, _, err := mock.Turn(ctx, in.Model, in.Items, in.Tools, in.Options)
 		assert.NoError(err)
 	})
 

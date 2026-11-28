@@ -11,6 +11,8 @@ import (
 
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
+	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
@@ -42,10 +44,8 @@ func TestAliased_Mock(t *testing.T) {
 		mock.MockWait(func(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) (at time.Time, span *trace.Span, err error) {
 			return
 		})
-		var delay time.Duration
-		var claims jwt.MapClaims
-		var doc *yaml.Node
-		_, _, err := mock.Wait(ctx, delay, claims, doc)
+		var in aliasedapi.WaitIn
+		_, _, err := mock.Wait(ctx, in.Delay, in.Claims, in.Doc)
 		assert.NoError(err)
 	})
 
@@ -67,8 +67,8 @@ func TestAliased_Mock(t *testing.T) {
 		mock.MockOnTock(func(ctx context.Context, origin u.URL) (delay time.Duration, err error) {
 			return
 		})
-		var origin u.URL
-		_, err := mock.OnTock(ctx, origin)
+		var in src.OnTockIn
+		_, err := mock.OnTock(ctx, in.Origin)
 		assert.NoError(err)
 	})
 

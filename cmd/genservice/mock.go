@@ -60,14 +60,15 @@ type mockView struct {
 	APIPkg      string       // api package alias, for the synthetic task's In/Out references
 	KebabRoute  string       // kebab-cased name, for the synthetic mock route
 	InType      string       // e.g. "svcapi.MainFlowIn"
+	OutType     string       // e.g. "svcapi.MainFlowOut"
 	HandlerSig  string       // typed handler func signature
 	HandlerArgs string       // ", in.Item, in.Count"
 	HandlerOut  string       // "done, err"
 	StateWrites []stateWrite // the handler's outputs, written to the flow's state
 
 	// Test-only.
-	TestVarDecls []paramDecl // locals to declare before a standard subtest call
-	TestArgs     string      // standard subtest call args, e.g. "ctx, nil, item"
+	TestVarDecls []paramDecl // locals to declare before a standard subtest call: the zero In struct, if any
+	TestArgs     string      // standard subtest call args, e.g. "ctx, nil, in.Item"
 	TestLHS      string      // standard subtest assignment LHS, e.g. "_, err"
 }
 
@@ -131,28 +132,28 @@ func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource fun
 	for _, f := range svc.features {
 		switch f.kind {
 		case "Function":
-			funcs = append(funcs, withPkg(standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
+			funcs = append(funcs, withPkg(standardMock(f.name, f.name, svc.apiPkg, svc.apiPkg+"."+f.in, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "Web":
 			webs = append(webs, &mockView{Name: f.name, Marker: f.name, Kind: "web"})
 		case "Task":
-			tasks = append(tasks, withPkg(standardMock(f.name, f.name, svc.apiPkg, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
+			tasks = append(tasks, withPkg(standardMock(f.name, f.name, svc.apiPkg, svc.apiPkg+"."+f.in, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "Workflow":
-			workflows = append(workflows, withPkg(graphMock(f.name, svc.apiPkg, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
+			workflows = append(workflows, withPkg(graphMock(f.name, svc.apiPkg, f.in, f.out, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "InboundEvent":
 			iv, _, _, err := inboundView(svc, f, resolveSource)
 			if err != nil {
 				return nil, err
 			}
-			inbound = append(inbound, withPkg(standardMock(f.name, f.name, f.srcPkg, false, iv.inFields, iv.outFields), f.srcRef))
+			inbound = append(inbound, withPkg(standardMock(f.name, f.name, f.srcPkg, f.srcPkg+"."+iv.In, false, iv.inFields, iv.outFields), f.srcRef))
 		case "Ticker":
-			tickers = append(tickers, standardMock(f.name, f.name, "", false, nil, nil))
+			tickers = append(tickers, standardMock(f.name, f.name, "", "", false, nil, nil))
 		case "Metric":
 			if attrBool(f.attrs, "Observable") {
-				observe = append(observe, standardMock("OnObserve"+f.name, f.name, "", false, nil, nil))
+				observe = append(observe, standardMock("OnObserve"+f.name, f.name, "", "", false, nil, nil))
 			}
 		case "Config":
 			if attrBool(f.attrs, "Callback") {
-				changed = append(changed, standardMock("OnChanged"+f.name, f.name, "", false, nil, nil))
+				changed = append(changed, standardMock("OnChanged"+f.name, f.name, "", "", false, nil, nil))
 			}
 		}
 	}
@@ -172,8 +173,9 @@ func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource fun
 
 // standardMock builds the view for a setter/executor pair. method is the Go method name; marker the
 // MARKER comment value; apiPkg the alias used to qualify bare In/Out field types ("" for none);
-// hasFlow adds a *workflow.Flow parameter (tasks).
-func standardMock(method, marker, apiPkg string, hasFlow bool, in, out []fieldDef) *mockView {
+// inType the qualified In struct, whose zero value the subtest passes field by field; hasFlow adds a
+// *workflow.Flow parameter (tasks).
+func standardMock(method, marker, apiPkg, inType string, hasFlow bool, in, out []fieldDef) *mockView {
 	sigParts := []string{"ctx context.Context"}
 	execArgs := []string{"ctx"}
 	testArgs := []string{"ctx"}
@@ -182,14 +184,18 @@ func standardMock(method, marker, apiPkg string, hasFlow bool, in, out []fieldDe
 		execArgs = append(execArgs, "flow")
 		testArgs = append(testArgs, "nil")
 	}
+	// The subtest reads its arguments off one zero In struct, so no local is named after a field and none can
+	// shadow a package or a name the test template declares
 	var varDecls []paramDecl
+	if len(in) > 0 {
+		varDecls = []paramDecl{{Name: "in", Type: inType}}
+	}
 	for _, x := range in {
 		n := lowerFirst(x.goName)
 		t := qualifyTypes(x.typ, apiPkg)
 		sigParts = append(sigParts, n+" "+t)
 		execArgs = append(execArgs, n)
-		testArgs = append(testArgs, n)
-		varDecls = append(varDecls, paramDecl{Name: n, Type: t})
+		testArgs = append(testArgs, "in."+x.goName)
 	}
 	var resParts, outNames []string
 	for _, x := range out {
@@ -223,15 +229,16 @@ func standardMock(method, marker, apiPkg string, hasFlow bool, in, out []fieldDe
 }
 
 // graphMock builds the workflow-graph mock view. The synthetic task delegates to a typed handler
-// reconstructed from the workflow's In/Out structs.
-func graphMock(name, apiPkg string, in, out []fieldDef) *mockView {
+// reconstructed from the workflow's In/Out structs, named inName and outName in the api package.
+func graphMock(name, apiPkg, inName, outName string, in, out []fieldDef) *mockView {
 	mv := &mockView{
 		Name:       name,
 		Marker:     name,
 		Kind:       "graph",
 		APIPkg:     apiPkg,
 		KebabRoute: kebabCase(name),
-		InType:     apiPkg + "." + name + "In",
+		InType:     apiPkg + "." + inName,
+		OutType:    apiPkg + "." + outName,
 		refs:       refsOf(in, out),
 	}
 	sig := "func(ctx context.Context, flow *workflow.Flow"
@@ -315,7 +322,11 @@ func mockTestImports(m *mockModel) importLines {
 		if mv.Kind != "web" {
 			imports.addPaths(impContext)
 		}
-		imports.add(mv.importRefs(mv.Sig, mv.Results, mv.HandlerSig)...)
+		exprs := []string{mv.Sig, mv.Results, mv.HandlerSig}
+		for _, d := range mv.TestVarDecls {
+			exprs = append(exprs, d.Type)
+		}
+		imports.add(mv.importRefs(exprs...)...)
 	}
 	if hasWeb {
 		imports.addPaths(impHTTP)

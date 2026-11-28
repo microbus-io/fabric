@@ -52,10 +52,8 @@ func TestCalculator_Mock(t *testing.T) {
 		mock.MockArithmetic(func(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) {
 			return
 		})
-		var x int
-		var op string
-		var y int
-		_, _, _, _, err := mock.Arithmetic(ctx, x, op, y)
+		var in calculatorapi.ArithmeticIn
+		_, _, _, _, err := mock.Arithmetic(ctx, in.X, in.Op, in.Y)
 		assert.NoError(err)
 	})
 
@@ -65,8 +63,8 @@ func TestCalculator_Mock(t *testing.T) {
 		mock.MockSquare(func(ctx context.Context, x int) (xEcho int, result int, err error) {
 			return
 		})
-		var x int
-		_, _, err := mock.Square(ctx, x)
+		var in calculatorapi.SquareIn
+		_, _, err := mock.Square(ctx, in.X)
 		assert.NoError(err)
 	})
 
@@ -76,9 +74,8 @@ func TestCalculator_Mock(t *testing.T) {
 		mock.MockDistance(func(ctx context.Context, p1 calculatorapi.Point, p2 calculatorapi.Point) (d float64, err error) {
 			return
 		})
-		var p1 calculatorapi.Point
-		var p2 calculatorapi.Point
-		_, err := mock.Distance(ctx, p1, p2)
+		var in calculatorapi.DistanceIn
+		_, err := mock.Distance(ctx, in.P1, in.P2)
 		assert.NoError(err)
 	})
 

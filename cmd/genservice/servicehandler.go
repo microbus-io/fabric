@@ -146,13 +146,13 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 		if err != nil {
 			return handlerStub{}, err
 		}
-		mv := standardMock(name, f.name, f.srcPkg, false, iv.inFields, iv.outFields)
+		mv := standardMock(name, f.name, f.srcPkg, "", false, iv.inFields, iv.outFields)
 		mv.pkg = f.srcRef
 		params, results = mv.Sig, mv.Results
 		imports.addPaths(impContext)
 		imports.add(mv.importRefs(params, results)...)
 	case "Task":
-		mv := standardMock(name, f.name, svc.apiPkg, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
+		mv := standardMock(name, f.name, svc.apiPkg, "", true, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 		mv.pkg = apiRef
 		params, results = mv.Sig, mv.Results
 		imports.addPaths(impContext, impWorkflow)
@@ -162,7 +162,7 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 		if kind == "Function" {
 			in, out = svc.fieldsOf(f.in), svc.fieldsOf(f.out)
 		}
-		mv := standardMock(name, f.name, svc.apiPkg, false, in, out)
+		mv := standardMock(name, f.name, svc.apiPkg, "", false, in, out)
 		mv.pkg = apiRef
 		params, results = mv.Sig, mv.Results
 		imports.addPaths(impContext)

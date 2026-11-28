@@ -8,6 +8,7 @@ import (
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/weather/weatherapi"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -36,8 +37,8 @@ func TestWeather_Mock(t *testing.T) {
 		mock.MockLatLng(func(ctx context.Context, location string) (lat float64, lng float64, err error) {
 			return
 		})
-		var location string
-		_, _, err := mock.LatLng(ctx, location)
+		var in weatherapi.LatLngIn
+		_, _, err := mock.LatLng(ctx, in.Location)
 		assert.NoError(err)
 	})
 
@@ -47,9 +48,8 @@ func TestWeather_Mock(t *testing.T) {
 		mock.MockForecast(func(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) {
 			return
 		})
-		var lat float64
-		var lng float64
-		_, _, _, err := mock.Forecast(ctx, lat, lng)
+		var in weatherapi.ForecastIn
+		_, _, _, err := mock.Forecast(ctx, in.Lat, in.Lng)
 		assert.NoError(err)
 	})
 
@@ -59,8 +59,8 @@ func TestWeather_Mock(t *testing.T) {
 		mock.MockAsk(func(ctx context.Context, q string) (answer string, err error) {
 			return
 		})
-		var q string
-		_, err := mock.Ask(ctx, q)
+		var in weatherapi.AskIn
+		_, err := mock.Ask(ctx, in.Q)
 		assert.NoError(err)
 	})
 
@@ -70,8 +70,8 @@ func TestWeather_Mock(t *testing.T) {
 		mock.MockAnswer(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
 			return
 		})
-		var question string
-		_, err := mock.Answer(ctx, nil, question)
+		var in weatherapi.AnswerIn
+		_, err := mock.Answer(ctx, nil, in.Question)
 		assert.NoError(err)
 	})
 

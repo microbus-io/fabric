@@ -49,9 +49,8 @@ func TestBanksupport_Mock(t *testing.T) {
 		mock.MockTransactions(func(ctx context.Context, fromDate string, toDate string) (transactions []banksupportapi.TxnView, err error) {
 			return
 		})
-		var fromDate string
-		var toDate string
-		_, err := mock.Transactions(ctx, fromDate, toDate)
+		var in banksupportapi.TransactionsIn
+		_, err := mock.Transactions(ctx, in.FromDate, in.ToDate)
 		assert.NoError(err)
 	})
 
@@ -61,8 +60,8 @@ func TestBanksupport_Mock(t *testing.T) {
 		mock.MockDemoStatus(func(ctx context.Context, flowKey string) (status string, advice string, blockCard bool, risk int, errorMsg string, err error) {
 			return
 		})
-		var flowKey string
-		_, _, _, _, _, err := mock.DemoStatus(ctx, flowKey)
+		var in banksupportapi.DemoStatusIn
+		_, _, _, _, _, err := mock.DemoStatus(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -108,8 +107,8 @@ func TestBanksupport_Mock(t *testing.T) {
 		mock.MockRunSupport(func(ctx context.Context, flow *workflow.Flow, query string) (advice string, blockCard bool, risk int, err error) {
 			return
 		})
-		var query string
-		_, _, _, err := mock.RunSupport(ctx, nil, query)
+		var in banksupportapi.RunSupportIn
+		_, _, _, err := mock.RunSupport(ctx, nil, in.Query)
 		assert.NoError(err)
 	})
 

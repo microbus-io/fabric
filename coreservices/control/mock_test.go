@@ -74,8 +74,8 @@ func TestControl_Mock(t *testing.T) {
 		mock.MockTrace(func(ctx context.Context, id string) (err error) {
 			return
 		})
-		var id string
-		err := mock.Trace(ctx, id)
+		var in controlapi.TraceIn
+		err := mock.Trace(ctx, in.ID)
 		assert.NoError(err)
 	})
 

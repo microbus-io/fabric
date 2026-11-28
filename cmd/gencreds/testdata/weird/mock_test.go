@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
 )
@@ -45,8 +46,8 @@ func TestWeird_Mock(t *testing.T) {
 		mock.MockPathArg(func(ctx context.Context, id string) (err error) {
 			return
 		})
-		var id string
-		err := mock.PathArg(ctx, id)
+		var in weirdapi.PathArgIn
+		err := mock.PathArg(ctx, in.ID)
 		assert.NoError(err)
 	})
 
@@ -56,8 +57,8 @@ func TestWeird_Mock(t *testing.T) {
 		mock.MockGreedyArg(func(ctx context.Context, tail string) (err error) {
 			return
 		})
-		var tail string
-		err := mock.GreedyArg(ctx, tail)
+		var in weirdapi.GreedyArgIn
+		err := mock.GreedyArg(ctx, in.Tail)
 		assert.NoError(err)
 	})
 
@@ -97,8 +98,8 @@ func TestWeird_Mock(t *testing.T) {
 		mock.MockTrustRoot(func(ctx context.Context, cmd string) (err error) {
 			return
 		})
-		var cmd string
-		err := mock.TrustRoot(ctx, cmd)
+		var in weirdapi.TrustRootIn
+		err := mock.TrustRoot(ctx, in.Cmd)
 		assert.NoError(err)
 	})
 
@@ -128,8 +129,8 @@ func TestWeird_Mock(t *testing.T) {
 		mock.MockSlashHostPathArg(func(ctx context.Context, id string) (err error) {
 			return
 		})
-		var id string
-		err := mock.SlashHostPathArg(ctx, id)
+		var in weirdapi.SlashHostPathArgIn
+		err := mock.SlashHostPathArg(ctx, in.ID)
 		assert.NoError(err)
 	})
 

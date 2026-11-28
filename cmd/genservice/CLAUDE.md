@@ -75,7 +75,8 @@ strip, and trimming them would cut a value that ends in one and leave its escape
 `Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.
 
 `In` and `Out` are checked by `validateCarriers`. A function, task, workflow and outbound event must set both, each
-to a literal `X{}` of a struct declared in the api package as `type X struct {...}`, with no anonymous members.
+to a literal `X{}` of a struct declared in the api package as `type X struct {...}`, with no anonymous members, and
+named after the feature: `FooIn` and `FooOut` for `Foo`.
 genservice reads a carrier's fields from the struct declarations it collects (`collectStructs`), without
 type-checking, so it would not see the fields of any other form and would generate the feature with no inputs or
 outputs: a struct of another package (`In: time.Time{}`), an alias (`type FIn = otherapi.Req`), a type defined over
@@ -83,7 +84,9 @@ another (`type FIn otherapi.Req`, whose fields are not in its declaration), a po
 omitted carrier. An anonymous member's fields are not flattened into the feature's arguments, so they would be
 dropped the same way. The rule also keeps a microservice's arguments its own: another package's struct could change
 without the microservice's contract noticing. A feature with no inputs sets an empty struct, which every scaffolding
-skill writes.
+skill writes. The naming makes each struct one feature's, so two features cannot share one and couple their contracts,
+and it lets generated code and the docs name a feature's arguments from the feature alone. The emitters still use the
+declared names rather than rebuilding them from the feature's.
 
 A feature's name is checked before anything else: every `var X = define.<Kind>` must be an exported identifier. It
 names the handler, the `MARKER`, and the `define` var that generated code in the service package refers to (e.g.
@@ -381,6 +384,15 @@ generated client stubs. Config signatures are `Name() (value Type)`, matching th
 return is `value`); ticker signatures are `Name()`; metric signatures are `Name(value Type, label string, ...)`.
 Types are left as declared in the api package (no qualification), because the manifest documents the api-level
 contract.
+
+## The mock smoke test passes one zero In struct
+
+`mock_test.go` is a generated smoke test, never edited: each subtest installs a no-op handler and calls the feature
+through the mock. It passes the inputs as the fields of one zero In struct (`var in svcapi.FooIn`, then
+`mock.Foo(ctx, in.Name, in.Count)`), the source event's for an inbound event. A local named after each field, as the
+test once declared, can shadow what the subtest needs: a field `Time` declared `var time time.Time` hides the `time`
+package from the next line, and fields named `T`, `Assert`, `Mock` or `Err` collide with the template's own names.
+Reading the fields through `in` names nothing after them. The test file imports the package of the In struct for it.
 
 ## The workflow-graph mock variant
 

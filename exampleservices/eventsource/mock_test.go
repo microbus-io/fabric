@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/eventsource/eventsourceapi"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -51,8 +52,8 @@ func TestEventsource_Mock(t *testing.T) {
 		mock.MockRegister(func(ctx context.Context, email string) (allowed bool, err error) {
 			return
 		})
-		var email string
-		_, err := mock.Register(ctx, email)
+		var in eventsourceapi.RegisterIn
+		_, err := mock.Register(ctx, in.Email)
 		assert.NoError(err)
 	})
 

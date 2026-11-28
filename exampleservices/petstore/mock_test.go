@@ -38,8 +38,8 @@ func TestPetstore_Mock(t *testing.T) {
 		mock.MockAddPet(func(ctx context.Context, httpRequestBody *petstoreapi.Pet) (httpResponseBody *petstoreapi.Pet, httpStatusCode int, err error) {
 			return
 		})
-		var httpRequestBody *petstoreapi.Pet
-		_, _, err := mock.AddPet(ctx, httpRequestBody)
+		var in petstoreapi.AddPetIn
+		_, _, err := mock.AddPet(ctx, in.HTTPRequestBody)
 		assert.NoError(err)
 	})
 
@@ -49,8 +49,8 @@ func TestPetstore_Mock(t *testing.T) {
 		mock.MockGetPetById(func(ctx context.Context, petId int64) (httpResponseBody *petstoreapi.Pet, httpStatusCode int, err error) {
 			return
 		})
-		var petId int64
-		_, _, err := mock.GetPetById(ctx, petId)
+		var in petstoreapi.GetPetByIdIn
+		_, _, err := mock.GetPetById(ctx, in.PetId)
 		assert.NoError(err)
 	})
 

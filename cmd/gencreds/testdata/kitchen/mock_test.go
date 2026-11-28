@@ -6,6 +6,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen/kitchenapi"
+	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
 )
@@ -35,8 +37,8 @@ func TestKitchen_Mock(t *testing.T) {
 		mock.MockMyFunc(func(ctx context.Context, input string) (output string, err error) {
 			return
 		})
-		var input string
-		_, err := mock.MyFunc(ctx, input)
+		var in kitchenapi.MyFuncIn
+		_, err := mock.MyFunc(ctx, in.Input)
 		assert.NoError(err)
 	})
 
@@ -66,8 +68,8 @@ func TestKitchen_Mock(t *testing.T) {
 		mock.MockOnSomething(func(ctx context.Context, detail string) (ok bool, err error) {
 			return
 		})
-		var detail string
-		_, err := mock.OnSomething(ctx, detail)
+		var in weirdapi.OnSomethingIn
+		_, err := mock.OnSomething(ctx, in.Detail)
 		assert.NoError(err)
 	})
 

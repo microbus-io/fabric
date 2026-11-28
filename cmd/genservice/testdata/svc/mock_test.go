@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/fabric/cmd/genservice/testdata/pressuretest/srcapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
@@ -41,8 +42,8 @@ func TestSvc_Mock(t *testing.T) {
 		mock.MockGreet(func(ctx context.Context, name string) (greeting string, err error) {
 			return
 		})
-		var name string
-		_, err := mock.Greet(ctx, name)
+		var in svcapi.GreetIn
+		_, err := mock.Greet(ctx, in.Name)
 		assert.NoError(err)
 	})
 
@@ -52,8 +53,8 @@ func TestSvc_Mock(t *testing.T) {
 		mock.MockAdopt(func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error) {
 			return
 		})
-		var pet svcapi.Pet
-		_, err := mock.Adopt(ctx, pet)
+		var in svcapi.AdoptIn
+		_, err := mock.Adopt(ctx, in.Pet)
 		assert.NoError(err)
 	})
 
@@ -109,8 +110,8 @@ func TestSvc_Mock(t *testing.T) {
 		mock.MockProcessStep(func(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error) {
 			return
 		})
-		var item string
-		_, err := mock.ProcessStep(ctx, nil, item)
+		var in svcapi.ProcessStepIn
+		_, err := mock.ProcessStep(ctx, nil, in.Item)
 		assert.NoError(err)
 	})
 
@@ -120,8 +121,8 @@ func TestSvc_Mock(t *testing.T) {
 		mock.MockReviewStep(func(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error) {
 			return
 		})
-		var count int
-		_, err := mock.ReviewStep(ctx, nil, count)
+		var in svcapi.ReviewStepIn
+		_, err := mock.ReviewStep(ctx, nil, in.Count)
 		assert.NoError(err)
 	})
 
@@ -143,9 +144,8 @@ func TestSvc_Mock(t *testing.T) {
 		mock.MockOnSrcEvent(func(ctx context.Context, detail string, origin url.URL) (ok bool, err error) {
 			return
 		})
-		var detail string
-		var origin url.URL
-		_, err := mock.OnSrcEvent(ctx, detail, origin)
+		var in srcapi.OnSrcEventIn
+		_, err := mock.OnSrcEvent(ctx, in.Detail, in.Origin)
 		assert.NoError(err)
 	})
 

@@ -247,6 +247,10 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   inputs or outputs and never received them. Declare a struct in the api package with the same fields and json tags,
   which keeps the wire format, and set `In: FIn{}`. The feature's generated signature then gains those fields: tell
   the user, since its handler and its callers change.
+- **"name it FIn, after the feature"**: an `In` or `Out` struct named differently from its feature, or one that two
+  features share. Rename it to the feature's name followed by `In` or `Out`, giving each sharing feature a struct of
+  its own, and update the code that names the old type, which Phase 1's `go vet` lists. The wire format does not
+  change, since it carries the fields, not the type's name.
 - **"embeds ..."**: an In/Out struct with an anonymous member, whose fields `genservice` does not flatten, so they were
   missing from the generated signature. Replace the member with its fields, declared explicitly with the json names
   `encoding/json` gave them when flattening, and tell the user, since the signature gains them.

@@ -113,7 +113,7 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.Kind, v.Handler, v.FuncName = "function", f.name, testFuncName(svc, f.name)
 			v.imports = append(base, pathRef(impConnector), apiRef)
 			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
+			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(callInner(hintCaller("client", f.name, claims), mv, claims))
 		case "Web":
 			v.Kind, v.Handler, v.FuncName = "web", f.name, testFuncName(svc, f.name)
@@ -123,13 +123,13 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.Kind, v.Handler, v.FuncName = "task", f.name, testFuncName(svc, f.name)
 			v.imports = append(base, pathRef(impConnector), apiRef)
 			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
+			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(callInner(hintCaller("exec", f.name, claims), mv, claims))
 		case "Workflow":
 			v.Kind, v.Handler, v.FuncName = "workflow", f.name, testFuncName(svc, f.name)
 			v.imports = append(base, pathRef(impConnector), apiRef, pathRef(impForeman), pathRef(impForemanAPI))
 			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
+			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(workflowInner(hintCaller("exec", f.name, claims), mv, claims))
 		case "InboundEvent":
 			if f.srcRef.path == "" {
@@ -142,12 +142,12 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 				return nil, err
 			}
 			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, f.srcPkg, false, iv.inFields, iv.outFields)
+			mv := standardMock(f.name, f.name, f.srcPkg, "", false, iv.inFields, iv.outFields)
 			v.HintBody = wrapRun(inboundInner(hintCaller("trigger", f.name, claims), mv, claims))
 		case "OutboundEvent":
 			v.Kind, v.Handler, v.FuncName = "outbound", f.name, testFuncName(svc, f.name)
 			v.imports = append(base, pathRef(impConnector), apiRef)
-			mv := standardMock(f.name, f.name, svc.apiPkg, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
+			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(outboundInner(f.name, mv))
 		case "Ticker":
 			v.Kind, v.Handler, v.FuncName = "ticker", f.name, testFuncName(svc, f.name)

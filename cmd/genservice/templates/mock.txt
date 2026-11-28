@@ -80,7 +80,7 @@ func (svc *Mock) Mock{{.Name}}(handler {{.HandlerSig}}) *Mock { // MARKER: {{.Ma
 		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&f))
 	},
 		sub.At("POST", mockRoute),
-		sub.Task({{.APIPkg}}.{{.Name}}In{}, {{.APIPkg}}.{{.Name}}Out{}),
+		sub.Task({{.InType}}{}, {{.OutType}}{}),
 	)
 	if err == nil {
 		svc.unsubMock{{.Name}} = func() error { return svc.Unsubscribe(mockName) }

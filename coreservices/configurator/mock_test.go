@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/configurator/configuratorapi"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -52,8 +53,8 @@ func TestConfigurator_Mock(t *testing.T) {
 		mock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
 			return
 		})
-		var names []string
-		_, err := mock.Values(ctx, names)
+		var in configuratorapi.ValuesIn
+		_, err := mock.Values(ctx, in.Names)
 		assert.NoError(err)
 	})
 
@@ -73,9 +74,8 @@ func TestConfigurator_Mock(t *testing.T) {
 		mock.MockSyncRepo(func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
 			return
 		})
-		var timestamp time.Time
-		var values map[string]map[string]string
-		err := mock.SyncRepo(ctx, timestamp, values)
+		var in configuratorapi.SyncRepoIn
+		err := mock.SyncRepo(ctx, in.Timestamp, in.Values)
 		assert.NoError(err)
 	})
 

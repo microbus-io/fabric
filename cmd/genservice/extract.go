@@ -429,9 +429,10 @@ func jsonName(goName string, tag *ast.BasicLit) (name string, asString bool) {
 // carrierKinds are the feature kinds that declare In and Out structs.
 var carrierKinds = map[string]bool{"Function": true, "Task": true, "Workflow": true, "OutboundEvent": true}
 
-// validateCarriers rejects an In or Out of a function, task, workflow or outbound event that is missing or is not a
-// struct declared in the api package, and such a struct with an embedded field. genservice reads only the declared
-// fields of a struct in the package, so any other carrier would generate the feature without its inputs or outputs.
+// validateCarriers rejects an In or Out of a function, task, workflow or outbound event that is missing, is not a
+// struct declared in the api package, or is not named after the feature (FooIn and FooOut for Foo), and such a
+// struct with an embedded field. genservice reads only the declared fields of a struct in the package, so any other
+// carrier would generate the feature without its inputs or outputs.
 func validateCarriers(svc *service, ft feature) error {
 	if !carrierKinds[ft.kind] {
 		return nil
@@ -456,6 +457,9 @@ func validateCarriers(svc *service, ft feature) error {
 				return fmt.Errorf("%s of %s is %s, %s: declare %s as a struct with the fields it needs (type %s struct {...})", side, ft.name, id.Name, what, id.Name, id.Name)
 			}
 			return fmt.Errorf("%s of %s is %s, which is not declared in this api package: declare type %s struct with the fields it needs", side, ft.name, id.Name, id.Name)
+		}
+		if id.Name != want {
+			return fmt.Errorf("%s of %s is %s: name it %s, after the feature, and set %s: %s{}, giving each feature a struct of its own", side, ft.name, id.Name, want, side, want)
 		}
 		if len(sd.embedded) > 0 {
 			return fmt.Errorf("%s struct %s of %s embeds %s, whose fields genservice does not flatten: declare each field explicitly instead", side, id.Name, ft.name, sd.embedded[0])

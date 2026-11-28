@@ -40,10 +40,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockCreate(func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) {
 			return
 		})
-		var workflowURL string
-		var initialState any
-		var opts *workflow.FlowOptions
-		_, err := mock.Create(ctx, workflowURL, initialState, opts)
+		var in foremanapi.CreateIn
+		_, err := mock.Create(ctx, in.WorkflowURL, in.InitialState, in.Opts)
 		assert.NoError(err)
 	})
 
@@ -53,8 +51,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockSnapshot(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var flowKey string
-		_, err := mock.Snapshot(ctx, flowKey)
+		var in foremanapi.SnapshotIn
+		_, err := mock.Snapshot(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -64,8 +62,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockFingerprint(func(ctx context.Context, flowKey string) (fingerprint string, status string, err error) {
 			return
 		})
-		var flowKey string
-		_, _, err := mock.Fingerprint(ctx, flowKey)
+		var in foremanapi.FingerprintIn
+		_, _, err := mock.Fingerprint(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -75,9 +73,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockResume(func(ctx context.Context, flowKey string, resumeData any) (err error) {
 			return
 		})
-		var flowKey string
-		var resumeData any
-		err := mock.Resume(ctx, flowKey, resumeData)
+		var in foremanapi.ResumeIn
+		err := mock.Resume(ctx, in.FlowKey, in.ResumeData)
 		assert.NoError(err)
 	})
 
@@ -87,9 +84,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockCancel(func(ctx context.Context, flowKey string, reason string) (err error) {
 			return
 		})
-		var flowKey string
-		var reason string
-		err := mock.Cancel(ctx, flowKey, reason)
+		var in foremanapi.CancelIn
+		err := mock.Cancel(ctx, in.FlowKey, in.Reason)
 		assert.NoError(err)
 	})
 
@@ -99,9 +95,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockTerminate(func(ctx context.Context, flowKey string, reason string) (err error) {
 			return
 		})
-		var flowKey string
-		var reason string
-		err := mock.Terminate(ctx, flowKey, reason)
+		var in foremanapi.TerminateIn
+		err := mock.Terminate(ctx, in.FlowKey, in.Reason)
 		assert.NoError(err)
 	})
 
@@ -111,9 +106,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockFork(func(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) {
 			return
 		})
-		var stepKey string
-		var stateOverrides any
-		_, err := mock.Fork(ctx, stepKey, stateOverrides)
+		var in foremanapi.ForkIn
+		_, err := mock.Fork(ctx, in.StepKey, in.StateOverrides)
 		assert.NoError(err)
 	})
 
@@ -123,8 +117,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockHistory(func(ctx context.Context, flowKey string) (steps []foremanapi.FlowStep, err error) {
 			return
 		})
-		var flowKey string
-		_, err := mock.History(ctx, flowKey)
+		var in foremanapi.HistoryIn
+		_, err := mock.History(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -134,8 +128,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockStep(func(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error) {
 			return
 		})
-		var stepKey string
-		_, err := mock.Step(ctx, stepKey)
+		var in foremanapi.StepIn
+		_, err := mock.Step(ctx, in.StepKey)
 		assert.NoError(err)
 	})
 
@@ -145,8 +139,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockListOpen(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
 			return
 		})
-		var query foremanapi.Query
-		_, err := mock.ListOpen(ctx, query)
+		var in foremanapi.ListOpenIn
+		_, err := mock.ListOpen(ctx, in.Query)
 		assert.NoError(err)
 	})
 
@@ -156,8 +150,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockListClosed(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
 			return
 		})
-		var query foremanapi.Query
-		_, err := mock.ListClosed(ctx, query)
+		var in foremanapi.ListClosedIn
+		_, err := mock.ListClosed(ctx, in.Query)
 		assert.NoError(err)
 	})
 
@@ -167,8 +161,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockListRecentlyClosed(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
 			return
 		})
-		var query foremanapi.Query
-		_, err := mock.ListRecentlyClosed(ctx, query)
+		var in foremanapi.ListRecentlyClosedIn
+		_, err := mock.ListRecentlyClosed(ctx, in.Query)
 		assert.NoError(err)
 	})
 
@@ -178,8 +172,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockSummary(func(ctx context.Context, flowKey string) (summary *foremanapi.FlowSummary, err error) {
 			return
 		})
-		var flowKey string
-		_, err := mock.Summary(ctx, flowKey)
+		var in foremanapi.SummaryIn
+		_, err := mock.Summary(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -189,8 +183,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockDelete(func(ctx context.Context, flowKey string) (err error) {
 			return
 		})
-		var flowKey string
-		err := mock.Delete(ctx, flowKey)
+		var in foremanapi.DeleteIn
+		err := mock.Delete(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -200,8 +194,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockPurge(func(ctx context.Context, query foremanapi.Query) (removed int, done bool, err error) {
 			return
 		})
-		var query foremanapi.Query
-		_, _, err := mock.Purge(ctx, query)
+		var in foremanapi.PurgeIn
+		_, _, err := mock.Purge(ctx, in.Query)
 		assert.NoError(err)
 	})
 
@@ -211,8 +205,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockPurgeBefore(func(ctx context.Context, before time.Time) (err error) {
 			return
 		})
-		var before time.Time
-		err := mock.PurgeBefore(ctx, before)
+		var in foremanapi.PurgeBeforeIn
+		err := mock.PurgeBefore(ctx, in.Before)
 		assert.NoError(err)
 	})
 
@@ -232,8 +226,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockAwait(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var flowKey string
-		_, err := mock.Await(ctx, flowKey)
+		var in foremanapi.AwaitIn
+		_, err := mock.Await(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -243,8 +237,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockPoll(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var flowKey string
-		_, err := mock.Poll(ctx, flowKey)
+		var in foremanapi.PollIn
+		_, err := mock.Poll(ctx, in.FlowKey)
 		assert.NoError(err)
 	})
 
@@ -254,10 +248,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockRun(func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var workflowURL string
-		var initialState any
-		var opts *workflow.FlowOptions
-		_, err := mock.Run(ctx, workflowURL, initialState, opts)
+		var in foremanapi.RunIn
+		_, err := mock.Run(ctx, in.WorkflowURL, in.InitialState, in.Opts)
 		assert.NoError(err)
 	})
 
@@ -267,9 +259,8 @@ func TestForeman_Mock(t *testing.T) {
 		mock.MockContinue(func(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) {
 			return
 		})
-		var flowKey string
-		var additionalState any
-		_, err := mock.Continue(ctx, flowKey, additionalState)
+		var in foremanapi.ContinueIn
+		_, err := mock.Continue(ctx, in.FlowKey, in.AdditionalState)
 		assert.NoError(err)
 	})
 

@@ -68,8 +68,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockSubmitCreditApplication(func(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) {
 			return
 		})
-		var applicant creditflowapi.Applicant
-		_, _, _, _, _, _, err := mock.SubmitCreditApplication(ctx, nil, applicant)
+		var in creditflowapi.SubmitCreditApplicationIn
+		_, _, _, _, _, _, err := mock.SubmitCreditApplication(ctx, nil, in.Applicant)
 		assert.NoError(err)
 	})
 
@@ -79,8 +79,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockVerifyCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int) (creditVerified bool, err error) {
 			return
 		})
-		var creditScore int
-		_, err := mock.VerifyCredit(ctx, nil, creditScore)
+		var in creditflowapi.VerifyCreditIn
+		_, err := mock.VerifyCredit(ctx, nil, in.CreditScore)
 		assert.NoError(err)
 	})
 
@@ -90,9 +90,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockVerifyEmployment(func(ctx context.Context, flow *workflow.Flow, applicantName string, employerName string) (employmentFailuresOut int, err error) {
 			return
 		})
-		var applicantName string
-		var employerName string
-		_, err := mock.VerifyEmployment(ctx, nil, applicantName, employerName)
+		var in creditflowapi.VerifyEmploymentIn
+		_, err := mock.VerifyEmployment(ctx, nil, in.ApplicantName, in.EmployerName)
 		assert.NoError(err)
 	})
 
@@ -102,11 +101,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockInitIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (err error) {
 			return
 		})
-		var applicantName string
-		var ssn string
-		var address string
-		var phone string
-		err := mock.InitIdentityVerification(ctx, nil, applicantName, ssn, address, phone)
+		var in creditflowapi.InitIdentityVerificationIn
+		err := mock.InitIdentityVerification(ctx, nil, in.ApplicantName, in.SSN, in.Address, in.Phone)
 		assert.NoError(err)
 	})
 
@@ -116,8 +112,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockVerifySSN(func(ctx context.Context, flow *workflow.Flow, ssn string) (ssnVerified bool, err error) {
 			return
 		})
-		var ssn string
-		_, err := mock.VerifySSN(ctx, nil, ssn)
+		var in creditflowapi.VerifySSNIn
+		_, err := mock.VerifySSN(ctx, nil, in.SSN)
 		assert.NoError(err)
 	})
 
@@ -127,8 +123,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockVerifyAddress(func(ctx context.Context, flow *workflow.Flow, address string) (addressVerified bool, err error) {
 			return
 		})
-		var address string
-		_, err := mock.VerifyAddress(ctx, nil, address)
+		var in creditflowapi.VerifyAddressIn
+		_, err := mock.VerifyAddress(ctx, nil, in.Address)
 		assert.NoError(err)
 	})
 
@@ -138,8 +134,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockVerifyPhoneNumber(func(ctx context.Context, flow *workflow.Flow, phone string) (phoneVerified bool, err error) {
 			return
 		})
-		var phone string
-		_, err := mock.VerifyPhoneNumber(ctx, nil, phone)
+		var in creditflowapi.VerifyPhoneNumberIn
+		_, err := mock.VerifyPhoneNumber(ctx, nil, in.Phone)
 		assert.NoError(err)
 	})
 
@@ -149,10 +145,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockIdentityDecision(func(ctx context.Context, flow *workflow.Flow, ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool, err error) {
 			return
 		})
-		var ssnVerified bool
-		var addressVerified bool
-		var phoneVerified bool
-		_, err := mock.IdentityDecision(ctx, nil, ssnVerified, addressVerified, phoneVerified)
+		var in creditflowapi.IdentityDecisionIn
+		_, err := mock.IdentityDecision(ctx, nil, in.SsnVerified, in.AddressVerified, in.PhoneVerified)
 		assert.NoError(err)
 	})
 
@@ -162,11 +156,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockRunIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
 			return
 		})
-		var applicantName string
-		var ssn string
-		var address string
-		var phone string
-		_, err := mock.RunIdentityVerification(ctx, nil, applicantName, ssn, address, phone)
+		var in creditflowapi.RunIdentityVerificationIn
+		_, err := mock.RunIdentityVerification(ctx, nil, in.ApplicantName, in.SSN, in.Address, in.Phone)
 		assert.NoError(err)
 	})
 
@@ -176,8 +167,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockRequestMoreInfo(func(ctx context.Context, flow *workflow.Flow, reviewAttempts int) (reviewAttemptsOut int, err error) {
 			return
 		})
-		var reviewAttempts int
-		_, err := mock.RequestMoreInfo(ctx, nil, reviewAttempts)
+		var in creditflowapi.RequestMoreInfoIn
+		_, err := mock.RequestMoreInfo(ctx, nil, in.ReviewAttempts)
 		assert.NoError(err)
 	})
 
@@ -187,10 +178,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockReviewCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) {
 			return
 		})
-		var creditScore int
-		var creditVerified bool
-		var reviewAttempts int
-		_, err := mock.ReviewCredit(ctx, nil, creditScore, creditVerified, reviewAttempts)
+		var in creditflowapi.ReviewCreditIn
+		_, err := mock.ReviewCredit(ctx, nil, in.CreditScore, in.CreditVerified, in.ReviewAttempts)
 		assert.NoError(err)
 	})
 
@@ -200,8 +189,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockHandleCreditError(func(ctx context.Context, flow *workflow.Flow, onErr *errors.TracedError) (creditVerified bool, err error) {
 			return
 		})
-		var onErr *errors.TracedError
-		_, err := mock.HandleCreditError(ctx, nil, onErr)
+		var in creditflowapi.HandleCreditErrorIn
+		_, err := mock.HandleCreditError(ctx, nil, in.OnErr)
 		assert.NoError(err)
 	})
 
@@ -211,10 +200,8 @@ func TestCreditflow_Mock(t *testing.T) {
 		mock.MockDecision(func(ctx context.Context, flow *workflow.Flow, creditVerified bool, employmentFailures int, identityVerified bool) (approved bool, err error) {
 			return
 		})
-		var creditVerified bool
-		var employmentFailures int
-		var identityVerified bool
-		_, err := mock.Decision(ctx, nil, creditVerified, employmentFailures, identityVerified)
+		var in creditflowapi.DecisionIn
+		_, err := mock.Decision(ctx, nil, in.CreditVerified, in.EmploymentFailures, in.IdentityVerified)
 		assert.NoError(err)
 	})
 

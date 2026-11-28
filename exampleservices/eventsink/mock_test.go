@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/eventsource/eventsourceapi"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -61,8 +62,8 @@ func TestEventsink_Mock(t *testing.T) {
 		mock.MockOnAllowRegister(func(ctx context.Context, email string) (allow bool, err error) {
 			return
 		})
-		var email string
-		_, err := mock.OnAllowRegister(ctx, email)
+		var in eventsourceapi.OnAllowRegisterIn
+		_, err := mock.OnAllowRegister(ctx, in.Email)
 		assert.NoError(err)
 	})
 
@@ -72,8 +73,8 @@ func TestEventsink_Mock(t *testing.T) {
 		mock.MockOnRegistered(func(ctx context.Context, email string) (err error) {
 			return
 		})
-		var email string
-		err := mock.OnRegistered(ctx, email)
+		var in eventsourceapi.OnRegisteredIn
+		err := mock.OnRegistered(ctx, in.Email)
 		assert.NoError(err)
 	})
 

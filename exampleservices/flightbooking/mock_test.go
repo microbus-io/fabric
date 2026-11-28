@@ -51,9 +51,8 @@ func TestFlightbooking_Mock(t *testing.T) {
 		mock.MockSearchFlights(func(ctx context.Context, flow *workflow.Flow, origin string, destination string) (candidates []flightbookingapi.Flight, flightIndex int, err error) {
 			return
 		})
-		var origin string
-		var destination string
-		_, _, err := mock.SearchFlights(ctx, nil, origin, destination)
+		var in flightbookingapi.SearchFlightsIn
+		_, _, err := mock.SearchFlights(ctx, nil, in.Origin, in.Destination)
 		assert.NoError(err)
 	})
 
@@ -63,9 +62,8 @@ func TestFlightbooking_Mock(t *testing.T) {
 		mock.MockProposeFlight(func(ctx context.Context, flow *workflow.Flow, candidates []flightbookingapi.Flight, flightIndex int) (currentFlight flightbookingapi.Flight, exhausted bool, err error) {
 			return
 		})
-		var candidates []flightbookingapi.Flight
-		var flightIndex int
-		_, _, err := mock.ProposeFlight(ctx, nil, candidates, flightIndex)
+		var in flightbookingapi.ProposeFlightIn
+		_, _, err := mock.ProposeFlight(ctx, nil, in.Candidates, in.FlightIndex)
 		assert.NoError(err)
 	})
 
@@ -75,9 +73,8 @@ func TestFlightbooking_Mock(t *testing.T) {
 		mock.MockAwaitDecision(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) {
 			return
 		})
-		var currentFlight flightbookingapi.Flight
-		var flightIndex int
-		_, _, err := mock.AwaitDecision(ctx, nil, currentFlight, flightIndex)
+		var in flightbookingapi.AwaitDecisionIn
+		_, _, err := mock.AwaitDecision(ctx, nil, in.CurrentFlight, in.FlightIndex)
 		assert.NoError(err)
 	})
 
@@ -87,9 +84,8 @@ func TestFlightbooking_Mock(t *testing.T) {
 		mock.MockChooseSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, currentFlight flightbookingapi.Flight) (seat string, err error) {
 			return
 		})
-		var seatPreference string
-		var currentFlight flightbookingapi.Flight
-		_, err := mock.ChooseSeat(ctx, nil, seatPreference, currentFlight)
+		var in flightbookingapi.ChooseSeatIn
+		_, err := mock.ChooseSeat(ctx, nil, in.SeatPreference, in.CurrentFlight)
 		assert.NoError(err)
 	})
 
@@ -99,9 +95,8 @@ func TestFlightbooking_Mock(t *testing.T) {
 		mock.MockConfirmBooking(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, seat string) (confirmation string, airline string, flightNo string, err error) {
 			return
 		})
-		var currentFlight flightbookingapi.Flight
-		var seat string
-		_, _, _, err := mock.ConfirmBooking(ctx, nil, currentFlight, seat)
+		var in flightbookingapi.ConfirmBookingIn
+		_, _, _, err := mock.ConfirmBooking(ctx, nil, in.CurrentFlight, in.Seat)
 		assert.NoError(err)
 	})
 
@@ -121,9 +116,8 @@ func TestFlightbooking_Mock(t *testing.T) {
 		mock.MockPickSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
 			return
 		})
-		var seatPreference string
-		var availableSeats []string
-		_, err := mock.PickSeat(ctx, nil, seatPreference, availableSeats)
+		var in flightbookingapi.PickSeatIn
+		_, err := mock.PickSeat(ctx, nil, in.SeatPreference, in.AvailableSeats)
 		assert.NoError(err)
 	})
 

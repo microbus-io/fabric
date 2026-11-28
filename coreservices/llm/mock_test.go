@@ -53,12 +53,8 @@ func TestLlm_Mock(t *testing.T) {
 		mock.MockChat(func(ctx context.Context, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, resolvedProvider string, err error) {
 			return
 		})
-		var provider string
-		var model string
-		var items []llmapi.Item
-		var toolURLs []string
-		var options *llmapi.ChatOptions
-		_, _, _, err := mock.Chat(ctx, provider, model, items, toolURLs, options)
+		var in llmapi.ChatIn
+		_, _, _, err := mock.Chat(ctx, in.Provider, in.Model, in.Items, in.ToolURLs, in.Options)
 		assert.NoError(err)
 	})
 
@@ -68,11 +64,8 @@ func TestLlm_Mock(t *testing.T) {
 		mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		var model string
-		var items []llmapi.Item
-		var tools []llmapi.Tool
-		var options *llmapi.TurnOptions
-		_, _, _, err := mock.Turn(ctx, model, items, tools, options)
+		var in llmapi.TurnIn
+		_, _, _, err := mock.Turn(ctx, in.Model, in.Items, in.Tools, in.Options)
 		assert.NoError(err)
 	})
 
@@ -82,12 +75,8 @@ func TestLlm_Mock(t *testing.T) {
 		mock.MockInitChat(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (err error) {
 			return
 		})
-		var provider string
-		var model string
-		var items []llmapi.Item
-		var toolURLs []string
-		var options *llmapi.ChatOptions
-		err := mock.InitChat(ctx, nil, provider, model, items, toolURLs, options)
+		var in llmapi.InitChatIn
+		err := mock.InitChat(ctx, nil, in.Provider, in.Model, in.Items, in.ToolURLs, in.Options)
 		assert.NoError(err)
 	})
 
@@ -97,11 +86,8 @@ func TestLlm_Mock(t *testing.T) {
 		mock.MockCallLLM(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolResults []llmapi.ToolResult) (itemsOut []llmapi.Item, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, err error) {
 			return
 		})
-		var provider string
-		var model string
-		var items []llmapi.Item
-		var toolResults []llmapi.ToolResult
-		_, _, _, err := mock.CallLLM(ctx, nil, provider, model, items, toolResults)
+		var in llmapi.CallLLMIn
+		_, _, _, err := mock.CallLLM(ctx, nil, in.Provider, in.Model, in.Items, in.ToolResults)
 		assert.NoError(err)
 	})
 
@@ -111,10 +97,8 @@ func TestLlm_Mock(t *testing.T) {
 		mock.MockProcessResponse(func(ctx context.Context, flow *workflow.Flow, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, toolRounds int) (toolsRequested bool, toolRoundsOut int, usageOut llmapi.Usage, err error) {
 			return
 		})
-		var pendingToolCalls []llmapi.ToolCall
-		var turnUsage llmapi.Usage
-		var toolRounds int
-		_, _, _, err := mock.ProcessResponse(ctx, nil, pendingToolCalls, turnUsage, toolRounds)
+		var in llmapi.ProcessResponseIn
+		_, _, _, err := mock.ProcessResponse(ctx, nil, in.PendingToolCalls, in.TurnUsage, in.ToolRounds)
 		assert.NoError(err)
 	})
 
@@ -124,8 +108,8 @@ func TestLlm_Mock(t *testing.T) {
 		mock.MockExecuteTool(func(ctx context.Context, flow *workflow.Flow, currentTool llmapi.ToolCall) (toolResults []llmapi.ToolResult, err error) {
 			return
 		})
-		var currentTool llmapi.ToolCall
-		_, err := mock.ExecuteTool(ctx, nil, currentTool)
+		var in llmapi.ExecuteToolIn
+		_, err := mock.ExecuteTool(ctx, nil, in.CurrentTool)
 		assert.NoError(err)
 	})
 

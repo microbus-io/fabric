@@ -116,7 +116,7 @@ func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	body := "var F = define.Function{Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles.a\",\n" +
 		"\tTimeBudget: \"5s\", LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}, In: FIn{}, Out: FOut{}}\n" +
 		"var G = define.Function{Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: `1m`, LoadBalancing: define.None, Manual: false,\n" +
-		"\tIn: FIn{}, Out: FOut{}}\n" +
+		"\tIn: GIn{}, Out: GOut{}}\n" +
 		"var H = define.Web{Host: Hostname, Method: \"GET\", Route: \"/h\", TimeBudget: \"1.5s\", LoadBalancing: define.Default}\n" +
 		"var C = define.Config{Value: time.Duration(0), Default: \"5s\", Validation: `dur [1s,]`, Secret: true, Callback: false}\n" +
 		"var S = define.Config{Value: Policy{}, Validation: \"json\"}\n" +
@@ -125,7 +125,9 @@ func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 		"var T = define.Ticker{Interval: \"30s\"}\n" +
 		"type Policy struct{}\n" +
 		"type FIn struct{}\n" +
-		"type FOut struct{}\n"
+		"type FOut struct{}\n" +
+		"type GIn struct{}\n" +
+		"type GOut struct{}\n"
 	svc, err := parseService(writeDefinition(t, body))
 	if !assert.NoError(err) {
 		return
@@ -358,7 +360,8 @@ func TestParseServiceRequiresLocalCarriers(t *testing.T) {
 		"type FOut struct{}\n" +
 		"type Alias = FIn\n" +
 		"type Defined FIn\n" +
-		"type Number int\n"
+		"type Number int\n" +
+		"type Other struct{}\n"
 	for _, tc := range []struct{ carriers, want string }{
 		{"Out: FOut{}", "In of F is required"},
 		{"In: FIn{}", "Out of F is required"},
@@ -368,6 +371,8 @@ func TestParseServiceRequiresLocalCarriers(t *testing.T) {
 		{"In: Number(0), Out: FOut{}", "In of F must be a struct literal"},
 		{"In: &FIn{}, Out: FOut{}", "In of F must be a struct literal"},
 		{"In: FIn{}, Out: Missing{}", "Out of F is Missing, which is not declared in this api package"},
+		{"In: Other{}, Out: FOut{}", "In of F is Other: name it FIn, after the feature"},
+		{"In: FIn{}, Out: FIn{}", "Out of F is FIn: name it FOut, after the feature"},
 	} {
 		for _, kind := range []string{
 			`define.Function{Host: Hostname, Method: "GET", Route: "/f", `,

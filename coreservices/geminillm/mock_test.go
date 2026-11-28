@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/geminillm/geminillmapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/testarossa"
 )
@@ -52,11 +53,8 @@ func TestGeminillm_Mock(t *testing.T) {
 		mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		var model string
-		var items []llmapi.Item
-		var tools []llmapi.Tool
-		var options *llmapi.TurnOptions
-		_, _, _, err := mock.Turn(ctx, model, items, tools, options)
+		var in geminillmapi.TurnIn
+		_, _, _, err := mock.Turn(ctx, in.Model, in.Items, in.Tools, in.Options)
 		assert.NoError(err)
 	})
 
@@ -66,8 +64,8 @@ func TestGeminillm_Mock(t *testing.T) {
 		mock.MockOnResolveProvider(func(ctx context.Context, model string) (ok bool, err error) {
 			return
 		})
-		var model string
-		_, err := mock.OnResolveProvider(ctx, model)
+		var in llmapi.OnResolveProviderIn
+		_, err := mock.OnResolveProvider(ctx, in.Model)
 		assert.NoError(err)
 	})
 

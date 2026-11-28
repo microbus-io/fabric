@@ -54,8 +54,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockCreate(func(ctx context.Context, person *yellowpagesapi.Person) (key int, err error) {
 			return
 		})
-		var person *yellowpagesapi.Person
-		_, err := mock.Create(ctx, person)
+		var in yellowpagesapi.CreateIn
+		_, err := mock.Create(ctx, in.Person)
 		assert.NoError(err)
 	})
 
@@ -65,8 +65,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockLoad(func(ctx context.Context, key int) (person *yellowpagesapi.Person, found bool, err error) {
 			return
 		})
-		var key int
-		_, _, err := mock.Load(ctx, key)
+		var in yellowpagesapi.LoadIn
+		_, _, err := mock.Load(ctx, in.Key)
 		assert.NoError(err)
 	})
 
@@ -76,8 +76,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockStore(func(ctx context.Context, person *yellowpagesapi.Person) (stored bool, err error) {
 			return
 		})
-		var person *yellowpagesapi.Person
-		_, err := mock.Store(ctx, person)
+		var in yellowpagesapi.StoreIn
+		_, err := mock.Store(ctx, in.Person)
 		assert.NoError(err)
 	})
 
@@ -87,8 +87,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockDelete(func(ctx context.Context, key int) (deleted bool, err error) {
 			return
 		})
-		var key int
-		_, err := mock.Delete(ctx, key)
+		var in yellowpagesapi.DeleteIn
+		_, err := mock.Delete(ctx, in.Key)
 		assert.NoError(err)
 	})
 
@@ -98,8 +98,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockList(func(ctx context.Context, query yellowpagesapi.Query) (persons []*yellowpagesapi.Person, err error) {
 			return
 		})
-		var query yellowpagesapi.Query
-		_, err := mock.List(ctx, query)
+		var in yellowpagesapi.ListIn
+		_, err := mock.List(ctx, in.Query)
 		assert.NoError(err)
 	})
 
@@ -109,8 +109,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockCreateREST(func(ctx context.Context, httpRequestBody *yellowpagesapi.Person) (key int, httpStatusCode int, err error) {
 			return
 		})
-		var httpRequestBody *yellowpagesapi.Person
-		_, _, err := mock.CreateREST(ctx, httpRequestBody)
+		var in yellowpagesapi.CreateRESTIn
+		_, _, err := mock.CreateREST(ctx, in.HTTPRequestBody)
 		assert.NoError(err)
 	})
 
@@ -120,8 +120,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockLoadREST(func(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) {
 			return
 		})
-		var key int
-		_, _, err := mock.LoadREST(ctx, key)
+		var in yellowpagesapi.LoadRESTIn
+		_, _, err := mock.LoadREST(ctx, in.Key)
 		assert.NoError(err)
 	})
 
@@ -131,9 +131,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockStoreREST(func(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) {
 			return
 		})
-		var key int
-		var httpRequestBody *yellowpagesapi.Person
-		_, err := mock.StoreREST(ctx, key, httpRequestBody)
+		var in yellowpagesapi.StoreRESTIn
+		_, err := mock.StoreREST(ctx, in.Key, in.HTTPRequestBody)
 		assert.NoError(err)
 	})
 
@@ -143,8 +142,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockDeleteREST(func(ctx context.Context, key int) (httpStatusCode int, err error) {
 			return
 		})
-		var key int
-		_, err := mock.DeleteREST(ctx, key)
+		var in yellowpagesapi.DeleteRESTIn
+		_, err := mock.DeleteREST(ctx, in.Key)
 		assert.NoError(err)
 	})
 
@@ -154,8 +153,8 @@ func TestYellowpages_Mock(t *testing.T) {
 		mock.MockListREST(func(ctx context.Context, q yellowpagesapi.Query) (httpResponseBody []*yellowpagesapi.Person, httpStatusCode int, err error) {
 			return
 		})
-		var q yellowpagesapi.Query
-		_, _, err := mock.ListREST(ctx, q)
+		var in yellowpagesapi.ListRESTIn
+		_, _, err := mock.ListREST(ctx, in.Q)
 		assert.NoError(err)
 	})
 

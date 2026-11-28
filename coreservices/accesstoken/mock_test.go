@@ -52,8 +52,8 @@ func TestAccesstoken_Mock(t *testing.T) {
 		mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
 			return
 		})
-		var claims any
-		_, err := mock.Mint(ctx, claims)
+		var in accesstokenapi.MintIn
+		_, err := mock.Mint(ctx, in.Claims)
 		assert.NoError(err)
 	})
 
