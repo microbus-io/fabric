@@ -240,6 +240,35 @@ func TestParseServiceValueConversions(t *testing.T) {
 	}
 }
 
+// TestParseServiceUnquotesLiterals pins that string literals are read as the compiler reads them: a raw string
+// literally, an interpreted one unescaped, and a quote character inside the literal kept as part of the value.
+func TestParseServiceUnquotesLiterals(t *testing.T) {
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	src := "package svcapi\n\nimport \"github.com/microbus-io/fabric/define\"\n\n" +
+		"const (\n" +
+		"\tHostname    = `my.service`\n" +
+		"\tName        = \"\\\"Quoted\\\"\"\n" +
+		"\tVersion     = 1\n" +
+		"\tDescription = \"Says \\\"hi\\\"\\nand bye\"\n" +
+		")\n\n" +
+		"var C = define.Config{Value: string(\"\"), Default: \"a\\\"b\", Validation: `str ^[a-z]+$`}\n"
+	err := os.WriteFile(filepath.Join(dir, "definition.go"), []byte(src), 0o644)
+	assert.NoError(err)
+	svc, err := parseService(dir)
+	if !assert.NoError(err) {
+		return
+	}
+	c := buildConfig(svc.features[0])
+	assert.Expect(
+		svc.hostname, "my.service",
+		svc.name, `"Quoted"`,
+		svc.description, "Says \"hi\"\nand bye",
+		c.Default, `a"b`,
+		c.Validation, `str ^[a-z]+$`,
+	)
+}
+
 // TestParseServiceRequiresMetricKind pins that a metric must declare its kind.
 func TestParseServiceRequiresMetricKind(t *testing.T) {
 	assert := testarossa.For(t)

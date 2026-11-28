@@ -218,3 +218,20 @@ func TestRun_CheckMode_Dirty(t *testing.T) {
 		t.Fatal("expected --check to flag drift, got nil")
 	}
 }
+
+// TestReadHostname pins that the Hostname const is read as the compiler reads it, a raw string included.
+func TestReadHostname(t *testing.T) {
+	assert := testarossa.For(t)
+	for src, want := range map[string]string{
+		"const Hostname = \"my.service\"":  "my.service",
+		"const Hostname = `my.service`":    "my.service",
+		"const (\n\tHostname = \"a.b\"\n)": "a.b",
+	} {
+		path := filepath.Join(t.TempDir(), "definition.go")
+		err := os.WriteFile(path, []byte("package svcapi\n\n"+src+"\n"), 0o644)
+		assert.NoError(err)
+		got, err := readHostname(path)
+		assert.NoError(err, src)
+		assert.Equal(want, got, src)
+	}
+}

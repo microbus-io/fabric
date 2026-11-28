@@ -36,6 +36,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
@@ -194,7 +195,10 @@ func collectImports(dir string) ([]string, error) {
 			return nil, err
 		}
 		for _, imp := range f.Imports {
-			seen[strings.Trim(imp.Path.Value, `"`)] = true
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err == nil {
+				seen[path] = true
+			}
 		}
 	}
 	out := make([]string, 0, len(seen))
@@ -414,8 +418,8 @@ func readHostname(path string) (string, error) {
 				if name.Name != "Hostname" || i >= len(vs.Values) {
 					continue
 				}
-				if bl, ok := vs.Values[i].(*ast.BasicLit); ok {
-					return strings.Trim(bl.Value, `"`), nil
+				if bl, ok := vs.Values[i].(*ast.BasicLit); ok && bl.Kind == token.STRING {
+					return strconv.Unquote(bl.Value)
 				}
 			}
 		}

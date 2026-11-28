@@ -52,7 +52,8 @@ unmarked, so its value is logged and a deployed connector no longer refuses an u
   `Interval`;
 - `true` or `false` for `Secret`, `Callback`, `Manual`, and `Observable`;
 - `define.Default`, `define.None`, or a string literal for `LoadBalancing`, and `define.Counter`, `define.Gauge`, or
-  `define.Histogram` for `Kind`, which a metric must declare;
+  `define.Histogram` for `Kind`, which a metric must declare, or the string each stands for (`"counter"`, `"gauge"`,
+  `"histogram"`), since `Kind` is a plain string and the constants are untyped;
 - a slice literal of string literals for `Tags` and `Labels`, and of numeric literals for `Buckets`, or `nil`, which
   leaves the field unset as omitting it does; a histogram needs at least one bucket, since the connector refuses to
   describe it without one;
@@ -63,6 +64,12 @@ unmarked, so its value is logged and a deployed connector no longer refuses an u
   resolved): to a predeclared type or a type the api package declares, when the name is bare, and never to a pointer.
   `carrierTypeName` takes the called name as the type, so `new(int)` or a function of the package would otherwise
   generate code that refers to a type named `new`.
+
+Every string literal, the `Hostname`, `Name` and `Description` consts included, is unquoted with `strconv.Unquote`
+(`stringLitValue`), as the compiler reads it: a raw string literally, and an interpreted one unescaped. A quote
+character inside the literal is part of the value. `definition.go` is Go, not YAML, so there are no extra quotes to
+strip, and trimming them would cut a value that ends in one and leave its escapes unprocessed. `gentopology` and
+`gencreds` read the `Hostname` const and import paths the same way.
 
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
 `Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.

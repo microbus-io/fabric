@@ -268,7 +268,7 @@ func validateAttrs(svc *service, ft feature) error {
 			}
 		case "Kind":
 			if !isDefineConst(e, "Counter", "Gauge", "Histogram") && !isStringLitOf(e, "counter", "gauge", "histogram") {
-				want = "define.Counter, define.Gauge, or define.Histogram"
+				want = "define.Counter, define.Gauge, or define.Histogram, or the string it stands for, such as \"counter\""
 			}
 		case "Tags", "Labels":
 			if !isNilIdent(e) && !isSliceLitOf(e, isStringLit) {
@@ -505,9 +505,9 @@ func collectConsts(svc *service, f *ast.File) {
 				}
 				switch n.Name {
 				case "Hostname":
-					svc.hostname = strings.Trim(bl.Value, "`\"")
+					svc.hostname = stringLitValue(bl)
 				case "Name":
-					svc.name = strings.Trim(bl.Value, "`\"")
+					svc.name = stringLitValue(bl)
 					svc.hasName = true
 				case "Version":
 					v, err := strconv.Atoi(bl.Value)
@@ -516,7 +516,7 @@ func collectConsts(svc *service, f *ast.File) {
 						svc.hasVersion = true
 					}
 				case "Description":
-					svc.description = strings.Trim(bl.Value, "`\"")
+					svc.description = stringLitValue(bl)
 					svc.hasDescription = true
 				}
 			}
@@ -665,19 +665,19 @@ func attrString(attrs map[string]ast.Expr, key string) string {
 	return stringLitValue(bl)
 }
 
-// stringLitValue returns the value of a string literal. A backtick raw string is taken literally; a
-// double-quoted string is unescaped (strconv.Unquote), so escape sequences such as \n in a multi-line
-// default or \" in a requiredClaims regexp resolve to their real characters rather than passing through
-// as literal backslash sequences.
+// stringLitValue returns the value of a string literal as the compiler reads it (strconv.Unquote): a raw string
+// is taken literally, and an interpreted one is unescaped, so \n in a multi-line default or \" in a requiredClaims
+// regexp resolves to its real character. A quote character inside the literal is part of the value. It returns ""
+// for a literal of another kind.
 func stringLitValue(bl *ast.BasicLit) string {
-	if strings.HasPrefix(bl.Value, "`") {
-		return strings.Trim(bl.Value, "`")
+	if bl.Kind != token.STRING {
+		return ""
 	}
 	s, err := strconv.Unquote(bl.Value)
-	if err == nil {
-		return s
+	if err != nil {
+		return ""
 	}
-	return strings.Trim(bl.Value, `"`)
+	return s
 }
 
 // attrBool reports whether the attribute is the identifier true.

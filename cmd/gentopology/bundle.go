@@ -32,6 +32,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/microbus-io/fabric/cmd/internal/schema"
@@ -128,7 +129,10 @@ func resolveMainGo(mainGo string) ([]service, error) {
 func importMap(f *ast.File) map[string]string {
 	out := map[string]string{}
 	for _, imp := range f.Imports {
-		path := strings.Trim(imp.Path.Value, `"`)
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
 		alias := ""
 		if imp.Name != nil {
 			alias = imp.Name.Name
