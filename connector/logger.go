@@ -422,7 +422,7 @@ func (h *colorfulLogHandler) Enabled(ctx context.Context, _ slog.Level) bool {
 func (h *colorfulLogHandler) Handle(ctx context.Context, rec slog.Record) error {
 	block := mem.Alloc(512)
 	defer mem.Free(block)
-	w := bytes.NewBuffer(block)
+	w := bytes.NewBuffer(*block)
 
 	w.WriteString(Gray)
 

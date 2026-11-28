@@ -156,6 +156,8 @@ The reasoning is not "memory pressure is fine," it's "any cap we pick would be a
 
 `Publish` / `Request` / `Response` allocate a 2KB-minimum buffer via `mem.Alloc` to serialize the HTTP message before handing it to NATS, then `mem.Free` it. This is a per-process buffer pool to reduce GC pressure on the publish hot path. The buffer is sized as `1KB + ContentLength`, so most small requests fit in the minimum 2KB block and small-payload publishes don't trigger any allocation at all.
 
+`mem.Alloc` returns the pool's own `*[]byte`, and `mem.Free` takes that pointer back, so an `Alloc`/`Free` pair allocates nothing (`TestMem_NoAllocations`). A `Free` that took a slice would have to hand the pool a pointer to it, and taking the address of the parameter moves it to the heap, one 24-byte slice header per call. A buffer that outgrows its block, as `bytes.Buffer` does by moving to an array of its own, leaves the block untouched, so `Free` returns the original to its pool.
+
 ### `Msg` carries one of three forms
 
 `Msg` has three nullable payload fields - `Data`, `Request`, `Response`. Exactly one is populated:

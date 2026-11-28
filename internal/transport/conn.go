@@ -361,7 +361,7 @@ func (c *Conn) Publish(subject string, httpReq *http.Request) (err error) {
 		sz := 1<<10 + 1 + int(httpReq.ContentLength) // 2KB block minimum
 		block := mem.Alloc(sz)
 		defer mem.Free(block)
-		buf := bytes.NewBuffer(block)
+		buf := bytes.NewBuffer(*block)
 		err = httpReq.WriteProxy(buf)
 		if err != nil {
 			return errors.Trace(err)
@@ -410,7 +410,7 @@ func (c *Conn) Request(subject string, httpReq *http.Request) (err error) {
 		sz := 1<<10 + 1 + int(httpReq.ContentLength) // 2KB block minimum
 		block := mem.Alloc(sz)
 		defer mem.Free(block)
-		buf := bytes.NewBuffer(block)
+		buf := bytes.NewBuffer(*block)
 		err = httpReq.WriteProxy(buf)
 		if err != nil {
 			return errors.Trace(err)
@@ -450,7 +450,7 @@ func (c *Conn) Response(subject string, httpRes *http.Response) (err error) {
 		sz := 1<<10 + 1 + int(httpRes.ContentLength) // 2KB block minimum
 		block := mem.Alloc(sz)
 		defer mem.Free(block)
-		buf := bytes.NewBuffer(block)
+		buf := bytes.NewBuffer(*block)
 		err = httpRes.Write(buf)
 		if err != nil {
 			return errors.Trace(err)

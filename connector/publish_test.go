@@ -232,14 +232,14 @@ func BenchmarkConnector_EchoSerial(b *testing.B) {
 			}
 			block := mem.Alloc(sz)
 			for {
-				n, err := io.ReadFull(r.Body, block[:sz])
+				n, err := io.ReadFull(r.Body, (*block)[:sz])
 				if n == 0 || err == io.EOF {
 					break
 				}
 				if err != nil {
 					errCount.Add(1)
 				}
-				w.Write(block[:n])
+				w.Write((*block)[:n])
 			}
 			mem.Free(block)
 			r.Body.Close()
@@ -280,9 +280,10 @@ func BenchmarkConnector_EchoSerial(b *testing.B) {
 							errCount.Add(1)
 						}
 						if res != nil && res.Body != nil {
-							buf := bytes.NewBuffer(mem.Alloc(int(res.ContentLength)))
+							block := mem.Alloc(int(res.ContentLength))
+							buf := bytes.NewBuffer(*block)
 							io.Copy(buf, res.Body)
-							mem.Free(buf.Bytes())
+							mem.Free(block)
 						}
 					}
 					b.StopTimer()
@@ -350,9 +351,10 @@ func BenchmarkConnector_EchoSerialHTTP(b *testing.B) {
 					errCount.Add(1)
 				}
 				if res != nil && res.Body != nil {
-					buf := bytes.NewBuffer(mem.Alloc(int(res.ContentLength)))
+					block := mem.Alloc(int(res.ContentLength))
+					buf := bytes.NewBuffer(*block)
 					io.Copy(buf, res.Body)
-					mem.Free(buf.Bytes())
+					mem.Free(block)
 					res.Body.Close()
 				}
 			}
@@ -421,18 +423,20 @@ func serialChain(b *testing.B, payloadSize int) {
 					return errors.Trace(err)
 				}
 				if res.Body != nil {
-					buf := bytes.NewBuffer(mem.Alloc(int(res.ContentLength)))
+					block := mem.Alloc(int(res.ContentLength))
+					buf := bytes.NewBuffer(*block)
 					io.Copy(buf, res.Body)
 					w.Write(buf.Bytes())
-					mem.Free(buf.Bytes())
+					mem.Free(block)
 				}
 			} else {
 				// Echo back the request
 				echoCount.Add(1)
-				buf := bytes.NewBuffer(mem.Alloc(int(r.ContentLength)))
+				block := mem.Alloc(int(r.ContentLength))
+				buf := bytes.NewBuffer(*block)
 				io.Copy(buf, r.Body)
 				w.Write(buf.Bytes())
-				mem.Free(buf.Bytes())
+				mem.Free(block)
 			}
 			return nil
 		},
@@ -454,9 +458,10 @@ func serialChain(b *testing.B, payloadSize int) {
 			errCount.Add(1)
 		}
 		if res != nil && res.Body != nil {
-			buf := bytes.NewBuffer(mem.Alloc(int(res.ContentLength)))
+			block := mem.Alloc(int(res.ContentLength))
+			buf := bytes.NewBuffer(*block)
 			io.Copy(buf, res.Body)
-			mem.Free(buf.Bytes())
+			mem.Free(block)
 		}
 	}
 	b.StopTimer()
@@ -545,10 +550,11 @@ func echoParallel(b *testing.B, concurrency int, payloadSize int) {
 	alpha.Subscribe("Echo",
 		func(w http.ResponseWriter, r *http.Request) error {
 			echoCount.Add(1)
-			buf := bytes.NewBuffer(mem.Alloc(int(r.ContentLength)))
+			block := mem.Alloc(int(r.ContentLength))
+			buf := bytes.NewBuffer(*block)
 			io.Copy(buf, r.Body)
 			w.Write(buf.Bytes())
-			mem.Free(buf.Bytes())
+			mem.Free(block)
 			return nil
 		},
 		sub.At("ANY", "echo"),
@@ -585,9 +591,10 @@ func echoParallel(b *testing.B, concurrency int, payloadSize int) {
 					errCount.Add(1)
 				}
 				if res != nil && res.Body != nil {
-					buf := bytes.NewBuffer(mem.Alloc(int(res.ContentLength)))
+					block := mem.Alloc(int(res.ContentLength))
+					buf := bytes.NewBuffer(*block)
 					io.Copy(buf, res.Body)
-					mem.Free(buf.Bytes())
+					mem.Free(block)
 				}
 				wg.Done()
 			}
@@ -638,10 +645,11 @@ func echoParallelHTTP(b *testing.B, concurrency int, payloadSize int) {
 		Addr: ":5555",
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			echoCount.Add(1)
-			buf := bytes.NewBuffer(mem.Alloc(int(r.ContentLength)))
+			block := mem.Alloc(int(r.ContentLength))
+			buf := bytes.NewBuffer(*block)
 			io.Copy(buf, r.Body)
 			w.Write(buf.Bytes())
-			mem.Free(buf.Bytes())
+			mem.Free(block)
 			r.Body.Close()
 		}),
 	}
@@ -670,9 +678,10 @@ func echoParallelHTTP(b *testing.B, concurrency int, payloadSize int) {
 					errCount.Add(1)
 				}
 				if res != nil && res.Body != nil {
-					buf := bytes.NewBuffer(mem.Alloc(int(res.ContentLength)))
+					block := mem.Alloc(int(res.ContentLength))
+					buf := bytes.NewBuffer(*block)
 					io.Copy(buf, res.Body)
-					mem.Free(buf.Bytes())
+					mem.Free(block)
 					res.Body.Close()
 				}
 				wg.Done()

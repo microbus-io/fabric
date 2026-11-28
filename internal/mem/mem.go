@@ -18,21 +18,20 @@ package mem
 
 import (
 	"sync"
-	"unsafe"
 )
 
 var (
 	pools []*sync.Pool
 )
 
-// init sets up the sized pools at 1KBK to 4MB.
+// init sets up the sized pools at 1KB to 4MB.
 func init() {
 	pools = make([]*sync.Pool, 16)
 	for i := range 12 + 1 {
 		sizeBytes := 1 << (i + 10)
 		pools[i] = &sync.Pool{
 			New: func() any {
-				buf := make([]byte, sizeBytes)
+				buf := make([]byte, 0, sizeBytes)
 				return &buf
 			},
 		}
@@ -40,45 +39,37 @@ func init() {
 }
 
 /*
-Alloc returns a memory block of at least the indicated byte size.
-The length of the buffer is 0.
+Alloc returns a pointer to a memory block of at least the indicated byte size, with a length of 0. Pass the same
+pointer to Free once the block is no longer used.
 
 Example:
 
-	block := mem.Alloc()
+	block := mem.Alloc(size)
 	defer mem.Free(block)
+	buf := bytes.NewBuffer(*block)
 */
-func Alloc(byteSize int) []byte {
+func Alloc(byteSize int) *[]byte {
 	for i := range 12 + 1 {
 		if byteSize <= 1<<(i+10) {
-			ptrBuf := pools[i].Get().(*[]byte)
-			return (*ptrBuf)[:0]
+			block := pools[i].Get().(*[]byte)
+			*block = (*block)[:0]
+			return block
 		}
 	}
-	return make([]byte, byteSize)[:0]
+	block := make([]byte, 0, byteSize)
+	return &block
 }
 
-// Free releases the memory block.
-func Free(block []byte) {
+// Free returns a memory block that Alloc returned to its pool. A block whose capacity is not one of the pool's
+// sizes, such as one larger than the largest, is left to the garbage collector. The block must not be used after.
+func Free(block *[]byte) {
 	if block == nil {
 		return
 	}
-	block = unsafe.Slice(unsafe.SliceData(block), cap(block)) // Reset the length
 	for i := range 12 + 1 {
-		if cap(block) == 1<<(i+10) {
-			pools[i].Put(&block)
+		if cap(*block) == 1<<(i+10) {
+			pools[i].Put(block)
 			return
 		}
 	}
-}
-
-// Copy returns a new memory block with the same contents of the original.
-func Copy(original []byte) (clone []byte) {
-	if original == nil {
-		return nil
-	}
-	n := len(original)
-	clone = Alloc(n)[:n]
-	copy(clone, original)
-	return clone
 }

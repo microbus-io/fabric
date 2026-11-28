@@ -13,7 +13,6 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-
 package mem
 
 import (
@@ -29,25 +28,31 @@ func TestMem_Recycle(t *testing.T) {
 	assert := testarossa.For(t)
 
 	block1 := Alloc(1024)
-	assert.Equal(0, len(block1))
-	assert.Equal(1024, cap(block1))
-	block1[:1][0] = '1'
-	assert.Equal([]byte("1"), block1[:1])
+	assert.Equal(0, len(*block1))
+	assert.Equal(1024, cap(*block1))
+	*block1 = append(*block1, '1')
 
 	block2 := Alloc(1024)
-	assert.Equal(0, len(block2))
-	assert.Equal(1024, cap(block2))
-	block2[:1][0] = '2'
-	assert.Equal([]byte("2"), block2[:1])
-	assert.NotEqual([]byte("2"), block1[:1])
+	assert.Equal(0, len(*block2))
+	assert.Equal(1024, cap(*block2))
+	*block2 = append(*block2, '2')
+	assert.True(unsafe.SliceData(*block1) != unsafe.SliceData(*block2))
 
+	data1 := unsafe.SliceData(*block1)
 	Free(block1)
 
+	// The pool hands back the same block, reset to length 0. Under the race detector sync.Pool drops a random share
+	// of what it is given, so the block may be a new one.
 	block3 := Alloc(1024)
-	assert.Equal(0, len(block3))
-	assert.Equal(1024, cap(block3))
-	assert.Equal(unsafe.SliceData(block1), unsafe.SliceData(block3))
-	assert.Equal([]byte("1"), block1[:1])
+	assert.Equal(0, len(*block3))
+	assert.Equal(1024, cap(*block3))
+	if !raceEnabled {
+		assert.True(block3 == block1)
+		assert.True(data1 == unsafe.SliceData(*block3))
+		assert.Equal([]byte("1"), (*block3)[:1])
+	}
+	Free(block2)
+	Free(block3)
 }
 
 func TestMem_Grow(t *testing.T) {
@@ -55,76 +60,76 @@ func TestMem_Grow(t *testing.T) {
 	assert := testarossa.For(t)
 
 	block1 := Alloc(2<<10 + 1)
-	assert.Len(block1, 0)
-	assert.Equal(4<<10, cap(block1))
+	assert.Len(*block1, 0)
+	assert.Equal(4<<10, cap(*block1))
 
-	buf := append(block1, bytes.Repeat([]byte{'1'}, 1<<10)...)
-	assert.Len(buf, 1<<10)
-	assert.Equal(4<<10, cap(buf))
-	assert.Equal(byte('1'), block1[:1][0])
-	buf[0] = '2'
-	assert.Equal(byte('2'), block1[:1][0])
+	// A buffer writes into the block until it outgrows it, then moves to an array of its own
+	buf := bytes.NewBuffer(*block1)
+	buf.Write(bytes.Repeat([]byte{'1'}, 1<<10))
+	assert.True(unsafe.SliceData(*block1) == unsafe.SliceData(buf.Bytes()))
+	buf.Write(bytes.Repeat([]byte{'2'}, 4<<10))
+	assert.True(unsafe.SliceData(*block1) != unsafe.SliceData(buf.Bytes()))
+	assert.Len(*block1, 0)
+	assert.Equal(4<<10, cap(*block1))
 
-	buf = append(buf, bytes.Repeat([]byte{'1'}, 4<<10)...)
-	assert.Len(buf, 5<<10)
-	assert.True(cap(buf) >= 5<<10)
-	assert.Len(block1, 0)
-	assert.Equal(byte('2'), block1[:1][0])
-	buf[0] = '3'
-	assert.Equal(byte('2'), block1[:1][0])
-
-	buf = nil
+	// The block goes back to its pool untouched by the growth
+	data1 := unsafe.SliceData(*block1)
 	Free(block1)
-
 	block2 := Alloc(2<<10 + 2)
-	assert.Len(block2, 0)
-	assert.Equal(4<<10, cap(block2))
-	assert.Equal(byte('2'), block2[:1][0])
+	assert.Len(*block2, 0)
+	assert.Equal(4<<10, cap(*block2))
+	if !raceEnabled {
+		assert.True(data1 == unsafe.SliceData(*block2))
+		assert.Equal(byte('1'), (*block2)[:1][0])
+	}
+	Free(block2)
 }
 
 func TestMem_TooLarge(t *testing.T) {
 	// No parallel
 	assert := testarossa.For(t)
 
-	block1 := Alloc(1 << (12 + 1 + 10 + 1)) // 8MB
-	block1 = append(block1, []byte("X2865374563X")...)
+	// A request larger than the largest pool class falls through to a plain allocation, which comes back
+	// zero-length with capacity for the request, like a pooled block, and is not pooled when freed
+	const size = 8 << 20 // 8MB, above the 4MB largest class
+	block1 := Alloc(size)
+	assert.Equal(0, len(*block1))
+	assert.Equal(size, cap(*block1))
+	*block1 = append(*block1, []byte("X2865374563X")...)
+	assert.Equal([]byte("X2865374563X"), *block1)
 	Free(block1)
-	block2 := Alloc(1 << (12 + 1 + 10 + 1)) // Same 8MB
-	assert.NotEqual([]byte("X2865374563X"), block2[:12])
+
+	block2 := Alloc(size)
+	assert.True(block2 != block1)
+	assert.NotEqual([]byte("X2865374563X"), (*block2)[:12])
 	Free(block2)
 }
 
-func TestMem_TooLargeZeroLength(t *testing.T) {
+func TestMem_FreeIgnores(t *testing.T) {
 	// No parallel
 	assert := testarossa.For(t)
 
-	// A request larger than the largest pool class falls through to a plain allocation, but must still come back
-	// zero-length with capacity for the request - exactly like the pooled path - so append starts at index 0
-	// rather than after a run of zero bytes.
-	const size = 8 << 20 // 8MB, above the 4MB largest class
-	block := Alloc(size)
-	assert.Equal(0, len(block))
-	assert.Equal(size, cap(block))
-
-	block = append(block, []byte("hello")...)
-	assert.Equal([]byte("hello"), block)
+	// Neither nil nor a block whose capacity is not a pool size is pooled
+	Free(nil)
+	odd := make([]byte, 0, 1000)
+	Free(&odd)
+	block := Alloc(1000)
+	assert.Equal(1024, cap(*block))
+	Free(block)
 }
 
-func TestMem_Copy(t *testing.T) {
+func TestMem_NoAllocations(t *testing.T) {
 	// No parallel
+	if raceEnabled {
+		t.Skip("sync.Pool drops items at random under the race detector")
+	}
 	assert := testarossa.For(t)
 
-	src := Alloc(1<<10 + 16)
-	src = append(src, bytes.Repeat([]byte{'1'}, 1<<10)...)
-
-	dest := Copy(src)
-	assert.Equal(src, dest)
-	assert.Equal(len(src), len(dest))
-
-	src[0] = byte('2')
-	assert.Equal(byte('1'), dest[0])
-
-	Free(src)
-	assert.Equal(bytes.Repeat([]byte{'1'}, 1<<10), dest)
-	Free(dest)
+	Free(Alloc(100))
+	allocs := testing.AllocsPerRun(1000, func() {
+		block := Alloc(100)
+		*block = append(*block, "hello"...)
+		Free(block)
+	})
+	assert.Equal(0.0, allocs)
 }
