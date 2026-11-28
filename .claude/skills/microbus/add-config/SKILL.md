@@ -76,7 +76,7 @@ var MyConfig = define.Config{ // MARKER: MyConfig
 }
 ```
 
-- `Value` is a type carrier declaring the property's type: `string("")`, `int(0)`, `bool(false)`, `float64(0)`, or `time.Duration(0)`. The generator reads its type, never the value
+- `Value` is a type carrier declaring the property's type: `string("")`, `int(0)`, `bool(false)`, `float64(0)`, or `time.Duration(0)`. The generator reads its type, never the value. Always set it, a string config included, so the type is explicit; a config without one is a string
 - For a `time.Duration` config, add the `"time"` import to `definition.go`
 - `Default` is the optional default as a string; omit when there is none
 - `Validation` is the optional rule from Step 3; omit when there is none

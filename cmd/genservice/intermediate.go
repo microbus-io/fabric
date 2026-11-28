@@ -261,9 +261,12 @@ func endpointView(svc *service, f feature) *featureView {
 }
 
 // buildConfig builds the view for a config property. The name time binds only the standard time package in the api
-// package (checkTimeImports), so a time.Duration is the standard type.
+// package (checkTimeImports), so a time.Duration is the standard type. A config without a Value is a string.
 func buildConfig(f feature) *configView {
 	typ := carrierTypeName(f.attrs["Value"])
+	if typ == "" {
+		typ = "string"
+	}
 	scalar := typ == "string" || typ == "int" || typ == "float64" || typ == "bool" || typ == "time.Duration"
 	return &configView{
 		Name:       f.name,

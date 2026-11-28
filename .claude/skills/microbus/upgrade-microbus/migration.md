@@ -176,6 +176,10 @@ left out of this grep: step 7 rewrites them as duration strings.
 `Kind: define.Gauge` to keep it one. Another kind changes the instrument and the generated method the code calls:
 a counter's is `Increment<Name>` rather than `Record<Name>`.
 
+A metric whose `Value` is a bare float literal, such as `Value: 0.0`, generated an `int` metric, and now generates a
+`float64` one, the type Go gives the literal. A caller that passes an `int` variable to its recorder then fails Phase
+1's `go vet`: write `Value: int(0)` to keep the metric an `int`, or convert at the call.
+
 Tell the user about each field that was a `Validation` or `Secret` setting, since the generated code was missing it
 before this release: the microservice did not validate that config, or logged its value as a non-secret. Both now
 take effect. A config now marked secret makes the microservice refuse to start in LAB or PROD over a transport

@@ -53,8 +53,13 @@ unmarked, so its value is logged and a deployed connector no longer refuses an u
 - `true` or `false` for `Secret`, `Callback`, `Manual`, and `Observable`;
 - `define.Default`, `define.None`, or a string literal for `LoadBalancing`, and `define.Counter`, `define.Gauge`, or
   `define.Histogram` for `Kind`, which a metric must declare;
-- a slice literal of string literals for `Tags` and `Labels`, and of numeric literals for `Buckets`;
-- a type carrier for `Value`.
+- a slice literal of string literals for `Tags` and `Labels`, and of numeric literals for `Buckets`, or `nil`, which
+  leaves the field unset as omitting it does; a histogram needs at least one bucket, since the connector refuses to
+  describe it without one;
+- a type carrier for `Value`, or a bare literal, which has the type Go gives it (`0` an `int`, `0.0` a `float64`, `""` a
+  `string`, `false` a `bool`), since its kind is in the syntax. A config without a `Value` is a string and a metric
+  without one an `int`, and a metric's value must be numeric. The skills still set `Value` every time, so that the
+  type is explicit.
 
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
 `Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.

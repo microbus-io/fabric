@@ -75,7 +75,7 @@ var MyMetric = define.Metric{ // MARKER: MyMetric
 ```
 
 - `Kind` is `define.Counter`, `define.Gauge`, or `define.Histogram`
-- `Value` is a type carrier declaring the recorded value's type: `int(0)`, `float64(0)`, or `time.Duration(0)`. For `time.Duration`, add the `"time"` import
+- `Value` is a type carrier declaring the recorded value's type: `int(0)`, `float64(0)`, or `time.Duration(0)`. For `time.Duration`, add the `"time"` import. Always set it, so the type is explicit; a metric without one records an `int`
 - `Labels` is the list of label argument names; omit when there are none
 - `Buckets: []float64{0.1, 0.5, 1, 5}` is required for a histogram and omitted otherwise
 - `OTelName` is the name from Step 5

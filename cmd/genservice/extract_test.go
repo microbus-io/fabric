@@ -146,6 +146,71 @@ func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	)
 }
 
+// TestParseServiceValueTypes pins the type of a config's or metric's value: the type a carrier names, the Go type of
+// a bare literal, string for a config without a Value, and int for a metric without one.
+func TestParseServiceValueTypes(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, tc := range []struct{ decl, want string }{
+		{`define.Config{}`, "string"},
+		{`define.Config{Value: ""}`, "string"},
+		{`define.Config{Value: 0}`, "int"},
+		{`define.Config{Value: 0.0}`, "float64"},
+		{`define.Config{Value: false}`, "bool"},
+		{`define.Config{Value: time.Duration(0)}`, "time.Duration"},
+		{`define.Metric{Kind: define.Counter}`, "int"},
+		{`define.Metric{Kind: define.Counter, Value: 0}`, "int"},
+		{`define.Metric{Kind: define.Gauge, Value: 0.0}`, "float64"},
+		{`define.Metric{Kind: define.Gauge, Value: float64(0)}`, "float64"},
+	} {
+		svc, err := parseService(writeDefinition(t, "var V = "+tc.decl))
+		if !assert.NoError(err, tc.decl) {
+			continue
+		}
+		ft := svc.features[0]
+		if ft.kind == "Config" {
+			c := buildConfig(ft)
+			assert.Equal(tc.want, c.Type, tc.decl)
+			assert.True(c.Scalar, tc.decl)
+		} else {
+			assert.Equal(tc.want, buildMetric(svc, ft).ValueType, tc.decl)
+		}
+	}
+}
+
+// TestParseServiceAcceptsNilSlices pins that nil leaves Tags, Labels and Buckets unset, as omitting them does.
+func TestParseServiceAcceptsNilSlices(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, decl := range []string{
+		`define.Function{Host: Hostname, Method: "GET", Route: "/f", Tags: nil, In: FIn{}, Out: FOut{}}`,
+		`define.Web{Host: Hostname, Method: "GET", Route: "/f", Tags: nil}`,
+		`define.Metric{Kind: define.Counter, Value: int(0), Labels: nil}`,
+		`define.Metric{Kind: define.Gauge, Value: int(0), Buckets: nil}`,
+	} {
+		_, err := parseService(writeDefinition(t, "var F = "+decl+"\ntype FIn struct{}\ntype FOut struct{}\n"))
+		assert.NoError(err, decl)
+	}
+}
+
+// TestParseServiceRejectsMetricValues pins that a metric's value is numeric, and that a histogram has buckets, which
+// the connector requires to describe it.
+func TestParseServiceRejectsMetricValues(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, tc := range []struct{ decl, want string }{
+		{`define.Metric{Kind: define.Gauge, Value: ""}`, "Value field of M must be numeric"},
+		{`define.Metric{Kind: define.Counter, Value: string("")}`, "Value field of M must be numeric"},
+		{`define.Metric{Kind: define.Gauge, Value: true}`, "Value field of M must be numeric"},
+		{`define.Metric{Kind: define.Histogram, Value: float64(0)}`, "Buckets field of M is required for a histogram"},
+		{`define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: nil}`, "Buckets field of M is required for a histogram"},
+		{`define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{}}`, "Buckets field of M is required for a histogram"},
+		{`define.Config{Value: 'x'}`, "type carrier"},
+	} {
+		_, err := parseService(writeDefinition(t, "var M = "+tc.decl))
+		if assert.Error(err, tc.decl) {
+			assert.Contains(err.Error(), tc.want, tc.decl)
+		}
+	}
+}
+
 // TestParseServiceRequiresMetricKind pins that a metric must declare its kind.
 func TestParseServiceRequiresMetricKind(t *testing.T) {
 	assert := testarossa.For(t)

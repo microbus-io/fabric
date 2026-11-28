@@ -266,16 +266,16 @@ func validateAttrs(svc *service, ft feature) error {
 				want = "define.Counter, define.Gauge, or define.Histogram"
 			}
 		case "Tags", "Labels":
-			if !isSliceLitOf(e, isStringLit) {
-				want = "a []string literal of string literals"
+			if !isNilIdent(e) && !isSliceLitOf(e, isStringLit) {
+				want = "a []string literal of string literals, or nil"
 			}
 		case "Buckets":
-			if !isSliceLitOf(e, isNumericLit) {
+			if !isNilIdent(e) && !isSliceLitOf(e, isNumericLit) {
 				want = "a []float64 literal of numeric literals"
 			}
 		case "Value":
 			if carrierTypeName(e) == "" {
-				want = "a type carrier, such as int(0), string(\"\"), or MyStruct{}"
+				want = "a type carrier, such as int(0), string(\"\"), or MyStruct{}, or a literal of its type, such as 0, 0.0, \"\" or false"
 			}
 		}
 		if want != "" {
@@ -285,7 +285,19 @@ func validateAttrs(svc *service, ft feature) error {
 	if _, ok := ft.attrs["Kind"]; ft.kind == "Metric" && !ok {
 		return fmt.Errorf("Kind field of %s is required: set it to define.Counter, define.Gauge, or define.Histogram", ft.name)
 	}
+	if t := carrierTypeName(ft.attrs["Value"]); ft.kind == "Metric" && (t == "string" || t == "bool") {
+		return fmt.Errorf("Value field of %s must be numeric, such as int(0) or float64(0): a metric records a number", ft.name)
+	}
+	if ft.kind == "Metric" && metricKind(ft.attrs["Kind"]) == "histogram" && len(bucketElements(ft.attrs["Buckets"])) == 0 {
+		return fmt.Errorf("Buckets field of %s is required for a histogram: set the upper bounds of its buckets, such as []float64{0.1, 1, 10}", ft.name)
+	}
 	return nil
+}
+
+// isNilIdent reports whether e is the identifier nil.
+func isNilIdent(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "nil"
 }
 
 // isStringLit reports whether e is a string literal.
@@ -630,13 +642,27 @@ func attrBool(attrs map[string]ast.Expr, key string) bool {
 }
 
 // carrierTypeName returns the type carried by a value carrier: int(0) -> "int", MyStruct{} ->
-// "MyStruct", time.Duration(0) -> "time.Duration". Empty if the expression is not a carrier.
+// "MyStruct", time.Duration(0) -> "time.Duration", or the Go type of a bare literal: 0 -> "int",
+// 0.0 -> "float64", "" -> "string", false -> "bool". Empty if the expression is not a carrier.
 func carrierTypeName(e ast.Expr) string {
 	switch t := e.(type) {
 	case *ast.CallExpr:
 		return exprString(t.Fun)
 	case *ast.CompositeLit:
 		return exprString(t.Type)
+	case *ast.BasicLit:
+		switch t.Kind {
+		case token.INT:
+			return "int"
+		case token.FLOAT:
+			return "float64"
+		case token.STRING:
+			return "string"
+		}
+	case *ast.Ident:
+		if t.Name == "true" || t.Name == "false" {
+			return "bool"
+		}
 	}
 	return ""
 }
