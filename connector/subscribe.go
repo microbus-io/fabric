@@ -85,14 +85,23 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 	if err != nil {
 		return c.captureInitErr(errors.Trace(err))
 	}
-	if _, loaded := c.subs.LoadOrStore(name, newSub); loaded {
+	c.subsLock.Lock()
+	_, loaded := c.subs.LoadOrStore(name, newSub)
+	activate := !loaded && c.isPhase(startedUp) && !newSub.Manual
+	if activate {
+		err = c.activateSub(newSub)
+		if err != nil {
+			c.subs.Delete(name)
+		}
+	}
+	c.subsLock.Unlock()
+	if loaded {
 		return c.captureInitErr(errors.New("duplicate subscription name '%s'", name))
 	}
-	if c.isPhase(startedUp) && !newSub.Manual {
-		if err := c.activateSub(newSub); err != nil {
-			c.subs.Delete(name)
-			return c.captureInitErr(errors.Trace(err))
-		}
+	if err != nil {
+		return c.captureInitErr(errors.Trace(err))
+	}
+	if activate {
 		c.waitForSub()
 		c.notifyOnNewSubs(newSub)
 	}
@@ -105,6 +114,8 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 // combination of fields ([SubscriptionInfo.Tags], [SubscriptionInfo.Type], etc.) to express
 // "all Python tasks" or "all manual subs" without a custom query API.
 func (c *Connector) Subscriptions() []SubscriptionInfo {
+	c.subsLock.Lock()
+	defer c.subsLock.Unlock()
 	values := c.subs.Values()
 	out := make([]SubscriptionInfo, 0, len(values))
 	for _, s := range values {
@@ -143,14 +154,19 @@ func (c *Connector) ActivateSubscription(name string) error {
 	if !c.isPhase(startingUp, startedUp, shuttingDown) {
 		return errors.New("not started")
 	}
+	c.subsLock.Lock()
 	s, ok := c.subs.Load(name)
 	if !ok {
+		c.subsLock.Unlock()
 		return errors.New("unknown subscription name '%s'", name)
 	}
 	if len(s.Subs) > 0 {
+		c.subsLock.Unlock()
 		return nil
 	}
-	if err := c.activateSub(s); err != nil {
+	err := c.activateSub(s)
+	c.subsLock.Unlock()
+	if err != nil {
 		return errors.Trace(err)
 	}
 	if c.isPhase(startedUp) {
@@ -170,14 +186,19 @@ func (c *Connector) DeactivateSubscription(name string) error {
 	if !c.isPhase(startingUp, startedUp, shuttingDown) {
 		return errors.New("not started")
 	}
+	c.subsLock.Lock()
 	s, ok := c.subs.Load(name)
 	if !ok {
+		c.subsLock.Unlock()
 		return errors.New("unknown subscription name '%s'", name)
 	}
 	if len(s.Subs) == 0 {
+		c.subsLock.Unlock()
 		return nil
 	}
-	if err := c.deactivateSub(s); err != nil {
+	err := c.deactivateSub(s)
+	c.subsLock.Unlock()
+	if err != nil {
 		return errors.Trace(err)
 	}
 	if c.isPhase(startedUp) {
@@ -189,11 +210,17 @@ func (c *Connector) DeactivateSubscription(name string) error {
 // Unsubscribe removes the subscription registered with [Connector.Subscribe] under the given name.
 // Returns an error if no subscription with that name exists.
 func (c *Connector) Unsubscribe(name string) error {
+	var err error
+	c.subsLock.Lock()
 	s, ok := c.subs.Delete(name)
+	if ok {
+		err = c.deactivateSub(s)
+	}
+	c.subsLock.Unlock()
 	if !ok {
 		return errors.New("unknown subscription name '%s'", name)
 	}
-	if err := c.deactivateSub(s); err != nil {
+	if err != nil {
 		return errors.Trace(err)
 	}
 	if c.isPhase(startedUp) {
@@ -287,31 +314,37 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
 // subscriptions stay off-bus and are brought online by user code (or by a framework
 // activate-by-tag pass) once their backing resource is ready.
 //
+// It then announces every active subscription, including the manual ones activated earlier in the startup.
+//
 // In TESTING deployment the [sub.Manual] flag is ignored and every registered
 // subscription is activated. Tests typically replace the backing resource with a
 // mock, so the gating that real OnStartup code would do (wait for the resource,
 // then call [Connector.ActivateSubscription]) doesn't run - activating manual
 // subs here keeps mocked endpoints reachable on the bus without per-test setup.
 func (c *Connector) activateSubs() (err error) {
-	subs := c.subs.Values()
-	var activated []*sub.Subscription
-	for _, s := range subs {
-		if s.Manual && c.deployment != TESTING {
-			continue
+	var active []*sub.Subscription
+	c.subsLock.Lock()
+	for _, s := range c.subs.Values() {
+		if !s.Manual || c.deployment == TESTING {
+			err = c.activateSub(s)
+			if err != nil {
+				c.subsLock.Unlock()
+				return errors.Trace(err)
+			}
 		}
-		if err = c.activateSub(s); err != nil {
-			return errors.Trace(err)
+		if len(s.Subs) > 0 {
+			active = append(active, s)
 		}
-		activated = append(activated, s)
 	}
+	c.subsLock.Unlock()
 	c.waitForSub()
-	if c.isPhase(startingUp) && len(activated) > 0 {
-		c.notifyOnNewSubs(activated...)
+	if c.isPhase(startingUp) && len(active) > 0 {
+		c.notifyOnNewSubs(active...)
 	}
 	return nil
 }
 
-// activateSub subscribes a single subscription with the transport.
+// activateSub subscribes a single subscription with the transport. The caller must hold subsLock.
 func (c *Connector) activateSub(s *sub.Subscription) (err error) {
 	if len(s.Subs) > 0 {
 		return nil
@@ -372,12 +405,14 @@ func (c *Connector) activateSub(s *sub.Subscription) (err error) {
 // It is called during shutdown.
 func (c *Connector) deactivateSubs() error {
 	var lastErr error
+	c.subsLock.Lock()
 	for _, sub := range c.subs.Values() {
 		err := c.deactivateSub(sub)
 		if err != nil {
 			lastErr = errors.Trace(err)
 		}
 	}
+	c.subsLock.Unlock()
 	c.waitForSub()
 	return lastErr // No trace
 }
@@ -394,22 +429,25 @@ func (c *Connector) deactivateSubs() error {
 func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 	var lastErr error
 	deactivated := false
+	c.subsLock.Lock()
 	for _, s := range c.subs.Values() {
 		if s.Manual && c.deployment != TESTING {
 			continue
 		}
-		if err := c.deactivateSub(s); err != nil {
+		err := c.deactivateSub(s)
+		if err != nil {
 			lastErr = errors.Trace(err)
 		}
 		deactivated = true
 	}
+	c.subsLock.Unlock()
 	if deactivated {
 		c.waitForSubCtx(ctx)
 	}
 	return lastErr // No trace
 }
 
-// deactivateSub unsubscribes a single subscription with the transport.
+// deactivateSub unsubscribes a single subscription with the transport. The caller must hold subsLock.
 func (c *Connector) deactivateSub(s *sub.Subscription) error {
 	var lastErr error
 	for _, sub := range s.Subs {

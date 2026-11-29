@@ -44,6 +44,7 @@ import (
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
+	natsserver "github.com/nats-io/nats-server/v2/server"
 )
 
 func TestConnector_DirectorySubscription(t *testing.T) {
@@ -2123,6 +2124,188 @@ func TestConnector_ActivateSubscription_IteratesByTag(t *testing.T) {
 	assert.Error(err)
 	_, err = con.GET(ctx, "https://activate.by.tag.connector/b")
 	assert.NoError(err)
+}
+
+func TestConnector_ManualSubscriptionAnnouncedInStartupBatch(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	// A responder on an alias host, and a publisher that caches it as the only responder
+	responder := New("responder.startup.batch.announce.connector")
+	responder.Subscribe("Cast",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "https://alias.startup.batch.announce.connector/cast"),
+		sub.Web(),
+		sub.NoQueue(),
+	)
+	err := responder.Startup(ctx)
+	assert.NoError(err)
+	defer responder.Shutdown(ctx)
+
+	publisher := New("publisher.startup.batch.announce.connector")
+	err = publisher.Startup(ctx)
+	assert.NoError(err)
+	defer publisher.Shutdown(ctx)
+
+	host, idOrLocality := cutIDOrLocality("alias.startup.batch.announce.connector")
+	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, idOrLocality, "GET", "/cast")
+	cast := func() (count int) {
+		for i := range publisher.Publish(ctx, pub.GET("https://alias.startup.batch.announce.connector/cast"), pub.Multicast()) {
+			_, err := i.Get()
+			assert.NoError(err)
+			count++
+		}
+		return count
+	}
+	assert.Equal(1, cast())
+	assert.True(publisher.knownResponders.Exists(subject))
+
+	// A newcomer activates a manual subscription on the alias host in OnStartup
+	newcomer := New("newcomer.startup.batch.announce.connector")
+	newcomer.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	newcomer.Subscribe("Cast",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "https://alias.startup.batch.announce.connector/cast"),
+		sub.Web(),
+		sub.NoQueue(),
+		sub.Manual(),
+	)
+	newcomer.SetOnStartup(func(ctx context.Context) error {
+		return newcomer.ActivateSubscription("Cast")
+	})
+	err = newcomer.Startup(ctx)
+	assert.NoError(err)
+	defer newcomer.Shutdown(ctx)
+
+	// The startup announcement covers the alias host, so the publisher relearns its responders
+	assert.False(publisher.knownResponders.Exists(subject))
+	assert.Equal(2, cast())
+}
+
+/*
+exerciseConcurrentSubscriptionChanges activates, deactivates, adds, removes and lists subscriptions concurrently, the
+same routes included, then checks that the transport holds exactly the registrations of the subscriptions reported
+active, and that only those answer.
+*/
+func exerciseConcurrentSubscriptionChanges(t *testing.T, hostname string) {
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New(hostname)
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	handler := func(w http.ResponseWriter, r *http.Request) error {
+		return nil
+	}
+	names := []string{"A", "B", "C", "D"}
+	subscribe := func(name string) error {
+		return con.Subscribe(name, handler, sub.At("GET", strings.ToLower(name)), sub.Web(), sub.Manual())
+	}
+	for _, name := range names {
+		subscribe(name)
+	}
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	ping, _ := con.subs.Load("Ctrl888Ping")
+	fullSet := len(ping.Subs)
+
+	// Activate, deactivate and list A to D, while A is removed and added back, and E is added and removed
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 50 {
+				name := names[(g*3+i)%len(names)]
+				var err error
+				switch i % 3 {
+				case 0:
+					err = con.ActivateSubscription(name)
+				case 1:
+					err = con.DeactivateSubscription(name)
+				case 2:
+					con.Subscriptions()
+				}
+				if err != nil && !(name == "A" && strings.Contains(err.Error(), "unknown subscription name")) {
+					assert.NoError(err)
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for range 50 {
+			assert.NoError(con.Unsubscribe("A"))
+			assert.NoError(subscribe("A"))
+			assert.NoError(con.Subscribe("E", handler, sub.At("GET", "e"), sub.Web()))
+			assert.NoError(con.Unsubscribe("E"))
+		}
+	})
+	wg.Go(func() {
+		for range 10 {
+			_, err := con.GET(ctx, "https://"+hostname+":888/openapi.json")
+			assert.NoError(err)
+		}
+	})
+	wg.Wait()
+
+	// The transport holds a full set of registrations for each active subscription, and the response subscription
+	registrations := 1
+	con.subsLock.Lock()
+	for _, s := range con.subs.Values() {
+		assert.True(len(s.Subs) == 0 || len(s.Subs) == fullSet, "%s holds %d registrations", s.Name, len(s.Subs))
+		registrations += len(s.Subs)
+	}
+	con.subsLock.Unlock()
+	assert.Equal(registrations, con.transportConn.NumSubscriptions())
+
+	// A subscription answers if and only if it is reported active
+	active := map[string]bool{}
+	for _, info := range con.Subscriptions() {
+		active[info.Name] = info.Active
+	}
+	for _, name := range names {
+		_, err := con.GET(ctx, "https://"+hostname+"/"+strings.ToLower(name))
+		assert.Equal(active[name], err == nil, "%s", name)
+	}
+}
+
+func TestConnector_ConcurrentSubscriptionChanges(t *testing.T) {
+	t.Parallel()
+	exerciseConcurrentSubscriptionChanges(t, "concurrent.changes.connector")
+}
+
+func TestConnector_ConcurrentSubscriptionChangesNATS(t *testing.T) {
+	// No parallel - the transport is pointed at the test's own NATS server through the environment
+	t.Chdir(t.TempDir())
+	srv, err := natsserver.NewServer(&natsserver.Options{
+		Host:   "127.0.0.1",
+		Port:   -1,
+		NoLog:  true,
+		NoSigs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	t.Cleanup(func() {
+		srv.Shutdown()
+		srv.WaitForShutdown()
+	})
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("NATS server did not become ready")
+	}
+	t.Setenv("MICROBUS_SHORT_CIRCUIT", "0")
+	t.Setenv("MICROBUS_NATS", srv.ClientURL())
+	t.Setenv("MICROBUS_NATS_USER", "")
+	t.Setenv("MICROBUS_NATS_PASSWORD", "")
+	t.Setenv("MICROBUS_NATS_TOKEN", "")
+	t.Setenv("MICROBUS_NATS_USER_JWT", "")
+	t.Setenv("MICROBUS_NATS_NKEY_SEED", "")
+	exerciseConcurrentSubscriptionChanges(t, "nats.concurrent.changes.connector")
 }
 
 func TestConnector_Subscriptions_Snapshot(t *testing.T) {

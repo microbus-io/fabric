@@ -96,16 +96,21 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 		Version:     c.version,
 		RemoteURI:   frame.Of(r).XForwardedFullURL(),
 	}
+	// Only subs on the bus are documented. This excludes manual subs registered via
+	// sub.Manual() that haven't yet been activated via ActivateSubscription -
+	// otherwise the document advertises endpoints callers can't currently reach.
+	var active []*sub.Subscription
+	c.subsLock.Lock()
 	for _, s := range c.subs.Values() {
+		if len(s.Subs) > 0 {
+			active = append(active, s)
+		}
+	}
+	c.subsLock.Unlock()
+	for _, s := range active {
 		// Skip subs registered on the broadcast plane (//all/...): they are mirrors of an
 		// endpoint already registered against the primary host, not separate operations.
 		if s.Host == "all" || strings.HasSuffix(s.Host, ".all") {
-			continue
-		}
-		// Skip subs that aren't on the bus. This excludes manual subs registered via
-		// sub.Manual() that haven't yet been activated via ActivateSubscription -
-		// otherwise the document advertises endpoints callers can't currently reach.
-		if len(s.Subs) == 0 {
 			continue
 		}
 		// sub.Type values intentionally match the openapi.Feature* string values 1:1

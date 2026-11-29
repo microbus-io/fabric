@@ -257,6 +257,8 @@ func (sub *Subscription) RefreshHostname(defaultHost string) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	sub.Host = canonicalHost
+	if sub.Host != canonicalHost {
+		sub.Host = canonicalHost
+	}
 	return nil
 }

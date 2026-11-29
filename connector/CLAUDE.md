@@ -29,6 +29,17 @@ User code uses the same `sub.Manual()` mechanism for any subscription whose back
 
 In `TESTING` deployment the `sub.Manual` flag is ignored: `activateSubs` brings every registered subscription on-bus, and `deactivateAutoSubs` takes them all off-bus on shutdown. This keeps mocks reachable in `application.RunInTest` without per-test setup - tests typically swap the backing resource for a mock, so the "wait for resource ready, then activate" idiom that real `OnStartup` code uses doesn't run. The carve-out is scoped to `TESTING`; `LOCAL`, `LAB`, and `PROD` retain the manual-stay-off-bus behavior.
 
+### One lock guards the subscriptions' transport handles
+
+A subscription's transport handles are a plain slice that activation appends to and deactivation clears, and the
+concurrency-safe map that holds the subscriptions does not protect what is stored in it. `subsLock` guards the slice:
+`Subscribe`, `ActivateSubscription`, `DeactivateSubscription`, `Unsubscribe` and the activation and deactivation
+passes of the lifecycle change it under the lock, and `Subscriptions`, the OpenAPI handler and the startup batch read
+it under the lock. Without it, two activations could both find the slice empty and register the route twice, and a
+deactivation could miss handles being appended. What waits on the network stays outside the lock: the `WaitForSub`
+confirmation, the announcement, and the OpenAPI handler's token checks, which run on the active subscriptions it
+copied under the lock.
+
 ### Shutdown's ordering, drain budget, and the dlru offload window
 
 `Shutdown` runs in three blocks: prepare, drain, mandatory teardown.
@@ -194,6 +205,16 @@ connector is attached to; in a NATS cluster, a publisher on another server can s
 reaches it. `Subscribe` does not return until the broadcast has landed or its wait for replies, capped at four network
 round trips and at least a second, has run out, which is why the broadcast cannot be debounced or coalesced without
 delaying `Subscribe`.
+
+The startup batch announces the host of every subscription active when `activateSubs` collects it under `subsLock`,
+not only of those it activated, so the manual subscriptions activated earlier in `Startup`, the distributed cache's
+and any from `OnStartup`, ride along with the automatic ones. Once the connector is started, `ActivateSubscription`
+announces its own activation. An activation from a goroutine launched in `OnStartup` that lands after the batch is
+collected but before the connector is marked started is not announced; subscriptions should not be activated from
+such goroutines.
+
+Deactivation is never announced, because a departed responder cannot make a multicast wrong, only slow. A cached set
+that lists it never completes, so the next multicast waits out the ack timeout and caches the set it heard instead.
 
 Activating first still leaves one race: a multicast that published before the new subscription activated never
 hears from it, and if the broadcast lands while that multicast is still waiting out its ack timeout, there is no entry

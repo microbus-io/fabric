@@ -586,6 +586,17 @@ func (c *Conn) Subscribe(subject string, handler MsgHandler) (sub *Subscription,
 	return sub, nil
 }
 
+// NumSubscriptions returns the number of subscriptions the transport holds.
+func (c *Conn) NumSubscriptions() int {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	n := 0
+	for sub := c.head; sub != nil; sub = sub.next {
+		n++
+	}
+	return n
+}
+
 // waitForSubTimeout bounds how long WaitForSub waits for the NATS server to confirm.
 const waitForSubTimeout = time.Second
 

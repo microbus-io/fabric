@@ -92,6 +92,7 @@ type Connector struct {
 	transportConn transport.Conn
 	responseSub   *transport.Subscription
 	subs          utils.SyncMap[string, *sub.Subscription]
+	subsLock      sync.Mutex // Guards the transport handles of every subscription
 	phase         atomic.Int32
 	plane         string
 	controlSubs   bool
