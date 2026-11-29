@@ -308,6 +308,10 @@ in-flight work finishes cleanly before the lifetime ctx is cancelled. Don't capt
 `ctx` argument for this — it's bounded by the startup time budget and will be cancelled out from
 under long-running goroutines.
 
+Return from `OnStartup` and `OnShutdown` by the deadline on their `ctx`. The framework waits for
+both to return, so a callback that ignores its `ctx` holds up the whole application's startup or
+shutdown, and the shutdown steps after `OnShutdown` get only what remains of the budget.
+
 ### Making HTTP Web Requests
 
 HTTP requests to the web should use the HTTP egress proxy rather than the standard Go `http.Client`.

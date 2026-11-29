@@ -32,6 +32,7 @@ rejects tool URLs with query arguments (5). `genservice` rejects a `definition.g
 and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and
 `genservice` checks a few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return
 an error with its `yield` (9), and needs a column added to the foreman's existing databases (10).
+`Application.AddAndStartup` is removed (11).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -81,6 +82,22 @@ A match that is not a `workflow.FlowOptions` is unrelated: leave it. At each oth
 
 These need no edit, but can change what a project sees at runtime:
 
+- **Startup is all or nothing.** When a microservice fails to start, or the startup budget runs out, the
+  application's `Startup` (and so `Run` and `RunInTest`) shuts down the microservices it had started. A startup that
+  finishes only after its deadline fails too, even if `OnStartup` returned no error. A test that expected the healthy
+  microservices of a failed startup to keep running now finds them shut down.
+- **Signals during startup.** `Run` now handles SIGINT and SIGTERM while starting up: the signal cancels the startup,
+  the microservices that started are shut down, and `Run` returns the startup error, which the standard `main.go`
+  turns into exit code 19. After the first signal, a second one ends the process at once with exit code 128 plus the
+  signal number, unless it arrives within a second of the first, which counts as the same signal delivered twice.
+- **`Interrupt` during startup.** A call to `Application.Interrupt` while `Run` is starting up, for example from an
+  `OnStartup` of a program meant to run once and exit, or from a test that interrupts `Run` before it has started,
+  now cancels the startup the same way, so `Run` returns an error where it used to return `nil`. Such code should call
+  `Interrupt` only once the application has started.
+- **One shutdown budget.** The steps after `OnShutdown` now come out of the shutdown budget rather than running past
+  it, so an `OnShutdown` that spends the whole budget leaves no time for the distributed cache to hand its elements
+  to its peers or for the last telemetry to be flushed, and the cache does not hand them over at all once 4 seconds or
+  less remain. `OnStartup` and `OnShutdown` should return by the deadline on their `ctx`.
 - **LOCAL inference.** Without `MICROBUS_DEPLOYMENT`, a `MICROBUS_NATS` list selects LOCAL only when every broker in
   it is on the local machine. A list that mixes a local and a remote broker now selects PROD, which enforces the
   ingress port firewall and the egress destination guard.
@@ -322,3 +339,21 @@ This is not a source edit, so do not run it. Find the project's foreman database
 
 Also tell the user to upgrade every foreman replica before deploying a microservice whose task calls `flow.Defer`: a
 foreman on an earlier release takes a deferred step as finished.
+
+### 11. Replace `AddAndStartup` With `Add` and `Startup` (Grep-Guided)
+
+`Application.AddAndStartup` is removed. A microservice added to an application that is already running is started by
+calling `Startup` again: it starts every microservice of the application that is not running, and leaves running the
+ones that are. Find the calls:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\.AddAndStartup\(' .
+```
+
+Rewrite each `err := app.AddAndStartup(ctx, a, b)` as `app.Add(a, b)` followed by `err := app.Startup(ctx)`, with the
+same error check. A call that ignored the error returned by `AddAndStartup` should check the one `Startup` returns.
+
+Where the code shut a microservice of the same application down on purpose before the call, for example a test that
+simulates an outage, `Startup` would start that one again too. There, start the added microservices with their own
+`Startup` instead, after `app.Add` has given them the application's plane, e.g. `app.Add(a)` followed by
+`err := a.Startup(ctx)`; the application still shuts them down with the rest.

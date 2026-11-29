@@ -185,9 +185,19 @@ The soft stores are fired without waiting for each response (throughput), then *
 end. Draining is what makes it safe: it waits roughly one round trip in total rather than one per key, and it ensures
 the fire-and-forget response goroutines have settled before `offload` returns, since otherwise they would outlive
 `Close` and race the connector's teardown. The whole pass is bounded by `OffloadDuration` through a context timeout,
-so `Close` cannot linger, and the connector clamps `OffloadDuration` to fit inside its mandatory teardown budget. That
-same knob defines the overlap window used by the gate and the previous-generation retry: the window is
-`2 x OffloadDuration` (8s by default), enough for an offload to drain plus margin for the change to propagate.
+so `Close` cannot linger. Nor does it wait past its context for the discovery loop: the connector's wait for replies
+does not observe cancellation, so a ping in flight whose peer has acked but not yet replied would hold `Close` for the
+default time budget of 20 seconds. That ping ends on its own afterwards and only updates the membership of a cache that
+is being discarded. The loop then starts no other: it checks for cancellation after every wakeup, because `select`
+picks at random between a ready cancellation and a queued discovery, and a discovery on a cancelled context with no
+deadline would still publish. `Close` skips the departure broadcast and the offload pass altogether when its context is
+already done: a cancelled context with a deadline still in the future would otherwise let the broadcast go out, and the
+offload would copy the cache and hash every key only to ship none of them. A join's offload always runs, because it is
+what drops the keys the replica no longer owns. The connector sets its own cache's `OffloadDuration` to 1 second, and
+closes it on a context that has already ended, skipping the departure broadcast and the offload, when little of its
+shutdown budget remains. That same knob defines the overlap window used by the gate and the previous-generation retry:
+the window is `2 x OffloadDuration` (8s by default), enough for an offload to drain plus margin for the change to
+propagate.
 
 ### A dead owner is a 404, and it coalesces into one re-discovery
 

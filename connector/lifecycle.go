@@ -64,6 +64,9 @@ func (c *Connector) SetOnShutdown(handler service.ShutdownHandler) error {
 }
 
 // Startup the microservice by connecting to the transport and activating the subscriptions.
+// The deadline on ctx, if any, bounds the time allotted to the operation, OnStartup included.
+// A startup that is still running when ctx is done fails, even if OnStartup returned without an error.
+// If startup fails, the microservice is shut down with a budget of its own of 8 seconds.
 func (c *Connector) Startup(ctx context.Context) (err error) {
 	if !c.phase.CompareAndSwap(shutDown, startingUp) {
 		return errors.New("not shut down")
@@ -162,7 +165,10 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 			}(),
 		)
 		if err != nil {
-			c.Shutdown(ctx)
+			// Clean up with a budget of its own, not what remains of the startup budget
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartupCleanupBudget)
+			c.Shutdown(cleanupCtx)
+			cancel()
 		}
 	}()
 	c.onStartupCalled = false
@@ -256,12 +262,19 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	// Call the callback function
 	c.onStartupCalled = true
 	if c.onStartup != nil {
+		stopWatch := c.logOverdue(ctx, "OnStartup")
 		err = errors.CatchPanic(func() error {
 			return c.onStartup(ctx)
 		})
+		stopWatch()
 		if err != nil {
 			return errors.Trace(err)
 		}
+	}
+
+	// A startup that ran out of time fails, even if OnStartup returned without an error
+	if ctx.Err() != nil {
+		return errors.Trace(ctx.Err())
 	}
 
 	// Subscribe to :888 control messages
@@ -275,6 +288,10 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
+	c.seams.Checkpoint(ctx, checkpointBeforeStartedUp)
+	if ctx.Err() != nil {
+		return errors.Trace(ctx.Err())
+	}
 
 	c.startupTime = time.Now().UTC()
 	c.phase.Store(startedUp)
@@ -287,7 +304,8 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 
 // Shutdown the microservice by deactivating subscriptions and disconnecting from the transport.
 // The deadline on ctx, if any, bounds the time allotted to the operation: OnShutdown receives
-// the remaining budget, then the drains and teardown share what's left.
+// the remaining budget, then the drains and teardown share what's left. Steps that need time
+// are skipped once ctx is done, and steps that need none, such as disconnecting, still run.
 func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	if !c.phase.CompareAndSwap(startedUp, shuttingDown) && !c.phase.CompareAndSwap(startingUp, shuttingDown) {
 		return errors.New("not started")
@@ -313,7 +331,7 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	// anything the user marked sub.Manual) stay active so OnShutdown code can still use
 	// them. The connector tears down its own dlru-tagged group after OnShutdown returns;
 	// user-owned manual groups (Python venv handlers, etc.) are the caller's responsibility.
-	err = c.deactivateAutoSubs()
+	err = c.deactivateAutoSubs(ctx)
 	if err != nil {
 		lastErr = errors.Trace(err)
 	}
@@ -322,9 +340,11 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	// transport is up, outbound calls work, svc.Go can still launch goroutines. User code that
 	// needs to drain its own workers or flush state should do it here, bounded by ctx.
 	if c.onStartupCalled && c.onShutdown != nil {
+		stopWatch := c.logOverdue(ctx, "OnShutdown")
 		err = errors.CatchPanic(func() error {
 			return c.onShutdown(ctx)
 		})
+		stopWatch()
 		if err != nil {
 			lastErr = errors.Trace(err)
 		}
@@ -333,7 +353,7 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	// Two-phase drain: soft (cooperative) then hard (coerced by lifetime ctx cancel).
 	// Partition the remaining ctx budget; fall back to fixed defaults when no deadline was set.
 	softDrain, hardDrain := c.shutdownDrainBudgets(ctx)
-	undrained := c.drainPendingOps(time.Now().Add(softDrain))
+	undrained := c.drainPendingOps(ctx, time.Now().Add(softDrain))
 	if undrained > 0 {
 		c.LogInfo(ctx, "Stubborn pending operations",
 			"ops", int(undrained),
@@ -348,19 +368,18 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	}
 
 	// Hard drain: short tail for cancellation-aware goroutines to exit after observing it.
-	undrained = c.drainPendingOps(time.Now().Add(hardDrain))
+	undrained = c.drainPendingOps(ctx, time.Now().Add(hardDrain))
 	if undrained > 0 {
 		c.LogWarn(ctx, "Unable to drain pending operations",
 			"ops", int(undrained),
 		)
 	}
 
-	// From here on, mandatory framework teardown runs on a context that ignores the caller's
-	// cancellation: closing dlru, unsubscribing, disconnecting the transport, and flushing
-	// OTel must not be skipped because the caller's shutdown budget happened to expire.
-	// teardownBudget is enough for these to make their last attempts; OTel exporters have
-	// their own per-export timeouts (see connector/CLAUDE.md OTLP exporter resilience).
-	mctx, mcancel := context.WithTimeout(context.WithoutCancel(ctx), teardownBudget)
+	// The mandatory teardown runs on the same context, capped at teardownBudget, so it gets
+	// only what remains of the shutdown budget. Closing the distributed cache, unsubscribing
+	// and disconnecting the transport still run with no time left; the cache's offload and
+	// the OTel flush do not.
+	mctx, mcancel := context.WithTimeout(ctx, teardownBudget)
 	defer mcancel()
 
 	// Close the distributed cache; see dlru/CLAUDE.md for the offload window.
@@ -368,7 +387,9 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	// "if c.distribCache == nil" guard skips dlru.NewCache and the cache's
 	// manual subs stay off the bus across the restart.
 	if c.distribCache != nil {
-		err = c.distribCache.Close(mctx)
+		cacheCtx, cacheCancel := context.WithTimeout(mctx, cacheCloseBudget(ctx))
+		err = c.distribCache.Close(cacheCtx)
+		cacheCancel()
 		if err != nil {
 			lastErr = errors.Trace(err)
 		}
@@ -427,24 +448,68 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	return lastErr
 }
 
-// teardownBudget bounds the post-cancellation, mandatory cleanup steps in Shutdown
-// (dlru close, OTel flush) so they don't run unbounded if a downstream is unreachable.
+// teardownBudget caps the mandatory teardown steps of Shutdown (closing the distributed cache,
+// disconnecting, flushing OTel), which run on the shutdown context and get only what remains of it.
 // The per-export OTLP timeout (see OTel docs) governs each network attempt within that.
 const teardownBudget = 2 * time.Second
 
-// cacheOffloadBudget caps the distributed cache's shutdown offload so it fits within teardownBudget
-// alongside the other mandatory teardown steps (transport disconnect, OTel flush). It also sets the
-// cache's previous-generation retry window to twice this value.
-const cacheOffloadBudget = teardownBudget - 500*time.Millisecond
+// cacheOffloadBudget caps the distributed cache's offload, on shutdown and when shedding to a joiner.
+// It also sets the cache's previous-generation retry window to twice this value.
+const cacheOffloadBudget = time.Second
 
-// drainPendingOps polls pendingOps until it reaches zero or deadline passes. Returns
-// the number of operations still pending when it returns.
-func (c *Connector) drainPendingOps(deadline time.Time) int32 {
-	const pollInterval = 20 * time.Millisecond
-	for c.pendingOps.Load() > 0 {
-		if !time.Now().Before(deadline) {
-			break
+// cacheOffloadMinRemaining is the least time the shutdown budget must have left for the distributed
+// cache to announce its departure and offload its elements to its peers. With less, the cache skips both.
+const cacheOffloadMinRemaining = 4 * time.Second
+
+// cacheCloseBudget returns the time allotted to closing the distributed cache during the shutdown
+// bounded by ctx: cacheOffloadBudget, or zero if no more than cacheOffloadMinRemaining remains.
+func cacheCloseBudget(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if ok && time.Until(deadline) <= cacheOffloadMinRemaining {
+		return 0
+	}
+	return cacheOffloadBudget
+}
+
+// failedStartupCleanupBudget is the time allotted to shutting down after a failed startup.
+const failedStartupCleanupBudget = 8 * time.Second
+
+// overdueGrace is how long a lifecycle callback can keep running once its context is done before it is logged as
+// overdue.
+const overdueGrace = time.Second
+
+// logOverdue logs an error if the named lifecycle callback is still running overdueGrace after ctx is done, whether
+// ctx ended while it ran or was already done when it began. The returned function stops the watch, and is called
+// once the callback returns.
+func (c *Connector) logOverdue(ctx context.Context, callback string) (stop func()) {
+	returned := make(chan struct{})
+	go func() {
+		select {
+		case <-returned:
+			return
+		case <-ctx.Done():
 		}
+		timer := time.NewTimer(overdueGrace)
+		defer timer.Stop()
+		select {
+		case <-returned:
+		case <-timer.C:
+			c.LogError(ctx, "Callback overdue",
+				"callback", callback,
+				"error", ctx.Err(),
+			)
+		}
+	}()
+	return func() {
+		close(returned)
+	}
+}
+
+// drainPendingOps polls pendingOps until it reaches zero, the deadline passes or ctx is done.
+// Returns the number of operations still pending when it returns.
+func (c *Connector) drainPendingOps(ctx context.Context, deadline time.Time) int32 {
+	const pollInterval = 20 * time.Millisecond
+	for c.pendingOps.Load() > 0 && ctx.Err() == nil && time.Now().Before(deadline) {
 		time.Sleep(pollInterval)
 	}
 	return c.pendingOps.Load()
@@ -453,7 +518,8 @@ func (c *Connector) drainPendingOps(deadline time.Time) int32 {
 // shutdownDrainBudgets partitions the remaining ctx budget into soft and hard drains.
 // Soft drain is cooperative (lifetime ctx still valid); hard drain runs after the cancel.
 // When ctx has no deadline, fixed defaults are used. teardownBudget is reserved out of
-// the deadline for mandatory cleanup steps that run on context.WithoutCancel.
+// the deadline for the mandatory teardown steps that follow, and the drains get nothing
+// when no more than that remains.
 func (c *Connector) shutdownDrainBudgets(ctx context.Context) (soft, hard time.Duration) {
 	const (
 		defaultSoftDrain = 8 * time.Second
@@ -467,19 +533,10 @@ func (c *Connector) shutdownDrainBudgets(ctx context.Context) (soft, hard time.D
 	}
 	remaining := time.Until(deadline) - teardownBudget
 	if remaining <= 0 {
-		return 0, minHardDrain
+		return 0, 0
 	}
-	hard = remaining / 4
-	if hard < minHardDrain {
-		hard = minHardDrain
-	}
-	if hard > maxHardDrain {
-		hard = maxHardDrain
-	}
+	hard = min(max(remaining/4, minHardDrain), maxHardDrain, remaining)
 	soft = remaining - hard
-	if soft < 0 {
-		soft = 0
-	}
 	return soft, hard
 }
 

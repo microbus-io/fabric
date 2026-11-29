@@ -590,13 +590,16 @@ func (c *Conn) Subscribe(subject string, handler MsgHandler) (sub *Subscription,
 const waitForSubTimeout = time.Second
 
 // WaitForSub waits until the NATS server confirms it has processed the subscription changes made so far.
-// It returns an error if the confirmation does not arrive in time. It is a no op if NATS is not enabled.
-func (c *Conn) WaitForSub() error {
+// It returns an error if the confirmation does not arrive in time, which is a second at most and no later than
+// the deadline of ctx. It is a no op if NATS is not enabled.
+func (c *Conn) WaitForSub(ctx context.Context) error {
 	natsConn := c.natsConn.Load()
 	if natsConn == nil {
 		return nil
 	}
-	err := natsConn.FlushTimeout(waitForSubTimeout)
+	ctx, cancel := context.WithTimeout(ctx, waitForSubTimeout)
+	defer cancel()
+	err := natsConn.FlushWithContext(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}

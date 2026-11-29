@@ -91,3 +91,8 @@ func (c *Cache) OwnerOf(key string) string {
 func (c *Cache) Seams() *seamster.Seamster {
 	return c.seams
 }
+
+// TriggerDiscover asks the discovery loop to re-derive the membership set at once. Test-only.
+func (c *Cache) TriggerDiscover() {
+	c.triggerDiscover()
+}

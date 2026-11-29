@@ -153,7 +153,7 @@ type Cache struct {
 	sf              singleflight.Group
 	seams           *seamster.Seamster
 	stopCancel      context.CancelFunc
-	wg              sync.WaitGroup
+	loopDone        chan struct{}
 }
 
 // NewCache starts a new cache for the service at a given path. The cache's subscription names are
@@ -334,7 +334,7 @@ func (c *Cache) start(ctx context.Context) error {
 	// Launch the peer discovery loop, owned by the cache and ended in Close.
 	var stopCtx context.Context
 	stopCtx, c.stopCancel = context.WithCancel(context.Background())
-	c.wg.Add(1)
+	c.loopDone = make(chan struct{})
 	go c.pingLoop(stopCtx)
 	return nil
 }
@@ -342,18 +342,26 @@ func (c *Cache) start(ctx context.Context) error {
 // pingLoop rediscovers peers on every ping interval, or promptly when a request to an owner times
 // out, until the cache is closed. A change of the ping interval re-arms the timer.
 func (c *Cache) pingLoop(ctx context.Context) {
-	defer c.wg.Done()
+	defer close(c.loopDone)
 	t := time.NewTimer(c.PingInterval())
 	defer t.Stop()
 	for {
+		discover := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			c.discoverPeers(ctx)
+			discover = true
 		case <-c.discoverNow:
-			c.discoverPeers(ctx)
+			discover = true
 		case <-c.pingReset:
+		}
+		// Check again, since select picks at random when the cancellation is ready too
+		if ctx.Err() != nil {
+			return
+		}
+		if discover {
+			c.discoverPeers(ctx)
 		}
 		t.Reset(c.PingInterval())
 	}
@@ -815,17 +823,24 @@ func (c *Cache) handleLoad(w http.ResponseWriter, r *http.Request) error {
 }
 
 // Close ends the peer discovery loop, announces this replica's departure, unsubscribes the cache's
-// handlers, offloads owned elements to peers, and clears the local cache.
+// handlers, offloads owned elements to peers, and clears the local cache. The announcement and the
+// offload are bounded by ctx, and are skipped if ctx is already done. Close waits for a discovery
+// in flight to end no longer than ctx allows.
 func (c *Cache) Close(ctx context.Context) error {
-	// End the peer discovery loop.
+	// End the peer discovery loop
 	if c.stopCancel != nil {
 		c.stopCancel()
-		c.wg.Wait()
+		select {
+		case <-c.loopDone:
+		case <-ctx.Done():
+		}
 		c.stopCancel = nil
 	}
 
 	// Announce departure while still on the bus, then drop self from the membership set.
-	c.broadcastLeave(ctx)
+	if ctx.Err() == nil {
+		c.broadcastLeave(ctx)
+	}
 	c.removeMember(ctx, c.svc.ID())
 
 	// Unsubscribe before offloading so rescued elements route only to peers.
@@ -845,7 +860,10 @@ func (c *Cache) Close(ctx context.Context) error {
 		c.oneSubName = ""
 	}
 
-	c.offload(ctx)
+	// With no time left, skip the offload pass, which would scan and hash every key only to ship none of them
+	if ctx.Err() == nil {
+		c.offload(ctx)
+	}
 	c.localCache.Clear()
 	return lastErr
 }

@@ -52,6 +52,7 @@ const (
 	checkpointBeforeResponseSend    = "beforeResponseSend"    // handleRequest, after the handler ran, just before the response is published
 	checkpointAfterResponseDelivery = "afterResponseDelivery" // handleResponse, just after the response is handed to its awaiting request
 	checkpointBeforeRelease         = "beforeRelease"         // makeRequest, after the request stops awaiting messages, before its registration is released
+	checkpointBeforeStartedUp       = "beforeStartedUp"       // Startup, before the connector is marked started
 )
 
 // checkpointBeforeResponseDelivery names the checkpoint handleResponse reaches after it finds the request that a

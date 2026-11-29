@@ -17,6 +17,7 @@ limitations under the License.
 package transport
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"testing"
@@ -243,7 +244,7 @@ func TestTransport_WaitForSubConfirmsRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = conn.WaitForSub()
+	err = conn.WaitForSub(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +260,35 @@ func TestTransport_WaitForSubConfirmsRegistration(t *testing.T) {
 
 	// A closed connection cannot confirm
 	conn.natsConn.Load().Close()
-	if conn.WaitForSub() == nil {
+	if conn.WaitForSub(t.Context()) == nil {
 		t.Fatal("WaitForSub confirmed on a closed connection")
+	}
+}
+
+func TestTransport_WaitForSubObservesContext(t *testing.T) {
+	srv := startPoolTestNATS(t, nil)
+	conn := openPoolTestTransport(t)
+
+	// With the server gone, a confirmation never arrives, and the wait ends with the context
+	srv.Shutdown()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	if conn.WaitForSub(ctx) == nil {
+		t.Fatal("WaitForSub confirmed without a server")
+	}
+	if dur := time.Since(t0); dur > 500*time.Millisecond {
+		t.Fatalf("WaitForSub waited %v past its context", dur)
+	}
+
+	// An expired context returns at once
+	expired, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	t0 = time.Now()
+	if conn.WaitForSub(expired) == nil {
+		t.Fatal("WaitForSub confirmed on an expired context")
+	}
+	if dur := time.Since(t0); dur > 100*time.Millisecond {
+		t.Fatalf("WaitForSub waited %v on an expired context", dur)
 	}
 }

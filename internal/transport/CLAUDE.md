@@ -128,11 +128,13 @@ The 100 ms minimum is what was observed necessary on localhost under high load -
 
 NATS subscription registration is asynchronous: `Subscribe` returns before the server has processed the `SUB`, and until
 it has, messages published to the subject do not reach the subscriber. `WaitForSub` flushes the connection with
-`FlushTimeout`, which sends a `PING` and waits for the server's `PONG`. The server handles each connection's protocol in
-order, so the `PONG` confirms it has processed every `SUB` and `UNSUB` sent before it. The connector announces new
-subscriptions to its peers only after that, so a peer that relearns its responders is not told before the new
-subscription can answer. `TestTransport_WaitForSubConfirmsRegistration` publishes from an independent client right after
-`WaitForSub`; with no wait at all, the message was lost in about a third of runs.
+`FlushWithContext`, which sends a `PING` and waits for the server's `PONG`, for at most a second and no longer than the
+caller's context allows, so a shutdown whose budget is spent does not wait on a broker that is down. The server
+handles each connection's protocol in order, so the `PONG` confirms it has processed every `SUB` and `UNSUB` sent
+before it. The connector announces new subscriptions to its peers only after that, so a peer that relearns its
+responders is not told before the new subscription can answer. `TestTransport_WaitForSubConfirmsRegistration`
+publishes from an independent client right after `WaitForSub`; with no wait at all, the message was lost in about a
+third of runs.
 
 An earlier version slept 20 ms instead, which was observed to be usually enough but confirmed nothing, and cost 20 ms
 even on a broker that answered at once.

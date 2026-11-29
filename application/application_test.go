@@ -20,6 +20,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -251,12 +253,60 @@ func TestApplication_FailStart(t *testing.T) {
 	assert.Error(err)
 	assert.True(failCount > 0)
 	assert.True(dur >= startupTimeout)
-	assert.True(beta.IsStarted())
+	// Beta started, and was shut down again when alpha failed
+	assert.False(beta.IsStarted())
 	assert.False(alpha.IsStarted())
 
 	err = app.Shutdown(ctx)
 	assert.NoError(err)
 	assert.False(beta.IsStarted())
+	assert.False(alpha.IsStarted())
+}
+
+func TestApplication_FailStartRollsBackEarlierGroups(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	// Alpha was running before, beta starts in the first group, gamma fails in the second
+	alpha := connector.New("alpha.rollback.application")
+	beta := connector.New("beta.rollback.application")
+	var betaShutdowns atomic.Int32
+	beta.SetOnShutdown(func(ctx context.Context) error {
+		betaShutdowns.Add(1)
+		return nil
+	})
+	gammaErr := errors.New("gamma failure")
+	gamma := connector.New("gamma.rollback.application")
+	gamma.SetOnStartup(func(ctx context.Context) error {
+		return gammaErr
+	})
+
+	app := New()
+	app.Add(alpha)
+	err := app.Startup(ctx)
+	assert.NoError(err)
+	app.Add(beta)
+	app.Add(gamma)
+
+	shortCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	err = app.Startup(shortCtx)
+	cancel()
+	if assert.Error(err) {
+		assert.True(errors.Is(err, gammaErr))
+	}
+	assert.True(alpha.IsStarted())
+	assert.False(beta.IsStarted())
+	assert.Equal(int32(1), betaShutdowns.Load())
+	assert.False(gamma.IsStarted())
+
+	err = app.Shutdown(ctx)
+	assert.NoError(err)
 	assert.False(alpha.IsStarted())
 }
 
@@ -356,7 +406,9 @@ func TestApplication_Remove(t *testing.T) {
 	beta := connector.New("beta.remove.application")
 
 	app := New()
-	app.AddAndStartup(ctx, alpha, beta)
+	app.Add(alpha, beta)
+	err := app.Startup(ctx)
+	assert.NoError(err)
 	assert.True(alpha.IsStarted())
 	assert.True(beta.IsStarted())
 	assert.Equal(alpha.Plane(), beta.Plane())
@@ -366,7 +418,7 @@ func TestApplication_Remove(t *testing.T) {
 	assert.True(beta.IsStarted())
 	assert.Equal(alpha.Plane(), beta.Plane())
 
-	err := app.Shutdown(ctx)
+	err = app.Shutdown(ctx)
 	assert.NoError(err)
 	assert.False(alpha.IsStarted())
 	assert.True(beta.IsStarted()) // Should remain up because no longer under management of the app
@@ -405,4 +457,243 @@ func TestApplication_Run(t *testing.T) {
 	time.Sleep(time.Second)
 	assert.False(con.IsStarted())
 	assert.False(config.IsStarted())
+}
+
+func TestApplication_RunInterruptedDuringStartup(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	alpha, beta, entered := newSlowStartingApp("run.interrupted.application")
+	app := New()
+	app.Add(alpha)
+	app.Add(beta)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- app.Run()
+	}()
+	select {
+	case <-entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("startup did not reach the second group")
+	}
+	assert.True(alpha.IsStarted())
+
+	app.Interrupt()
+	select {
+	case err := <-done:
+		assert.Error(err)
+	case <-time.After(8 * time.Second):
+		t.Fatal("run did not return")
+	}
+	assert.False(alpha.IsStarted())
+	assert.False(beta.IsStarted())
+}
+
+// newSlowStartingApp returns two microservices, the second of which closes entered when its OnStartup is
+// called and then waits for its context to be done.
+func newSlowStartingApp(hostnameSuffix string) (alpha, beta *connector.Connector, entered <-chan struct{}) {
+	alpha = connector.New("alpha." + hostnameSuffix)
+	beta = connector.New("beta." + hostnameSuffix)
+	ch := make(chan struct{})
+	var once sync.Once
+	beta.SetOnStartup(func(ctx context.Context) error {
+		once.Do(func() { close(ch) })
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	return alpha, beta, ch
+}
+
+// lateStartService starts its connector at once, but returns only once its context is done.
+type lateStartService struct {
+	*connector.Connector
+}
+
+func (s *lateStartService) Startup(ctx context.Context) error {
+	err := s.Connector.Startup(context.Background())
+	<-ctx.Done()
+	return err
+}
+
+func TestApplication_StartupLateSuccess(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	alpha := connector.New("alpha.late.success.application")
+	beta := &lateStartService{connector.New("beta.late.success.application")}
+	app := New()
+	app.Add(alpha)
+	app.Add(beta)
+
+	shortCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	err := app.Startup(shortCtx)
+	cancel()
+	assert.Error(err)
+	assert.False(alpha.IsStarted())
+	assert.False(beta.IsStarted())
+}
+
+// racedStartService reports a failed first attempt while its connector starts anyway, as when another caller
+// starts the microservice at the same time.
+type racedStartService struct {
+	*connector.Connector
+}
+
+func (s *racedStartService) Startup(ctx context.Context) error {
+	if s.IsStarted() {
+		return errors.New("not shut down")
+	}
+	err := s.Connector.Startup(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return errors.New("not shut down")
+}
+
+func TestApplication_RollbackSparesOthersStarts(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	alpha := &racedStartService{connector.New("alpha.raced.start.application")}
+	beta := connector.New("beta.raced.start.application")
+	beta.SetOnStartup(func(ctx context.Context) error {
+		return errors.New("oops")
+	})
+	app := New()
+	app.Add(alpha)
+	app.Add(beta)
+
+	// Alpha is started by "another caller" and is not shut down when beta fails
+	shortCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	err := app.Startup(shortCtx)
+	cancel()
+	assert.Error(err)
+	assert.True(alpha.IsStarted())
+	assert.False(beta.IsStarted())
+
+	err = alpha.Connector.Shutdown(ctx)
+	assert.NoError(err)
+}
+
+func TestApplication_StartupAgainStartsAdded(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	var alphaStartups atomic.Int32
+	alpha := connector.New("alpha.startup.again.application")
+	alpha.SetOnStartup(func(ctx context.Context) error {
+		alphaStartups.Add(1)
+		return nil
+	})
+	beta := connector.New("beta.startup.again.application")
+
+	app := New()
+	app.Add(alpha)
+	err := app.Startup(ctx)
+	assert.NoError(err)
+
+	// A microservice added later joins the app's plane and starts with the next call to Startup
+	app.Add(beta)
+	assert.Equal(alpha.Plane(), beta.Plane())
+	err = app.Startup(ctx)
+	assert.NoError(err)
+	assert.True(alpha.IsStarted())
+	assert.True(beta.IsStarted())
+	assert.Equal(int32(1), alphaStartups.Load())
+
+	err = app.Shutdown(ctx)
+	assert.NoError(err)
+	assert.False(alpha.IsStarted())
+	assert.False(beta.IsStarted())
+}
+
+func TestApplication_StartupNothingToStart(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	alpha := connector.New("alpha.nothing.to.start.application")
+	app := New()
+	app.Add(alpha)
+	err := app.Startup(ctx)
+	assert.NoError(err)
+
+	// With every microservice running, a Startup whose context is done has nothing to fail on
+	expired, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	err = app.Startup(expired)
+	assert.NoError(err)
+	assert.True(alpha.IsStarted())
+
+	err = app.Shutdown(ctx)
+	assert.NoError(err)
+}
+
+func TestApplication_RollbackBudget(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	// Alpha starts, then beta fails at the deadline, and the rollback shuts alpha down
+	alpha := connector.New("alpha.rollback.budget.application")
+	var remaining time.Duration
+	alpha.SetOnShutdown(func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		if ok {
+			remaining = time.Until(deadline)
+		}
+		return nil
+	})
+	beta := connector.New("beta.rollback.budget.application")
+	beta.SetOnStartup(func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	app := New()
+	app.Add(alpha)
+	app.Add(beta)
+
+	shortCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	err := app.Startup(shortCtx)
+	cancel()
+	assert.Error(err)
+	assert.False(alpha.IsStarted())
+
+	// The rollback runs on a budget of its own, not on the spent startup budget
+	budget := min(rollbackBudget, shutdownBudget())
+	assert.True(remaining > budget-time.Second && remaining <= budget, "remaining %v", remaining)
 }

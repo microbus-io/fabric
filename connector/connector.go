@@ -85,6 +85,8 @@ type Connector struct {
 	traceProvider  *sdktrace.TracerProvider
 	tracer         trace.Tracer
 	traceProcessor *selectiveProcessor
+	spanProcessor  sdktrace.SpanProcessor
+	spanExporter   *discardingSpanExporter
 	traceOTLPKey   string
 
 	transportConn transport.Conn
@@ -120,10 +122,11 @@ type Connector struct {
 
 	// logger is atomic because request handlers read it concurrently with Shutdown's termLogger, including
 	// via in-process short-circuit deliveries from a peer connector that is shutting down at the same time.
-	logger      atomic.Pointer[slog.Logger]
-	logDebug    bool
-	logProvider *sdklog.LoggerProvider
-	logOTLPKey  string
+	logger       atomic.Pointer[slog.Logger]
+	logDebug     bool
+	logProvider  *sdklog.LoggerProvider
+	logProcessor sdklog.Processor
+	logOTLPKey   string
 
 	tickers     map[string]*tickerCallback
 	tickersLock sync.Mutex

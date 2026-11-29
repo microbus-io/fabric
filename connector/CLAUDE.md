@@ -8,7 +8,7 @@ The lifetime context is the exception. `Startup` replaces it on every restart, y
 
 `captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking each error; the *first* init error is stashed and re-raised by `Startup`. After `Startup` runs, `initErr` is cleared so a subsequent restart isn't poisoned.
 
-`Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` as a fallback so a startup that errors out before reaching `startedUp` returns the connector to a startable state. The error path also calls `Shutdown` to clean up partially-initialized state (transport, dlru, OTel providers) - the deferred CAS only fires if `Shutdown` didn't already advance the phase.
+`Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` as a fallback so a startup that errors out before reaching `startedUp` returns the connector to a startable state. The error path also calls `Shutdown` to clean up partially-initialized state (transport, dlru, OTel providers) - the deferred CAS only fires if `Shutdown` didn't already advance the phase. That `Shutdown` gets a budget of its own, as described in "A failed startup cleans up on a budget of its own" below.
 
 ### Subscription activation order during Startup
 
@@ -38,14 +38,98 @@ In `TESTING` deployment the `sub.Manual` flag is ignored: `activateSubs` brings 
 3. **Soft drain.** Cooperatively polls `pendingOps` until it reaches zero, bounded by the partition of the remaining ctx budget. `pendingOps` counts in-flight requests, ticker goroutines and their invocations, and goroutines launched via `Go` / `Parallel`. Anything launched with bare `go` is invisible to this counter. Ticker goroutines are stopped in the prepare phase (each ticker's `Done` channel is closed, and the lifetime context is a backstop), so they exit during the soft drain rather than blocking it.
 4. **Cancel lifetime ctx.** The escalation step. Goroutines still running observe `Lifetime().Done()` and should exit promptly.
 5. **Hard drain.** A short tail (capped at 2s) for cancellation-aware goroutines to exit after seeing it.
-6. **Mandatory teardown.** Closes dlru, unsubscribes the response sub, disconnects the transport, flushes OTel. These steps run on `context.WithoutCancel(ctx)` wrapped in a 2-second `teardownBudget`, so they are never preempted by the caller's deadline expiring upstream - a missed flush or skipped offload would silently lose data.
+6. **Mandatory teardown.** Closes dlru, unsubscribes the response sub, disconnects the transport, flushes OTel. These steps run on the shutdown context itself, capped at 2 seconds (`teardownBudget`), so they get only what remains of the caller's budget. See "One budget for the whole shutdown" below.
 
 dlru-specific asymmetries:
 
 - **dlru subs stay active *through* OnShutdown.** User shutdown code can still hit `DistribCache`.
 - **dlru subs go down inside `dlru.Close` itself, *before* the offload pass.** `Cache.Close` deactivates its own `/all` and `/rescue` subscriptions first and only then offloads to peers, so rescue PUTs route only to peers - the sender's own queue group is already gone and entries can't loop back into this about-to-be-discarded cache. The connector just calls `Close`; the cache owns the ordering.
 
-Drain budget partitioning (`shutdownDrainBudgets`): if the caller ctx has a deadline, `remaining = time.Until(deadline) - teardownBudget`; hard drain is `min(remaining/4, 2s)` floored at 100ms; soft drain is what's left. Without a deadline the fixed defaults are 8s soft and 2s hard, matching the pre-refactor behavior. `application.Run` reads `MICROBUS_SHUTDOWN_TIME_BUDGET` (default 24s, deliberately below k8s's 30s `terminationGracePeriodSeconds`) and `MICROBUS_STARTUP_TIME_BUDGET` (default 120s, no comparable k8s ceiling so the budget targets headroom for cache warmup / model load / slow dependency wait) and applies them as deadlines on the ctx it passes to `Shutdown` / `Startup`.
+Drain budget partitioning (`shutdownDrainBudgets`): if the caller ctx has a deadline, `remaining = time.Until(deadline) - teardownBudget`; hard drain is `min(remaining/4, 2s)`, floored at 100ms but never more than `remaining`; soft drain is what's left. When no more than `teardownBudget` remains, both drains get nothing, and either drain also ends when the ctx is cancelled. Without a deadline the fixed defaults are 8s soft and 2s hard. `application.Run` reads `MICROBUS_SHUTDOWN_TIME_BUDGET` (default 24s, deliberately below k8s's 30s `terminationGracePeriodSeconds`) and `MICROBUS_STARTUP_TIME_BUDGET` (default 120s, no comparable k8s ceiling so the budget targets headroom for cache warmup / model load / slow dependency wait) and applies them as deadlines on the ctx it passes to `Shutdown` / `Startup`.
+
+### One budget for the whole shutdown
+
+`OnShutdown`, the drains and the mandatory teardown all run on the context passed to `Shutdown`. A callback that
+returns early leaves the drains their partition and the teardown its full 2 seconds, and a callback that spends the
+budget leaves them nothing: the distributed cache's elements are not offloaded and the last telemetry is not flushed,
+including the "Shutdown" log line and any error trace of `OnShutdown`. The steps that take no time still run, so the
+cache still unsubscribes, the response sub is still unsubscribed and the transport is still closed. Waits that would
+otherwise take their own time are bounded by the context too: the confirmation from NATS that the auto subscriptions
+are gone (`WaitForSub`), and the drains.
+
+Stopping the OTel workers is one of the steps that must run with no time left. Given a context that is already done,
+the SDK's trace and log providers return before they shut down their batch processors, whose goroutines then never
+stop. The connector keeps both processors and shuts them down itself after the provider. `Shutdown` on a processor that
+the provider already shut down is a no op, and on an expired context it stops the worker without waiting for it. The
+metric provider needs no such help: its periodic reader stops its loop whatever the context.
+
+What the budget bounds is how long `Shutdown` waits, not what the SDK's own goroutines do afterwards. The span
+processor drains its queue on a context of its own when it stops, so its exporter is wrapped in a
+`discardingSpanExporter`, which the connector switches to dropping spans once the provider's shutdown returns: no new
+export starts once the budget is spent. An export already in flight,
+in either processor, is left to finish under the exporter's own timeout (`OTEL_EXPORTER_OTLP_TIMEOUT`, 10 seconds by
+default) rather than cancelled, since the SDK owns those goroutines; under `application.Run` the process exits right
+after the shutdown anyway. The log processor needs no wrapper, because its final export runs on the context of the
+shutdown, so an expired one sends nothing.
+
+The teardown used to run on `context.WithoutCancel(ctx)` with a fixed 2 seconds of its own, so that an expired caller
+deadline could not skip a flush. That let a shutdown run past its budget. `application.Shutdown` passes one context to
+every group in turn, and each group reached after the deadline still ran its own 2-second teardown, so an application
+of six groups whose first group spent its budget could take up to about 12 seconds more than the budget, past
+Kubernetes' SIGKILL. With every step on the same context, an application whose callbacks honor their context finishes
+within the budget, and a group reached late releases its local resources and returns at once.
+
+The distributed cache takes the lowest priority among the teardown steps. Its departure announcement and offload get
+at most 1 second (`cacheOffloadBudget`), and are skipped altogether when no more than 4 seconds remain of the shutdown
+budget (`cacheOffloadMinRemaining`), because the groups that shut down after this one share what is left. Losing the
+offload is cheap: peers treat a replica that leaves unannounced as a crash and refetch the elements it held, while the
+OTel flush that follows has nothing to fall back on. `cacheOffloadBudget` also sets the cache's previous-generation
+retry window, at twice its value.
+
+### A failed startup cleans up on a budget of its own
+
+When `Startup` fails, its error path calls `Shutdown` to undo what it set up. It cannot use the startup context: a
+startup that failed at its deadline, or was cancelled by a signal, has nothing left of it, and the cleanup would lose
+the OTel flush of the very telemetry that explains the failure. It cannot use an unbounded context either, because
+`OnShutdown` runs as part of it and a callback that waits on its context would never be told to stop. So the cleanup
+runs on `context.WithoutCancel(ctx)`, which keeps the startup span as its parent, with a fixed 8 seconds
+(`failedStartupCleanupBudget`).
+
+The budget is fixed rather than the application's shutdown budget for two reasons. `MICROBUS_SHUTDOWN_TIME_BUDGET`
+belongs to the application, not the connector. And a failed startup runs two shutdowns in a row, this cleanup inside the
+failing attempt and then the application's rollback of the microservices that did start, so with the 24-second shutdown
+budget for each, a SIGTERM during startup could take 48 seconds and overrun Kubernetes' 30-second grace period. The
+rollback gets the same 8 seconds, or the shutdown budget if that is shorter, so the two cleanup budgets add up to 16
+seconds. That is not a bound on the whole: before either starts, the startup attempts in flight have to return, which
+callbacks that honor their context do promptly. A callback blocked on a request to another microservice is the
+exception once a peer has acked it: `Publish` does not observe cancellation, so the request waits for its reply or for
+its time budget, which is what remained of the startup budget when it was sent.
+
+A startup that is still running when its context is done fails too, even if `OnStartup` returned without an error. A
+callback that returns `nil` once its context is done has most likely given up rather than finished, and a startup that
+took longer than its budget did not start within it. The connector checks right after `OnStartup`, before its control
+and business subscriptions are activated (its response subscription and the distributed cache's are active by then),
+and again after activating them, just before it marks itself started. The application checks once more after each
+group.
+
+Activation itself does not run on the startup context. It is already bounded, by the one-second NATS confirmation and
+the announcement's own timeout of four network round trips, and at least a second, and the announcement of the new
+subscriptions runs on the lifetime context so that it is always sent. The timeout matters once a peer acks: without
+it, the announcement would wait for that peer's reply for the default time budget of 20 seconds. On the startup
+context, a startup with less than a round trip of budget left would have had its announcement refused by `Publish`,
+and could then have gone live with peers whose known-responder sets miss it. A startup that fails after announcing
+costs its peers only a relearn of their responder sets.
+
+### Lifecycle callbacks are waited for, never abandoned
+
+The connector waits for `OnStartup` and `OnShutdown` to return, however long they take. Abandoning a callback at its
+deadline would leave the microservice half started or half stopped while the callback keeps touching live state, and
+whoever owns the process (an orchestrator, or a developer at a terminal) is better placed to kill it. What the connector
+does instead is log an error naming the callback when it is still running a second after its context is done
+(`logOverdue`), so the operator can see what is stuck before the process is killed. The second of grace keeps the log
+to callbacks that ignore their context: one that honors it returns well within it, including the callbacks of a group
+reached after the shutdown budget is spent, which begin with a context that is already done, and the callbacks of a
+startup that a signal cancelled.
 
 ### Plane is a NATS-level isolation prefix
 
@@ -107,8 +191,9 @@ So `Subscribe`, `ActivateSubscription` and `activateSubs` activate, call `WaitFo
 to confirm it has registered the subscription, and only then broadcast. A failed confirmation is logged and the
 broadcast goes out anyway, since the subscription stays registered. The confirmation covers only the server the
 connector is attached to; in a NATS cluster, a publisher on another server can still re-learn its set before interest
-reaches it. `Subscribe` does not return until the broadcast has landed, which is why the broadcast cannot be debounced
-or coalesced without delaying `Subscribe`.
+reaches it. `Subscribe` does not return until the broadcast has landed or its wait for replies, capped at four network
+round trips and at least a second, has run out, which is why the broadcast cannot be debounced or coalesced without
+delaying `Subscribe`.
 
 Activating first still leaves one race: a multicast that published before the new subscription activated never
 hears from it, and if the broadcast lands while that multicast is still waiting out its ack timeout, there is no entry

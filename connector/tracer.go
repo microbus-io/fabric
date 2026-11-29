@@ -19,6 +19,7 @@ package connector
 import (
 	"context"
 	"net/url"
+	"sync/atomic"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/pub"
@@ -80,15 +81,17 @@ func (c *Connector) initTracer(ctx context.Context) (err error) {
 		return nil // Disables tracing without overhead
 	}
 
+	c.spanExporter = &discardingSpanExporter{SpanExporter: exp}
 	var sp sdktrace.SpanProcessor
 	switch c.deployment {
 	case LOCAL, TESTING, LAB:
-		sp = sdktrace.NewBatchSpanProcessor(exp)
+		sp = sdktrace.NewBatchSpanProcessor(c.spanExporter)
 	default: // PROD
 		// Trace only explicitly selected transactions
-		c.traceProcessor = newSelectiveProcessor(exp, 8192) // Approx 10MB per microservice
+		c.traceProcessor = newSelectiveProcessor(c.spanExporter, 8192) // Approx 10MB per microservice
 		sp = c.traceProcessor
 	}
+	c.spanProcessor = sp
 	c.traceProvider = sdktrace.NewTracerProvider(
 		sdktrace.WithSampler(sdktrace.ParentBased(newMuffler())),
 		sdktrace.WithSpanProcessor(sp),
@@ -101,9 +104,15 @@ func (c *Connector) initTracer(ctx context.Context) (err error) {
 // termTracer shuts down the OpenTelemetry tracer
 func (c *Connector) termTracer(ctx context.Context) (err error) {
 	if c.traceProvider != nil {
-		// Flush pending spans through the exporter before releasing the shared connection
+		// Flush pending spans through the exporter before releasing the shared connection. The processor
+		// drains its queue on a context of its own, so spans it exports after the provider's shutdown are dropped.
 		err = c.traceProvider.Shutdown(ctx)
+		c.spanExporter.discard.Store(true)
+		// Stop the processor's worker, which the provider skips when ctx is done
+		_ = c.spanProcessor.Shutdown(ctx)
 		c.traceProvider = nil
+		c.spanProcessor = nil
+		c.spanExporter = nil
 		c.tracer = nil
 	}
 	releaseOTLPConn(c.traceOTLPKey)
@@ -176,4 +185,18 @@ func (nc *nilTraceClient) Stop(ctx context.Context) error {
 }
 func (nc *nilTraceClient) UploadTraces(ctx context.Context, protoSpans []*prototrace.ResourceSpans) error {
 	return nil
+}
+
+// discardingSpanExporter passes spans through to its exporter until discard is set, and drops them after that.
+type discardingSpanExporter struct {
+	sdktrace.SpanExporter
+	discard atomic.Bool
+}
+
+// ExportSpans exports the spans, or drops them if discard is set.
+func (e *discardingSpanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	if e.discard.Load() {
+		return nil
+	}
+	return e.SpanExporter.ExportSpans(ctx, spans)
 }

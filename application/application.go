@@ -80,22 +80,6 @@ func (app *Application) Add(services ...service.Service) {
 	app.mux.Unlock()
 }
 
-// AddAndStartup adds a collection of microservices to the app, and starts them up immediately.
-func (app *Application) AddAndStartup(ctx context.Context, services ...service.Service) (err error) {
-	app.mux.Lock()
-	g := group{}
-	for _, s := range services {
-		s.SetPlane(app.plane)
-		s.SetDeployment(app.deployment)
-	}
-	g = append(g, services...)
-	app.groups = append(app.groups, g)
-	app.mux.Unlock()
-
-	err = g.Startup(ctx)
-	return errors.Trace(err)
-}
-
 // Remove removes the microservices from under management of the app.
 // Removed microservices are not shut down automatically and remain running on the same plane of communications.
 func (app *Application) Remove(services ...service.Service) {
@@ -122,27 +106,61 @@ func (app *Application) Remove(services ...service.Service) {
 // Startup starts all unstarted microservices included in this app.
 // Microservices that are included together are started in parallel together.
 // Otherwise, microservices are started sequentially in order of inclusion.
-// If an error is returned, there is no guarantee as to the state of the microservices:
-// some microservices may have been started while others not.
-// The context deadline is used to limit the time allotted to the operation.
+// Startup is all or nothing: if a microservice fails to start, or the context is done before every microservice
+// has started, the microservices that this call started are shut down again in reverse order, within 8 seconds
+// or the budget in MICROBUS_SHUTDOWN_TIME_BUDGET if that is shorter, and the returned error joins the startup
+// error with any shutdown error.
+// The context deadline is used to limit the time allotted to the operation, but Startup waits for every
+// OnStartup and OnShutdown callback to return, so one that ignores its context can hold it up past the deadline.
+// Calling Startup again starts every microservice that is not running, such as those added since, and leaves
+// running the ones that are.
 func (app *Application) Startup(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()
 
-	// Start each of the groups sequentially
-	for _, g := range app.groups {
-		err := g.Startup(ctx)
+	err := startupGroups(ctx, app.groups)
+	return errors.Trace(err)
+}
+
+// startupGroups starts the groups sequentially. If a group fails, or ctx is done before the last group has
+// started, it shuts down the microservices that it started, in reverse order.
+func startupGroups(ctx context.Context, groups []group) error {
+	var started []group
+	for _, g := range groups {
+		startedByUs, err := g.Startup(ctx)
+		started = append(started, startedByUs)
+		if err == nil && ctx.Err() != nil && len(startedByUs) > 0 {
+			// A microservice can finish starting after the deadline
+			err = errors.Trace(ctx.Err())
+		}
 		if err != nil {
-			return errors.Trace(err)
+			return errors.Join(err, rollbackGroups(ctx, started))
 		}
 	}
 	return nil
 }
 
+// rollbackBudget is the most time allotted to shutting down the microservices of a failed startup.
+const rollbackBudget = 8 * time.Second
+
+// rollbackGroups shuts down the groups in reverse order after a failed startup, within rollbackBudget or the
+// shutdown budget if that is shorter, rather than what remains of the startup budget.
+func rollbackGroups(ctx context.Context, groups []group) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(rollbackBudget, shutdownBudget()))
+	defer cancel()
+	var errs []error
+	for i := len(groups) - 1; i >= 0; i-- {
+		errs = append(errs, groups[i].Shutdown(ctx))
+	}
+	return errors.Join(errs...)
+}
+
 // Shutdown shuts down all started microservices included in this app in the reverse order of their starting up.
 // A microservice that fails to shut down does not stop the others from shutting down.
 // The returned error joins the error of each microservice that failed, naming its hostname.
-// The context deadline is used to limit the time allotted to the operation.
+// The context deadline is used to limit the time allotted to the operation, and the same context is passed to
+// every group, so a group reached after the deadline gets none of it. Shutdown waits for every OnShutdown
+// callback to return, so one that ignores its context can hold it up past the deadline.
 func (app *Application) Shutdown(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()
@@ -165,7 +183,8 @@ func (app *Application) WaitForInterrupt() {
 	<-app.sig
 }
 
-// Interrupt the app.
+// Interrupt the app. A call during Run's startup cancels the startup, which then fails and rolls back, so Run
+// returns an error. A call once Run has started shuts the app down, as a SIGINT or SIGTERM does.
 func (app *Application) Interrupt() {
 	app.sig <- syscall.SIGINT
 }
@@ -179,12 +198,57 @@ func (app *Application) Interrupt() {
 // slow dependencies. Override either via the env vars MICROBUS_STARTUP_TIME_BUDGET /
 // MICROBUS_SHUTDOWN_TIME_BUDGET. The chosen budget is applied as a deadline on the ctx passed to
 // each microservice's OnStartup / OnShutdown.
+//
+// A SIGINT or SIGTERM received during startup cancels it, and the microservices that started are shut
+// down again, as after any failed startup. After the first signal, a second one ends the process at once
+// with exit code 128 plus the signal number, unless it arrives within a second of the first, which is taken
+// as the same interrupt delivered twice. Only OS signals count: a shutdown begun by [Application.Interrupt] is
+// ended by the second OS signal, not the first. Otherwise, Run waits for every callback to return.
 // For programmatic control, use [Application.Startup] and [Application.Shutdown] directly.
 func (app *Application) Run() error {
-	startupBudget := envDurationOrDefault("MICROBUS_STARTUP_TIME_BUDGET", 120*time.Second)
-	shutdownBudget := envDurationOrDefault("MICROBUS_SHUTDOWN_TIME_BUDGET", 24*time.Second)
+	osSig := make(chan os.Signal, 1)
+	signal.Notify(osSig, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(osSig)
 
-	ctx, cancel := context.WithTimeout(context.Background(), startupBudget)
+	// The first signal or call to Interrupt cancels the startup, if still running, and starts the shutdown.
+	// A second signal ends the process.
+	ctx, cancel := context.WithTimeout(context.Background(), startupBudget())
+	defer cancel()
+	interrupted := make(chan struct{})
+	runDone := make(chan struct{})
+	defer close(runDone)
+	go func() {
+		var firstSignal time.Time
+		select {
+		case <-osSig:
+			firstSignal = time.Now()
+		case <-app.sig:
+		case <-runDone:
+			return
+		}
+		close(interrupted)
+		cancel()
+		for {
+			select {
+			case sig := <-osSig:
+				if firstSignal.IsZero() || time.Since(firstSignal) < duplicateSignalWindow {
+					// The first signal, or the first delivered again
+					if firstSignal.IsZero() {
+						firstSignal = time.Now()
+					}
+					continue
+				}
+				exitCode := 1
+				if n, ok := sig.(syscall.Signal); ok {
+					exitCode = 128 + int(n)
+				}
+				os.Exit(exitCode)
+			case <-runDone:
+				return
+			}
+		}
+	}()
+
 	err := errors.CatchPanic(func() error {
 		return app.Startup(ctx)
 	})
@@ -192,17 +256,30 @@ func (app *Application) Run() error {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	app.WaitForInterrupt()
+	<-interrupted
 
-	ctx, cancel = context.WithTimeout(context.Background(), shutdownBudget)
+	ctx, cancelShutdown := context.WithTimeout(context.Background(), shutdownBudget())
+	defer cancelShutdown()
 	err = errors.CatchPanic(func() error {
 		return app.Shutdown(ctx)
 	})
-	cancel()
 	if err != nil {
 		return errors.Trace(err)
 	}
 	return nil
+}
+
+// duplicateSignalWindow is how soon after the first signal another one is taken as the same signal delivered twice.
+const duplicateSignalWindow = time.Second
+
+// startupBudget returns the duration in MICROBUS_STARTUP_TIME_BUDGET, or 120 seconds.
+func startupBudget() time.Duration {
+	return envDurationOrDefault("MICROBUS_STARTUP_TIME_BUDGET", 120*time.Second)
+}
+
+// shutdownBudget returns the duration in MICROBUS_SHUTDOWN_TIME_BUDGET, or 24 seconds.
+func shutdownBudget() time.Duration {
+	return envDurationOrDefault("MICROBUS_SHUTDOWN_TIME_BUDGET", 24*time.Second)
 }
 
 // envDurationOrDefault reads a duration env var via the env package, falling back to def when

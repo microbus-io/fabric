@@ -259,9 +259,10 @@ func (c *Connector) initLogExporter(ctx context.Context) (slog.Handler, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	c.logProcessor = sdklog.NewBatchProcessor(exp)
 	c.logProvider = sdklog.NewLoggerProvider(
 		sdklog.WithResource(c.otelResource()),
-		sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)),
+		sdklog.WithProcessor(c.logProcessor),
 	)
 	return otelslog.NewHandler("microbus", otelslog.WithLoggerProvider(c.logProvider)), nil
 }
@@ -272,7 +273,10 @@ func (c *Connector) initLogExporter(ctx context.Context) (slog.Handler, error) {
 func (c *Connector) termLogger(ctx context.Context) (err error) {
 	if c.logProvider != nil {
 		err = c.logProvider.Shutdown(ctx)
+		// Stop the processor's worker, which the provider skips when ctx is done
+		_ = c.logProcessor.Shutdown(ctx)
 		c.logProvider = nil
+		c.logProcessor = nil
 	}
 	releaseOTLPConn(c.logOTLPKey)
 	c.logOTLPKey = ""

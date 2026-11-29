@@ -20,6 +20,81 @@ The retry exists for the case where one service is required to be up before anot
 
 `Run` allots 120 seconds for `Startup` and 24 seconds for `Shutdown` by default (overridable via `MICROBUS_STARTUP_TIME_BUDGET` / `MICROBUS_SHUTDOWN_TIME_BUDGET`). `RunInTest` allots 8 seconds for each. So an unhealthy service in tests will hold up the whole suite for 8s before failing.
 
+The loop checks the deadline again before each attempt, because a `select` with both the deadline and the retry timer
+ready picks one at random, and could otherwise start an attempt after the deadline. The group waits for every attempt
+to return, even one that runs past the deadline.
+
+### Startup is all or nothing
+
+`Startup` either starts every microservice it was asked to start, or leaves none of them running. When a group fails,
+whether by error, by deadline or because a signal cancelled the context, `startupGroups` waits for the group's attempts
+to return and then shuts down, in reverse order, every microservice that this call started, the failing group's
+started members included. Microservices that were already running before the call, such as those started by an
+earlier `Startup`, are left alone.
+
+A group that succeeds after the context is done fails too, since a microservice can finish starting after the
+deadline, and the startup did not complete within its budget.
+
+The rollback shuts down only the microservices whose startup this call ran and saw succeed. `group.Startup` reports
+them, rather than the rollback taking every microservice that was not started when the call began, because code outside
+the application can start one of them at the same time by calling its `Startup` directly. A retry that finds its
+microservice already started stops, without counting it as its own.
+
+`Startup` and `Shutdown` hold the application's lock for their whole run, so they never overlap, and neither can
+count on a group whose startup the other might still roll back. The same lock guards the list of groups, so a
+callback that calls `Add`, `Remove`, `Startup` or `Shutdown` deadlocks. A lifecycle operation that could run
+alongside these, such as one that added a group and started it at once, would need a lock of its own for the lifecycle
+and a copy of the list of groups to walk, and the copy would then miss an `Add` or `Remove` made while it walks.
+
+A call that finds nothing to start does not fail on a context that is already done: the check that fails a startup
+completed after its deadline applies only to a group in which the call started something.
+
+The rollback cannot use the startup context, which a startup that failed at its deadline has spent, so it runs on
+`context.WithoutCancel(ctx)` with 8 seconds (`rollbackBudget`), or the shutdown budget if that is shorter. The failing
+connector has already cleaned up after its own attempt with 8 seconds of its own, so the two cleanup budgets of a
+failed startup add up to 16 seconds. Before they start, `startupGroups` waits for the attempts in flight to return,
+which callbacks that honor their context do promptly, so a SIGTERM during startup normally ends well within the
+30-second grace period, though a callback that ignores its context can hold it up past that, and so can one blocked on
+a request to another microservice that a peer has acked, since `Publish` does not observe cancellation and the request
+waits for its reply or for the startup budget that remained when it was sent. Running over
+the startup budget is preferred to holding part of it in reserve: nothing outside the process enforces the startup
+budget, while the reserve would cost every slow startup, including the ones that succeed. The returned error joins the
+startup error with the error of any microservice that failed to shut down.
+
+### Callbacks are waited for, never abandoned
+
+Neither `Startup`, `Shutdown` nor `Run` stops waiting for a callback at its deadline. Returning while an `OnStartup` or
+`OnShutdown` is still running would leave the application half started or half stopped, with the callback still
+touching live state and possibly in the middle of serving requests. The deadline on the context tells a callback how
+long it has, the connector logs an error when a callback is still running a second after its context is done, and
+the decision to kill a process that is stuck belongs to whoever owns it: Kubernetes sends SIGKILL when the termination
+grace period ends, a startup probe that gives up restarts the container, and a developer can press Ctrl-C a second
+time. Under `RunInTest`, a stuck callback holds the test until `go test -timeout`, whose goroutine dump shows where it
+is stuck.
+
+### Signals are handled from the start
+
+`Run` installs its SIGINT and SIGTERM handler before startup, not after it. A signal during startup, such as a
+Kubernetes SIGTERM for a rollout that was cancelled or a startup probe that gave up, cancels the startup context, and
+the failed startup is rolled back with cleanup budgets that add up to 16 seconds, which leaves room in the grace
+period that follows the SIGTERM for the startup attempts in flight to return.
+`Interrupt` cancels a startup in progress the same way. Without the early handler the signal took Go's default action
+and ended the process on the spot, with no shutdown at all.
+
+After the first signal, `Run` keeps listening, and a second SIGINT or SIGTERM ends the process at once with `os.Exit`,
+with exit code 128 plus the signal number, as a shell reports a process that a signal killed. That is the developer's
+escape from a shutdown that is taking too long. A second signal that arrives within a second of the first counts as the
+first delivered twice and is ignored: Procfile runners such as foreman, honcho and overmind, and shell wrappers that
+`trap` a signal and `kill` their child, forward the terminal's Ctrl-C to a process that the terminal has already sent it
+to. Only OS signals count. A shutdown begun by `Interrupt`, for instance by the application itself, is ended by the
+second OS signal, not the first, so the single SIGTERM of Kubernetes does not cut it short. Restoring the signal's
+default action with `signal.Stop` instead would not be enough: any other `signal.Notify` registration in the process,
+such as an earlier `WaitForInterrupt` or a library's own handler, keeps the default action from running. `Run` reads OS
+signals from a channel of its own, separate from the one `Interrupt` writes to, so a second call to `Interrupt` does not
+end the process. `WaitForInterrupt` keeps its channel registered after it returns, so in the pattern of `Startup`,
+`WaitForInterrupt` and `Shutdown`, a later signal lands in that channel and is ignored. A runner that forwards a Ctrl-C
+the terminal already sent therefore cannot end that shutdown midway, and the process has no second-signal escape.
+
 ### `RunInTest` overrides plane and deployment *at run time*
 
 `Add` propagates `app.plane` and `app.deployment` (read from `MICROBUS_PLANE` / `MICROBUS_DEPLOYMENT` env vars at `New()` time) onto each added service. `RunInTest` then *overwrites* these on the app and re-walks every group, calling `SetPlane` / `SetDeployment` on every already-added service. Two consequences:
@@ -31,7 +106,9 @@ The override happens before `Startup`, so individual `s.SetPlane(...)` calls a t
 
 ### Cleanup is registered *before* startup in `RunInTest`
 
-`t.Cleanup(shutdown)` is registered *before* `Startup` is called. If startup fails halfway through (some services started, others didn't), the cleanup still runs and `Shutdown` walks the groups in reverse, shutting down whatever managed to come up. `Run` has no equivalent - a failed `Startup` from `Run` leaves any started services running, and the caller is expected to handle that or just exit the process.
+`t.Cleanup(shutdown)` is registered *before* `Startup` is called. A failed `Startup` already shuts down what it
+started, so the cleanup normally finds nothing running; it remains the safety net for a microservice whose rollback
+failed, and walks the groups in reverse, shutting down whatever is still up.
 
 ### `RunInTest`'s 8s budget vs `Run`'s 120s/24s
 
@@ -60,14 +137,22 @@ Startup stops at the first group that fails, because the later groups depend on 
 down every group in reverse order, and each group every member, whatever fails along the way. Shutting down releases
 transports, database connections and background workers, and a connector that returns an error, such as one from its
 `OnShutdown` callback, has usually finished its own cleanup by then. Stopping at the first failure would leave every
-earlier group running, which is the resource leak shutdown exists to prevent, including in `RunInTest`'s cleanup after a
-partial start.
+earlier group running, which is the resource leak shutdown exists to prevent.
 
 The returned error joins each failing microservice's error with its hostname, groups in shutdown order and members in
-group order, matching what startup reports. The walk continues even past the context deadline: each connector bounds its
-own shutdown, the drain by the deadline and the mandatory teardown by its own short budget, so a late group costs little
-and is still released.
+group order, matching what startup reports. The walk continues even past the context deadline. Every group gets the
+same context, so a group reached after the deadline gets none of it: its connectors skip the steps that need time, such
+as the distributed cache's offload and the OTel flush, and still release their transports and subscriptions, so a late
+group costs little and is still released. The whole application's shutdown thus fits its budget when every callback
+honors its context.
 
-### `AddAndStartup` is for late-binding only
+### Adding microservices to a running application
 
-`AddAndStartup` is the only way to add services to an already-running application. It creates a new group containing the new services and starts that group immediately. Use it sparingly; the standard pattern is to declare every service in a group up-front via `Add`, then `Run` / `Startup` once.
+`Add` stamps the application's plane and deployment on each microservice it adds, and puts them in a new group. A
+microservice added after the application has started is started by calling `Startup` again, which walks every group
+and starts every member that is not running, the added ones and any that was shut down on its own; a failure rolls
+back only those. A test that shut a microservice down on purpose, to simulate an outage, and then adds another, starts
+the added one with its own `Startup` instead, after `Add` has stamped it. The setters refuse once a
+microservice has started, and `Add` ignores their errors, so a microservice that is already running when it is added
+keeps its own plane. It is still shut down with the application. The standard pattern remains to declare every
+microservice up front with `Add`, then `Run` or `Startup` once; adding later is mostly for tests.

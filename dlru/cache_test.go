@@ -3227,3 +3227,179 @@ func TestDLRU_RecipientRediscoversOnUnknownGeneration(t *testing.T) {
 		return slices.Equal(betaCache.Members(), all)
 	}))
 }
+
+func TestDLRU_CloseWhenDoneSkipsDeparture(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+
+	alpha := connector.New("closedone.cache.dlru")
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	assert.NoError(err)
+
+	beta := connector.New("closedone.cache.dlru")
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	assert.NoError(err)
+	defer betaCache.Close(ctx)
+
+	both := []string{alpha.ID(), beta.ID()}
+	slices.Sort(both)
+	converged := eventually(2*time.Second, func() bool {
+		return slices.Equal(alphaCache.Members(), both) && slices.Equal(betaCache.Members(), both)
+	})
+	assert.True(converged)
+
+	// Store a key that alpha owns
+	var alphaKey string
+	for i := 0; i < 60 && alphaKey == ""; i++ {
+		k := "key" + strconv.Itoa(i)
+		if alphaCache.OwnerOf(k) == alpha.ID() {
+			alphaKey = k
+		}
+	}
+	assert.NotEqual("", alphaKey)
+	err = alphaCache.Store(ctx, alphaKey, []byte("value"))
+	assert.NoError(err)
+
+	// Closing on a cancelled context neither announces the departure nor offloads
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	err = alphaCache.Close(cancelled)
+	assert.NoError(err)
+	assert.Zero(alphaCache.LocalCache().Len())
+	assert.True(slices.Equal(betaCache.Members(), both))
+	assert.Zero(betaCache.LocalCache().Len())
+}
+
+func TestDLRU_CloseWaitsOnDiscoveryWithinContext(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+
+	// A peer that answers the cache's broadcasts at once, until it starts holding back its replies to pings
+	var holding atomic.Bool
+	held := make(chan struct{}, 1)
+	release := make(chan struct{})
+	peer := connector.New("closediscovery.cache.dlru")
+	peer.Subscribe("Hold",
+		func(w http.ResponseWriter, r *http.Request) error {
+			if holding.Load() && r.URL.Query().Get("do") == "ping" {
+				select {
+				case held <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			return nil
+		},
+		sub.At("ANY", "https://closediscovery.cache.dlru:444/test/all"),
+		sub.Web(),
+		sub.NoQueue(),
+	)
+	err := peer.Startup(ctx)
+	assert.NoError(err)
+	defer peer.Shutdown(ctx)
+
+	alpha := connector.New("closediscovery.cache.dlru")
+	err = alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	assert.NoError(err)
+
+	// A discovery ping is in flight, waiting for the peer's reply
+	holding.Store(true)
+	err = alphaCache.SetPingInterval(10 * time.Millisecond)
+	assert.NoError(err)
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no discovery ping reached the peer")
+	}
+
+	// Closing on a context that is already done does not wait for it
+	expired, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	t0 := time.Now()
+	err = alphaCache.Close(expired)
+	dur := time.Since(t0)
+	close(release)
+	assert.NoError(err)
+	assert.True(dur < time.Second, "close waited %v for the discovery in flight", dur)
+}
+
+func TestDLRU_NoDiscoveryAfterClose(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+
+	// The loop picks at random between its cancellation and a queued discovery, so try several times
+	for i := range 8 {
+		hostname := fmt.Sprintf("try%d.nodiscovery.cache.dlru", i)
+
+		// A peer that holds back its reply to a ping, and counts the pings that arrive once the cache is closed
+		var holding, closed atomic.Bool
+		var pingsAfterClose atomic.Int32
+		held := make(chan struct{}, 1)
+		release := make(chan struct{})
+		peer := connector.New(hostname)
+		peer.Subscribe("Hold",
+			func(w http.ResponseWriter, r *http.Request) error {
+				if r.URL.Query().Get("do") != "ping" {
+					return nil
+				}
+				if closed.Load() {
+					pingsAfterClose.Add(1)
+				}
+				if holding.Load() {
+					select {
+					case held <- struct{}{}:
+					default:
+					}
+					<-release
+				}
+				return nil
+			},
+			sub.At("ANY", "https://"+hostname+":444/test/all"),
+			sub.Web(),
+			sub.NoQueue(),
+		)
+		err := peer.Startup(ctx)
+		assert.NoError(err)
+
+		alpha := connector.New(hostname)
+		err = alpha.Startup(ctx)
+		assert.NoError(err)
+		alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+		assert.NoError(err)
+
+		// One discovery is held in flight, and another is queued behind it
+		holding.Store(true)
+		alphaCache.TriggerDiscover()
+		select {
+		case <-held:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no discovery ping reached the peer")
+		}
+		alphaCache.TriggerDiscover()
+
+		// Once Close returns, the loop starts no further discovery
+		expired, cancel := context.WithTimeout(ctx, 0)
+		err = alphaCache.Close(expired)
+		cancel()
+		assert.NoError(err)
+		closed.Store(true)
+		close(release)
+		time.Sleep(200 * time.Millisecond)
+		assert.Zero(pingsAfterClose.Load(), "try %d", i)
+
+		alpha.Shutdown(ctx)
+		peer.Shutdown(ctx)
+	}
+}

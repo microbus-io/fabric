@@ -18,17 +18,24 @@ package connector
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
+	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 func TestConnector_StartupShutdown(t *testing.T) {
@@ -477,4 +484,317 @@ func TestConnector_IsLocalNATS(t *testing.T) {
 	} {
 		assert.False(isLocalNATS(remote), remote)
 	}
+}
+
+func TestConnector_ShutdownDrainBudgets(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("shutdown.drain.budgets.connector")
+
+	// No deadline
+	soft, hard := con.shutdownDrainBudgets(context.Background())
+	assert.Equal(8*time.Second, soft)
+	assert.Equal(2*time.Second, hard)
+
+	// No more than the teardown budget remains
+	ctx, cancel := context.WithTimeout(context.Background(), teardownBudget)
+	soft, hard = con.shutdownDrainBudgets(ctx)
+	cancel()
+	assert.Zero(soft)
+	assert.Zero(hard)
+
+	// The hard drain's floor does not exceed what remains
+	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+50*time.Millisecond)
+	soft, hard = con.shutdownDrainBudgets(ctx)
+	cancel()
+	assert.Zero(soft)
+	assert.True(hard > 0 && hard <= 50*time.Millisecond, "hard drain %v", hard)
+
+	// Plenty remains
+	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+20*time.Second)
+	soft, hard = con.shutdownDrainBudgets(ctx)
+	cancel()
+	assert.Equal(2*time.Second, hard)
+	assert.True(soft > 17*time.Second && soft <= 18*time.Second, "soft drain %v", soft)
+}
+
+func TestConnector_ShutdownCacheOffload(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	for _, tc := range []struct {
+		hostname  string
+		budget    time.Duration
+		offloaded bool
+	}{
+		{"long.shutdown.cache.offload.connector", cacheOffloadMinRemaining + 6*time.Second, true},
+		{"short.shutdown.cache.offload.connector", cacheOffloadMinRemaining - time.Second, false},
+	} {
+		alpha := New(tc.hostname)
+		err := alpha.Startup(ctx)
+		assert.NoError(err)
+		beta := New(tc.hostname)
+		err = beta.Startup(ctx)
+		assert.NoError(err)
+
+		// Each key is held by its owner
+		const numKeys = 20
+		for i := range numKeys {
+			err = alpha.DistribCache().Store(ctx, "key"+strconv.Itoa(i), []byte("value"))
+			assert.NoError(err)
+		}
+		alphaLen := alpha.DistribCache().LocalCache().Len()
+		betaLen := beta.DistribCache().LocalCache().Len()
+		assert.Equal(numKeys, alphaLen+betaLen)
+		assert.NotZero(alphaLen)
+
+		shutdownCtx, cancel := context.WithTimeout(ctx, tc.budget)
+		err = alpha.Shutdown(shutdownCtx)
+		cancel()
+		assert.NoError(err)
+		if tc.offloaded {
+			assert.Equal(numKeys, beta.DistribCache().LocalCache().Len(), tc.hostname)
+		} else {
+			assert.Equal(betaLen, beta.DistribCache().LocalCache().Len(), tc.hostname)
+		}
+
+		err = beta.Shutdown(ctx)
+		assert.NoError(err)
+	}
+}
+
+func TestConnector_FailedStartupCleanupBudget(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// Startup fails at its deadline, and the cleanup still gets a budget of its own
+	con := New("failed.startup.cleanup.connector")
+	con.SetOnStartup(func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	var remaining time.Duration
+	con.SetOnShutdown(func(ctx context.Context) error {
+		deadline, ok := ctx.Deadline()
+		if ok {
+			remaining = time.Until(deadline)
+		}
+		return nil
+	})
+	startupCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	err := con.Startup(startupCtx)
+	cancel()
+	assert.Error(err)
+	assert.False(con.IsStarted())
+	assert.True(remaining > failedStartupCleanupBudget-time.Second && remaining <= failedStartupCleanupBudget,
+		"remaining %v", remaining)
+}
+
+func TestConnector_StartupLateSuccess(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// OnStartup returns without an error, but only after its deadline
+	con := New("startup.late.success.connector")
+	con.SetOnStartup(func(ctx context.Context) error {
+		<-ctx.Done()
+		return nil
+	})
+	startupCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	err := con.Startup(startupCtx)
+	cancel()
+	assert.Error(err)
+	assert.False(con.IsStarted())
+}
+
+func TestConnector_ShutdownStopsTelemetryWorkers(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	env.Push("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+	env.Push("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "nil")
+	env.Push("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://127.0.0.1:14319") // Valid format, never dialed
+	defer env.Pop("OTEL_EXPORTER_OTLP_PROTOCOL")
+	defer env.Pop("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+	defer env.Pop("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
+
+	// Count the goroutines of the trace and log batch processors
+	workers := func() int {
+		buf := make([]byte, 1<<20)
+		for {
+			n := runtime.Stack(buf, true)
+			if n < len(buf) {
+				stacks := string(buf[:n])
+				return strings.Count(stacks, "(*batchSpanProcessor).processQueue") +
+					strings.Count(stacks, "sdk/log.(*BatchProcessor).process.func1")
+			}
+			buf = make([]byte, 2*len(buf))
+		}
+	}
+	before := workers()
+
+	con := New("shutdown.telemetry.workers.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	assert.Equal(before+2, workers())
+
+	// The shutdown budget is already spent, and the workers still stop
+	expired, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	con.Shutdown(expired)
+	stopped := false
+	for range 100 {
+		if workers() == before {
+			stopped = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	assert.True(stopped, "%d telemetry workers still running", workers()-before)
+}
+
+func TestConnector_StartupCancelledDuringActivation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// The startup is cancelled after its subscriptions are activated, just before the connector is marked started
+	con := New("startup.cancelled.activation.connector")
+	con.seams.Break(checkpointBeforeStartedUp)
+	defer con.seams.Resume(checkpointBeforeStartedUp)
+	startupCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- con.Startup(startupCtx)
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointBeforeStartedUp, 5*time.Second))
+	cancel()
+	err := <-done
+	assert.Error(err)
+	assert.False(con.IsStarted())
+}
+
+// countingSpanExporter counts the spans exported to it, and closes shutdown when it is shut down.
+type countingSpanExporter struct {
+	exported atomic.Int32
+	shutdown chan struct{}
+}
+
+func (e *countingSpanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	e.exported.Add(int32(len(spans)))
+	return nil
+}
+
+func (e *countingSpanExporter) Shutdown(ctx context.Context) error {
+	close(e.shutdown)
+	return nil
+}
+
+func TestConnector_TermTracerDiscardsAfterBudget(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// A span is queued in the batch processor when the shutdown budget is already spent
+	con := New("term.tracer.discards.connector")
+	counter := &countingSpanExporter{shutdown: make(chan struct{})}
+	con.spanExporter = &discardingSpanExporter{SpanExporter: counter}
+	con.spanProcessor = sdktrace.NewBatchSpanProcessor(con.spanExporter)
+	con.traceProvider = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(con.spanProcessor))
+	_, span := con.traceProvider.Tracer("").Start(ctx, "queued")
+	span.End()
+
+	expired, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	con.termTracer(expired)
+
+	// The processor's drain, which runs on a context of its own and ends before it shuts the exporter down, exports
+	// nothing
+	select {
+	case <-counter.shutdown:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the batch processor did not shut down its exporter")
+	}
+	assert.Zero(counter.exported.Load())
+}
+
+func TestConnector_StartupAnnouncementReplyCapped(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// A peer acks the announcement of new subscriptions but holds back its reply
+	peer := New("peer.announcement.capped.connector")
+	err := peer.Startup(ctx)
+	assert.NoError(err)
+	defer peer.Shutdown(ctx)
+	peer.seams.Break(checkpointBeforeResponseSend)
+	defer peer.seams.Resume(checkpointBeforeResponseSend)
+
+	con := New("announcer.announcement.capped.connector")
+	con.Subscribe("Ok",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "/ok"),
+		sub.Web(),
+	)
+	t0 := time.Now()
+	err = con.Startup(ctx)
+	dur := time.Since(t0)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	assert.True(dur < 5*time.Second, "startup waited %v for the peer's reply", dur)
+}
+
+// lockedBuffer is a buffer that is safe for concurrent writes and reads.
+type lockedBuffer struct {
+	mux sync.Mutex
+	buf strings.Builder
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mux.Lock()
+	defer b.mux.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mux.Lock()
+	defer b.mux.Unlock()
+	return b.buf.String()
+}
+
+func TestConnector_LogOverdue(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	con := New("log.overdue.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	var buf lockedBuffer
+	con.logger.Store(slog.New(&logHandler{c: con, console: slog.NewTextHandler(&buf, nil)}))
+
+	// A callback that returns promptly is not logged, even when its context was already done when it began
+	expired, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	stop := con.logOverdue(expired, "Prompt")
+	stop()
+
+	// A callback still running a grace after its context is done is logged
+	stop = con.logOverdue(expired, "Stuck")
+	time.Sleep(overdueGrace + 200*time.Millisecond)
+	stop()
+
+	logged := buf.String()
+	assert.NotContains(logged, "callback=Prompt")
+	assert.Contains(logged, `msg="Callback overdue" callback=Stuck`)
 }

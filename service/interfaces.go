@@ -85,9 +85,12 @@ type Tracer interface {
 }
 
 // StartupHandler handles the OnStartup callback.
+// It should return by the deadline on ctx: the framework waits for it to return, even past the deadline.
 type StartupHandler func(ctx context.Context) error
 
 // ShutdownHandler handles the OnShutdown callback.
+// It should return by the deadline on ctx: the framework waits for it to return, even past the deadline,
+// and the steps of the shutdown that follow it get only what remains of the budget.
 type ShutdownHandler func(ctx context.Context) error
 
 // StarterStopper are the lifecycle actions of the microservice.

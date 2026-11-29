@@ -391,7 +391,7 @@ func (c *Connector) deactivateSubs() error {
 //
 // In TESTING deployment the [sub.Manual] flag is ignored, mirroring [Connector.activateSubs]:
 // manual subs were brought online during startup, so they come off the bus here.
-func (c *Connector) deactivateAutoSubs() error {
+func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 	var lastErr error
 	deactivated := false
 	for _, s := range c.subs.Values() {
@@ -404,7 +404,7 @@ func (c *Connector) deactivateAutoSubs() error {
 		deactivated = true
 	}
 	if deactivated {
-		c.waitForSub()
+		c.waitForSubCtx(ctx)
 	}
 	return lastErr // No trace
 }
@@ -750,8 +750,13 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 // waitForSub waits until the transport confirms the subscription changes made so far, logging a failure. The
 // subscriptions stay registered either way.
 func (c *Connector) waitForSub() {
-	err := c.transportConn.WaitForSub()
-	if err != nil {
+	c.waitForSubCtx(context.Background())
+}
+
+// waitForSubCtx waits for the transport to confirm the subscription changes made so far, for no longer than ctx allows.
+func (c *Connector) waitForSubCtx(ctx context.Context) {
+	err := c.transportConn.WaitForSub(ctx)
+	if err != nil && ctx.Err() == nil {
 		c.LogWarn(c.Lifetime(), "Confirming subscriptions",
 			"error", err,
 		)
@@ -785,6 +790,7 @@ func (c *Connector) notifyOnNewSubs(subs ...*sub.Subscription) error {
 		pub.POST("https://all:888/on-new-subs"),
 		pub.Body(payload),
 		pub.Multicast(),
+		pub.Timeout(max(4*c.networkRoundtrip, time.Second)),
 	)
 	for range ch {
 	}
