@@ -22,6 +22,7 @@ import (
 	"iter"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -727,6 +728,346 @@ func TestDLRU_AnnounceAnswerCannotResurrectAConfirmedLeaver(t *testing.T) {
 	}
 }
 
+// TestDLRU_JoinHearsPeerRemovedForFailedProbes checks that a replica that removed a live peer for failing its probes,
+// and then reset, counts that peer's answers to its new announce. Ignoring them left the joiner short of the view that
+// every other answer reported, so it never activated.
+func TestDLRU_JoinHearsPeerRemovedForFailedProbes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const host = "probe-removed-join-regression.cache.dlru"
+	var caches []*dlru.Cache
+	var ids []string
+	for range 3 {
+		con := startConn(t, ctx, host)
+		t.Cleanup(func() { con.Shutdown(context.Background()) })
+		caches = append(caches, newProtocolTestCache(t, con))
+		ids = append(ids, con.ID())
+	}
+	converge(t, caches...)
+	joiner, probed := caches[0], ids[1]
+	attempt := caches[1].Attempt()
+	if !joiner.RemoveAsProbed(probed) {
+		t.Fatal("the peer was not removed")
+	}
+	joiner.Reset(ctx, false)
+	slices.Sort(ids)
+	activated := eventually(5*time.Second, func() bool {
+		return joiner.State() == dlru.StateActive && slices.Equal(joiner.Members(), ids)
+	})
+	if !activated {
+		t.Fatalf("the joiner did not activate with every replica, state=%s members=%v", joiner.State(), joiner.Members())
+	}
+	got := joiner.AttemptOf(probed)
+	if got != attempt {
+		t.Errorf("the probed peer is known at attempt %d, want %d", got, attempt)
+	}
+}
+
+// cutOffTransport can cut its replica off from its peers, as a disconnected NATS client is: its requests fail and
+// its broadcasts get no answers, and its subscriptions are taken off the bus.
+type cutOffTransport struct {
+	*connector.Connector
+	cut atomic.Bool
+}
+
+func (s *cutOffTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
+	if s.cut.Load() {
+		return func(func(*pub.Response) bool) {}
+	}
+	return s.Connector.Publish(ctx, opts...)
+}
+
+func (s *cutOffTransport) Request(ctx context.Context, opts ...pub.Option) (*http.Response, error) {
+	if s.cut.Load() {
+		return nil, errors.New("cut off")
+	}
+	return s.Connector.Request(ctx, opts...)
+}
+
+// setCutOff cuts the replica off, or reconnects it.
+func (s *cutOffTransport) setCutOff(t *testing.T, cut bool) {
+	if cut {
+		s.cut.Store(true)
+	}
+	for _, name := range []string{"TestcacheAll", "TestcacheOne"} {
+		var err error
+		if cut {
+			err = s.DeactivateSubscription(name)
+		} else {
+			err = s.ActivateSubscription(name)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !cut {
+		s.cut.Store(false)
+	}
+}
+
+// TestDLRU_PromptedResetAfterCutOffClearsTheCache checks that a replica that was cut off, removed its peers and
+// accepted their keys, and is then prompted to reset the attempt of a write it left unanswered, clears the whole
+// cache, also once the records of its removals have expired. A reset that cleared only its own shard dropped the
+// writes it accepted, and the values they superseded at their owners came back. Every rediscovery is held, except
+// where the test runs one, so that only the prompt can reset the cut-off replica.
+func TestDLRU_PromptedResetAfterCutOffClearsTheCache(t *testing.T) {
+	t.Parallel()
+	for _, expire := range []bool{false, true} {
+		name := "fresh"
+		if expire {
+			name = "expired"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			host := "cutoff-prompt-" + name + "-regression.cache.dlru"
+			var caches []*dlru.Cache
+			var transports []*cutOffTransport
+			for range 3 {
+				con := startConn(t, ctx, host)
+				t.Cleanup(func() { con.Shutdown(context.Background()) })
+				transport := &cutOffTransport{Connector: con}
+				c := newProtocolTestCache(t, transport)
+				err := c.SetPingInterval(time.Minute)
+				if err != nil {
+					t.Fatal(err)
+				}
+				caches = append(caches, c)
+				transports = append(transports, transport)
+			}
+			converge(t, caches...)
+			for _, c := range caches {
+				c.Seams().Break(dlru.CheckpointBeforeDiscover)
+				defer c.Seams().Resume(dlru.CheckpointBeforeDiscover)
+			}
+			alpha, beta, cut := caches[0], caches[1], caches[2]
+			alphaID, betaID, cutID := transports[0].ID(), transports[1].ID(), transports[2].ID()
+			alphaKey := keyOwnedBy(alpha, "alpha", alphaID)
+			cutKey := keyOwnedBy(alpha, "cut", cutID)
+			err := alpha.Store(ctx, alphaKey, []byte("v1"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// alpha's write to the cut-off replica goes unanswered, so alpha owes it a reset prompt. Each side then
+			// removes the other, as their failed probes would.
+			transports[2].setCutOff(t, true)
+			err = alpha.Store(ctx, cutKey, []byte("unanswered"))
+			if err == nil {
+				t.Fatal("wanted an unknown outcome")
+			}
+			alpha.RemoveAsProbed(cutID)
+			cut.RemoveAsProbed(alphaID)
+			cut.RemoveAsProbed(betaID)
+
+			// Alone, the cut-off replica owns alpha's key and accepts a newer value
+			err = cut.Store(ctx, alphaKey, []byte("v2"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if expire {
+				// The cut-off replica rediscovers alone until the records of its removals expire
+				err = cut.SetPingInterval(10 * time.Millisecond)
+				if err != nil {
+					t.Fatal(err)
+				}
+				visits := cut.Seams().Visits(dlru.CheckpointBeforeDiscover)
+				cut.Seams().Resume(dlru.CheckpointBeforeDiscover)
+				if !eventually(3*time.Second, func() bool {
+					return cut.Seams().Visits(dlru.CheckpointBeforeDiscover) >= visits+10
+				}) {
+					t.Fatal("the cut-off replica did not rediscover")
+				}
+				cut.Seams().Break(dlru.CheckpointBeforeDiscover)
+				if !cut.Seams().WaitTimeout(ctx, dlru.CheckpointBeforeDiscover, time.Second) {
+					t.Fatal("the cut-off replica did not stop rediscovering")
+				}
+			}
+
+			// Once reconnected, only alpha's prompt can reset it
+			transports[2].setCutOff(t, false)
+			attempt := cut.Attempt()
+			alpha.Seams().Resume(dlru.CheckpointBeforeDiscover)
+			alpha.TriggerDiscover()
+			if !eventually(3*time.Second, func() bool { return cut.Attempt() != attempt }) {
+				t.Fatal("the prompt did not reach the cut-off replica")
+			}
+			converged := eventually(5*time.Second, func() bool {
+				for _, c := range caches {
+					if c.State() != dlru.StateActive || len(c.Members()) != 3 {
+						return false
+					}
+				}
+				return true
+			})
+			if !converged {
+				t.Fatal("the replicas did not converge")
+			}
+
+			// v2 was stored after v1, so v1 must not be served
+			value, ok, err := beta.Load(ctx, alphaKey, dlru.NoBump())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok && string(value) != "v2" {
+				t.Errorf("a value superseded during the cut-off came back: %q", value)
+			}
+		})
+	}
+}
+
+// TestDLRU_ResolvedSplitDoesNotClearAgain checks that once a rejoin has cleared the cache, the members its replica
+// left out before no longer count against it, so a later reset of that replica clears only its own shard.
+func TestDLRU_ResolvedSplitDoesNotClearAgain(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const host = "resolved-split-regression.cache.dlru"
+	var caches []*dlru.Cache
+	var ids []string
+	for range 3 {
+		con := startConn(t, ctx, host)
+		t.Cleanup(func() { con.Shutdown(context.Background()) })
+		c := newProtocolTestCache(t, con)
+		caches = append(caches, c)
+		ids = append(ids, con.ID())
+	}
+	converge(t, caches...)
+	for _, c := range caches {
+		c.Seams().Break(dlru.CheckpointBeforeDiscover)
+		defer c.Seams().Resume(dlru.CheckpointBeforeDiscover)
+	}
+	replica, healthy := caches[0], caches[2]
+	sorted := slices.Sorted(slices.Values(ids))
+	agreed := func() bool {
+		for _, c := range caches {
+			if c.State() != dlru.StateActive || !slices.Equal(c.Members(), sorted) {
+				return false
+			}
+		}
+		return true
+	}
+
+	// The replica leaves a live member out, and a rejoin resolves it by clearing the cache
+	replica.RemoveAsProbed(ids[1])
+	replica.Reset(ctx, true)
+	if !eventually(5*time.Second, agreed) {
+		t.Fatal("the rejoin did not converge")
+	}
+
+	// A later reset of the replica must not clear the healthy member's keys
+	key := keyOwnedBy(healthy, "healthy", ids[2])
+	err := healthy.Store(ctx, key, []byte("keep"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replica.Reset(ctx, false)
+	if !eventually(5*time.Second, agreed) {
+		t.Fatal("the reset did not converge")
+	}
+	value, ok, err := healthy.Load(ctx, key, dlru.NoBump())
+	if err != nil || !ok || string(value) != "keep" {
+		t.Errorf("the reset cleared a healthy member's key: value=%q hit=%v err=%v", value, ok, err)
+	}
+}
+
+// TestDLRU_UnreachableOwnerKeepsRecoveryRecord checks recovery when the omitted replica can still hold an old value.
+// The reachable replicas can agree without it, and a clearing announce can miss it.
+func TestDLRU_UnreachableOwnerKeepsRecoveryRecord(t *testing.T) {
+	t.Parallel()
+	for _, afterClear := range []bool{false, true} {
+		name := "rediscovery"
+		if afterClear {
+			name = "clearing-rejoin"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			host := "unreachable-owner-" + name + ".cache.dlru"
+			alphaConn := startConn(t, ctx, host)
+			t.Cleanup(func() { alphaConn.Shutdown(context.Background()) })
+			alpha := newProtocolTestCache(t, alphaConn)
+			betaConn := startConn(t, ctx, host)
+			t.Cleanup(func() { betaConn.Shutdown(context.Background()) })
+			beta := newProtocolTestCache(t, betaConn)
+			ownerConn := startConn(t, ctx, host)
+			t.Cleanup(func() { ownerConn.Shutdown(context.Background()) })
+			transport := &cutOffTransport{Connector: ownerConn}
+			owner := newProtocolTestCache(t, transport)
+			converge(t, alpha, beta, owner)
+			for _, c := range []*dlru.Cache{alpha, beta, owner} {
+				c.Seams().Break(dlru.CheckpointBeforeDiscover)
+				defer c.Seams().Resume(dlru.CheckpointBeforeDiscover)
+			}
+
+			alphaID, betaID, ownerID := alphaConn.ID(), betaConn.ID(), ownerConn.ID()
+			var key string
+			for i := 0; ; i++ {
+				key = "superseded" + strconv.Itoa(i)
+				if owner.OwnerOf(key) == ownerID && dlru.OwnerOfIn(key, []string{alphaID, betaID}) == alphaID {
+					break
+				}
+			}
+			if err := owner.Store(ctx, key, []byte("v1")); err != nil {
+				t.Fatal(err)
+			}
+
+			transport.setCutOff(t, true)
+			// The cut-off replica still lists alpha, and owes it a reset after an unanswered write.
+			if !afterClear {
+				if err := owner.Store(ctx, keyOwnedBy(owner, "unanswered", alphaID), []byte("unknown")); err == nil {
+					t.Fatal("wanted an unknown outcome")
+				}
+			}
+			if !alpha.RemoveAsProbed(ownerID) || !beta.RemoveAsProbed(ownerID) {
+				t.Fatal("the reachable replicas did not remove the owner")
+			}
+			if err := alpha.Store(ctx, key, []byte("v2")); err != nil {
+				t.Fatal(err)
+			}
+
+			if afterClear {
+				alpha.Reset(ctx, true)
+				if !eventually(3*time.Second, func() bool {
+					return alpha.State() == dlru.StateActive && len(alpha.Members()) == 2
+				}) {
+					t.Fatal("alpha did not rejoin the reachable replica")
+				}
+			} else {
+				alpha.Seams().Resume(dlru.CheckpointBeforeDiscover)
+				alpha.Discover(ctx)
+				alpha.Seams().Break(dlru.CheckpointBeforeDiscover)
+			}
+
+			// Beta leaves after the owner can hear its goodbye. Alpha resets before either replica rediscovers
+			// the differing views.
+			transport.setCutOff(t, false)
+			if err := beta.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			attempt := alpha.Attempt()
+			if afterClear {
+				alpha.Reset(ctx, false)
+			} else {
+				owner.Seams().Resume(dlru.CheckpointBeforeDiscover)
+				owner.TriggerDiscover()
+			}
+			if !eventually(3*time.Second, func() bool {
+				return alpha.Attempt() != attempt && alpha.State() == dlru.StateActive && len(alpha.Members()) == 2
+			}) {
+				t.Fatal("alpha did not reset and converge")
+			}
+
+			value, ok, err := alpha.Load(ctx, key, dlru.NoBump())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok && string(value) != "v2" {
+				t.Errorf("a superseded value came back: %q", value)
+			}
+		})
+	}
+}
+
 // TestDLRU_ExpiredBulkDeletesDoNotMutate checks that Clear and the predicate deletes send nothing for a context that
 // is already done.
 func TestDLRU_ExpiredBulkDeletesDoNotMutate(t *testing.T) {
@@ -858,6 +1199,10 @@ func TestDLRU_LateWriteOfACrashedSenderIsRefused(t *testing.T) {
 	err = a.Close(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Without the goodbye, the owner still lists the sender, so only v1's deadline can refuse it
+	if a.Seams().Trips(dlru.FaultSkipGoodbye) != 1 {
+		t.Fatal("the sender said goodbye")
 	}
 	err = b.Store(ctx, key, []byte("v2"))
 	if err != nil {

@@ -142,13 +142,16 @@ func digestOf(members map[string]uint64) string {
 }
 
 // setMemberLocked records a member at an attempt, unless a later attempt of it is already known.
-// Caller holds c.mux for writing.
+// A newer attempt starts with an empty shard. Caller holds c.mux for writing.
 func (c *Cache) setMemberLocked(id string, attempt uint64) {
 	known, ok := c.members[id]
 	if ok && known >= attempt {
 		return
 	}
 	c.members[id] = attempt
+	if removedAt, left := c.leftOut[id]; left && attempt > removedAt {
+		delete(c.leftOut, id)
+	}
 	if !ok {
 		c.memberIDs = append(c.memberIDs, id)
 		slices.Sort(c.memberIDs)
@@ -178,7 +181,12 @@ func (c *Cache) removeMemberLocked(id string, attempt uint64, goodbye bool) (rem
 		return false
 	}
 	c.dropMemberLocked(id)
-	c.departed[id] = attemptAt{attempt: attempt, at: time.Now(), goodbye: goodbye}
+	if goodbye {
+		c.recordGoodbyeLocked(id, attempt)
+	} else {
+		c.departed[id] = attemptAt{attempt: attempt, at: time.Now()}
+		c.leftOut[id] = attempt
+	}
 	return true
 }
 
@@ -190,9 +198,12 @@ func (c *Cache) dropMemberLocked(id string) {
 	c.digest = digestOf(c.members)
 }
 
-// recordGoodbyeLocked records that a member not in the view said goodbye at an attempt, which confirms that the
-// attempt ended even if the member was removed earlier for failing its probes. Caller holds c.mux for writing.
+// recordGoodbyeLocked records that a member said goodbye at an attempt, which confirms that the attempt ended
+// even if the member was removed earlier for failing its probes. Caller holds c.mux for writing.
 func (c *Cache) recordGoodbyeLocked(id string, attempt uint64) {
+	if removedAt, left := c.leftOut[id]; left && attempt >= removedAt {
+		delete(c.leftOut, id)
+	}
 	d, ok := c.departed[id]
 	if ok && (d.attempt > attempt || (d.attempt == attempt && d.goodbye)) {
 		return
@@ -206,16 +217,18 @@ func (c *Cache) departedLocked(id string, attempt uint64) bool {
 	return ok && attempt <= d.attempt
 }
 
+// saidGoodbyeLocked reports whether a member said goodbye at the given attempt or a later one. Caller holds c.mux.
+func (c *Cache) saidGoodbyeLocked(id string, attempt uint64) bool {
+	d, ok := c.departed[id]
+	return ok && d.goodbye && attempt <= d.attempt
+}
+
 // movedOnLocked reports whether a member has said goodbye or reset since the given attempt, so a write to that
 // attempt can no longer take effect. A member removed for failing its probes may still be alive and serving that
 // attempt, and a member merely absent from this replica's view, such as after its own reset, has not moved on
 // either. Caller holds c.mux.
 func (c *Cache) movedOnLocked(id string, attempt uint64) bool {
-	if c.members[id] > attempt {
-		return true
-	}
-	d, ok := c.departed[id]
-	return ok && d.goodbye && attempt <= d.attempt
+	return c.members[id] > attempt || c.saidGoodbyeLocked(id, attempt)
 }
 
 // resetLocked clears the local shard and starts a new attempt as a pending joiner. It returns the new attempt, and
@@ -310,7 +323,8 @@ const deploymentTesting = "TESTING"
 // joiner that hears from no peer waits for the members it knew before a reset for a few repeats. A joiner never
 // activates while an answer reports another view, and keeps repeating instead. A member that refuses the announce
 // knows this attempt to have ended, so the joiner resets and announces a new one. Answers from members known to have
-// departed are ignored.
+// said goodbye are ignored. An answer from a member removed for failing its probes shows that the joiner's view
+// before its reset left a live member out, so a join that does not clear the cache starts over as one that does.
 //
 // A join that heard from no peer, or dropped a silent member, may have left a live replica out, so outside a testing
 // app it rediscovers a few seconds after it activates.
@@ -327,7 +341,8 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 	if clear {
 		q.Set("clear", "true")
 	}
-	ended := false // A member knows this attempt to have ended
+	ended := false     // A member knows this attempt to have ended
+	leftAlive := false // A member left out of the view before the reset answered, so it was alive
 	absorb := func(res *http.Response) {
 		if res.StatusCode == http.StatusConflict && res.Header.Get(refusedHeader) == refusedEnded {
 			ended = true
@@ -342,8 +357,14 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 			return
 		}
 		c.mux.Lock()
-		gone := c.departedLocked(from, info.Attempt)
+		gone := c.saidGoodbyeLocked(from, info.Attempt)
 		if !gone && c.attempt == attempt && info.Attempt >= c.members[from] {
+			if clear {
+				// This peer confirmed the clearing announce. A silent peer may still hold its old shard.
+				delete(c.leftOut, from)
+			} else if removedAt, left := c.leftOut[from]; left && info.Attempt <= removedAt {
+				leftAlive = true
+			}
 			c.setMemberLocked(from, info.Attempt)
 		}
 		c.mux.Unlock()
@@ -417,6 +438,11 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 			}
 		}
 		if ctx.Err() != nil {
+			return
+		}
+		if leftAlive && !clear {
+			// The view before the reset left a live member out, so only a rejoin clears what it superseded
+			c.reset(ctx, true, "a member removed for failing its probes answered")
 			return
 		}
 		if ended {
@@ -516,6 +542,7 @@ func (c *Cache) triggerDiscover() {
 // ping, it prompts again each owner whose reset it owes and forgets departures older than two ping intervals. Last,
 // the local shard sheds the keys this replica does not own.
 func (c *Cache) discoverPeers(ctx context.Context) {
+	c.seams.Checkpoint(ctx, checkpointBeforeDiscover)
 	self := c.svc.ID()
 	c.mux.Lock()
 	if c.state != stateActive {

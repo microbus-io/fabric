@@ -320,8 +320,12 @@ func TestDLRU_UnconfirmedResetFails(t *testing.T) {
 	betaCache.Seams().InjectN(dlru.FaultMute, math.MaxInt)
 	err := alphaCache.Store(ctx, key, []byte("v1"))
 	assert.Error(err)
+	stored := betaCache.Seams().Trips(dlru.FaultMute)
+	// The write reached the muted owner, rather than failing on its way there
+	assert.NotZero(stored)
 	err = alphaCache.Delete(ctx, key)
 	assert.Error(err)
+	assert.True(betaCache.Seams().Trips(dlru.FaultMute) > stored)
 	betaCache.Seams().Withdraw(dlru.FaultMute)
 }
 
@@ -391,6 +395,8 @@ func TestDLRU_SurvivorKeepsItsKeys(t *testing.T) {
 	betaCache.Seams().Inject(dlru.FaultSkipGoodbye)
 	err := betaCache.Close(ctx)
 	assert.NoError(err)
+	// No goodbye was sent, so only the failed probe can remove the peer
+	assert.Equal(1, betaCache.Seams().Trips(dlru.FaultSkipGoodbye))
 	alphaCache.TriggerDiscover()
 	removed := eventually(3*time.Second, func() bool {
 		return slices.Equal(alphaCache.Members(), []string{alpha.ID()})

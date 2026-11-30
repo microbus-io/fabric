@@ -72,6 +72,9 @@ const checkpointWriteReceived = "writeReceived"
 // checkpointBeforeSend fires before a store or delete is sent to the key's owner.
 const checkpointBeforeSend = "beforeSend"
 
+// checkpointBeforeDiscover fires when a rediscovery starts, before it prompts or pings any peer.
+const checkpointBeforeDiscover = "beforeDiscover"
+
 /*
 Cache is a distributed LRU cache shared among the replicas of a microservice. Each key is held by a single
 owning peer chosen via rendezvous hashing, and every operation is routed to that owner rather than multicast
@@ -109,6 +112,7 @@ type Cache struct {
 	digest       string               // The digest of the members and their attempts
 	departed     map[string]attemptAt // The attempt at which each removed member was removed
 	owed         map[string]owedReset // The attempt of each owner whose reset prompt went unanswered
+	leftOut      map[string]uint64    // The attempt of each member removed for failing its probes, until resolved
 	activated    chan struct{}        // Closed when the current attempt activates
 	soloUntil    time.Time            // Until when a replica that activated alone takes a joiner as a split
 	joinCancel   context.CancelFunc
@@ -142,6 +146,7 @@ func NewCache(ctx context.Context, svc Service, path string) (*Cache, error) {
 		members:      map[string]uint64{},
 		departed:     map[string]attemptAt{},
 		owed:         map[string]owedReset{},
+		leftOut:      map[string]uint64{},
 	}
 	err := c.start(ctx)
 	if err != nil {

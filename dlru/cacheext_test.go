@@ -17,6 +17,7 @@ limitations under the License.
 package dlru
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -40,6 +41,9 @@ const CheckpointWriteReceived = checkpointWriteReceived
 
 // CheckpointBeforeSend fires before a store or delete is sent to the key's owner. Test-only.
 const CheckpointBeforeSend = checkpointBeforeSend
+
+// CheckpointBeforeDiscover fires when a rediscovery starts, before it prompts or pings any peer. Test-only.
+const CheckpointBeforeDiscover = checkpointBeforeDiscover
 
 // States of a replica of the cache. Test-only.
 const (
@@ -112,4 +116,21 @@ func (c *Cache) SetTiming(retry, probe, settle time.Duration) {
 	if settle > 0 {
 		c.timing.settle = settle
 	}
+}
+
+// RemoveAsProbed removes a member as rediscovery does when the member fails its probes. Test-only.
+func (c *Cache) RemoveAsProbed(id string) bool {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	return c.removeMemberLocked(id, c.members[id], false)
+}
+
+// Reset clears the local shard and announces this replica again under a new attempt. Test-only.
+func (c *Cache) Reset(ctx context.Context, rejoin bool) {
+	c.reset(ctx, rejoin, "test")
+}
+
+// Discover runs a rediscovery synchronously. Test-only.
+func (c *Cache) Discover(ctx context.Context) {
+	c.discoverPeers(ctx)
 }

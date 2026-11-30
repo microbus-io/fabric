@@ -35,8 +35,8 @@ that only increases within a process, taken anew by every announce. A connector 
 connector restarts, in the same process, so a later announce under an ID always carries a higher attempt, and a
 message about an earlier attempt (an announce, a goodbye, a probe result, a reset prompt) is recognized and ignored.
 Random attempts would not do: a replica that sees two attempts of one ID could not tell which came later. A member
-removed by a goodbye or by rediscovery leaves its attempt behind for two ping intervals, so that neither an announce
-of that attempt delivered late, nor a late answer from it to a joiner's announce, brings it back.
+removed by a goodbye or by rediscovery leaves its attempt behind for two ping intervals, so that an announce of that
+attempt delivered late does not bring it back, nor, after a goodbye, a late answer from it to a joiner's announce.
 
 A replica is pending from its announce until it activates, active after that, and leaving from the start of `Close`.
 Only an active replica serves or accepts, and only the keys it owns in its own view.
@@ -79,7 +79,31 @@ from the view, as a broadcast takes a silent member to be gone; it records no de
 counts. Without this, a crashed replica that the joiner had learned of would stay in its view, which pending
 replicas do not rediscover, and keep it pending forever. A joiner that hears from no peer at all waits a few repeats
 for the members it knew before a reset, so that a reset replica whose announce went unheard does not activate alone
-beside them. Answers from members known to have departed are ignored.
+beside them.
+
+Answers from members known to have said goodbye are ignored, but not from members removed for failing their probes.
+An answer echoes the joiner's attempt, so its sender was alive after the attempt began, and a failed probe, unlike a
+goodbye, does not show that the member's attempt ended. A replica that was cut off removes every peer it could not
+probe, and once their lists lack it, it rejoins. Its departure records outlive the reset, and a pending replica does
+not expire them, since only an active one rediscovers. Ignoring those peers' answers kept such a joiner from ever
+adding them, while their answers reported views that list them, so it never activated, and neither did the joiners
+waiting on its answer. The stress tests reproduced this.
+
+Such an answer also shows that the view the joiner had before its reset left a live member out. While that view was
+active, the joiner owned that member's keys, and may have accepted writes to them, which its reset dropped; the
+values those writes superseded are still at the member. A rejoin clears them, but a reset prompted for an unanswered
+write does not, and it can reach a replica that was cut off before the replica's own rediscovery finds that its peers
+no longer list it. Its announce then puts it back in every view, nothing is left to disagree, and the superseded
+values are served again. So a join that does not clear the cache, and hears from a member it removed for failing its
+probes, starts over as a rejoin. A join that hears only from members it never removed has no such evidence, and a
+member that really crashed never answers, so neither costs a clear.
+
+The evidence is a record of its own, each member removed for failing its probes and the attempt it was removed at.
+The record is retired when that peer confirms a clearing announce, says goodbye at that attempt or later, or is
+learned at a newer attempt that started with an empty shard. Each of those events confirms that the peer's old shard
+can no longer serve. The reachable replicas can agree on a view while the omitted replica still holds its old values.
+A clearing announce can miss that replica too. Records for replicas that disappear without confirming a departure
+remain for the life of the cache unless the replica later provides one of these confirmations.
 
 A member refuses an announce of an attempt it knows to have ended, such as one it removed after its probes failed
 while the joiner was still pending, since a late announce cannot be told from a repeated one. The refusal is an answer
@@ -207,7 +231,9 @@ takes longer than the budget to answer it counts as failed, which is the stall "
   reconnects; that needs the connector to fan its reconnect events out to every cache (`_WORK.md` items 39 and 4),
   which it does not do yet. Even then, it learns of a connection that died silently only when nats.go declares it
   stale, about six minutes with the transport's defaults. Until reconnect events reach the cache, the reconnected
-  replica is found by rediscovery: its peers' lists lack it, so it rejoins and the cache is cleared. A replica cut off
+  replica is found by rediscovery: its peers' lists lack it, so it rejoins and the cache is cleared. When a peer's
+  prompt to reset an unanswered write reaches it first, its join hears the peers it removed, and starts over as a
+  rejoin (Join, above), which clears the cache too. A replica cut off
   only long enough to miss a broadcast, and back before its peers removed it, is not found that way, since the views
   agree: it keeps what the broadcast removed elsewhere, until reconnect handling makes it rejoin.
 - **Replicas that start together with no existing member** can each activate alone: on different NATS servers, each
@@ -262,7 +288,8 @@ Each key lives on one owner, so `Weight` and `Len` broadcast and sum each replic
 
 The cache embeds a `seamster.Seamster`, inert in production. Faults: `skipGoodbye` makes `Close` skip its goodbye, and
 `mute` makes the handler fail every request, as a stalled replica would. Checkpoints: `announceReceived`,
-`goodbyeReceived` and `writeReceived` fire in the handlers before they act, and `beforeSend` before a write is sent.
+`goodbyeReceived` and `writeReceived` fire in the handlers before they act, `beforeSend` before a write is sent, and
+`beforeDiscover` when a rediscovery starts, so a test can hold every rediscovery but the one it runs.
 The handler checkpoints wait on the cache's lifetime rather than the request's context, so a test can hold a request
 past its sender's deadline and deliver it late; a write held that long is refused. `SetTiming` shortens the protocol's
 delays in tests.
