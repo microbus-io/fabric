@@ -32,6 +32,7 @@ import (
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/mem"
+	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
@@ -1904,6 +1905,8 @@ func TestConnector_LateResponderEvictsKnownResponders(t *testing.T) {
 	defer beta.seams.Resume(checkpointBeforeResponseSend)
 	assert.Equal(1, multicast())
 	assert.True(beta.seams.WaitTimeout(ctx, checkpointBeforeResponseSend, 5*time.Second))
+	// Only the response can evict, since a late ack would evict too
+	assert.Equal(1, beta.seams.Trips(faultDropAck("Cast")))
 	assert.True(publisher.knownResponders.Exists(subject))
 	beta.seams.Resume(checkpointBeforeResponseSend)
 	awaitEviction := func() {
@@ -1919,16 +1922,50 @@ func TestConnector_LateResponderEvictsKnownResponders(t *testing.T) {
 	assert.Equal(2, multicast())
 	assert.Equal(2, multicast())
 
-	// The new responder's response finds the multicast awaiting, but is delivered to it only after it completed
-	publisher.knownResponders.Store(subject, stale)
-	beta.seams.Inject(faultDropAck("Cast"))
-	alpha.seams.Break(checkpointBeforeResponseSend)
+	// Drive the two races in the response handler directly. NATS dispatches callbacks for the response
+	// subscription serially, so holding beta's callback would also block the delivery of alpha's reply.
+	betaSub, ok := beta.subs.Load("Cast")
+	if !assert.True(ok) || !assert.NoError(beta.DeactivateSubscription("Cast")) {
+		return
+	}
 	defer alpha.seams.Resume(checkpointBeforeResponseSend)
 	betaDelivery := checkpointBeforeResponseDelivery(beta.Hostname())
-	publisher.seams.Break(betaDelivery)
 	defer publisher.seams.Resume(betaDelivery)
+	holdBetaReply := func() <-chan error {
+		t.Helper()
+		ids := publisher.reqs.Keys()
+		if len(ids) != 1 {
+			t.Fatalf("expected one awaiting multicast, found %d", len(ids))
+		}
+		response := &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       http.NoBody,
+		}
+		frm := frame.Of(response)
+		frm.SetOpCode(frame.OpCodeResponse)
+		frm.SetMessageID(ids[0])
+		frm.SetFromID(beta.ID())
+		frm.SetQueue(betaSub.Queue)
+		publisher.seams.Break(betaDelivery)
+		done := make(chan error, 1)
+		go func() {
+			done <- publisher.handleResponse(&transport.Msg{
+				Subject:  subjectOfResponse(publisher.plane, beta.Hostname(), publisher.Hostname(), publisher.ID()),
+				Response: response,
+			})
+		}()
+		if !publisher.seams.WaitTimeout(ctx, betaDelivery, 5*time.Second) {
+			t.Fatal("beta's reply did not find the awaiting multicast")
+		}
+		return done
+	}
+
+	// The new responder's reply finds the multicast awaiting, then reaches it after it has completed.
+	publisher.knownResponders.Store(subject, stale)
+	alpha.seams.Break(checkpointBeforeResponseSend)
 	ch := publisher.Publish(ctx, pub.GET("https://late.responder.connector/cast"), pub.Multicast())
-	assert.True(publisher.seams.WaitTimeout(ctx, betaDelivery, 5*time.Second))
+	delivered := holdBetaReply()
 	alpha.seams.Resume(checkpointBeforeResponseSend)
 	count := 0
 	for r := range ch {
@@ -1940,27 +1977,20 @@ func TestConnector_LateResponderEvictsKnownResponders(t *testing.T) {
 	assert.Equal(1, count)
 	assert.True(publisher.knownResponders.Exists(subject))
 	publisher.seams.Resume(betaDelivery)
+	assert.NoError(<-delivered)
 	awaitEviction()
-	assert.Equal(2, multicast())
 
-	// The new responder's response is delivered to the multicast after its last read, before it is released
+	// The new responder's reply is delivered after the multicast's last read, before it is released.
 	publisher.knownResponders.Store(subject, stale)
-	beta.seams.Inject(faultDropAck("Cast"))
 	alpha.seams.Break(checkpointBeforeResponseSend)
-	publisher.seams.Break(betaDelivery)
 	ch = publisher.Publish(ctx, pub.GET("https://late.responder.connector/cast"), pub.Multicast())
-	assert.True(publisher.seams.WaitTimeout(ctx, betaDelivery, 5*time.Second))
+	delivered = holdBetaReply()
 	publisher.seams.Break(checkpointBeforeRelease)
 	defer publisher.seams.Resume(checkpointBeforeRelease)
 	alpha.seams.Resume(checkpointBeforeResponseSend)
 	assert.True(publisher.seams.WaitTimeout(ctx, checkpointBeforeRelease, 5*time.Second))
-	delivered := publisher.seams.Waiter(checkpointAfterResponseDelivery)
 	publisher.seams.Resume(betaDelivery)
-	select {
-	case <-delivered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("response not delivered")
-	}
+	assert.NoError(<-delivered)
 	assert.True(publisher.knownResponders.Exists(subject))
 	publisher.seams.Resume(checkpointBeforeRelease)
 	count = 0
@@ -1972,6 +2002,7 @@ func TestConnector_LateResponderEvictsKnownResponders(t *testing.T) {
 	}
 	assert.Equal(1, count)
 	awaitEviction()
+	assert.NoError(beta.ActivateSubscription("Cast"))
 	assert.Equal(2, multicast())
 }
 

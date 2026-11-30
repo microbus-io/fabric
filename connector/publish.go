@@ -398,131 +398,138 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		defer ackTimer.Stop()
 		ackTimerStart := time.Now()
 		fragmentsSent := map[string]bool{}
+		handleMessage := func(response *http.Response) (done bool) {
+			opCode := frame.Of(response).OpCode()
+			fromID := frame.Of(response).FromID()
+			queue := responderQueue(response)
+
+			// Known responders optimization
+			if req.Multicast {
+				seenQueues[queue] = true
+				if !doneWaitingForAcks && len(seenQueues) == len(expectedResponders) {
+					match := true
+					for k := range seenQueues {
+						if !expectedResponders[k] {
+							match = false
+							break
+						}
+					}
+					if match {
+						doneWaitingForAcks = true
+					}
+				}
+			}
+
+			// Ack
+			if opCode == frame.OpCodeAck {
+				if seenIDs[fromID] == "" {
+					_ = c.RecordHistogram(
+						ctx,
+						"microbus_client_ack_roundtrip_latency_seconds",
+						time.Since(publishTime).Seconds(),
+						"host", host,
+						"port", port,
+					)
+					seenIDs[fromID] = frame.OpCodeAck
+				}
+
+				// Send additional fragments (if there are any) to all those who ack'ed
+				if nFrags > 1 && !fragmentsSent[fromID] {
+					fragmentsSent[fromID] = true
+					// Snapshot the fragmentor so that releasing it does not pull it from
+					// under a send that is already in flight
+					frg := fragger
+					if frg == nil {
+						c.LogWarn(ctx, "Ack past the ack window, fragments not sent",
+							"msg", msgID,
+							"fromID", fromID,
+							"subject", subject,
+						)
+					} else {
+						go func() {
+							for f := 2; f <= nFrags; f++ {
+								fragment, err := frg.Fragment(f)
+								if err != nil {
+									err = errors.Trace(err)
+									c.LogError(ctx, "Sending fragments",
+										"error", err,
+										"url", req.Canonical(),
+										"method", req.Method,
+									)
+									break
+								}
+
+								// Direct addressing - pin subsequent fragments to the exact replica that ack'd the first fragment.
+								fragmentHost, _ := cutIDOrLocality(fragment.URL.Hostname())
+								subject := SubjectOfRequest(c.plane, port, c.hostname, fragmentHost, fromID, fragment.Method, fragment.URL.Path)
+
+								frame.Of(fragment).SetMessageID(msgID)
+								if req.Multicast {
+									err = c.transportConn.Publish(subject, fragment)
+								} else {
+									err = c.transportConn.Request(subject, fragment)
+								}
+								if err != nil {
+									err = errors.Trace(err)
+									c.LogError(ctx, "Sending fragments",
+										"error", err,
+										"url", req.Canonical(),
+										"method", req.Method,
+									)
+									break
+								}
+							}
+						}()
+					}
+				}
+			}
+
+			// Response
+			if opCode == frame.OpCodeResponse {
+				soloResponse = pub.NewHTTPResponse(response)
+				if output != nil {
+					output.Push(soloResponse)
+				}
+			}
+
+			// Error
+			if opCode == frame.OpCodeError {
+				err = decodeResponseError(response.Body, req.Canonical(), c.Span(ctx).TraceID())
+				soloResponse = pub.NewErrorResponse(err)
+				if output != nil {
+					output.Push(soloResponse)
+				}
+			}
+
+			// Response or error (i.e. not an ack)
+			if opCode == frame.OpCodeResponse || opCode == frame.OpCodeError {
+				if !req.Multicast {
+					// Return the first result found immediately
+					return true
+				}
+				seenIDs[fromID] = opCode
+				countResponses++
+				if doneWaitingForAcks && countResponses == len(seenIDs) {
+					// All responses have been received
+					// Known responders optimization
+					if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
+						c.LogDebug(ctx, "Caching responders",
+							"msg", msgID,
+							"subject", subject,
+							"responders", enumResponders(seenQueues),
+						)
+					}
+					return true
+				}
+			}
+			return false
+		}
+		c.seams.Checkpoint(ctx, checkpointAwaitingResponses)
 		for {
 			select {
 			case response := <-awaitCh.C:
-				opCode := frame.Of(response).OpCode()
-				fromID := frame.Of(response).FromID()
-				queue := responderQueue(response)
-
-				// Known responders optimization
-				if req.Multicast {
-					seenQueues[queue] = true
-					if !doneWaitingForAcks && len(seenQueues) == len(expectedResponders) {
-						match := true
-						for k := range seenQueues {
-							if !expectedResponders[k] {
-								match = false
-								break
-							}
-						}
-						if match {
-							doneWaitingForAcks = true
-						}
-					}
-				}
-
-				// Ack
-				if opCode == frame.OpCodeAck {
-					if seenIDs[fromID] == "" {
-						_ = c.RecordHistogram(
-							ctx,
-							"microbus_client_ack_roundtrip_latency_seconds",
-							time.Since(publishTime).Seconds(),
-							"host", host,
-							"port", port,
-						)
-						seenIDs[fromID] = frame.OpCodeAck
-					}
-
-					// Send additional fragments (if there are any) to all those who ack'ed
-					if nFrags > 1 && !fragmentsSent[fromID] {
-						fragmentsSent[fromID] = true
-						// Snapshot the fragmentor so that releasing it does not pull it from
-						// under a send that is already in flight
-						frg := fragger
-						if frg == nil {
-							c.LogWarn(ctx, "Ack past the ack window, fragments not sent",
-								"msg", msgID,
-								"fromID", fromID,
-								"subject", subject,
-							)
-						} else {
-							go func() {
-								for f := 2; f <= nFrags; f++ {
-									fragment, err := frg.Fragment(f)
-									if err != nil {
-										err = errors.Trace(err)
-										c.LogError(ctx, "Sending fragments",
-											"error", err,
-											"url", req.Canonical(),
-											"method", req.Method,
-										)
-										break
-									}
-
-									// Direct addressing - pin subsequent fragments to the exact replica that ack'd the first fragment.
-									fragmentHost, _ := cutIDOrLocality(fragment.URL.Hostname())
-									subject := SubjectOfRequest(c.plane, port, c.hostname, fragmentHost, fromID, fragment.Method, fragment.URL.Path)
-
-									frame.Of(fragment).SetMessageID(msgID)
-									if req.Multicast {
-										err = c.transportConn.Publish(subject, fragment)
-									} else {
-										err = c.transportConn.Request(subject, fragment)
-									}
-									if err != nil {
-										err = errors.Trace(err)
-										c.LogError(ctx, "Sending fragments",
-											"error", err,
-											"url", req.Canonical(),
-											"method", req.Method,
-										)
-										break
-									}
-								}
-							}()
-						}
-					}
-				}
-
-				// Response
-				if opCode == frame.OpCodeResponse {
-					soloResponse = pub.NewHTTPResponse(response)
-					if output != nil {
-						output.Push(soloResponse)
-					}
-				}
-
-				// Error
-				if opCode == frame.OpCodeError {
-					err = decodeResponseError(response.Body, req.Canonical(), c.Span(ctx).TraceID())
-					soloResponse = pub.NewErrorResponse(err)
-					if output != nil {
-						output.Push(soloResponse)
-					}
-				}
-
-				// Response or error (i.e. not an ack)
-				if opCode == frame.OpCodeResponse || opCode == frame.OpCodeError {
-					if !req.Multicast {
-						// Return the first result found immediately
-						return
-					}
-					seenIDs[fromID] = opCode
-					countResponses++
-					if doneWaitingForAcks && countResponses == len(seenIDs) {
-						// All responses have been received
-						// Known responders optimization
-						if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
-							c.LogDebug(ctx, "Caching responders",
-								"msg", msgID,
-								"subject", subject,
-								"responders", enumResponders(seenQueues),
-							)
-						}
-						return
-					}
+				if handleMessage(response) {
+					return
 				}
 
 			// Timeout timer
@@ -560,6 +567,13 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 
 			// Ack timer
 			case <-ackTimer.C:
+				// Messages delivered before the timer was read arrived in time
+				for n := len(awaitCh.C); n > 0; n-- {
+					if handleMessage(<-awaitCh.C) {
+						return
+					}
+				}
+				c.seams.Checkpoint(ctx, checkpointAckTimerFired)
 				if c.deployment == LOCAL && time.Since(ackTimerStart) >= c.ackTimeout*8 {
 					// Likely resuming from a breakpoint that prevented the ack from arriving in time.
 					// Reset the ack timer to allow the ack to arrive.

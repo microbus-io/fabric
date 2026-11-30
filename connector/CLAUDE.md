@@ -188,6 +188,15 @@ Call depth is propagated similarly, incremented by `Publish` on each outbound ho
 - For unicast: synthesize a `404 Not Found` "ack timeout" error.
 - For multicast: assume zero responders matched, drop the known-responders cache entry, return cleanly with no responses.
 
+When the ack timer fires, the messages already in the request's channel are handled before the timer is acted on.
+They arrived before the timer was read, so they count as in time. Only as many as were buffered when the timer was
+read are taken, so that later arrivals cannot stretch the ack window, nor a steady stream of them hold off the check
+of the time budget. Without this, a waiting goroutine descheduled past
+the ack timeout finds both the channel and the timer ready, and `select` picks either at random. Over the
+short-circuit transport the receiver acks inside the sender's publish call, so the ack is always in the channel
+before the timer starts, and losing that draw failed an acked unicast with a 404 and ended an acked multicast with
+no responses. The 10ms short-circuit ack timeout made it likely under `-race` with the suite's parallel tests.
+
 In LOCAL deployment only, if the ack timer fires after `8 * ackTimeout` of wall time the timer is reset once and a debug log is emitted. This is a safety net for long pauses that aren't reflective of a missing responder - most obviously a developer paused in a debugger. The threshold is not exposed; LOCAL is the gating signal.
 
 ### Multicast known-responders cache

@@ -51,6 +51,8 @@ const (
 	checkpointAfterAck              = "afterAck"              // the request dispatcher, after the ack is sent, before the handler goroutine is spawned
 	checkpointBeforeResponseSend    = "beforeResponseSend"    // handleRequest, after the handler ran, just before the response is published
 	checkpointAfterResponseDelivery = "afterResponseDelivery" // handleResponse, just after the response is handed to its awaiting request
+	checkpointAwaitingResponses     = "awaitingResponses"     // makeRequest, after the ack timer starts, before the request first waits for messages
+	checkpointAckTimerFired         = "ackTimerFired"         // makeRequest, when the ack timer fires, after the messages already delivered are handled
 	checkpointBeforeRelease         = "beforeRelease"         // makeRequest, after the request stops awaiting messages, before its registration is released
 	checkpointBeforeStartedUp       = "beforeStartedUp"       // Startup, before the connector is marked started
 )

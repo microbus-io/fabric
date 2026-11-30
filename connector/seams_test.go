@@ -74,6 +74,8 @@ func TestConnector_DroppedAckUnicast(t *testing.T) {
 	assert.Error(err)
 	assert.Equal(http.StatusNotFound, errors.Convert(err).StatusCode)
 	assert.True(dur >= con.ackTimeout && dur < con.ackTimeout+time.Second, dur)
+	// The 404 is the dropped ack, not a request that reached no handler
+	assert.Equal(1, con.seams.Trips(faultDropAck("Ack")))
 	// The await channel is torn down when the caller gives up.
 	assert.Zero(con.reqs.Len())
 }
@@ -184,6 +186,77 @@ func TestConnector_DroppedAckMulticast(t *testing.T) {
 	assert.Zero(client.reqs.Len())
 }
 
+// TestConnector_AckBufferedAtAckTimeout holds requests after their ack timer starts until it expires, with only their
+// ack delivered, and holds the response until the request has acted on the timer. The ack must count as in time, so a
+// unicast gets its response and a multicast its responder.
+func TestConnector_AckBufferedAtAckTimeout(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	server := New("ack.buffered.server")
+	server.Subscribe("Echo",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Write([]byte("ok"))
+			return nil
+		},
+		sub.At("GET", "echo"),
+		sub.Web(),
+	)
+	client := New("ack.buffered.client")
+
+	err := server.Startup(ctx)
+	assert.NoError(err)
+	defer server.Shutdown(ctx)
+	err = client.Startup(ctx)
+	assert.NoError(err)
+	defer client.Shutdown(ctx)
+	defer client.seams.Resume(checkpointAwaitingResponses)
+	defer server.seams.Resume(checkpointBeforeResponseSend)
+
+	// hold keeps a request from waiting for its messages until its ack timer expires, and keeps the response from
+	// being sent until the request has acted on the timer
+	hold := func() {
+		assert.True(client.seams.WaitTimeout(ctx, checkpointAwaitingResponses, time.Second))
+		time.Sleep(client.ackTimeout * 2)
+		fired := client.seams.Waiter(checkpointAckTimerFired)
+		client.seams.Resume(checkpointAwaitingResponses)
+		select {
+		case <-fired:
+		case <-time.After(time.Second):
+			t.Error("the ack timer did not fire")
+		}
+		server.seams.Resume(checkpointBeforeResponseSend)
+	}
+
+	// A select with both the timer and the ack ready picks either, so repeat to catch the timer winning
+	for range 16 {
+		client.seams.Break(checkpointAwaitingResponses)
+		server.seams.Break(checkpointBeforeResponseSend)
+		done := make(chan error)
+		go func() {
+			_, err := client.Request(ctx, pub.GET("https://ack.buffered.server/echo"))
+			done <- err
+		}()
+		hold()
+		assert.NoError(<-done)
+	}
+	for range 16 {
+		client.seams.Break(checkpointAwaitingResponses)
+		server.seams.Break(checkpointBeforeResponseSend)
+		ch := client.Publish(ctx, pub.GET("https://ack.buffered.server/echo"), pub.Multicast())
+		hold()
+		count := 0
+		for e := range ch {
+			_, err := e.Get()
+			assert.NoError(err)
+			count++
+		}
+		assert.Equal(1, count)
+	}
+}
+
 // TestConnector_DuplicateResponse arms the duplicateResponse fault so each received response is
 // re-injected many times over, well past the await channel's capacity. The caller must still get
 // exactly one result, the excess copies must be absorbed by the overflow-goroutine path without
@@ -216,6 +289,8 @@ func TestConnector_DuplicateResponse(t *testing.T) {
 	if assert.NotNil(res) {
 		assert.Equal(http.StatusOK, res.StatusCode)
 	}
+	// Every armed duplicate was delivered, so the single result is not for want of duplicates
+	assert.Equal(con.multicastChanCap*2, con.seams.Trips(faultDuplicateResponse(con.hostname)))
 
 	// The await channel is torn down once the caller has its single result; the overflow goroutines
 	// drain against the closed Done channel rather than blocking forever.

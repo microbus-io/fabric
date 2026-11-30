@@ -2489,12 +2489,14 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 			assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 			// A token with an unknown kid triggers a JWKS fetch, whose failure is wrapped into the 401. A kid-less
-			// token, or one signed with another algorithm, is rejected before any fetch. The fault fires only
-			// once, so either would consume it if it reached the fetch. A second must pass since the last fetch.
+			// token, or one signed with another algorithm, is rejected before any fetch. A second must pass since
+			// the last fetch.
 			mux.Lock()
 			now = now.Add(keystore.MinFetchInterval)
 			mux.Unlock()
-			con.seams.Inject(faultJWKSFetchErr("access.token.core"))
+			fault := faultJWKSFetchErr("access.token.core")
+			con.seams.Inject(fault)
+			trips := con.seams.Trips(fault)
 			for _, token := range []string{
 				signedWithKid(jwt.SigningMethodEdDSA, priv25519, "", jwt.MapClaims{}),
 				signedWithKid(jwt.SigningMethodHS256, []byte(pub25519), "unknown", jwt.MapClaims{}),
@@ -2504,11 +2506,13 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 					assert.NotContains(err.Error(), "injected JWKS fetch failure")
 				}
 			}
+			assert.Equal(trips, con.seams.Trips(fault))
 			token = signedWithKid(jwt.SigningMethodEdDSA, priv25519, "unknown", jwt.MapClaims{})
 			_, err = con.verifyToken(ctx, token, "")
 			if assert.Equal(http.StatusUnauthorized, errors.StatusCode(err)) {
 				assert.Contains(err.Error(), "injected JWKS fetch failure")
 			}
+			assert.Equal(trips+1, con.seams.Trips(fault))
 
 			// An unsigned token is accepted only in TESTING, only with an empty signature, and only until it expires
 			token = unsigned(jwt.MapClaims{"roles": []string{"admin"}})
