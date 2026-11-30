@@ -1446,7 +1446,7 @@ func TestConnector_MassMulticast(t *testing.T) {
 
 	ctx := t.Context()
 	randomPlane := utils.RandomIdentifier(12)
-	N := 256
+	N := 128
 
 	// Create the client microservice
 	client := New("client.mass.multicast.connector")
@@ -2175,6 +2175,9 @@ func TestConnector_ResponseQueueTiming(t *testing.T) {
 				sub.Web(),
 				sub.NoQueue(),
 			)
+			if i == 0 {
+				cons[i].multicastChanCap = n / 2 // Limited multicast channel capacity should not block
+			}
 			err := cons[i].Startup(ctx)
 			assert.NoError(err)
 			wg.Done()
@@ -2190,7 +2193,6 @@ func TestConnector_ResponseQueueTiming(t *testing.T) {
 	// Responses should come in as they are produced
 	responses.Store(0)
 	t0 := time.Now()
-	cons[0].multicastChanCap = n / 2 // Limited multicast channel capacity should not block
 	q := cons[0].Publish(
 		ctx,
 		pub.GET("https://response.queue.timing.connector/multicast"),

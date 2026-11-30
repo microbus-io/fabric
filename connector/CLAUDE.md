@@ -15,15 +15,22 @@ The lifetime context is the exception. `Startup` replaces it on every restart, y
 Subscriptions activate in deliberate waves, not all at once:
 
 0. **Response sub.** Immediately after the transport connects, the connector subscribes to its own response subject (`<plane>.r.<reverseHost>.<id>`). This must come before everything else because the connector itself makes outbound requests during the rest of Startup - most obviously to `configurator.core` to fetch config values - and those replies have nowhere to land without the response sub already in place.
-1. **dlru subs** (registered by `dlru.Cache.start` with `sub.Manual()`) activate *before* the user's `OnStartup` callback runs, so the distributed cache is reachable from inside `OnStartup`. The connector finds them by route - the cache lives at `:888/dcache/...`, so `lifecycle.go` scans for `s.Port == "888"` and a `/dcache/` route prefix. The connector chose the path when it called `dlru.NewCache`, so route-based identification keeps the contract one-sided rather than requiring a tagging convention.
+1. **dlru subs** activate *before* the user's `OnStartup` callback runs, so the distributed cache is reachable from
+   inside `OnStartup`. The cache does this itself: `dlru.NewCache`, which the connector calls before `OnStartup`,
+   registers its `:888/dcache/all` and `:888/dcache/one` subscriptions with `sub.Manual()` and activates them. The
+   connector does not look for them.
 2. **Control subs** (`:888/ping`, `/config-refresh`, `/metrics`, `/trace`, `/on-new-subs`, `/openapi.json`) activate *after* `OnStartup` returns - the control plane is not exposed until the service has finished its own init.
 3. **User business subs** activate after the control subs, via `activateSubs` which skips any sub marked `sub.Manual`. User-owned manual subs (Python venv handlers, etc.) come on-bus when user code calls `Connector.ActivateSubscription` - typically from inside `OnStartup` once a backing resource is ready, or from a recovery path on `410 Gone`.
 
 Tickers start only after `phase` reaches `startedUp`. The lifetime context (`lifetimeCtx`) is created immediately after the transport connects, *before* `OnStartup` runs, so user code can pass `c.Lifetime()` to long-lived goroutines launched from `OnStartup` (worker pools, refillers, ML workers) without rolling its own root context. The lifetime ctx stays valid through `OnShutdown` and is cancelled only after `OnShutdown` returns and the soft drain has elapsed - see "Shutdown's two-phase drain" below.
 
-### Manual subscriptions and the dlru tag
+### Manual subscriptions
 
-`sub.Manual()` opts a subscription out of the connector's automatic activate/deactivate passes. The framework uses this for one concrete coordination: the [distributed cache](../dlru) must be reachable from `OnStartup` *and* from `OnShutdown` but must be off-bus during the offload-to-peers pass inside `dlru.Close`. The `dlru` package registers its two subs with `sub.Manual()`; the connector's lifecycle code identifies them by route (`:888/dcache/all`, `:888/dcache/rescue`) and brings them on-bus before `OnStartup` and off-bus after `OnShutdown`. The path is set by the connector itself when it calls `dlru.NewCache`, so route-based detection avoids a separate tagging contract.
+`sub.Manual()` opts a subscription out of the connector's automatic activate/deactivate passes. The framework uses
+it for the [distributed cache](../dlru), which must be reachable from `OnStartup` and through `OnShutdown`. The cache
+registers its two subscriptions, `:888/dcache/all` and `:888/dcache/one`, with `sub.Manual()`, so the connector's
+passes skip them. It activates them in `dlru.NewCache` and unsubscribes them in `Cache.Close`, which the connector
+calls during the mandatory teardown.
 
 User code uses the same `sub.Manual()` mechanism for any subscription whose backing resource is not ready by the end of `OnStartup` (Python venvs, ML model loads, database pools). Those subscriptions stay off-bus through Startup and are activated by user code once the resource is ready - typically by iterating `Connector.Subscriptions()` filtered by a user-chosen tag (e.g. `"python"`).
 
@@ -40,7 +47,7 @@ deactivation could miss handles being appended. What waits on the network stays 
 confirmation, the announcement, and the OpenAPI handler's token checks, which run on the active subscriptions it
 copied under the lock.
 
-### Shutdown's ordering, drain budget, and the dlru offload window
+### Shutdown's ordering and drain budget
 
 `Shutdown` runs in three blocks: prepare, drain, mandatory teardown.
 
@@ -54,7 +61,10 @@ copied under the lock.
 dlru-specific asymmetries:
 
 - **dlru subs stay active *through* OnShutdown.** User shutdown code can still hit `DistribCache`.
-- **dlru subs go down inside `dlru.Close` itself, *before* the offload pass.** `Cache.Close` deactivates its own `/all` and `/rescue` subscriptions first and only then offloads to peers, so rescue PUTs route only to peers - the sender's own queue group is already gone and entries can't loop back into this about-to-be-discarded cache. The connector just calls `Close`; the cache owns the ordering.
+- **dlru subs go down inside `dlru.Close` itself.** `Cache.Close` drops the replica's shard and refuses writes, says
+  goodbye to its peers, and only then unsubscribes its `/all` and `/one` subscriptions, so a peer that has not yet
+  processed the goodbye gets a refusal rather than no answer. The connector just calls `Close`; the cache owns the
+  ordering.
 
 Drain budget partitioning (`shutdownDrainBudgets`): if the caller ctx has a deadline, `remaining = time.Until(deadline) - teardownBudget`; hard drain is `min(remaining/4, 2s)`, floored at 100ms but never more than `remaining`; soft drain is what's left. When no more than `teardownBudget` remains, both drains get nothing, and either drain also ends when the ctx is cancelled. Without a deadline the fixed defaults are 8s soft and 2s hard. `application.Run` reads `MICROBUS_SHUTDOWN_TIME_BUDGET` (default 24s, deliberately below k8s's 30s `terminationGracePeriodSeconds`) and `MICROBUS_STARTUP_TIME_BUDGET` (default 120s, no comparable k8s ceiling so the budget targets headroom for cache warmup / model load / slow dependency wait) and applies them as deadlines on the ctx it passes to `Shutdown` / `Startup`.
 
@@ -62,7 +72,7 @@ Drain budget partitioning (`shutdownDrainBudgets`): if the caller ctx has a dead
 
 `OnShutdown`, the drains and the mandatory teardown all run on the context passed to `Shutdown`. A callback that
 returns early leaves the drains their partition and the teardown its full 2 seconds, and a callback that spends the
-budget leaves them nothing: the distributed cache's elements are not offloaded and the last telemetry is not flushed,
+budget leaves them nothing: the distributed cache does not say goodbye and the last telemetry is not flushed,
 including the "Shutdown" log line and any error trace of `OnShutdown`. The steps that take no time still run, so the
 cache still unsubscribes, the response sub is still unsubscribed and the transport is still closed. Waits that would
 otherwise take their own time are bounded by the context too: the confirmation from NATS that the auto subscriptions
@@ -90,12 +100,11 @@ of six groups whose first group spent its budget could take up to about 12 secon
 Kubernetes' SIGKILL. With every step on the same context, an application whose callbacks honor their context finishes
 within the budget, and a group reached late releases its local resources and returns at once.
 
-The distributed cache takes the lowest priority among the teardown steps. Its departure announcement and offload get
-at most 1 second (`cacheOffloadBudget`), and are skipped altogether when no more than 4 seconds remain of the shutdown
-budget (`cacheOffloadMinRemaining`), because the groups that shut down after this one share what is left. Losing the
-offload is cheap: peers treat a replica that leaves unannounced as a crash and refetch the elements it held, while the
-OTel flush that follows has nothing to fall back on. `cacheOffloadBudget` also sets the cache's previous-generation
-retry window, at twice its value.
+The distributed cache takes the lowest priority among the teardown steps. Its goodbye gets at most 1 second
+(`cacheGoodbyeBudget`), and is skipped when no more than 4 seconds remain of the shutdown budget
+(`cacheGoodbyeMinRemaining`), because the groups that shut down after this one share what is left. Losing the goodbye
+is cheap: the replica's keys are dropped either way, and peers treat a replica that leaves unannounced as a crash and
+remove it by rediscovery, while the OTel flush that follows has nothing to fall back on.
 
 ### A failed startup cleans up on a budget of its own
 

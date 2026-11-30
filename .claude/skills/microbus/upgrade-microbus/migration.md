@@ -32,7 +32,8 @@ rejects tool URLs with query arguments (5). `genservice` rejects a `definition.g
 and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and
 `genservice` checks a few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return
 an error with its `yield` (9), and needs a column added to the foreman's existing databases (10).
-`Application.AddAndStartup` is removed (11).
+`Application.AddAndStartup` is removed (11), and so are the distributed cache's `SetOffloadDuration` and
+`OffloadDuration` (12).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -95,9 +96,15 @@ These need no edit, but can change what a project sees at runtime:
   now cancels the startup the same way, so `Run` returns an error where it used to return `nil`. Such code should call
   `Interrupt` only once the application has started.
 - **One shutdown budget.** The steps after `OnShutdown` now come out of the shutdown budget rather than running past
-  it, so an `OnShutdown` that spends the whole budget leaves no time for the distributed cache to hand its elements
-  to its peers or for the last telemetry to be flushed, and the cache does not hand them over at all once 4 seconds or
-  less remain. `OnStartup` and `OnShutdown` should return by the deadline on their `ctx`.
+  it, so an `OnShutdown` that spends the whole budget leaves no time for the distributed cache to say goodbye to its
+  peers or for the last telemetry to be flushed, and the cache skips its goodbye once 4 seconds or less remain.
+  `OnStartup` and `OnShutdown` should return by the deadline on their `ctx`.
+- **The distributed cache is redesigned.** A load never returns a value older than one a completed store or delete
+  left. In exchange, no values move between replicas: a replica that joins starts empty, one that leaves drops its
+  keys, and every membership change costs misses, so a full rolling restart keeps none of the entries cached when it
+  began. A store or delete whose owner does not answer returns an error with an unknown outcome. During the rolling
+  upgrade to this release, replicas of v1.52.0 and of earlier releases form separate caches and log warnings for
+  each other's cache actions. A project whose performance depends on a warm cache should roll out slowly.
 - **LOCAL inference.** Without `MICROBUS_DEPLOYMENT`, a `MICROBUS_NATS` list selects LOCAL only when every broker in
   it is on the local machine. A list that mixes a local and a remote broker now selects PROD, which enforces the
   ingress port firewall and the egress destination guard.
@@ -357,3 +364,17 @@ Where the code shut a microservice of the same application down on purpose befor
 simulates an outage, `Startup` would start that one again too. There, start the added microservices with their own
 `Startup` instead, after `app.Add` has given them the application's plane, e.g. `app.Add(a)` followed by
 `err := a.Startup(ctx)`; the application still shuts them down with the rest.
+
+### 12. Delete Calls to `SetOffloadDuration` and `OffloadDuration` (Grep-Guided)
+
+The distributed cache no longer moves elements between replicas when they join or leave, so `dlru.Cache` no longer
+has `SetOffloadDuration` or `OffloadDuration`. Find the calls:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\.(SetOffloadDuration|OffloadDuration)\(' .
+```
+
+Delete each call to `SetOffloadDuration`, with the error check that follows it, such as
+`err = svc.DistribCache().SetOffloadDuration(time.Second)` and its `if err != nil` block. A call to `OffloadDuration`
+read a value that nothing used any more: delete the code that reads it, and tell the user if it fed anything other
+than a log line or a test assertion. A match on anything other than a distributed cache is unrelated: leave it.

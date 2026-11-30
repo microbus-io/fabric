@@ -519,18 +519,18 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 	assert.True(soft > 17*time.Second && soft <= 18*time.Second, "soft drain %v", soft)
 }
 
-func TestConnector_ShutdownCacheOffload(t *testing.T) {
+func TestConnector_ShutdownCacheGoodbye(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	assert := testarossa.For(t)
 
 	for _, tc := range []struct {
-		hostname  string
-		budget    time.Duration
-		offloaded bool
+		hostname string
+		budget   time.Duration
+		goodbye  bool
 	}{
-		{"long.shutdown.cache.offload.connector", cacheOffloadMinRemaining + 6*time.Second, true},
-		{"short.shutdown.cache.offload.connector", cacheOffloadMinRemaining - time.Second, false},
+		{"long.shutdown.cache.goodbye.connector", cacheGoodbyeMinRemaining + 6*time.Second, true},
+		{"short.shutdown.cache.goodbye.connector", cacheGoodbyeMinRemaining - time.Second, false},
 	} {
 		alpha := New(tc.hostname)
 		err := alpha.Startup(ctx)
@@ -541,23 +541,33 @@ func TestConnector_ShutdownCacheOffload(t *testing.T) {
 
 		// Each key is held by its owner
 		const numKeys = 20
+		var alphaKey string
 		for i := range numKeys {
-			err = alpha.DistribCache().Store(ctx, "key"+strconv.Itoa(i), []byte("value"))
+			key := "key" + strconv.Itoa(i)
+			err = beta.DistribCache().Store(ctx, key, []byte("value"))
 			assert.NoError(err)
+			if alpha.DistribCache().LocalCache().Exists(key) {
+				alphaKey = key
+			}
 		}
-		alphaLen := alpha.DistribCache().LocalCache().Len()
 		betaLen := beta.DistribCache().LocalCache().Len()
-		assert.Equal(numKeys, alphaLen+betaLen)
-		assert.NotZero(alphaLen)
+		assert.NotEqual("", alphaKey)
 
 		shutdownCtx, cancel := context.WithTimeout(ctx, tc.budget)
 		err = alpha.Shutdown(shutdownCtx)
 		cancel()
 		assert.NoError(err)
-		if tc.offloaded {
-			assert.Equal(numKeys, beta.DistribCache().LocalCache().Len(), tc.hostname)
+
+		// Nothing moves on a leave
+		assert.Equal(betaLen, beta.DistribCache().LocalCache().Len(), tc.hostname)
+
+		// After the goodbye, beta owns alpha's keys at once. Without it, beta still routes them to alpha.
+		err = beta.DistribCache().Store(ctx, alphaKey, []byte("value"))
+		if tc.goodbye {
+			assert.NoError(err, tc.hostname)
+			assert.True(beta.DistribCache().LocalCache().Exists(alphaKey), tc.hostname)
 		} else {
-			assert.Equal(betaLen, beta.DistribCache().LocalCache().Len(), tc.hostname)
+			assert.Error(err, tc.hostname)
 		}
 
 		err = beta.Shutdown(ctx)

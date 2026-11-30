@@ -142,7 +142,7 @@ earlier group running, which is the resource leak shutdown exists to prevent.
 The returned error joins each failing microservice's error with its hostname, groups in shutdown order and members in
 group order, matching what startup reports. The walk continues even past the context deadline. Every group gets the
 same context, so a group reached after the deadline gets none of it: its connectors skip the steps that need time, such
-as the distributed cache's offload and the OTel flush, and still release their transports and subscriptions, so a late
+as the distributed cache's goodbye and the OTel flush, and still release their transports and subscriptions, so a late
 group costs little and is still released. The whole application's shutdown thus fits its budget when every callback
 honors its context.
 

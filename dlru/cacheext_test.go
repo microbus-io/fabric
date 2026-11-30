@@ -18,73 +18,75 @@ package dlru
 
 import (
 	"slices"
+	"time"
 
 	"github.com/microbus-io/seamster"
 )
 
-// FaultSkipLeave is the fault that makes Close skip the leave announcement. Test-only.
-const FaultSkipLeave = faultSkipLeave
+// FaultSkipGoodbye is the fault that makes Close skip its goodbye. Test-only.
+const FaultSkipGoodbye = faultSkipGoodbye
 
-// FaultStaleGen is the fault that makes the next outgoing Store or Load carry a stale generation. Test-only.
-const FaultStaleGen = faultStaleGen
+// FaultMute is the fault that makes the cache's handler fail every request it receives. Test-only.
+const FaultMute = faultMute
 
-// FaultSkipOffload is the fault that makes offload return without shedding. Test-only.
-const FaultSkipOffload = faultSkipOffload
+// CheckpointAnnounceReceived fires when a member receives an announce, before it adds the joiner. Test-only.
+const CheckpointAnnounceReceived = checkpointAnnounceReceived
 
-// FaultLegacyStore is the fault that makes the next stale-generation hard store draw an unmarked 417 without
-// being applied, as on an earlier release. Test-only.
-const FaultLegacyStore = faultLegacyStore
+// CheckpointGoodbyeReceived fires when a member receives a goodbye, before it removes the leaver. Test-only.
+const CheckpointGoodbyeReceived = checkpointGoodbyeReceived
 
-// CheckpointOffloadBeforeStore fires in offload before a displaced key's soft store. Test-only.
-const CheckpointOffloadBeforeStore = checkpointOffloadBeforeStore
+// CheckpointWriteReceived fires when an owner receives a store or delete, before it decides to apply it. Test-only.
+const CheckpointWriteReceived = checkpointWriteReceived
 
-// CheckpointBeforeSend fires before sending a hard store, including a forwarded store. Test-only.
+// CheckpointBeforeSend fires before a store or delete is sent to the key's owner. Test-only.
 const CheckpointBeforeSend = checkpointBeforeSend
 
-// CheckpointAfterRoute fires in Store and Delete after the owner is chosen but before anything is sent. Test-only.
-const CheckpointAfterRoute = checkpointAfterRoute
-
-// CheckpointBeforeInvalidateKey fires before a broadcast invalidation performs its local delete. Test-only.
-const CheckpointBeforeInvalidateKey = checkpointBeforeInvalidateKey
-
-// CheckpointBeforeSoftFill fires in a soft store after its tombstone check, before it fills the key. Test-only.
-const CheckpointBeforeSoftFill = checkpointBeforeSoftFill
-
-// CheckpointAfterSoftFill fires in a soft store after it fills the key, before it releases the read lock. Test-only.
-const CheckpointAfterSoftFill = checkpointAfterSoftFill
-
-// CheckpointBeforeWriteLock fires in a hard store between its read lock and its write lock. Test-only.
-const CheckpointBeforeWriteLock = checkpointBeforeWriteLock
+// States of a replica of the cache. Test-only.
+const (
+	StatePending = statePending
+	StateActive  = stateActive
+	StateLeaving = stateLeaving
+	StateClosed  = stateClosed
+)
 
 // OwnerOfIn returns the HRW owner of a key among the given members. Test-only.
 func OwnerOfIn(key string, members []string) string {
 	return ownerOfIn(key, members)
 }
 
-// Members returns a snapshot of the membership set. Test-only.
+// Members returns the sorted IDs of the members in this replica's view. Test-only.
 func (c *Cache) Members() []string {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
-	return slices.Clone(c.members)
+	return slices.Clone(c.memberIDs)
 }
 
-// Generation returns the current generation hash. Test-only.
-func (c *Cache) Generation() string {
+// State returns this replica's state. Test-only.
+func (c *Cache) State() string {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
-	return c.generation
+	return c.state
 }
 
-// InTransition reports whether the previous membership set is still within its transition window. Test-only.
-func (c *Cache) InTransition() bool {
+// Attempt returns this replica's current attempt. Test-only.
+func (c *Cache) Attempt() uint64 {
 	c.mux.RLock()
 	defer c.mux.RUnlock()
-	return c.prevGenerationLocked() != ""
+	return c.attempt
 }
 
-// OwnerOf returns the computed HRW owner of a key. Test-only.
+// AttemptOf returns the attempt this replica knows for a member, or zero. Test-only.
+func (c *Cache) AttemptOf(id string) uint64 {
+	c.mux.RLock()
+	defer c.mux.RUnlock()
+	return c.members[id]
+}
+
+// OwnerOf returns the owner of a key in this replica's view. Test-only.
 func (c *Cache) OwnerOf(key string) string {
-	return c.routeOf(key).owner
+	c.mux.RLock()
+	defer c.mux.RUnlock()
+	return ownerOfIn(key, c.memberIDs)
 }
 
 // Seams exposes the cache's fault-injection seams so tests can arm any fault. Test-only.
@@ -92,7 +94,22 @@ func (c *Cache) Seams() *seamster.Seamster {
 	return c.seams
 }
 
-// TriggerDiscover asks the discovery loop to re-derive the membership set at once. Test-only.
+// TriggerDiscover asks the discovery loop to rediscover the peers at once. Test-only.
 func (c *Cache) TriggerDiscover() {
 	c.triggerDiscover()
+}
+
+// SetTiming shortens the delays of the membership protocol. Zero durations keep their current value. Test-only.
+func (c *Cache) SetTiming(retry, probe, settle time.Duration) {
+	c.mux.Lock()
+	defer c.mux.Unlock()
+	if retry > 0 {
+		c.timing.retry = retry
+	}
+	if probe > 0 {
+		c.timing.probe = probe
+	}
+	if settle > 0 {
+		c.timing.settle = settle
+	}
 }

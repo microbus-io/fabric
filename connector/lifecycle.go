@@ -251,12 +251,6 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		if err != nil {
 			return errors.Trace(err)
 		}
-		// Cap the shutdown offload so it fits within the mandatory teardown budget alongside the other
-		// teardown steps (see teardownBudget). This also sets the cache's previous-generation retry window.
-		err = c.distribCache.SetOffloadDuration(cacheOffloadBudget)
-		if err != nil {
-			return errors.Trace(err)
-		}
 	}
 
 	// Call the callback function
@@ -329,8 +323,8 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 
 	// Deactivate the auto subscriptions. Manual subscriptions (the distributed cache plus
 	// anything the user marked sub.Manual) stay active so OnShutdown code can still use
-	// them. The connector tears down its own dlru-tagged group after OnShutdown returns;
-	// user-owned manual groups (Python venv handlers, etc.) are the caller's responsibility.
+	// them. The distributed cache unsubscribes its own when the teardown closes it; other
+	// manual subscriptions (Python venv handlers, etc.) are the caller's responsibility.
 	err = c.deactivateAutoSubs(ctx)
 	if err != nil {
 		lastErr = errors.Trace(err)
@@ -377,12 +371,12 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 
 	// The mandatory teardown runs on the same context, capped at teardownBudget, so it gets
 	// only what remains of the shutdown budget. Closing the distributed cache, unsubscribing
-	// and disconnecting the transport still run with no time left; the cache's offload and
+	// and disconnecting the transport still run with no time left; the cache's goodbye and
 	// the OTel flush do not.
 	mctx, mcancel := context.WithTimeout(ctx, teardownBudget)
 	defer mcancel()
 
-	// Close the distributed cache; see dlru/CLAUDE.md for the offload window.
+	// Close the distributed cache.
 	// Reset to nil so the next Startup creates a fresh cache - otherwise the
 	// "if c.distribCache == nil" guard skips dlru.NewCache and the cache's
 	// manual subs stay off the bus across the restart.
@@ -453,22 +447,21 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 // The per-export OTLP timeout (see OTel docs) governs each network attempt within that.
 const teardownBudget = 2 * time.Second
 
-// cacheOffloadBudget caps the distributed cache's offload, on shutdown and when shedding to a joiner.
-// It also sets the cache's previous-generation retry window to twice this value.
-const cacheOffloadBudget = time.Second
+// cacheGoodbyeBudget caps the distributed cache's announcement of its departure on shutdown.
+const cacheGoodbyeBudget = time.Second
 
-// cacheOffloadMinRemaining is the least time the shutdown budget must have left for the distributed
-// cache to announce its departure and offload its elements to its peers. With less, the cache skips both.
-const cacheOffloadMinRemaining = 4 * time.Second
+// cacheGoodbyeMinRemaining is the least time the shutdown budget must have left for the distributed
+// cache to announce its departure. With less, the cache skips it.
+const cacheGoodbyeMinRemaining = 4 * time.Second
 
 // cacheCloseBudget returns the time allotted to closing the distributed cache during the shutdown
-// bounded by ctx: cacheOffloadBudget, or zero if no more than cacheOffloadMinRemaining remains.
+// bounded by ctx: cacheGoodbyeBudget, or zero if no more than cacheGoodbyeMinRemaining remains.
 func cacheCloseBudget(ctx context.Context) time.Duration {
 	deadline, ok := ctx.Deadline()
-	if ok && time.Until(deadline) <= cacheOffloadMinRemaining {
+	if ok && time.Until(deadline) <= cacheGoodbyeMinRemaining {
 		return 0
 	}
-	return cacheOffloadBudget
+	return cacheGoodbyeBudget
 }
 
 // failedStartupCleanupBudget is the time allotted to shutting down after a failed startup.

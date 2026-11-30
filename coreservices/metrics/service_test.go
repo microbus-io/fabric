@@ -227,12 +227,12 @@ func TestMetrics_Collect(t *testing.T) {
 			"service", con1.Hostname(),
 		))
 		// Cache routes each key to its single HRW owner and serves a local owner without a broadcast, so
-		// the only request reaching this replica's DcacheAll handler is its own startup join announcement.
+		// the only request reaching this replica's DcacheAll handler is its own startup announce.
 		assert.True(findLine(body, "microbus_server_request_duration_seconds_count", "1",
 			"code", "200",
 			"error", "OK",
 			"id", con1.ID(),
-			"method", "GET",
+			"method", "POST",
 			"name", "DcacheAll",
 			"port", "888",
 			"service", con1.Hostname(),
