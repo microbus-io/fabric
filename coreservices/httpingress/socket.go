@@ -36,16 +36,14 @@ import (
 
 // socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
-	svc                 *Service
-	conn                *websocket.Conn
-	catalog             *socketCatalog
-	info                httpingressapi.SocketConnection
-	upgrade             *http.Request // What client requests inherit: host, peer, TLS state and X-Forwarded headers
-	authorization       string
-	authorizationCookie *http.Cookie
-	ctx                 context.Context
-	cancel              context.CancelFunc
-	done                chan struct{}
+	svc     *Service
+	conn    *websocket.Conn
+	catalog *socketCatalog
+	info    httpingressapi.SocketConnection
+	upgrade *http.Request // What client requests inherit: host, peer, TLS state and X-Forwarded headers
+	ctx     context.Context
+	cancel  context.CancelFunc
+	done    chan struct{}
 
 	mu         sync.Mutex
 	reason     string
@@ -423,15 +421,6 @@ func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMe
 	r.Header = socketPublicHeaders(r.Header)
 	for name, values := range s.upgrade.Header {
 		r.Header[name] = slices.Clone(values)
-	}
-	_, cookieErr := r.Cookie("Authorization")
-	if r.Header.Get("Authorization") == "" && cookieErr != nil {
-		if s.authorization != "" {
-			r.Header.Set("Authorization", s.authorization)
-		}
-		if s.authorizationCookie != nil {
-			r.AddCookie(s.authorizationCookie)
-		}
 	}
 	r.Header.Set("Content-Length", strconv.FormatInt(r.ContentLength, 10))
 	r.Host = s.upgrade.Host

@@ -770,11 +770,17 @@ REST call, in which a client could pass another client's ID. The ingress strips 
 input, so the ID in the frame cannot be forged, and a direct call has none.
 
 Ingress assigns the connection ID, strips inbound control headers, and injects the trusted ID immediately
-before publishing. On client requests it uses the upgrade's peer metadata and re-runs normal middleware.
-A frame's own authorization takes precedence. Otherwise ingress uses the upgrade's bearer credentials and
-re-exchanges them through the regular middleware. The socket keeps only what client requests inherit from the
-upgrade: its host, peer address, TLS state, `X-Forwarded-*` headers and bearer credentials. The rest of the upgrade's
-headers, which `net/http` allows to reach 1 MB, would otherwise stay in memory for the life of the connection.
+before publishing. On client requests it uses the upgrade's peer metadata and re-runs normal middleware. The socket
+keeps only what client requests inherit from the upgrade: its host, peer address, TLS state and `X-Forwarded-*`
+headers. The rest of the upgrade's headers, which `net/http` allows to reach 1 MB, would otherwise stay in memory for
+the life of the connection.
+
+A client request carries its own credentials, as an HTTP request does; the upgrade's credentials authenticate the
+upgrade only. The ingress holds no credentials in memory, and a token that expires during a long connection is the
+client's to refresh, by sending its current one with each request, rather than the socket's to track. The cost falls on
+a browser page that authenticates with an `HttpOnly` cookie: the browser attaches the cookie to the handshake, but the
+page cannot read it to put it in a message, so its requests over the socket are anonymous. Such a page sends its
+authenticated calls with `fetch`, which carries the cookie, and uses the socket for the calls the ingress makes to it.
 
 The upgrade passes through the CORS callback, which admits it only from same-origin or from
 `AllowedCredentialedOrigins`, because a handshake carries the user's cookies whatever page opened it.
