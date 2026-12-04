@@ -42,6 +42,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
@@ -86,6 +87,7 @@ type Service struct {
 	allowedHosts          atomic.Pointer[hostPolicy]
 	trustedProxies        atomic.Pointer[[]netip.Prefix]
 	allowedInternalPorts  atomic.Pointer[map[int]bool]
+	sockets               atomic.Pointer[socketCatalog]
 	secure443             atomic.Bool
 	blockedPaths          atomic.Pointer[map[string]bool]
 	middleware            *middleware.Chain
@@ -134,10 +136,15 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 	svc.mux.Lock()
 	svc.retryCtx, svc.retryCancel = context.WithCancel(svc.Lifetime())
+	svc.sockets.Store(newSocketCatalog())
 	svc.listeners = map[int]*httpListener{}
 	svc.retiring = map[*http.Server]context.CancelFunc{}
 	err = svc.applyHTTPServers(ctx)
 	svc.mux.Unlock()
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = svc.ActivateSubscription(socketSubscriptions...)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -168,6 +175,9 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	if catalog := svc.sockets.Load(); catalog != nil {
+		catalog.drain(ctx, svc.socketDrainGrace(ctx))
+	}
 	svc.mux.Lock()
 	if svc.retryCancel != nil {
 		svc.retryCancel()
@@ -177,7 +187,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	if svc.certsCancel != nil {
 		svc.certsCancel()
 	}
-	err = svc.stopHTTPServers(ctx)
+	errs := []error{svc.stopHTTPServers(ctx)}
 	// The retries and the certificate store's watch observe the cancellation once a step in progress completes
 	for _, done := range []chan struct{}{retryDone, svc.certsDone} {
 		if done == nil {
@@ -188,10 +198,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		case <-ctx.Done():
 		}
 	}
-	if err != nil {
-		return errors.Trace(err)
-	}
-	return nil
+	errs = append(errs, svc.DeactivateSubscription(ctx, socketSubscriptions...))
+	return errors.Trace(errors.Join(errs...))
 }
 
 // Middleware returns the middleware chain set for the ingress proxy.
@@ -512,7 +520,18 @@ func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, e
 // the microservice at https://echo.example/echo .
 // ServeHTTP implements the http.Handler interface
 func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if socketHeaderHas(r.Header, "Upgrade", "websocket") {
+		svc.serveWebSocket(w, r)
+		return
+	}
+	svc.serveIncoming(w, r)
+}
+
+func (svc *Service) serveIncoming(w http.ResponseWriter, r *http.Request) {
 	ctx := svc.Lifetime()
+	if r.Context().Value(socketMetadataKey{}) != nil {
+		ctx = r.Context()
+	}
 	handlerStartTime := time.Now()
 
 	// Fill in the gaps
@@ -728,6 +747,9 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 	}
 	internalURL := u.String()
 
+	metadata, _ := ctx.Value(socketMetadataKey{}).(*socketMetadata)
+	r.Header.Del(frame.HeaderConnID)
+
 	// Prepare the internal request options
 	var body io.Reader = r.Body
 	if body == nil {
@@ -740,6 +762,10 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 		pub.CopyHeaders(r.Header),                 // Copy all headers
 		pub.Body(body),                            // Overwrite the Content-Length header
 		pub.GrantURL("ANY https://*:0/{path...}"), // To whichever microservice the request is for
+	}
+
+	if metadata != nil {
+		options = append(options, pub.Header(frame.HeaderConnID, metadata.id))
 	}
 
 	// OpenTelemetry: pass the span in the headers
@@ -1107,4 +1133,58 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 		return nil
 	}
 	return *prefixes
+}
+
+/*
+WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+*/
+func (svc *Service) WebSocketRequest(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WebSocketRequest
+	return svc.relayWebSocket(w, r)
+}
+
+/*
+ListWebSockets lists the local connections that match the label selector.
+*/
+func (svc *Service) ListWebSockets(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) { // MARKER: ListWebSockets
+	catalog := svc.sockets.Load()
+	if catalog == nil {
+		return nil, nil
+	}
+	connections, err = catalog.list(selector)
+	return connections, errors.Trace(err)
+}
+
+/*
+GetWebSocket returns information about a live connection.
+*/
+func (svc *Service) GetWebSocket(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) { // MARKER: GetWebSocket
+	catalog, err := svc.socketCatalogFor(conn)
+	if err != nil {
+		return connection, errors.Trace(err)
+	}
+	connection, err = catalog.get(conn)
+	return connection, errors.Trace(err)
+}
+
+/*
+UpdateWebSocketLabels changes the labels on a connection.
+*/
+func (svc *Service) UpdateWebSocketLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: UpdateWebSocketLabels
+	catalog, err := svc.socketCatalogFor(conn)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return errors.Trace(catalog.update(conn, add, remove))
+}
+
+/*
+CloseWebSocket closes a connection.
+*/
+func (svc *Service) CloseWebSocket(ctx context.Context, conn string) (err error) { // MARKER: CloseWebSocket
+	s, err := svc.socketPeer(conn)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	s.terminate("closed_by_gateway")
+	return nil
 }

@@ -4035,3 +4035,81 @@ func TestHTTPIngress_LongQuery(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPIngress_WebSocketRequest(t *testing.T) { // MARKER: WebSocketRequest
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			res, err := client.WebSocketRequest(ctx, "GET", "", nil)
+			if assert.NoError(err) {
+				assert.Expect(res.StatusCode, http.StatusOK)
+			}
+		})
+	*/
+	testWebSocketRoundTrip(t)
+}
+
+func TestHTTPIngress_ListWebSockets(t *testing.T) { // MARKER: ListWebSockets
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			connections, err := client.ListWebSockets(ctx, selector)
+			assert.Expect(
+				connections, expectedConnections,
+				err, nil,
+			)
+		})
+	*/
+	testWebSocketCatalog(t, "list")
+}
+
+func TestHTTPIngress_GetWebSocket(t *testing.T) { // MARKER: GetWebSocket
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			connection, err := client.GetWebSocket(ctx, conn)
+			assert.Expect(
+				connection, expectedConnection,
+				err, nil,
+			)
+		})
+	*/
+	testWebSocketCatalog(t, "get")
+}
+
+func TestHTTPIngress_UpdateWebSocketLabels(t *testing.T) { // MARKER: UpdateWebSocketLabels
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := client.UpdateWebSocketLabels(ctx, conn, add, remove)
+			assert.NoError(err)
+		})
+	*/
+	testWebSocketCatalog(t, "labels")
+}
+
+func TestHTTPIngress_CloseWebSocket(t *testing.T) { // MARKER: CloseWebSocket
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := client.CloseWebSocket(ctx, conn)
+			assert.NoError(err)
+		})
+	*/
+	testWebSocketCatalog(t, "close")
+}

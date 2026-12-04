@@ -429,6 +429,21 @@ what a middleware is responsible for. A project that removes or replaces a middl
 defensive copies would make each job harder to find and to change, and still would not cover every way a chain can be
 edited.
 
+WebSocket upgrades take a stricter path through the same callback: an upgrade is admitted only from the request's
+own origin or from `AllowedCredentialedOrigins`. The other two answers rely on the browser, and a browser enforces
+neither on a WebSocket. It applies no CORS to the handshake and sends the user's cookies whatever page opened it, so
+the default pin to same-origin, which counts on the browser to block the cross-origin read, and an uncredentialed
+origin, which counts on it to withhold credentials, would both let any page open a socket authenticated as the user
+(cross-site WebSocket hijacking). The defaults stay lax for REST, where the browser does enforce them. The check is a
+branch of the callback rather than a gate of its own, so one place decides which origins the ingress admits.
+
+Same-origin for an upgrade is the client-facing scheme and host, taken from the forwarded headers when
+`TrustedProxyHops` is set, as the `XForwarded` middleware does. Behind a TLS-terminating proxy the raw request is
+plain HTTP and would never match a browser's `https` origin. Default ports are dropped from both sides, because
+browsers omit them from `Origin`. Unlike the REST pin, which only sets a response header, the upgrade check admits
+or refuses, so it needs the client-facing origin. The forwarded headers cannot weaken it: a page cannot set them on
+a WebSocket, and a non-browser client can send any `Origin` anyway.
+
 ### `ServeHTTP` recovers panics and forces traces on server errors
 
 `ServeHTTP` is the only place that recovers a panic. A panic in the middleware chain unwinds past `ErrorPrinter`
@@ -710,3 +725,121 @@ the visitor's address would mislead. `Publish` carries `Microbus-Client-Ip` down
 reads it. It is mutable mesh metadata, like baggage: a microservice can set it on the calls it makes. It suits
 attribution where the calling path is trusted; a security-sensitive IP rate limit belongs at the ingress, or at the edge
 proxy.
+
+### WebSocket upgrades and connection identity
+
+`WebSockets` enables HTTP/1.1 upgrades on the same listeners that serve REST. The edge, `serveWebSocket`, owns the
+upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
+recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other
+request, to the endpoint the client dialed, with the ID in `frame.Of(ctx).ConnID()`. That endpoint is a functional
+endpoint of the application. It accepts by echoing the connection ID in an `acceptWebSocket` output, assigns the
+initial labels with a `labels` output of type `map[string]string`, and declines with an error, such as a `401` from
+its `requiredClaims`. The edge reads the recorded answer: an acceptance completes the handshake, a 1xx becomes a
+`502`, and anything else reaches the client as it is, so the client's handshake fails on a status other than `101`.
+The upgraded connection and label index belong to the ingress replica.
+
+The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a
+1xx response no body, so labels in the body of a `101` would survive within one process, where the response passes
+by pointer, and be lost between processes over NATS. `acceptWebSocket` is the opt-in that `101` would have been.
+Without one, every `GET` endpoint that answers `200` would accept an upgrade: `requiredClaims` on the upgrade endpoint
+would control nothing, since a client could dial any public endpoint instead, and enabling `WebSockets` would open
+sockets across the whole application. Echoing the connection ID rather than returning `true` binds the acceptance to
+this upgrade: no endpoint produces a 128-bit random ID by coincidence, a stale or cached answer to another upgrade
+does not match, and only an endpoint that read the ID from the frame can accept.
+
+The answer is read at the edge rather than translated into a `101` by a middleware. The edge, outside the chain,
+needs the labels, and a middleware can hand them out only through a side channel in the context or by re-encoding
+the answer as headers, a second form of the same contract. The edge removes `Accept-Encoding` from the request it
+runs through the chain, because it reads the answer itself and the compression middleware would otherwise encode it.
+A 1xx becomes a `502` because a web handler behind the bus could answer `101` itself, which must not be copied to
+the client's connection. The CORS callback recognizes the upgrade by its `Upgrade` header, which the edge leaves on
+the request and the socket strips from the requests a client sends over an open connection.
+
+The connection ID comes from the frame rather than an argument because the endpoint is also reachable as a plain
+REST call, in which a client could pass another client's ID. The ingress strips `Microbus-` headers from client
+input, so the ID in the frame cannot be forged, and a direct call has none.
+
+Ingress assigns the connection ID, strips inbound control headers, and injects the trusted ID immediately
+before publishing. On client requests it uses the upgrade's peer metadata and re-runs normal middleware.
+A frame's own authorization takes precedence. Otherwise ingress uses the upgrade's bearer credentials and
+re-exchanges them through the regular middleware.
+
+The upgrade passes through the CORS callback, which admits it only from same-origin or from
+`AllowedCredentialedOrigins`, because a handshake carries the user's cookies whatever page opened it.
+
+The bus-only `:435/{conn}/{path...}` route and the `:444` catalog (list, get, label changes, and close) are
+manual subscriptions, activated in `OnStartup` and deactivated after the drain. The connector takes automatic
+subscriptions off the bus before `OnShutdown`, so the catalog would otherwise be gone for the whole drain and
+report live, draining connections as missing.
+`httpingressapi.Client.Do` derives the target replica from the connection ID. It treats the URL as a call to a
+microservice does, so a gateway's calls to a client and to a microservice behave alike: dot segments resolve, within
+the connection's path so that `..` cannot reach another connection, and the bus's URL options read a `{x}` segment
+as a path argument.
+
+A connection ID held by another replica gets `421 Misdirected Request`, not `404`. The generated unicast methods are
+load-balanced, and a gateway that calls one directly would otherwise reach a replica that reports a live connection
+as missing, which is the signal a gateway reconciles on. The pinned helpers
+(`Do`, `GetConnection`, `ChangeConnectionLabels`, `CloseConnection`) never see a `421`. `ListConnections`
+merges the multicast and fails rather than return a partial list, since a missing replica would read as
+missing connections.
+
+A selector maps each required key to at least one acceptable value. All keys must match. Ingress starts with
+the smallest matching index bucket.
+
+The ingress announces no connects or disconnects. A client is treated like a microservice, which does not
+announce going online or offline either, and the catalog is the source of truth for which connections exist.
+
+### WebSocket wire protocol
+
+Clients offer the `microbus.v1` subprotocol at the upgrade. Each binary WebSocket message carries a complete
+HTTP/1.1 start line and header block separated by CRLF, a blank line, and a body. Requests use origin-form
+paths. Responses carry status codes 200 through 599. Each nonempty body carries its exact byte count in
+`Content-Length`. Transfer encodings and folded headers are invalid. The header block is capped at 16 KiB.
+
+- Every request and response has `Microbus-Msg-Id`. A reply echoes the request's ID. IDs are scoped to the
+  request sender. An ID is 1 to 64 ASCII letters, digits, periods, underscores, or hyphens.
+- A message split across multiple chunks repeats its HTTP start line and headers, with
+  `Microbus-Fragment: index/count` and a `Content-Length` for that chunk, as bus fragments do. Indexing starts
+  at one. Chunks for different IDs can be interleaved. Reassemble the full body before invoking the handler or
+  completing the reply. Partial inbound requests expire after the ingress `TimeBudget`. Partial client replies
+  are released when their corresponding call ends.
+- Ingress-originated requests carry `Microbus-Time-Budget` as the remaining milliseconds at the first chunk.
+  The worker applies the budget locally. Ingress uses RFC WebSocket ping and pong frames for liveness.
+- The ingress sends control messages as `POST / HTTP/1.1` with an empty body. `Microbus-Op-Code: goaway` with
+  ID `goaway` means ingress is draining. The client can reconnect while it finishes replying to requests on the
+  old connection. A client sends no control messages, and a message from it with an op code is a protocol error.
+- Requests are not cancelled, as on the bus. A call whose time budget expires fails at the ingress, which drops
+  the client's late reply, and the client applies the same budget to the request.
+
+Chunks are split and reassembled by the `httpx` fragmentors the bus uses, so a chunk is framed exactly as a bus
+fragment is, and the reassembled message takes its start line and headers from the first chunk. The ingress
+keeps only what the bus does not need: the round-robin order of writes. The writer rotates across ready messages
+after every chunk and prioritizes control frames.
+
+The ingress does not limit the load a connection brings. Nothing caps the connections, the requests in flight on a
+connection, or the bytes it queues and reassembles, and socket messages do not count against `RequestMemoryLimit`
+as REST request bodies do. A client that stops reading blocks the writer until a ping cannot be written within the
+pong timeout, and the heartbeat then closes the connection.
+
+The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 seconds), the handshake timeout (10
+seconds) and the drain timeout (15 minutes) are constants rather than configs, because no deployment is expected to
+tune them.
+
+During drain ingress declines new sends and still writes pending requests and replies. The shorter of the 15-minute
+drain timeout, the longest task dwarfd runs, and the remaining application shutdown budget, less a 4-second reserve,
+bounds the wait. The reserve leaves the listeners' shutdown and the connector's teardown (telemetry flush, cache
+goodbye) time to run when a call outlasts the budget. For `application.Run` the default application budget is
+24 seconds. Set `MICROBUS_SHUTDOWN_TIME_BUDGET` and the process termination grace period to accommodate longer
+drains.
+
+A call to a client that the ingress cannot complete fails with `404 ack timeout`, the error of a bus request that no
+responder acknowledges, and is recognized the same way, by its status and its text: an unknown connection, a
+draining ingress, headers over the protocol's limit, or a socket that closes before the reply, which fails every
+pending call at once. The socket thus fails like one more bus hop, and a gateway handles one failure, as it
+does for any request, rather than a vocabulary of socket-specific reasons. A client's own `404` arrives as an
+ordinary response, not an error. An expired time budget is a `408`.
+
+Clients do not acknowledge requests yet, so a socket that closes after the last chunk was written also reports an
+ack timeout, though the client may have run the request. Recognizing the ack timeout by its text carries the bus's
+own ambiguity: a handler that returns an ack timeout from a downstream call looks the same. A replica that dies
+after a bus ack can leave an ambiguous deadline expiry.

@@ -20,9 +20,12 @@ package httpingress
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -50,6 +53,75 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("list_web_sockets", func(t *testing.T) { // MARKER: ListWebSockets
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.ListWebSocketsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockListWebSockets(func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) {
+			return
+		})
+		_, err := _local.mock.ListWebSockets(ctx, _sublocal.in.Selector)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("get_web_socket", func(t *testing.T) { // MARKER: GetWebSocket
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.GetWebSocketIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockGetWebSocket(func(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) {
+			return
+		})
+		_, err := _local.mock.GetWebSocket(ctx, _sublocal.in.Conn)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("update_web_socket_labels", func(t *testing.T) { // MARKER: UpdateWebSocketLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.UpdateWebSocketLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockUpdateWebSocketLabels(func(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) {
+			return
+		})
+		err := _local.mock.UpdateWebSocketLabels(ctx, _sublocal.in.Conn, _sublocal.in.Add, _sublocal.in.Remove)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("close_web_socket", func(t *testing.T) { // MARKER: CloseWebSocket
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.CloseWebSocketIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockCloseWebSocket(func(ctx context.Context, conn string) (err error) {
+			return
+		})
+		err := _local.mock.CloseWebSocket(ctx, _sublocal.in.Conn)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("web_socket_request", func(t *testing.T) { // MARKER: WebSocketRequest
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockWebSocketRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			return nil
+		})
+		err := _local.mock.WebSocketRequest(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

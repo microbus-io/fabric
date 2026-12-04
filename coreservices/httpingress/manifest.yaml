@@ -181,3 +181,37 @@ configs:
       *.php
       *.shtml
     callback: true
+  WebSockets:
+    signature: WebSockets() (value bool)
+    description: WebSockets enables WebSocket upgrades on the HTTP listeners.
+    validation: bool
+    default: "false"
+
+functions:
+  ListWebSockets:
+    signature: ListWebSockets(selector map[string][]string) (connections []SocketConnection)
+    description: ListWebSockets lists the local connections that match the label selector.
+    method: POST
+    route: :444/conns/list
+    loadBalancing: none
+  GetWebSocket:
+    signature: GetWebSocket(conn string) (connection SocketConnection)
+    description: GetWebSocket returns information about a live connection.
+    method: GET
+    route: :444/conns/{conn}
+  UpdateWebSocketLabels:
+    signature: UpdateWebSocketLabels(conn string, add map[string][]string, remove map[string][]string)
+    description: UpdateWebSocketLabels changes the labels on a connection.
+    method: PATCH
+    route: :444/conns/{conn}/labels
+  CloseWebSocket:
+    signature: CloseWebSocket(conn string)
+    description: CloseWebSocket closes a connection.
+    method: POST
+    route: :444/conns/{conn}/close
+
+webs:
+  WebSocketRequest:
+    description: WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+    method: ANY
+    route: :435/{conn}/{path...}

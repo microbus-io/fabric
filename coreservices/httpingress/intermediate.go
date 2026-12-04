@@ -20,6 +20,7 @@ package httpingress
 
 import (
 	"context"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -29,6 +30,8 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/resources"
+	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/sub"
 )
 
 const (
@@ -42,16 +45,21 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	OnChangedPorts(ctx context.Context) (err error)                        // MARKER: Ports
-	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)   // MARKER: AllowedCredentialedOrigins
-	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error) // MARKER: AllowedUncredentialedOrigins
-	OnChangedAllowedHosts(ctx context.Context) (err error)                 // MARKER: AllowedHosts
-	OnChangedTrustedProxies(ctx context.Context) (err error)               // MARKER: TrustedProxies
-	OnChangedAllowedInternalPorts(ctx context.Context) (err error)         // MARKER: AllowedInternalPorts
-	OnChangedReadTimeout(ctx context.Context) (err error)                  // MARKER: ReadTimeout
-	OnChangedWriteTimeout(ctx context.Context) (err error)                 // MARKER: WriteTimeout
-	OnChangedReadHeaderTimeout(ctx context.Context) (err error)            // MARKER: ReadHeaderTimeout
-	OnChangedBlockedPaths(ctx context.Context) (err error)                 // MARKER: BlockedPaths
+	ListWebSockets(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) // MARKER: ListWebSockets
+	GetWebSocket(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error)                       // MARKER: GetWebSocket
+	UpdateWebSocketLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error)     // MARKER: UpdateWebSocketLabels
+	CloseWebSocket(ctx context.Context, conn string) (err error)                                                                 // MARKER: CloseWebSocket
+	WebSocketRequest(w http.ResponseWriter, r *http.Request) (err error)                                                         // MARKER: WebSocketRequest
+	OnChangedPorts(ctx context.Context) (err error)                                                                              // MARKER: Ports
+	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                         // MARKER: AllowedCredentialedOrigins
+	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                       // MARKER: AllowedUncredentialedOrigins
+	OnChangedAllowedHosts(ctx context.Context) (err error)                                                                       // MARKER: AllowedHosts
+	OnChangedTrustedProxies(ctx context.Context) (err error)                                                                     // MARKER: TrustedProxies
+	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                               // MARKER: AllowedInternalPorts
+	OnChangedReadTimeout(ctx context.Context) (err error)                                                                        // MARKER: ReadTimeout
+	OnChangedWriteTimeout(ctx context.Context) (err error)                                                                       // MARKER: WriteTimeout
+	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                                  // MARKER: ReadHeaderTimeout
+	OnChangedBlockedPaths(ctx context.Context) (err error)                                                                       // MARKER: BlockedPaths
 }
 
 // NewService creates a new instance of the microservice.
@@ -89,6 +97,52 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.doOnShutdown)
 	svc.SetResFS(resources.FS)
 
+	svc.Connector.Init(func(_ *connector.Connector) (err error) {
+		// Fail startup on a malformed validation directive in an endpoint input type
+		return dv8.Compile(
+			httpingressapi.ListWebSocketsIn{},        // MARKER: ListWebSockets
+			httpingressapi.GetWebSocketIn{},          // MARKER: GetWebSocket
+			httpingressapi.UpdateWebSocketLabelsIn{}, // MARKER: UpdateWebSocketLabels
+			httpingressapi.CloseWebSocketIn{},        // MARKER: CloseWebSocket
+		)
+	})
+
+	svc.Subscribe( // MARKER: ListWebSockets
+		httpingressapi.ListWebSockets.Name, svc.doListWebSockets,
+		sub.At(httpingressapi.ListWebSockets.Method, httpingressapi.ListWebSockets.Route),
+		sub.Description(`ListWebSockets lists the local connections that match the label selector.`),
+		sub.NoQueue(),
+		sub.Manual(),
+		sub.Function(httpingressapi.ListWebSocketsIn{}, httpingressapi.ListWebSocketsOut{}),
+	)
+	svc.Subscribe( // MARKER: GetWebSocket
+		httpingressapi.GetWebSocket.Name, svc.doGetWebSocket,
+		sub.At(httpingressapi.GetWebSocket.Method, httpingressapi.GetWebSocket.Route),
+		sub.Description(`GetWebSocket returns information about a live connection.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.GetWebSocketIn{}, httpingressapi.GetWebSocketOut{}),
+	)
+	svc.Subscribe( // MARKER: UpdateWebSocketLabels
+		httpingressapi.UpdateWebSocketLabels.Name, svc.doUpdateWebSocketLabels,
+		sub.At(httpingressapi.UpdateWebSocketLabels.Method, httpingressapi.UpdateWebSocketLabels.Route),
+		sub.Description(`UpdateWebSocketLabels changes the labels on a connection.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.UpdateWebSocketLabelsIn{}, httpingressapi.UpdateWebSocketLabelsOut{}),
+	)
+	svc.Subscribe( // MARKER: CloseWebSocket
+		httpingressapi.CloseWebSocket.Name, svc.doCloseWebSocket,
+		sub.At(httpingressapi.CloseWebSocket.Method, httpingressapi.CloseWebSocket.Route),
+		sub.Description(`CloseWebSocket closes a connection.`),
+		sub.Manual(),
+		sub.Function(httpingressapi.CloseWebSocketIn{}, httpingressapi.CloseWebSocketOut{}),
+	)
+	svc.Subscribe( // MARKER: WebSocketRequest
+		httpingressapi.WebSocketRequest.Name, svc.WebSocketRequest,
+		sub.At(httpingressapi.WebSocketRequest.Method, httpingressapi.WebSocketRequest.Route),
+		sub.Description(`WebSocketRequest sends a request to a WebSocket connection and returns its reply.`),
+		sub.Manual(),
+		sub.Web(),
+	)
 	svc.DefineConfig( // MARKER: TimeBudget
 		httpingressapi.TimeBudget.Name,
 		cfg.Description(`TimeBudget specifies the timeout for handling a request, after it has been read.`),
@@ -240,6 +294,12 @@ still be reached in other ways, such as a function that is a tool of the MCP por
 		cfg.DefaultValue(httpingressapi.BlockedPaths.Default),
 		cfg.OnChanged(svc.OnChangedBlockedPaths),
 	)
+	svc.DefineConfig( // MARKER: WebSockets
+		httpingressapi.WebSockets.Name,
+		cfg.Description(`WebSockets enables WebSocket upgrades on the HTTP listeners.`),
+		cfg.DefaultValue(httpingressapi.WebSockets.Default),
+		cfg.Validation(httpingressapi.WebSockets.Validation),
+	)
 
 	return svc
 }
@@ -268,6 +328,73 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 		}
 	}
 	return svc.OnShutdown(ctx) // No trace
+}
+
+// marshalFunction handles marshaling for functional endpoints.
+func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in any, out any, execute func(in any, out any) error) error {
+	err := httpx.ReadInputPayload(r, route, in)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	// The body is fully decoded into the input, so release it for the duration of the handler
+	r.Body = http.NoBody
+	err = dv8.Validate(r.Context(), in)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = execute(in, out)
+	if err != nil {
+		return err // No trace
+	}
+	err = httpx.WriteOutputPayload(w, out)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return nil
+}
+
+// doListWebSockets handles marshaling for ListWebSockets.
+func (svc *Intermediate) doListWebSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ListWebSockets
+	var in httpingressapi.ListWebSocketsIn
+	var out httpingressapi.ListWebSocketsOut
+	err = marshalFunction(w, r, httpingressapi.ListWebSockets.Route, &in, &out, func(_ any, _ any) error {
+		out.Connections, err = svc.ListWebSockets(r.Context(), in.Selector)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doGetWebSocket handles marshaling for GetWebSocket.
+func (svc *Intermediate) doGetWebSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: GetWebSocket
+	var in httpingressapi.GetWebSocketIn
+	var out httpingressapi.GetWebSocketOut
+	err = marshalFunction(w, r, httpingressapi.GetWebSocket.Route, &in, &out, func(_ any, _ any) error {
+		out.Connection, err = svc.GetWebSocket(r.Context(), in.Conn)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doUpdateWebSocketLabels handles marshaling for UpdateWebSocketLabels.
+func (svc *Intermediate) doUpdateWebSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: UpdateWebSocketLabels
+	var in httpingressapi.UpdateWebSocketLabelsIn
+	var out httpingressapi.UpdateWebSocketLabelsOut
+	err = marshalFunction(w, r, httpingressapi.UpdateWebSocketLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.UpdateWebSocketLabels(r.Context(), in.Conn, in.Add, in.Remove)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doCloseWebSocket handles marshaling for CloseWebSocket.
+func (svc *Intermediate) doCloseWebSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CloseWebSocket
+	var in httpingressapi.CloseWebSocketIn
+	var out httpingressapi.CloseWebSocketOut
+	err = marshalFunction(w, r, httpingressapi.CloseWebSocket.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.CloseWebSocket(r.Context(), in.Conn)
+		return err // No trace
+	})
+	return err // No trace
 }
 
 /*
@@ -495,4 +622,18 @@ func (svc *Intermediate) BlockedPaths() (value string) { // MARKER: BlockedPaths
 // SetBlockedPaths sets the value of the configuration property.
 func (svc *Intermediate) SetBlockedPaths(value string) (err error) { // MARKER: BlockedPaths
 	return svc.SetConfig(httpingressapi.BlockedPaths.Name, value)
+}
+
+/*
+WebSockets enables WebSocket upgrades on the HTTP listeners.
+*/
+func (svc *Intermediate) WebSockets() (value bool) { // MARKER: WebSockets
+	_val := svc.Config(httpingressapi.WebSockets.Name)
+	_b, _ := strconv.ParseBool(_val)
+	return _b
+}
+
+// SetWebSockets sets the value of the configuration property.
+func (svc *Intermediate) SetWebSockets(value bool) (err error) { // MARKER: WebSockets
+	return svc.SetConfig(httpingressapi.WebSockets.Name, strconv.FormatBool(value))
 }

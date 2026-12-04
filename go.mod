@@ -7,6 +7,7 @@ tool github.com/microbus-io/copyrighter
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/emersion/go-smtp v0.26.0
+	github.com/coder/websocket v1.8.15
 	github.com/go-letters/letters v0.4.2
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/invopop/jsonschema v0.14.0

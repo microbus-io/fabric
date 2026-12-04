@@ -254,3 +254,89 @@ var BlockedPaths = define.Config{ // MARKER: BlockedPaths
 *.shtml`,
 	Callback: true,
 }
+
+/*
+WebSockets enables WebSocket upgrades on the HTTP listeners.
+*/
+var WebSockets = define.Config{ // MARKER: WebSockets
+	Name:       "WebSockets",
+	Value:      bool(false),
+	Default:    "false",
+	Validation: "bool",
+}
+
+/*
+WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+*/
+var WebSocketRequest = define.Web{ // MARKER: WebSocketRequest
+	Name: "WebSocketRequest",
+	Host: Hostname, Method: "ANY", Route: ":435/{conn}/{path...}", Manual: true,
+}
+
+/*
+ListWebSockets lists the local connections that match the label selector.
+*/
+var ListWebSockets = define.Function{ // MARKER: ListWebSockets
+	Name: "ListWebSockets",
+	Host: Hostname, Method: "POST", Route: ":444/conns/list", LoadBalancing: define.None, Manual: true,
+	In: ListWebSocketsIn{}, Out: ListWebSocketsOut{},
+}
+
+type ListWebSocketsIn struct { // MARKER: ListWebSockets
+	Selector map[string][]string `json:"selector,omitzero" jsonschema_description:"Required label keys and acceptable values for each key"`
+}
+
+type ListWebSocketsOut struct { // MARKER: ListWebSockets
+	Connections []SocketConnection `json:"connections,omitzero" jsonschema_description:"Matching live connections"`
+}
+
+/*
+GetWebSocket returns information about a live connection.
+*/
+var GetWebSocket = define.Function{ // MARKER: GetWebSocket
+	Name: "GetWebSocket",
+	Host: Hostname, Method: "GET", Route: ":444/conns/{conn}", Manual: true,
+	In: GetWebSocketIn{}, Out: GetWebSocketOut{},
+}
+
+type GetWebSocketIn struct { // MARKER: GetWebSocket
+	Conn string `json:"conn,omitzero" jsonschema_description:"Connection ID"`
+}
+
+type GetWebSocketOut struct { // MARKER: GetWebSocket
+	Connection SocketConnection `json:"connection,omitzero" jsonschema_description:"Live connection information"`
+}
+
+/*
+UpdateWebSocketLabels changes the labels on a connection.
+*/
+var UpdateWebSocketLabels = define.Function{ // MARKER: UpdateWebSocketLabels
+	Name: "UpdateWebSocketLabels",
+	Host: Hostname, Method: "PATCH", Route: ":444/conns/{conn}/labels", Manual: true,
+	In: UpdateWebSocketLabelsIn{}, Out: UpdateWebSocketLabelsOut{},
+}
+
+type UpdateWebSocketLabelsIn struct { // MARKER: UpdateWebSocketLabels
+	Conn   string              `json:"conn,omitzero" jsonschema_description:"Connection ID"`
+	Add    map[string][]string `json:"add,omitzero" jsonschema_description:"Label values to add"`
+	Remove map[string][]string `json:"remove,omitzero" jsonschema_description:"Label values to remove"`
+}
+
+type UpdateWebSocketLabelsOut struct { // MARKER: UpdateWebSocketLabels
+}
+
+/*
+CloseWebSocket closes a connection.
+*/
+var CloseWebSocket = define.Function{ // MARKER: CloseWebSocket
+	Name: "CloseWebSocket",
+	Host: Hostname, Method: "POST", Route: ":444/conns/{conn}/close", Manual: true,
+	In: CloseWebSocketIn{}, Out: CloseWebSocketOut{},
+}
+
+type CloseWebSocketIn struct { // MARKER: CloseWebSocket
+	Conn string `json:"conn,omitzero" jsonschema_description:"Connection ID"`
+}
+
+type CloseWebSocketOut struct { // MARKER: CloseWebSocket
+}

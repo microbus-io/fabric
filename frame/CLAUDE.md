@@ -81,6 +81,11 @@ Baggage entries land in headers named `Microbus-Baggage-<name>`. Because HTTP he
 
 `OpCodeError` (`Err`), `OpCodeAck` (`Ack`), `OpCodeRequest` (`Req`), `OpCodeResponse` (`Res`), `OpCodeNop` (`Nop`) are the five control-message types carried in `Microbus-Op-Code`. A `Nop` is a reply with nothing to say, which its caller does not see (`connector/CLAUDE.md`). They're three-letter strings to keep header overhead low; new op codes should follow the same pattern.
 
+### WebSocket connection identity
+
+`ConnID()` reads `Microbus-Conn-Id`. Ingress overwrites this header with its own connection ID before publishing
+a socket request. An application reading it at an ingress-facing endpoint can use it to address that socket.
+
 ### `ClientIP` is attribution, not identity
 
 `Microbus-Client-Ip` holds the IP address of the client of the request the HTTP ingress received, without a port. The

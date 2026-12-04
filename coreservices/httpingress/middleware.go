@@ -138,6 +138,13 @@ func (svc *Service) corsAllowedOrigin(r *http.Request, origin string) (allowed s
 	if credentialedOrigins[normalized] {
 		return origin, true, false
 	}
+	if isSocketUpgrade(r) {
+		// WebSocket upgrades admit only credentialed or same-origin callers
+		if svc.sameOrigin(r, origin) {
+			return origin, true, false
+		}
+		return "", false, true
+	}
 	if len(credentialedOrigins) == 0 && len(uncredentialedOrigins) == 0 {
 		// No origin list: no CORS headers, so browsers allow only same-origin reads
 		return "", false, false
