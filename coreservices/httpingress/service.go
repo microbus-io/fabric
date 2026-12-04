@@ -520,17 +520,29 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 
 	ww := httpx.NewResponseRecorder() // This recorder allows modifying the response after it was written
+	returned := false
 	err := errors.CatchPanic(func() error {
 		_ = r.URL.Port() // Validates the port (may panic in malformed requests)
-		return svc.handler(ww, r)
+		err := svc.handler(ww, r)
+		returned = true
+		return err
 	})
+	if !returned {
+		// A panic left the response unwritten, so print the error as the ErrorPrinter middleware does
+		svc.LogError(ctx, "Serving request", "error", err)
+		ww.Clear()
+		failing := func(http.ResponseWriter, *http.Request) error { return err }
+		_ = middleware.ErrorPrinter(svc.redactErrors)(failing)(ww, r)
+	}
 	if err != nil {
 		// OpenTelemetry: record the error
 		span.SetError(err)
-		svc.ForceTrace(ctx)
 	} else {
 		// OpenTelemetry: record the status code
 		span.SetOK(ww.StatusCode())
+	}
+	if err != nil || ww.StatusCode() >= 500 {
+		svc.ForceTrace(ctx)
 	}
 	_ = httpx.Copy(w, ww.Result())
 
@@ -721,7 +733,7 @@ func (svc *Service) OnChangedAllowedCredentialedOrigins(ctx context.Context) (er
 			return errors.New("the wildcard origin cannot be credentialed; list it in AllowedUncredentialedOrigins instead")
 		}
 		if origin != "" {
-			newOrigins[origin] = true
+			newOrigins[browserOrigin(origin)] = true
 		}
 	}
 	svc.credentialedOrigins = newOrigins
@@ -742,7 +754,7 @@ func (svc *Service) OnChangedAllowedUncredentialedOrigins(ctx context.Context) (
 	for origin := range strings.SplitSeq(svc.AllowedUncredentialedOrigins(), ",") {
 		origin = strings.TrimSpace(origin)
 		if origin != "" {
-			newOrigins[origin] = true
+			newOrigins[browserOrigin(origin)] = true
 		}
 	}
 	svc.uncredentialedOrigins = newOrigins

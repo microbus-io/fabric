@@ -1407,6 +1407,16 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 		err := svc.SetAllowedCredentialedOrigins("https://app.example, *")
 		assert.Error(err, "cannot be credentialed")
 	})
+
+	t.Run("origins_kept_as_browsers_write_them", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetAllowedCredentialedOrigins("https://App.Example:443, http://local.example:80, https://dev.example:8443")
+		assert.NoError(err)
+		assert.True(svc.credentialedOrigins["https://app.example"])
+		assert.True(svc.credentialedOrigins["http://local.example"])
+		assert.True(svc.credentialedOrigins["https://dev.example:8443"])
+	})
 }
 
 func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MARKER: AllowedUncredentialedOrigins
@@ -1602,6 +1612,42 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 		_, err := svc.exchangeToken(shortCtx, bearerToken)
 		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
 	})
+}
+
+// TestHTTPIngress_PanicAnswers500 verifies that a panic in the middleware chain is answered with a 500, printed as
+// any other error is, rather than with an empty 200.
+func TestHTTPIngress_PanicAnswers500(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(port)
+	svc.Middleware().Append("Panic", func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			panic("middleware exploded")
+		}
+	})
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	res, err := http.Get("http://127.0.0.1:" + port + "/panic.example/anything")
+	if !assert.NoError(err) {
+		return
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	assert.Equal(http.StatusInternalServerError, res.StatusCode)
+	assert.Contains(res.Header.Get("Content-Type"), "application/json")
+	assert.Contains(string(body), "middleware exploded")
 }
 
 // TestHTTPIngress_StopReleasesPorts verifies that stopping the HTTP servers frees their ports at once, even when a

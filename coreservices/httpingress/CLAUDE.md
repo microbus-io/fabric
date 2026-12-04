@@ -111,6 +111,12 @@ access and everyone else public uncredentialed access. The predecessor config `A
 postures (any allowed origin was reflected with credentials); like `PortMappings`, setting it now refuses startup
 rather than silently ignoring an operator's intended posture.
 
+Origins are compared as a browser writes them in the `Origin` header: the scheme and host in lowercase, with the
+scheme's default port omitted (`browserOrigin`). Configured origins are stored in that form, so
+`https://app.example:443` in the config matches the `https://app.example` a browser sends. This form differs from the
+framework's canonical URL, which always spells out the port, because on the bus the port selects the subject and the
+trust tier, while an origin is the browser's string, which CORS must reflect exactly as the browser sent it.
+
 Within the `Cors` middleware, header emission follows the credential mode. Uncredentialed responses use the true
 wildcards (`Allow-Methods: *`, `Allow-Headers: *, Authorization` - the `Authorization` header is carved out of the
 wildcard by the Fetch spec and must be named, `Expose-Headers: *`). Credentialed responses cannot use wildcards
@@ -119,6 +125,21 @@ wildcard by the Fetch spec and must be named, `Expose-Headers: *`). Credentialed
 connector enforces methods and `requiredClaims` downstream. Every reflected (non-`*`) origin adds `Vary: Origin` so
 a shared cache never serves one origin's ACAO to another. When both lists are empty, ACAO is pinned to the request's
 own `scheme://host`, permitting only same-origin reads.
+
+### `ServeHTTP` recovers panics and forces traces on server errors
+
+`ServeHTTP` is the only place that recovers a panic. A panic in the middleware chain unwinds past `ErrorPrinter`
+and the `Logger` middleware, so `ServeHTTP` logs it and writes the `500` itself, through an `ErrorPrinter` made for
+the purpose, so the client gets the same JSON and the same redaction as for any other error, rather than an empty
+`200`. It writes only when its own call panicked: an error that the chain returns has already been answered.
+
+The trace is forced on a panic and on any 5xx, which covers the server errors the ingress answers itself, such as a
+failed token exchange. It is not forced on a 4xx: the ingress's requests come from outside, and a client could
+otherwise set off a broadcast to every microservice at will, for instance with ack timeouts to hostnames that do not
+exist. A microservice that fails downstream forces its own trace, which brings in the ingress's spans. The `error`
+attribute of the request metrics stays `OK` for an error that `ErrorPrinter` answered, as the connector's does for a
+status a handler wrote, so a downstream failure is counted once, by the microservice that failed, and `ERROR` marks a
+failure of the ingress itself.
 
 ### Bearer keys come from the key store
 

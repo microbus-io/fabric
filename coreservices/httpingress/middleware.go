@@ -19,6 +19,7 @@ package httpingress
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -52,11 +53,7 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	// Warning: renaming or removing middleware is a breaking change because the names are used as location markers
 	m := &middleware.Chain{}
 	m.Append(CharsetUTF8, middleware.CharsetUTF8())
-	m.Append(ErrorPrinter, middleware.ErrorPrinter(func() bool {
-		// Redact in every deployed mode; only the developer deployments (LOCAL, TESTING) print full errors.
-		d := svc.Deployment()
-		return d != connector.LOCAL && d != connector.TESTING
-	}))
+	m.Append(ErrorPrinter, middleware.ErrorPrinter(svc.redactErrors))
 	m.Append(BlockedPaths, middleware.BlockedPaths(func(path string) bool {
 		if svc.blockedPaths[path] {
 			return true
@@ -85,14 +82,15 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 		return svc.secure443.Load()
 	}))
 	m.Append(CORS, middleware.Cors(func(r *http.Request, origin string) (allowed string, credentialed bool) {
-		if svc.credentialedOrigins[origin] {
+		normalized := browserOrigin(origin)
+		if svc.credentialedOrigins[normalized] {
 			return origin, true
 		}
 		if svc.uncredentialedOrigins["*"] {
 			// The literal * allows any origin without credentials
 			return "*", false
 		}
-		if svc.uncredentialedOrigins[origin] {
+		if svc.uncredentialedOrigins[normalized] {
 			return origin, false
 		}
 		if len(svc.credentialedOrigins) == 0 && len(svc.uncredentialedOrigins) == 0 {
@@ -123,6 +121,31 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	m.Append(DefaultFavIcon, middleware.DefaultFavIcon())
 
 	return m
+}
+
+// redactErrors reports whether printed errors are redacted, which is in every deployed mode.
+// Only the developer deployments (LOCAL, TESTING) print full errors.
+func (svc *Service) redactErrors() bool {
+	d := svc.Deployment()
+	return d != connector.LOCAL && d != connector.TESTING
+}
+
+// browserOrigin returns an origin as a browser writes it in the Origin header: the scheme and host in lowercase,
+// with the scheme's default port omitted.
+func browserOrigin(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return origin
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Host)
+	switch scheme {
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	}
+	return scheme + "://" + host
 }
 
 // requestSameOrigin returns scheme://host derived directly from r, never from
