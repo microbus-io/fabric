@@ -19,6 +19,7 @@ package httpingress
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -29,8 +30,35 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
+// socketControl creates a control message about the message with the given ID.
+func socketControl(op string, id string) *socketMessage {
+	h := make(http.Header)
+	frame.Of(h).SetOpCode(op)
+	frame.Of(h).SetMessageID(id)
+	return &socketMessage{start: "POST / HTTP/1.1", header: h}
+}
+
+// socketHeaderBytes estimates the size of the start line and header block of a message.
+func socketHeaderBytes(m *socketMessage) int {
+	size := len(m.start) + 4
+	for name, values := range m.header {
+		for _, value := range values {
+			size += len(name) + len(value) + 4
+		}
+	}
+	return size
+}
+
+func socketReply(id string, status int, headers http.Header, body []byte) *socketMessage {
+	h := socketPublicHeaders(headers)
+	frame.Of(h).SetMessageID(id)
+	start := fmt.Sprintf("HTTP/1.1 %d %s", status, http.StatusText(status))
+	return &socketMessage{start: start, header: h, body: body}
+}
+
 const socketHeaderLimit = 16 * 1024
 
+// socketMessage is an HTTP request or response carried over a WebSocket, whole or as one chunk.
 type socketMessage struct {
 	start  string
 	header http.Header

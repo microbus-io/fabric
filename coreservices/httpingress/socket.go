@@ -19,7 +19,6 @@ package httpingress
 import (
 	"container/list"
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -36,6 +35,7 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
+// socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
 	svc                 *Service
 	conn                *websocket.Conn
@@ -59,28 +59,6 @@ type socket struct {
 	assemblies map[socketMessageKey]*socketAssembly
 }
 
-type socketWrite struct {
-	msg   *socketMessage
-	ctx   context.Context
-	call  *socketCall
-	index int
-}
-
-type socketCall struct {
-	reply chan *http.Response
-	sent  bool // The last chunk was written to the socket
-}
-
-// socketAckTimeout is the error of a call to a client that did not complete, shaped as a bus ack timeout.
-func socketAckTimeout(conn string) error {
-	return errors.New("ack timeout: WebSocket %s", conn, http.StatusNotFound)
-}
-
-// socketNotFound is the error of a catalog operation on a connection this replica does not hold.
-func socketNotFound(conn string) error {
-	return errors.New("WebSocket connection '%s' not found", conn, http.StatusNotFound)
-}
-
 func (s *socket) terminate(reason string) {
 	s.mu.Lock()
 	if s.reason != "" {
@@ -101,14 +79,6 @@ func (s *socket) signal() {
 	case s.wake <- struct{}{}:
 	default:
 	}
-}
-
-// socketControl creates a control message about the message with the given ID.
-func socketControl(op string, id string) *socketMessage {
-	h := make(http.Header)
-	frame.Of(h).SetOpCode(op)
-	frame.Of(h).SetMessageID(id)
-	return &socketMessage{start: "POST / HTTP/1.1", header: h}
 }
 
 func (s *socket) drain() {
@@ -162,17 +132,6 @@ func (s *socket) ping(timeout time.Duration) bool {
 		return false
 	}
 	return true
-}
-
-// socketHeaderBytes estimates the size of the start line and header block of a message.
-func socketHeaderBytes(m *socketMessage) int {
-	size := len(m.start) + 4
-	for name, values := range m.header {
-		for _, value := range values {
-			size += len(name) + len(value) + 4
-		}
-	}
-	return size
 }
 
 func (s *socket) enqueueLocked(job *socketWrite) {
@@ -300,41 +259,6 @@ func (s *socket) request(
 		return nil, errors.New("WebSocket request ended", http.StatusRequestTimeout)
 	}
 	return nil, socketAckTimeout(s.info.ID)
-}
-
-type socketMessageKey struct {
-	id       string
-	response bool
-}
-
-type socketAssembly struct {
-	request  *httpx.DefragRequest
-	response *httpx.DefragResponse
-	timer    *time.Timer
-}
-
-// add passes a chunk to its reassembler and returns the whole message once its last chunk arrived.
-func (a *socketAssembly) add(m *socketMessage) (*socketMessage, error) {
-	if a.response != nil {
-		final, err := a.response.Add(m.response)
-		if err != nil || !final {
-			return nil, errors.Trace(err)
-		}
-		res, err := a.response.Integrated()
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		return &socketMessage{id: m.id, header: res.Header, response: res, index: 1, count: 1}, nil
-	}
-	final, err := a.request.Add(m.request)
-	if err != nil || !final {
-		return nil, errors.Trace(err)
-	}
-	req, err := a.request.Integrated()
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	return &socketMessage{id: m.id, header: req.Header, request: req, index: 1, count: 1}, nil
 }
 
 func (s *socket) discardAssemblyLocked(key socketMessageKey) {
@@ -473,13 +397,6 @@ func (s *socket) receiveRequest(m *socketMessage) string {
 		s.signal()
 	}()
 	return ""
-}
-
-func socketReply(id string, status int, headers http.Header, body []byte) *socketMessage {
-	h := socketPublicHeaders(headers)
-	frame.Of(h).SetMessageID(id)
-	start := fmt.Sprintf("HTTP/1.1 %d %s", status, http.StatusText(status))
-	return &socketMessage{start: start, header: h, body: body}
 }
 
 func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMessage {

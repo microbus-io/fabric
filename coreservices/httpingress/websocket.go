@@ -49,12 +49,6 @@ var socketSubscriptions = []string{
 	"WebSocketRequest", "ListWebSockets", "GetWebSocket", "UpdateWebSocketLabels", "CloseWebSocket",
 }
 
-type socketMetadataKey struct{}
-
-type socketMetadata struct {
-	id string
-}
-
 // isSocketUpgrade reports whether r asks to upgrade to a WebSocket.
 func isSocketUpgrade(r *http.Request) bool {
 	return socketHeaderHas(r.Header, "Upgrade", "websocket")

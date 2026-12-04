@@ -29,11 +29,18 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
+// socketNotFound is the error of a catalog operation on a connection this replica does not hold.
+func socketNotFound(conn string) error {
+	return errors.New("WebSocket connection '%s' not found", conn, http.StatusNotFound)
+}
+
+// socketLabel is a label's key and value, which key the catalog's index.
 type socketLabel struct {
 	key   string
 	value string
 }
 
+// socketCatalog holds the connections of this ingress replica and indexes them by label.
 type socketCatalog struct {
 	mu       sync.Mutex
 	stopping bool

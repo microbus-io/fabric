@@ -1,0 +1,295 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package httpingress
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
+	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
+	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/sub"
+)
+
+type socketFixture struct {
+	t        *testing.T
+	base     string
+	svc      *Service
+	api      httpingressapi.Client
+	gateway  *connector.Connector
+	ctx      context.Context
+	upgraded chan string
+	shutdown func(context.Context) error
+}
+
+func newSocketFixture(t *testing.T, enabled bool) *socketFixture {
+	t.Helper()
+	return newDeployedSocketFixture(t, enabled, connector.TESTING)
+}
+
+func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *socketFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	f := &socketFixture{
+		t: t, ctx: ctx, base: fmt.Sprintf("http://127.0.0.1:%d", port),
+		svc: NewService(), gateway: connector.New("socket.fixture"),
+		upgraded: make(chan string, 8),
+	}
+	f.api = httpingressapi.NewClient(f.gateway)
+	for _, err := range []error{
+		f.svc.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port))),
+		f.svc.SetWebSockets(enabled),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
+		// Answers as a functional endpoint with acceptWebSocket and labels outputs would
+		f.upgraded <- frame.Of(r).ConnID()
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{
+			"acceptWebSocket": frame.Of(r).ConnID(),
+			"labels":          map[string]string{"audience": "fixture"},
+		})
+	}, sub.At("GET", "/connect"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.gateway.Subscribe("ConnectOther", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{
+			"acceptWebSocket": strings.Replace(frame.Of(r).ConnID(), "-", "-0", 1),
+		})
+	}, sub.At("GET", "/connect-other"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.gateway.Subscribe("Switch", func(w http.ResponseWriter, r *http.Request) error {
+		w.WriteHeader(http.StatusSwitchingProtocols)
+		return nil
+	}, sub.At("GET", "/switch"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.gateway.Subscribe("Echo", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("X-Fixture-Conn", frame.Of(r).ConnID())
+		_, err := io.Copy(w, r.Body)
+		return err
+	}, sub.At("ANY", "/echo"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.gateway.Subscribe("Empty", func(w http.ResponseWriter, r *http.Request) error {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}, sub.At("ANY", "/empty"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := application.New()
+	app.Add(f.gateway)
+	app.Add(f.svc)
+	if deployment == connector.TESTING {
+		app.RunInTest(t)
+		return f
+	}
+	err = f.gateway.Subscribe("FixtureConfig", func(w http.ResponseWriter, _ *http.Request) error {
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]map[string]string{"values": {
+			"Ports":      strconv.Itoa(port),
+			"WebSockets": strconv.FormatBool(enabled),
+		}})
+	}, sub.At("POST", "//configurator.core:888/values"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plane := rand.Text()
+	for _, err := range []error{
+		f.svc.SetDeployment(deployment), f.gateway.SetDeployment(deployment),
+		f.svc.SetPlane(plane), f.gateway.SetPlane(plane),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	start, stop := context.WithTimeout(t.Context(), 8*time.Second)
+	defer stop()
+	err = app.Startup(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shutdownOnce sync.Once
+	var shutdownErr error
+	f.shutdown = func(ctx context.Context) error {
+		shutdownOnce.Do(func() { shutdownErr = app.Shutdown(ctx) })
+		return shutdownErr
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		err := f.shutdown(ctx)
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	return f
+}
+
+// isSocketAckTimeout recognizes the framework's ack timeout the way the connector does.
+func isSocketAckTimeout(err error) bool {
+	return errors.StatusCode(err) == http.StatusNotFound && strings.Contains(err.Error(), "ack timeout")
+}
+
+func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+		var zero T
+		return zero
+	}
+}
+
+func (f *socketFixture) dial() (*websocket.Conn, string) {
+	f.t.Helper()
+	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect", &websocket.DialOptions{
+		Subprotocols: []string{httpingressapi.WebSocketProtocol},
+	})
+	if err != nil {
+		f.t.Fatalf("upgrade: %v, response %v", err, res)
+	}
+	f.t.Cleanup(func() { conn.CloseNow() })
+	conn.SetReadLimit(socketChunkBytes + socketHeaderLimit + 4)
+	if conn.Subprotocol() != httpingressapi.WebSocketProtocol {
+		f.t.Fatalf("upgrade headers: %v", res.Header)
+	}
+	return conn, receiveSocketFixture(f.t, f.ctx, f.upgraded)
+}
+
+type fixtureFrame struct {
+	path   string
+	status int
+	h      http.Header
+	body   []byte
+}
+
+func (f *socketFixture) read(conn *websocket.Conn) fixtureFrame {
+	f.t.Helper()
+	kind, wire, err := conn.Read(f.ctx)
+	if err != nil || kind != websocket.MessageBinary {
+		f.t.Fatalf("read socket frame: kind %v, error %v", kind, err)
+	}
+	rd := bufio.NewReader(bytes.NewReader(wire))
+	var out fixtureFrame
+	var reader io.Reader
+	if bytes.HasPrefix(wire, []byte("HTTP/")) {
+		res, err := http.ReadResponse(rd, nil)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out.status, out.h, reader = res.StatusCode, res.Header, res.Body
+	} else {
+		req, err := http.ReadRequest(rd)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out.path, out.h, reader = req.URL.RequestURI(), req.Header, req.Body
+	}
+	out.body, err = io.ReadAll(reader)
+	if err != nil || rd.Buffered() != 0 || out.h.Get(frame.HeaderMsgId) == "" {
+		f.t.Fatalf("invalid HTTP frame %q: %v", wire[:min(200, len(wire))], err)
+	}
+	return out
+}
+
+func (f *socketFixture) write(conn *websocket.Conn, start, id string, h http.Header, body []byte) {
+	f.t.Helper()
+	if h == nil {
+		h = make(http.Header)
+	}
+	h.Set(frame.HeaderMsgId, id)
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "%s\r\n", start)
+	err := h.Write(&b)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	b.WriteString("\r\n")
+	b.Write(body)
+	err = conn.Write(f.ctx, websocket.MessageBinary, b.Bytes())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+type socketCallResult struct {
+	res *http.Response
+	err error
+}
+
+func (f *socketFixture) send(ctx context.Context, id, path string, data []byte) <-chan socketCallResult {
+	ch := make(chan socketCallResult, 1)
+	req, err := http.NewRequest(http.MethodPost, path, bytes.NewReader(data))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	req.Header.Set(frame.HeaderBaggagePrefix+"Fixture", "private")
+	go func() {
+		res, err := f.api.Do(ctx, id, req)
+		ch <- socketCallResult{res, err}
+	}()
+	return ch
+}
+
+func (f *socketFixture) requireResult(ch <-chan socketCallResult, status int, body string) {
+	f.t.Helper()
+	result := receiveSocketFixture(f.t, f.ctx, ch)
+	if result.err != nil {
+		f.t.Fatal(result.err)
+	}
+	actual, err := io.ReadAll(result.res.Body)
+	if err != nil || result.res.StatusCode != status || string(actual) != body {
+		f.t.Fatalf("reply: status %d, body %q, error %v", result.res.StatusCode, actual[:min(100, len(actual))], err)
+	}
+}
