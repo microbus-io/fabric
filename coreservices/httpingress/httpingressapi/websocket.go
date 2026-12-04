@@ -81,7 +81,11 @@ func (c Client) ChangeConnectionLabels(ctx context.Context, conn string, add, re
 // ListConnections lists the connections on every ingress replica that match the label selector.
 // It fails rather than return a partial list when any replica fails to answer.
 func (c Client) ListConnections(ctx context.Context, selector map[string][]string) ([]SocketConnection, error) {
-	multicast := MulticastClient{svc: c.svc, host: c.host, opts: c.opts}
+	multicast := MulticastClient{
+		svc:  c.svc,
+		host: c.host,
+		opts: c.opts,
+	}
 	var connections []SocketConnection
 	for res := range multicast.ListWebSockets(ctx, selector) {
 		listed, err := res.Get()

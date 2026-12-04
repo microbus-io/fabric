@@ -68,8 +68,11 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *so
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	f := &socketFixture{
-		t: t, ctx: ctx, base: fmt.Sprintf("http://127.0.0.1:%d", port),
-		svc: NewService(), gateway: connector.New("socket.fixture"),
+		t:        t,
+		ctx:      ctx,
+		base:     fmt.Sprintf("http://127.0.0.1:%d", port),
+		svc:      NewService(),
+		gateway:  connector.New("socket.fixture"),
 		upgraded: make(chan string, 8),
 	}
 	f.api = httpingressapi.NewClient(f.gateway)

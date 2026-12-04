@@ -368,7 +368,11 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 			)
 		}
 	}()
-	return &httpListener{spec: spec, server: httpServer, listener: listener}, nil
+	return &httpListener{
+		spec:     spec,
+		server:   httpServer,
+		listener: listener,
+	}, nil
 }
 
 // retireHTTPServer frees the port of a server right away, and lets the requests in flight on it complete within

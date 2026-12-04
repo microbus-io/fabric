@@ -23,7 +23,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +40,7 @@ type socket struct {
 	conn                *websocket.Conn
 	catalog             *socketCatalog
 	info                httpingressapi.SocketConnection
-	upgrade             *http.Request
+	upgrade             *http.Request // What client requests inherit: host, peer, TLS state and X-Forwarded headers
 	authorization       string
 	authorizationCookie *http.Cookie
 	ctx                 context.Context
@@ -222,7 +221,11 @@ func (s *socket) request(
 	headers.Del("Cookie")
 	headers.Set("Host", s.info.ID)
 	frame.Of(headers).SetMessageID(id)
-	m := &socketMessage{start: method + " " + path + " HTTP/1.1", header: headers, body: body}
+	m := &socketMessage{
+		start:  method + " " + path + " HTTP/1.1",
+		header: headers,
+		body:   body,
+	}
 	if socketHeaderBytes(m) > socketHeaderLimit {
 		return nil, socketAckTimeout(s.info.ID)
 	}
@@ -231,7 +234,11 @@ func (s *socket) request(
 		s.mu.Unlock()
 		return nil, socketAckTimeout(s.info.ID)
 	}
-	s.enqueueLocked(&socketWrite{msg: m, ctx: ctx, call: call})
+	s.enqueueLocked(&socketWrite{
+		msg:  m,
+		ctx:  ctx,
+		call: call,
+	})
 	s.pending[id] = call
 	s.mu.Unlock()
 
@@ -249,7 +256,10 @@ func (s *socket) request(
 		}
 	}
 	delete(s.pending, id)
-	s.discardAssemblyLocked(socketMessageKey{id: id, response: true})
+	s.discardAssemblyLocked(socketMessageKey{
+		id:       id,
+		response: true,
+	})
 	s.mu.Unlock()
 	s.signal()
 	if res != nil {
@@ -274,7 +284,10 @@ func (s *socket) discardAssemblyLocked(key socketMessageKey) {
 
 // assembleMessage collects the chunks of a message and returns it once complete.
 func (s *socket) assembleMessage(m *socketMessage) (complete *socketMessage, reason string) {
-	key := socketMessageKey{id: m.id, response: m.response != nil}
+	key := socketMessageKey{
+		id:       m.id,
+		response: m.response != nil,
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.reason != "" {
@@ -382,7 +395,10 @@ func (s *socket) receiveRequest(m *socketMessage) string {
 		return "protocol"
 	}
 	if s.draining {
-		s.enqueueLocked(&socketWrite{ctx: s.ctx, msg: socketReply(m.id, http.StatusServiceUnavailable, nil, nil)})
+		s.enqueueLocked(&socketWrite{
+			ctx: s.ctx,
+			msg: socketReply(m.id, http.StatusServiceUnavailable, nil, nil),
+		})
 		return ""
 	}
 	s.inbound[m.id] = true
@@ -391,7 +407,10 @@ func (s *socket) receiveRequest(m *socketMessage) string {
 		s.mu.Lock()
 		delete(s.inbound, m.id)
 		if s.ctx.Err() == nil {
-			s.enqueueLocked(&socketWrite{ctx: s.ctx, msg: res})
+			s.enqueueLocked(&socketWrite{
+				ctx: s.ctx,
+				msg: res,
+			})
 		}
 		s.mu.Unlock()
 		s.signal()
@@ -403,9 +422,7 @@ func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMe
 	r := m.request
 	r.Header = socketPublicHeaders(r.Header)
 	for name, values := range s.upgrade.Header {
-		if strings.HasPrefix(name, "X-Forwarded-") {
-			r.Header[name] = slices.Clone(values)
-		}
+		r.Header[name] = slices.Clone(values)
 	}
 	_, cookieErr := r.Cookie("Authorization")
 	if r.Header.Get("Authorization") == "" && cookieErr != nil {

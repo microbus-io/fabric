@@ -25,6 +25,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -143,15 +144,36 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	}
 	ctx, stop := context.WithCancel(svc.Lifetime())
 	authorizationCookie, _ := r.Cookie("Authorization")
+	forwarded := make(http.Header)
+	for name, values := range r.Header {
+		if strings.HasPrefix(name, "X-Forwarded-") {
+			forwarded[name] = slices.Clone(values)
+		}
+	}
 	socket := &socket{
-		svc: svc, conn: conn, catalog: catalog,
+		svc:     svc,
+		conn:    conn,
+		catalog: catalog,
 		info: httpingressapi.SocketConnection{
-			ID: metadata.id, ConnectedAt: time.Now().UTC(), RemoteAddress: r.RemoteAddr, Labels: labels,
+			ID:            metadata.id,
+			ConnectedAt:   time.Now().UTC(),
+			RemoteAddress: r.RemoteAddr,
+			Labels:        labels,
 		},
-		upgrade:       &http.Request{Host: r.Host, RemoteAddr: r.RemoteAddr, TLS: r.TLS, Header: r.Header.Clone()},
-		authorization: r.Header.Get("Authorization"), authorizationCookie: authorizationCookie,
-		ctx: ctx, cancel: stop, done: make(chan struct{}), wake: make(chan struct{}, 1),
-		pending: make(map[string]*socketCall), inbound: make(map[string]bool),
+		upgrade: &http.Request{
+			Host:       r.Host,
+			RemoteAddr: r.RemoteAddr,
+			TLS:        r.TLS,
+			Header:     forwarded,
+		},
+		authorization:       r.Header.Get("Authorization"),
+		authorizationCookie: authorizationCookie,
+		ctx:                 ctx,
+		cancel:              stop,
+		done:                make(chan struct{}),
+		wake:                make(chan struct{}, 1),
+		pending:             make(map[string]*socketCall),
+		inbound:             make(map[string]bool),
 	}
 	if !catalog.add(socket) {
 		socket.terminate("drain")

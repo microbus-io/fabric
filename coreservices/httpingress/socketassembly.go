@@ -47,7 +47,13 @@ func (a *socketAssembly) add(m *socketMessage) (*socketMessage, error) {
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
-		return &socketMessage{id: m.id, header: res.Header, response: res, index: 1, count: 1}, nil
+		return &socketMessage{
+			id:       m.id,
+			header:   res.Header,
+			response: res,
+			index:    1,
+			count:    1,
+		}, nil
 	}
 	final, err := a.request.Add(m.request)
 	if err != nil || !final {
@@ -57,5 +63,11 @@ func (a *socketAssembly) add(m *socketMessage) (*socketMessage, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	return &socketMessage{id: m.id, header: req.Header, request: req, index: 1, count: 1}, nil
+	return &socketMessage{
+		id:      m.id,
+		header:  req.Header,
+		request: req,
+		index:   1,
+		count:   1,
+	}, nil
 }

@@ -49,7 +49,10 @@ type socketCatalog struct {
 }
 
 func newSocketCatalog() *socketCatalog {
-	return &socketCatalog{entries: make(map[string]*socket), index: make(map[socketLabel]map[string]bool)}
+	return &socketCatalog{
+		entries: make(map[string]*socket),
+		index:   make(map[socketLabel]map[string]bool),
+	}
 }
 
 // isStopping reports whether the catalog is draining and refuses new connections.

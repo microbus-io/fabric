@@ -35,7 +35,10 @@ func socketControl(op string, id string) *socketMessage {
 	h := make(http.Header)
 	frame.Of(h).SetOpCode(op)
 	frame.Of(h).SetMessageID(id)
-	return &socketMessage{start: "POST / HTTP/1.1", header: h}
+	return &socketMessage{
+		start:  "POST / HTTP/1.1",
+		header: h,
+	}
 }
 
 // socketHeaderBytes estimates the size of the start line and header block of a message.
@@ -53,7 +56,11 @@ func socketReply(id string, status int, headers http.Header, body []byte) *socke
 	h := socketPublicHeaders(headers)
 	frame.Of(h).SetMessageID(id)
 	start := fmt.Sprintf("HTTP/1.1 %d %s", status, http.StatusText(status))
-	return &socketMessage{start: start, header: h, body: body}
+	return &socketMessage{
+		start:  start,
+		header: h,
+		body:   body,
+	}
 }
 
 const socketHeaderLimit = 16 * 1024
@@ -91,7 +98,12 @@ func parseSocketMessage(data []byte) (*socketMessage, error) {
 		}
 	}
 	reader := bufio.NewReader(bytes.NewReader(headerBytes))
-	m := &socketMessage{start: string(data[:first]), body: data[end+4:], index: 1, count: 1}
+	m := &socketMessage{
+		start: string(data[:first]),
+		body:  data[end+4:],
+		index: 1,
+		count: 1,
+	}
 	var err error
 	if strings.HasPrefix(m.start, "HTTP/") {
 		m.response, err = http.ReadResponse(reader, nil)

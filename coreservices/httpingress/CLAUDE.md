@@ -772,7 +772,9 @@ input, so the ID in the frame cannot be forged, and a direct call has none.
 Ingress assigns the connection ID, strips inbound control headers, and injects the trusted ID immediately
 before publishing. On client requests it uses the upgrade's peer metadata and re-runs normal middleware.
 A frame's own authorization takes precedence. Otherwise ingress uses the upgrade's bearer credentials and
-re-exchanges them through the regular middleware.
+re-exchanges them through the regular middleware. The socket keeps only what client requests inherit from the
+upgrade: its host, peer address, TLS state, `X-Forwarded-*` headers and bearer credentials. The rest of the upgrade's
+headers, which `net/http` allows to reach 1 MB, would otherwise stay in memory for the life of the connection.
 
 The upgrade passes through the CORS callback, which admits it only from same-origin or from
 `AllowedCredentialedOrigins`, because a handshake carries the user's cookies whatever page opened it.
