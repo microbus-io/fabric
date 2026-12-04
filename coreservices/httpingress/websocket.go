@@ -51,6 +51,33 @@ var socketSubscriptions = []string{
 	"WebSocketRequest", "ListWebSockets", "GetWebSocket", "UpdateWebSocketLabels", "CloseWebSocket",
 }
 
+// socketMetadataKey is the context key of socketMetadata.
+type socketMetadataKey struct{}
+
+// socketMetadata identifies the WebSocket connection that a request belongs to.
+type socketMetadata struct {
+	id string
+}
+
+// socketCall is a request sent to the client that awaits its reply.
+type socketCall struct {
+	reply chan *http.Response
+	sent  bool // The last chunk was written to the socket
+}
+
+// socketAckTimeout is the error of a call to a client that did not complete, shaped as a bus ack timeout.
+func socketAckTimeout(conn string) error {
+	return errors.New("ack timeout: WebSocket %s", conn, http.StatusNotFound)
+}
+
+// socketWrite is a message queued for the client, written one chunk at a time.
+type socketWrite struct {
+	msg   *socketMessage
+	ctx   context.Context
+	call  *socketCall
+	index int
+}
+
 // isSocketUpgrade reports whether r asks to upgrade to a WebSocket.
 func isSocketUpgrade(r *http.Request) bool {
 	return httpguts.HeaderValuesContainsToken(r.Header.Values("Upgrade"), "websocket")
