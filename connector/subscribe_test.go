@@ -2152,7 +2152,7 @@ func TestConnector_ManualSubscriptionAnnouncedInStartupBatch(t *testing.T) {
 	assert.NoError(err)
 	defer publisher.Shutdown(ctx)
 
-	host, idOrLocality := cutIDOrLocality("alias.startup.batch.announce.connector")
+	host, idOrLocality := routingHost("alias.startup.batch.announce.connector")
 	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, idOrLocality, "GET", "/cast")
 	cast := func() (count int) {
 		for i := range publisher.Publish(ctx, pub.GET("https://alias.startup.batch.announce.connector/cast"), pub.Multicast()) {

@@ -32,7 +32,7 @@ var (
 //   - Length up to 252 characters.
 //   - Only lowercase letters, digits, dot separators, and hyphens. No underscores. No uppercase.
 //   - Segments are separated by single dots; no leading, trailing, or consecutive dots.
-//   - The first segment may not start with the reserved prefixes "id-" or "loc-".
+//   - The first segment may not start with the reserved prefixes "id-", "loc-" or "ext-".
 //   - The hostname is not "all" and does not end in ".all".
 //
 // The caller is responsible for normalization (trim, lowercase). Non-canonical input
@@ -47,7 +47,7 @@ func ValidateHostname(hostname string) error {
 	if !hostnameValidator.MatchString(hostname) {
 		return errors.New("invalid hostname '%s'", hostname)
 	}
-	if strings.HasPrefix(hostname, "id-") || strings.HasPrefix(hostname, "loc-") {
+	if strings.HasPrefix(hostname, "id-") || strings.HasPrefix(hostname, "loc-") || strings.HasPrefix(hostname, "ext-") {
 		return errors.New("invalid hostname '%s' (reserved prefix)", hostname)
 	}
 	if hostname == "all" || strings.HasSuffix(hostname, ".all") {

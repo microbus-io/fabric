@@ -110,6 +110,56 @@ func TestConnector_Echo(t *testing.T) {
 	assert.Equal([]byte("Hello"), body)
 }
 
+// TestConnector_ExtensionSegments verifies that leading ext- segments play no part in routing, that an id- segment
+// pins the request whatever ext- and loc- segments surround it, and that the handler sees the host as it was sent.
+func TestConnector_ExtensionSegments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	// Create the microservices
+	alpha := New("alpha.ext.segments.connector")
+
+	beta := New("beta.ext.segments.connector")
+	beta.Subscribe("Host",
+		func(w http.ResponseWriter, r *http.Request) error {
+			_, err := w.Write([]byte(r.Host))
+			return err
+		},
+		sub.At("GET", "host"),
+		sub.Web(),
+	)
+
+	// Startup the microservices
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+
+	id := beta.ID()
+	for _, host := range []string{
+		"ext-conn1.beta.ext.segments.connector",
+		"ext-conn1.ext-conn2.beta.ext.segments.connector",
+		"ext-conn1." + id + ".beta.ext.segments.connector",
+		id + ".ext-conn1.beta.ext.segments.connector",
+		"loc-nowhere.ext-conn1." + id + ".beta.ext.segments.connector",
+	} {
+		response, err := alpha.GET(ctx, "https://"+host+"/host")
+		if assert.NoError(err, host) {
+			body, err := io.ReadAll(response.Body)
+			assert.NoError(err)
+			assert.Contains(string(body), host)
+		}
+	}
+
+	// An ext- segment after the hostname has started is part of the hostname, which nothing serves
+	_, err = alpha.GET(ctx, "https://beta.ext.segments.connector.ext-conn1/host")
+	assert.Error(err)
+}
+
 func TestConnector_NotFound(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -1694,7 +1744,7 @@ func TestConnector_KnownRespondersInvalidatedInFlight(t *testing.T) {
 	// Leave ample time for the invalidation to land while the multicast is learning
 	publisher.ackTimeout = time.Second
 
-	host, idOrLocality := cutIDOrLocality("epoch.known.responders.connector")
+	host, idOrLocality := routingHost("epoch.known.responders.connector")
 	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, idOrLocality, "GET", "/cast")
 
 	// An invalidation that arrives while the multicast is learning its responders discards what it learned
@@ -1815,7 +1865,7 @@ func TestConnector_KnownRespondersNotLearnedDuringStartup(t *testing.T) {
 		}
 		return count
 	}
-	host, idOrLocality := cutIDOrLocality("startup.known.responders.connector")
+	host, idOrLocality := routingHost("startup.known.responders.connector")
 	var subject string
 	publisher.SetOnStartup(func(ctx context.Context) error {
 		subject = SubjectOfRequest(publisher.plane, "443", publisher.hostname, host, idOrLocality, "GET", "/cast")

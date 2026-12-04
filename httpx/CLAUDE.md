@@ -2,12 +2,15 @@
 
 ### `ValidateHostname` is identity-strict, single-purpose, and not lenient
 
-`httpx.ValidateHostname` is the single source of truth for what a canonical Microbus identity hostname looks like: lowercase letters, digits, dots, and hyphens only (`^[a-z0-9-]+(\.[a-z0-9-]+)*$`), length ≤ 252, no leading or trailing dot, no consecutive dots, no `id-` or `loc-` first segment, not equal to `all`, no `.all` suffix. Callers are responsible for normalization - the validator does not trim or lowercase, and errors on non-canonical input.
+`httpx.ValidateHostname` is the single source of truth for what a canonical Microbus identity hostname looks like: lowercase letters, digits, dots, and hyphens only (`^[a-z0-9-]+(\.[a-z0-9-]+)*$`), length ≤ 252, no leading or trailing dot, no consecutive dots, no `id-`, `loc-` or `ext-` first segment, not equal to `all`, no `.all` suffix. Callers are responsible for normalization - the validator does not trim or lowercase, and errors on non-canonical input.
 
 The strict rules exist to keep the wire format unambiguous:
 
 - **No underscore.** `_` is reserved as the flat-form encoding of `.` inside NATS subject segments (see `connector/CLAUDE.md`'s "Subject encoding" section). Allowing `_` in identity hostnames would silently collide on round-trip - `my_service.core` and `my.service.core` both flatten to `my_service_core`, and the un-flatten side picks the wrong one.
-- **No `id-` or `loc-` first segment.** Those prefixes are reserved for the per-instance and locality slots in the NATS subject layout. A hostname starting with either would collide with the publisher's slot extraction.
+- **No `id-`, `loc-` or `ext-` first segment.** `id-` and `loc-` are reserved for the per-instance and locality
+  slots in the NATS subject layout, and `ext-` for segments that carry data to the handler and that routing drops.
+  The publisher reads these prefixes only before the hostname, so a hostname starting with one would collide with it,
+  while a later segment may use them.
 - **No `all` or `*.all`.** `all` is the broadcast hostname used by the control plane; `<id>.all` is how broadcast addressing routes to a specific instance.
 - **Lowercase only.** Keeps the canonical identity form unambiguous. The framework already lowercases hostnames in subject construction, so accepting mixed case at registration time would just delay the normalization to a less-obvious place.
 

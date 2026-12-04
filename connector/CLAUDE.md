@@ -327,7 +327,9 @@ would run the handler a second time, repeating whatever it did. `isAckTimeout` r
 itself ran into on a downstream call, and returned, arrives with the same status and text, so it also triggers the
 fallback, though the handler ran.
 
-Hostnames addressed by instance ID (`https://id-<id>.host/...`) skip locality optimization - the caller has already pinned a specific replica.
+A request whose host already carries a slot skips locality optimization: an instance ID (`https://id-<id>.host/...`)
+pins a specific replica, and an explicit locality is the caller's choice. An `id-` segment takes precedence over a
+`loc-` one, because a request pinned to an instance is not routed by locality.
 
 ### Subject encoding
 
@@ -343,7 +345,15 @@ same cap - NATS recommends short subjects, and the cap bounds attacker-lengthene
 the same bound at the edge, rejecting external request paths longer than 1024 so oversized URLs never enter the
 mesh, its logs, or its spans.
 
-The slot keeps per-instance and locality-aware addressing on a separate axis from the dest hostname so publishers can target without ambiguous segment-level reasoning - the publisher inspects the URL hostname's first segment, and a `id-` or `loc-` prefix becomes the slot value while the rest of the hostname becomes the dest. The reservation is enforced centrally in `httpx.ValidateHostname`, which rejects any hostname matching `^id-` or `^loc-`. Both service identities (via `SetHostname` / `SetLocality`) and subscription route hostnames (via `sub.NewSubscription`'s route-validation helper) flow through the same check, so `id-`/`loc-` first segments cannot enter the system at either registration point.
+The slot keeps per-instance and locality-aware addressing on a separate axis from the dest hostname so publishers
+can target without ambiguous segment-level reasoning. The URL hostname may be preceded by segments with the reserved
+prefixes `id-`, `loc-` and `ext-`, in any order, and `routingHost` reads them: an `id-` or `loc-` segment becomes the
+slot value, an `id-` taking precedence, an `ext-` segment is dropped, and the first segment without a reserved prefix
+starts the dest. The reservation is enforced centrally in `httpx.ValidateHostname`, which rejects any hostname
+matching `^id-`, `^loc-` or `^ext-`. Both service identities (via `SetHostname` / `SetLocality`) and subscription
+route hostnames (via `sub.NewSubscription`'s route-validation helper) flow through the same check, so reserved first
+segments cannot enter the system at either registration point. A reserved prefix counts only before the hostname:
+`my.id-thing.example` is a valid identity, and `example.core.ext-123` names a host, not an extension.
 
 Hostname encoding (`escapeHostname` / `unescapeHostname`):
 
@@ -373,6 +383,20 @@ The trust segment exists to make "any port except `:666`" expressible as a singl
 Subscriptions always wildcard the source segment (`*`). A service does not discriminate at the subscription layer over which peers may call it - that's the publisher's NATS PUB ACL's responsibility. Per-source SUB would also explode the subscription count by allowed-caller and compound with replicas and locality-aware routing.
 
 `splitSubject` parses an inbound subject back into the six slots and unflattens the source and dest hostnames to canonical dot form. Every subject the framework emits has at least six segments by construction (requests have six plus method and path; replies have exactly six), so `splitSubject` does not signal malformed input. A subject with fewer segments produces zero values for the missing fields, which downstream code already treats as unverifiable (an empty source segment fails the `ackRequest` contract).
+
+### `ext-` segments carry data past routing
+
+A segment with the `ext-` prefix lets a URL name something inside a microservice without a subscription of its own.
+`routingHost` drops it before the subject is built, so it never reaches NATS, while the request's URL and `Host` keep
+it for the handler to read. The HTTP ingress, for example, can be addressed at
+`ext-<conn>.id-<ingress>.http.ingress.core:435/...`: the request is routed to the ingress replica by its instance ID,
+and the relay reads the WebSocket connection from the `ext-` segment. A subscription per connection would cost the
+server memory and a cluster-wide subscribe and unsubscribe per connection, and the client a goroutine per
+subscription, where the `ext-` segment costs nothing.
+
+`ext-` segments may appear in any order with the slot segments, but only before the hostname, like them, so the
+prefix needs reserving only in the first segment of an identity. Dropping them anywhere in the host would reserve the
+prefix in every segment, and a real hostname with such a segment would silently route elsewhere.
 
 ### Subject encoding is a contract, not an implementation detail
 

@@ -35,6 +35,9 @@ func TestHttpx_ValidateHostname(t *testing.T) {
 		"hello-world",
 		"a.b.c.d",
 		"my-service.example.com",
+		"ext.example.com",       // segment is "ext", not "ext-"
+		"context-x.example.com", // segment contains "ext-" without starting with it
+		"foo.ext-bar.baz",       // reserved prefix only in the first segment, as for id- and loc-
 	}
 	invalid := []string{
 		"",
@@ -53,6 +56,8 @@ func TestHttpx_ValidateHostname(t *testing.T) {
 		"id-foo.bar",             // reserved prefix
 		"loc-us",                 // reserved prefix
 		"loc-us-west.b",          // reserved prefix
+		"ext-foo",                // reserved prefix
+		"ext-foo.bar",            // reserved prefix
 		"all",                    // reserved broadcast hostname
 		"foo.all",                // reserved broadcast suffix
 		"foo.bar.all",            // reserved broadcast suffix

@@ -133,9 +133,13 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 		outboundFrame.Set(k, v[0])
 	}
 
-	// Locality-aware routing.
+	// Locality-aware routing, unless the request is already pinned to an instance or a locality
 	optimizeLocality := !req.Multicast && c.locality != ""
 	origURL := req.URL
+	if optimizeLocality {
+		_, slot := routingHost(urlHostname(origURL))
+		optimizeLocality = slot == ""
+	}
 	localityCacheKey := ""
 	lastKnownLocality := ""
 	if optimizeLocality {
@@ -179,21 +183,18 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 		}
 		responseLocality := frame.Of(res).Locality()
 		if len(responseLocality) > len(lastKnownLocality) {
-			_, after, _ := strings.Cut(origURL, "://")
-			if !strings.HasPrefix(after, frame.Of(res).FromID()+".") { // Do not optimize when addressing a service by its ID
-				longestCommonPrefix := ""
-				parts := strings.Split(responseLocality, "-")
-				for i := 1; i <= len(parts); i++ {
-					l := strings.Join(parts[:i], "-")
-					if c.locality == l || strings.HasPrefix(c.locality, l+"-") {
-						longestCommonPrefix = l
-					} else {
-						break
-					}
+			longestCommonPrefix := ""
+			parts := strings.Split(responseLocality, "-")
+			for i := 1; i <= len(parts); i++ {
+				l := strings.Join(parts[:i], "-")
+				if c.locality == l || strings.HasPrefix(c.locality, l+"-") {
+					longestCommonPrefix = l
+				} else {
+					break
 				}
-				if len(longestCommonPrefix) > len(lastKnownLocality) {
-					c.localResponder.Store(localityCacheKey, longestCommonPrefix)
-				}
+			}
+			if len(longestCommonPrefix) > len(lastKnownLocality) {
+				c.localResponder.Store(localityCacheKey, longestCommonPrefix)
 			}
 		}
 	}
@@ -291,7 +292,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		port = httpReq.URL.Port()
 	}
 	host := httpReq.URL.Hostname()
-	host, idOrLocality := cutIDOrLocality(host)
+	host, idOrLocality := routingHost(host)
 	subject := SubjectOfRequest(c.plane, port, c.hostname, host, idOrLocality, httpReq.Method, httpReq.URL.Path)
 	if len(subject) > maxSubjectLength {
 		releaseAwaitCh()
@@ -460,7 +461,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 								}
 
 								// Direct addressing - pin subsequent fragments to the exact replica that ack'd the first fragment.
-								fragmentHost, _ := cutIDOrLocality(fragment.URL.Hostname())
+								fragmentHost, _ := routingHost(fragment.URL.Hostname())
 								subject := SubjectOfRequest(c.plane, port, c.hostname, fragmentHost, fromID, fragment.Method, fragment.URL.Path)
 
 								frame.Of(fragment).SetMessageID(msgID)

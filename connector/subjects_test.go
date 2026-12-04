@@ -263,39 +263,103 @@ func TestConnector_LocalitySlot(t *testing.T) {
 	assert.Equal("loc-us-west", escapeLocality("US-WEST"))
 }
 
-func TestConnector_CutIDOrLocality(t *testing.T) {
+func TestConnector_RoutingHost(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
 	// No prefix
-	host, slot := cutIDOrLocality("example.com")
+	host, slot := routingHost("example.com")
 	assert.Equal("example.com", host)
 	assert.Equal("", slot)
 
 	// id- prefix
-	host, slot = cutIDOrLocality("id-abc123.example.com")
+	host, slot = routingHost("id-abc123.example.com")
 	assert.Equal("example.com", host)
 	assert.Equal("id-abc123", slot)
 
 	// loc- prefix
-	host, slot = cutIDOrLocality("loc-us-west.example.com")
+	host, slot = routingHost("loc-us-west.example.com")
 	assert.Equal("example.com", host)
 	assert.Equal("loc-us-west", slot)
 
 	// Mixed-case prefix is lowercased on the slot
-	host, slot = cutIDOrLocality("ID-ABC123.example.com")
+	host, slot = routingHost("ID-ABC123.example.com")
 	assert.Equal("example.com", host)
 	assert.Equal("id-abc123", slot)
 
 	// Single-segment hostname has no detectable prefix slot
-	host, slot = cutIDOrLocality("singleton")
+	host, slot = routingHost("singleton")
 	assert.Equal("singleton", host)
 	assert.Equal("", slot)
 
 	// First segment without `id-` or `loc-` prefix is left intact
-	host, slot = cutIDOrLocality("other.example.com")
+	host, slot = routingHost("other.example.com")
 	assert.Equal("other.example.com", host)
 	assert.Equal("", slot)
+
+	// Leading ext- segments are dropped, in any case
+	for _, hostname := range []string{
+		"ext-conn1.example.com",
+		"EXT-Conn1.example.com",
+		"ext-conn1.ext-conn2.example.com",
+	} {
+		host, slot = routingHost(hostname)
+		assert.Equal("example.com", host, hostname)
+		assert.Equal("", slot, hostname)
+	}
+
+	// Reserved prefixes count only before the hostname: once it starts, its segments are kept
+	for _, hostname := range []string{
+		"my.ext-tag.example.com",
+		"example.core.ext-123",
+		"my.id-thing.example.com",
+	} {
+		host, slot = routingHost(hostname)
+		assert.Equal(hostname, host, hostname)
+		assert.Equal("", slot, hostname)
+	}
+
+	// ext- segments do not hide the slot, before or after it
+	for _, hostname := range []string{
+		"ext-conn1.id-abc123.example.com",
+		"id-abc123.ext-conn1.example.com",
+	} {
+		host, slot = routingHost(hostname)
+		assert.Equal("example.com", host, hostname)
+		assert.Equal("id-abc123", slot, hostname)
+	}
+
+	// An id- segment takes precedence over a loc- segment, in either order
+	for _, hostname := range []string{
+		"loc-us-west.id-abc123.example.com",
+		"id-abc123.loc-us-west.example.com",
+		"loc-us-west.ext-conn1.id-abc123.example.com",
+	} {
+		host, slot = routingHost(hostname)
+		assert.Equal("example.com", host, hostname)
+		assert.Equal("id-abc123", slot, hostname)
+	}
+
+	// Of several loc- segments, the first is the slot
+	host, slot = routingHost("loc-us-west.loc-us.example.com")
+	assert.Equal("example.com", host)
+	assert.Equal("loc-us-west", slot)
+
+	// A segment that merely contains ext- is kept
+	host, slot = routingHost("context-x.example.com")
+	assert.Equal("context-x.example.com", host)
+	assert.Equal("", slot)
+}
+
+func TestConnector_URLHostname(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	assert.Equal("example.com", urlHostname("https://example.com:443/path?q=1"))
+	assert.Equal("example.com", urlHostname("https://example.com/path"))
+	assert.Equal("example.com", urlHostname("https://example.com?q=1"))
+	assert.Equal("ext-a.id-b.example.com", urlHostname("https://ext-a.id-b.example.com:435/x"))
+	assert.Equal("example.com", urlHostname("https://user@example.com:443/"))
 }
 
 func TestConnector_ReservedHostnamePrefixRejected(t *testing.T) {
@@ -321,8 +385,21 @@ func TestConnector_ReservedHostnamePrefixRejected(t *testing.T) {
 		assert.Error(err, "expected Startup with hostname %q to fail", name)
 	}
 
-	// Hostnames that merely contain id- or loc- in a non-leading segment are fine.
+	// Nor with ext-, which marks a segment that routing drops.
 	for _, name := range []string{
+		extensionPrefix + "abc.example.com",
+		extensionPrefix + "abc",
+	} {
+		c := NewConnector()
+		err := c.SetHostname(name)
+		assert.Error(err, "expected SetHostname(%q) to fail", name)
+	}
+
+	// Hostnames that merely contain id-, loc- or ext- in a non-leading segment are fine.
+	for _, name := range []string{
+		"my.ext-thing.example.com",
+		"ext.example.com",       // segment is "ext" but does not start with "ext-"
+		"context-x.example.com", // segment contains "ext-" but does not start with it
 		"my.id-thing.example.com",
 		"foo.loc-bar.example.com",
 		"identity.example.com", // segment starts with "id" but not "id-"
@@ -396,4 +473,26 @@ func TestConnector_UppercaseHostnameAndLocalityRejected(t *testing.T) {
 	server2 := New("upper.host.connector")
 	err := server2.SetLocality("WEST.US")
 	assert.Error(err)
+}
+
+func BenchmarkConnector_RoutingHost(b *testing.B) {
+	for _, hostname := range []string{
+		"example.com",
+		"id-abc123.example.com",
+		"ext-conn1.id-abc123.http.ingress.core",
+		"ID-ABC123.Example.com",
+	} {
+		b.Run(hostname, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				routingHost(hostname)
+			}
+		})
+	}
+	b.Run("urlHostname", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			urlHostname("https://ext-conn1.id-abc123.http.ingress.core:435/path?q=1")
+		}
+	})
 }

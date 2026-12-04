@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	idPrefix       = "id-"
-	localityPrefix = "loc-"
+	idPrefix        = "id-"
+	localityPrefix  = "loc-"
+	extensionPrefix = "ext-"
 )
 
 // maxSubjectLength caps the length of a request's NATS subject. NATS recommends keeping subjects
@@ -133,18 +134,50 @@ func splitSubject(subject string) (plane, trust, port, srcHostname, hostname, id
 	return
 }
 
-// cutIDOrLocality strips a reserved id- or loc- prefix from the hostname's
-// first segment and returns it as the slot value. Returns the hostname
-// unchanged with an empty slot when no reserved prefix is present.
-func cutIDOrLocality(hostname string) (host, idOrLocality string) {
-	if i := strings.IndexByte(hostname, '.'); i > 0 {
-		first := hostname[:i]
-		lower := strings.ToLower(first)
-		if strings.HasPrefix(lower, idPrefix) || strings.HasPrefix(lower, localityPrefix) {
-			return hostname[i+1:], lower
+// routingHost returns the hostname that a request is routed on, and its slot. The hostname may be preceded by
+// segments with the reserved prefixes, in any order: ext- segments carry data for the handler and are dropped, and
+// id- and loc- segments form the slot, an id- segment taking precedence over a loc- one. The first segment without a
+// reserved prefix starts the hostname.
+func routingHost(hostname string) (host, idOrLocality string) {
+	for {
+		i := strings.IndexByte(hostname, '.')
+		if i <= 0 {
+			return hostname, idOrLocality
 		}
+		segment := hostname[:i]
+		switch {
+		case hasPrefixFold(segment, extensionPrefix):
+		case hasPrefixFold(segment, idPrefix):
+			if !strings.HasPrefix(idOrLocality, idPrefix) {
+				idOrLocality = strings.ToLower(segment)
+			}
+		case hasPrefixFold(segment, localityPrefix):
+			if idOrLocality == "" {
+				idOrLocality = strings.ToLower(segment)
+			}
+		default:
+			return hostname, idOrLocality
+		}
+		hostname = hostname[i+1:]
 	}
-	return hostname, ""
+}
+
+// hasPrefixFold reports whether s begins with prefix, ignoring ASCII case.
+func hasPrefixFold(s, prefix string) bool {
+	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+}
+
+// urlHostname returns the hostname of a URL, without its port.
+func urlHostname(rawURL string) string {
+	_, rest, _ := strings.Cut(rawURL, "://")
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	if i := strings.LastIndexByte(rest, '@'); i >= 0 {
+		rest = rest[i+1:]
+	}
+	hostname, _, _ := strings.Cut(rest, ":")
+	return hostname
 }
 
 // escapeLocality wraps a hyphen-form locality prefix (e.g. "us-west") in its
