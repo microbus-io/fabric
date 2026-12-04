@@ -39,7 +39,15 @@ chmod -R u+w .claude/rules .claude/skills
 
 #### Step 3: Scaffold the Project
 
-Run `geninit` to scaffold the project. It is idempotent: it creates `main/main.go`, `main/env.yaml`, `CLAUDE.md`, `config.yaml`, `config.local.yaml`, `env.yaml`, `env.local.yaml`, `.gitignore`, `.vscode/launch.json`, and `.claude/settings.json`, and generates a fresh Ed25519 token-signing key for `bearer.token.core` in `config.local.yaml`. Existing files are left intact.
+Run `geninit` to scaffold the project. It creates `main/main.go`, `main/env.yaml`, `CLAUDE.md`, `AGENTS.md`,
+`config.yaml`, `config.local.yaml`, `env.yaml`, `env.local.yaml`, `.gitignore`, `.vscode/launch.json`, and
+`.claude/settings.json`. When `config.local.yaml` has no `bearer.token.core` entry, it adds a freshly generated
+Ed25519 token-signing key for `bearer.token.core` there. `AGENTS.md` points Codex to `.claude/rules/codex.txt`,
+installed in Step 2.
+
+`geninit` is safe to re-run. It keeps the content of existing files and adds only what one is missing, such as the
+pointer line at the top of `CLAUDE.md` or `AGENTS.md`, the Microbus block of `.gitignore`, or a permission in
+`.claude/settings.json`.
 
 ```shell
 go run github.com/microbus-io/fabric/cmd/geninit

@@ -1120,6 +1120,7 @@ func FuzzDLRU_(f *testing.F) {
 
 // BenchmarkDLRU_StoreLocal stores a key this replica owns (no round trip).
 func BenchmarkDLRU_StoreLocal(b *testing.B) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 	alpha := startConn(b, ctx, "bench.store.cache.dlru")
 	defer alpha.Shutdown(ctx)
@@ -1135,13 +1136,14 @@ func BenchmarkDLRU_StoreLocal(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		err := alphaCache.Store(ctx, key, []byte("Bar"))
-		testarossa.NoError(b, err)
+		assert.NoError(err)
 	}
 	b.StopTimer()
 }
 
 // BenchmarkDLRU_StoreRemote stores a key owned by the peer (one unicast round trip).
 func BenchmarkDLRU_StoreRemote(b *testing.B) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 	alpha := startConn(b, ctx, "bench.store.cache.dlru")
 	defer alpha.Shutdown(ctx)
@@ -1157,13 +1159,14 @@ func BenchmarkDLRU_StoreRemote(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		err := alphaCache.Store(ctx, key, []byte("Bar"))
-		testarossa.NoError(b, err)
+		assert.NoError(err)
 	}
 	b.StopTimer()
 }
 
 // BenchmarkDLRU_LoadLocal loads a key this replica owns (served from local memory).
 func BenchmarkDLRU_LoadLocal(b *testing.B) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 	alpha := startConn(b, ctx, "bench.load.cache.dlru")
 	defer alpha.Shutdown(ctx)
@@ -1177,18 +1180,19 @@ func BenchmarkDLRU_LoadLocal(b *testing.B) {
 
 	key := keyOwnedBy(alphaCache, "local-", alpha.ID())
 	err := alphaCache.Store(ctx, key, []byte("Bar"))
-	testarossa.NoError(b, err)
+	assert.NoError(err)
 	b.ResetTimer()
 	for b.Loop() {
 		_, ok, err := alphaCache.Load(ctx, key)
-		testarossa.NoError(b, err)
-		testarossa.True(b, ok)
+		assert.NoError(err)
+		assert.True(ok)
 	}
 	b.StopTimer()
 }
 
 // BenchmarkDLRU_LoadRemote loads a key owned by the peer (one unicast round trip).
 func BenchmarkDLRU_LoadRemote(b *testing.B) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 	alpha := startConn(b, ctx, "bench.load.cache.dlru")
 	defer alpha.Shutdown(ctx)
@@ -1202,12 +1206,12 @@ func BenchmarkDLRU_LoadRemote(b *testing.B) {
 
 	key := keyOwnedBy(alphaCache, "remote-", beta.ID())
 	err := alphaCache.Store(ctx, key, []byte("Bar"))
-	testarossa.NoError(b, err)
+	assert.NoError(err)
 	b.ResetTimer()
 	for b.Loop() {
 		_, ok, err := alphaCache.Load(ctx, key)
-		testarossa.NoError(b, err)
-		testarossa.True(b, ok)
+		assert.NoError(err)
+		assert.True(ok)
 	}
 	b.StopTimer()
 }

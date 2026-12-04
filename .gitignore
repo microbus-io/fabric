@@ -27,3 +27,4 @@ nats.creds
 .DS_Store
 
 /_*.md
+/todo

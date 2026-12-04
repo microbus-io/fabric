@@ -27,6 +27,9 @@ import (
 const claudeMarker = "**CRITICAL**: This project uses the Microbus framework. " +
 	"Read all `.md` files in `.claude/rules/` before starting any task."
 
+const codexMarker = "**CRITICAL**: This project uses the Microbus framework. " +
+	"Read `.claude/rules/codex.txt` before starting any task."
+
 // generator scaffolds a Microbus project rooted at dir.
 type generator struct {
 	root string
@@ -61,9 +64,13 @@ func (g *generator) mainPackage() error {
 	return g.prependIfMissing("main/env.yaml", "MICROBUS_DEPLOYMENT: LOCAL\n", "MICROBUS_DEPLOYMENT")
 }
 
-// agentFiles writes the root CLAUDE.md.
+// agentFiles writes the root CLAUDE.md and AGENTS.md.
 func (g *generator) agentFiles() error {
-	return g.prependIfMissing("CLAUDE.md", claudeMarker+"\n", "Read all `.md` files in `.claude/rules/`")
+	err := g.prependIfMissing("CLAUDE.md", claudeMarker+"\n", "Read all `.md` files in `.claude/rules/`")
+	if err != nil {
+		return err
+	}
+	return g.prependIfMissing("AGENTS.md", codexMarker+"\n", ".claude/rules/codex.txt")
 }
 
 // configFiles writes config.yaml and config.local.yaml.

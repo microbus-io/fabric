@@ -33,7 +33,7 @@ and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration 
 `genservice` checks a few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return
 an error with its `yield` (9), and needs a column added to the foreman's existing databases (10).
 `Application.AddAndStartup` is removed (11), and so are the distributed cache's `SetOffloadDuration` and
-`OffloadDuration` (12).
+`OffloadDuration` (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -378,3 +378,25 @@ Delete each call to `SetOffloadDuration`, with the error check that follows it, 
 `err = svc.DistribCache().SetOffloadDuration(time.Second)` and its `if err != nil` block. A call to `OffloadDuration`
 read a value that nothing used any more: delete the code that reads it, and tell the user if it fed anything other
 than a log line or a test assertion. A match on anything other than a distributed cache is unrelated: leave it.
+
+### 13. Point Codex to Its Guide in `AGENTS.md` (Scripted)
+
+This release ships `.claude/rules/codex.txt`, which tells Codex where a Microbus project keeps its `CLAUDE.md` files,
+rules and skills. Codex reads `AGENTS.md` rather than `CLAUDE.md`, so `geninit` now starts a project's `AGENTS.md`
+with a line pointing to the guide. Add that line to this project by running the script from the project root, the
+directory that contains `go.mod`:
+
+```bash
+line='**CRITICAL**: This project uses the Microbus framework. '\
+'Read `.claude/rules/codex.txt` before starting any task.'
+if [ ! -e AGENTS.md ]; then
+  printf '%s\n' "$line" > AGENTS.md
+elif ! grep -qF '.claude/rules/codex.txt' AGENTS.md; then
+  tmp=$(mktemp) && { printf '%s\n' "$line"; cat AGENTS.md; } > "$tmp" && cat "$tmp" > AGENTS.md
+  rm -f "$tmp"
+fi
+```
+
+The script creates `AGENTS.md` if the project has none, and otherwise keeps its content below the new line. It writes
+through a symlink rather than replacing it, so a project whose `AGENTS.md` links to `CLAUDE.md` gets the line at the
+top of `CLAUDE.md`.

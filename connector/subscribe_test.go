@@ -1062,11 +1062,12 @@ func TestConnector_SubscriptionTimeBudgetReject(t *testing.T) {
 }
 
 func BenchmarkConnection_AckRequest(b *testing.B) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 	// Startup the microservices
 	con := New("ack.request.connector")
 	err := con.Startup(ctx)
-	testarossa.NoError(b, err)
+	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
 	req, _ := http.NewRequest("POST", "https://nowhere/", strings.NewReader(utils.RandomIdentifier(16*1024)))
@@ -2414,9 +2415,10 @@ func TestConnector_UnsignedTokenDeploymentGate(t *testing.T) {
 // TESTING.
 func TestConnector_VerifyTokenRejections(t *testing.T) {
 	t.Parallel()
+	assert := testarossa.For(t)
 
 	pub25519, priv25519, err := ed25519.GenerateKey(rand.Reader)
-	testarossa.NoError(t, err)
+	assert.NoError(err)
 	signedWithKid := func(method jwt.SigningMethod, key any, kid string, claims jwt.MapClaims) string {
 		claims["iss"] = "https://access.token.core"
 		token := jwt.NewWithClaims(method, claims)
@@ -2424,7 +2426,7 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 			token.Header["kid"] = kid
 		}
 		s, err := token.SignedString(key)
-		testarossa.NoError(t, err)
+		assert.NoError(err)
 		return s
 	}
 	signed := func(method jwt.SigningMethod, key any, claims jwt.MapClaims) string {
@@ -2432,7 +2434,7 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 	}
 	unsigned := func(claims jwt.MapClaims) string {
 		s, err := jwt.NewWithClaims(jwt.SigningMethodNone, claims).SignedString(jwt.UnsafeAllowNoneSignatureType)
-		testarossa.NoError(t, err)
+		assert.NoError(err)
 		return s
 	}
 	past := time.Now().Add(-time.Minute).Unix()
@@ -2531,8 +2533,9 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 }
 
 func BenchmarkConnector_VerifyToken(b *testing.B) {
+	assert := testarossa.For(b)
 	pub25519, priv25519, err := ed25519.GenerateKey(rand.Reader)
-	testarossa.NoError(b, err)
+	assert.NoError(err)
 	con := New("verify.token.connector")
 	con.actorKeys = keystore.New(
 		func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
@@ -2552,7 +2555,7 @@ func BenchmarkConnector_VerifyToken(b *testing.B) {
 	})
 	token.Header["kid"] = "kid1"
 	signed, err := token.SignedString(priv25519)
-	testarossa.NoError(b, err)
+	assert.NoError(err)
 
 	cases := []struct {
 		name           string

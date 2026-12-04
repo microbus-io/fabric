@@ -129,8 +129,9 @@ func goLauncher(ctx context.Context, f func(ctx context.Context) error) error {
 }
 
 func newPublicKey(t *testing.T) ed25519.PublicKey {
+	assert := testarossa.For(t)
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	testarossa.NoError(t, err)
+	assert.NoError(err)
 	return pub
 }
 

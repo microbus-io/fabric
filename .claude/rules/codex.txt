@@ -1,0 +1,38 @@
+# Codex project guidance
+
+Read the root `CLAUDE.md` before starting repository work. Before inspecting or editing files in a directory, check
+that directory and its ancestors within the repository for `CLAUDE.md` files. Read the applicable instructions and
+design sections, and repeat the check when entering a new directory.
+
+Keep shared project and package guidance in `CLAUDE.md` so Codex and Claude Code can both use it. Update the relevant
+`CLAUDE.md` when a change affects documented behavior, invariants, or conventions. Put new package guidance in that
+package's `CLAUDE.md`.
+
+In a Microbus application, `main/main.go` shows how the application is assembled. Each microservice's
+`manifest.yaml` shows what it exposes.
+
+## Finding project skills
+
+Before starting a task, list the available skill files and their descriptions from the repository root.
+
+```sh
+rg --files --hidden .claude/skills -g SKILL.md
+rg --hidden -n '^description:' .claude/skills -g SKILL.md
+```
+
+If `rg` is not installed, list them with another tool, such as `find` and `grep`, or `Get-ChildItem` and
+`Select-String` in PowerShell.
+
+Microbus skills live in `.claude/skills/microbus/`, and Python-backed microservice skills live in
+`.claude/skills/python/`. Use the `description` in each skill's YAML front matter to choose the relevant workflow.
+Read and follow its `SKILL.md`, including references to other skills, rules, and templates. When a step calls for
+a Claude Code-specific tool, use the equivalent Codex tool or shell command.
+
+## Finding project rules
+
+List the files in `.claude/rules/` to find the shared rules, both `.md` and `.txt` files. For work on applications
+or microservices built with Microbus, read `.claude/rules/microbus.md` and follow its references to the rules that
+apply to your task, including those for authentication, SQL, workflows, and Python.
+
+If a downstream project has no `.claude/skills/` directory, use the skills under `.claude/skills/` in the Microbus
+module directory reported by `go list -m -f '{{.Dir}}' github.com/microbus-io/fabric`.

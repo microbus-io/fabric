@@ -268,6 +268,7 @@ func BenchmarkConnector_EchoSerial(b *testing.B) {
 
 			for _, kb := range []int{0, 1, 16, 256, 1024 - 64} {
 				b.Run(strconv.Itoa(kb)+"KB", func(b *testing.B) {
+					assert := testarossa.For(b)
 					errCount.Store(0)
 					echoCount.Store(0)
 					var payload []byte
@@ -288,8 +289,8 @@ func BenchmarkConnector_EchoSerial(b *testing.B) {
 						}
 					}
 					b.StopTimer()
-					testarossa.Zero(b, errCount.Load())
-					testarossa.Equal(b, b.N, int(echoCount.Load()))
+					assert.Zero(errCount.Load())
+					assert.Equal(b.N, int(echoCount.Load()))
 				})
 			}
 
@@ -410,6 +411,7 @@ func BenchmarkConnector_SerialChain(b *testing.B) {
 }
 
 func serialChain(b *testing.B, payloadSize int) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 
 	// Create the microservice
@@ -466,8 +468,8 @@ func serialChain(b *testing.B, payloadSize int) {
 		}
 	}
 	b.StopTimer()
-	testarossa.Zero(b, errCount.Load())
-	testarossa.Equal(b, b.N, int(echoCount.Load()))
+	assert.Zero(errCount.Load())
+	assert.Equal(b.N, int(echoCount.Load()))
 }
 
 func BenchmarkConnector_EchoParallelNATS(b *testing.B) {
@@ -539,6 +541,7 @@ func BenchmarkConnector_EchoParallelShortCircuit(b *testing.B) {
 }
 
 func echoParallel(b *testing.B, concurrency int, payloadSize int) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 	if concurrency <= 0 || concurrency > b.N {
 		concurrency = b.N
@@ -603,8 +606,8 @@ func echoParallel(b *testing.B, concurrency int, payloadSize int) {
 	}
 	wg.Wait()
 	b.StopTimer()
-	testarossa.Zero(b, errCount.Load())
-	testarossa.Equal(b, b.N, int(echoCount.Load()))
+	assert.Zero(errCount.Load())
+	assert.Equal(b.N, int(echoCount.Load()))
 }
 
 func BenchmarkConnector_EchoParallelHTTP(b *testing.B) {
@@ -635,6 +638,7 @@ func BenchmarkConnector_EchoParallelHTTP(b *testing.B) {
 }
 
 func echoParallelHTTP(b *testing.B, concurrency int, payloadSize int) {
+	assert := testarossa.For(b)
 	ctx := context.Background()
 	if concurrency <= 0 || concurrency > b.N {
 		concurrency = b.N
@@ -691,8 +695,8 @@ func echoParallelHTTP(b *testing.B, concurrency int, payloadSize int) {
 	}
 	wg.Wait()
 	b.StopTimer()
-	testarossa.Zero(b, errCount.Load())
-	testarossa.Equal(b, b.N, int(echoCount.Load()))
+	assert.Zero(errCount.Load())
+	assert.Equal(b.N, int(echoCount.Load()))
 }
 
 func TestConnector_EchoParallelCapacity(t *testing.T) {
