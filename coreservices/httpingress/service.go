@@ -123,7 +123,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	)
 
 	// Setup the middleware chain
-	svc.handler = svc.serveHTTP
+	svc.handler = svc.serveInternal
 	mwHandlers := svc.Middleware().Handlers()
 	for h := len(mwHandlers) - 1; h >= 0; h-- {
 		svc.handler = mwHandlers[h](svc.handler)
@@ -515,19 +515,9 @@ func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, e
 	return true, errors.Trace(err)
 }
 
-// ServeHTTP forwards incoming HTTP requests to the appropriate microservice.
-// An incoming request http://localhost:8080/echo.example/echo is forwarded to
-// the microservice at https://echo.example/echo .
-// ServeHTTP implements the http.Handler interface
+// ServeHTTP implements the http.Handler interface of the listeners, tracing and metering each request.
+// It serves a WebSocket upgrade with serveWebSocket when WebSockets are enabled, and any other request with serveHTTP.
 func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if socketHeaderHas(r.Header, "Upgrade", "websocket") {
-		svc.serveWebSocket(w, r)
-		return
-	}
-	svc.serveIncoming(w, r)
-}
-
-func (svc *Service) serveIncoming(w http.ResponseWriter, r *http.Request) {
 	ctx := svc.Lifetime()
 	if r.Context().Value(socketMetadataKey{}) != nil {
 		ctx = r.Context()
@@ -582,32 +572,25 @@ func (svc *Service) serveIncoming(w http.ResponseWriter, r *http.Request) {
 	ctx = frame.ContextWithFrameOf(ctx, r)
 	r = r.WithContext(ctx)
 
-	ww := httpx.NewResponseRecorder() // This recorder allows modifying the response after it was written
-	printError := func(err error) {
-		failing := func(http.ResponseWriter, *http.Request) error { return err }
-		_ = middleware.ErrorPrinter(svc.redactErrors)(failing)(ww, r)
-	}
+	var statusCode, bodyBytes int
 	var err error
 	if refusal != nil {
-		printError(refusal)
+		statusCode, bodyBytes = svc.writeError(w, r, refusal)
 	} else {
 		returned := false
-		err = errors.CatchPanic(func() error {
-			err := svc.handler(ww, r)
+		err = errors.CatchPanic(func() (err error) {
+			if svc.WebSockets() && isSocketUpgrade(r) {
+				statusCode, bodyBytes, err = svc.serveWebSocket(w, r)
+			} else {
+				statusCode, bodyBytes, err = svc.serveHTTP(w, r)
+			}
 			returned = true
 			return err
 		})
 		if !returned {
 			// A panic left the response unwritten, so print the error as the ErrorPrinter middleware does
 			svc.LogError(ctx, "Serving request", "error", err)
-			ww.Clear()
-			printError(err)
-		} else if statusCode := ww.StatusCode(); statusCode < 200 || statusCode > 999 {
-			// Not a status of a final response, or one that net/http panics on
-			invalid := errors.New("invalid status code %d", statusCode)
-			svc.LogError(ctx, "Serving request", "error", invalid)
-			ww.Clear()
-			printError(invalid)
+			statusCode, bodyBytes = svc.writeError(w, r, err)
 		}
 	}
 	if err != nil {
@@ -615,17 +598,11 @@ func (svc *Service) serveIncoming(w http.ResponseWriter, r *http.Request) {
 		span.SetError(err)
 	} else {
 		// OpenTelemetry: record the status code
-		span.SetOK(ww.StatusCode())
+		span.SetOK(statusCode)
 	}
-	if refusal == nil && (err != nil || ww.StatusCode() >= 500) {
+	if refusal == nil && (err != nil || statusCode >= 500) {
 		svc.ForceTrace(ctx)
 	}
-	res := ww.Result()
-	if res.ContentLength == 0 && r.Method != http.MethodHead {
-		// A length declared without a body would break the response, which net/http would end without the body
-		res.Header.Del("Content-Length")
-	}
-	_ = httpx.Copy(w, res)
 
 	// Meter
 	errLabel := "OK"
@@ -639,18 +616,18 @@ func (svc *Service) serveIncoming(w http.ResponseWriter, r *http.Request) {
 		"name", "ServeHTTP",
 		"port", port,
 		"method", method,
-		"code", ww.StatusCode(),
+		"code", statusCode,
 		"feature", "ingress",
 		"error", errLabel,
 	)
 	_ = svc.RecordHistogram(
 		ctx,
 		"microbus_server_response_body_bytes",
-		float64(ww.ContentLength()),
+		float64(bodyBytes),
 		"name", "ServeHTTP",
 		"port", port,
 		"method", method,
-		"code", ww.StatusCode(),
+		"code", statusCode,
 		"feature", "ingress",
 		"error", errLabel,
 	)
@@ -724,11 +701,50 @@ func requestSpanName(deployment string, port string, path string) string {
 	return ":" + port
 }
 
-// serveHTTP forwards incoming HTTP requests to the appropriate microservice on NATS.
+// serveHTTP runs a request through the middleware chain, which ends at serveInternal.
+// It returns the status code and the size of the body it wrote.
+func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
+	ww := httpx.NewResponseRecorder() // This recorder allows modifying the response after it was written
+	err = svc.handler(ww, r)
+	statusCode, bodyBytes = svc.writeRecorded(w, r, ww)
+	return statusCode, bodyBytes, err // No trace
+}
+
+// writeRecorded sends a recorded response to the client, and reports the status and the size of the body it sent. A
+// response with an invalid status is replaced with a 500.
+func (svc *Service) writeRecorded(
+	w http.ResponseWriter, r *http.Request, ww *httpx.ResponseRecorder,
+) (statusCode int, bodyBytes int) {
+	statusCode = ww.StatusCode()
+	if statusCode < 200 || statusCode > 999 {
+		// Not a status of a final response, or one that net/http panics on
+		err := errors.New("invalid status code %d", statusCode)
+		svc.LogError(r.Context(), "Serving request", "error", err)
+		return svc.writeError(w, r, err)
+	}
+	res := ww.Result()
+	if res.ContentLength == 0 && r.Method != http.MethodHead {
+		// A length declared without a body would break the response, which net/http would end without the body
+		res.Header.Del("Content-Length")
+	}
+	_ = httpx.Copy(w, res)
+	return statusCode, ww.ContentLength()
+}
+
+// writeError answers a request with an error, as the ErrorPrinter middleware does.
+func (svc *Service) writeError(w http.ResponseWriter, r *http.Request, err error) (statusCode int, bodyBytes int) {
+	ww := httpx.NewResponseRecorder()
+	failing := func(http.ResponseWriter, *http.Request) error { return err }
+	_ = middleware.ErrorPrinter(svc.redactErrors)(failing)(ww, r)
+	_ = httpx.Copy(w, ww.Result())
+	return ww.StatusCode(), ww.ContentLength()
+}
+
+// serveInternal forwards a request to the appropriate microservice over the bus.
 // An incoming request http://localhost:8080/echo.example/echo is forwarded to
 // the microservice at https://echo.example/echo .
-// serveHTTP is the innermost handler of the middleware chain.
-func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
+// It is the innermost handler of the middleware chain.
+func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 
 	// Use the first segment of the path as the hostname to contact

@@ -422,7 +422,7 @@ func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMe
 	r.TLS = s.upgrade.TLS
 	ctx = context.WithValue(ctx, socketMetadataKey{}, &socketMetadata{id: s.info.ID})
 	recorder := httpx.NewResponseRecorder()
-	s.svc.serveIncoming(recorder, r.WithContext(ctx))
+	s.svc.ServeHTTP(recorder, r.WithContext(ctx))
 	res := recorder.Result()
 	if res.StatusCode < 200 {
 		return socketReply(m.id, http.StatusBadGateway, nil, nil)

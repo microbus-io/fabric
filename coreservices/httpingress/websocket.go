@@ -32,7 +32,9 @@ import (
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
+	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"golang.org/x/net/http/httpguts"
 )
 
 const (
@@ -51,7 +53,7 @@ var socketSubscriptions = []string{
 
 // isSocketUpgrade reports whether r asks to upgrade to a WebSocket.
 func isSocketUpgrade(r *http.Request) bool {
-	return socketHeaderHas(r.Header, "Upgrade", "websocket")
+	return httpguts.HeaderValuesContainsToken(r.Header.Values("Upgrade"), "websocket")
 }
 
 // socketAcceptance reports whether the upgrade endpoint accepted the connection, and the labels it assigned.
@@ -79,28 +81,15 @@ func socketAcceptance(res *http.Response, connID string) (labels map[string][]st
 	return labels, true
 }
 
-func socketHeaderHas(h http.Header, name, token string) bool {
-	for _, value := range h.Values(name) {
-		for item := range strings.SplitSeq(value, ",") {
-			if strings.EqualFold(strings.TrimSpace(item), token) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) {
-	if !svc.WebSockets() {
-		http.NotFound(w, r)
-		return
-	}
+// serveWebSocket runs an upgrade through the middleware chain to the upgrade endpoint and, if it accepts, upgrades the
+// connection. It returns the status code and the size of the body it wrote.
+func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (statusCode int, bodyBytes int, err error) {
 	key, keyErr := base64.StdEncoding.DecodeString(r.Header.Get("Sec-WebSocket-Key"))
 	if r.Method != http.MethodGet || r.ProtoMajor != 1 || r.ProtoMinor != 1 ||
-		!socketHeaderHas(r.Header, "Connection", "upgrade") || r.Header.Get("Sec-WebSocket-Version") != "13" ||
+		!httpguts.HeaderValuesContainsToken(r.Header.Values("Connection"), "upgrade") ||
+		r.Header.Get("Sec-WebSocket-Version") != "13" ||
 		keyErr != nil || len(key) != 16 || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-		http.Error(w, "invalid WebSocket upgrade", http.StatusBadRequest)
-		return
+		return refuseUpgrade(w, http.StatusBadRequest, "invalid WebSocket upgrade")
 	}
 	protocolRequested := false
 	for _, value := range r.Header.Values("Sec-WebSocket-Protocol") {
@@ -111,40 +100,37 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !protocolRequested {
-		http.Error(w, "WebSocket subprotocol required", http.StatusBadRequest)
-		return
+		return refuseUpgrade(w, http.StatusBadRequest, "WebSocket subprotocol required")
 	}
 	catalog := svc.sockets.Load()
 	if catalog == nil || catalog.isStopping() {
-		http.Error(w, "WebSocket connection unavailable", http.StatusServiceUnavailable)
-		return
+		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
 
 	handshake, cancel := context.WithTimeout(r.Context(), socketHandshakeTimeout)
 	defer cancel()
 	metadata := &socketMetadata{id: svc.ID() + "-" + randomSocketSuffix()}
 	connect := r.Clone(context.WithValue(handshake, socketMetadataKey{}, metadata))
+	// The frame must be the clone's, whose headers the middleware sanitizes, not the original's
+	connect = connect.WithContext(frame.ContextWithFrameOf(connect.Context(), connect))
 	connect.Header.Del("Accept-Encoding")
 	recorded := httpx.NewResponseRecorder()
-	svc.serveIncoming(recorded, connect)
+	err = svc.handler(recorded, connect)
 	res := recorded.Result()
 	labels, accepted := socketAcceptance(res, metadata.id)
 	switch {
 	case accepted:
 	case res.StatusCode < http.StatusOK:
-		http.Error(w, "upgrade endpoint answered "+strconv.Itoa(res.StatusCode), http.StatusBadGateway)
-		return
+		return refuseUpgrade(w, http.StatusBadGateway, "upgrade endpoint answered "+strconv.Itoa(res.StatusCode))
 	default:
 		_ = httpx.Copy(w, res)
-		return
+		return res.StatusCode, recorded.ContentLength(), err // No trace
 	}
 	if handshake.Err() != nil {
-		http.Error(w, "WebSocket upgrade timed out", http.StatusGatewayTimeout)
-		return
+		return refuseUpgrade(w, http.StatusGatewayTimeout, "WebSocket upgrade timed out")
 	}
 	if validateSocketLabels(labels) != nil {
-		http.Error(w, "invalid WebSocket labels", http.StatusBadGateway)
-		return
+		return refuseUpgrade(w, http.StatusBadGateway, "invalid WebSocket labels")
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
@@ -152,7 +138,8 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 		InsecureSkipVerify: true, // Origin was checked against ingress's credentialed CORS allowlist
 	})
 	if err != nil {
-		return
+		// Accept has answered the client itself
+		return http.StatusInternalServerError, 0, errors.Trace(err)
 	}
 	ctx, stop := context.WithCancel(svc.Lifetime())
 	authorizationCookie, _ := r.Cookie("Authorization")
@@ -168,9 +155,16 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	if !catalog.add(socket) {
 		socket.terminate("drain")
-		return
+		return http.StatusSwitchingProtocols, 0, nil
 	}
 	go socket.run()
+	return http.StatusSwitchingProtocols, 0, nil
+}
+
+// refuseUpgrade answers an upgrade with an error status and reports what it wrote.
+func refuseUpgrade(w http.ResponseWriter, statusCode int, message string) (int, int, error) {
+	http.Error(w, message, statusCode)
+	return statusCode, len(message) + 1, nil // http.Error appends a newline
 }
 
 func randomSocketSuffix() string {

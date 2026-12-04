@@ -448,21 +448,22 @@ a WebSocket, and a non-browser client can send any `Origin` anyway.
 
 `ServeHTTP` is the only place that recovers a panic. A panic in the middleware chain unwinds past `ErrorPrinter`
 and the `Logger` middleware, so `ServeHTTP` logs it and writes the `500` itself, through an `ErrorPrinter` made for
-the purpose, so the client gets the same JSON and the same redaction as for any other error, rather than an empty
-`200`. It writes only when its own call panicked: an error that the chain returns has already been answered.
+the purpose, so the client gets the same JSON and the same redaction as for any other error. It writes only when its
+own call panicked: a returned error has already been answered, by `ErrorPrinter`, by the endpoint's answer to an
+upgrade, or by `websocket.Accept`, and a second write would add a response to it.
 
 It also replaces a response whose status is outside 200 to 999 with a `500`, such as the `0` of a failed call that a
 microservice passed on. `net/http` panics on most of those, after the point where `ServeHTTP` recovers one, so the
 client would get a closed connection and the metrics would miss the request (`TestHTTPIngress_InvalidStatusCode`).
 `ErrorPrinter` does the same for the status of an error.
 
-The trace is forced on a panic and on any 5xx from the middleware chain, which covers the server errors the ingress
-answers itself, such as a failed token exchange. It is not forced on a 4xx: the ingress's requests come from outside,
-and a client could otherwise set off a broadcast to every microservice at will, for instance with ack timeouts to
-hostnames that do not exist. A microservice that fails downstream forces its own trace, which brings in the
-ingress's spans. The `error` attribute of the request metrics stays `OK` for an error that `ErrorPrinter` answered, as
-the connector's does for a status a handler wrote, so a downstream failure is counted once, by the microservice that
-failed, and `ERROR` marks a failure of the ingress itself.
+The trace is forced on a panic and on any 5xx from the middleware chain or the WebSocket edge, which covers the server
+errors the ingress answers itself, such as a failed token exchange or the edge's refusals of an upgrade. It is not
+forced on a 4xx: the ingress's requests come from outside, and a client could otherwise set off a broadcast to every
+microservice at will, for instance with ack timeouts to hostnames that do not exist. A microservice that fails
+downstream forces its own trace, which brings in the ingress's spans. The `error` attribute of the request metrics stays
+`OK` for an error that `ErrorPrinter` answered, as the connector's does for a status a handler wrote, so a downstream
+failure is counted once, by the microservice that failed, and `ERROR` marks a failure of the ingress itself.
 
 ### A time budget that runs out behind the ingress is a `504`
 
@@ -736,7 +737,9 @@ endpoint of the application. It accepts by echoing the connection ID in an `acce
 initial labels with a `labels` output of type `map[string]string`, and declines with an error, such as a `401` from
 its `requiredClaims`. The edge reads the recorded answer: an acceptance completes the handshake, a 1xx becomes a
 `502`, and anything else reaches the client as it is, so the client's handshake fails on a status other than `101`.
-The upgraded connection and label index belong to the ingress replica.
+The upgraded connection and label index belong to the ingress replica. With `WebSockets` off, an upgrade request is
+served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake fails on
+the answer.
 
 The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a
 1xx response no body, so labels in the body of a `101` would survive within one process, where the response passes
@@ -746,6 +749,13 @@ would control nothing, since a client could dial any public endpoint instead, an
 sockets across the whole application. Echoing the connection ID rather than returning `true` binds the acceptance to
 this upgrade: no endpoint produces a 128-bit random ID by coincidence, a stale or cached answer to another upgrade
 does not match, and only an endpoint that read the ID from the frame can accept.
+
+`ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets: `101` for an
+accepted upgrade, or the edge's own refusal. `serveWebSocket` runs the chain on a clone of the request, so the socket's
+snapshot of the upgrade keeps the headers the client sent, and it gives the clone a context with the clone's own frame.
+`ServeHTTP` puts the original request's frame in the context, and `Publish` copies the actor, the baggage and the
+`X-Forwarded-*` headers from the context's frame, so a clone left with that context would carry the client's own
+headers past the middleware that strips and rewrites them.
 
 The answer is read at the edge rather than translated into a `101` by a middleware. The edge, outside the chain,
 needs the labels, and a middleware can hand them out only through a side channel in the context or by re-encoding

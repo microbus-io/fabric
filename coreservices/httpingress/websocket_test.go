@@ -35,8 +35,9 @@ func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 	f := newSocketFixture(t, false)
 	options := &websocket.DialOptions{Subprotocols: []string{httpingressapi.WebSocketProtocol}}
 	target := f.base + "/socket.fixture/connect"
+	// With WebSockets off, an upgrade is served as an ordinary request, and the handshake fails on its answer
 	_, res, err := websocket.Dial(f.ctx, target, options)
-	if err == nil || res.StatusCode != 404 {
+	if err == nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("disabled upgrade: %v, %v", res, err)
 	}
 	err = f.svc.SetWebSockets(true)
