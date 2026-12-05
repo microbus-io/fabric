@@ -183,9 +183,10 @@ configs:
     callback: true
   WebSocketsEnabled:
     signature: WebSocketsEnabled() (value bool)
-    description: WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners.
+    description: WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.
     validation: bool
     default: "false"
+    callback: true
 
 functions:
   WSFind:

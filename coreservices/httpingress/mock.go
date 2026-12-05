@@ -45,6 +45,7 @@ type Mock struct {
 	mockOnChangedWriteTimeout                 func(ctx context.Context) (err error)                                                                    // MARKER: WriteTimeout
 	mockOnChangedReadHeaderTimeout            func(ctx context.Context) (err error)                                                                    // MARKER: ReadHeaderTimeout
 	mockOnChangedBlockedPaths                 func(ctx context.Context) (err error)                                                                    // MARKER: BlockedPaths
+	mockOnChangedWebSocketsEnabled            func(ctx context.Context) (err error)                                                                    // MARKER: WebSocketsEnabled
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -293,6 +294,20 @@ func (svc *Mock) MockOnChangedBlockedPaths(handler func(ctx context.Context) (er
 func (svc *Mock) OnChangedBlockedPaths(ctx context.Context) (err error) { // MARKER: BlockedPaths
 	if svc.mockOnChangedBlockedPaths != nil {
 		err = svc.mockOnChangedBlockedPaths(ctx)
+	}
+	return errors.Trace(err)
+}
+
+// MockOnChangedWebSocketsEnabled sets up a mock handler for OnChangedWebSocketsEnabled.
+func (svc *Mock) MockOnChangedWebSocketsEnabled(handler func(ctx context.Context) (err error)) *Mock { // MARKER: WebSocketsEnabled
+	svc.mockOnChangedWebSocketsEnabled = handler
+	return svc
+}
+
+// OnChangedWebSocketsEnabled executes the mock handler.
+func (svc *Mock) OnChangedWebSocketsEnabled(ctx context.Context) (err error) { // MARKER: WebSocketsEnabled
+	if svc.mockOnChangedWebSocketsEnabled != nil {
+		err = svc.mockOnChangedWebSocketsEnabled(ctx)
 	}
 	return errors.Trace(err)
 }

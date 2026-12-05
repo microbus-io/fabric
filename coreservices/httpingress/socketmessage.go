@@ -51,7 +51,8 @@ type socketMessage struct {
 func parseSocketMessage(data []byte) (*socketMessage, error) {
 	end := bytes.Index(data, []byte("\r\n\r\n"))
 	first := bytes.Index(data, []byte("\r\n"))
-	if end < 0 || end > socketHeaderLimit || first < 0 || bytes.ContainsAny(data[:first], "\r\n") {
+	// The header block, start line and blank line included, is at most socketHeaderLimit
+	if end < 0 || end+4 > socketHeaderLimit || first < 0 || bytes.ContainsAny(data[:first], "\r\n") {
 		return nil, errors.New("invalid WebSocket message headers")
 	}
 	headerBytes := data[:end+4]
@@ -156,7 +157,7 @@ func (m *socketMessage) writeHead(output *bytes.Buffer, header http.Header) erro
 	if err != nil {
 		return errors.Trace(err)
 	}
-	if output.Len() > socketHeaderLimit {
+	if output.Len()+2 > socketHeaderLimit {
 		return errors.New("WebSocket message headers are too large", http.StatusRequestHeaderFieldsTooLarge)
 	}
 	output.WriteString("\r\n")

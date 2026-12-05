@@ -225,8 +225,11 @@ func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
 				}
 				encoded := true
 				for index := 1; index <= count; index++ {
-					_, err = m.encode(index)
+					block, err := m.encode(index)
 					encoded = encoded && err == nil
+					if err == nil && len(*block) > socketChunkBytes+socketHeaderLimit {
+						t.Fatalf("chunk %d of %d is %d bytes, over the message limit", index, count, len(*block))
+					}
 				}
 				if checked != encoded {
 					t.Fatalf("%q with %d body bytes and %d pad bytes: checked %v, encoded %v",
@@ -320,6 +323,22 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	m := f.read(conn)
 	if m.host != id || m.h.Get("Authorization") != "" || m.h.Get("Cookie") != "" || m.h.Get("X-Custom") != "kept" {
 		t.Fatalf("request to the client: %+v", m)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.requireResult(call, 200, "ok")
+
+	// A request without a method is a GET, as in net/http, and a host in capitals reaches the same connection
+	req = &http.Request{
+		URL:    &url.URL{Path: "/no-method"},
+		Header: make(http.Header),
+	}
+	go func() {
+		res, err := f.api.ForHost(strings.ToUpper(host)).Do(f.ctx, req)
+		call <- socketCallResult{res, err}
+	}()
+	m = f.read(conn)
+	if m.method != http.MethodGet || m.path != "/no-method" {
+		t.Fatalf("request without a method: %+v", m)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
 	f.requireResult(call, 200, "ok")

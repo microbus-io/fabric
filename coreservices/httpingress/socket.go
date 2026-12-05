@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -42,6 +43,7 @@ type socket struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}
+	closing atomic.Bool // A close has begun, so the catalog no longer reports the connection
 
 	mu       sync.Mutex
 	reason   string
@@ -59,12 +61,38 @@ func (s *socket) terminate(reason string) {
 		return
 	}
 	s.reason = reason
+	s.closing.Store(true)
 	s.cancel()
 	conn := s.conn
 	s.mu.Unlock()
 	if conn != nil {
 		_ = conn.CloseNow()
 	}
+}
+
+// closeWith closes the connection with a close frame of the given status, telling the client that the close is
+// deliberate, and records the reason. Only the first reason is kept. The close completes in the background, once the
+// client answers with its own close frame, or after the WebSocket library's timeout if it does not.
+func (s *socket) closeWith(reason string, status websocket.StatusCode) {
+	s.mu.Lock()
+	if s.reason != "" {
+		s.mu.Unlock()
+		return
+	}
+	s.reason = reason
+	s.closing.Store(true)
+	conn := s.conn
+	s.mu.Unlock()
+	if conn == nil {
+		// attach closes the connection once the handshake completes
+		s.cancel()
+		return
+	}
+	go func() {
+		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
+		_ = conn.Close(status, reason)
+		s.cancel()
+	}()
 }
 
 // attach gives the socket the connection that the handshake accepted. A socket terminated during the handshake closes
@@ -113,7 +141,7 @@ func (s *socket) drain() {
 // run serves the connection until it closes, then removes it from the catalog. It reads on the calling goroutine,
 // and writes and pings on goroutines of its own.
 func (s *socket) run() {
-	s.conn.SetReadLimit(int64(socketChunkBytes + socketHeaderLimit + 4))
+	s.conn.SetReadLimit(int64(socketChunkBytes + socketHeaderLimit))
 	var tasks sync.WaitGroup
 	tasks.Go(s.writeLoop)
 	tasks.Go(s.pingLoop)
@@ -171,7 +199,7 @@ func (s *socket) writeLoop() {
 			drained := s.draining && len(s.pending) == 0
 			s.mu.Unlock()
 			if drained {
-				s.terminate("drain")
+				s.closeWith("drain", websocket.StatusGoingAway)
 				return
 			}
 			select {

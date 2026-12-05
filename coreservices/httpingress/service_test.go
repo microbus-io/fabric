@@ -4113,3 +4113,7 @@ func TestHTTPIngress_WSClose(t *testing.T) { // MARKER: WSClose
 	*/
 	testWebSocketCatalog(t, "close")
 }
+
+func TestHTTPIngress_OnChangedWebSocketsEnabled(t *testing.T) { // MARKER: WebSocketsEnabled
+	testWebSocketsDisabled(t)
+}

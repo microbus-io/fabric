@@ -87,7 +87,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		c(f.svc)
 	}
 	err = f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
-		// Answers as a functional endpoint with acceptWebSocketUpgrade and labels outputs would
+		// Answers as a functional endpoint with a nonce input and nonceEcho and labels outputs would
 		for _, name := range []string{"Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version"} {
 			if r.Header.Get(name) != "" {
 				return errors.New("upgrade header '%s' reached the endpoint", name, http.StatusBadRequest)
@@ -100,8 +100,8 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		}
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{
-			"acceptWebSocketUpgrade": true,
-			"labels":                 labels,
+			"nonceEcho": r.URL.Query().Get("nonce"),
+			"labels":    labels,
 		})
 	}, sub.At("GET", "/connect"), sub.Web())
 	if err != nil {
@@ -110,9 +110,18 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	err = f.gateway.Subscribe("ConnectDeclined", func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{
-			"acceptWebSocketUpgrade": false,
+			"labels": map[string]string{"audience": "fixture"},
 		})
 	}, sub.At("GET", "/connect-declined"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.gateway.Subscribe("Reflect", func(w http.ResponseWriter, r *http.Request) error {
+		// Serves content the client chose, as a file download or a document store does
+		w.Header().Set("Content-Type", "text/plain")
+		_, err := w.Write([]byte(r.URL.Query().Get("content")))
+		return err
+	}, sub.At("GET", "/reflect"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,7 +246,7 @@ func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 		f.t.Fatalf("upgrade: %v, response %v", err, res)
 	}
 	f.t.Cleanup(func() { conn.CloseNow() })
-	conn.SetReadLimit(socketChunkBytes + socketHeaderLimit + 4)
+	conn.SetReadLimit(socketChunkBytes + socketHeaderLimit)
 	if conn.Subprotocol() != webSocketProtocol {
 		f.t.Fatalf("upgrade headers: %v", res.Header)
 	}
@@ -249,6 +258,7 @@ func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 }
 
 type fixtureFrame struct {
+	method string
 	host   string
 	path   string
 	status int
@@ -276,7 +286,7 @@ func (f *socketFixture) read(conn *websocket.Conn) fixtureFrame {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		out.host, out.path, out.h, reader = req.Host, req.URL.RequestURI(), req.Header, req.Body
+		out.method, out.host, out.path, out.h, reader = req.Method, req.Host, req.URL.RequestURI(), req.Header, req.Body
 	}
 	out.body, err = io.ReadAll(reader)
 	if err != nil || rd.Buffered() != 0 || out.h.Get(frame.HeaderMsgId) == "" {

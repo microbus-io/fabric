@@ -741,14 +741,17 @@ proxy.
 `WebSocketsEnabled` turns on HTTP/1.1 upgrades on the same listeners that serve REST. The edge, `serveWebSocket`, owns
 the upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
 recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other
-request, to the endpoint the client dialed. That endpoint is a functional endpoint of the application. It accepts
-with an `acceptWebSocketUpgrade` output set to `true`, assigns the initial labels with a `labels` output of type
-`map[string]string`, and declines with an error, such as a `401` from its `requiredClaims`. The edge reads the
-recorded answer: an acceptance completes the handshake, a 1xx becomes a `502`, and anything else reaches the client
-as it is, so the client's handshake fails on a status other than `101`.
+request, to the endpoint the client dialed, adding a fresh random `nonce` argument. That endpoint is a functional
+endpoint of the application, e.g. `Connect(ctx, nonce string) (nonceEcho string, labels map[string]string, err
+error)`. It accepts by echoing the nonce in `nonceEcho`, assigns the initial labels, and declines with an error, such
+as a `401` from its `requiredClaims`. The edge reads the recorded answer: an answer that echoes the nonce completes the
+handshake, a 1xx becomes a `502`, and anything else reaches the client as it is, so the client's handshake fails on a
+status other than `101`. An upgrade that already carries a `nonce` argument, in any case, is refused with a `400`, so
+the argument is reserved on upgrades only, and endpoints that are not dialed for one may use the name freely.
 The upgraded connection and label index belong to the ingress replica. With `WebSocketsEnabled` off, an upgrade
 request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
-fails on the answer.
+fails on the answer. Turning it off drains the open connections, as a shutdown does, but leaves the catalog open, so
+that upgrades work again when it is turned back on.
 
 The edge adds the connection to the catalog before it accepts the upgrade, and attaches the accepted connection to the
 entry once `websocket.Accept` returns. A client acts on a connection as soon as it receives the `101`, for example by
@@ -765,13 +768,17 @@ on the calling goroutine's stack, and `OnStartup` runs on the application's goro
 
 The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a 1xx
 response no body, so labels in the body of a `101` would survive within one process, where the response passes by
-pointer, and be lost between processes over NATS. `acceptWebSocketUpgrade` is the opt-in that `101` would have been.
-Without one, every `GET` endpoint that answers `200` would accept an upgrade: `requiredClaims` on the upgrade endpoint
-would control nothing, since a client could dial any public endpoint instead, and turning on `WebSocketsEnabled` would
-open sockets across the whole application. The name is specific enough that no endpoint returns it by accident. It
-needs no binding to the particular upgrade, such as an echo of the connection ID, because the ingress calls the
-endpoint over the bus, which caches no answers, and a `202` would be no stronger, since endpoints answer it for queued
-work.
+pointer, and be lost between processes over NATS. The echoed nonce is the opt-in that `101` would have been. Without
+one, every `GET` endpoint that answers `200` would accept an upgrade: `requiredClaims` on the upgrade endpoint would
+control nothing, since a client could dial any public endpoint instead, and turning on `WebSocketsEnabled` would open
+sockets across the whole application.
+
+The opt-in must be bound to the one upgrade, which a fixed field such as `acceptWebSocketUpgrade: true`, an earlier
+design, was not. Any endpoint that serves content a client controls, a file download or a document store, could serve
+a body that accepts, with labels the client chose, so a client could catalog its connection as another user's and
+receive that user's pushes. The client never sees the nonce: the edge adds it only to the request it runs through the
+chain, after the client's own `nonce` was refused. An endpoint that echoes its query string could repeat the nonce,
+but only under the query's own key, not in the field the edge reads, since that takes knowing the value in advance.
 
 `ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets: `101` for an
 accepted upgrade, or the edge's own refusal. `serveWebSocket` runs the chain on a clone of the request, because the
@@ -947,6 +954,14 @@ The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 se
 seconds) and the drain timeout (15 minutes) are constants rather than configs, because no deployment is expected to
 tune them.
 
+A close the ingress means, a drain that has finished or a gateway's `WSClose`, sends a close frame with a status:
+`1001` going away for a drain, which asks the client to reconnect, and `1000` normal closure for `WSClose`, which asks
+it not to. A failure, a missed heartbeat or a drain forced at its deadline closes without one, which the client sees
+as `1006`, a dropped connection. The close runs on a goroutine of its own, because the WebSocket library waits up to
+five seconds for the client's own close frame, and the client sends it only while it reads. The connection's context
+is canceled only once the frame is sent, since a read whose context is canceled closes the connection without it, so
+the socket has a `closing` flag, set as the close begins, by which the catalog stops reporting the connection at once.
+
 During drain ingress declines new sends and still writes pending requests and replies. It refuses new upgrades with a
 `503`, checking before it calls the upgrade endpoint and again when it adds the connection to the catalog, before
 accepting it, since the drain may start while the endpoint is answering, and accepting the upgrade then would only close
@@ -984,7 +999,9 @@ above:
 
 - Dial the upgrade endpoint with the `microbus.v1` subprotocol, authenticating as the upgrade endpoint requires, and
   pass whatever its application needs to be found by, such as a random tab ID, in the upgrade's URL. Use a fresh tab
-  ID on every dial.
+  ID on every dial. Do not pass a `nonce` argument, which the ingress reserves on upgrades.
+- Reconnect when the connection closes with `1001` going away or drops without a close frame, but not after `1000`
+  normal closure, which a gateway sends to end the connection on purpose.
 - Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that
   stops is closed by the heartbeat.
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the

@@ -38,6 +38,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
@@ -1200,6 +1201,22 @@ func (svc *Service) WSClose(ctx context.Context, conn string) (err error) { // M
 	if err != nil {
 		return errors.Trace(err)
 	}
-	s.terminate("closed_by_gateway")
+	s.closeWith("closed_by_gateway", websocket.StatusNormalClosure)
+	return nil
+}
+
+/*
+OnChangedWebSocketsEnabled is called when the WebSocketsEnabled config property changes.
+
+WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners. Turning it off drains the open connections.
+*/
+func (svc *Service) OnChangedWebSocketsEnabled(ctx context.Context) (err error) { // MARKER: WebSocketsEnabled
+	catalog := svc.sockets.Load()
+	if catalog == nil || svc.WebSocketsEnabled() {
+		return nil
+	}
+	for _, s := range catalog.all() {
+		s.drain()
+	}
 	return nil
 }

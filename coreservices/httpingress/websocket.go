@@ -103,6 +103,11 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	if !protocolRequested {
 		return refuseUpgrade(w, http.StatusBadRequest, "WebSocket subprotocol required")
 	}
+	for name := range r.URL.Query() {
+		if strings.EqualFold(name, "nonce") {
+			return refuseUpgrade(w, http.StatusBadRequest, "the nonce argument of a WebSocket upgrade is reserved")
+		}
+	}
 	catalog := svc.sockets.Load()
 	if catalog == nil || catalog.isStopping() {
 		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
@@ -162,8 +167,8 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		InsecureSkipVerify: true, // The WebSocket middleware checked the origin
 	})
 	if err != nil {
-		// Accept has answered the client itself
-		return http.StatusInternalServerError, 0, errors.Trace(err)
+		// Accept has answered the client itself, which usually means the client left mid-handshake
+		return http.StatusBadRequest, 0, nil
 	}
 	if svc.seams.IsFault(faultPanicAfterAccept) {
 		panic("injected after the WebSocket upgrade was accepted")
@@ -175,13 +180,18 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	return http.StatusSwitchingProtocols, 0, nil
 }
 
-// callUpgradeEndpoint calls the upgrade endpoint that the client dialed, through the middleware chain, and writes its
-// answer to w. It reports whether the endpoint accepted the connection, and the labels it assigned. The answer of an
-// endpoint that declines is for the client, as is.
+// callUpgradeEndpoint calls the upgrade endpoint that the client dialed, through the middleware chain, with a fresh
+// nonce argument, and writes its answer to w. It reports whether the endpoint accepted the connection, by echoing the
+// nonce, and the labels it assigned. The answer of an endpoint that declines is for the client, as is.
 func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Request) (labels map[string][]string, accepted bool, err error) {
 	ctx, cancel := context.WithTimeout(r.Context(), socketHandshakeTimeout)
 	defer cancel()
 	connect := r.Clone(ctx)
+	nonce := utils.RandomIdentifier(32)
+	query := connect.URL.Query()
+	query.Set("nonce", nonce)
+	connect.URL.RawQuery = query.Encode()
+	connect.RequestURI = connect.URL.RequestURI()
 	// The frame must be the clone's, whose headers the middleware sanitizes, not the original's
 	connect = connect.WithContext(frame.ContextWithFrameOf(connect.Context(), connect))
 	connect.Header.Del("Accept-Encoding")
@@ -201,10 +211,10 @@ func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Reque
 		return nil, false, nil
 	}
 	var answer struct {
-		AcceptWebSocketUpgrade bool              `json:"acceptWebSocketUpgrade"`
-		Labels                 map[string]string `json:"labels"`
+		NonceEcho string            `json:"nonceEcho"`
+		Labels    map[string]string `json:"labels"`
 	}
-	if json.Unmarshal(body, &answer) != nil || !answer.AcceptWebSocketUpgrade {
+	if json.Unmarshal(body, &answer) != nil || answer.NonceEcho != nonce {
 		return nil, false, nil
 	}
 	if ctx.Err() != nil {
@@ -223,7 +233,7 @@ func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Reque
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only
 // the segments with reserved prefixes that precede the hostname.
 func socketOfHost(host string) (conn string, ok bool) {
-	hostname, _, _ := strings.Cut(host, ":")
+	hostname, _, _ := strings.Cut(strings.ToLower(host), ":")
 	for segment := range strings.SplitSeq(hostname, ".") {
 		conn, ok := strings.CutPrefix(segment, "ext-")
 		if ok {

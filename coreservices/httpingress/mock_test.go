@@ -255,4 +255,17 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("on_changed_web_sockets_enabled", func(t *testing.T) { // MARKER: WebSocketsEnabled
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockOnChangedWebSocketsEnabled(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.OnChangedWebSocketsEnabled(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
 }

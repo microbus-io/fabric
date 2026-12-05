@@ -84,7 +84,7 @@ func (c *socketCatalog) find(id string) (*socket, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.entries[id]
-	if s == nil || s.ctx.Err() != nil {
+	if s == nil || s.closing.Load() {
 		return nil, socketNotFound(id)
 	}
 	return s, nil
@@ -107,7 +107,7 @@ func (c *socketCatalog) get(id string) (httpingressapi.WSConn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.entries[id]
-	if s == nil || s.ctx.Err() != nil {
+	if s == nil || s.closing.Load() {
 		return httpingressapi.WSConn{}, socketNotFound(id)
 	}
 	return cloneSocketInfo(s.info), nil
@@ -157,7 +157,7 @@ func (c *socketCatalog) update(id string, add, remove map[string][]string) error
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.entries[id]
-	if s == nil || s.ctx.Err() != nil {
+	if s == nil || s.closing.Load() {
 		return socketNotFound(id)
 	}
 	err := validateSocketLabels(add)
@@ -219,7 +219,7 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSC
 	result := make([]httpingressapi.WSConn, 0, len(found))
 	for id := range found {
 		s := c.entries[id]
-		if s.ctx.Err() != nil {
+		if s.closing.Load() {
 			continue
 		}
 		match := true
@@ -237,15 +237,22 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSC
 	return result, nil
 }
 
-func (c *socketCatalog) drain(ctx context.Context, grace time.Duration) {
+// all returns the cataloged connections.
+func (c *socketCatalog) all() []*socket {
 	c.mu.Lock()
-	c.stopping = true
+	defer c.mu.Unlock()
 	entries := make([]*socket, 0, len(c.entries))
 	for _, s := range c.entries {
 		entries = append(entries, s)
 	}
-	c.mu.Unlock()
+	return entries
+}
 
+func (c *socketCatalog) drain(ctx context.Context, grace time.Duration) {
+	c.mu.Lock()
+	c.stopping = true
+	c.mu.Unlock()
+	entries := c.all()
 	for _, s := range entries {
 		s.drain()
 	}

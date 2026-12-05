@@ -39,5 +39,9 @@ func (c Client) Do(ctx context.Context, req *http.Request) (*http.Response, erro
 		return nil, errors.New("invalid WebSocket request path '%s'", path, http.StatusBadRequest)
 	}
 	c.opts = slices.Concat(c.opts, []pub.Option{pub.CopyHeaders(req.Header.Clone())})
-	return c.WSRelay(ctx, req.Method, path, req.Body)
+	method := req.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	return c.WSRelay(ctx, method, path, req.Body)
 }

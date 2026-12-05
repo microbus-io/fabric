@@ -20,13 +20,14 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
 func testWebSocketCatalog(t *testing.T, operation string) {
 	f := newSocketFixture(t, true)
-	_, host, id := f.dial()
+	conn, host, id := f.dial()
 	selector := map[string][]string{"audience": {"fixture"}}
 	switch operation {
 	case "list", "labels":
@@ -68,6 +69,11 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 		_, err = f.api.ForHost(host).WSInfo(f.ctx, id)
 		if errors.StatusCode(err) != http.StatusNotFound {
 			t.Fatalf("get closed connection: %v", err)
+		}
+		// A deliberate close tells the client so, with a normal closure rather than a dropped connection
+		_, _, err = conn.Read(f.ctx)
+		if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Fatalf("client's view of the close: %v", err)
 		}
 	}
 }

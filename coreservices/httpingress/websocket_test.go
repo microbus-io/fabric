@@ -90,6 +90,38 @@ func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 	conn.CloseNow()
 }
 
+func TestHTTPIngress_WebSocketNonce(t *testing.T) {
+	f := newSocketFixture(t, true)
+	options := &websocket.DialOptions{Subprotocols: []string{webSocketProtocol}}
+
+	// A client cannot supply the nonce, in any case
+	for _, name := range []string{"nonce", "Nonce"} {
+		_, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?"+name+"=chosen", options)
+		if err == nil || res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("client-supplied %s: %v, %v", name, res, err)
+		}
+	}
+
+	// An endpoint that serves content the client chose cannot accept an upgrade, since the client cannot know the nonce
+	for _, content := range []string{
+		`{"nonceEcho":"guess","labels":{"user":"victim"}}`,
+		`{"acceptWebSocketUpgrade":true,"labels":{"user":"victim"}}`,
+	} {
+		_, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/reflect?content="+url.QueryEscape(content), options)
+		if err == nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("reflected acceptance %s: %v, %v", content, res, err)
+		}
+	}
+	found, err := f.findWebSockets(map[string][]string{"user": {"victim"}})
+	if err != nil || len(found) != 0 {
+		t.Fatalf("connections labeled by reflected content: %+v, %v", found, err)
+	}
+
+	// An endpoint that echoes the nonce it was given accepts
+	conn, _, _ := f.dial()
+	conn.CloseNow()
+}
+
 func TestHTTPIngress_WebSocketOriginWithCustomCORS(t *testing.T) {
 	// A CORS policy for REST that allows any origin does not admit a cross-origin upgrade
 	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
@@ -301,7 +333,7 @@ func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
 		<-release
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{
-			"acceptWebSocketUpgrade": true,
+			"nonceEcho": r.URL.Query().Get("nonce"),
 		})
 	}, sub.At("GET", "/connect-slow"), sub.Web())
 	if err != nil {
@@ -472,5 +504,38 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	_, err = f.api.ForHost(host).Do(f.ctx, req)
 	if errors.StatusCode(err) != http.StatusBadRequest {
 		t.Fatalf("path naming another host: %v", err)
+	}
+}
+
+func testWebSocketsDisabled(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, id := f.dial()
+	call := f.send(f.ctx, host, "/pending", nil)
+	m := f.read(conn)
+
+	// Turning WebSockets off drains the open connections: go-away, then a close once no call is pending
+	err := f.svc.SetWebSocketsEnabled(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if goaway := f.read(conn); goaway.path != "/go-away" {
+		t.Fatalf("after WebSockets were turned off: %+v", goaway)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.requireResult(call, 200, "done")
+	_, _, err = conn.Read(f.ctx)
+	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("client's view of the close after WebSockets were turned off: %v", err)
+	}
+	for {
+		_, err := f.api.ForHost(host).WSInfo(f.ctx, id)
+		if errors.StatusCode(err) == http.StatusNotFound {
+			break
+		}
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-f.ctx.Done():
+			t.Fatalf("connection outlived the drain: %v", err)
+		}
 	}
 }
