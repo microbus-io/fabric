@@ -265,7 +265,7 @@ func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
 
 func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host, _ := f.dial()
+	conn, host, id := f.dial()
 
 	// Anything that is not a reply to a pending call is dropped, and the connection stays open
 	f.write(conn, "POST /socket.fixture/echo HTTP/1.1", "request", nil, []byte("client request"))
@@ -282,7 +282,8 @@ func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	}
 	call := f.send(f.ctx, host, "/after", nil)
 	m := f.read(conn)
-	if m.path != "/after" {
+	// An application request names the connection as its host, with the default port left out, as HTTP does
+	if m.path != "/after" || m.host != id {
 		t.Fatalf("call after the dropped messages: %+v", m)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))

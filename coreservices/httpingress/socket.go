@@ -87,8 +87,8 @@ func (s *socket) signal() {
 	}
 }
 
-// drain sends the client a goaway message, and has the writer close the connection once no request remains in flight
-// in either direction.
+// drain posts go-away to the client on its control port, :888, and has the writer close the connection once no call to
+// the client remains pending. It awaits no reply, so a reply is dropped as any reply to no pending call.
 func (s *socket) drain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -96,9 +96,15 @@ func (s *socket) drain() {
 		return
 	}
 	s.draining = true
+	h := make(http.Header)
+	h.Set("Host", s.info.ID+":888")
+	frame.Of(h).SetMessageID(utils.RandomIdentifier(22))
 	// Written before the next chunk of any other message
 	s.queue.PushFront(&socketWrite{
-		msg: socketControl("goaway", "goaway"),
+		msg: &socketMessage{
+			start:  "POST /go-away HTTP/1.1",
+			header: h,
+		},
 		ctx: s.ctx,
 	})
 	s.signal()
@@ -340,7 +346,7 @@ func (s *socket) readLoop() {
 			continue
 		}
 		m, err := parseSocketMessage(data)
-		if err != nil || frame.Of(m.header).OpCode() != "" {
+		if err != nil {
 			continue
 		}
 		m = s.assembleReply(m)

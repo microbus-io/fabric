@@ -227,6 +227,7 @@ func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 }
 
 type fixtureFrame struct {
+	host   string
 	path   string
 	status int
 	h      http.Header
@@ -253,7 +254,7 @@ func (f *socketFixture) read(conn *websocket.Conn) fixtureFrame {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		out.path, out.h, reader = req.URL.RequestURI(), req.Header, req.Body
+		out.host, out.path, out.h, reader = req.Host, req.URL.RequestURI(), req.Header, req.Body
 	}
 	out.body, err = io.ReadAll(reader)
 	if err != nil || rd.Buffered() != 0 || out.h.Get(frame.HeaderMsgId) == "" {

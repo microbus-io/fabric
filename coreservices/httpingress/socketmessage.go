@@ -30,17 +30,6 @@ import (
 	"github.com/microbus-io/fabric/internal/mem"
 )
 
-// socketControl creates a control message about the message with the given ID.
-func socketControl(op string, id string) *socketMessage {
-	h := make(http.Header)
-	frame.Of(h).SetOpCode(op)
-	frame.Of(h).SetMessageID(id)
-	return &socketMessage{
-		start:  "POST / HTTP/1.1",
-		header: h,
-	}
-}
-
 const socketHeaderLimit = 16 * 1024
 
 // socketMessage is an HTTP message carried over a WebSocket, whole or as one chunk: a request that the ingress sends,

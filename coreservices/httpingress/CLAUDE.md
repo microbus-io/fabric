@@ -901,17 +901,29 @@ nothing marks when the last reader is done, so a freed block could be overwritte
   completing the reply. A partial reply is released when its call ends.
 - Ingress-originated requests carry `Microbus-Time-Budget` as the remaining milliseconds at the first chunk.
   The worker applies the budget locally. Ingress uses RFC WebSocket ping and pong frames for liveness.
-- The ingress sends control messages as `POST / HTTP/1.1` with an empty body. `Microbus-Op-Code: goaway` with
-  ID `goaway` means ingress is draining. The client can reconnect while it finishes replying to requests on the
-  old connection. A client sends only replies, and the ingress drops any other message, one with an op code
-  included.
+- A request's `Host` is the connection ID. An application request names no port, meaning the default, as HTTP
+  leaves out a default port. A control request names port 888, where Microbus keeps its control endpoints:
+  `POST /go-away` with `Host: <conn>:888` means the ingress is draining, and the client can reconnect while it
+  finishes replying to requests on the old connection. The ingress awaits no reply to it. A client sends only
+  replies, and the ingress drops any other message.
 - Requests are not cancelled, as on the bus. A call whose time budget expires fails at the ingress, which drops
   the client's late reply, and the client applies the same budget to the request.
 
 Chunks are split and reassembled by the `httpx` fragmentors the bus uses, so a chunk is framed exactly as a bus
 fragment is, and the reassembled message takes its start line and headers from the first chunk. The ingress
 keeps only what the bus does not need: the round-robin order of writes. The writer rotates across ready messages
-after every chunk and prioritizes control frames.
+after every chunk, and puts `go-away` ahead of them.
+
+`go-away` is a request rather than a message type of its own, so a client receives one kind of message and handles
+control requests with the router it uses for the application's. The port is in `Host` rather than in the path
+because only the ingress sets `Host`, while the path of an application request comes from the gateway that sent it,
+so a gateway cannot send a control request through the relay. The name follows HTTP/2's and gRPC's `GOAWAY`, which
+means the same: start nothing new on this connection, open another, and let what is in flight finish.
+
+A client serves only those two ports, which keeps remote clients simple. A caller reaches the default one through the
+`:435` relay, which passes on the path but never a port, and only the ingress sends to `:888`. A control action that an
+application wants on a connection is an endpoint of the ingress, as `CloseWebSocket` is, rather than a request a
+gateway relays to the client.
 
 The ingress does not limit the load a connection brings. Nothing caps the connections, the requests in flight on a
 connection, or the bytes it queues and reassembles, and socket messages do not count against `RequestMemoryLimit`

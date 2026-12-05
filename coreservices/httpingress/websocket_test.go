@@ -144,8 +144,8 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 		drained <- f.shutdown(f.ctx)
 	}()
 	goaway := f.read(conn)
-	if goaway.h.Get(frame.HeaderOpCode) != "goaway" {
-		t.Fatalf("goaway: %+v", goaway)
+	if goaway.path != "/go-away" || goaway.host != id+":888" {
+		t.Fatalf("go-away: %+v", goaway)
 	}
 	rejected := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/rejected", nil))
 	if !isSocketAckTimeout(rejected.err) {
