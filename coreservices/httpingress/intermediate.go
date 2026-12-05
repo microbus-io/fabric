@@ -302,6 +302,14 @@ still be reached in other ways, such as a function that is a tool of the MCP por
 		cfg.Validation(httpingressapi.WebSocketsEnabled.Validation),
 		cfg.OnChanged(svc.OnChangedWebSocketsEnabled),
 	)
+	svc.DefineConfig( // MARKER: WebSocketMaxLifetime
+		httpingressapi.WebSocketMaxLifetime.Name,
+		cfg.Description(`WebSocketMaxLifetime is the longest a WebSocket connection stays open before the ingress drains it, asking the client
+to reconnect. Each connection's lifetime is shortened by up to a tenth at random, so connections opened together do
+not reconnect together. 0 means no limit.`),
+		cfg.DefaultValue(httpingressapi.WebSocketMaxLifetime.Default),
+		cfg.Validation(httpingressapi.WebSocketMaxLifetime.Validation),
+	)
 
 	return svc
 }
@@ -638,4 +646,20 @@ func (svc *Intermediate) WebSocketsEnabled() (value bool) { // MARKER: WebSocket
 // SetWebSocketsEnabled sets the value of the configuration property.
 func (svc *Intermediate) SetWebSocketsEnabled(value bool) (err error) { // MARKER: WebSocketsEnabled
 	return svc.SetConfig(httpingressapi.WebSocketsEnabled.Name, strconv.FormatBool(value))
+}
+
+/*
+WebSocketMaxLifetime is the longest a WebSocket connection stays open before the ingress drains it, asking the client
+to reconnect. Each connection's lifetime is shortened by up to a tenth at random, so connections opened together do
+not reconnect together. 0 means no limit.
+*/
+func (svc *Intermediate) WebSocketMaxLifetime() (value time.Duration) { // MARKER: WebSocketMaxLifetime
+	_val := svc.Config(httpingressapi.WebSocketMaxLifetime.Name)
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetWebSocketMaxLifetime sets the value of the configuration property.
+func (svc *Intermediate) SetWebSocketMaxLifetime(value time.Duration) (err error) { // MARKER: WebSocketMaxLifetime
+	return svc.SetConfig(httpingressapi.WebSocketMaxLifetime.Name, value.String())
 }

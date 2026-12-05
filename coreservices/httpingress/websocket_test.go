@@ -539,3 +539,45 @@ func testWebSocketsDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPIngress_WebSocketMaxLifetime(t *testing.T) {
+	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
+		err := svc.SetWebSocketMaxLifetime(500 * time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	conn, host, _ := f.dial()
+	call := f.send(f.ctx, host, "/pending", nil)
+	m := f.read(conn)
+
+	// Once its lifetime ends, the connection drains: go-away, the pending call still completes, then a close
+	if goaway := f.read(conn); goaway.path != "/go-away" {
+		t.Fatalf("at the end of the connection's lifetime: %+v", goaway)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.requireResult(call, 200, "done")
+	_, _, err := conn.Read(f.ctx)
+	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("client's view of the expiry: %v", err)
+	}
+}
+
+func TestHTTPIngress_WebSocketExpiry(t *testing.T) {
+	t.Parallel()
+	if socketExpiry(0) != 0 {
+		t.Fatal("no limit expired")
+	}
+	// Shortened by up to a tenth, so connections opened together do not expire together
+	seen := map[time.Duration]bool{}
+	for range 100 {
+		expiry := socketExpiry(time.Hour)
+		if expiry < 54*time.Minute || expiry > time.Hour {
+			t.Fatalf("expiry %v outside the jitter", expiry)
+		}
+		seen[expiry] = true
+	}
+	if len(seen) < 2 {
+		t.Fatal("no jitter")
+	}
+}

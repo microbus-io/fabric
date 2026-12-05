@@ -187,6 +187,14 @@ configs:
     validation: bool
     default: "false"
     callback: true
+  WebSocketMaxLifetime:
+    signature: WebSocketMaxLifetime() (value time.Duration)
+    description: |-
+      WebSocketMaxLifetime is the longest a WebSocket connection stays open before the ingress drains it, asking the client
+      to reconnect. Each connection's lifetime is shortened by up to a tenth at random, so connections opened together do
+      not reconnect together. 0 means no limit.
+    validation: dur [0s,]
+    default: 1h
 
 functions:
   WSFind:

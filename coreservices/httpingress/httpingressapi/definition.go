@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 416
+const Version = 417
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -264,6 +264,18 @@ var WebSocketsEnabled = define.Config{ // MARKER: WebSocketsEnabled
 	Default:    "false",
 	Validation: "bool",
 	Callback:   true,
+}
+
+/*
+WebSocketMaxLifetime is the longest a WebSocket connection stays open before the ingress drains it, asking the client
+to reconnect. Each connection's lifetime is shortened by up to a tenth at random, so connections opened together do
+not reconnect together. 0 means no limit.
+*/
+var WebSocketMaxLifetime = define.Config{ // MARKER: WebSocketMaxLifetime
+	Name:       "WebSocketMaxLifetime",
+	Value:      time.Duration(0),
+	Default:    "1h",
+	Validation: "dur [0s,]",
 }
 
 /*

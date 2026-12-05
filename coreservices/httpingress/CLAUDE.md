@@ -962,6 +962,15 @@ five seconds for the client's own close frame, and the client sends it only whil
 is canceled only once the frame is sent, since a read whose context is canceled closes the connection without it, so
 the socket has a `closing` flag, set as the close begins, by which the catalog stops reporting the connection at once.
 
+A connection stays open at most `WebSocketMaxLifetime`, an hour by default, after which the ingress drains it alone, as
+it drains them all at shutdown: `go-away`, its pending calls finish, then a close with `1001`, so the client
+reconnects. Without a limit, a connection could outlive what authorized it: the upgrade's credentials authenticate the
+upgrade only, and the labels it assigned, often from the user's claims, would keep delivering pushes to a user whose
+access was revoked. Long connections also stay on the replicas they opened on, so new replicas after a scale-out or a
+deploy get no share of them until they reconnect. Each connection's lifetime is shortened by up to a tenth at random,
+or the connections opened together, say during a deploy, would expire and reconnect together. A connection takes the
+value in effect when it opens.
+
 During drain ingress declines new sends and still writes pending requests and replies. It refuses new upgrades with a
 `503`, checking before it calls the upgrade endpoint and again when it adds the connection to the catalog, before
 accepting it, since the drain may start while the endpoint is answering, and accepting the upgrade then would only close

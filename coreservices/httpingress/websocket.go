@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -140,6 +141,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		done:    make(chan struct{}),
 		wake:    make(chan struct{}, 1),
 		pending: make(map[string]*socketCall),
+		expiry:  socketExpiry(svc.WebSocketMaxLifetime()),
 	}
 	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts
 	if !catalog.add(socket) {
@@ -244,6 +246,15 @@ func socketOfHost(host string) (conn string, ok bool) {
 		}
 	}
 	return "", false
+}
+
+// socketExpiry returns how long a new connection stays open: the maximum lifetime, shortened by up to a tenth at random
+// so that connections opened together do not expire together, or 0 for no limit.
+func socketExpiry(maxLifetime time.Duration) time.Duration {
+	if maxLifetime <= 0 {
+		return 0
+	}
+	return maxLifetime - time.Duration(rand.Int64N(int64(maxLifetime)/10+1))
 }
 
 // refuseUpgrade answers an upgrade with an error status and reports what it wrote.

@@ -43,7 +43,8 @@ type socket struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}
-	closing atomic.Bool // A close has begun, so the catalog no longer reports the connection
+	closing atomic.Bool   // A close has begun, so the catalog no longer reports the connection
+	expiry  time.Duration // How long the connection stays open before it drains, or 0 for no limit
 
 	mu       sync.Mutex
 	reason   string
@@ -141,6 +142,10 @@ func (s *socket) drain() {
 // run serves the connection until it closes, then removes it from the catalog. It reads on the calling goroutine,
 // and writes and pings on goroutines of its own.
 func (s *socket) run() {
+	if s.expiry > 0 {
+		expire := time.AfterFunc(s.expiry, s.drain)
+		defer expire.Stop()
+	}
 	s.conn.SetReadLimit(int64(socketChunkBytes + socketHeaderLimit))
 	var tasks sync.WaitGroup
 	tasks.Go(s.writeLoop)
