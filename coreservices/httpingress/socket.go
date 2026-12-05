@@ -54,6 +54,7 @@ type socket struct {
 	assemblies map[socketMessageKey]*socketAssembly
 }
 
+// terminate closes the connection and records the reason it ended. Only the first reason is kept.
 func (s *socket) terminate(reason string) {
 	s.mu.Lock()
 	if s.reason != "" {
@@ -69,6 +70,7 @@ func (s *socket) terminate(reason string) {
 	_ = s.conn.CloseNow()
 }
 
+// signal wakes the writer, without blocking.
 func (s *socket) signal() {
 	select {
 	case s.wake <- struct{}{}:
@@ -76,6 +78,8 @@ func (s *socket) signal() {
 	}
 }
 
+// drain sends the client a goaway message, and has the writer close the connection once no request remains in flight
+// in either direction.
 func (s *socket) drain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,6 +95,8 @@ func (s *socket) drain() {
 	s.signal()
 }
 
+// run serves the connection until it closes, then removes it from the catalog. It reads on the calling goroutine,
+// and writes and pings on goroutines of its own.
 func (s *socket) run() {
 	s.conn.SetReadLimit(int64(socketChunkBytes + socketHeaderLimit + 4))
 	var tasks sync.WaitGroup
@@ -105,6 +111,7 @@ func (s *socket) run() {
 	close(s.done)
 }
 
+// pingLoop pings the client periodically until the connection closes or the client stops answering.
 func (s *socket) pingLoop() {
 	periodic := time.NewTicker(socketPingInterval)
 	defer periodic.Stop()
@@ -132,11 +139,14 @@ func (s *socket) ping(timeout time.Duration) bool {
 	return true
 }
 
+// enqueueLocked queues a message for the writer. The caller holds s.mu.
 func (s *socket) enqueueLocked(job *socketWrite) {
 	s.queue.PushBack(job)
 	s.signal()
 }
 
+// writeLoop writes the queued messages to the client a chunk at a time, rotating among them so that a large message
+// does not hold up the others. It closes a draining connection once nothing remains to write or await.
 func (s *socket) writeLoop() {
 	for s.ctx.Err() == nil {
 		s.mu.Lock()
@@ -203,6 +213,7 @@ func (s *socket) writeLoop() {
 	}
 }
 
+// writeChunk writes one chunk of a message and reports whether it succeeded, closing the connection if not.
 func (s *socket) writeChunk(m *socketMessage, index int) bool {
 	_, err := m.split()
 	var data []byte
@@ -218,6 +229,8 @@ func (s *socket) writeChunk(m *socketMessage, index int) bool {
 	return err == nil
 }
 
+// request sends a request to the client and waits for its reply. A connection that is closed or draining, or that
+// closes before the reply, fails the call with an ack timeout, and a call whose context ends fails with a 408.
 func (s *socket) request(
 	ctx context.Context, method string, path string, h http.Header, body []byte,
 ) (*http.Response, error) {
@@ -279,6 +292,7 @@ func (s *socket) request(
 	return nil, socketAckTimeout(s.info.ID)
 }
 
+// discardAssemblyLocked drops a partly assembled message and stops its expiry timer. The caller holds s.mu.
 func (s *socket) discardAssemblyLocked(key socketMessageKey) {
 	assembly := s.assemblies[key]
 	if assembly == nil {
@@ -347,6 +361,8 @@ func (s *socket) assembleMessage(m *socketMessage) (complete *socketMessage, rea
 	return complete, ""
 }
 
+// readLoop reads messages from the client until the connection closes or the client breaks the protocol, and returns
+// the reason it stopped.
 func (s *socket) readLoop() string {
 	for {
 		kind, data, err := s.conn.Read(s.ctx)
@@ -381,6 +397,7 @@ func (s *socket) readLoop() string {
 	}
 }
 
+// receiveReply delivers a client's reply to the call that awaits it. A reply that no sent call awaits is dropped.
 func (s *socket) receiveReply(m *socketMessage) {
 	res := m.response
 	res.Header = socketPublicHeaders(res.Header)
@@ -426,6 +443,8 @@ func (s *socket) receiveRequest(m *socketMessage) string {
 	return ""
 }
 
+// forwardRequest runs a client's request through ServeHTTP, as if it arrived on the upgrade's connection, and returns
+// the reply for the client.
 func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMessage {
 	r := m.request
 	r.Header = socketPublicHeaders(r.Header)
