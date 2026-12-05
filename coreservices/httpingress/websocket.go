@@ -44,6 +44,12 @@ const (
 	socketShutdownReserve  = 4 * time.Second // Part of the shutdown budget that the drain leaves to the rest
 )
 
+// Seams for tests
+const (
+	checkpointSocketAccepted = "socketAccepted" // serveWebSocket, after Accept sent the 101, before the connection is attached
+	faultPanicAfterAccept    = "panicAfterAccept"
+)
+
 // socketSubscriptions are the manual subscriptions that stay on the bus until the drain completes.
 var socketSubscriptions = []string{
 	"FindWebSockets", "WebSocket", "UpdateWebSocketLabels", "CloseWebSocket",
@@ -136,19 +142,35 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		// The drain may have started while the upgrade endpoint was answering
 		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
+	// Until run owns the connection, a handshake that fails or panics takes it out of the catalog
+	var conn *websocket.Conn
+	attached := false
+	defer func() {
+		if attached {
+			return
+		}
+		socket.terminate("handshake")
+		catalog.remove(socket)
+		close(socket.done)
+		if conn != nil {
+			_ = conn.CloseNow()
+		}
+	}()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+	conn, err = websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:       []string{webSocketProtocol},
 		InsecureSkipVerify: true, // The WebSocket middleware checked the origin
 	})
 	if err != nil {
-		socket.terminate("handshake")
-		catalog.remove(socket)
-		close(socket.done)
 		// Accept has answered the client itself
 		return http.StatusInternalServerError, 0, errors.Trace(err)
 	}
+	if svc.seams.IsFault(faultPanicAfterAccept) {
+		panic("injected after the WebSocket upgrade was accepted")
+	}
+	svc.seams.Checkpoint(r.Context(), checkpointSocketAccepted)
 	socket.attach(conn)
+	attached = true
 	go socket.run()
 	return http.StatusSwitchingProtocols, 0, nil
 }

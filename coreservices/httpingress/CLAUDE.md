@@ -754,7 +754,14 @@ The edge adds the connection to the catalog before it accepts the upgrade, and a
 entry once `websocket.Accept` returns. A client acts on a connection as soon as it receives the `101`, for example by
 calling a handler that finds the connection by its labels, so an entry added after the `101` could be missing when the
 handler looks. Until the connection is attached, calls to it wait in its queue, since its writer has not started, and
-a close through the catalog takes effect as the connection is attached. A failed `Accept` removes the entry.
+a close through the catalog takes effect as the connection is attached. Until `run` owns the connection, a deferred
+cleanup removes the entry, closes its `done` channel and closes the accepted connection if the handshake fails or
+panics, so `ServeHTTP`'s recovery of a panic cannot leave a dead connection in the catalog for the drain to wait on.
+
+The window between the `101` and the attachment is instrumented with `seamster`: a checkpoint lets a test hold the
+handshake there, and a fault panics there. The ingress creates its `Seamster` in `OnStartup` with
+`testing.Testing()`, not `utils.Testing()` as the connector does, because `utils.Testing()` looks for the test runner
+on the calling goroutine's stack, and `OnStartup` runs on the application's goroutine rather than the test's.
 
 The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a 1xx
 response no body, so labels in the body of a `101` would survive within one process, where the response passes by

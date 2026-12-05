@@ -134,6 +134,58 @@ func TestHTTPIngress_WebSocketCustomOriginPolicy(t *testing.T) {
 	}
 }
 
+func TestHTTPIngress_WebSocketFindableAtUpgrade(t *testing.T) {
+	f := newSocketFixture(t, true)
+	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
+	f.svc.seams.Break(checkpointSocketAccepted)
+	defer f.svc.seams.Resume(checkpointSocketAccepted)
+
+	// With the handshake held after the 101, the connection is already in the catalog, as dial finds it there
+	conn, host, id := f.dial()
+	receiveSocketFixture(t, f.ctx, reached)
+	s, err := f.svc.socketPeer(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	attached := s.conn != nil
+	s.mu.Unlock()
+	if attached {
+		t.Fatal("connection attached while the handshake is held")
+	}
+
+	// A call made before the connection is attached waits in its queue, and completes once it is
+	call := f.send(f.ctx, host, "/early", nil)
+	f.svc.seams.Resume(checkpointSocketAccepted)
+	m := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("late"))
+	f.requireResult(call, 200, "late")
+}
+
+func TestHTTPIngress_WebSocketHandshakePanic(t *testing.T) {
+	f := newSocketFixture(t, true)
+	f.svc.seams.InjectN(faultPanicAfterAccept, 1)
+
+	// A panic after the 101 takes the connection out of the catalog and closes it
+	conn, _, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?tab=panic", &websocket.DialOptions{
+		Subprotocols: []string{webSocketProtocol},
+	})
+	if err == nil {
+		defer conn.CloseNow()
+		_, _, err = conn.Read(f.ctx)
+		if err == nil {
+			t.Fatal("connection stayed open after the panic")
+		}
+	}
+	found, err := f.findWebSockets(map[string][]string{"tab": {"panic"}})
+	if err != nil || len(found) != 0 {
+		t.Fatalf("connection after the panic: %+v, %v", found, err)
+	}
+	if f.svc.seams.Trips(faultPanicAfterAccept) != 1 {
+		t.Fatal("the panic was not injected")
+	}
+}
+
 func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.LOCAL)
 	conn, host, id := f.dial()

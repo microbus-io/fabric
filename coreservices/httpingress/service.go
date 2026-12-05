@@ -33,6 +33,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -50,6 +51,7 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/trc"
+	"github.com/microbus-io/seamster"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -93,10 +95,12 @@ type Service struct {
 	middleware            *middleware.Chain
 	handler               connector.HTTPHandler
 	bearerKeys            *keystore.Store
+	seams                 *seamster.Seamster
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	svc.seams = seamster.New(testing.Testing())
 	err = svc.OnChangedAllowedCredentialedOrigins(ctx)
 	if err != nil {
 		return errors.Trace(err)

@@ -148,12 +148,17 @@ func testWebSocketRoundTrip(t *testing.T) {
 
 func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	f := newSocketFixture(t, true)
-	_, host, id := f.dial()
+	conn, host, id := f.dial()
 	s, err := f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fixture does not read, so it cannot respond to a ping
+	// A completed call shows that the connection is attached, so it can be pinged
+	call := f.send(f.ctx, host, "/attached", nil)
+	m := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.requireResult(call, 200, "ok")
+	// The fixture no longer reads, so it cannot respond to a ping
 	if s.ping(100 * time.Millisecond) {
 		t.Fatal("unanswered ping succeeded")
 	}
