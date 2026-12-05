@@ -27,28 +27,32 @@ import (
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 )
 
 func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 	f := newSocketFixture(t, false)
-	options := &websocket.DialOptions{Subprotocols: []string{httpingressapi.WebSocketProtocol}}
+	options := &websocket.DialOptions{Subprotocols: []string{webSocketProtocol}}
 	target := f.base + "/socket.fixture/connect"
 	// With WebSockets off, an upgrade is served as an ordinary request, and the handshake fails on its answer
 	_, res, err := websocket.Dial(f.ctx, target, options)
 	if err == nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("disabled upgrade: %v, %v", res, err)
 	}
-	err = f.svc.SetWebSockets(true)
+	// With WebSockets off, the relay refuses calls to clients
+	_, err = f.api.WebSocketRelay(f.ctx, "GET", "/anything", nil)
+	if errors.StatusCode(err) != http.StatusServiceUnavailable {
+		t.Fatalf("relay while disabled: %v", err)
+	}
+	err = f.svc.SetWebSocketsEnabled(true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only an endpoint that echoes the connection ID upgrades; any other answer reaches the client as is
+	// Only an endpoint that accepts the upgrade upgrades; any other answer reaches the client as is
 	for path, status := range map[string]int{
-		"/socket.fixture/echo":          http.StatusOK,
-		"/socket.fixture/connect-other": http.StatusOK,
-		"/socket.fixture/switch":        http.StatusBadGateway,
+		"/socket.fixture/echo":             http.StatusOK,
+		"/socket.fixture/connect-declined": http.StatusOK,
+		"/socket.fixture/switch":           http.StatusBadGateway,
 	} {
 		_, res, err = websocket.Dial(f.ctx, f.base+path, options)
 		if err == nil || res.StatusCode != status {
@@ -84,8 +88,9 @@ func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 
 func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.LOCAL)
-	conn, id := f.dial()
-	pending := f.send(f.ctx, id, "/finish", nil)
+	conn, host := f.dial()
+	id := socketIDOf(host)
+	pending := f.send(f.ctx, host, "/finish", nil)
 	call := f.read(conn)
 	drained := make(chan error, 1)
 	go func() {
@@ -95,15 +100,15 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	if goaway.h.Get(frame.HeaderOpCode) != "goaway" {
 		t.Fatalf("goaway: %+v", goaway)
 	}
-	rejected := receiveSocketFixture(t, f.ctx, f.send(f.ctx, id, "/rejected", nil))
+	rejected := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/rejected", nil))
 	if !isSocketAckTimeout(rejected.err) {
 		t.Fatalf("drain rejection: %v", rejected.err)
 	}
-	info, err := f.api.GetConnection(f.ctx, id)
+	info, err := f.api.ForHost(host).WebSocket(f.ctx, id)
 	if err != nil || info.ID != id {
 		t.Fatalf("catalog during drain: %+v, %v", info, err)
 	}
-	listed, err := f.api.ListConnections(f.ctx, map[string][]string{"audience": {"fixture"}})
+	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
 	if err != nil || len(listed) != 1 || listed[0].ID != id {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
@@ -117,7 +122,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 
 func TestHTTPIngress_WebSocketPathAndBudgets(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, id := f.dial()
+	conn, host := f.dial()
 	// The URL is treated as in a call to a microservice
 	for _, test := range []struct {
 		path, want string
@@ -130,7 +135,7 @@ func TestHTTPIngress_WebSocketPathAndBudgets(t *testing.T) {
 		budget := test.budget
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
-		call := f.send(ctx, id, test.path, nil)
+		call := f.send(ctx, host, test.path, nil)
 		message := f.read(conn)
 		if message.path != test.want {
 			t.Fatalf("worker path %q, want %q", message.path, test.want)
@@ -151,7 +156,7 @@ func TestHTTPIngress_WebSocketSameOrigin(t *testing.T) {
 	target := f.base + "/socket.fixture/connect"
 	dial := func(h http.Header) (int, error) {
 		conn, res, err := websocket.Dial(f.ctx, target, &websocket.DialOptions{
-			Subprotocols: []string{httpingressapi.WebSocketProtocol},
+			Subprotocols: []string{webSocketProtocol},
 			HTTPHeader:   h,
 		})
 		if err != nil {
@@ -201,27 +206,35 @@ func TestHTTPIngress_WebSocketSameOrigin(t *testing.T) {
 	}
 }
 
-func TestHTTPIngress_WebSocketWrongReplica(t *testing.T) {
+func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	f := newSocketFixture(t, true)
-	_, id := f.dial()
-	foreign := "id-elsewhere-" + strings.Repeat("0", 32)
-	_, err := f.api.GetWebSocket(f.ctx, foreign)
-	if errors.StatusCode(err) != http.StatusMisdirectedRequest {
-		t.Fatalf("get on another replica: %v", err)
+	_, host := f.dial()
+	id := socketIDOf(host)
+	// The relay needs an ext- segment that names the connection
+	_, err := f.api.WebSocketRelay(f.ctx, "GET", "/anything", nil)
+	if errors.StatusCode(err) != http.StatusBadRequest {
+		t.Fatalf("relay without a connection: %v", err)
 	}
-	err = f.api.UpdateWebSocketLabels(f.ctx, foreign, map[string][]string{"a": {"b"}}, nil)
-	if errors.StatusCode(err) != http.StatusMisdirectedRequest {
-		t.Fatalf("labels on another replica: %v", err)
+	// A connection that the replica does not hold is not found
+	unknown := strings.Repeat("0", len(id))
+	_, err = f.api.WebSocket(f.ctx, unknown)
+	if errors.StatusCode(err) != http.StatusNotFound {
+		t.Fatalf("get of an unknown connection: %v", err)
 	}
-	err = f.api.CloseWebSocket(f.ctx, foreign)
-	if errors.StatusCode(err) != http.StatusMisdirectedRequest {
-		t.Fatalf("close on another replica: %v", err)
+	result := receiveSocketFixture(t, f.ctx, f.send(f.ctx, strings.Replace(host, id, unknown, 1), "/x", nil))
+	if !isSocketAckTimeout(result.err) {
+		t.Fatalf("relay to an unknown connection: %v", result.err)
 	}
-	info, err := f.api.GetWebSocket(f.ctx, id)
-	if err != nil || info.ID != id {
+	// A host that is not a connection's reaches nothing
+	result = receiveSocketFixture(t, f.ctx, f.send(f.ctx, id, "/x", nil))
+	if !isSocketAckTimeout(result.err) {
+		t.Fatalf("relay to an ID rather than a host: %v", result.err)
+	}
+	info, err := f.api.ForHost(host).WebSocket(f.ctx, id)
+	if err != nil || info.ID != id || info.Host != host {
 		t.Fatalf("get on the holding replica: %+v, %v", info, err)
 	}
-	listed, err := f.api.ListConnections(f.ctx, map[string][]string{"audience": {"fixture"}})
+	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
 	if err != nil || len(listed) != 1 || listed[0].ID != id {
 		t.Fatalf("list connections: %+v, %v", listed, err)
 	}

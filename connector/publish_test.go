@@ -2531,6 +2531,7 @@ func TestConnector_Baggage(t *testing.T) {
 			assert.Equal("en-US", r.Header.Get("Accept-Language"))
 			assert.Equal("1.2.3.4", frame.Of(r).ClientIP())
 			assert.Equal("9.9.9.9", r.Header.Get("X-Forwarded-For"))
+			assert.Equal("ext-conn.id-ingress.http.ingress.core", frame.Of(r).WebSocketHost())
 			// Call gamma without making changes
 			beta.Request(r.Context(),
 				pub.GET("https://gamma.baggage.connector/noop"),
@@ -2550,6 +2551,7 @@ func TestConnector_Baggage(t *testing.T) {
 			assert.Equal("en-US", r.Header.Get("Accept-Language"))
 			assert.Equal("1.2.3.4", frame.Of(r).ClientIP())
 			assert.Equal("", r.Header.Get("X-Forwarded-For")) // Not copied
+			assert.Equal("ext-conn.id-ingress.http.ingress.core", frame.Of(r).WebSocketHost())
 			gamma.Request(r.Context(),
 				// Call delta making changes to non-empty values
 				pub.GET("https://delta.baggage.connector/noop"),
@@ -2623,6 +2625,7 @@ func TestConnector_Baggage(t *testing.T) {
 		pub.Header("Accept-Language", "en-US"),
 		pub.Header(frame.HeaderClientIP, "1.2.3.4"),
 		pub.Header("X-Forwarded-For", "9.9.9.9"),
+		pub.Header(frame.HeaderWebSocketHost, "ext-conn.id-ingress.http.ingress.core"),
 	)
 	assert.NoError(err)
 	assert.True(betaCalled)

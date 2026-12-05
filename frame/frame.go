@@ -51,7 +51,7 @@ const (
 	HeaderClientIP      = HeaderPrefix + "Client-Ip"
 	HeaderHeartbeat     = HeaderPrefix + "Heartbeat"
 	HeaderAnswer        = HeaderPrefix + "Answer"
-	HeaderConnID        = HeaderPrefix + "Conn-Id"
+	HeaderWebSocketHost = HeaderPrefix + "Websocket-Host"
 
 	OpCodeError    = "Err"
 	OpCodeAck      = "Ack"
@@ -177,8 +177,21 @@ func (f Frame) SetClientIP(ip string) {
 	f.Set(HeaderClientIP, ip)
 }
 
-// ConnID returns the ingress-assigned WebSocket connection ID, if present.
-func (f Frame) ConnID() string { return f.h.Get(HeaderConnID) }
+// WebSocketHost is the host of the WebSocket connection that the request originated from, if any.
+// It addresses the connection on the bus.
+func (f Frame) WebSocketHost() string {
+	return f.h.Get(HeaderWebSocketHost)
+}
+
+// SetWebSocketHost sets the host of the WebSocket connection that the request originated from.
+// An empty host removes the header.
+func (f Frame) SetWebSocketHost(host string) {
+	if host == "" {
+		f.h.Del(HeaderWebSocketHost)
+	} else {
+		f.Set(HeaderWebSocketHost, host)
+	}
+}
 
 // OpCode indicates the type of the control message.
 func (f Frame) OpCode() string {

@@ -40,7 +40,7 @@ http.ingress.core:
   # TimeBudget: 20s
   # AllowedHosts:
   # TrustedProxies:
-  # WebSockets: false
+  # WebSocketsEnabled: false
 
 smtp.ingress.core:
   # ReadTimeout: 5m

@@ -81,10 +81,14 @@ Baggage entries land in headers named `Microbus-Baggage-<name>`. Because HTTP he
 
 `OpCodeError` (`Err`), `OpCodeAck` (`Ack`), `OpCodeRequest` (`Req`), `OpCodeResponse` (`Res`), `OpCodeNop` (`Nop`) are the five control-message types carried in `Microbus-Op-Code`. A `Nop` is a reply with nothing to say, which its caller does not see (`connector/CLAUDE.md`). They're three-letter strings to keep header overhead low; new op codes should follow the same pattern.
 
-### WebSocket connection identity
+### `Websocket-Host` identifies the external client, like `X-Forwarded-*`
 
-`ConnID()` reads `Microbus-Conn-Id`. Ingress overwrites this header with its own connection ID before publishing
-a socket request. An application reading it at an ingress-facing endpoint can use it to address that socket.
+`WebSocketHost()` reads `Microbus-Websocket-Host`, the host that addresses on the bus the WebSocket connection a
+request originated from, `ext-<conn>.id-<ingress>.http.ingress.core`. The HTTP ingress sets it on every request it
+forwards from a connection, including the upgrade's, and strips it from client input. Like `X-Forwarded-*`, it
+describes the external client rather than the sending microservice, so `Publish` propagates it down the call chain
+and a leaf handler can reach the client that started it. It is trusted as `X-Forwarded-*` is: a client cannot set it,
+and a microservice on the bus can.
 
 ### `ClientIP` is attribution, not identity
 

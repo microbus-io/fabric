@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 413
+const Version = 414
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -256,54 +256,55 @@ var BlockedPaths = define.Config{ // MARKER: BlockedPaths
 }
 
 /*
-WebSockets enables WebSocket upgrades on the HTTP listeners.
+WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners.
 */
-var WebSockets = define.Config{ // MARKER: WebSockets
-	Name:       "WebSockets",
+var WebSocketsEnabled = define.Config{ // MARKER: WebSocketsEnabled
+	Name:       "WebSocketsEnabled",
 	Value:      bool(false),
 	Default:    "false",
 	Validation: "bool",
 }
 
 /*
-WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+client's reply.
 */
-var WebSocketRequest = define.Web{ // MARKER: WebSocketRequest
-	Name: "WebSocketRequest",
-	Host: Hostname, Method: "ANY", Route: ":435/{conn}/{path...}", Manual: true,
+var WebSocketRelay = define.Web{ // MARKER: WebSocketRelay
+	Name: "WebSocketRelay",
+	Host: Hostname, Method: "ANY", Route: ":435/{path...}",
 }
 
 /*
-ListWebSockets lists the local connections that match the label selector.
+FindWebSockets finds the local connections whose labels match the selector.
 */
-var ListWebSockets = define.Function{ // MARKER: ListWebSockets
-	Name: "ListWebSockets",
-	Host: Hostname, Method: "POST", Route: ":444/conns/list", LoadBalancing: define.None, Manual: true,
-	In: ListWebSocketsIn{}, Out: ListWebSocketsOut{},
+var FindWebSockets = define.Function{ // MARKER: FindWebSockets
+	Name: "FindWebSockets",
+	Host: Hostname, Method: "POST", Route: ":444/conns/find", LoadBalancing: define.None, Manual: true,
+	In: FindWebSocketsIn{}, Out: FindWebSocketsOut{},
 }
 
-type ListWebSocketsIn struct { // MARKER: ListWebSockets
+type FindWebSocketsIn struct { // MARKER: FindWebSockets
 	Selector map[string][]string `json:"selector,omitzero" jsonschema_description:"Required label keys and acceptable values for each key"`
 }
 
-type ListWebSocketsOut struct { // MARKER: ListWebSockets
+type FindWebSocketsOut struct { // MARKER: FindWebSockets
 	Connections []SocketConnection `json:"connections,omitzero" jsonschema_description:"Matching live connections"`
 }
 
 /*
-GetWebSocket returns information about a live connection.
+WebSocket returns information about a live connection.
 */
-var GetWebSocket = define.Function{ // MARKER: GetWebSocket
-	Name: "GetWebSocket",
+var WebSocket = define.Function{ // MARKER: WebSocket
+	Name: "WebSocket",
 	Host: Hostname, Method: "GET", Route: ":444/conns/{conn}", Manual: true,
-	In: GetWebSocketIn{}, Out: GetWebSocketOut{},
+	In: WebSocketIn{}, Out: WebSocketOut{},
 }
 
-type GetWebSocketIn struct { // MARKER: GetWebSocket
+type WebSocketIn struct { // MARKER: WebSocket
 	Conn string `json:"conn,omitzero" jsonschema_description:"Connection ID"`
 }
 
-type GetWebSocketOut struct { // MARKER: GetWebSocket
+type WebSocketOut struct { // MARKER: WebSocket
 	Connection SocketConnection `json:"connection,omitzero" jsonschema_description:"Live connection information"`
 }
 

@@ -4036,14 +4036,14 @@ func TestHTTPIngress_LongQuery(t *testing.T) {
 	}
 }
 
-func TestHTTPIngress_WebSocketRequest(t *testing.T) { // MARKER: WebSocketRequest
+func TestHTTPIngress_WebSocketRelay(t *testing.T) { // MARKER: WebSocketRelay
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			res, err := client.WebSocketRequest(ctx, "GET", "", nil)
+			res, err := client.WebSocketRelay(ctx, "GET", "", nil)
 			if assert.NoError(err) {
 				assert.Expect(res.StatusCode, http.StatusOK)
 			}
@@ -4052,14 +4052,14 @@ func TestHTTPIngress_WebSocketRequest(t *testing.T) { // MARKER: WebSocketReques
 	testWebSocketRoundTrip(t)
 }
 
-func TestHTTPIngress_ListWebSockets(t *testing.T) { // MARKER: ListWebSockets
+func TestHTTPIngress_FindWebSockets(t *testing.T) { // MARKER: FindWebSockets
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			connections, err := client.ListWebSockets(ctx, selector)
+			connections, err := client.FindWebSockets(ctx, selector)
 			assert.Expect(
 				connections, expectedConnections,
 				err, nil,
@@ -4069,14 +4069,14 @@ func TestHTTPIngress_ListWebSockets(t *testing.T) { // MARKER: ListWebSockets
 	testWebSocketCatalog(t, "list")
 }
 
-func TestHTTPIngress_GetWebSocket(t *testing.T) { // MARKER: GetWebSocket
+func TestHTTPIngress_WebSocket(t *testing.T) { // MARKER: WebSocket
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			connection, err := client.GetWebSocket(ctx, conn)
+			connection, err := client.WebSocket(ctx, conn)
 			assert.Expect(
 				connection, expectedConnection,
 				err, nil,

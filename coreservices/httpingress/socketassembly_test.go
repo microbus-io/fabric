@@ -32,7 +32,8 @@ func TestHTTPIngress_WebSocketPartialMessagesReleased(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, id := f.dial()
+	conn, host := f.dial()
+	id := socketIDOf(host)
 	waitForBudget := func(present bool) {
 		t.Helper()
 		ticker := time.NewTicker(5 * time.Millisecond)
@@ -70,7 +71,7 @@ func TestHTTPIngress_WebSocketPartialMessagesReleased(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(f.ctx, 2*time.Second)
 	defer cancel()
-	call := f.send(ctx, id, "/wait", nil)
+	call := f.send(ctx, host, "/wait", nil)
 	request := f.read(conn)
 	outgoingID := request.h.Get(frame.HeaderMsgId)
 	f.write(conn, "HTTP/1.1 200 OK", outgoingID, first(), []byte("partial"))

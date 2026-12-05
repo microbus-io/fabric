@@ -583,7 +583,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		returned := false
 		err = errors.CatchPanic(func() (err error) {
-			if svc.WebSockets() && isSocketUpgrade(r) {
+			if svc.WebSocketsEnabled() && isSocketUpgrade(r) {
 				statusCode, bodyBytes, err = svc.serveWebSocket(w, r)
 			} else {
 				statusCode, bodyBytes, err = svc.serveHTTP(w, r)
@@ -768,7 +768,7 @@ func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error 
 	internalURL := u.String()
 
 	metadata, _ := ctx.Value(socketMetadataKey{}).(*socketMetadata)
-	r.Header.Del(frame.HeaderConnID)
+	r.Header.Del(frame.HeaderWebSocketHost)
 
 	// Prepare the internal request options
 	var body io.Reader = r.Body
@@ -785,7 +785,7 @@ func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error 
 	}
 
 	if metadata != nil {
-		options = append(options, pub.Header(frame.HeaderConnID, metadata.id))
+		options = append(options, pub.Header(frame.HeaderWebSocketHost, metadata.host))
 	}
 
 	// OpenTelemetry: pass the span in the headers
@@ -1156,16 +1156,17 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 }
 
 /*
-WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+client's reply.
 */
-func (svc *Service) WebSocketRequest(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WebSocketRequest
+func (svc *Service) WebSocketRelay(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WebSocketRelay
 	return svc.relayWebSocket(w, r)
 }
 
 /*
-ListWebSockets lists the local connections that match the label selector.
+FindWebSockets finds the local connections whose labels match the selector.
 */
-func (svc *Service) ListWebSockets(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) { // MARKER: ListWebSockets
+func (svc *Service) FindWebSockets(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) { // MARKER: FindWebSockets
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil, nil
@@ -1175,9 +1176,9 @@ func (svc *Service) ListWebSockets(ctx context.Context, selector map[string][]st
 }
 
 /*
-GetWebSocket returns information about a live connection.
+WebSocket returns information about a live connection.
 */
-func (svc *Service) GetWebSocket(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) { // MARKER: GetWebSocket
+func (svc *Service) WebSocket(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) { // MARKER: WebSocket
 	catalog, err := svc.socketCatalogFor(conn)
 	if err != nil {
 		return connection, errors.Trace(err)

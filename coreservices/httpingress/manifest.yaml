@@ -181,22 +181,22 @@ configs:
       *.php
       *.shtml
     callback: true
-  WebSockets:
-    signature: WebSockets() (value bool)
-    description: WebSockets enables WebSocket upgrades on the HTTP listeners.
+  WebSocketsEnabled:
+    signature: WebSocketsEnabled() (value bool)
+    description: WebSocketsEnabled enables WebSocket upgrades on the HTTP listeners.
     validation: bool
     default: "false"
 
 functions:
-  ListWebSockets:
-    signature: ListWebSockets(selector map[string][]string) (connections []SocketConnection)
-    description: ListWebSockets lists the local connections that match the label selector.
+  FindWebSockets:
+    signature: FindWebSockets(selector map[string][]string) (connections []SocketConnection)
+    description: FindWebSockets finds the local connections whose labels match the selector.
     method: POST
-    route: :444/conns/list
+    route: :444/conns/find
     loadBalancing: none
-  GetWebSocket:
-    signature: GetWebSocket(conn string) (connection SocketConnection)
-    description: GetWebSocket returns information about a live connection.
+  WebSocket:
+    signature: WebSocket(conn string) (connection SocketConnection)
+    description: WebSocket returns information about a live connection.
     method: GET
     route: :444/conns/{conn}
   UpdateWebSocketLabels:
@@ -211,7 +211,9 @@ functions:
     route: :444/conns/{conn}/close
 
 webs:
-  WebSocketRequest:
-    description: WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+  WebSocketRelay:
+    description: |-
+      WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+      client's reply.
     method: ANY
-    route: :435/{conn}/{path...}
+    route: :435/{path...}

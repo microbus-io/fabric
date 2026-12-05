@@ -156,36 +156,36 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-ListWebSockets lists the local connections that match the label selector.
+FindWebSockets finds the local connections whose labels match the selector.
 */
-func (_c Client) ListWebSockets(ctx context.Context, selector map[string][]string) (connections []SocketConnection, err error) { // MARKER: ListWebSockets
-	_in := ListWebSocketsIn{Selector: selector}
-	_out := ListWebSocketsOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, ListWebSockets.Method, ListWebSockets.Route, &_in, &_out)
+func (_c Client) FindWebSockets(ctx context.Context, selector map[string][]string) (connections []SocketConnection, err error) { // MARKER: FindWebSockets
+	_in := FindWebSocketsIn{Selector: selector}
+	_out := FindWebSocketsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, FindWebSockets.Method, FindWebSockets.Route, &_in, &_out)
 	return _out.Connections, err // No trace
 }
 
-// ListWebSocketsResponse packs the response of ListWebSockets.
-type ListWebSocketsResponse multicastResponse // MARKER: ListWebSockets
+// FindWebSocketsResponse packs the response of FindWebSockets.
+type FindWebSocketsResponse multicastResponse // MARKER: FindWebSockets
 
-// Get unpacks the return arguments of ListWebSockets.
-func (_res *ListWebSocketsResponse) Get() (connections []SocketConnection, err error) { // MARKER: ListWebSockets
-	_d := _res.data.(*ListWebSocketsOut)
+// Get unpacks the return arguments of FindWebSockets.
+func (_res *FindWebSocketsResponse) Get() (connections []SocketConnection, err error) { // MARKER: FindWebSockets
+	_d := _res.data.(*FindWebSocketsOut)
 	return _d.Connections, _res.err
 }
 
 /*
-ListWebSockets lists the local connections that match the label selector.
+FindWebSockets finds the local connections whose labels match the selector.
 */
-func (_c MulticastClient) ListWebSockets(ctx context.Context, selector map[string][]string) iter.Seq[*ListWebSocketsResponse] { // MARKER: ListWebSockets
-	_in := ListWebSocketsIn{Selector: selector}
-	_out := ListWebSocketsOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, ListWebSockets.Method, ListWebSockets.Route, &_in, &_out)
-	return func(yield func(*ListWebSocketsResponse) bool) {
+func (_c MulticastClient) FindWebSockets(ctx context.Context, selector map[string][]string) iter.Seq[*FindWebSocketsResponse] { // MARKER: FindWebSockets
+	_in := FindWebSocketsIn{Selector: selector}
+	_out := FindWebSocketsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, FindWebSockets.Method, FindWebSockets.Route, &_in, &_out)
+	return func(yield func(*FindWebSocketsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*ListWebSocketsResponse)(_r)) {
+			if !yield((*FindWebSocketsResponse)(_r)) {
 				return
 			}
 		}
@@ -193,36 +193,36 @@ func (_c MulticastClient) ListWebSockets(ctx context.Context, selector map[strin
 }
 
 /*
-GetWebSocket returns information about a live connection.
+WebSocket returns information about a live connection.
 */
-func (_c Client) GetWebSocket(ctx context.Context, conn string) (connection SocketConnection, err error) { // MARKER: GetWebSocket
-	_in := GetWebSocketIn{Conn: conn}
-	_out := GetWebSocketOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, GetWebSocket.Method, GetWebSocket.Route, &_in, &_out)
+func (_c Client) WebSocket(ctx context.Context, conn string) (connection SocketConnection, err error) { // MARKER: WebSocket
+	_in := WebSocketIn{Conn: conn}
+	_out := WebSocketOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WebSocket.Method, WebSocket.Route, &_in, &_out)
 	return _out.Connection, err // No trace
 }
 
-// GetWebSocketResponse packs the response of GetWebSocket.
-type GetWebSocketResponse multicastResponse // MARKER: GetWebSocket
+// WebSocketResponse packs the response of WebSocket.
+type WebSocketResponse multicastResponse // MARKER: WebSocket
 
-// Get unpacks the return arguments of GetWebSocket.
-func (_res *GetWebSocketResponse) Get() (connection SocketConnection, err error) { // MARKER: GetWebSocket
-	_d := _res.data.(*GetWebSocketOut)
+// Get unpacks the return arguments of WebSocket.
+func (_res *WebSocketResponse) Get() (connection SocketConnection, err error) { // MARKER: WebSocket
+	_d := _res.data.(*WebSocketOut)
 	return _d.Connection, _res.err
 }
 
 /*
-GetWebSocket returns information about a live connection.
+WebSocket returns information about a live connection.
 */
-func (_c MulticastClient) GetWebSocket(ctx context.Context, conn string) iter.Seq[*GetWebSocketResponse] { // MARKER: GetWebSocket
-	_in := GetWebSocketIn{Conn: conn}
-	_out := GetWebSocketOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, GetWebSocket.Method, GetWebSocket.Route, &_in, &_out)
-	return func(yield func(*GetWebSocketResponse) bool) {
+func (_c MulticastClient) WebSocket(ctx context.Context, conn string) iter.Seq[*WebSocketResponse] { // MARKER: WebSocket
+	_in := WebSocketIn{Conn: conn}
+	_out := WebSocketOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WebSocket.Method, WebSocket.Route, &_in, &_out)
+	return func(yield func(*WebSocketResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*GetWebSocketResponse)(_r)) {
+			if !yield((*WebSocketResponse)(_r)) {
 				return
 			}
 		}
@@ -302,11 +302,12 @@ func (_c MulticastClient) CloseWebSocket(ctx context.Context, conn string) iter.
 }
 
 /*
-WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+client's reply.
 */
-func (_c Client) WebSocketRequest(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: WebSocketRequest
+func (_c Client) WebSocketRelay(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: WebSocketRelay
 	if method == "" {
-		method = WebSocketRequest.Method
+		method = WebSocketRelay.Method
 	}
 	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
@@ -314,20 +315,21 @@ func (_c Client) WebSocketRequest(ctx context.Context, method string, relativeUR
 	return _c.svc.Request(
 		ctx,
 		pub.Method(method),
-		pub.URL(httpx.JoinHostAndPath(_c.host, WebSocketRequest.Route)),
+		pub.URL(httpx.JoinHostAndPath(_c.host, WebSocketRelay.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
-		pub.Confine(WebSocketRequest.Method, _c.host, WebSocketRequest.Route),
+		pub.Confine(WebSocketRelay.Method, _c.host, WebSocketRelay.Route),
 	)
 }
 
 /*
-WebSocketRequest sends a request to a WebSocket connection and returns its reply.
+WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+client's reply.
 */
-func (_c MulticastClient) WebSocketRequest(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: WebSocketRequest
+func (_c MulticastClient) WebSocketRelay(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: WebSocketRelay
 	if method == "" {
-		method = WebSocketRequest.Method
+		method = WebSocketRelay.Method
 	}
 	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
@@ -335,10 +337,10 @@ func (_c MulticastClient) WebSocketRequest(ctx context.Context, method string, r
 	return _c.svc.Publish(
 		ctx,
 		pub.Method(method),
-		pub.URL(httpx.JoinHostAndPath(_c.host, WebSocketRequest.Route)),
+		pub.URL(httpx.JoinHostAndPath(_c.host, WebSocketRelay.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
-		pub.Confine(WebSocketRequest.Method, _c.host, WebSocketRequest.Route),
+		pub.Confine(WebSocketRelay.Method, _c.host, WebSocketRelay.Route),
 	)
 }

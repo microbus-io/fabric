@@ -1057,6 +1057,7 @@ stopped via a dedicated `stop` called in the shutdown prepare phase.
 
 Outgoing requests do *not* inherit the inbound request's full header set. `Publish` copies only:
 
+- `Microbus-Websocket-Host` (set by the ingress proxy on requests from a WebSocket client)
 - `Accept-Language`
 - The actor (access token) header
 - The client IP header (`Microbus-Client-Ip`, set by the ingress proxy)

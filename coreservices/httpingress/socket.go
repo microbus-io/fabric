@@ -426,7 +426,7 @@ func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMe
 	r.Host = s.upgrade.Host
 	r.RemoteAddr = s.upgrade.RemoteAddr
 	r.TLS = s.upgrade.TLS
-	ctx = context.WithValue(ctx, socketMetadataKey{}, &socketMetadata{id: s.info.ID})
+	ctx = context.WithValue(ctx, socketMetadataKey{}, &socketMetadata{host: s.info.Host})
 	recorder := httpx.NewResponseRecorder()
 	s.svc.ServeHTTP(recorder, r.WithContext(ctx))
 	res := recorder.Result()

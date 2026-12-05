@@ -78,30 +78,30 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *so
 	f.api = httpingressapi.NewClient(f.gateway)
 	for _, err := range []error{
 		f.svc.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port))),
-		f.svc.SetWebSockets(enabled),
+		f.svc.SetWebSocketsEnabled(enabled),
 	} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	err = f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
-		// Answers as a functional endpoint with acceptWebSocket and labels outputs would
-		f.upgraded <- frame.Of(r).ConnID()
+		// Answers as a functional endpoint with acceptWebSocketUpgrade and labels outputs would
+		f.upgraded <- frame.Of(r).WebSocketHost()
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{
-			"acceptWebSocket": frame.Of(r).ConnID(),
-			"labels":          map[string]string{"audience": "fixture"},
+			"acceptWebSocketUpgrade": true,
+			"labels":                 map[string]string{"audience": "fixture"},
 		})
 	}, sub.At("GET", "/connect"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = f.gateway.Subscribe("ConnectOther", func(w http.ResponseWriter, r *http.Request) error {
+	err = f.gateway.Subscribe("ConnectDeclined", func(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{
-			"acceptWebSocket": strings.Replace(frame.Of(r).ConnID(), "-", "-0", 1),
+			"acceptWebSocketUpgrade": false,
 		})
-	}, sub.At("GET", "/connect-other"), sub.Web())
+	}, sub.At("GET", "/connect-declined"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *so
 		t.Fatal(err)
 	}
 	err = f.gateway.Subscribe("Echo", func(w http.ResponseWriter, r *http.Request) error {
-		w.Header().Set("X-Fixture-Conn", frame.Of(r).ConnID())
+		w.Header().Set("X-Fixture-Host", frame.Of(r).WebSocketHost())
 		_, err := io.Copy(w, r.Body)
 		return err
 	}, sub.At("ANY", "/echo"), sub.Web())
@@ -137,8 +137,8 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *so
 	err = f.gateway.Subscribe("FixtureConfig", func(w http.ResponseWriter, _ *http.Request) error {
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]map[string]string{"values": {
-			"Ports":      strconv.Itoa(port),
-			"WebSockets": strconv.FormatBool(enabled),
+			"Ports":             strconv.Itoa(port),
+			"WebSocketsEnabled": strconv.FormatBool(enabled),
 		}})
 	}, sub.At("POST", "//configurator.core:888/values"), sub.Web())
 	if err != nil {
@@ -196,14 +196,14 @@ func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T)
 func (f *socketFixture) dial() (*websocket.Conn, string) {
 	f.t.Helper()
 	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect", &websocket.DialOptions{
-		Subprotocols: []string{httpingressapi.WebSocketProtocol},
+		Subprotocols: []string{webSocketProtocol},
 	})
 	if err != nil {
 		f.t.Fatalf("upgrade: %v, response %v", err, res)
 	}
 	f.t.Cleanup(func() { conn.CloseNow() })
 	conn.SetReadLimit(socketChunkBytes + socketHeaderLimit + 4)
-	if conn.Subprotocol() != httpingressapi.WebSocketProtocol {
+	if conn.Subprotocol() != webSocketProtocol {
 		f.t.Fatalf("upgrade headers: %v", res.Header)
 	}
 	return conn, receiveSocketFixture(f.t, f.ctx, f.upgraded)
@@ -271,7 +271,7 @@ type socketCallResult struct {
 	err error
 }
 
-func (f *socketFixture) send(ctx context.Context, id, path string, data []byte) <-chan socketCallResult {
+func (f *socketFixture) send(ctx context.Context, host, path string, data []byte) <-chan socketCallResult {
 	ch := make(chan socketCallResult, 1)
 	req, err := http.NewRequest(http.MethodPost, path, bytes.NewReader(data))
 	if err != nil {
@@ -279,10 +279,29 @@ func (f *socketFixture) send(ctx context.Context, id, path string, data []byte) 
 	}
 	req.Header.Set(frame.HeaderBaggagePrefix+"Fixture", "private")
 	go func() {
-		res, err := f.api.Do(ctx, id, req)
+		res, err := f.api.ForHost(host).Do(ctx, req)
 		ch <- socketCallResult{res, err}
 	}()
 	return ch
+}
+
+// socketIDOf returns the connection ID in the ext- segment of a WebSocket host.
+func socketIDOf(host string) string {
+	id, _ := socketOfHost(host)
+	return id
+}
+
+// findWebSockets finds the connections on every ingress replica whose labels match the selector.
+func (f *socketFixture) findWebSockets(selector map[string][]string) ([]httpingressapi.SocketConnection, error) {
+	var connections []httpingressapi.SocketConnection
+	for res := range httpingressapi.NewMulticastClient(f.gateway).FindWebSockets(f.ctx, selector) {
+		listed, err := res.Get()
+		if err != nil {
+			return nil, err
+		}
+		connections = append(connections, listed...)
+	}
+	return connections, nil
 }
 
 func (f *socketFixture) requireResult(ch <-chan socketCallResult, status int, body string) {

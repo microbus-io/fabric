@@ -33,27 +33,28 @@ import (
 
 func testWebSocketRoundTrip(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, id := f.dial()
+	conn, host := f.dial()
+	id := socketIDOf(host)
 
 	echoURL := f.base + "/socket.fixture/echo"
 	req, err := http.NewRequestWithContext(f.ctx, http.MethodPost, echoURL, strings.NewReader("rest"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set(frame.HeaderConnID, "forged")
+	req.Header.Set(frame.HeaderWebSocketHost, "forged")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(res.Body)
 	res.Body.Close()
-	if err != nil || res.StatusCode != 200 || string(body) != "rest" || res.Header.Get("X-Fixture-Conn") != "" {
+	if err != nil || res.StatusCode != 200 || string(body) != "rest" || res.Header.Get("X-Fixture-Host") != "" {
 		t.Fatalf("REST reply: %v, %q, %v", res, body, err)
 	}
 	f.write(conn, "POST /socket.fixture/echo HTTP/1.1", "inbound",
-		http.Header{frame.HeaderConnID: []string{"forged"}}, []byte("socket"))
+		http.Header{frame.HeaderWebSocketHost: []string{"forged"}}, []byte("socket"))
 	inbound := f.read(conn)
-	if inbound.status != 200 || inbound.h.Get("X-Fixture-Conn") != id || string(inbound.body) != "socket" {
+	if inbound.status != 200 || inbound.h.Get("X-Fixture-Host") != host || string(inbound.body) != "socket" {
 		t.Fatalf("inbound: %+v", inbound)
 	}
 	f.write(conn, "GET /http.ingress.core:444/conns/"+id+" HTTP/1.1", "forbidden", nil, nil)
@@ -67,7 +68,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		const count = 100
 		calls := make([]<-chan socketCallResult, count)
 		for i := range count {
-			calls[i] = f.send(f.ctx, id, fmt.Sprintf("/call?i=%d", i), nil)
+			calls[i] = f.send(f.ctx, host, fmt.Sprintf("/call?i=%d", i), nil)
 		}
 		messages := make([]fixtureFrame, count)
 		for i := range messages {
@@ -90,12 +91,12 @@ func testWebSocketRoundTrip(t *testing.T) {
 		f := *f
 		f.t = t
 		big := bytes.Repeat([]byte("request"), 512*1024)
-		long := f.send(f.ctx, id, "/large", big)
+		long := f.send(f.ctx, host, "/large", big)
 		first := f.read(conn)
 		if first.path != "/large" || !strings.HasPrefix(first.h.Get(frame.HeaderFragment), "1/") {
 			t.Fatalf("first chunk: %s %v", first.path, first.h)
 		}
-		small := f.send(f.ctx, id, "/small", nil)
+		small := f.send(f.ctx, host, "/small", nil)
 		largeBytes := len(first.body)
 		smallSeen := false
 		for largeBytes < len(big) || !smallSeen {
@@ -128,7 +129,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		f.t = t
 		ctx, cancel := context.WithTimeout(f.ctx, time.Second)
 		defer cancel()
-		pending := f.send(ctx, id, "/expire", nil)
+		pending := f.send(ctx, host, "/expire", nil)
 		call := f.read(conn)
 		result := receiveSocketFixture(t, f.ctx, pending)
 		if errors.StatusCode(result.err) != http.StatusRequestTimeout {
@@ -136,7 +137,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		}
 		// The late reply is dropped, and the next message to the client is the next request
 		f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("late"))
-		next := f.send(f.ctx, id, "/next", nil)
+		next := f.send(f.ctx, host, "/next", nil)
 		m := f.read(conn)
 		if m.path != "/next" {
 			t.Fatalf("after expiry: %+v", m)
@@ -148,7 +149,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 	t.Run("socket_drop", func(t *testing.T) {
 		f := *f
 		f.t = t
-		pending := f.send(f.ctx, id, "/held", nil)
+		pending := f.send(f.ctx, host, "/held", nil)
 		if m := f.read(conn); m.path != "/held" {
 			t.Fatalf("unexpected path %q", m.path)
 		}
@@ -157,11 +158,11 @@ func testWebSocketRoundTrip(t *testing.T) {
 		if !isSocketAckTimeout(result.err) {
 			t.Fatalf("delivery error: %v", result.err)
 		}
-		next, newID := f.dial()
-		if newID == id {
+		next, newHost := f.dial()
+		if newHost == host {
 			t.Fatal("connection ID reused")
 		}
-		stale := receiveSocketFixture(t, f.ctx, f.send(f.ctx, id, "/gone", nil))
+		stale := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/gone", nil))
 		if !isSocketAckTimeout(stale.err) {
 			t.Fatalf("stale connection: %v", stale.err)
 		}
@@ -171,7 +172,8 @@ func testWebSocketRoundTrip(t *testing.T) {
 
 func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	f := newSocketFixture(t, true)
-	_, id := f.dial()
+	_, host := f.dial()
+	id := socketIDOf(host)
 	s, err := f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +185,7 @@ func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		_, err := f.api.GetConnection(f.ctx, id)
+		_, err := f.api.ForHost(host).WebSocket(f.ctx, id)
 		if errors.StatusCode(err) == http.StatusNotFound {
 			return
 		}

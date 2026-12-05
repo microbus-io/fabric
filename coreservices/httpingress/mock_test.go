@@ -56,31 +56,31 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("list_web_sockets", func(t *testing.T) { // MARKER: ListWebSockets
+	t.Run("find_web_sockets", func(t *testing.T) { // MARKER: FindWebSockets
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.ListWebSocketsIn
+			in     httpingressapi.FindWebSocketsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockListWebSockets(func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) {
+		_local.mock.MockFindWebSockets(func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) {
 			return
 		})
-		_, err := _local.mock.ListWebSockets(ctx, _sublocal.in.Selector)
+		_, err := _local.mock.FindWebSockets(ctx, _sublocal.in.Selector)
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("get_web_socket", func(t *testing.T) { // MARKER: GetWebSocket
+	t.Run("web_socket", func(t *testing.T) { // MARKER: WebSocket
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.GetWebSocketIn
+			in     httpingressapi.WebSocketIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockGetWebSocket(func(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) {
+		_local.mock.MockWebSocket(func(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) {
 			return
 		})
-		_, err := _local.mock.GetWebSocket(ctx, _sublocal.in.Conn)
+		_, err := _local.mock.WebSocket(ctx, _sublocal.in.Conn)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -112,16 +112,16 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("web_socket_request", func(t *testing.T) { // MARKER: WebSocketRequest
+	t.Run("web_socket_relay", func(t *testing.T) { // MARKER: WebSocketRelay
 		_sublocal := struct {
 			assert *testarossa.Asserter
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWebSocketRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockWebSocketRelay(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		err := _local.mock.WebSocketRequest(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.WebSocketRelay(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

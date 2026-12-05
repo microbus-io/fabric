@@ -729,26 +729,28 @@ proxy.
 
 ### WebSocket upgrades and connection identity
 
-`WebSockets` enables HTTP/1.1 upgrades on the same listeners that serve REST. The edge, `serveWebSocket`, owns the
-upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
+`WebSocketsEnabled` turns on HTTP/1.1 upgrades on the same listeners that serve REST. The edge, `serveWebSocket`, owns
+the upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
 recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other
-request, to the endpoint the client dialed, with the ID in `frame.Of(ctx).ConnID()`. That endpoint is a functional
-endpoint of the application. It accepts by echoing the connection ID in an `acceptWebSocket` output, assigns the
-initial labels with a `labels` output of type `map[string]string`, and declines with an error, such as a `401` from
-its `requiredClaims`. The edge reads the recorded answer: an acceptance completes the handshake, a 1xx becomes a
-`502`, and anything else reaches the client as it is, so the client's handshake fails on a status other than `101`.
-The upgraded connection and label index belong to the ingress replica. With `WebSockets` off, an upgrade request is
-served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake fails on
-the answer.
+request, to the endpoint the client dialed, with the connection's host in `frame.Of(ctx).WebSocketHost()`. That
+endpoint is a functional endpoint of the application. It accepts with an `acceptWebSocketUpgrade` output set to `true`,
+assigns the initial labels with a `labels` output of type `map[string]string`, and declines with an error, such as a
+`401` from its `requiredClaims`. The edge reads the recorded answer: an acceptance completes the handshake, a 1xx
+becomes a `502`, and anything else reaches the client as it is, so the client's handshake fails on a status other than
+`101`.
+The upgraded connection and label index belong to the ingress replica. With `WebSocketsEnabled` off, an upgrade
+request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
+fails on the answer.
 
-The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a
-1xx response no body, so labels in the body of a `101` would survive within one process, where the response passes
-by pointer, and be lost between processes over NATS. `acceptWebSocket` is the opt-in that `101` would have been.
+The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a 1xx
+response no body, so labels in the body of a `101` would survive within one process, where the response passes by
+pointer, and be lost between processes over NATS. `acceptWebSocketUpgrade` is the opt-in that `101` would have been.
 Without one, every `GET` endpoint that answers `200` would accept an upgrade: `requiredClaims` on the upgrade endpoint
-would control nothing, since a client could dial any public endpoint instead, and enabling `WebSockets` would open
-sockets across the whole application. Echoing the connection ID rather than returning `true` binds the acceptance to
-this upgrade: no endpoint produces a 128-bit random ID by coincidence, a stale or cached answer to another upgrade
-does not match, and only an endpoint that read the ID from the frame can accept.
+would control nothing, since a client could dial any public endpoint instead, and turning on `WebSocketsEnabled` would
+open sockets across the whole application. The name is specific enough that no endpoint returns it by accident. It
+needs no binding to the particular upgrade, such as an echo of the connection ID, because the ingress calls the
+endpoint over the bus, which caches no answers, and a `202` would be no stronger, since endpoints answer it for queued
+work.
 
 `ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets: `101` for an
 accepted upgrade, or the edge's own refusal. `serveWebSocket` runs the chain on a clone of the request, so the socket's
@@ -765,12 +767,20 @@ A 1xx becomes a `502` because a web handler behind the bus could answer `101` it
 the client's connection. The CORS callback recognizes the upgrade by its `Upgrade` header, which the edge leaves on
 the request and the socket strips from the requests a client sends over an open connection.
 
-The connection ID comes from the frame rather than an argument because the endpoint is also reachable as a plain
-REST call, in which a client could pass another client's ID. The ingress strips `Microbus-` headers from client
-input, so the ID in the frame cannot be forged, and a direct call has none.
+The connection's host comes from the frame rather than an argument because the endpoint is also reachable as a plain
+REST call, in which a client could pass another client's host. The ingress strips `Microbus-` headers from client
+input, so the host in the frame cannot be forged, and a direct call has none.
 
-Ingress assigns the connection ID, strips inbound control headers, and injects the trusted ID immediately
-before publishing. On client requests it uses the upgrade's peer metadata and re-runs normal middleware. The socket
+The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
+the replica is named by the `id-` segment of the connection's host. It must never collide but need not be secret, since
+a gateway lists connections through the catalog anyway. The upgrade endpoint does not need it, and assigns labels by
+which gateways find the connection later.
+
+Ingress strips inbound control headers and injects the connection's host immediately before publishing, on the upgrade
+and on every client request. `Publish` propagates it down the call chain as it does `X-Forwarded-*`
+(`frame/CLAUDE.md`), so any handler that a client's request reaches, not only the first, can address that client, for
+example to label the very connection that asked to be notified. On client requests the ingress uses the upgrade's peer
+metadata and re-runs normal middleware. The socket
 keeps only what client requests inherit from the upgrade: its host, peer address, TLS state and `X-Forwarded-*`
 headers. The rest of the upgrade's headers, which `net/http` allows to reach 1 MB, would otherwise stay in memory for
 the life of the connection.
@@ -785,21 +795,31 @@ authenticated calls with `fetch`, which carries the cookie, and uses the socket 
 The upgrade passes through the CORS callback, which admits it only from same-origin or from
 `AllowedCredentialedOrigins`, because a handshake carries the user's cookies whatever page opened it.
 
-The bus-only `:435/{conn}/{path...}` route and the `:444` catalog (list, get, label changes, and close) are
-manual subscriptions, activated in `OnStartup` and deactivated after the drain. The connector takes automatic
-subscriptions off the bus before `OnShutdown`, so the catalog would otherwise be gone for the whole drain and
-report live, draining connections as missing.
-`httpingressapi.Client.Do` derives the target replica from the connection ID. It treats the URL as a call to a
-microservice does, so a gateway's calls to a client and to a microservice behave alike: dot segments resolve, within
-the connection's path so that `..` cannot reach another connection, and the bus's URL options read a `{x}` segment
-as a path argument.
+The `:444` catalog (find, get, label changes, and close) is made of manual subscriptions, activated in `OnStartup`
+and deactivated after the drain. The connector takes automatic subscriptions off the bus before `OnShutdown`, so the
+catalog would otherwise be gone for the whole drain and report live, draining connections as missing. The bus-only
+relay, `WebSocketRelay` on `:435/{path...}`, is an ordinary subscription that answers `503` while `WebSocketsEnabled` is
+off. Taking it off the bus before the drain loses nothing: the drain refuses new calls to clients anyway, and the
+calls in flight run on.
 
-A connection ID held by another replica gets `421 Misdirected Request`, not `404`. The generated unicast methods are
-load-balanced, and a gateway that calls one directly would otherwise reach a replica that reports a live connection
-as missing, which is the signal a gateway reconciles on. The pinned helpers
-(`Do`, `GetConnection`, `ChangeConnectionLabels`, `CloseConnection`) never see a `421`. `ListConnections`
-merges the multicast and fails rather than return a partial list, since a missing replica would read as
-missing connections.
+A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
+reports as `SocketConnection.Host`. The connector routes the request to the ingress replica by its `id-` segment and
+drops the `ext-` segment, and the relay reads the connection ID from that segment of the `Host`
+(`connector/CLAUDE.md`, "`ext-` segments carry data past routing"). The whole path and query are the client's, so a
+request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
+connection is not in the path. A request whose host has no `ext-` segment is a `400`.
+
+A gateway addresses a connection as it would a microservice, with `ForHost(host)`. The hand-written
+`httpingressapi.Client.Do` sends an `*http.Request` to the client's host through the generated `WebSocketRelay`, so a
+gateway's calls to a client and to a microservice behave alike: dot segments resolve, and the bus's URL options read a
+`{x}` segment as a path argument. The generated catalog methods reach the replica that holds the connection the same
+way: `ForHost(host).WebSocket(ctx, conn)`. There are no wrappers around them.
+
+A replica cannot tell a connection that another replica holds from one that closed, since the ID names no replica. The
+generated catalog methods are load-balanced, so a gateway calls them through `ForHost(host)`, which pins them to the
+holding replica. Called directly, they reach any replica, which reports a connection it does not hold as `404`.
+`FindWebSockets` searches one replica's connections, so a gateway searches them all with the multicast client, and
+should treat a replica that fails to answer as an incomplete list rather than as missing connections.
 
 A selector maps each required key to at least one acceptable value. All keys must match. Ingress starts with
 the smallest matching index bucket.
