@@ -72,6 +72,25 @@ func TestHttpx_ResponseRecorder(t *testing.T) {
 	assert.Equal("HTTP/1.1 409 Conflict\r\nContent-Length: 26\r\nFoo: Baz\r\n\r\nLorem Ipsum Dolor Sit Amet", buf.String())
 }
 
+func TestHttpx_ResponseRecorderWithoutBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	rr := NewResponseRecorder()
+	rr.WriteHeader(http.StatusNoContent)
+	result := rr.Result()
+	assert.Equal(http.NoBody, result.Body)
+	assert.Equal(int64(0), result.ContentLength)
+
+	// A response without a body is not fragmented
+	fragger, err := NewFragResponse(result, 1024)
+	assert.NoError(err)
+	assert.Equal(1, fragger.N())
+	fragment, err := fragger.Fragment(1)
+	assert.NoError(err)
+	assert.Equal("", fragment.Header.Get(frame.HeaderFragment))
+}
+
 func TestHttpx_FrameOfResponseRecorder(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

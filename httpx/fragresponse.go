@@ -36,7 +36,7 @@ type FragResponse struct {
 
 // NewFragResponse creates a new response fragmentor
 func NewFragResponse(r *http.Response, fragmentSize int64) (*FragResponse, error) {
-	if r.Body == nil {
+	if r.Body == nil || r.Body == http.NoBody {
 		return &FragResponse{origResponse: r, noFrags: true}, nil
 	}
 	if fragmentSize <= 0 {

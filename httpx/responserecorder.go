@@ -94,6 +94,8 @@ func (rr *ResponseRecorder) Result() *http.Response {
 	if rr.body != nil {
 		res.Body = NewBodyReader(rr.body.Bytes())
 		res.ContentLength = int64(rr.body.Len())
+	} else {
+		res.Body = http.NoBody
 	}
 	rr.header.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
 	return res

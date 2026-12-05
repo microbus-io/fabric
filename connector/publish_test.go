@@ -2467,6 +2467,42 @@ func TestConnector_Baggage(t *testing.T) {
 	assert.True(epsilonCalled)
 }
 
+func TestConnector_ResponseWithoutBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	alpha := New("alpha.response.without.body.connector")
+	beta := New("beta.response.without.body.connector")
+	beta.Subscribe("NoContent",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.WriteHeader(http.StatusNoContent)
+			return nil
+		},
+		sub.At("ANY", "no-content"),
+		sub.Web(),
+	)
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+
+	// The caller gets a non-nil body, as net/http promises
+	for _, method := range []string{"GET", "HEAD"} {
+		res, err := alpha.Request(ctx,
+			pub.Method(method),
+			pub.URL("https://beta.response.without.body.connector/no-content"),
+		)
+		if assert.NoError(err) && assert.NotNil(res.Body) {
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.Len(body, 0)
+		}
+	}
+}
+
 func TestConnector_MultiValueHeader(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
