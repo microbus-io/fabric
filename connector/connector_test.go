@@ -26,6 +26,8 @@ import (
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -38,6 +40,42 @@ func TestConnector_HostAndID(t *testing.T) {
 	assert.NotEqual("", con.ID())
 	con.SetHostname("example.com")
 	assert.Equal("example.com", con.Hostname())
+}
+
+func TestConnector_NonCanonicalHeaders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	alpha := New("alpha.non.canonical.headers.connector")
+	beta := New("beta.non.canonical.headers.connector")
+	beta.Subscribe("Headers", func(w http.ResponseWriter, r *http.Request) error {
+		assert.Equal("v", r.Header.Get("X-Lower"))
+		assert.Equal("", r.Header.Get("Host"))
+		assert.Equal("beta.non.canonical.headers.connector:443", r.Host)
+		for name := range r.Header {
+			assert.Equal(http.CanonicalHeaderKey(name), name)
+		}
+		return nil
+	}, sub.At("GET", "headers"), sub.Web())
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+
+	// Header names set as given, rather than through Header or CopyHeaders, reach the handler canonical, and a Host
+	// header gives way to the URL's host
+	_, err = alpha.Request(ctx,
+		pub.GET("https://beta.non.canonical.headers.connector/headers"),
+		func(req *pub.Request) error {
+			req.Header["x-lower"] = []string{"v"}
+			req.Header["host"] = []string{"elsewhere.example"}
+			return nil
+		},
+	)
+	assert.NoError(err)
 }
 
 func TestConnector_BadHostname(t *testing.T) {

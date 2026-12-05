@@ -499,6 +499,15 @@ Outgoing requests do *not* inherit the inbound request's full header set. `Publi
 
 This is a security boundary, not an oversight. Internal control headers (`Microbus-Op-Code`, `Microbus-From-*`, etc.) are set per-call from connector state, so a malicious upstream that smuggled them onto an inbound request cannot have them propagate.
 
+### Header names are canonical on the wire
+
+`Publish` copies the request's headers under their canonical names, merging the values of a name spelled two ways,
+and drops a `Host` header, since the host comes from the URL. `pub.CopyHeaders` canonicalizes the same way. A header
+map written by hand can hold a non-canonical key, such as `host`, beside the canonical one. Over NATS, Go would write
+both, and the receiver's parser rejects a request with two `Host` lines. In-process, the request is handed over by
+pointer, so the stray key would reach the handler, where `Header.Get` cannot find it. Canonical names make the two
+transports agree.
+
 ### `Go` and `Parallel` decouple goroutines from the request that started them
 
 `c.Go(ctx, fn)` clones the *frame* of `ctx` (so baggage and actor flow), copies the trace span, but parents the new goroutine on `c.Lifetime()` rather than `ctx`. The goroutine therefore outlives the originating request but is cancelled by Shutdown. `Parallel` follows the same accounting via `pendingOps` so the shutdown drain waits for it.

@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -82,6 +83,26 @@ func TestPub_Header(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal("text/html", httpReq.Header.Get("Content-Type"))
 	assert.Equal("Else", httpReq.Header.Get("X-Something"))
+}
+
+func TestPub_CopyHeadersCanonical(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	req, err := NewRequest(
+		GET("https://www.example.com"),
+		CopyHeaders(http.Header{
+			"host":     {"elsewhere.example"},
+			"x-custom": {"a"},
+			"X-Custom": {"b"},
+		}),
+	)
+	assert.NoError(err)
+	// Two spellings of one name become one header with both values
+	assert.Len(req.Header, 2)
+	assert.Equal([]string{"elsewhere.example"}, req.Header["Host"])
+	values := slices.Sorted(slices.Values(req.Header["X-Custom"]))
+	assert.Equal([]string{"a", "b"}, values)
 }
 
 func TestPub_Body(t *testing.T) {

@@ -225,7 +225,17 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		req.Body = http.NoBody
 	}
 	for name, value := range req.Header {
-		httpReq.Header[name] = value
+		// Canonical names, so that a name spelled two ways is not written twice, as two Host lines would be
+		canonical := http.CanonicalHeaderKey(name)
+		if canonical == "Host" {
+			// The host comes from the URL, as HTTP writes it, whatever the transport
+			continue
+		}
+		if httpReq.Header[canonical] == nil {
+			httpReq.Header[canonical] = value
+		} else {
+			httpReq.Header[canonical] = append(slices.Clip(httpReq.Header[canonical]), value...)
+		}
 	}
 	httpReq.ContentLength = int64(req.ContentLength)
 	// Stop the http package from setting Go-http-client/1.1 as the user-agent

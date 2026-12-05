@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -165,12 +166,22 @@ func AddHeader(name string, value string) Option {
 	}
 }
 
-// CopyHeaders copies all headers from an upstream request.
+// CopyHeaders copies all headers from an upstream request, under their canonical names, so that two spellings of one
+// name become one header.
 // The header values are not copied: the request takes ownership of them, and they must not be modified afterwards,
 // even after the call returns.
 func CopyHeaders(headers http.Header) Option {
 	return func(req *Request) error {
+		copied := make(http.Header, len(headers))
 		for h, vv := range headers {
+			name := http.CanonicalHeaderKey(h)
+			if copied[name] == nil {
+				copied[name] = vv
+			} else {
+				copied[name] = append(slices.Clip(copied[name]), vv...)
+			}
+		}
+		for h, vv := range copied {
 			req.Header[h] = vv
 		}
 		return nil
