@@ -855,12 +855,19 @@ announce going online or offline either, and the catalog is the source of truth 
 
 Clients offer the `microbus.v1` subprotocol at the upgrade. Each binary WebSocket message carries a complete
 HTTP/1.1 start line and header block separated by CRLF, a blank line, and a body. Requests use origin-form
-paths. Responses carry status codes 200 through 599. Transfer encodings and folded headers are invalid. The header
-block is capped at 16 KiB.
+paths. Responses carry status codes 200 through 599. Transfer encodings and folded headers are invalid. A message is
+at most 80 KiB, of which the header block is at most 16 KiB. The ingress sends bodies in chunks of at most 64 KiB, and
+a client may chunk at any size within the limit.
 
-The body is the rest of the message after the blank line, and `Content-Length` is optional. The ingress replaces
-whatever a client declares with the length of the body it received, so a client, such as a page's JavaScript, need
-not count the bytes of its payload, and a wrong count does not close the socket. The ingress sets `Content-Length` on
+The limit bounds the memory of one message, however it divides between header and body, so a body over 64 KiB in a
+message with a short header costs nothing the limit does not allow, and is not refused. The header block has its own
+cap because it is parsed into a map. The chunk size sets how finely the ingress interleaves the messages it sends: its
+writer rotates through its queue a chunk at a time, so a large message holds up the others for one chunk at most.
+
+The body is the rest of the message after the blank line, and `Content-Length` is optional. A value that is present
+must be a valid number, since HTTP's parser rejects one that is not, but it is not compared with the body: the ingress
+replaces it with the length of the body it received, so a client, such as a page's JavaScript, need not count the
+bytes of its payload, and a wrong count does not close the socket. The ingress sets `Content-Length` on
 the messages it sends. The socket checks only what its framing needs. What HTTP says of a message's content, such as
 a body on a `304`, is left to the middleware pipeline for a client's requests, and to the bus and the caller for its
 replies, as for any request, so that no check is made twice.
@@ -872,6 +879,12 @@ in the digits of those two headers, so the check measures the last two, the larg
 fails only its own exchange: a call fails with `431`, or `400` for a start line that does not parse, and a reply to
 the client becomes a bare `502` with the same ID. Closing the socket instead would fail every other call in flight on
 it.
+
+The writer encodes each chunk into a block from the `mem` pool, sized to its header block and body, and frees it once
+the write returns, which the WebSocket library allows since it does not keep the slice. A full chunk with its headers
+exceeds 64 KiB and takes a 128 KiB block, held only while it is written. Incoming messages are not pooled: a request's
+body passes on to the bus, where an in-process receiver reads it by pointer, and a reply's body to the waiting caller,
+and nothing marks when the last reader is done, so a freed block could be overwritten while still in use.
 
 - Every request and response has `Microbus-Msg-Id`. A reply echoes the request's ID. IDs are scoped to the
   request sender. An ID is 1 to 64 ASCII letters, digits, periods, underscores, or hyphens.

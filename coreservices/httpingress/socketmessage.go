@@ -28,6 +28,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/mem"
 )
 
 // socketControl creates a control message about the message with the given ID.
@@ -221,24 +222,40 @@ func (m *socketMessage) writeHead(output *bytes.Buffer, header http.Header) erro
 	return nil
 }
 
-// encode serializes a chunk of an outgoing message, prepared by split, as one WebSocket message.
-func (m *socketMessage) encode(index int) ([]byte, error) {
+// encode serializes a chunk of an outgoing message, prepared by split, as one WebSocket message. The message is in a
+// block from the mem pool, which the caller frees once it is written.
+func (m *socketMessage) encode(index int) (*[]byte, error) {
 	header, body, err := m.chunk(index)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	var output bytes.Buffer
-	err = m.writeHead(&output, header)
+	var head bytes.Buffer
+	err = m.writeHead(&head, header)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	if body != nil {
-		_, err = output.ReadFrom(body)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
+	bodyLen := 0
+	sized, ok := body.(interface{ Len() int })
+	if ok {
+		bodyLen = sized.Len()
 	}
-	return output.Bytes(), nil
+	block := mem.Alloc(head.Len() + bodyLen)
+	*block = append(*block, head.Bytes()...)
+	if ok {
+		start := len(*block)
+		*block = (*block)[:start+bodyLen]
+		_, err = io.ReadFull(body, (*block)[start:])
+	} else if body != nil {
+		// A body that does not report its length is appended as read, outgrowing the block if need be
+		var rest []byte
+		rest, err = io.ReadAll(body)
+		*block = append(*block, rest...)
+	}
+	if err != nil {
+		mem.Free(block)
+		return nil, errors.Trace(err)
+	}
+	return block, nil
 }
 
 func socketPublicHeaders(source http.Header) http.Header {

@@ -30,6 +30,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
@@ -216,12 +217,13 @@ func (s *socket) writeLoop() {
 // writeChunk writes one chunk of a message and reports whether it succeeded, closing the connection if not.
 func (s *socket) writeChunk(m *socketMessage, index int) bool {
 	_, err := m.split()
-	var data []byte
+	var block *[]byte
 	if err == nil {
-		data, err = m.encode(index)
+		block, err = m.encode(index)
 	}
 	if err == nil {
-		err = s.conn.Write(s.ctx, websocket.MessageBinary, data)
+		err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
+		mem.Free(block)
 	}
 	if err != nil {
 		s.terminate("write_failed")

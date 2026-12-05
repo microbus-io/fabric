@@ -37,7 +37,7 @@ import (
 
 const (
 	webSocketProtocol      = "microbus.v1" // Versioned subprotocol for HTTP messages over WebSocket
-	socketChunkBytes       = 64 * 1024     // Body bytes per WebSocket message
+	socketChunkBytes       = 64 * 1024     // Body bytes per WebSocket message that the ingress sends
 	socketPingInterval     = 30 * time.Second
 	socketPongTimeout      = 10 * time.Second
 	socketHandshakeTimeout = 10 * time.Second
