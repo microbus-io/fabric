@@ -109,6 +109,31 @@ func TestHTTPIngress_WebSocketOriginWithCustomCORS(t *testing.T) {
 	conn.CloseNow()
 }
 
+func TestHTTPIngress_WebSocketCustomOriginPolicy(t *testing.T) {
+	// A replaced WebSocket middleware decides which origins may upgrade, and still strips the upgrade's headers
+	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
+		svc.Middleware().Replace(WebSocket, middleware.WebSocket(func(r *http.Request, origin string) bool {
+			return origin == "https://webview.example"
+		}))
+	})
+	dial := func(origin string) (*websocket.Conn, *http.Response, error) {
+		return websocket.Dial(f.ctx, f.base+"/socket.fixture/connect", &websocket.DialOptions{
+			Subprotocols: []string{webSocketProtocol},
+			HTTPHeader:   http.Header{"Origin": []string{origin}},
+		})
+	}
+	// The fixture's upgrade endpoint refuses a request that still carries upgrade headers
+	conn, res, err := dial("https://webview.example")
+	if err != nil {
+		t.Fatalf("origin the policy admits: %v, %v", res, err)
+	}
+	conn.CloseNow()
+	_, res, err = dial("https://untrusted.example")
+	if err == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("origin the policy refuses: %v, %v", res, err)
+	}
+}
+
 func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.LOCAL)
 	conn, host, id := f.dial()

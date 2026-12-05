@@ -43,7 +43,8 @@ func socketControl(op string, id string) *socketMessage {
 
 const socketHeaderLimit = 16 * 1024
 
-// socketMessage is an HTTP request or response carried over a WebSocket, whole or as one chunk.
+// socketMessage is an HTTP message carried over a WebSocket, whole or as one chunk: a request that the ingress sends,
+// or a reply that the client sends.
 type socketMessage struct {
 	start  string
 	header http.Header
@@ -51,10 +52,9 @@ type socketMessage struct {
 
 	id           string
 	index, count int
-	response     *http.Response
+	response     *http.Response // A reply from the client
 
-	fragRequest  *httpx.FragRequest
-	fragResponse *httpx.FragResponse
+	fragRequest *httpx.FragRequest // The chunks of a request to the client, prepared by split
 }
 
 // parseSocketMessage parses one WebSocket message from the client, which must be a reply, into a response with its
@@ -112,35 +112,18 @@ func parseSocketMessage(data []byte) (*socketMessage, error) {
 	return m, nil
 }
 
-// split prepares the chunks of an outgoing message and counts them.
+// split prepares the chunks of an outgoing request and counts them.
 func (m *socketMessage) split() (count int, err error) {
-	if m.fragRequest == nil && m.fragResponse == nil {
-		startLine := bufio.NewReader(strings.NewReader(m.start + "\r\n\r\n"))
-		body := httpx.NewBodyReader(m.body)
-		if strings.HasPrefix(m.start, "HTTP/") {
-			res, err := http.ReadResponse(startLine, nil)
-			if err != nil {
-				return 0, errors.Trace(err)
-			}
-			res.Header, res.Body = m.header, body
-			m.fragResponse, err = httpx.NewFragResponse(res, socketChunkBytes)
-			if err != nil {
-				return 0, errors.Trace(err)
-			}
-		} else {
-			req, err := http.ReadRequest(startLine)
-			if err != nil {
-				return 0, errors.Trace(err)
-			}
-			req.Header, req.Body = m.header, body
-			m.fragRequest, err = httpx.NewFragRequest(req, socketChunkBytes)
-			if err != nil {
-				return 0, errors.Trace(err)
-			}
+	if m.fragRequest == nil {
+		req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(m.start + "\r\n\r\n")))
+		if err != nil {
+			return 0, errors.Trace(err)
 		}
-	}
-	if m.fragResponse != nil {
-		return m.fragResponse.N(), nil
+		req.Header, req.Body = m.header, httpx.NewBodyReader(m.body)
+		m.fragRequest, err = httpx.NewFragRequest(req, socketChunkBytes)
+		if err != nil {
+			return 0, errors.Trace(err)
+		}
 	}
 	return m.fragRequest.N(), nil
 }
@@ -154,7 +137,7 @@ func (m *socketMessage) prepare() (count int, err error) {
 	}
 	// Chunks differ only in the digits of Content-Length and Microbus-Fragment, so the last two are the largest
 	for index := max(count-1, 1); index <= count; index++ {
-		header, _, err := m.chunk(index)
+		header, _, _, err := m.chunk(index)
 		if err != nil {
 			return 0, errors.Trace(err)
 		}
@@ -167,20 +150,13 @@ func (m *socketMessage) prepare() (count int, err error) {
 	return count, nil
 }
 
-// chunk returns the header and body of a chunk of an outgoing message, prepared by split.
-func (m *socketMessage) chunk(index int) (http.Header, io.Reader, error) {
-	if m.fragResponse != nil {
-		fragment, err := m.fragResponse.Fragment(index)
-		if err != nil {
-			return nil, nil, errors.Trace(err)
-		}
-		return fragment.Header, fragment.Body, nil
-	}
+// chunk returns the header, body and body length of a chunk of an outgoing request, prepared by split.
+func (m *socketMessage) chunk(index int) (header http.Header, body io.Reader, length int, err error) {
 	fragment, err := m.fragRequest.Fragment(index)
 	if err != nil {
-		return nil, nil, errors.Trace(err)
+		return nil, nil, 0, errors.Trace(err)
 	}
-	return fragment.Header, fragment.Body, nil
+	return fragment.Header, fragment.Body, int(fragment.ContentLength), nil
 }
 
 // writeHead writes the start line and the header block of a chunk, failing if they exceed the limit.
@@ -201,7 +177,7 @@ func (m *socketMessage) writeHead(output *bytes.Buffer, header http.Header) erro
 // encode serializes a chunk of an outgoing message, prepared by prepare, as one WebSocket message. The message is in a
 // block from the mem pool, which the caller frees once it is written.
 func (m *socketMessage) encode(index int) (*[]byte, error) {
-	header, body, err := m.chunk(index)
+	header, body, length, err := m.chunk(index)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -210,26 +186,16 @@ func (m *socketMessage) encode(index int) (*[]byte, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	bodyLen := 0
-	sized, ok := body.(interface{ Len() int })
-	if ok {
-		bodyLen = sized.Len()
-	}
-	block := mem.Alloc(head.Len() + bodyLen)
+	block := mem.Alloc(head.Len() + length)
 	*block = append(*block, head.Bytes()...)
-	if ok {
+	if length > 0 {
 		start := len(*block)
-		*block = (*block)[:start+bodyLen]
+		*block = (*block)[:start+length]
 		_, err = io.ReadFull(body, (*block)[start:])
-	} else if body != nil {
-		// A body that does not report its length is appended as read, outgrowing the block if need be
-		var rest []byte
-		rest, err = io.ReadAll(body)
-		*block = append(*block, rest...)
-	}
-	if err != nil {
-		mem.Free(block)
-		return nil, errors.Trace(err)
+		if err != nil {
+			mem.Free(block)
+			return nil, errors.Trace(err)
+		}
 	}
 	return block, nil
 }

@@ -36,20 +36,19 @@ import (
 // socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
 	svc     *Service
-	conn    *websocket.Conn
+	conn    *websocket.Conn // Set by attach once the handshake completes
 	catalog *socketCatalog
 	info    httpingressapi.SocketConnection
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}
 
-	mu         sync.Mutex
-	reason     string
-	draining   bool
-	wake       chan struct{}
-	queue      list.List
-	pending    map[string]*socketCall
-	assemblies map[string]*httpx.DefragResponse // Replies being reassembled, by message ID
+	mu       sync.Mutex
+	reason   string
+	draining bool
+	wake     chan struct{}
+	queue    list.List
+	pending  map[string]*socketCall
 }
 
 // terminate closes the connection and records the reason it ended. Only the first reason is kept.
@@ -60,10 +59,24 @@ func (s *socket) terminate(reason string) {
 		return
 	}
 	s.reason = reason
-	s.assemblies = nil
 	s.cancel()
+	conn := s.conn
 	s.mu.Unlock()
-	_ = s.conn.CloseNow()
+	if conn != nil {
+		_ = conn.CloseNow()
+	}
+}
+
+// attach gives the socket the connection that the handshake accepted. A socket terminated during the handshake closes
+// the connection at once.
+func (s *socket) attach(conn *websocket.Conn) {
+	s.mu.Lock()
+	s.conn = conn
+	terminated := s.reason != ""
+	s.mu.Unlock()
+	if terminated {
+		_ = conn.CloseNow()
+	}
 }
 
 // signal wakes the writer, without blocking.
@@ -262,7 +275,6 @@ func (s *socket) request(
 	}
 	callErr := call.err
 	delete(s.pending, id)
-	delete(s.assemblies, id)
 	s.mu.Unlock()
 	s.signal()
 	if res != nil {
@@ -286,27 +298,23 @@ func (s *socket) assembleReply(m *socketMessage) *socketMessage {
 	if s.reason != "" || call == nil || !call.sent {
 		return nil
 	}
-	defrag := s.assemblies[m.id]
 	if m.index == 1 {
-		if defrag != nil {
+		if call.defrag != nil {
 			return nil
 		}
 		if m.count == 1 {
 			return m
 		}
-		defrag = httpx.NewDefragResponse()
-		if s.assemblies == nil {
-			s.assemblies = make(map[string]*httpx.DefragResponse)
-		}
-		s.assemblies[m.id] = defrag
-	} else if defrag == nil {
+		call.defrag = httpx.NewDefragResponse()
+	} else if call.defrag == nil {
 		return nil
 	}
-	final, err := defrag.Add(m.response)
+	final, err := call.defrag.Add(m.response)
 	if err != nil || !final {
 		return nil
 	}
-	delete(s.assemblies, m.id)
+	defrag := call.defrag
+	call.defrag = nil
 	res, err := defrag.Integrated()
 	if err != nil {
 		return nil

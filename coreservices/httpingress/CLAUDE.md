@@ -750,6 +750,12 @@ The upgraded connection and label index belong to the ingress replica. With `Web
 request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
 fails on the answer.
 
+The edge adds the connection to the catalog before it accepts the upgrade, and attaches the accepted connection to the
+entry once `websocket.Accept` returns. A client acts on a connection as soon as it receives the `101`, for example by
+calling a handler that finds the connection by its labels, so an entry added after the `101` could be missing when the
+handler looks. Until the connection is attached, calls to it wait in its queue, since its writer has not started, and
+a close through the catalog takes effect as the connection is attached. A failed `Accept` removes the entry.
+
 The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a 1xx
 response no body, so labels in the body of a `101` would survive within one process, where the response passes by
 pointer, and be lost between processes over NATS. `acceptWebSocketUpgrade` is the opt-in that `101` would have been.
@@ -869,8 +875,10 @@ The body is the rest of the message after the blank line, and `Content-Length` i
 must be a valid number, since HTTP's parser rejects one that is not, but it is not compared with the body: the ingress
 replaces it with the length of the body it received, so a client, such as a page's JavaScript, need not count the
 bytes of its payload, and a wrong count does not close the socket. The ingress sets `Content-Length` on
-the messages it sends. The socket checks only what its framing needs. What HTTP says of a message's content, such as
-a body on a `304`, is left to the bus and the caller, as for any reply, so that no check is made twice.
+the messages it sends. The socket checks only what its framing needs, and what HTTP says of a reply's content is left
+to the bus and the caller, as for any reply, so that no check is made twice. The relay drops the body of a reply to a
+`HEAD`, and of a `204` or `304`, as the bus's own parser does when the reply crosses NATS, so a caller gets the same
+reply whether or not it shares a process with the ingress.
 
 The writer checks an outgoing message against the cap once, before its first chunk, on the header blocks it will
 actually write: after `Microbus-Time-Budget` is set, with each chunk's `Microbus-Fragment` and `Content-Length`. A
@@ -915,8 +923,9 @@ seconds) and the drain timeout (15 minutes) are constants rather than configs, b
 tune them.
 
 During drain ingress declines new sends and still writes pending requests and replies. It refuses new upgrades with a
-`503`, checking before it calls the upgrade endpoint and again once the endpoint has answered, since the drain may start
-while the endpoint is answering, and accepting the upgrade then would only close it again. The shorter of the 15-minute
+`503`, checking before it calls the upgrade endpoint and again when it adds the connection to the catalog, before
+accepting it, since the drain may start while the endpoint is answering, and accepting the upgrade then would only close
+it again. The shorter of the 15-minute
 drain timeout, the longest task dwarfd runs, and the remaining application shutdown budget, less a 4-second reserve,
 bounds the wait. The reserve leaves the listeners' shutdown and the connector's teardown (telemetry flush, cache
 goodbye) time to run when a call outlasts the budget. For `application.Run` the default application budget is

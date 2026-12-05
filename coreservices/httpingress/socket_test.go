@@ -23,12 +23,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/mem"
+	"github.com/microbus-io/fabric/sub"
 )
 
 func testWebSocketRoundTrip(t *testing.T) {
@@ -195,7 +198,7 @@ func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
 func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
 	t.Parallel()
 	// check passes exactly when every chunk encodes, near the limit and with the headers the writer adds
-	for _, start := range []string{"POST /path HTTP/1.1", "HTTP/1.1 200 OK"} {
+	for _, start := range []string{"POST /path HTTP/1.1", "GET / HTTP/1.1"} {
 		for _, body := range [][]byte{nil, make([]byte, 3*socketChunkBytes)} {
 			for pad := socketHeaderLimit - 150; pad <= socketHeaderLimit; pad++ {
 				h := make(http.Header)
@@ -249,6 +252,15 @@ func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
 			m.h.Get(frame.HeaderMsgId), representation.Clone(), []byte(test.body))
 		f.requireResult(call, test.status, test.body)
 	}
+
+	// A body on a reply that HTTP gives none is dropped, as the bus's parser would drop it between processes
+	for _, status := range []int{http.StatusNoContent, http.StatusNotModified} {
+		call := f.send(f.ctx, host, "/bodyless", nil)
+		m := f.read(conn)
+		f.write(conn, fmt.Sprintf("HTTP/1.1 %d %s", status, http.StatusText(status)),
+			m.h.Get(frame.HeaderMsgId), nil, []byte("stray"))
+		f.requireResult(call, status, "")
+	}
 }
 
 func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
@@ -277,6 +289,30 @@ func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	f.requireResult(call, 200, "ok")
 }
 
+func TestHTTPIngress_WebSocketRequestReusingPendingID(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, _ := f.dial()
+	var invoked atomic.Int32
+	err := f.gateway.Subscribe("Spy", func(w http.ResponseWriter, r *http.Request) error {
+		invoked.Add(1)
+		return nil
+	}, sub.At("ANY", "/spy"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A request from the client is dropped, even one with the ID of a pending call, which its real reply completes
+	call := f.send(f.ctx, host, "/pending", nil)
+	m := f.read(conn)
+	id := m.h.Get(frame.HeaderMsgId)
+	f.write(conn, "POST /socket.fixture/spy HTTP/1.1", id, nil, []byte("unsolicited"))
+	f.write(conn, "HTTP/1.1 200 OK", id, nil, []byte("reply"))
+	f.requireResult(call, 200, "reply")
+	if invoked.Load() != 0 {
+		t.Fatal("a request from the client reached the gateway")
+	}
+}
+
 func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
@@ -290,7 +326,12 @@ func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.mu.Lock()
-			partial := len(s.assemblies)
+			partial := 0
+			for _, call := range s.pending {
+				if call.defrag != nil {
+					partial++
+				}
+			}
 			s.mu.Unlock()
 			if (partial > 0) == present {
 				return
@@ -322,4 +363,31 @@ func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 	m := f.read(conn)
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("live"))
 	f.requireResult(next, 200, "live")
+}
+
+func TestHTTPIngress_WebSocketEncodePooled(t *testing.T) {
+	t.Parallel()
+	h := make(http.Header)
+	frame.Of(h).SetMessageID("id")
+	m := &socketMessage{
+		start:  "POST /path HTTP/1.1",
+		header: h,
+		body:   make([]byte, 3*socketChunkBytes+1),
+	}
+	count, err := m.prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every chunk, full ones included, is encoded into a block of one of the pool's power-of-two sizes
+	for index := 1; index <= count; index++ {
+		block, err := m.encode(index)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := cap(*block)
+		if size&(size-1) != 0 {
+			t.Fatalf("chunk %d of %d encoded into a block of %d bytes, not a pool size", index, count, size)
+		}
+		mem.Free(block)
+	}
 }

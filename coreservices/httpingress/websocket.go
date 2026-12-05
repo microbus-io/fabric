@@ -51,9 +51,10 @@ var socketSubscriptions = []string{
 
 // socketCall is a request sent to the client that awaits its reply.
 type socketCall struct {
-	reply chan *http.Response
-	sent  bool  // The last chunk was written to the socket
-	err   error // The call failed before its first chunk was written
+	reply  chan *http.Response
+	sent   bool                  // The last chunk was written to the socket
+	err    error                 // The call failed before its first chunk was written
+	defrag *httpx.DefragResponse // The reply being reassembled, if it came in chunks
 }
 
 // socketAckTimeout is the error of a call to a client that did not complete, shaped as a bus ack timeout.
@@ -113,23 +114,9 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		_ = httpx.Copy(w, answer.Result())
 		return answer.StatusCode(), answer.ContentLength(), nil
 	}
-	// The drain may have started while the upgrade endpoint was answering
-	if catalog.isStopping() {
-		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
-	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:       []string{webSocketProtocol},
-		InsecureSkipVerify: true, // The WebSocket middleware checked the origin
-	})
-	if err != nil {
-		// Accept has answered the client itself
-		return http.StatusInternalServerError, 0, errors.Trace(err)
-	}
 	ctx, stop := context.WithCancel(svc.Lifetime())
 	socket := &socket{
 		svc:     svc,
-		conn:    conn,
 		catalog: catalog,
 		info: httpingressapi.SocketConnection{
 			ID:          connID,
@@ -143,10 +130,25 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		wake:    make(chan struct{}, 1),
 		pending: make(map[string]*socketCall),
 	}
+	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts
 	if !catalog.add(socket) {
-		socket.terminate("drain")
-		return http.StatusSwitchingProtocols, 0, nil
+		stop()
+		// The drain may have started while the upgrade endpoint was answering
+		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols:       []string{webSocketProtocol},
+		InsecureSkipVerify: true, // The WebSocket middleware checked the origin
+	})
+	if err != nil {
+		socket.terminate("handshake")
+		catalog.remove(socket)
+		close(socket.done)
+		// Accept has answered the client itself
+		return http.StatusInternalServerError, 0, errors.Trace(err)
+	}
+	socket.attach(conn)
 	go socket.run()
 	return http.StatusSwitchingProtocols, 0, nil
 }
@@ -272,7 +274,8 @@ func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return errors.Trace(err)
 	}
-	if r.Method == http.MethodHead {
+	if r.Method == http.MethodHead || res.StatusCode == http.StatusNoContent || res.StatusCode == http.StatusNotModified {
+		// As the bus's own parser would, so that a caller gets the same reply in any deployment
 		res.Body = http.NoBody
 	}
 	return httpx.Copy(w, res)
