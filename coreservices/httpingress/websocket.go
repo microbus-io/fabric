@@ -124,7 +124,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:       []string{webSocketProtocol},
-		InsecureSkipVerify: true, // Origin was checked against ingress's credentialed CORS allowlist
+		InsecureSkipVerify: true, // The WebSocket middleware checked the origin
 	})
 	if err != nil {
 		// Accept has answered the client itself

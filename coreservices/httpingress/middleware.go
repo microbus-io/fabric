@@ -43,6 +43,7 @@ const (
 	Enter           = "Enter"
 	SecureRedirect  = "SecureRedirect"
 	CORS            = "CORS"
+	WebSocket       = "WebSocket"
 	RootPath        = "RootPath"
 	RequestEncoding = "RequestEncoding"
 	RequestBody     = "RequestBody"
@@ -71,6 +72,10 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 		return svc.secure443.Load()
 	}))
 	m.Append(CORS, middleware.Cors(svc.corsAllowedOrigin))
+	// After CORS, which must still see the upgrade headers that this middleware strips
+	m.Append(WebSocket, middleware.WebSocket(func(r *http.Request, origin string) bool {
+		return loadSet(&svc.credentialedOrigins)[browserOrigin(origin)] || svc.sameOrigin(r, origin)
+	}))
 	m.Append(RootPath, middleware.RootPath("/root"))
 	m.Append(RequestEncoding, middleware.RequestEncoding())
 	m.Append(RequestBody, middleware.RequestBody(func() int64 {
@@ -137,13 +142,6 @@ func (svc *Service) corsAllowedOrigin(r *http.Request, origin string) (allowed s
 	normalized := browserOrigin(origin)
 	if credentialedOrigins[normalized] {
 		return origin, true, false
-	}
-	if isSocketUpgrade(r) {
-		// WebSocket upgrades admit only credentialed or same-origin callers
-		if svc.sameOrigin(r, origin) {
-			return origin, true, false
-		}
-		return "", false, true
 	}
 	if len(credentialedOrigins) == 0 && len(uncredentialedOrigins) == 0 {
 		// No origin list: no CORS headers, so browsers allow only same-origin reads

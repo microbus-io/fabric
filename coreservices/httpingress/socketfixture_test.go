@@ -57,7 +57,7 @@ func newSocketFixture(t *testing.T, enabled bool) *socketFixture {
 	return newDeployedSocketFixture(t, enabled, connector.TESTING)
 }
 
-func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *socketFixture {
+func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, customize ...func(svc *Service)) *socketFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
@@ -84,8 +84,16 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *so
 			t.Fatal(err)
 		}
 	}
+	for _, c := range customize {
+		c(f.svc)
+	}
 	err = f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
 		// Answers as a functional endpoint with acceptWebSocketUpgrade and labels outputs would
+		for _, name := range []string{"Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version"} {
+			if r.Header.Get(name) != "" {
+				return errors.New("upgrade header '%s' reached the endpoint", name, http.StatusBadRequest)
+			}
+		}
 		f.upgraded <- frame.Of(r).WebSocketHost()
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{

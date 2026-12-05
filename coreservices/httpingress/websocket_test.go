@@ -27,6 +27,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 )
 
@@ -83,6 +84,25 @@ func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("credentialed origin: %v, %v", res, err)
 	}
+	conn.CloseNow()
+}
+
+func TestHTTPIngress_WebSocketOriginWithCustomCORS(t *testing.T) {
+	// A CORS policy for REST that allows any origin does not admit a cross-origin upgrade
+	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
+		svc.Middleware().Replace(CORS, middleware.Cors(func(r *http.Request, origin string) (string, bool, bool) {
+			return "*", false, false
+		}))
+	})
+	options := &websocket.DialOptions{
+		Subprotocols: []string{webSocketProtocol},
+		HTTPHeader:   http.Header{"Origin": []string{"https://untrusted.example"}},
+	}
+	_, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect", options)
+	if err == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin upgrade: %v, %v", res, err)
+	}
+	conn, _ := f.dial()
 	conn.CloseNow()
 }
 

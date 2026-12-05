@@ -429,13 +429,22 @@ what a middleware is responsible for. A project that removes or replaces a middl
 defensive copies would make each job harder to find and to change, and still would not cover every way a chain can be
 edited.
 
-WebSocket upgrades take a stricter path through the same callback: an upgrade is admitted only from the request's
-own origin or from `AllowedCredentialedOrigins`. The other two answers rely on the browser, and a browser enforces
-neither on a WebSocket. It applies no CORS to the handshake and sends the user's cookies whatever page opened it, so
-the default pin to same-origin, which counts on the browser to block the cross-origin read, and an uncredentialed
-origin, which counts on it to withhold credentials, would both let any page open a socket authenticated as the user
-(cross-site WebSocket hijacking). The defaults stay lax for REST, where the browser does enforce them. The check is a
-branch of the callback rather than a gate of its own, so one place decides which origins the ingress admits.
+WebSocket upgrades are checked by a middleware of their own, `WebSocket`: an upgrade is admitted only from the
+request's own origin or from `AllowedCredentialedOrigins`. The other two answers rely on the browser, and a browser
+enforces neither on a WebSocket. It applies no CORS to the handshake and sends the user's cookies whatever page
+opened it, so the default pin to same-origin, which counts on the browser to block the cross-origin read, and an
+uncredentialed origin, which counts on it to withhold credentials, would both let any page open a socket
+authenticated as the user (cross-site WebSocket hijacking). The defaults stay lax for REST, where the browser does
+enforce them.
+
+The check is its own middleware rather than a branch of the CORS callback, because a CORS policy fails safe for REST
+and open for WebSockets. A replaced or loosened CORS middleware still leaves the browser blocking cross-origin reads,
+but nothing blocks a socket except the server's check of its origin. With the check inside the CORS callback, an
+application that replaced CORS to suit its REST API, say with an `*` for a public API, would have let any site open a
+socket as the user without choosing to. `Cors` therefore passes upgrades through, and the `WebSocket` middleware,
+which follows it in the chain, decides them. An application that needs another rule for upgrades, such as a webview
+that sends an unusual `Origin`, replaces `WebSocket` by name. The edge does not repeat the check, so that the chain
+stays the one place to customize it.
 
 Same-origin for an upgrade is the client-facing scheme and host, taken from the forwarded headers when
 `TrustedProxyHops` is set, as the `XForwarded` middleware does. Behind a TLS-terminating proxy the raw request is
@@ -764,8 +773,16 @@ needs the labels, and a middleware can hand them out only through a side channel
 the answer as headers, a second form of the same contract. The edge removes `Accept-Encoding` from the request it
 runs through the chain, because it reads the answer itself and the compression middleware would otherwise encode it.
 A 1xx becomes a `502` because a web handler behind the bus could answer `101` itself, which must not be copied to
-the client's connection. The CORS callback recognizes the upgrade by its `Upgrade` header, which the edge leaves on
-the request and the socket strips from the requests a client sends over an open connection.
+the client's connection. The `WebSocket` middleware recognizes the upgrade by its `Upgrade` header, which the edge
+leaves on the request it runs through the chain, and once it admits the upgrade it strips `Connection`, the headers
+that `Connection` names, `Upgrade` and `Sec-WebSocket-*`, so the endpoint sees a plain `GET`. It follows `CORS`, which
+passes upgrades through, since a middleware after it can no longer tell that the request is an upgrade.
+
+The order matters for admission, not for safety. With `WebSocket` placed before `CORS`, a cross-origin upgrade is still
+refused, but `CORS` then sees the admitted upgrade as a plain `GET` with an `Origin` and judges it by the REST rules.
+Those refuse a same-origin request when allowlists are configured that do not list the ingress's own origin, so a
+page would lose its socket to its own ingress. The order can only add refusals, never admissions. The socket strips
+the same headers from the requests a client sends over an open connection.
 
 The connection's host comes from the frame rather than an argument because the endpoint is also reachable as a plain
 REST call, in which a client could pass another client's host. The ingress strips `Microbus-` headers from client
@@ -792,8 +809,8 @@ a browser page that authenticates with an `HttpOnly` cookie: the browser attache
 page cannot read it to put it in a message, so its requests over the socket are anonymous. Such a page sends its
 authenticated calls with `fetch`, which carries the cookie, and uses the socket for the calls the ingress makes to it.
 
-The upgrade passes through the CORS callback, which admits it only from same-origin or from
-`AllowedCredentialedOrigins`, because a handshake carries the user's cookies whatever page opened it.
+The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
+handshake carries the user's cookies whatever page opened it.
 
 The `:444` catalog (find, get, label changes, and close) is made of manual subscriptions, activated in `OnStartup`
 and deactivated after the drain. The connector takes automatic subscriptions off the bus before `OnShutdown`, so the
