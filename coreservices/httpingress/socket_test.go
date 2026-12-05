@@ -33,7 +33,7 @@ import (
 
 func testWebSocketRoundTrip(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host := f.dial()
+	conn, host, _ := f.dial()
 
 	t.Run("out_of_order", func(t *testing.T) {
 		f := *f
@@ -131,7 +131,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		if !isSocketAckTimeout(result.err) {
 			t.Fatalf("delivery error: %v", result.err)
 		}
-		next, newHost := f.dial()
+		next, newHost, _ := f.dial()
 		if newHost == host {
 			t.Fatal("connection ID reused")
 		}
@@ -145,8 +145,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 
 func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	f := newSocketFixture(t, true)
-	_, host := f.dial()
-	id := socketIDOf(host)
+	_, host, id := f.dial()
 	s, err := f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +171,7 @@ func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 
 func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host := f.dial()
+	conn, host, _ := f.dial()
 
 	// A call whose headers do not fit fails alone
 	req, err := http.NewRequest(http.MethodPost, "/big", nil)
@@ -208,7 +207,8 @@ func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
 					header: h,
 					body:   body,
 				}
-				checked := m.check() == nil
+				_, err := m.prepare()
+				checked := err == nil
 				count, err := m.split()
 				if err != nil {
 					t.Fatal(err)
@@ -229,7 +229,7 @@ func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
 
 func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host := f.dial()
+	conn, host, _ := f.dial()
 
 	// A client's reply needs no Content-Length, and a wrong one is replaced by the body's length
 	representation := http.Header{"Content-Length": []string{"1234"}}
@@ -253,7 +253,7 @@ func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
 
 func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host := f.dial()
+	conn, host, _ := f.dial()
 
 	// Anything that is not a reply to a pending call is dropped, and the connection stays open
 	f.write(conn, "POST /socket.fixture/echo HTTP/1.1", "request", nil, []byte("client request"))
@@ -279,8 +279,7 @@ func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 
 func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host := f.dial()
-	id := socketIDOf(host)
+	conn, host, id := f.dial()
 	waitForPartial := func(present bool) {
 		t.Helper()
 		ticker := time.NewTicker(5 * time.Millisecond)

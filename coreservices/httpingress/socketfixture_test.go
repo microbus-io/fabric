@@ -203,9 +203,9 @@ func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T)
 	}
 }
 
-// dial opens a connection and returns its host, which it finds by a tab label of its own choosing, as a client that
-// must be reached on one connection does.
-func (f *socketFixture) dial() (*websocket.Conn, string) {
+// dial opens a connection and returns its host and ID, which it finds by a tab label of its own choosing, as a client
+// that must be reached on one connection does.
+func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 	f.t.Helper()
 	tab := strings.ToLower(utils.RandomIdentifier(16))
 	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?tab="+tab, &websocket.DialOptions{
@@ -223,7 +223,7 @@ func (f *socketFixture) dial() (*websocket.Conn, string) {
 	if err != nil || len(found) != 1 {
 		f.t.Fatalf("connection with tab %s: %+v, %v", tab, found, err)
 	}
-	return conn, found[0].Host
+	return conn, found[0].Host, found[0].ID
 }
 
 type fixtureFrame struct {
@@ -306,12 +306,6 @@ func (f *socketFixture) sendMethod(ctx context.Context, host, method, path strin
 		ch <- socketCallResult{res, err}
 	}()
 	return ch
-}
-
-// socketIDOf returns the connection ID in the ext- segment of a WebSocket host.
-func socketIDOf(host string) string {
-	id, _ := socketOfHost(host)
-	return id
 }
 
 // findWebSockets finds the connections on every ingress replica whose labels match the selector.

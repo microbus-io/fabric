@@ -66,7 +66,8 @@ type socketWrite struct {
 	msg   *socketMessage
 	ctx   context.Context
 	call  *socketCall
-	index int
+	index int // Chunks written
+	count int // Chunks in all, set when the message is prepared before its first chunk
 }
 
 // isSocketUpgrade reports whether r asks to upgrade to a WebSocket.

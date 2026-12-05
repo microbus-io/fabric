@@ -105,14 +105,13 @@ func TestHTTPIngress_WebSocketOriginWithCustomCORS(t *testing.T) {
 	if err == nil || res.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-origin upgrade: %v, %v", res, err)
 	}
-	conn, _ := f.dial()
+	conn, _, _ := f.dial()
 	conn.CloseNow()
 }
 
 func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.LOCAL)
-	conn, host := f.dial()
-	id := socketIDOf(host)
+	conn, host, id := f.dial()
 	pending := f.send(f.ctx, host, "/finish", nil)
 	call := f.read(conn)
 	drained := make(chan error, 1)
@@ -159,7 +158,7 @@ func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A pending call on another connection holds the drain open
-	conn, host := f.dial()
+	conn, host, _ := f.dial()
 	pending := f.send(f.ctx, host, "/finish", nil)
 	call := f.read(conn)
 
@@ -199,7 +198,7 @@ func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
 
 func TestHTTPIngress_WebSocketPathAndBudgets(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host := f.dial()
+	conn, host, _ := f.dial()
 	// The URL is treated as in a call to a microservice
 	for _, test := range []struct {
 		path, want string
@@ -285,8 +284,7 @@ func TestHTTPIngress_WebSocketSameOrigin(t *testing.T) {
 
 func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	f := newSocketFixture(t, true)
-	_, host := f.dial()
-	id := socketIDOf(host)
+	_, host, id := f.dial()
 	// The relay needs an ext- segment that names the connection
 	_, err := f.api.WebSocketRelay(f.ctx, "GET", "/anything", nil)
 	if errors.StatusCode(err) != http.StatusBadRequest {

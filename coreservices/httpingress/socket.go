@@ -173,7 +173,7 @@ func (s *socket) writeLoop() {
 				}
 			}
 			// A message that cannot be encoded fails its own exchange, not the socket
-			err := job.msg.check()
+			count, err := job.msg.prepare()
 			if err != nil {
 				if job.call != nil {
 					job.call.err = errors.Trace(err)
@@ -185,21 +185,16 @@ func (s *socket) writeLoop() {
 				s.mu.Unlock()
 				continue
 			}
-		}
-		count, err := job.msg.split()
-		if err != nil {
-			s.mu.Unlock()
-			s.terminate("write_failed")
-			return
+			job.count = count
 		}
 		job.index++
-		if job.call != nil && job.index == count {
+		if job.call != nil && job.index == job.count {
 			job.call.sent = true
 		}
 		s.mu.Unlock()
 		ok := s.writeChunk(job.msg, job.index)
 		s.mu.Lock()
-		if ok && job.index < count {
+		if ok && job.index < job.count {
 			s.queue.PushBack(job)
 		}
 		s.mu.Unlock()
@@ -211,11 +206,7 @@ func (s *socket) writeLoop() {
 
 // writeChunk writes one chunk of a message and reports whether it succeeded, closing the connection if not.
 func (s *socket) writeChunk(m *socketMessage, index int) bool {
-	_, err := m.split()
-	var block *[]byte
-	if err == nil {
-		block, err = m.encode(index)
-	}
+	block, err := m.encode(index)
 	if err == nil {
 		err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
 		mem.Free(block)

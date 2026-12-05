@@ -26,8 +26,7 @@ import (
 
 func testWebSocketCatalog(t *testing.T, operation string) {
 	f := newSocketFixture(t, true)
-	_, host := f.dial()
-	id := socketIDOf(host)
+	_, host, id := f.dial()
 	selector := map[string][]string{"audience": {"fixture"}}
 	switch operation {
 	case "list", "labels":

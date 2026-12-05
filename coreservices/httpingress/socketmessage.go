@@ -145,25 +145,26 @@ func (m *socketMessage) split() (count int, err error) {
 	return m.fragRequest.N(), nil
 }
 
-// check prepares the chunks of an outgoing message and verifies that the header block of each fits the limit.
-func (m *socketMessage) check() error {
-	count, err := m.split()
+// prepare splits an outgoing message into chunks, verifies that the header block of each fits the limit, and returns
+// how many chunks there are.
+func (m *socketMessage) prepare() (count int, err error) {
+	count, err = m.split()
 	if err != nil {
-		return errors.New("invalid WebSocket message", http.StatusBadRequest, err)
+		return 0, errors.New("invalid WebSocket message", http.StatusBadRequest, err)
 	}
 	// Chunks differ only in the digits of Content-Length and Microbus-Fragment, so the last two are the largest
 	for index := max(count-1, 1); index <= count; index++ {
 		header, _, err := m.chunk(index)
 		if err != nil {
-			return errors.Trace(err)
+			return 0, errors.Trace(err)
 		}
 		var output bytes.Buffer
 		err = m.writeHead(&output, header)
 		if err != nil {
-			return errors.Trace(err)
+			return 0, errors.Trace(err)
 		}
 	}
-	return nil
+	return count, nil
 }
 
 // chunk returns the header and body of a chunk of an outgoing message, prepared by split.
@@ -197,7 +198,7 @@ func (m *socketMessage) writeHead(output *bytes.Buffer, header http.Header) erro
 	return nil
 }
 
-// encode serializes a chunk of an outgoing message, prepared by split, as one WebSocket message. The message is in a
+// encode serializes a chunk of an outgoing message, prepared by prepare, as one WebSocket message. The message is in a
 // block from the mem pool, which the caller frees once it is written.
 func (m *socketMessage) encode(index int) (*[]byte, error) {
 	header, body, err := m.chunk(index)
