@@ -20,7 +20,6 @@ import (
 	"container/list"
 	"context"
 	"net/http"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -40,7 +39,6 @@ type socket struct {
 	conn    *websocket.Conn
 	catalog *socketCatalog
 	info    httpingressapi.SocketConnection
-	upgrade *http.Request // What client requests inherit: host, peer, TLS state and X-Forwarded headers
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -51,8 +49,7 @@ type socket struct {
 	wake       chan struct{}
 	queue      list.List
 	pending    map[string]*socketCall
-	inbound    map[string]bool
-	assemblies map[socketMessageKey]*socketAssembly
+	assemblies map[string]*httpx.DefragResponse // Replies being reassembled, by message ID
 }
 
 // terminate closes the connection and records the reason it ended. Only the first reason is kept.
@@ -63,9 +60,7 @@ func (s *socket) terminate(reason string) {
 		return
 	}
 	s.reason = reason
-	for key := range s.assemblies {
-		s.discardAssemblyLocked(key)
-	}
+	s.assemblies = nil
 	s.cancel()
 	s.mu.Unlock()
 	_ = s.conn.CloseNow()
@@ -103,7 +98,8 @@ func (s *socket) run() {
 	var tasks sync.WaitGroup
 	tasks.Go(s.writeLoop)
 	tasks.Go(s.pingLoop)
-	s.terminate(s.readLoop())
+	s.readLoop()
+	s.terminate("closed")
 	tasks.Wait()
 	s.catalog.remove(s)
 	s.mu.Lock()
@@ -153,7 +149,7 @@ func (s *socket) writeLoop() {
 		s.mu.Lock()
 		head := s.queue.Front()
 		if head == nil {
-			drained := s.draining && len(s.pending) == 0 && len(s.inbound) == 0
+			drained := s.draining && len(s.pending) == 0
 			s.mu.Unlock()
 			if drained {
 				s.terminate("drain")
@@ -178,17 +174,16 @@ func (s *socket) writeLoop() {
 			}
 			// A message that cannot be encoded fails its own exchange, not the socket
 			err := job.msg.check()
-			if err != nil && job.call != nil {
-				job.call.err = errors.Trace(err)
-				select {
-				case job.call.reply <- nil:
-				default:
+			if err != nil {
+				if job.call != nil {
+					job.call.err = errors.Trace(err)
+					select {
+					case job.call.reply <- nil:
+					default:
+					}
 				}
 				s.mu.Unlock()
 				continue
-			}
-			if err != nil {
-				job.msg = socketReply(frame.Of(job.msg.header).MessageID(), http.StatusBadGateway, nil, nil)
 			}
 		}
 		count, err := job.msg.split()
@@ -276,10 +271,7 @@ func (s *socket) request(
 	}
 	callErr := call.err
 	delete(s.pending, id)
-	s.discardAssemblyLocked(socketMessageKey{
-		id:       id,
-		response: true,
-	})
+	delete(s.assemblies, id)
 	s.mu.Unlock()
 	s.signal()
 	if res != nil {
@@ -294,107 +286,67 @@ func (s *socket) request(
 	return nil, socketAckTimeout(s.info.ID)
 }
 
-// discardAssemblyLocked drops a partly assembled message and stops its expiry timer. The caller holds s.mu.
-func (s *socket) discardAssemblyLocked(key socketMessageKey) {
-	assembly := s.assemblies[key]
-	if assembly == nil {
-		return
-	}
-	if assembly.timer != nil {
-		assembly.timer.Stop()
-	}
-	delete(s.assemblies, key)
-}
-
-// assembleMessage collects the chunks of a message and returns it once complete.
-func (s *socket) assembleMessage(m *socketMessage) (complete *socketMessage, reason string) {
-	key := socketMessageKey{
-		id:       m.id,
-		response: m.response != nil,
-	}
+// assembleReply collects the chunks of a client's reply to a pending call, and returns the reply once complete. It
+// drops a chunk that no sent call awaits or that does not fit its reply.
+func (s *socket) assembleReply(m *socketMessage) *socketMessage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.reason != "" {
-		return nil, "closed"
+	call := s.pending[m.id]
+	if s.reason != "" || call == nil || !call.sent {
+		return nil
 	}
-	if key.response {
-		call := s.pending[m.id]
-		if call == nil || !call.sent {
-			return nil, ""
-		}
-	}
-
-	active := s.assemblies[key]
+	defrag := s.assemblies[m.id]
 	if m.index == 1 {
-		if active != nil {
-			return nil, "protocol"
+		if defrag != nil {
+			return nil
 		}
 		if m.count == 1 {
-			return m, ""
+			return m
 		}
-		active = &socketAssembly{}
-		if key.response {
-			active.response = httpx.NewDefragResponse()
-		} else {
-			active.request = httpx.NewDefragRequest()
-			assembly := active
-			active.timer = time.AfterFunc(s.svc.TimeBudget(), func() {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if s.assemblies[key] == assembly {
-					s.discardAssemblyLocked(key)
-				}
-			})
-		}
+		defrag = httpx.NewDefragResponse()
 		if s.assemblies == nil {
-			s.assemblies = make(map[socketMessageKey]*socketAssembly)
+			s.assemblies = make(map[string]*httpx.DefragResponse)
 		}
-		s.assemblies[key] = active
-	} else if active == nil {
-		return nil, ""
+		s.assemblies[m.id] = defrag
+	} else if defrag == nil {
+		return nil
 	}
-	complete, err := active.add(m)
+	final, err := defrag.Add(m.response)
+	if err != nil || !final {
+		return nil
+	}
+	delete(s.assemblies, m.id)
+	res, err := defrag.Integrated()
 	if err != nil {
-		return nil, "protocol"
+		return nil
 	}
-	if complete != nil {
-		s.discardAssemblyLocked(key)
+	return &socketMessage{
+		id:       m.id,
+		header:   res.Header,
+		response: res,
+		index:    1,
+		count:    1,
 	}
-	return complete, ""
 }
 
-// readLoop reads messages from the client until the connection closes or the client breaks the protocol, and returns
-// the reason it stopped.
-func (s *socket) readLoop() string {
+// readLoop reads the client's replies until the connection closes. It drops any message that is not a reply to a
+// pending call, since a reply can arrive after its call gave up.
+func (s *socket) readLoop() {
 	for {
 		kind, data, err := s.conn.Read(s.ctx)
 		if err != nil {
-			return "closed"
+			return
 		}
 		if kind != websocket.MessageBinary {
-			return "protocol"
+			continue
 		}
 		m, err := parseSocketMessage(data)
-		if err != nil {
-			return "protocol"
-		}
-		if frame.Of(m.header).OpCode() != "" {
-			return "protocol"
-		}
-		m, reason := s.assembleMessage(m)
-		if reason != "" {
-			return reason
-		}
-		if m == nil {
+		if err != nil || frame.Of(m.header).OpCode() != "" {
 			continue
 		}
-		if m.response != nil {
+		m = s.assembleReply(m)
+		if m != nil {
 			s.receiveReply(m)
-			continue
-		}
-		reason = s.receiveRequest(m)
-		if reason != "" {
-			return reason
 		}
 	}
 }
@@ -412,62 +364,4 @@ func (s *socket) receiveReply(m *socketMessage) {
 		default:
 		}
 	}
-}
-
-// receiveRequest forwards a complete client request to the bus and queues the reply.
-func (s *socket) receiveRequest(m *socketMessage) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.inbound[m.id] {
-		return "protocol"
-	}
-	if s.draining {
-		s.enqueueLocked(&socketWrite{
-			ctx: s.ctx,
-			msg: socketReply(m.id, http.StatusServiceUnavailable, nil, nil),
-		})
-		return ""
-	}
-	s.inbound[m.id] = true
-	go func() {
-		res := s.forwardRequest(s.ctx, m)
-		s.mu.Lock()
-		delete(s.inbound, m.id)
-		if s.ctx.Err() == nil {
-			s.enqueueLocked(&socketWrite{
-				ctx: s.ctx,
-				msg: res,
-			})
-		}
-		s.mu.Unlock()
-		s.signal()
-	}()
-	return ""
-}
-
-// forwardRequest runs a client's request through ServeHTTP, as if it arrived on the upgrade's connection, and returns
-// the reply for the client.
-func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMessage {
-	r := m.request
-	r.Header = socketPublicHeaders(r.Header)
-	for name, values := range s.upgrade.Header {
-		r.Header[name] = slices.Clone(values)
-	}
-	r.Header.Set("Content-Length", strconv.FormatInt(r.ContentLength, 10))
-	r.Host = s.upgrade.Host
-	r.RemoteAddr = s.upgrade.RemoteAddr
-	r.TLS = s.upgrade.TLS
-	ctx = context.WithValue(ctx, socketMetadataKey{}, &socketMetadata{host: s.info.Host})
-	recorder := httpx.NewResponseRecorder()
-	s.svc.ServeHTTP(recorder, r.WithContext(ctx))
-	res := recorder.Result()
-	if res.StatusCode < 200 {
-		return socketReply(m.id, http.StatusBadGateway, nil, nil)
-	}
-	body, _ := res.Body.(*httpx.BodyReader)
-	if body == nil || r.Method == http.MethodHead ||
-		res.StatusCode == http.StatusNotModified || res.StatusCode == http.StatusNoContent {
-		return socketReply(m.id, res.StatusCode, res.Header, nil)
-	}
-	return socketReply(m.id, res.StatusCode, res.Header, body.Bytes())
 }

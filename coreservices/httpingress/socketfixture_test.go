@@ -38,6 +38,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -48,7 +49,6 @@ type socketFixture struct {
 	api      httpingressapi.Client
 	gateway  *connector.Connector
 	ctx      context.Context
-	upgraded chan string
 	shutdown func(context.Context) error
 }
 
@@ -68,12 +68,11 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	f := &socketFixture{
-		t:        t,
-		ctx:      ctx,
-		base:     fmt.Sprintf("http://127.0.0.1:%d", port),
-		svc:      NewService(),
-		gateway:  connector.New("socket.fixture"),
-		upgraded: make(chan string, 8),
+		t:       t,
+		ctx:     ctx,
+		base:    fmt.Sprintf("http://127.0.0.1:%d", port),
+		svc:     NewService(),
+		gateway: connector.New("socket.fixture"),
 	}
 	f.api = httpingressapi.NewClient(f.gateway)
 	for _, err := range []error{
@@ -94,11 +93,15 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 				return errors.New("upgrade header '%s' reached the endpoint", name, http.StatusBadRequest)
 			}
 		}
-		f.upgraded <- frame.Of(r).WebSocketHost()
+		labels := map[string]string{"audience": "fixture"}
+		tab := r.URL.Query().Get("tab")
+		if tab != "" {
+			labels["tab"] = tab
+		}
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]any{
 			"acceptWebSocketUpgrade": true,
-			"labels":                 map[string]string{"audience": "fixture"},
+			"labels":                 labels,
 		})
 	}, sub.At("GET", "/connect"), sub.Web())
 	if err != nil {
@@ -121,17 +124,9 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		t.Fatal(err)
 	}
 	err = f.gateway.Subscribe("Echo", func(w http.ResponseWriter, r *http.Request) error {
-		w.Header().Set("X-Fixture-Host", frame.Of(r).WebSocketHost())
 		_, err := io.Copy(w, r.Body)
 		return err
 	}, sub.At("ANY", "/echo"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.gateway.Subscribe("BigHeader", func(w http.ResponseWriter, r *http.Request) error {
-		w.Header().Set("X-Big", strings.Repeat("x", socketHeaderLimit))
-		return nil
-	}, sub.At("ANY", "/big-header"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,9 +203,12 @@ func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T)
 	}
 }
 
+// dial opens a connection and returns its host, which it finds by a tab label of its own choosing, as a client that
+// must be reached on one connection does.
 func (f *socketFixture) dial() (*websocket.Conn, string) {
 	f.t.Helper()
-	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect", &websocket.DialOptions{
+	tab := strings.ToLower(utils.RandomIdentifier(16))
+	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?tab="+tab, &websocket.DialOptions{
 		Subprotocols: []string{webSocketProtocol},
 	})
 	if err != nil {
@@ -221,7 +219,11 @@ func (f *socketFixture) dial() (*websocket.Conn, string) {
 	if conn.Subprotocol() != webSocketProtocol {
 		f.t.Fatalf("upgrade headers: %v", res.Header)
 	}
-	return conn, receiveSocketFixture(f.t, f.ctx, f.upgraded)
+	found, err := f.findWebSockets(map[string][]string{"tab": {tab}})
+	if err != nil || len(found) != 1 {
+		f.t.Fatalf("connection with tab %s: %+v, %v", tab, found, err)
+	}
+	return conn, found[0].Host
 }
 
 type fixtureFrame struct {

@@ -523,9 +523,6 @@ func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, e
 // It serves a WebSocket upgrade with serveWebSocket when WebSockets are enabled, and any other request with serveHTTP.
 func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := svc.Lifetime()
-	if r.Context().Value(socketMetadataKey{}) != nil {
-		ctx = r.Context()
-	}
 	handlerStartTime := time.Now()
 
 	// Fill in the gaps
@@ -767,9 +764,6 @@ func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error 
 	}
 	internalURL := u.String()
 
-	metadata, _ := ctx.Value(socketMetadataKey{}).(*socketMetadata)
-	r.Header.Del(frame.HeaderWebSocketHost)
-
 	// Prepare the internal request options
 	var body io.Reader = r.Body
 	if body == nil {
@@ -782,10 +776,6 @@ func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error 
 		pub.CopyHeaders(r.Header),                 // Copy all headers
 		pub.Body(body),                            // Overwrite the Content-Length header
 		pub.GrantURL("ANY https://*:0/{path...}"), // To whichever microservice the request is for
-	}
-
-	if metadata != nil {
-		options = append(options, pub.Header(frame.HeaderWebSocketHost, metadata.host))
 	}
 
 	// OpenTelemetry: pass the span in the headers

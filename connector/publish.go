@@ -127,13 +127,12 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	}
 	outboundFrame := frame.Of(req.Header)
 
-	// Copy baggage, the actor, the client IP, the Websocket-Host header, and the Accept-Language header
+	// Copy baggage, the actor, the client IP, and the Accept-Language header
 	for k, vv := range inboundFrame.Header() {
 		if strings.HasPrefix(k, frame.HeaderBaggagePrefix) ||
 			k == "Accept-Language" ||
 			k == frame.HeaderActor ||
-			k == frame.HeaderClientIP ||
-			k == frame.HeaderWebSocketHost {
+			k == frame.HeaderClientIP {
 			for _, v := range vv {
 				outboundFrame.Header().Add(k, v)
 			}

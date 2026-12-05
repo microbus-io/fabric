@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -48,14 +47,6 @@ const (
 // socketSubscriptions are the manual subscriptions that stay on the bus until the drain completes.
 var socketSubscriptions = []string{
 	"FindWebSockets", "WebSocket", "UpdateWebSocketLabels", "CloseWebSocket",
-}
-
-// socketMetadataKey is the context key of socketMetadata.
-type socketMetadataKey struct{}
-
-// socketMetadata identifies the WebSocket connection that a request belongs to, by its host.
-type socketMetadata struct {
-	host string
 }
 
 // socketCall is a request sent to the client that awaits its reply.
@@ -112,7 +103,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	connID := strings.ToLower(utils.RandomIdentifier(20))
 	host := "ext-" + connID + "." + svc.ID() + "." + svc.Hostname()
 	answer := httpx.NewResponseRecorder()
-	labels, accepted, err := svc.callUpgradeEndpoint(answer, r, host)
+	labels, accepted, err := svc.callUpgradeEndpoint(answer, r)
 	if err != nil {
 		statusCode, bodyBytes, _ = refuseUpgrade(w, errors.StatusCode(err), err.Error())
 		return statusCode, bodyBytes, err // No trace
@@ -131,12 +122,6 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		return http.StatusInternalServerError, 0, errors.Trace(err)
 	}
 	ctx, stop := context.WithCancel(svc.Lifetime())
-	xForwardedHdr := make(http.Header)
-	for name, values := range r.Header {
-		if strings.HasPrefix(name, "X-Forwarded-") {
-			xForwardedHdr[name] = slices.Clone(values)
-		}
-	}
 	socket := &socket{
 		svc:     svc,
 		conn:    conn,
@@ -147,18 +132,11 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 			ConnectedAt: time.Now().UTC(),
 			Labels:      labels,
 		},
-		upgrade: &http.Request{
-			Host:       r.Host,
-			RemoteAddr: r.RemoteAddr,
-			TLS:        r.TLS,
-			Header:     xForwardedHdr,
-		},
 		ctx:     ctx,
 		cancel:  stop,
 		done:    make(chan struct{}),
 		wake:    make(chan struct{}, 1),
 		pending: make(map[string]*socketCall),
-		inbound: make(map[string]bool),
 	}
 	if !catalog.add(socket) {
 		socket.terminate("drain")
@@ -169,12 +147,12 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 }
 
 // callUpgradeEndpoint calls the upgrade endpoint that the client dialed, through the middleware chain, and writes its
-// answer to w. The request carries the host of the connection to be. It reports whether the endpoint accepted the
-// connection, and the labels it assigned. The answer of an endpoint that declines is for the client, as is.
-func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Request, host string) (labels map[string][]string, accepted bool, err error) {
+// answer to w. It reports whether the endpoint accepted the connection, and the labels it assigned. The answer of an
+// endpoint that declines is for the client, as is.
+func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Request) (labels map[string][]string, accepted bool, err error) {
 	ctx, cancel := context.WithTimeout(r.Context(), socketHandshakeTimeout)
 	defer cancel()
-	connect := r.Clone(context.WithValue(ctx, socketMetadataKey{}, &socketMetadata{host: host}))
+	connect := r.Clone(ctx)
 	// The frame must be the clone's, whose headers the middleware sanitizes, not the original's
 	connect = connect.WithContext(frame.ContextWithFrameOf(connect.Context(), connect))
 	connect.Header.Del("Accept-Encoding")

@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,33 +34,6 @@ import (
 func testWebSocketRoundTrip(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host := f.dial()
-	id := socketIDOf(host)
-
-	echoURL := f.base + "/socket.fixture/echo"
-	req, err := http.NewRequestWithContext(f.ctx, http.MethodPost, echoURL, strings.NewReader("rest"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set(frame.HeaderWebSocketHost, "forged")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := io.ReadAll(res.Body)
-	res.Body.Close()
-	if err != nil || res.StatusCode != 200 || string(body) != "rest" || res.Header.Get("X-Fixture-Host") != "" {
-		t.Fatalf("REST reply: %v, %q, %v", res, body, err)
-	}
-	f.write(conn, "POST /socket.fixture/echo HTTP/1.1", "inbound",
-		http.Header{frame.HeaderWebSocketHost: []string{"forged"}}, []byte("socket"))
-	inbound := f.read(conn)
-	if inbound.status != 200 || inbound.h.Get("X-Fixture-Host") != host || string(inbound.body) != "socket" {
-		t.Fatalf("inbound: %+v", inbound)
-	}
-	f.write(conn, "GET /http.ingress.core:444/conns/"+id+" HTTP/1.1", "forbidden", nil, nil)
-	if reply := f.read(conn); reply.status != http.StatusNotFound {
-		t.Fatalf("firewall returned %d", reply.status)
-	}
 
 	t.Run("out_of_order", func(t *testing.T) {
 		f := *f
@@ -198,24 +170,6 @@ func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	}
 }
 
-func TestHTTPIngress_WebSocketBodylessReplies(t *testing.T) {
-	f := newSocketFixture(t, true)
-	conn, _ := f.dial()
-	for _, test := range []struct {
-		method, path string
-		status       int
-	}{
-		{"GET", "/socket.fixture/empty", 204},
-		{"GET", "/socket.fixture/echo", 200},
-		{"HEAD", "/socket.fixture/echo", 200},
-	} {
-		f.write(conn, test.method+" "+test.path+" HTTP/1.1", "empty", nil, nil)
-		if res := f.read(conn); res.status != test.status || len(res.body) != 0 {
-			t.Fatalf("reply to %s %s: %+v", test.method, test.path, res)
-		}
-	}
-}
-
 func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host := f.dial()
@@ -237,16 +191,6 @@ func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
 	f.requireResult(call, 200, "ok")
-
-	// A reply whose headers do not fit becomes a 502
-	f.write(conn, "GET /socket.fixture/big-header HTTP/1.1", "big", nil, nil)
-	if reply := f.read(conn); reply.status != http.StatusBadGateway {
-		t.Fatalf("oversized reply: %+v", reply)
-	}
-	f.write(conn, "POST /socket.fixture/echo HTTP/1.1", "after", nil, []byte("still open"))
-	if reply := f.read(conn); reply.status != 200 || string(reply.body) != "still open" {
-		t.Fatalf("request after the oversized reply: %+v", reply)
-	}
 }
 
 func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
@@ -287,24 +231,7 @@ func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host := f.dial()
 
-	// A client's request needs no Content-Length, and a wrong one is replaced by the body's length
-	for _, length := range []string{"", "3", "1234"} {
-		raw := "POST /socket.fixture/echo HTTP/1.1\r\n" + frame.HeaderMsgId + ": len" + length + "\r\n"
-		if length != "" {
-			raw += "Content-Length: " + length + "\r\n"
-		}
-		raw += "\r\nhello"
-		err := conn.Write(f.ctx, websocket.MessageBinary, []byte(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		reply := f.read(conn)
-		if reply.status != 200 || string(reply.body) != "hello" {
-			t.Fatalf("request with Content-Length %q: %+v", length, reply)
-		}
-	}
-
-	// So does a client's reply, bodyless or not
+	// A client's reply needs no Content-Length, and a wrong one is replaced by the body's length
 	representation := http.Header{"Content-Length": []string{"1234"}}
 	for _, test := range []struct {
 		method string
@@ -322,4 +249,78 @@ func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
 			m.h.Get(frame.HeaderMsgId), representation.Clone(), []byte(test.body))
 		f.requireResult(call, test.status, test.body)
 	}
+}
+
+func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host := f.dial()
+
+	// Anything that is not a reply to a pending call is dropped, and the connection stays open
+	f.write(conn, "POST /socket.fixture/echo HTTP/1.1", "request", nil, []byte("client request"))
+	f.write(conn, "HTTP/1.1 200 OK", "unknown", nil, []byte("reply to no call"))
+	for _, data := range [][]byte{[]byte("garbage"), []byte("HTTP/1.1 200 OK\r\n\r\n")} {
+		err := conn.Write(f.ctx, websocket.MessageBinary, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := conn.Write(f.ctx, websocket.MessageText, []byte("text"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := f.send(f.ctx, host, "/after", nil)
+	m := f.read(conn)
+	if m.path != "/after" {
+		t.Fatalf("call after the dropped messages: %+v", m)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.requireResult(call, 200, "ok")
+}
+
+func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host := f.dial()
+	id := socketIDOf(host)
+	waitForPartial := func(present bool) {
+		t.Helper()
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			s, err := f.svc.socketPeer(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			partial := len(s.assemblies)
+			s.mu.Unlock()
+			if (partial > 0) == present {
+				return
+			}
+			select {
+			case <-ticker.C:
+			case <-f.ctx.Done():
+				t.Fatalf("partial replies = %d, want some = %v", partial, present)
+			}
+		}
+	}
+
+	// A partial reply is released when its call ends, and its late last chunk is dropped
+	ctx, cancel := context.WithTimeout(f.ctx, 2*time.Second)
+	defer cancel()
+	call := f.send(ctx, host, "/wait", nil)
+	request := f.read(conn)
+	outgoingID := request.h.Get(frame.HeaderMsgId)
+	f.write(conn, "HTTP/1.1 200 OK", outgoingID, http.Header{frame.HeaderFragment: {"1/2"}}, []byte("partial"))
+	waitForPartial(true)
+	result := receiveSocketFixture(t, f.ctx, call)
+	if errors.StatusCode(result.err) != http.StatusRequestTimeout {
+		t.Fatalf("expired call: %v", result.err)
+	}
+	waitForPartial(false)
+	f.write(conn, "HTTP/1.1 200 OK", outgoingID, http.Header{frame.HeaderFragment: {"2/2"}}, []byte("late"))
+
+	next := f.send(f.ctx, host, "/next", nil)
+	m := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("live"))
+	f.requireResult(next, 200, "live")
 }

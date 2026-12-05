@@ -741,12 +741,11 @@ proxy.
 `WebSocketsEnabled` turns on HTTP/1.1 upgrades on the same listeners that serve REST. The edge, `serveWebSocket`, owns
 the upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
 recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other
-request, to the endpoint the client dialed, with the connection's host in `frame.Of(ctx).WebSocketHost()`. That
-endpoint is a functional endpoint of the application. It accepts with an `acceptWebSocketUpgrade` output set to `true`,
-assigns the initial labels with a `labels` output of type `map[string]string`, and declines with an error, such as a
-`401` from its `requiredClaims`. The edge reads the recorded answer: an acceptance completes the handshake, a 1xx
-becomes a `502`, and anything else reaches the client as it is, so the client's handshake fails on a status other than
-`101`.
+request, to the endpoint the client dialed. That endpoint is a functional endpoint of the application. It accepts
+with an `acceptWebSocketUpgrade` output set to `true`, assigns the initial labels with a `labels` output of type
+`map[string]string`, and declines with an error, such as a `401` from its `requiredClaims`. The edge reads the
+recorded answer: an acceptance completes the handshake, a 1xx becomes a `502`, and anything else reaches the client
+as it is, so the client's handshake fails on a status other than `101`.
 The upgraded connection and label index belong to the ingress replica. With `WebSocketsEnabled` off, an upgrade
 request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
 fails on the answer.
@@ -762,8 +761,9 @@ endpoint over the bus, which caches no answers, and a `202` would be no stronger
 work.
 
 `ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets: `101` for an
-accepted upgrade, or the edge's own refusal. `serveWebSocket` runs the chain on a clone of the request, so the socket's
-snapshot of the upgrade keeps the headers the client sent, and it gives the clone a context with the clone's own frame.
+accepted upgrade, or the edge's own refusal. `serveWebSocket` runs the chain on a clone of the request, because the
+middleware strips the upgrade's headers that `websocket.Accept` still reads from the original, and it gives the clone
+a context with the clone's own frame.
 `ServeHTTP` puts the original request's frame in the context, and `Publish` copies the actor, the baggage and the
 `X-Forwarded-*` headers from the context's frame, so a clone left with that context would carry the client's own
 headers past the middleware that strips and rewrites them.
@@ -781,33 +781,34 @@ passes upgrades through, since a middleware after it can no longer tell that the
 The order matters for admission, not for safety. With `WebSocket` placed before `CORS`, a cross-origin upgrade is still
 refused, but `CORS` then sees the admitted upgrade as a plain `GET` with an `Origin` and judges it by the REST rules.
 Those refuse a same-origin request when allowlists are configured that do not list the ingress's own origin, so a
-page would lose its socket to its own ingress. The order can only add refusals, never admissions. The socket strips
-the same headers from the requests a client sends over an open connection.
-
-The connection's host comes from the frame rather than an argument because the endpoint is also reachable as a plain
-REST call, in which a client could pass another client's host. The ingress strips `Microbus-` headers from client
-input, so the host in the frame cannot be forged, and a direct call has none.
+page would lose its socket to its own ingress. The order can only add refusals, never admissions.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
 the replica is named by the `id-` segment of the connection's host. It must never collide but need not be secret, since
 a gateway lists connections through the catalog anyway. The upgrade endpoint does not need it, and assigns labels by
 which gateways find the connection later.
 
-Ingress strips inbound control headers and injects the connection's host immediately before publishing, on the upgrade
-and on every client request. `Publish` propagates it down the call chain as it does `X-Forwarded-*`
-(`frame/CLAUDE.md`), so any handler that a client's request reaches, not only the first, can address that client, for
-example to label the very connection that asked to be notified. On client requests the ingress uses the upgrade's peer
-metadata and re-runs normal middleware. The socket
-keeps only what client requests inherit from the upgrade: its host, peer address, TLS state and `X-Forwarded-*`
-headers. The rest of the upgrade's headers, which `net/http` allows to reach 1 MB, would otherwise stay in memory for
-the life of the connection.
+### A socket carries requests from the ingress only
 
-A client request carries its own credentials, as an HTTP request does; the upgrade's credentials authenticate the
-upgrade only. The ingress holds no credentials in memory, and a token that expires during a long connection is the
-client's to refresh, by sending its current one with each request, rather than the socket's to track. The cost falls on
-a browser page that authenticates with an `HttpOnly` cookie: the browser attaches the cookie to the handshake, but the
-page cannot read it to put it in a message, so its requests over the socket are anonymous. Such a page sends its
-authenticated calls with `fetch`, which carries the cookie, and uses the socket for the calls the ingress makes to it.
+The socket carries the ingress's requests to the client and the client's replies, and nothing else. A client makes
+its own calls over HTTP, as any client of the ingress does, with keep-alive or HTTP/2 to keep them cheap. The ingress
+drops any message from a client that is not a reply to a call pending on its connection, a request, a malformed
+message or a text frame included, rather than closing the socket, since a reply can arrive after its call gave up.
+Only what the WebSocket library enforces, such as the read limit, closes it.
+
+Requests from the client went over the socket in an earlier version, and were dropped because they made the socket a
+second entry point into the middleware chain. It had to be kept aligned with REST on header limits, `Content-Length`,
+origin checks, credentials and time budgets, and the socket path carried the upgrade's host, TLS state and forwarded
+headers into every request. Each was a place for the two to drift apart, and a second channel into the chain is more
+to secure. It bought little: a browser page that authenticates with an `HttpOnly` cookie cannot put the cookie in a
+message, so it sent its authenticated calls with `fetch` anyway. Without it, a client is a small server that answers
+requests by their ID, with no map of its own calls awaiting replies.
+
+A call over HTTP does not say which connection its client holds, and the ingress adds nothing to say so. A handler that
+must reach that one connection relies on labels: the client picks a random ID, passes it at the upgrade and with its
+calls, and the upgrade endpoint labels the connection with it and with the user ID from the verified token. The
+handler selects on both, so a client reaches only its own connections. That is the application's pattern, not the
+ingress's.
 
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
@@ -869,35 +870,33 @@ must be a valid number, since HTTP's parser rejects one that is not, but it is n
 replaces it with the length of the body it received, so a client, such as a page's JavaScript, need not count the
 bytes of its payload, and a wrong count does not close the socket. The ingress sets `Content-Length` on
 the messages it sends. The socket checks only what its framing needs. What HTTP says of a message's content, such as
-a body on a `304`, is left to the middleware pipeline for a client's requests, and to the bus and the caller for its
-replies, as for any request, so that no check is made twice.
+a body on a `304`, is left to the bus and the caller, as for any reply, so that no check is made twice.
 
 The writer checks an outgoing message against the cap once, before its first chunk, on the header blocks it will
 actually write: after `Microbus-Time-Budget` is set, with each chunk's `Microbus-Fragment` and `Content-Length`. A
 check before queuing, on the headers alone, would pass messages that the writer then cannot encode. Chunks differ only
 in the digits of those two headers, so the check measures the last two, the largest. A message that fails the check
-fails only its own exchange: a call fails with `431`, or `400` for a start line that does not parse, and a reply to
-the client becomes a bare `502` with the same ID. Closing the socket instead would fail every other call in flight on
-it.
+fails only its own call, with `431`, or `400` for a start line that does not parse. Closing the socket instead would
+fail every other call in flight on it.
 
 The writer encodes each chunk into a block from the `mem` pool, sized to its header block and body, and frees it once
 the write returns, which the WebSocket library allows since it does not keep the slice. A full chunk with its headers
-exceeds 64 KiB and takes a 128 KiB block, held only while it is written. Incoming messages are not pooled: a request's
-body passes on to the bus, where an in-process receiver reads it by pointer, and a reply's body to the waiting caller,
-and nothing marks when the last reader is done, so a freed block could be overwritten while still in use.
+exceeds 64 KiB and takes a 128 KiB block, held only while it is written. Incoming replies are not pooled: a reply's
+body passes on to the waiting caller and from it onto the bus, where an in-process receiver reads it by pointer, and
+nothing marks when the last reader is done, so a freed block could be overwritten while still in use.
 
 - Every request and response has `Microbus-Msg-Id`. A reply echoes the request's ID. IDs are scoped to the
   request sender. An ID is 1 to 64 ASCII letters, digits, periods, underscores, or hyphens.
 - A message split across multiple chunks repeats its HTTP start line and headers, with
   `Microbus-Fragment: index/count` and a `Content-Length` for that chunk, as bus fragments do. Indexing starts
   at one. Chunks for different IDs can be interleaved. Reassemble the full body before invoking the handler or
-  completing the reply. Partial inbound requests expire after the ingress `TimeBudget`. Partial client replies
-  are released when their corresponding call ends.
+  completing the reply. A partial reply is released when its call ends.
 - Ingress-originated requests carry `Microbus-Time-Budget` as the remaining milliseconds at the first chunk.
   The worker applies the budget locally. Ingress uses RFC WebSocket ping and pong frames for liveness.
 - The ingress sends control messages as `POST / HTTP/1.1` with an empty body. `Microbus-Op-Code: goaway` with
   ID `goaway` means ingress is draining. The client can reconnect while it finishes replying to requests on the
-  old connection. A client sends no control messages, and a message from it with an op code is a protocol error.
+  old connection. A client sends only replies, and the ingress drops any other message, one with an op code
+  included.
 - Requests are not cancelled, as on the bus. A call whose time budget expires fails at the ingress, which drops
   the client's late reply, and the client applies the same budget to the request.
 
