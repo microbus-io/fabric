@@ -18,6 +18,7 @@ package httpingress
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -30,6 +31,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/sub"
 )
 
 func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
@@ -132,6 +134,60 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
 	if err != nil || len(listed) != 1 || listed[0].ID != id {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.requireResult(pending, 200, "done")
+	err = receiveSocketFixture(t, f.ctx, drained)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
+	f := newDeployedSocketFixture(t, true, connector.LOCAL)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	err := f.gateway.Subscribe("ConnectSlow", func(w http.ResponseWriter, r *http.Request) error {
+		close(entered)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{
+			"acceptWebSocketUpgrade": true,
+		})
+	}, sub.At("GET", "/connect-slow"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A pending call on another connection holds the drain open
+	conn, host := f.dial()
+	pending := f.send(f.ctx, host, "/finish", nil)
+	call := f.read(conn)
+
+	dialed := make(chan *http.Response, 1)
+	go func() {
+		_, res, _ := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect-slow", &websocket.DialOptions{
+			Subprotocols: []string{webSocketProtocol},
+		})
+		dialed <- res
+	}()
+	receiveSocketFixture(t, f.ctx, entered)
+	drained := make(chan error, 1)
+	go func() {
+		drained <- f.shutdown(f.ctx)
+	}()
+	for !f.svc.sockets.Load().isStopping() {
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-f.ctx.Done():
+			t.Fatal("drain did not start")
+		}
+	}
+
+	// An upgrade whose endpoint answers after the drain started is refused, not accepted and then closed
+	close(release)
+	res := receiveSocketFixture(t, f.ctx, dialed)
+	if res == nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("upgrade during drain: %v", res)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(pending, 200, "done")

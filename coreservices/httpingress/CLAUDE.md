@@ -914,7 +914,9 @@ The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 se
 seconds) and the drain timeout (15 minutes) are constants rather than configs, because no deployment is expected to
 tune them.
 
-During drain ingress declines new sends and still writes pending requests and replies. The shorter of the 15-minute
+During drain ingress declines new sends and still writes pending requests and replies. It refuses new upgrades with a
+`503`, checking before it calls the upgrade endpoint and again once the endpoint has answered, since the drain may start
+while the endpoint is answering, and accepting the upgrade then would only close it again. The shorter of the 15-minute
 drain timeout, the longest task dwarfd runs, and the remaining application shutdown budget, less a 4-second reserve,
 bounds the wait. The reserve leaves the listeners' shutdown and the connector's teardown (telemetry flush, cache
 goodbye) time to run when a call outlasts the budget. For `application.Run` the default application budget is

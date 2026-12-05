@@ -112,6 +112,10 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		_ = httpx.Copy(w, answer.Result())
 		return answer.StatusCode(), answer.ContentLength(), nil
 	}
+	// The drain may have started while the upgrade endpoint was answering
+	if catalog.isStopping() {
+		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:       []string{webSocketProtocol},
