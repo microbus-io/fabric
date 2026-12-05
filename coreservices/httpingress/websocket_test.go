@@ -19,6 +19,7 @@ package httpingress
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -257,5 +258,15 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
 	if err != nil || len(listed) != 1 || listed[0].ID != id {
 		t.Fatalf("list connections: %+v, %v", listed, err)
+	}
+	// A path that starts with // would name another host and port, here the fixture's echo endpoint
+	req := &http.Request{
+		Method: http.MethodGet,
+		URL:    &url.URL{Path: "//socket.fixture/echo"},
+		Header: make(http.Header),
+	}
+	_, err = f.api.ForHost(host).Do(f.ctx, req)
+	if errors.StatusCode(err) != http.StatusBadRequest {
+		t.Fatalf("path naming another host: %v", err)
 	}
 }

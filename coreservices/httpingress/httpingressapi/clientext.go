@@ -20,6 +20,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/pub"
@@ -27,11 +28,16 @@ import (
 
 // Do sends an HTTP request to the WebSocket connection at the client's host, ext-{conn}.id-{ingress
 // instance}.http.ingress.core, as SocketConnection.Host and the frame's WebSocketHost report it, and returns the
-// connection's reply. The URL is treated as in a call to a microservice.
+// connection's reply. The URL is treated as in a call to a microservice. Only its path and query are sent, and a path
+// that does not start with exactly one slash is refused.
 func (c Client) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	if req == nil || req.URL == nil || req.URL.Opaque != "" {
 		return nil, errors.New("invalid WebSocket request URL", http.StatusBadRequest)
 	}
+	path := req.URL.RequestURI()
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return nil, errors.New("invalid WebSocket request path '%s'", path, http.StatusBadRequest)
+	}
 	c.opts = slices.Concat(c.opts, []pub.Option{pub.CopyHeaders(req.Header.Clone())})
-	return c.WebSocketRelay(ctx, req.Method, req.URL.RequestURI(), req.Body)
+	return c.WebSocketRelay(ctx, req.Method, path, req.Body)
 }

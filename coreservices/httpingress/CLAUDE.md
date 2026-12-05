@@ -832,6 +832,13 @@ gateway's calls to a client and to a microservice behave alike: dot segments res
 `{x}` segment as a path argument. The generated catalog methods reach the replica that holds the connection the same
 way: `ForHost(host).WebSocket(ctx, conn)`. There are no wrappers around them.
 
+`Do` sends only the request's path and query, and refuses a path that does not start with exactly one slash, as the
+relay does on receipt. The generated relay resolves the path against the connection's host with `pub.RelativeURL`,
+where a reference starting with `//` names another host and port, so such a path would send the request to another
+microservice rather than to the client. NATS still checks the caller's own rights for wherever it goes, so this is not
+a way around the ACLs, but a caller that takes the path from outside could be made to call a microservice on its own
+behalf.
+
 A replica cannot tell a connection that another replica holds from one that closed, since the ID names no replica. The
 generated catalog methods are load-balanced, so a gateway calls them through `ForHost(host)`, which pins them to the
 holding replica. Called directly, they reach any replica, which reports a connection it does not hold as `404`.
