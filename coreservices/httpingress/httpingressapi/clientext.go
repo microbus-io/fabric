@@ -27,7 +27,7 @@ import (
 )
 
 // Do sends an HTTP request to the WebSocket connection at the client's host, ext-{conn}.id-{ingress
-// instance}.http.ingress.core, as SocketConnection.Host reports it, and returns the
+// instance}.http.ingress.core, as WSConn.Host reports it, and returns the
 // connection's reply. The URL is treated as in a call to a microservice. Only its path and query are sent, and a path
 // that does not start with exactly one slash is refused.
 func (c Client) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
@@ -39,5 +39,5 @@ func (c Client) Do(ctx context.Context, req *http.Request) (*http.Response, erro
 		return nil, errors.New("invalid WebSocket request path '%s'", path, http.StatusBadRequest)
 	}
 	c.opts = slices.Concat(c.opts, []pub.Option{pub.CopyHeaders(req.Header.Clone())})
-	return c.WebSocketRelay(ctx, req.Method, path, req.Body)
+	return c.WSRelay(ctx, req.Method, path, req.Body)
 }

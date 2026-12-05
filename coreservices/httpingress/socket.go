@@ -38,7 +38,7 @@ type socket struct {
 	svc     *Service
 	conn    *websocket.Conn // Set by attach once the handshake completes
 	catalog *socketCatalog
-	info    httpingressapi.SocketConnection
+	info    httpingressapi.WSConn
 	ctx     context.Context
 	cancel  context.CancelFunc
 	done    chan struct{}

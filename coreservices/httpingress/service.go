@@ -1150,17 +1150,17 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 }
 
 /*
-WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 */
-func (svc *Service) WebSocketRelay(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WebSocketRelay
+func (svc *Service) WSRelay(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WSRelay
 	return svc.relayWebSocket(w, r)
 }
 
 /*
-FindWebSockets finds the local connections whose labels match the selector.
+WSFind finds the local connections whose labels match the selector.
 */
-func (svc *Service) FindWebSockets(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) { // MARKER: FindWebSockets
+func (svc *Service) WSFind(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) { // MARKER: WSFind
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil, nil
@@ -1170,9 +1170,9 @@ func (svc *Service) FindWebSockets(ctx context.Context, selector map[string][]st
 }
 
 /*
-WebSocket returns information about a live connection.
+WSInfo returns information about a live connection.
 */
-func (svc *Service) WebSocket(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) { // MARKER: WebSocket
+func (svc *Service) WSInfo(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error) { // MARKER: WSInfo
 	catalog, err := svc.socketCatalogFor(conn)
 	if err != nil {
 		return connection, errors.Trace(err)
@@ -1182,9 +1182,9 @@ func (svc *Service) WebSocket(ctx context.Context, conn string) (connection http
 }
 
 /*
-UpdateWebSocketLabels changes the labels on a connection.
+WSUpdateLabels changes the labels on a connection.
 */
-func (svc *Service) UpdateWebSocketLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: UpdateWebSocketLabels
+func (svc *Service) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: WSUpdateLabels
 	catalog, err := svc.socketCatalogFor(conn)
 	if err != nil {
 		return errors.Trace(err)
@@ -1193,9 +1193,9 @@ func (svc *Service) UpdateWebSocketLabels(ctx context.Context, conn string, add 
 }
 
 /*
-CloseWebSocket closes a connection.
+WSClose closes a connection.
 */
-func (svc *Service) CloseWebSocket(ctx context.Context, conn string) (err error) { // MARKER: CloseWebSocket
+func (svc *Service) WSClose(ctx context.Context, conn string) (err error) { // MARKER: WSClose
 	s, err := svc.socketPeer(conn)
 	if err != nil {
 		return errors.Trace(err)

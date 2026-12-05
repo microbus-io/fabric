@@ -90,7 +90,7 @@ func (c *socketCatalog) find(id string) (*socket, error) {
 	return s, nil
 }
 
-func cloneSocketInfo(info httpingressapi.SocketConnection) httpingressapi.SocketConnection {
+func cloneSocketInfo(info httpingressapi.WSConn) httpingressapi.WSConn {
 	info.Labels = cloneSocketLabels(info.Labels)
 	return info
 }
@@ -103,12 +103,12 @@ func cloneSocketLabels(labels map[string][]string) map[string][]string {
 	return clone
 }
 
-func (c *socketCatalog) get(id string) (httpingressapi.SocketConnection, error) {
+func (c *socketCatalog) get(id string) (httpingressapi.WSConn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.entries[id]
 	if s == nil || s.ctx.Err() != nil {
-		return httpingressapi.SocketConnection{}, socketNotFound(id)
+		return httpingressapi.WSConn{}, socketNotFound(id)
 	}
 	return cloneSocketInfo(s.info), nil
 }
@@ -190,7 +190,7 @@ func (c *socketCatalog) update(id string, add, remove map[string][]string) error
 	return nil
 }
 
-func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.SocketConnection, error) {
+func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSConn, error) {
 	if len(selector) == 0 {
 		return nil, errors.New("a WebSocket label selector is required", http.StatusBadRequest)
 	}
@@ -216,7 +216,7 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Soc
 			found[id] = true
 		}
 	}
-	result := make([]httpingressapi.SocketConnection, 0, len(found))
+	result := make([]httpingressapi.WSConn, 0, len(found))
 	for id := range found {
 		s := c.entries[id]
 		if s.ctx.Err() != nil {

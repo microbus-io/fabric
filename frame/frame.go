@@ -51,7 +51,6 @@ const (
 	HeaderClientIP      = HeaderPrefix + "Client-Ip"
 	HeaderHeartbeat     = HeaderPrefix + "Heartbeat"
 	HeaderAnswer        = HeaderPrefix + "Answer"
-	HeaderWebSocketHost = HeaderPrefix + "Websocket-Host"
 
 	OpCodeError    = "Err"
 	OpCodeAck      = "Ack"

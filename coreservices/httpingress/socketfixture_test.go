@@ -332,9 +332,9 @@ func (f *socketFixture) sendMethod(ctx context.Context, host, method, path strin
 }
 
 // findWebSockets finds the connections on every ingress replica whose labels match the selector.
-func (f *socketFixture) findWebSockets(selector map[string][]string) ([]httpingressapi.SocketConnection, error) {
-	var connections []httpingressapi.SocketConnection
-	for res := range httpingressapi.NewMulticastClient(f.gateway).FindWebSockets(f.ctx, selector) {
+func (f *socketFixture) findWebSockets(selector map[string][]string) ([]httpingressapi.WSConn, error) {
+	var connections []httpingressapi.WSConn
+	for res := range httpingressapi.NewMulticastClient(f.gateway).WSFind(f.ctx, selector) {
 		listed, err := res.Get()
 		if err != nil {
 			return nil, err

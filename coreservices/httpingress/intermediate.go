@@ -45,21 +45,21 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	FindWebSockets(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) // MARKER: FindWebSockets
-	WebSocket(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error)                          // MARKER: WebSocket
-	UpdateWebSocketLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error)     // MARKER: UpdateWebSocketLabels
-	CloseWebSocket(ctx context.Context, conn string) (err error)                                                                 // MARKER: CloseWebSocket
-	WebSocketRelay(w http.ResponseWriter, r *http.Request) (err error)                                                           // MARKER: WebSocketRelay
-	OnChangedPorts(ctx context.Context) (err error)                                                                              // MARKER: Ports
-	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                                         // MARKER: AllowedCredentialedOrigins
-	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                                       // MARKER: AllowedUncredentialedOrigins
-	OnChangedAllowedHosts(ctx context.Context) (err error)                                                                       // MARKER: AllowedHosts
-	OnChangedTrustedProxies(ctx context.Context) (err error)                                                                     // MARKER: TrustedProxies
-	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                               // MARKER: AllowedInternalPorts
-	OnChangedReadTimeout(ctx context.Context) (err error)                                                                        // MARKER: ReadTimeout
-	OnChangedWriteTimeout(ctx context.Context) (err error)                                                                       // MARKER: WriteTimeout
-	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                                  // MARKER: ReadHeaderTimeout
-	OnChangedBlockedPaths(ctx context.Context) (err error)                                                                       // MARKER: BlockedPaths
+	WSFind(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error)        // MARKER: WSFind
+	WSInfo(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error)                            // MARKER: WSInfo
+	WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) // MARKER: WSUpdateLabels
+	WSClose(ctx context.Context, conn string) (err error)                                                             // MARKER: WSClose
+	WSRelay(w http.ResponseWriter, r *http.Request) (err error)                                                       // MARKER: WSRelay
+	OnChangedPorts(ctx context.Context) (err error)                                                                   // MARKER: Ports
+	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)                                              // MARKER: AllowedCredentialedOrigins
+	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error)                                            // MARKER: AllowedUncredentialedOrigins
+	OnChangedAllowedHosts(ctx context.Context) (err error)                                                            // MARKER: AllowedHosts
+	OnChangedTrustedProxies(ctx context.Context) (err error)                                                          // MARKER: TrustedProxies
+	OnChangedAllowedInternalPorts(ctx context.Context) (err error)                                                    // MARKER: AllowedInternalPorts
+	OnChangedReadTimeout(ctx context.Context) (err error)                                                             // MARKER: ReadTimeout
+	OnChangedWriteTimeout(ctx context.Context) (err error)                                                            // MARKER: WriteTimeout
+	OnChangedReadHeaderTimeout(ctx context.Context) (err error)                                                       // MARKER: ReadHeaderTimeout
+	OnChangedBlockedPaths(ctx context.Context) (err error)                                                            // MARKER: BlockedPaths
 }
 
 // NewService creates a new instance of the microservice.
@@ -100,46 +100,46 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
-			httpingressapi.FindWebSocketsIn{},        // MARKER: FindWebSockets
-			httpingressapi.WebSocketIn{},             // MARKER: WebSocket
-			httpingressapi.UpdateWebSocketLabelsIn{}, // MARKER: UpdateWebSocketLabels
-			httpingressapi.CloseWebSocketIn{},        // MARKER: CloseWebSocket
+			httpingressapi.WSFindIn{},         // MARKER: WSFind
+			httpingressapi.WSInfoIn{},         // MARKER: WSInfo
+			httpingressapi.WSUpdateLabelsIn{}, // MARKER: WSUpdateLabels
+			httpingressapi.WSCloseIn{},        // MARKER: WSClose
 		)
 	})
 
-	svc.Subscribe( // MARKER: FindWebSockets
-		httpingressapi.FindWebSockets.Name, svc.doFindWebSockets,
-		sub.At(httpingressapi.FindWebSockets.Method, httpingressapi.FindWebSockets.Route),
-		sub.Description(`FindWebSockets finds the local connections whose labels match the selector.`),
+	svc.Subscribe( // MARKER: WSFind
+		httpingressapi.WSFind.Name, svc.doWSFind,
+		sub.At(httpingressapi.WSFind.Method, httpingressapi.WSFind.Route),
+		sub.Description(`WSFind finds the local connections whose labels match the selector.`),
 		sub.NoQueue(),
 		sub.Manual(),
-		sub.Function(httpingressapi.FindWebSocketsIn{}, httpingressapi.FindWebSocketsOut{}),
+		sub.Function(httpingressapi.WSFindIn{}, httpingressapi.WSFindOut{}),
 	)
-	svc.Subscribe( // MARKER: WebSocket
-		httpingressapi.WebSocket.Name, svc.doWebSocket,
-		sub.At(httpingressapi.WebSocket.Method, httpingressapi.WebSocket.Route),
-		sub.Description(`WebSocket returns information about a live connection.`),
+	svc.Subscribe( // MARKER: WSInfo
+		httpingressapi.WSInfo.Name, svc.doWSInfo,
+		sub.At(httpingressapi.WSInfo.Method, httpingressapi.WSInfo.Route),
+		sub.Description(`WSInfo returns information about a live connection.`),
 		sub.Manual(),
-		sub.Function(httpingressapi.WebSocketIn{}, httpingressapi.WebSocketOut{}),
+		sub.Function(httpingressapi.WSInfoIn{}, httpingressapi.WSInfoOut{}),
 	)
-	svc.Subscribe( // MARKER: UpdateWebSocketLabels
-		httpingressapi.UpdateWebSocketLabels.Name, svc.doUpdateWebSocketLabels,
-		sub.At(httpingressapi.UpdateWebSocketLabels.Method, httpingressapi.UpdateWebSocketLabels.Route),
-		sub.Description(`UpdateWebSocketLabels changes the labels on a connection.`),
+	svc.Subscribe( // MARKER: WSUpdateLabels
+		httpingressapi.WSUpdateLabels.Name, svc.doWSUpdateLabels,
+		sub.At(httpingressapi.WSUpdateLabels.Method, httpingressapi.WSUpdateLabels.Route),
+		sub.Description(`WSUpdateLabels changes the labels on a connection.`),
 		sub.Manual(),
-		sub.Function(httpingressapi.UpdateWebSocketLabelsIn{}, httpingressapi.UpdateWebSocketLabelsOut{}),
+		sub.Function(httpingressapi.WSUpdateLabelsIn{}, httpingressapi.WSUpdateLabelsOut{}),
 	)
-	svc.Subscribe( // MARKER: CloseWebSocket
-		httpingressapi.CloseWebSocket.Name, svc.doCloseWebSocket,
-		sub.At(httpingressapi.CloseWebSocket.Method, httpingressapi.CloseWebSocket.Route),
-		sub.Description(`CloseWebSocket closes a connection.`),
+	svc.Subscribe( // MARKER: WSClose
+		httpingressapi.WSClose.Name, svc.doWSClose,
+		sub.At(httpingressapi.WSClose.Method, httpingressapi.WSClose.Route),
+		sub.Description(`WSClose closes a connection.`),
 		sub.Manual(),
-		sub.Function(httpingressapi.CloseWebSocketIn{}, httpingressapi.CloseWebSocketOut{}),
+		sub.Function(httpingressapi.WSCloseIn{}, httpingressapi.WSCloseOut{}),
 	)
-	svc.Subscribe( // MARKER: WebSocketRelay
-		httpingressapi.WebSocketRelay.Name, svc.WebSocketRelay,
-		sub.At(httpingressapi.WebSocketRelay.Method, httpingressapi.WebSocketRelay.Route),
-		sub.Description(`WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+	svc.Subscribe( // MARKER: WSRelay
+		httpingressapi.WSRelay.Name, svc.WSRelay,
+		sub.At(httpingressapi.WSRelay.Method, httpingressapi.WSRelay.Route),
+		sub.Description(`WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.`),
 		sub.Web(),
 	)
@@ -353,45 +353,45 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 	return nil
 }
 
-// doFindWebSockets handles marshaling for FindWebSockets.
-func (svc *Intermediate) doFindWebSockets(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: FindWebSockets
-	var in httpingressapi.FindWebSocketsIn
-	var out httpingressapi.FindWebSocketsOut
-	err = marshalFunction(w, r, httpingressapi.FindWebSockets.Route, &in, &out, func(_ any, _ any) error {
-		out.Connections, err = svc.FindWebSockets(r.Context(), in.Selector)
+// doWSFind handles marshaling for WSFind.
+func (svc *Intermediate) doWSFind(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WSFind
+	var in httpingressapi.WSFindIn
+	var out httpingressapi.WSFindOut
+	err = marshalFunction(w, r, httpingressapi.WSFind.Route, &in, &out, func(_ any, _ any) error {
+		out.Connections, err = svc.WSFind(r.Context(), in.Selector)
 		return err // No trace
 	})
 	return err // No trace
 }
 
-// doWebSocket handles marshaling for WebSocket.
-func (svc *Intermediate) doWebSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WebSocket
-	var in httpingressapi.WebSocketIn
-	var out httpingressapi.WebSocketOut
-	err = marshalFunction(w, r, httpingressapi.WebSocket.Route, &in, &out, func(_ any, _ any) error {
-		out.Connection, err = svc.WebSocket(r.Context(), in.Conn)
+// doWSInfo handles marshaling for WSInfo.
+func (svc *Intermediate) doWSInfo(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WSInfo
+	var in httpingressapi.WSInfoIn
+	var out httpingressapi.WSInfoOut
+	err = marshalFunction(w, r, httpingressapi.WSInfo.Route, &in, &out, func(_ any, _ any) error {
+		out.Connection, err = svc.WSInfo(r.Context(), in.Conn)
 		return err // No trace
 	})
 	return err // No trace
 }
 
-// doUpdateWebSocketLabels handles marshaling for UpdateWebSocketLabels.
-func (svc *Intermediate) doUpdateWebSocketLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: UpdateWebSocketLabels
-	var in httpingressapi.UpdateWebSocketLabelsIn
-	var out httpingressapi.UpdateWebSocketLabelsOut
-	err = marshalFunction(w, r, httpingressapi.UpdateWebSocketLabels.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.UpdateWebSocketLabels(r.Context(), in.Conn, in.Add, in.Remove)
+// doWSUpdateLabels handles marshaling for WSUpdateLabels.
+func (svc *Intermediate) doWSUpdateLabels(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WSUpdateLabels
+	var in httpingressapi.WSUpdateLabelsIn
+	var out httpingressapi.WSUpdateLabelsOut
+	err = marshalFunction(w, r, httpingressapi.WSUpdateLabels.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.WSUpdateLabels(r.Context(), in.Conn, in.Add, in.Remove)
 		return err // No trace
 	})
 	return err // No trace
 }
 
-// doCloseWebSocket handles marshaling for CloseWebSocket.
-func (svc *Intermediate) doCloseWebSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CloseWebSocket
-	var in httpingressapi.CloseWebSocketIn
-	var out httpingressapi.CloseWebSocketOut
-	err = marshalFunction(w, r, httpingressapi.CloseWebSocket.Route, &in, &out, func(_ any, _ any) error {
-		err = svc.CloseWebSocket(r.Context(), in.Conn)
+// doWSClose handles marshaling for WSClose.
+func (svc *Intermediate) doWSClose(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WSClose
+	var in httpingressapi.WSCloseIn
+	var out httpingressapi.WSCloseOut
+	err = marshalFunction(w, r, httpingressapi.WSClose.Route, &in, &out, func(_ any, _ any) error {
+		err = svc.WSClose(r.Context(), in.Conn)
 		return err // No trace
 	})
 	return err // No trace

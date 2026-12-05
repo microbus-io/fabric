@@ -18,8 +18,8 @@ package httpingressapi
 
 import "time"
 
-// SocketConnection describes a live WebSocket connection.
-type SocketConnection struct {
+// WSConn describes a live WebSocket connection.
+type WSConn struct {
 	ID          string              `json:"id,omitzero" jsonschema_description:"Ingress-assigned connection ID"`
 	Host        string              `json:"host,omitzero" jsonschema_description:"Hostname that addresses the connection on the bus"`
 	ConnectedAt time.Time           `json:"connectedAt,omitzero" jsonschema_description:"Time the connection opened"`

@@ -4036,14 +4036,14 @@ func TestHTTPIngress_LongQuery(t *testing.T) {
 	}
 }
 
-func TestHTTPIngress_WebSocketRelay(t *testing.T) { // MARKER: WebSocketRelay
+func TestHTTPIngress_WSRelay(t *testing.T) { // MARKER: WSRelay
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			res, err := client.WebSocketRelay(ctx, "GET", "", nil)
+			res, err := client.WSRelay(ctx, "GET", "", nil)
 			if assert.NoError(err) {
 				assert.Expect(res.StatusCode, http.StatusOK)
 			}
@@ -4052,14 +4052,14 @@ func TestHTTPIngress_WebSocketRelay(t *testing.T) { // MARKER: WebSocketRelay
 	testWebSocketRoundTrip(t)
 }
 
-func TestHTTPIngress_FindWebSockets(t *testing.T) { // MARKER: FindWebSockets
+func TestHTTPIngress_WSFind(t *testing.T) { // MARKER: WSFind
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			connections, err := client.FindWebSockets(ctx, selector)
+			connections, err := client.WSFind(ctx, selector)
 			assert.Expect(
 				connections, expectedConnections,
 				err, nil,
@@ -4069,14 +4069,14 @@ func TestHTTPIngress_FindWebSockets(t *testing.T) { // MARKER: FindWebSockets
 	testWebSocketCatalog(t, "list")
 }
 
-func TestHTTPIngress_WebSocket(t *testing.T) { // MARKER: WebSocket
+func TestHTTPIngress_WSInfo(t *testing.T) { // MARKER: WSInfo
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			connection, err := client.WebSocket(ctx, conn)
+			connection, err := client.WSInfo(ctx, conn)
 			assert.Expect(
 				connection, expectedConnection,
 				err, nil,
@@ -4086,28 +4086,28 @@ func TestHTTPIngress_WebSocket(t *testing.T) { // MARKER: WebSocket
 	testWebSocketCatalog(t, "get")
 }
 
-func TestHTTPIngress_UpdateWebSocketLabels(t *testing.T) { // MARKER: UpdateWebSocketLabels
+func TestHTTPIngress_WSUpdateLabels(t *testing.T) { // MARKER: WSUpdateLabels
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.UpdateWebSocketLabels(ctx, conn, add, remove)
+			err := client.WSUpdateLabels(ctx, conn, add, remove)
 			assert.NoError(err)
 		})
 	*/
 	testWebSocketCatalog(t, "labels")
 }
 
-func TestHTTPIngress_CloseWebSocket(t *testing.T) { // MARKER: CloseWebSocket
+func TestHTTPIngress_WSClose(t *testing.T) { // MARKER: WSClose
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.CloseWebSocket(ctx, conn)
+			err := client.WSClose(ctx, conn)
 			assert.NoError(err)
 		})
 	*/

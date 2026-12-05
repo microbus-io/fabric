@@ -167,7 +167,7 @@ func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		_, err := f.api.ForHost(host).WebSocket(f.ctx, id)
+		_, err := f.api.ForHost(host).WSInfo(f.ctx, id)
 		if errors.StatusCode(err) == http.StatusNotFound {
 			return
 		}

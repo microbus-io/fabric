@@ -188,32 +188,32 @@ configs:
     default: "false"
 
 functions:
-  FindWebSockets:
-    signature: FindWebSockets(selector map[string][]string) (connections []SocketConnection)
-    description: FindWebSockets finds the local connections whose labels match the selector.
+  WSFind:
+    signature: WSFind(selector map[string][]string) (connections []WSConn)
+    description: WSFind finds the local connections whose labels match the selector.
     method: POST
-    route: :444/conns/find
+    route: :444/ws-find
     loadBalancing: none
-  WebSocket:
-    signature: WebSocket(conn string) (connection SocketConnection)
-    description: WebSocket returns information about a live connection.
+  WSInfo:
+    signature: WSInfo(conn string) (connection WSConn)
+    description: WSInfo returns information about a live connection.
     method: GET
-    route: :444/conns/{conn}
-  UpdateWebSocketLabels:
-    signature: UpdateWebSocketLabels(conn string, add map[string][]string, remove map[string][]string)
-    description: UpdateWebSocketLabels changes the labels on a connection.
-    method: PATCH
-    route: :444/conns/{conn}/labels
-  CloseWebSocket:
-    signature: CloseWebSocket(conn string)
-    description: CloseWebSocket closes a connection.
+    route: :444/ws-info
+  WSUpdateLabels:
+    signature: WSUpdateLabels(conn string, add map[string][]string, remove map[string][]string)
+    description: WSUpdateLabels changes the labels on a connection.
     method: POST
-    route: :444/conns/{conn}/close
+    route: :444/ws-update-labels
+  WSClose:
+    signature: WSClose(conn string)
+    description: WSClose closes a connection.
+    method: POST
+    route: :444/ws-close
 
 webs:
-  WebSocketRelay:
+  WSRelay:
     description: |-
-      WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+      WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
       client's reply.
     method: ANY
     route: :435/{path...}

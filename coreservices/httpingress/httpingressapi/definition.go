@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 414
+const Version = 415
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -266,78 +266,78 @@ var WebSocketsEnabled = define.Config{ // MARKER: WebSocketsEnabled
 }
 
 /*
-WebSocketRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 */
-var WebSocketRelay = define.Web{ // MARKER: WebSocketRelay
-	Name: "WebSocketRelay",
+var WSRelay = define.Web{ // MARKER: WSRelay
+	Name: "WSRelay",
 	Host: Hostname, Method: "ANY", Route: ":435/{path...}",
 }
 
 /*
-FindWebSockets finds the local connections whose labels match the selector.
+WSFind finds the local connections whose labels match the selector.
 */
-var FindWebSockets = define.Function{ // MARKER: FindWebSockets
-	Name: "FindWebSockets",
-	Host: Hostname, Method: "POST", Route: ":444/conns/find", LoadBalancing: define.None, Manual: true,
-	In: FindWebSocketsIn{}, Out: FindWebSocketsOut{},
+var WSFind = define.Function{ // MARKER: WSFind
+	Name: "WSFind",
+	Host: Hostname, Method: "POST", Route: ":444/ws-find", LoadBalancing: define.None, Manual: true,
+	In: WSFindIn{}, Out: WSFindOut{},
 }
 
-type FindWebSocketsIn struct { // MARKER: FindWebSockets
+type WSFindIn struct { // MARKER: WSFind
 	Selector map[string][]string `json:"selector,omitzero" jsonschema_description:"Required label keys and acceptable values for each key"`
 }
 
-type FindWebSocketsOut struct { // MARKER: FindWebSockets
-	Connections []SocketConnection `json:"connections,omitzero" jsonschema_description:"Matching live connections"`
+type WSFindOut struct { // MARKER: WSFind
+	Connections []WSConn `json:"connections,omitzero" jsonschema_description:"Matching live connections"`
 }
 
 /*
-WebSocket returns information about a live connection.
+WSInfo returns information about a live connection.
 */
-var WebSocket = define.Function{ // MARKER: WebSocket
-	Name: "WebSocket",
-	Host: Hostname, Method: "GET", Route: ":444/conns/{conn}", Manual: true,
-	In: WebSocketIn{}, Out: WebSocketOut{},
+var WSInfo = define.Function{ // MARKER: WSInfo
+	Name: "WSInfo",
+	Host: Hostname, Method: "GET", Route: ":444/ws-info", Manual: true,
+	In: WSInfoIn{}, Out: WSInfoOut{},
 }
 
-type WebSocketIn struct { // MARKER: WebSocket
+type WSInfoIn struct { // MARKER: WSInfo
 	Conn string `json:"conn,omitzero" jsonschema_description:"Connection ID"`
 }
 
-type WebSocketOut struct { // MARKER: WebSocket
-	Connection SocketConnection `json:"connection,omitzero" jsonschema_description:"Live connection information"`
+type WSInfoOut struct { // MARKER: WSInfo
+	Connection WSConn `json:"connection,omitzero" jsonschema_description:"Live connection information"`
 }
 
 /*
-UpdateWebSocketLabels changes the labels on a connection.
+WSUpdateLabels changes the labels on a connection.
 */
-var UpdateWebSocketLabels = define.Function{ // MARKER: UpdateWebSocketLabels
-	Name: "UpdateWebSocketLabels",
-	Host: Hostname, Method: "PATCH", Route: ":444/conns/{conn}/labels", Manual: true,
-	In: UpdateWebSocketLabelsIn{}, Out: UpdateWebSocketLabelsOut{},
+var WSUpdateLabels = define.Function{ // MARKER: WSUpdateLabels
+	Name: "WSUpdateLabels",
+	Host: Hostname, Method: "POST", Route: ":444/ws-update-labels", Manual: true,
+	In: WSUpdateLabelsIn{}, Out: WSUpdateLabelsOut{},
 }
 
-type UpdateWebSocketLabelsIn struct { // MARKER: UpdateWebSocketLabels
+type WSUpdateLabelsIn struct { // MARKER: WSUpdateLabels
 	Conn   string              `json:"conn,omitzero" jsonschema_description:"Connection ID"`
 	Add    map[string][]string `json:"add,omitzero" jsonschema_description:"Label values to add"`
 	Remove map[string][]string `json:"remove,omitzero" jsonschema_description:"Label values to remove"`
 }
 
-type UpdateWebSocketLabelsOut struct { // MARKER: UpdateWebSocketLabels
+type WSUpdateLabelsOut struct { // MARKER: WSUpdateLabels
 }
 
 /*
-CloseWebSocket closes a connection.
+WSClose closes a connection.
 */
-var CloseWebSocket = define.Function{ // MARKER: CloseWebSocket
-	Name: "CloseWebSocket",
-	Host: Hostname, Method: "POST", Route: ":444/conns/{conn}/close", Manual: true,
-	In: CloseWebSocketIn{}, Out: CloseWebSocketOut{},
+var WSClose = define.Function{ // MARKER: WSClose
+	Name: "WSClose",
+	Host: Hostname, Method: "POST", Route: ":444/ws-close", Manual: true,
+	In: WSCloseIn{}, Out: WSCloseOut{},
 }
 
-type CloseWebSocketIn struct { // MARKER: CloseWebSocket
+type WSCloseIn struct { // MARKER: WSClose
 	Conn string `json:"conn,omitzero" jsonschema_description:"Connection ID"`
 }
 
-type CloseWebSocketOut struct { // MARKER: CloseWebSocket
+type WSCloseOut struct { // MARKER: WSClose
 }

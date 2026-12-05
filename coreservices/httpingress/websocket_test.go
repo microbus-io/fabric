@@ -44,7 +44,7 @@ func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 		t.Fatalf("disabled upgrade: %v, %v", res, err)
 	}
 	// With WebSockets off, the relay refuses calls to clients
-	_, err = f.api.WebSocketRelay(f.ctx, "GET", "/anything", nil)
+	_, err = f.api.WSRelay(f.ctx, "GET", "/anything", nil)
 	if errors.StatusCode(err) != http.StatusServiceUnavailable {
 		t.Fatalf("relay while disabled: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	// A call whose request was never written fails with an ack timeout, safe to retry, when its connection closes
 	call := f.send(f.ctx, host, "/never-written", nil)
 	f.waitPending(id, 1)
-	err := f.api.ForHost(host).CloseWebSocket(f.ctx, id)
+	err := f.api.ForHost(host).WSClose(f.ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	if !isSocketAckTimeout(rejected.err) {
 		t.Fatalf("drain rejection: %v", rejected.err)
 	}
-	info, err := f.api.ForHost(host).WebSocket(f.ctx, id)
+	info, err := f.api.ForHost(host).WSInfo(f.ctx, id)
 	if err != nil || info.ID != id {
 		t.Fatalf("catalog during drain: %+v, %v", info, err)
 	}
@@ -436,13 +436,13 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	f := newSocketFixture(t, true)
 	_, host, id := f.dial()
 	// The relay needs an ext- segment that names the connection
-	_, err := f.api.WebSocketRelay(f.ctx, "GET", "/anything", nil)
+	_, err := f.api.WSRelay(f.ctx, "GET", "/anything", nil)
 	if errors.StatusCode(err) != http.StatusBadRequest {
 		t.Fatalf("relay without a connection: %v", err)
 	}
 	// A connection that the replica does not hold is not found
 	unknown := strings.Repeat("0", len(id))
-	_, err = f.api.WebSocket(f.ctx, unknown)
+	_, err = f.api.WSInfo(f.ctx, unknown)
 	if errors.StatusCode(err) != http.StatusNotFound {
 		t.Fatalf("get of an unknown connection: %v", err)
 	}
@@ -455,7 +455,7 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	if !isSocketAckTimeout(result.err) {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
-	info, err := f.api.ForHost(host).WebSocket(f.ctx, id)
+	info, err := f.api.ForHost(host).WSInfo(f.ctx, id)
 	if err != nil || info.ID != id || info.Host != host {
 		t.Fatalf("get on the holding replica: %+v, %v", info, err)
 	}

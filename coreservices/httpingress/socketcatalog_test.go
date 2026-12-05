@@ -33,13 +33,13 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 		if operation == "labels" {
 			selector = map[string][]string{"example": {"value"}}
 			remove := map[string][]string{"audience": {"fixture"}}
-			err := f.api.ForHost(host).UpdateWebSocketLabels(f.ctx, id, selector, remove)
+			err := f.api.ForHost(host).WSUpdateLabels(f.ctx, id, selector, remove)
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
 		seen := 0
-		for result := range httpingressapi.NewMulticastClient(f.gateway).FindWebSockets(f.ctx, selector) {
+		for result := range httpingressapi.NewMulticastClient(f.gateway).WSFind(f.ctx, selector) {
 			list, err := result.Get()
 			if err != nil {
 				t.Fatal(err)
@@ -53,7 +53,7 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			t.Fatalf("got %d catalog responses", seen)
 		}
 	case "get":
-		info, err := f.api.ForHost(host).WebSocket(f.ctx, id)
+		info, err := f.api.ForHost(host).WSInfo(f.ctx, id)
 		if err != nil || info.ID != id || len(info.Labels["audience"]) != 1 {
 			t.Fatalf("connection: %+v, %v", info, err)
 		}
@@ -61,11 +61,11 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			t.Fatalf("connection host: %s", info.Host)
 		}
 	case "close":
-		err := f.api.ForHost(host).CloseWebSocket(f.ctx, id)
+		err := f.api.ForHost(host).WSClose(f.ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = f.api.ForHost(host).WebSocket(f.ctx, id)
+		_, err = f.api.ForHost(host).WSInfo(f.ctx, id)
 		if errors.StatusCode(err) != http.StatusNotFound {
 			t.Fatalf("get closed connection: %v", err)
 		}

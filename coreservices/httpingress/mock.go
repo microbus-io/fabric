@@ -30,21 +30,21 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockFindWebSockets                        func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) // MARKER: FindWebSockets
-	mockWebSocket                             func(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error)                     // MARKER: WebSocket
-	mockUpdateWebSocketLabels                 func(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error)            // MARKER: UpdateWebSocketLabels
-	mockCloseWebSocket                        func(ctx context.Context, conn string) (err error)                                                                 // MARKER: CloseWebSocket
-	mockWebSocketRelay                        func(w http.ResponseWriter, r *http.Request) (err error)                                                           // MARKER: WebSocketRelay
-	mockOnChangedPorts                        func(ctx context.Context) (err error)                                                                              // MARKER: Ports
-	mockOnChangedAllowedCredentialedOrigins   func(ctx context.Context) (err error)                                                                              // MARKER: AllowedCredentialedOrigins
-	mockOnChangedAllowedUncredentialedOrigins func(ctx context.Context) (err error)                                                                              // MARKER: AllowedUncredentialedOrigins
-	mockOnChangedAllowedHosts                 func(ctx context.Context) (err error)                                                                              // MARKER: AllowedHosts
-	mockOnChangedTrustedProxies               func(ctx context.Context) (err error)                                                                              // MARKER: TrustedProxies
-	mockOnChangedAllowedInternalPorts         func(ctx context.Context) (err error)                                                                              // MARKER: AllowedInternalPorts
-	mockOnChangedReadTimeout                  func(ctx context.Context) (err error)                                                                              // MARKER: ReadTimeout
-	mockOnChangedWriteTimeout                 func(ctx context.Context) (err error)                                                                              // MARKER: WriteTimeout
-	mockOnChangedReadHeaderTimeout            func(ctx context.Context) (err error)                                                                              // MARKER: ReadHeaderTimeout
-	mockOnChangedBlockedPaths                 func(ctx context.Context) (err error)                                                                              // MARKER: BlockedPaths
+	mockWSFind                                func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) // MARKER: WSFind
+	mockWSInfo                                func(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error)                     // MARKER: WSInfo
+	mockWSUpdateLabels                        func(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error)  // MARKER: WSUpdateLabels
+	mockWSClose                               func(ctx context.Context, conn string) (err error)                                                       // MARKER: WSClose
+	mockWSRelay                               func(w http.ResponseWriter, r *http.Request) (err error)                                                 // MARKER: WSRelay
+	mockOnChangedPorts                        func(ctx context.Context) (err error)                                                                    // MARKER: Ports
+	mockOnChangedAllowedCredentialedOrigins   func(ctx context.Context) (err error)                                                                    // MARKER: AllowedCredentialedOrigins
+	mockOnChangedAllowedUncredentialedOrigins func(ctx context.Context) (err error)                                                                    // MARKER: AllowedUncredentialedOrigins
+	mockOnChangedAllowedHosts                 func(ctx context.Context) (err error)                                                                    // MARKER: AllowedHosts
+	mockOnChangedTrustedProxies               func(ctx context.Context) (err error)                                                                    // MARKER: TrustedProxies
+	mockOnChangedAllowedInternalPorts         func(ctx context.Context) (err error)                                                                    // MARKER: AllowedInternalPorts
+	mockOnChangedReadTimeout                  func(ctx context.Context) (err error)                                                                    // MARKER: ReadTimeout
+	mockOnChangedWriteTimeout                 func(ctx context.Context) (err error)                                                                    // MARKER: WriteTimeout
+	mockOnChangedReadHeaderTimeout            func(ctx context.Context) (err error)                                                                    // MARKER: ReadHeaderTimeout
+	mockOnChangedBlockedPaths                 func(ctx context.Context) (err error)                                                                    // MARKER: BlockedPaths
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -55,19 +55,19 @@ func NewMock() *Mock {
 	// The mock activates its manual subscriptions itself, having no resource to wait for
 	svc.onMockedStartup = func(ctx context.Context) (err error) {
 		err = svc.ActivateSubscription(
-			httpingressapi.FindWebSockets.Name,
-			httpingressapi.WebSocket.Name,
-			httpingressapi.UpdateWebSocketLabels.Name,
-			httpingressapi.CloseWebSocket.Name,
+			httpingressapi.WSFind.Name,
+			httpingressapi.WSInfo.Name,
+			httpingressapi.WSUpdateLabels.Name,
+			httpingressapi.WSClose.Name,
 		)
 		return errors.Trace(err)
 	}
 	svc.onMockedShutdown = func(ctx context.Context) (err error) {
 		err = svc.DeactivateSubscription(ctx,
-			httpingressapi.FindWebSockets.Name,
-			httpingressapi.WebSocket.Name,
-			httpingressapi.UpdateWebSocketLabels.Name,
-			httpingressapi.CloseWebSocket.Name,
+			httpingressapi.WSFind.Name,
+			httpingressapi.WSInfo.Name,
+			httpingressapi.WSUpdateLabels.Name,
+			httpingressapi.WSClose.Name,
 		)
 		return errors.Trace(err)
 	}
@@ -87,72 +87,72 @@ func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
 	return nil
 }
 
-// MockFindWebSockets sets up a mock handler for FindWebSockets.
-func (svc *Mock) MockFindWebSockets(handler func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error)) *Mock { // MARKER: FindWebSockets
-	svc.mockFindWebSockets = handler
+// MockWSFind sets up a mock handler for WSFind.
+func (svc *Mock) MockWSFind(handler func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error)) *Mock { // MARKER: WSFind
+	svc.mockWSFind = handler
 	return svc
 }
 
-// FindWebSockets executes the mock handler.
-func (svc *Mock) FindWebSockets(ctx context.Context, selector map[string][]string) (connections []httpingressapi.SocketConnection, err error) { // MARKER: FindWebSockets
-	if svc.mockFindWebSockets != nil {
-		connections, err = svc.mockFindWebSockets(ctx, selector)
+// WSFind executes the mock handler.
+func (svc *Mock) WSFind(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) { // MARKER: WSFind
+	if svc.mockWSFind != nil {
+		connections, err = svc.mockWSFind(ctx, selector)
 	}
 	return connections, errors.Trace(err)
 }
 
-// MockWebSocket sets up a mock handler for WebSocket.
-func (svc *Mock) MockWebSocket(handler func(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error)) *Mock { // MARKER: WebSocket
-	svc.mockWebSocket = handler
+// MockWSInfo sets up a mock handler for WSInfo.
+func (svc *Mock) MockWSInfo(handler func(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error)) *Mock { // MARKER: WSInfo
+	svc.mockWSInfo = handler
 	return svc
 }
 
-// WebSocket executes the mock handler.
-func (svc *Mock) WebSocket(ctx context.Context, conn string) (connection httpingressapi.SocketConnection, err error) { // MARKER: WebSocket
-	if svc.mockWebSocket != nil {
-		connection, err = svc.mockWebSocket(ctx, conn)
+// WSInfo executes the mock handler.
+func (svc *Mock) WSInfo(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error) { // MARKER: WSInfo
+	if svc.mockWSInfo != nil {
+		connection, err = svc.mockWSInfo(ctx, conn)
 	}
 	return connection, errors.Trace(err)
 }
 
-// MockUpdateWebSocketLabels sets up a mock handler for UpdateWebSocketLabels.
-func (svc *Mock) MockUpdateWebSocketLabels(handler func(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error)) *Mock { // MARKER: UpdateWebSocketLabels
-	svc.mockUpdateWebSocketLabels = handler
+// MockWSUpdateLabels sets up a mock handler for WSUpdateLabels.
+func (svc *Mock) MockWSUpdateLabels(handler func(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error)) *Mock { // MARKER: WSUpdateLabels
+	svc.mockWSUpdateLabels = handler
 	return svc
 }
 
-// UpdateWebSocketLabels executes the mock handler.
-func (svc *Mock) UpdateWebSocketLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: UpdateWebSocketLabels
-	if svc.mockUpdateWebSocketLabels != nil {
-		err = svc.mockUpdateWebSocketLabels(ctx, conn, add, remove)
+// WSUpdateLabels executes the mock handler.
+func (svc *Mock) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: WSUpdateLabels
+	if svc.mockWSUpdateLabels != nil {
+		err = svc.mockWSUpdateLabels(ctx, conn, add, remove)
 	}
 	return errors.Trace(err)
 }
 
-// MockCloseWebSocket sets up a mock handler for CloseWebSocket.
-func (svc *Mock) MockCloseWebSocket(handler func(ctx context.Context, conn string) (err error)) *Mock { // MARKER: CloseWebSocket
-	svc.mockCloseWebSocket = handler
+// MockWSClose sets up a mock handler for WSClose.
+func (svc *Mock) MockWSClose(handler func(ctx context.Context, conn string) (err error)) *Mock { // MARKER: WSClose
+	svc.mockWSClose = handler
 	return svc
 }
 
-// CloseWebSocket executes the mock handler.
-func (svc *Mock) CloseWebSocket(ctx context.Context, conn string) (err error) { // MARKER: CloseWebSocket
-	if svc.mockCloseWebSocket != nil {
-		err = svc.mockCloseWebSocket(ctx, conn)
+// WSClose executes the mock handler.
+func (svc *Mock) WSClose(ctx context.Context, conn string) (err error) { // MARKER: WSClose
+	if svc.mockWSClose != nil {
+		err = svc.mockWSClose(ctx, conn)
 	}
 	return errors.Trace(err)
 }
 
-// MockWebSocketRelay sets up a mock handler for WebSocketRelay.
-func (svc *Mock) MockWebSocketRelay(handler func(w http.ResponseWriter, r *http.Request) (err error)) *Mock { // MARKER: WebSocketRelay
-	svc.mockWebSocketRelay = handler
+// MockWSRelay sets up a mock handler for WSRelay.
+func (svc *Mock) MockWSRelay(handler func(w http.ResponseWriter, r *http.Request) (err error)) *Mock { // MARKER: WSRelay
+	svc.mockWSRelay = handler
 	return svc
 }
 
-// WebSocketRelay executes the mock handler.
-func (svc *Mock) WebSocketRelay(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WebSocketRelay
-	if svc.mockWebSocketRelay != nil {
-		err = svc.mockWebSocketRelay(w, r)
+// WSRelay executes the mock handler.
+func (svc *Mock) WSRelay(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WSRelay
+	if svc.mockWSRelay != nil {
+		err = svc.mockWSRelay(w, r)
 	}
 	return errors.Trace(err)
 }

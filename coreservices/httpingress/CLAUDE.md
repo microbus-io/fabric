@@ -826,25 +826,25 @@ ingress's.
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
 
-The `:444` catalog (find, get, label changes, and close) is made of manual subscriptions, activated in `OnStartup`
-and deactivated after the drain. The connector takes automatic subscriptions off the bus before `OnShutdown`, so the
-catalog would otherwise be gone for the whole drain and report live, draining connections as missing. The bus-only
-relay, `WebSocketRelay` on `:435/{path...}`, is an ordinary subscription that answers `503` while `WebSocketsEnabled` is
-off. Taking it off the bus before the drain loses nothing: the drain refuses new calls to clients anyway, and the
-calls in flight run on.
+The `:444` catalog, `WSFind`, `WSInfo`, `WSUpdateLabels` and `WSClose` on `:444/ws-*`, is made of manual
+subscriptions, activated in `OnStartup` and deactivated after the drain. The connector takes automatic subscriptions off
+the bus before `OnShutdown`, so the catalog would otherwise be gone for the whole drain and report live, draining
+connections as missing. The bus-only relay, `WSRelay` on `:435/{path...}`, is an ordinary subscription that answers `503`
+while `WebSocketsEnabled` is off. Taking it off the bus before the drain loses nothing: the drain refuses new calls to
+clients anyway, and the calls in flight run on.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
-reports as `SocketConnection.Host`. The connector routes the request to the ingress replica by its `id-` segment and
+reports as `WSConn.Host`. The connector routes the request to the ingress replica by its `id-` segment and
 drops the `ext-` segment, and the relay reads the connection ID from that segment of the `Host`
 (`connector/CLAUDE.md`, "`ext-` segments carry data past routing"). The whole path and query are the client's, so a
 request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
 connection is not in the path. A request whose host has no `ext-` segment is a `400`.
 
 A gateway addresses a connection as it would a microservice, with `ForHost(host)`. The hand-written
-`httpingressapi.Client.Do` sends an `*http.Request` to the client's host through the generated `WebSocketRelay`, so a
+`httpingressapi.Client.Do` sends an `*http.Request` to the client's host through the generated `WSRelay`, so a
 gateway's calls to a client and to a microservice behave alike: dot segments resolve, and the bus's URL options read a
 `{x}` segment as a path argument. The generated catalog methods reach the replica that holds the connection the same
-way: `ForHost(host).WebSocket(ctx, conn)`. There are no wrappers around them.
+way: `ForHost(host).WSInfo(ctx, conn)`. There are no wrappers around them.
 
 `Do` sends only the request's path and query, and refuses a path that does not start with exactly one slash, as the
 relay does on receipt. The generated relay resolves the path against the connection's host with `pub.RelativeURL`,
@@ -856,8 +856,13 @@ behalf.
 A replica cannot tell a connection that another replica holds from one that closed, since the ID names no replica. The
 generated catalog methods are load-balanced, so a gateway calls them through `ForHost(host)`, which pins them to the
 holding replica. Called directly, they reach any replica, which reports a connection it does not hold as `404`.
-`FindWebSockets` searches one replica's connections, so a gateway searches them all with the multicast client, and
+`WSFind` searches one replica's connections, so a gateway searches them all with the multicast client, and
 should treat a replica that fails to answer as an incomplete list rather than as missing connections.
+
+The catalog's routes carry no path arguments: the connection ID is a query argument of `WSInfo` and goes in the body
+of the others. Path arguments make a route readable to external REST clients, and the catalog is reachable only on the
+bus, where a functional endpoint's arguments travel in the query or body anyway. Each route is its handler's name in
+kebab-case, under a `ws-` prefix that keeps the WebSocket endpoints together on `:444`.
 
 A selector maps each required key to at least one acceptable value. All keys must match. Ingress starts with
 the smallest matching index bucket.
@@ -930,7 +935,7 @@ means the same: start nothing new on this connection, open another, and let what
 
 A client serves only those two ports, which keeps remote clients simple. A caller reaches the default one through the
 `:435` relay, which passes on the path but never a port, and only the ingress sends to `:888`. A control action that an
-application wants on a connection is an endpoint of the ingress, as `CloseWebSocket` is, rather than a request a
+application wants on a connection is an endpoint of the ingress, as `WSClose` is, rather than a request a
 gateway relays to the client.
 
 The ingress does not limit the load a connection brings. Nothing caps the connections, the requests in flight on a
