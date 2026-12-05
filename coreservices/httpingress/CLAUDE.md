@@ -954,19 +954,21 @@ drains.
 
 A call to a client that the ingress cannot complete fails with `404 ack timeout`, the error of a bus request that no
 responder acknowledges, and is recognized the same way, by its status and its text: an unknown connection, a
-draining ingress, or a socket that closes before the request was fully written. The socket thus
+draining ingress, or a socket that closes before the ingress started writing the request's last chunk. The socket thus
 fails like one more bus hop, and a gateway handles one failure, as it does for any request, rather than a vocabulary
 of socket-specific reasons. A `404` tells a caller such as the workflow engine that it may retry after a backoff,
 since the destination may come back. A call that can never succeed is not such a failure: headers over the protocol's
 limit fail with `431`, the same way every time, so that nothing retries them. A client's own `404` arrives as an
 ordinary response, not an error. An expired time budget is a `408`.
 
-A socket that closes after a request's last chunk was written, before the reply, fails the call with a `408` at once:
-the client may have run the request, so a caller must not take the failure as safe to retry. That is what a bus caller
-gets when its responder dies after acking, and the ingress knows sooner. Clients do not acknowledge requests, so the
-last chunk written is the ingress's boundary between "never reached the client" and "may have run". It is not exact,
-since a completed write does not prove that the client read it, so a connection that drops right after the write is
-reported as "may have run", erring away from a retry. Asking clients for acks, as bus responders send, would make the
+A socket that closes once the ingress has started writing a request's last chunk, before the reply, fails the call
+with a `408` at once: the client may have run the request, so a caller must not take the failure as safe to retry.
+That is what a bus caller gets when its responder dies after acking, and the ingress knows sooner. Clients do not
+acknowledge requests, so the attempt to write the last chunk is the ingress's boundary between "never reached the
+client" and "may have run". The call is marked once the chunk is encoded and before it is written, since a client can
+reply before the write returns. The boundary is not exact: a write that fails may still have delivered some of its
+bytes, and one that succeeds does not prove that the client read them, so both are reported as "may have run", erring
+away from a retry. Asking clients for acks, as bus responders send, would make the
 boundary exact, at the cost of an ack timer and its state in every client library. Recognizing the ack timeout by its
 text carries the bus's own ambiguity: a handler that returns an ack timeout from a downstream call looks the same.
 

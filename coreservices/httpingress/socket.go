@@ -207,11 +207,8 @@ func (s *socket) writeLoop() {
 			job.count = count
 		}
 		job.index++
-		if job.call != nil && job.index == job.count {
-			job.call.sent = true
-		}
 		s.mu.Unlock()
-		ok := s.writeChunk(job.msg, job.index)
+		ok := s.writeChunk(job)
 		s.mu.Lock()
 		if ok && job.index < job.count {
 			s.queue.PushBack(job)
@@ -223,10 +220,17 @@ func (s *socket) writeLoop() {
 	}
 }
 
-// writeChunk writes one chunk of a message and reports whether it succeeded, closing the connection if not.
-func (s *socket) writeChunk(m *socketMessage, index int) bool {
-	block, err := m.encode(index)
+// writeChunk encodes and writes the next chunk of a queued message, and reports whether it succeeded, closing the
+// connection if not. A call counts as sent from the attempt to write its last chunk on.
+func (s *socket) writeChunk(job *socketWrite) bool {
+	block, err := job.msg.encode(job.index)
 	if err == nil {
+		if job.call != nil && job.index == job.count {
+			// Before the write, since the client may reply before the write returns
+			s.mu.Lock()
+			job.call.sent = true
+			s.mu.Unlock()
+		}
 		err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
 		mem.Free(block)
 	}

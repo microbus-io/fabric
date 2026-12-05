@@ -178,11 +178,22 @@ func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
 	go func() {
 		drained <- f.shutdown(f.ctx)
 	}()
-	for !f.svc.sockets.Load().isStopping() {
+	// The connection itself is draining once go-away is in its queue
+	s, err := f.svc.socketPeer(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		s.mu.Lock()
+		draining := s.draining
+		s.mu.Unlock()
+		if draining {
+			break
+		}
 		select {
 		case <-time.After(5 * time.Millisecond):
 		case <-f.ctx.Done():
-			t.Fatal("drain did not start")
+			t.Fatal("drain did not reach the connection")
 		}
 	}
 
@@ -197,9 +208,30 @@ func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(call, 200, "done")
-	err := receiveSocketFixture(t, f.ctx, drained)
+	err = receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
+	f := newSocketFixture(t, true)
+	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
+	f.svc.seams.Break(checkpointSocketAccepted)
+	defer f.svc.seams.Resume(checkpointSocketAccepted)
+	_, host, id := f.dial()
+	receiveSocketFixture(t, f.ctx, reached)
+
+	// A call whose request was never written fails with an ack timeout, safe to retry, when its connection closes
+	call := f.send(f.ctx, host, "/never-written", nil)
+	f.waitPending(id, 1)
+	err := f.api.ForHost(host).CloseWebSocket(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := receiveSocketFixture(t, f.ctx, call)
+	if !isSocketAckTimeout(result.err) {
+		t.Fatalf("call closed before it was sent: %v", result.err)
 	}
 }
 
