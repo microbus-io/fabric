@@ -834,6 +834,14 @@ HTTP/1.1 start line and header block separated by CRLF, a blank line, and a body
 paths. Responses carry status codes 200 through 599. Each nonempty body carries its exact byte count in
 `Content-Length`. Transfer encodings and folded headers are invalid. The header block is capped at 16 KiB.
 
+The writer checks an outgoing message against the cap once, before its first chunk, on the header blocks it will
+actually write: after `Microbus-Time-Budget` is set, with each chunk's `Microbus-Fragment` and `Content-Length`. A
+check before queuing, on the headers alone, would pass messages that the writer then cannot encode. Chunks differ only
+in the digits of those two headers, so the check measures the last two, the largest. A message that fails the check
+fails only its own exchange: a call fails with `431`, or `400` for a start line that does not parse, and a reply to
+the client becomes a bare `502` with the same ID. Closing the socket instead would fail every other call in flight on
+it.
+
 - Every request and response has `Microbus-Msg-Id`. A reply echoes the request's ID. IDs are scoped to the
   request sender. An ID is 1 to 64 ASCII letters, digits, periods, underscores, or hyphens.
 - A message split across multiple chunks repeats its HTTP start line and headers, with
@@ -872,9 +880,11 @@ drains.
 
 A call to a client that the ingress cannot complete fails with `404 ack timeout`, the error of a bus request that no
 responder acknowledges, and is recognized the same way, by its status and its text: an unknown connection, a
-draining ingress, headers over the protocol's limit, or a socket that closes before the reply, which fails every
-pending call at once. The socket thus fails like one more bus hop, and a gateway handles one failure, as it
-does for any request, rather than a vocabulary of socket-specific reasons. A client's own `404` arrives as an
+draining ingress, or a socket that closes before the reply, which fails every pending call at once. The socket thus
+fails like one more bus hop, and a gateway handles one failure, as it does for any request, rather than a vocabulary
+of socket-specific reasons. A `404` tells a caller such as the workflow engine that it may retry after a backoff,
+since the destination may come back. A call that can never succeed is not such a failure: headers over the protocol's
+limit fail with `431`, the same way every time, so that nothing retries them. A client's own `404` arrives as an
 ordinary response, not an error. An expired time budget is a `408`.
 
 Clients do not acknowledge requests yet, so a socket that closes after the last chunk was written also reports an

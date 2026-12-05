@@ -41,17 +41,6 @@ func socketControl(op string, id string) *socketMessage {
 	}
 }
 
-// socketHeaderBytes estimates the size of the start line and header block of a message.
-func socketHeaderBytes(m *socketMessage) int {
-	size := len(m.start) + 4
-	for name, values := range m.header {
-		for _, value := range values {
-			size += len(name) + len(value) + 4
-		}
-	}
-	return size
-}
-
 func socketReply(id string, status int, headers http.Header, body []byte) *socketMessage {
 	h := socketPublicHeaders(headers)
 	frame.Of(h).SetMessageID(id)
@@ -188,34 +177,69 @@ func (m *socketMessage) split() (count int, err error) {
 	return m.fragRequest.N(), nil
 }
 
-// encode serializes a chunk of an outgoing message, prepared by split, as one WebSocket message.
-func (m *socketMessage) encode(index int) ([]byte, error) {
-	var header http.Header
-	var body io.Reader
+// check prepares the chunks of an outgoing message and verifies that the header block of each fits the limit.
+func (m *socketMessage) check() error {
+	count, err := m.split()
+	if err != nil {
+		return errors.New("invalid WebSocket message", http.StatusBadRequest, err)
+	}
+	// Chunks differ only in the digits of Content-Length and Microbus-Fragment, so the last two are the largest
+	for index := max(count-1, 1); index <= count; index++ {
+		header, _, err := m.chunk(index)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		var output bytes.Buffer
+		err = m.writeHead(&output, header)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return nil
+}
+
+// chunk returns the header and body of a chunk of an outgoing message, prepared by split.
+func (m *socketMessage) chunk(index int) (http.Header, io.Reader, error) {
 	if m.fragResponse != nil {
 		fragment, err := m.fragResponse.Fragment(index)
 		if err != nil {
-			return nil, errors.Trace(err)
+			return nil, nil, errors.Trace(err)
 		}
-		header, body = fragment.Header, fragment.Body
-	} else {
-		fragment, err := m.fragRequest.Fragment(index)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		header, body = fragment.Header, fragment.Body
+		return fragment.Header, fragment.Body, nil
 	}
-	var output bytes.Buffer
+	fragment, err := m.fragRequest.Fragment(index)
+	if err != nil {
+		return nil, nil, errors.Trace(err)
+	}
+	return fragment.Header, fragment.Body, nil
+}
+
+// writeHead writes the start line and the header block of a chunk, failing if they exceed the limit.
+func (m *socketMessage) writeHead(output *bytes.Buffer, header http.Header) error {
 	output.WriteString(m.start)
 	output.WriteString("\r\n")
-	err := header.Write(&output)
+	err := header.Write(output)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if output.Len() > socketHeaderLimit {
+		return errors.New("WebSocket message headers are too large", http.StatusRequestHeaderFieldsTooLarge)
+	}
+	output.WriteString("\r\n")
+	return nil
+}
+
+// encode serializes a chunk of an outgoing message, prepared by split, as one WebSocket message.
+func (m *socketMessage) encode(index int) ([]byte, error) {
+	header, body, err := m.chunk(index)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	if output.Len() > socketHeaderLimit {
-		return nil, errors.New("WebSocket message headers are too large")
+	var output bytes.Buffer
+	err = m.writeHead(&output, header)
+	if err != nil {
+		return nil, errors.Trace(err)
 	}
-	output.WriteString("\r\n")
 	if body != nil {
 		_, err = output.ReadFrom(body)
 		if err != nil {

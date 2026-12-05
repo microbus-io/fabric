@@ -120,6 +120,13 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string) *so
 	if err != nil {
 		t.Fatal(err)
 	}
+	err = f.gateway.Subscribe("BigHeader", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("X-Big", strings.Repeat("x", socketHeaderLimit))
+		return nil
+	}, sub.At("ANY", "/big-header"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = f.gateway.Subscribe("Empty", func(w http.ResponseWriter, r *http.Request) error {
 		w.WriteHeader(http.StatusNoContent)
 		return nil

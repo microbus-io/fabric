@@ -214,3 +214,70 @@ func TestHTTPIngress_WebSocketBodylessReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host := f.dial()
+
+	// A call whose headers do not fit fails alone
+	req, err := http.NewRequest(http.MethodPost, "/big", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Big", strings.Repeat("x", socketHeaderLimit))
+	_, err = f.api.ForHost(host).Do(f.ctx, req)
+	if errors.StatusCode(err) != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("oversized call: %v", err)
+	}
+	call := f.send(f.ctx, host, "/after", nil)
+	m := f.read(conn)
+	if m.path != "/after" {
+		t.Fatalf("call after the oversized one: %+v", m)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.requireResult(call, 200, "ok")
+
+	// A reply whose headers do not fit becomes a 502
+	f.write(conn, "GET /socket.fixture/big-header HTTP/1.1", "big", nil, nil)
+	if reply := f.read(conn); reply.status != http.StatusBadGateway {
+		t.Fatalf("oversized reply: %+v", reply)
+	}
+	f.write(conn, "POST /socket.fixture/echo HTTP/1.1", "after", nil, []byte("still open"))
+	if reply := f.read(conn); reply.status != 200 || string(reply.body) != "still open" {
+		t.Fatalf("request after the oversized reply: %+v", reply)
+	}
+}
+
+func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
+	t.Parallel()
+	// check passes exactly when every chunk encodes, near the limit and with the headers the writer adds
+	for _, start := range []string{"POST /path HTTP/1.1", "HTTP/1.1 200 OK"} {
+		for _, body := range [][]byte{nil, make([]byte, 3*socketChunkBytes)} {
+			for pad := socketHeaderLimit - 150; pad <= socketHeaderLimit; pad++ {
+				h := make(http.Header)
+				h.Set("X-Pad", strings.Repeat("x", pad))
+				frame.Of(h).SetMessageID("id")
+				frame.Of(h).SetTimeBudget(time.Minute)
+				m := &socketMessage{
+					start:  start,
+					header: h,
+					body:   body,
+				}
+				checked := m.check() == nil
+				count, err := m.split()
+				if err != nil {
+					t.Fatal(err)
+				}
+				encoded := true
+				for index := 1; index <= count; index++ {
+					_, err = m.encode(index)
+					encoded = encoded && err == nil
+				}
+				if checked != encoded {
+					t.Fatalf("%q with %d body bytes and %d pad bytes: checked %v, encoded %v",
+						start, len(body), pad, checked, encoded)
+				}
+			}
+		}
+	}
+}

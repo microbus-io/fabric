@@ -166,9 +166,25 @@ func (s *socket) writeLoop() {
 			s.mu.Unlock()
 			continue
 		}
-		if job.call != nil && job.index == 0 {
-			if deadline, ok := job.ctx.Deadline(); ok {
-				frame.Of(job.msg.header).SetTimeBudget(max(time.Until(deadline), time.Millisecond))
+		if job.index == 0 {
+			if job.call != nil {
+				if deadline, ok := job.ctx.Deadline(); ok {
+					frame.Of(job.msg.header).SetTimeBudget(max(time.Until(deadline), time.Millisecond))
+				}
+			}
+			// A message that cannot be encoded fails its own exchange, not the socket
+			err := job.msg.check()
+			if err != nil && job.call != nil {
+				job.call.err = errors.Trace(err)
+				select {
+				case job.call.reply <- nil:
+				default:
+				}
+				s.mu.Unlock()
+				continue
+			}
+			if err != nil {
+				job.msg = socketReply(frame.Of(job.msg.header).MessageID(), http.StatusBadGateway, nil, nil)
 			}
 		}
 		count, err := job.msg.split()
@@ -224,9 +240,6 @@ func (s *socket) request(
 		header: headers,
 		body:   body,
 	}
-	if socketHeaderBytes(m) > socketHeaderLimit {
-		return nil, socketAckTimeout(s.info.ID)
-	}
 	s.mu.Lock()
 	if s.reason != "" || s.draining {
 		s.mu.Unlock()
@@ -253,6 +266,7 @@ func (s *socket) request(
 		default:
 		}
 	}
+	callErr := call.err
 	delete(s.pending, id)
 	s.discardAssemblyLocked(socketMessageKey{
 		id:       id,
@@ -262,6 +276,9 @@ func (s *socket) request(
 	s.signal()
 	if res != nil {
 		return res, nil
+	}
+	if callErr != nil {
+		return nil, callErr
 	}
 	if s.ctx.Err() == nil || ctx.Err() != nil {
 		return nil, errors.New("WebSocket request ended", http.StatusRequestTimeout)

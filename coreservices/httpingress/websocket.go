@@ -61,7 +61,8 @@ type socketMetadata struct {
 // socketCall is a request sent to the client that awaits its reply.
 type socketCall struct {
 	reply chan *http.Response
-	sent  bool // The last chunk was written to the socket
+	sent  bool  // The last chunk was written to the socket
+	err   error // The call failed before its first chunk was written
 }
 
 // socketAckTimeout is the error of a call to a client that did not complete, shaped as a bus ack timeout.
