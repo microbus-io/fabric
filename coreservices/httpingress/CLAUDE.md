@@ -751,13 +751,16 @@ the argument is reserved on upgrades only, and endpoints that are not dialed for
 The upgraded connection and label index belong to the ingress replica. With `WebSocketsEnabled` off, an upgrade
 request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
 fails on the answer. Turning it off drains the open connections, as a shutdown does, but leaves the catalog open, so
-that upgrades work again when it is turned back on.
+that upgrades work again when it is turned back on. An upgrade checks the switch again after it adds its connection to
+the catalog: one whose endpoint was still answering when the switch went off is not yet in the catalog that the drain
+walks, so it would otherwise be accepted after the switch is off.
 
 The edge adds the connection to the catalog before it accepts the upgrade, and attaches the accepted connection to the
 entry once `websocket.Accept` returns. A client acts on a connection as soon as it receives the `101`, for example by
 calling a handler that finds the connection by its labels, so an entry added after the `101` could be missing when the
-handler looks. Until the connection is attached, calls to it wait in its queue, since its writer has not started, and
-a close through the catalog takes effect as the connection is attached. Until `run` owns the connection, a deferred
+handler looks. Until the connection is attached, calls to it wait in its queue, since its writer has not started. A
+close through the catalog in that window is carried out as the connection is attached: with its close frame and status
+if `WSClose` asked for one, or at once if a failure did. Until `run` owns the connection, a deferred
 cleanup removes the entry, closes its `done` channel and closes the accepted connection if the handshake fails or
 panics, so `ServeHTTP`'s recovery of a panic cannot leave a dead connection in the catalog for the drain to wait on.
 
@@ -959,8 +962,12 @@ A close the ingress means, a drain that has finished or a gateway's `WSClose`, s
 it not to. A failure, a missed heartbeat or a drain forced at its deadline closes without one, which the client sees
 as `1006`, a dropped connection. The close runs on a goroutine of its own, because the WebSocket library waits up to
 five seconds for the client's own close frame, and the client sends it only while it reads. The connection's context
-is canceled only once the frame is sent, since a read whose context is canceled closes the connection without it, so
-the socket has a `closing` flag, set as the close begins, by which the catalog stops reporting the connection at once.
+is canceled only once the frame is sent, since a read whose context is canceled closes the connection without it. So
+the start of a close is marked apart from the context: a `closing` flag, by which the catalog stops reporting the
+connection, and a `closed` channel, which ends the calls pending on it, both set at once. The writer writes nothing
+after that, not even a queued chunk behind the close frame. A forced close, `terminate`, is not held back by a
+deliberate one already under way: it keeps the first reason but always cancels and closes the connection, so the
+drain's deadline cuts short a client that never answers its close frame.
 
 A connection stays open at most `WebSocketMaxLifetime`, an hour by default, after which the ingress drains it alone, as
 it drains them all at shutdown: `go-away`, its pending calls finish, then a close with `1001`, so the client

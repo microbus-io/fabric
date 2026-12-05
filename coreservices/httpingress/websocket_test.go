@@ -19,6 +19,8 @@ package httpingress
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -28,7 +30,9 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/sub"
@@ -251,7 +255,7 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
 	f.svc.seams.Break(checkpointSocketAccepted)
 	defer f.svc.seams.Resume(checkpointSocketAccepted)
-	_, host, id := f.dial()
+	conn, host, id := f.dial()
 	receiveSocketFixture(t, f.ctx, reached)
 
 	// A call whose request was never written fails with an ack timeout, safe to retry, when its connection closes
@@ -264,6 +268,71 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	result := receiveSocketFixture(t, f.ctx, call)
 	if !isSocketAckTimeout(result.err) {
 		t.Fatalf("call closed before it was sent: %v", result.err)
+	}
+
+	// The close asked for before the connection was attached is made with its status once it is
+	f.svc.seams.Resume(checkpointSocketAccepted)
+	_, _, err = conn.Read(f.ctx)
+	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatalf("client's view of a close before attachment: %v", err)
+	}
+}
+
+func TestHTTPIngress_WebSocketDisabledDuringUpgrade(t *testing.T) {
+	f := newSocketFixture(t, true)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	err := f.gateway.Subscribe("ConnectSlow", func(w http.ResponseWriter, r *http.Request) error {
+		close(entered)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{
+			"nonceEcho": r.URL.Query().Get("nonce"),
+		})
+	}, sub.At("GET", "/connect-slow"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialed := make(chan *http.Response, 1)
+	go func() {
+		_, res, _ := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect-slow", &websocket.DialOptions{
+			Subprotocols: []string{webSocketProtocol},
+		})
+		dialed <- res
+	}()
+	receiveSocketFixture(t, f.ctx, entered)
+
+	// WebSockets turned off while the upgrade endpoint answers refuse that upgrade, which their drain could not see
+	err = f.svc.SetWebSocketsEnabled(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	res := receiveSocketFixture(t, f.ctx, dialed)
+	if res == nil || res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("upgrade answered after WebSockets were turned off: %v", res)
+	}
+}
+
+func TestHTTPIngress_WebSocketForcedCloseDuringHandshake(t *testing.T) {
+	f := newSocketFixture(t, true)
+	// The client never reads, so it never answers a close frame
+	_, host, id := f.dial()
+	s, err := f.svc.socketPeer(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A forced close, as at the drain's deadline, cuts short a deliberate close that waits on the client
+	err = f.api.ForHost(host).WSClose(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.terminate("drain")
+	select {
+	case <-s.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("connection outlived a forced close")
 	}
 }
 
@@ -579,5 +648,99 @@ func TestHTTPIngress_WebSocketExpiry(t *testing.T) {
 	}
 	if len(seen) < 2 {
 		t.Fatal("no jitter")
+	}
+}
+
+func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	gateway := connector.New("two.replicas.fixture")
+	err := gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{
+			"nonceEcho": r.URL.Query().Get("nonce"),
+			"labels": map[string]string{
+				"audience": "two-replicas",
+				"tab":      r.URL.Query().Get("tab"),
+			},
+		})
+	}, sub.At("GET", "/connect"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	replicas := []*Service{NewService(), NewService()}
+	bases := make([]string, len(replicas))
+	for i, replica := range replicas {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		bases[i] = fmt.Sprintf("http://127.0.0.1:%d", port)
+		for _, err := range []error{
+			replica.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port))),
+			replica.SetWebSocketsEnabled(true),
+		} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	app := application.New()
+	app.Add(gateway, replicas[0], replicas[1])
+	app.RunInTest(t)
+
+	// One connection to each replica, found by the fixture's helpers aimed at that replica
+	conns := make([]*websocket.Conn, len(replicas))
+	hosts := make([]string, len(replicas))
+	ids := make([]string, len(replicas))
+	f := &socketFixture{
+		t:       t,
+		ctx:     ctx,
+		gateway: gateway,
+		api:     httpingressapi.NewClient(gateway),
+	}
+	for i := range replicas {
+		tab := fmt.Sprintf("replica%d", i)
+		conn, res, err := websocket.Dial(ctx, bases[i]+"/two.replicas.fixture/connect?tab="+tab, &websocket.DialOptions{
+			Subprotocols: []string{webSocketProtocol},
+		})
+		if err != nil {
+			t.Fatalf("upgrade to replica %d: %v, %v", i, res, err)
+		}
+		defer conn.CloseNow()
+		conn.SetReadLimit(socketChunkBytes + socketHeaderLimit)
+		found, err := f.findWebSockets(map[string][]string{"tab": {tab}})
+		if err != nil || len(found) != 1 {
+			t.Fatalf("connection to replica %d: %+v, %v", i, found, err)
+		}
+		conns[i], hosts[i], ids[i] = conn, found[0].Host, found[0].ID
+		if !strings.Contains(hosts[i], "."+replicas[i].ID()+".") {
+			t.Fatalf("connection to replica %d is addressed at %s", i, hosts[i])
+		}
+	}
+
+	// The multicast find hears both replicas
+	found, err := f.findWebSockets(map[string][]string{"audience": {"two-replicas"}})
+	if err != nil || len(found) != 2 {
+		t.Fatalf("connections across replicas: %+v, %v", found, err)
+	}
+
+	// A catalog call pinned to the replica that does not hold the connection does not find it
+	_, err = f.api.ForHost(replicas[1].ID()+"."+httpingressapi.Hostname).WSInfo(ctx, ids[0])
+	if errors.StatusCode(err) != http.StatusNotFound {
+		t.Fatalf("connection of replica 0 looked up on replica 1: %v", err)
+	}
+
+	// A call to each connection is routed to the replica that holds it
+	for i := range replicas {
+		call := f.send(ctx, hosts[i], fmt.Sprintf("/to-replica%d", i), nil)
+		m := f.read(conns[i])
+		if m.path != fmt.Sprintf("/to-replica%d", i) {
+			t.Fatalf("call to the connection of replica %d: %+v", i, m)
+		}
+		f.write(conns[i], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(strconv.Itoa(i)))
+		f.requireResult(call, 200, strconv.Itoa(i))
 	}
 }

@@ -44,7 +44,10 @@ type socket struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
 	closing atomic.Bool   // A close has begun, so the catalog no longer reports the connection
+	closed  chan struct{} // Closed when a close begins, ending the calls pending on the connection
 	expiry  time.Duration // How long the connection stays open before it drains, or 0 for no limit
+
+	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
 	mu       sync.Mutex
 	reason   string
@@ -54,15 +57,14 @@ type socket struct {
 	pending  map[string]*socketCall
 }
 
-// terminate closes the connection and records the reason it ended. Only the first reason is kept.
+// terminate closes the connection at once, and records the reason it ended unless one was recorded already. It also
+// cuts short a deliberate close that closeWith began, as when the drain's deadline arrives.
 func (s *socket) terminate(reason string) {
 	s.mu.Lock()
-	if s.reason != "" {
-		s.mu.Unlock()
-		return
+	if s.reason == "" {
+		s.reason = reason
 	}
-	s.reason = reason
-	s.closing.Store(true)
+	s.beginClosingLocked()
 	s.cancel()
 	conn := s.conn
 	s.mu.Unlock()
@@ -72,8 +74,8 @@ func (s *socket) terminate(reason string) {
 }
 
 // closeWith closes the connection with a close frame of the given status, telling the client that the close is
-// deliberate, and records the reason. Only the first reason is kept. The close completes in the background, once the
-// client answers with its own close frame, or after the WebSocket library's timeout if it does not.
+// deliberate, and records the reason. Only the first reason is kept. A connection not yet attached is closed so once
+// it is.
 func (s *socket) closeWith(reason string, status websocket.StatusCode) {
 	s.mu.Lock()
 	if s.reason != "" {
@@ -81,14 +83,26 @@ func (s *socket) closeWith(reason string, status websocket.StatusCode) {
 		return
 	}
 	s.reason = reason
-	s.closing.Store(true)
+	s.closeStatus = status
+	s.beginClosingLocked()
 	conn := s.conn
 	s.mu.Unlock()
-	if conn == nil {
-		// attach closes the connection once the handshake completes
-		s.cancel()
-		return
+	if conn != nil {
+		s.closeGracefully(conn, status, reason)
 	}
+}
+
+// beginClosingLocked marks the connection as closing, which ends its pending calls and takes it out of the catalog's
+// answers. The caller holds s.mu.
+func (s *socket) beginClosingLocked() {
+	if !s.closing.Swap(true) {
+		close(s.closed)
+	}
+}
+
+// closeGracefully sends the close frame in the background, and cancels the connection's context once the client
+// answers with its own, or after the WebSocket library's timeout if it does not.
+func (s *socket) closeGracefully(conn *websocket.Conn, status websocket.StatusCode, reason string) {
 	go func() {
 		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
 		_ = conn.Close(status, reason)
@@ -96,15 +110,18 @@ func (s *socket) closeWith(reason string, status websocket.StatusCode) {
 	}()
 }
 
-// attach gives the socket the connection that the handshake accepted. A socket terminated during the handshake closes
-// the connection at once.
+// attach gives the socket the connection that the handshake accepted. A connection closed during the handshake is
+// closed as it was asked to be: with its close frame if closeWith asked, or at once if terminate did.
 func (s *socket) attach(conn *websocket.Conn) {
 	s.mu.Lock()
 	s.conn = conn
-	terminated := s.reason != ""
+	reason, status, forced := s.reason, s.closeStatus, s.ctx.Err() != nil
 	s.mu.Unlock()
-	if terminated {
+	switch {
+	case forced:
 		_ = conn.CloseNow()
+	case status != 0:
+		s.closeGracefully(conn, status, reason)
 	}
 }
 
@@ -197,7 +214,8 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 // writeLoop writes the queued messages to the client a chunk at a time, rotating among them so that a large message
 // does not hold up the others. It closes a draining connection once nothing remains to write or await.
 func (s *socket) writeLoop() {
-	for s.ctx.Err() == nil {
+	// A closing connection writes nothing more, not even a queued chunk after its close frame
+	for s.ctx.Err() == nil && !s.closing.Load() {
 		s.mu.Lock()
 		head := s.queue.Front()
 		if head == nil {
@@ -306,7 +324,7 @@ func (s *socket) request(
 	var res *http.Response
 	select {
 	case res = <-call.reply:
-	case <-s.ctx.Done():
+	case <-s.closed:
 	case <-ctx.Done():
 	}
 	s.mu.Lock()
@@ -327,7 +345,7 @@ func (s *socket) request(
 	if callErr != nil {
 		return nil, callErr
 	}
-	if s.ctx.Err() == nil || ctx.Err() != nil {
+	if !s.closing.Load() || ctx.Err() != nil {
 		return nil, errors.New("WebSocket request ended", http.StatusRequestTimeout)
 	}
 	if sent {

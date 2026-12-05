@@ -139,6 +139,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		ctx:     ctx,
 		cancel:  stop,
 		done:    make(chan struct{}),
+		closed:  make(chan struct{}),
 		wake:    make(chan struct{}, 1),
 		pending: make(map[string]*socketCall),
 		expiry:  socketExpiry(svc.WebSocketMaxLifetime()),
@@ -163,6 +164,10 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 			_ = conn.CloseNow()
 		}
 	}()
+	// WebSockets may have been turned off while the upgrade endpoint was answering, after the disable drained the catalog
+	if !svc.WebSocketsEnabled() {
+		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
 	conn, err = websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:       []string{webSocketProtocol},
