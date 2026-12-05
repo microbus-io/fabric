@@ -19,7 +19,6 @@ package httpingress
 import (
 	"container/list"
 	"context"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -50,7 +49,6 @@ type socket struct {
 	draining   bool
 	wake       chan struct{}
 	queue      list.List
-	control    list.List
 	pending    map[string]*socketCall
 	inbound    map[string]bool
 	assemblies map[socketMessageKey]*socketAssembly
@@ -85,7 +83,11 @@ func (s *socket) drain() {
 		return
 	}
 	s.draining = true
-	s.control.PushFront(socketControl("goaway", "goaway"))
+	// Written before the next chunk of any other message
+	s.queue.PushFront(&socketWrite{
+		msg: socketControl("goaway", "goaway"),
+		ctx: s.ctx,
+	})
 	s.signal()
 }
 
@@ -99,7 +101,6 @@ func (s *socket) run() {
 	s.catalog.remove(s)
 	s.mu.Lock()
 	s.queue.Init()
-	s.control.Init()
 	s.mu.Unlock()
 	close(s.done)
 }
@@ -139,14 +140,6 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 func (s *socket) writeLoop() {
 	for s.ctx.Err() == nil {
 		s.mu.Lock()
-		if head := s.control.Front(); head != nil {
-			m := s.control.Remove(head).(*socketMessage)
-			s.mu.Unlock()
-			if !s.writeChunk(m, 1) {
-				return
-			}
-			continue
-		}
 		head := s.queue.Front()
 		if head == nil {
 			drained := s.draining && len(s.pending) == 0 && len(s.inbound) == 0
@@ -450,13 +443,10 @@ func (s *socket) forwardRequest(ctx context.Context, m *socketMessage) *socketMe
 	if res.StatusCode < 200 {
 		return socketReply(m.id, http.StatusBadGateway, nil, nil)
 	}
-	if res.Body == nil || r.Method == http.MethodHead ||
+	body, _ := res.Body.(*httpx.BodyReader)
+	if body == nil || r.Method == http.MethodHead ||
 		res.StatusCode == http.StatusNotModified || res.StatusCode == http.StatusNoContent {
 		return socketReply(m.id, res.StatusCode, res.Header, nil)
 	}
-	body, err := io.ReadAll(res.Body)
-	if err != nil {
-		return socketReply(m.id, http.StatusBadGateway, nil, nil)
-	}
-	return socketReply(m.id, res.StatusCode, res.Header, body)
+	return socketReply(m.id, res.StatusCode, res.Header, body.Bytes())
 }
