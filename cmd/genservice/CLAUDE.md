@@ -307,6 +307,13 @@ registration's named `err` return must not be assigned from inside the callback:
 raced on it and could return each other's errors. `TestEventsource_OnAllowRegister` fires concurrent deliveries with
 distinct errors and checks each response's own, which catches a regression under `-race`.
 
+## Derived proxies share no option list
+
+`WithOptions` on every proxy builds a new option list with `slices.Concat` rather than `append`ing to the receiver's.
+Proxies are values that callers derive from one another freely, and `append` writes into the receiver's backing array
+when it has spare capacity, so two proxies derived from the same parent could share that array and each overwrite the
+option the other added last. `ForHost` and the other copies may share the parent's list, since nothing writes to it.
+
 ## Feature-selective emission, conditional imports, no var guards
 
 The client emits only the proxy types a microservice actually needs: no `MulticastTrigger` without outbound

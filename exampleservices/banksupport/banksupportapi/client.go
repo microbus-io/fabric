@@ -8,6 +8,7 @@ import (
 	"iter"
 	"net/http"
 	"reflect"
+	"slices"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -42,7 +43,7 @@ func (_c Client) ForHost(host string) Client {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c Client) WithOptions(opts ...pub.Option) Client {
-	return Client{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return Client{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // MulticastClient is a lightweight proxy for making multicast calls to the microservice.
@@ -64,7 +65,7 @@ func (_c MulticastClient) ForHost(host string) MulticastClient {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
-	return MulticastClient{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // WorkflowRunner executes a workflow by name with initial state, blocking until termination.
@@ -97,7 +98,7 @@ func (_c Executor) ForHost(host string) Executor {
 
 // WithOptions returns a copy of the executor with options to be applied to requests.
 func (_c Executor) WithOptions(opts ...pub.Option) Executor {
-	return Executor{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...), inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
+	return Executor{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts), inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
 }
 
 // WithInputFlow returns a copy of the executor with an input flow to use for task execution.

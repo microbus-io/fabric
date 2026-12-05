@@ -23,6 +23,7 @@ import (
 	"iter"
 	"net/http"
 	"reflect"
+	"slices"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
@@ -56,7 +57,7 @@ func (_c Client) ForHost(host string) Client {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c Client) WithOptions(opts ...pub.Option) Client {
-	return Client{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return Client{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // MulticastClient is a lightweight proxy for making multicast calls to the microservice.
@@ -78,7 +79,7 @@ func (_c MulticastClient) ForHost(host string) MulticastClient {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
-	return MulticastClient{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // marshalRequest supports functional endpoints.

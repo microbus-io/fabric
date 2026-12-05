@@ -23,6 +23,7 @@ import (
 	"iter"
 	"net/http"
 	"reflect"
+	"slices"
 
 	"github.com/microbus-io/dv8"
 	"github.com/microbus-io/errors"
@@ -58,7 +59,7 @@ func (_c Client) ForHost(host string) Client {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c Client) WithOptions(opts ...pub.Option) Client {
-	return Client{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return Client{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // MulticastClient is a lightweight proxy for making multicast calls to the microservice.
@@ -80,7 +81,7 @@ func (_c MulticastClient) ForHost(host string) MulticastClient {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
-	return MulticastClient{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // MulticastTrigger is a lightweight proxy for triggering the events of the microservice.
@@ -102,7 +103,7 @@ func (_c MulticastTrigger) ForHost(host string) MulticastTrigger {
 
 // WithOptions returns a copy of the trigger with options to be applied to requests.
 func (_c MulticastTrigger) WithOptions(opts ...pub.Option) MulticastTrigger {
-	return MulticastTrigger{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return MulticastTrigger{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // Hook assists in the subscription to the events of the microservice.
@@ -124,7 +125,7 @@ func (c Hook) ForHost(host string) Hook {
 
 // WithOptions returns a copy of the hook with options to be applied to subscriptions.
 func (c Hook) WithOptions(opts ...sub.Option) Hook {
-	return Hook{svc: c.svc, host: c.host, opts: append(c.opts, opts...)}
+	return Hook{svc: c.svc, host: c.host, opts: slices.Concat(c.opts, opts)}
 }
 
 // marshalRequest supports functional endpoints.

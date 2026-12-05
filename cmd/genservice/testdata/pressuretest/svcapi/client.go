@@ -24,6 +24,7 @@ import (
 	"iter"
 	"net/http"
 	"reflect"
+	"slices"
 
 	"github.com/microbus-io/dv8"
 	"github.com/microbus-io/dwarf/workflow"
@@ -60,7 +61,7 @@ func (_c Client) ForHost(host string) Client {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c Client) WithOptions(opts ...pub.Option) Client {
-	return Client{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return Client{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // MulticastClient is a lightweight proxy for making multicast calls to the microservice.
@@ -82,7 +83,7 @@ func (_c MulticastClient) ForHost(host string) MulticastClient {
 
 // WithOptions returns a copy of the client with options to be applied to requests.
 func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
-	return MulticastClient{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // WorkflowRunner executes a workflow by name with initial state, blocking until termination.
@@ -115,7 +116,7 @@ func (_c Executor) ForHost(host string) Executor {
 
 // WithOptions returns a copy of the executor with options to be applied to requests.
 func (_c Executor) WithOptions(opts ...pub.Option) Executor {
-	return Executor{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...), inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
+	return Executor{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts), inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
 }
 
 // WithInputFlow returns a copy of the executor with an input flow to use for task execution.
@@ -172,7 +173,7 @@ func (_c MulticastTrigger) ForHost(host string) MulticastTrigger {
 
 // WithOptions returns a copy of the trigger with options to be applied to requests.
 func (_c MulticastTrigger) WithOptions(opts ...pub.Option) MulticastTrigger {
-	return MulticastTrigger{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return MulticastTrigger{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // Hook assists in the subscription to the events of the microservice.
@@ -194,7 +195,7 @@ func (c Hook) ForHost(host string) Hook {
 
 // WithOptions returns a copy of the hook with options to be applied to subscriptions.
 func (c Hook) WithOptions(opts ...sub.Option) Hook {
-	return Hook{svc: c.svc, host: c.host, opts: append(c.opts, opts...)}
+	return Hook{svc: c.svc, host: c.host, opts: slices.Concat(c.opts, opts)}
 }
 
 // marshalRequest supports functional endpoints.

@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 
 	"github.com/microbus-io/dv8"
 	"github.com/microbus-io/errors"
@@ -59,7 +60,7 @@ func (_c MulticastTrigger) ForHost(host string) MulticastTrigger {
 
 // WithOptions returns a copy of the trigger with options to be applied to requests.
 func (_c MulticastTrigger) WithOptions(opts ...pub.Option) MulticastTrigger {
-	return MulticastTrigger{svc: _c.svc, host: _c.host, opts: append(_c.opts, opts...)}
+	return MulticastTrigger{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
 // Hook assists in the subscription to the events of the microservice.
@@ -81,7 +82,7 @@ func (c Hook) ForHost(host string) Hook {
 
 // WithOptions returns a copy of the hook with options to be applied to subscriptions.
 func (c Hook) WithOptions(opts ...sub.Option) Hook {
-	return Hook{svc: c.svc, host: c.host, opts: append(c.opts, opts...)}
+	return Hook{svc: c.svc, host: c.host, opts: slices.Concat(c.opts, opts)}
 }
 
 // marshalPublish supports multicast functional endpoints.

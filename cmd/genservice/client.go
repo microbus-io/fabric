@@ -33,6 +33,7 @@ const (
 	impRand        = "math/rand/v2"
 	impHTTP        = "net/http"
 	impReflect     = "reflect"
+	impSlices      = "slices"
 	impStrconv     = "strconv"
 	impTime        = "time"
 	impTesting     = "testing"
@@ -271,13 +272,13 @@ func buildClientModel(svc *service, header string) (*clientModel, error) {
 		need(impHTTP)
 	}
 	if m.NeedClient() {
-		need(impContext, impService, impPub)
+		need(impContext, impService, impPub, impSlices)
 	}
 	if m.NeedExecutor() {
-		need(impContext, impService, impPub, impWorkflow)
+		need(impContext, impService, impPub, impWorkflow, impSlices)
 	}
 	if m.HasEvent() {
-		need(impContext, impIter, impHTTP, impService, impPub, impSub, impHTTPX, impErrors, impDV8)
+		need(impContext, impIter, impHTTP, impService, impPub, impSub, impHTTPX, impErrors, impDV8, impSlices)
 	}
 	if m.HasFunc() {
 		need(impContext, impIter, impService, impPub, impHTTPX, impErrors)
