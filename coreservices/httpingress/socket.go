@@ -280,6 +280,7 @@ func (s *socket) request(
 		}
 	}
 	callErr := call.err
+	sent := call.sent
 	delete(s.pending, id)
 	s.mu.Unlock()
 	s.signal()
@@ -291,6 +292,10 @@ func (s *socket) request(
 	}
 	if s.ctx.Err() == nil || ctx.Err() != nil {
 		return nil, errors.New("WebSocket request ended", http.StatusRequestTimeout)
+	}
+	if sent {
+		// The whole request was written, so the client may have run it
+		return nil, errors.New("WebSocket connection closed before the client replied", http.StatusRequestTimeout)
 	}
 	return nil, socketAckTimeout(s.info.ID)
 }

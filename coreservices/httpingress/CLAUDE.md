@@ -910,8 +910,9 @@ nothing marks when the last reader is done, so a freed block could be overwritte
   The worker applies the budget locally. Ingress uses RFC WebSocket ping and pong frames for liveness.
 - A request's `Host` is the connection ID. An application request names no port, meaning the default, as HTTP
   leaves out a default port. A control request names port 888, where Microbus keeps its control endpoints:
-  `POST /go-away` with `Host: <conn>:888` means the ingress is draining, and the client can reconnect while it
-  finishes replying to requests on the old connection. The ingress awaits no reply to it. A client sends only
+  `POST /go-away` with `Host: <conn>:888` means the ingress is draining. The client reconnects, and keeps reading
+  and serving the old connection until the ingress closes it, since the ingress sends `go-away` ahead of requests
+  already queued, which can therefore arrive after it. The ingress awaits no reply to it. A client sends only
   replies, and the ingress drops any other message.
 - Requests are not cancelled, as on the bus. A call whose time budget expires fails at the ingress, which drops
   the client's late reply, and the client applies the same budget to the request.
@@ -953,14 +954,40 @@ drains.
 
 A call to a client that the ingress cannot complete fails with `404 ack timeout`, the error of a bus request that no
 responder acknowledges, and is recognized the same way, by its status and its text: an unknown connection, a
-draining ingress, or a socket that closes before the reply, which fails every pending call at once. The socket thus
+draining ingress, or a socket that closes before the request was fully written. The socket thus
 fails like one more bus hop, and a gateway handles one failure, as it does for any request, rather than a vocabulary
 of socket-specific reasons. A `404` tells a caller such as the workflow engine that it may retry after a backoff,
 since the destination may come back. A call that can never succeed is not such a failure: headers over the protocol's
 limit fail with `431`, the same way every time, so that nothing retries them. A client's own `404` arrives as an
 ordinary response, not an error. An expired time budget is a `408`.
 
-Clients do not acknowledge requests yet, so a socket that closes after the last chunk was written also reports an
-ack timeout, though the client may have run the request. Recognizing the ack timeout by its text carries the bus's
-own ambiguity: a handler that returns an ack timeout from a downstream call looks the same. A replica that dies
-after a bus ack can leave an ambiguous deadline expiry.
+A socket that closes after a request's last chunk was written, before the reply, fails the call with a `408` at once:
+the client may have run the request, so a caller must not take the failure as safe to retry. That is what a bus caller
+gets when its responder dies after acking, and the ingress knows sooner. Clients do not acknowledge requests, so the
+last chunk written is the ingress's boundary between "never reached the client" and "may have run". It is not exact,
+since a completed write does not prove that the client read it, so a connection that drops right after the write is
+reported as "may have run", erring away from a retry. Asking clients for acks, as bus responders send, would make the
+boundary exact, at the cost of an ack timer and its state in every client library. Recognizing the ack timeout by its
+text carries the bus's own ambiguity: a handler that returns an ack timeout from a downstream call looks the same.
+
+### What a WebSocket client implements
+
+A client library, in any language, is a small HTTP server on a socket it dialed. What it must do, all of it described
+above:
+
+- Dial the upgrade endpoint with the `microbus.v1` subprotocol, authenticating as the upgrade endpoint requires, and
+  pass whatever its application needs to be found by, such as a random tab ID, in the upgrade's URL. Use a fresh tab
+  ID on every dial.
+- Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that
+  stops is closed by the heartbeat.
+- Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the
+  application's requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests. The
+  only control request is `POST /go-away`: reconnect, and keep reading and serving the old connection until the
+  ingress closes it, including requests that first arrive after `go-away`.
+- Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
+  requests' chunks.
+- Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`. Send a body over
+  64 KiB in chunks, each WebSocket message at most 80 KiB with a header block of at most 16 KiB. `Content-Length` is
+  optional.
+- Apply `Microbus-Time-Budget`, in milliseconds, to the request. A reply after it has run out is dropped.
+- Send nothing over the socket but replies, and make its own calls over HTTP. The ingress drops anything else.

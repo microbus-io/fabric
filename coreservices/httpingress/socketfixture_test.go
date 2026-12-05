@@ -203,6 +203,28 @@ func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T)
 	}
 }
 
+// waitPending waits until the connection has the given number of calls pending.
+func (f *socketFixture) waitPending(id string, count int) {
+	f.t.Helper()
+	for {
+		s, err := f.svc.socketPeer(id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		s.mu.Lock()
+		pending := len(s.pending)
+		s.mu.Unlock()
+		if pending == count {
+			return
+		}
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-f.ctx.Done():
+			f.t.Fatalf("pending calls = %d, want %d", pending, count)
+		}
+	}
+}
+
 // dial opens a connection and returns its host and ID, which it finds by a tab label of its own choosing, as a client
 // that must be reached on one connection does.
 func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {

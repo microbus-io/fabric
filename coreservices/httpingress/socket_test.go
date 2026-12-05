@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -130,8 +131,9 @@ func testWebSocketRoundTrip(t *testing.T) {
 			t.Fatalf("unexpected path %q", m.path)
 		}
 		conn.CloseNow()
+		// The whole request was written, so the client may have run it
 		result := receiveSocketFixture(t, f.ctx, pending)
-		if !isSocketAckTimeout(result.err) {
+		if errors.StatusCode(result.err) != http.StatusRequestTimeout {
 			t.Fatalf("delivery error: %v", result.err)
 		}
 		next, newHost, _ := f.dial()
@@ -290,6 +292,34 @@ func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	// An application request names the connection as its host, with the default port left out, as HTTP does
 	if m.path != "/after" || m.host != id {
 		t.Fatalf("call after the dropped messages: %+v", m)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	f.requireResult(call, 200, "ok")
+}
+
+func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, id := f.dial()
+
+	// The ingress sets Host and drops the caller's credentials, however the caller spelled their names
+	req := &http.Request{
+		Method: http.MethodGet,
+		URL:    &url.URL{Path: "/headers"},
+		Header: http.Header{
+			"host":          {"elsewhere.example"},
+			"authorization": {"Bearer secret"},
+			"cookie":        {"session=1"},
+			"x-custom":      {"kept"},
+		},
+	}
+	call := make(chan socketCallResult, 1)
+	go func() {
+		res, err := f.api.ForHost(host).Do(f.ctx, req)
+		call <- socketCallResult{res, err}
+	}()
+	m := f.read(conn)
+	if m.host != id || m.h.Get("Authorization") != "" || m.h.Get("Cookie") != "" || m.h.Get("X-Custom") != "kept" {
+		t.Fatalf("request to the client: %+v", m)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
 	f.requireResult(call, 200, "ok")

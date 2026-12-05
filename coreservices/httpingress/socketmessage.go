@@ -189,10 +189,14 @@ func (m *socketMessage) encode(index int) (*[]byte, error) {
 	return block, nil
 }
 
+// socketPublicHeaders copies the headers that may cross the socket, under canonical names, leaving out the hop-by-hop,
+// internal and forwarding headers.
 func socketPublicHeaders(source http.Header) http.Header {
-	h := source.Clone()
-	if h == nil {
-		h = make(http.Header)
+	// Canonical names, so that the deletions below and the caller's catch every spelling of a name
+	h := make(http.Header, len(source))
+	for name, values := range source {
+		canonical := http.CanonicalHeaderKey(name)
+		h[canonical] = append(h[canonical], values...)
 	}
 	for _, value := range h.Values("Connection") {
 		for name := range strings.SplitSeq(value, ",") {

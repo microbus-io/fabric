@@ -156,10 +156,51 @@ func TestHTTPIngress_WebSocketFindableAtUpgrade(t *testing.T) {
 
 	// A call made before the connection is attached waits in its queue, and completes once it is
 	call := f.send(f.ctx, host, "/early", nil)
+	f.waitPending(id, 1)
 	f.svc.seams.Resume(checkpointSocketAccepted)
 	m := f.read(conn)
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("late"))
 	f.requireResult(call, 200, "late")
+}
+
+func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
+	f := newDeployedSocketFixture(t, true, connector.LOCAL)
+	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
+	f.svc.seams.Break(checkpointSocketAccepted)
+	defer f.svc.seams.Resume(checkpointSocketAccepted)
+	conn, host, id := f.dial()
+	receiveSocketFixture(t, f.ctx, reached)
+
+	// A call queued before attachment, then a drain, both before the connection is attached
+	call := f.send(f.ctx, host, "/queued", nil)
+	f.waitPending(id, 1)
+	drained := make(chan error, 1)
+	go func() {
+		drained <- f.shutdown(f.ctx)
+	}()
+	for !f.svc.sockets.Load().isStopping() {
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-f.ctx.Done():
+			t.Fatal("drain did not start")
+		}
+	}
+
+	// Once attached, go-away goes first, and the queued call still completes on the draining connection
+	f.svc.seams.Resume(checkpointSocketAccepted)
+	if m := f.read(conn); m.path != "/go-away" {
+		t.Fatalf("first message: %+v", m)
+	}
+	m := f.read(conn)
+	if m.path != "/queued" {
+		t.Fatalf("second message: %+v", m)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
+	f.requireResult(call, 200, "done")
+	err := receiveSocketFixture(t, f.ctx, drained)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestHTTPIngress_WebSocketHandshakePanic(t *testing.T) {
