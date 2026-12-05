@@ -258,7 +258,9 @@ func (f *socketFixture) write(conn *websocket.Conn, start, id string, h http.Hea
 		h = make(http.Header)
 	}
 	h.Set(frame.HeaderMsgId, id)
-	h.Set("Content-Length", strconv.Itoa(len(body)))
+	if h.Get("Content-Length") == "" {
+		h.Set("Content-Length", strconv.Itoa(len(body)))
+	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "%s\r\n", start)
 	err := h.Write(&b)
@@ -279,8 +281,12 @@ type socketCallResult struct {
 }
 
 func (f *socketFixture) send(ctx context.Context, host, path string, data []byte) <-chan socketCallResult {
+	return f.sendMethod(ctx, host, http.MethodPost, path, data)
+}
+
+func (f *socketFixture) sendMethod(ctx context.Context, host, method, path string, data []byte) <-chan socketCallResult {
 	ch := make(chan socketCallResult, 1)
-	req, err := http.NewRequest(http.MethodPost, path, bytes.NewReader(data))
+	req, err := http.NewRequest(method, path, bytes.NewReader(data))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -317,7 +323,11 @@ func (f *socketFixture) requireResult(ch <-chan socketCallResult, status int, bo
 	if result.err != nil {
 		f.t.Fatal(result.err)
 	}
-	actual, err := io.ReadAll(result.res.Body)
+	var actual []byte
+	var err error
+	if result.res.Body != nil {
+		actual, err = io.ReadAll(result.res.Body)
+	}
 	if err != nil || result.res.StatusCode != status || string(actual) != body {
 		f.t.Fatalf("reply: status %d, body %q, error %v", result.res.StatusCode, actual[:min(100, len(actual))], err)
 	}

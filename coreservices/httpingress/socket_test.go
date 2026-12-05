@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
 )
@@ -279,5 +280,46 @@ func TestHTTPIngress_WebSocketMessageCheck(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host := f.dial()
+
+	// A client's request needs no Content-Length, and a wrong one is replaced by the body's length
+	for _, length := range []string{"", "3", "1234"} {
+		raw := "POST /socket.fixture/echo HTTP/1.1\r\n" + frame.HeaderMsgId + ": len" + length + "\r\n"
+		if length != "" {
+			raw += "Content-Length: " + length + "\r\n"
+		}
+		raw += "\r\nhello"
+		err := conn.Write(f.ctx, websocket.MessageBinary, []byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := f.read(conn)
+		if reply.status != 200 || string(reply.body) != "hello" {
+			t.Fatalf("request with Content-Length %q: %+v", length, reply)
+		}
+	}
+
+	// So does a client's reply, bodyless or not
+	representation := http.Header{"Content-Length": []string{"1234"}}
+	for _, test := range []struct {
+		method string
+		status int
+		body   string
+	}{
+		{http.MethodGet, http.StatusNotModified, ""},
+		{http.MethodHead, http.StatusOK, ""},
+		{http.MethodGet, http.StatusNoContent, ""},
+		{http.MethodGet, http.StatusOK, "ok"},
+	} {
+		call := f.sendMethod(f.ctx, host, test.method, "/content-length", nil)
+		m := f.read(conn)
+		f.write(conn, fmt.Sprintf("HTTP/1.1 %d %s", test.status, http.StatusText(test.status)),
+			m.h.Get(frame.HeaderMsgId), representation.Clone(), []byte(test.body))
+		f.requireResult(call, test.status, test.body)
 	}
 }

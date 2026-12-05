@@ -121,16 +121,8 @@ func parseSocketMessage(data []byte) (*socketMessage, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	length := m.header.Get("Content-Length")
-	if length != "" || len(m.body) > 0 {
-		n, err := strconv.Atoi(length)
-		if err != nil || n != len(m.body) || n > socketChunkBytes {
-			return nil, errors.New("invalid WebSocket body length")
-		}
-	}
-	if m.response != nil && (m.response.StatusCode == 204 || m.response.StatusCode == 304) && len(m.body) > 0 {
-		return nil, errors.New("WebSocket response status does not permit a body")
-	}
+	// The body is the rest of the message, whatever Content-Length the client declared
+	m.header.Set("Content-Length", strconv.Itoa(len(m.body)))
 	m.id = frame.Of(m.header).MessageID()
 	if len(m.header.Values(frame.HeaderMsgId)) != 1 || len(m.id) > 64 || !validSocketToken(m.id) {
 		return nil, errors.New("invalid WebSocket message ID")

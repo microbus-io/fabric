@@ -831,8 +831,15 @@ announce going online or offline either, and the catalog is the source of truth 
 
 Clients offer the `microbus.v1` subprotocol at the upgrade. Each binary WebSocket message carries a complete
 HTTP/1.1 start line and header block separated by CRLF, a blank line, and a body. Requests use origin-form
-paths. Responses carry status codes 200 through 599. Each nonempty body carries its exact byte count in
-`Content-Length`. Transfer encodings and folded headers are invalid. The header block is capped at 16 KiB.
+paths. Responses carry status codes 200 through 599. Transfer encodings and folded headers are invalid. The header
+block is capped at 16 KiB.
+
+The body is the rest of the message after the blank line, and `Content-Length` is optional. The ingress replaces
+whatever a client declares with the length of the body it received, so a client, such as a page's JavaScript, need
+not count the bytes of its payload, and a wrong count does not close the socket. The ingress sets `Content-Length` on
+the messages it sends. The socket checks only what its framing needs. What HTTP says of a message's content, such as
+a body on a `304`, is left to the middleware pipeline for a client's requests, and to the bus and the caller for its
+replies, as for any request, so that no check is made twice.
 
 The writer checks an outgoing message against the cap once, before its first chunk, on the header blocks it will
 actually write: after `Microbus-Time-Budget` is set, with each chunk's `Microbus-Fragment` and `Content-Length`. A
