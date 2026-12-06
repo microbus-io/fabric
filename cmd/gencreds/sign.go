@@ -83,9 +83,12 @@ func signService(s service, accountKP nkeys.KeyPair, cfg config, resolver *pkgre
 	if err != nil {
 		return nil, fmt.Errorf("scan source: %w", err)
 	}
-	rules, _, err := buildACLRules(in)
+	rules, warnings, err := buildACLRules(in)
 	if err != nil {
 		return nil, fmt.Errorf("build rules: %w", err)
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(os.Stderr, "gencreds: warning: %s: %s; no rule granted\n", s.Hostname, w)
 	}
 	rules = subsumptionDedup(rules)
 	if size := aclBudgetSize(rules); size > aclBytesBudget {

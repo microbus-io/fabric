@@ -52,6 +52,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -74,6 +75,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -85,21 +87,23 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 
 // marshalRequest supports functional endpoints.
 func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) (err error) {
-	if method == "ANY" {
-		method = "POST"
+	sendMethod := method
+	if sendMethod == "ANY" {
+		sendMethod = "POST"
 	}
 	u := httpx.JoinHostAndPath(host, route)
-	query, body, err := httpx.WriteInputPayload(method, in)
+	query, body, err := httpx.WriteInputPayload(sendMethod, in)
 	if err != nil {
 		return err // No trace
 	}
 	httpRes, err := svc.Request(
 		ctx,
-		pub.Method(method),
+		pub.Method(sendMethod),
 		pub.URL(u),
 		pub.Query(query),
 		pub.Body(body),
 		pub.Options(opts...),
+		pub.Confine(method, host, route),
 	)
 	if err != nil {
 		return err // No trace
@@ -110,11 +114,12 @@ func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Optio
 
 // marshalPublish supports multicast functional endpoints.
 func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) iter.Seq[*multicastResponse] {
-	if method == "ANY" {
-		method = "POST"
+	sendMethod := method
+	if sendMethod == "ANY" {
+		sendMethod = "POST"
 	}
 	u := httpx.JoinHostAndPath(host, route)
-	query, body, err := httpx.WriteInputPayload(method, in)
+	query, body, err := httpx.WriteInputPayload(sendMethod, in)
 	if err != nil {
 		return func(yield func(*multicastResponse) bool) {
 			yield(&multicastResponse{err: err})
@@ -122,11 +127,12 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 	_queue := svc.Publish(
 		ctx,
-		pub.Method(method),
+		pub.Method(sendMethod),
 		pub.URL(u),
 		pub.Query(query),
 		pub.Body(body),
 		pub.Options(opts...),
+		pub.Confine(method, host, route),
 	)
 	return func(yield func(*multicastResponse) bool) {
 		for qi := range _queue {
@@ -198,6 +204,7 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Demo.Method, _c.host, Demo.Route),
 	)
 }
 
@@ -216,5 +223,6 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Demo.Method, _c.host, Demo.Route),
 	)
 }

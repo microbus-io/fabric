@@ -118,7 +118,18 @@ claims are read straight from each service's `*api/definition.go` (the
   and friends, including chained, variable-bound, parameter-typed,
   and `clientext.go` helper-expansion forms. `ForHost("literal")`
   becomes a per-call hostname override; `ForHost(varExpr)` becomes
-  the wildcard `*`.
+  the wildcard `*`. The port, method and path always come from the
+  endpoint's route, and `WithOptions` is not read: the generated
+  client ends every request with `pub.Confine`, which refuses a
+  `ForHost` host that is not a hostname alone (a port, path, query
+  or fragment in it) and any option that moves the request off the
+  route's port, method or path. A literal `ForHost` that `Confine`
+  refuses gets no rule and a warning (`forHostAdmitted` runs the
+  same check), since the client never sends that call; granting it
+  would hand out the literal's port, `:666` included.
+- **Rule warnings** - an endpoint that gets no rule (a route that
+  fails to resolve, a refused `ForHost` literal) is reported on
+  stderr when signing, naming the microservice.
 - **Raw `svc.Request` / `svc.Publish`** - inline `pub.X(...)` options,
   `[]pub.Option{...}` slice composites, and `append(opts, ...)` builds.
   Non-literal URLs collapse to wildcard hostname/port/path.
@@ -156,6 +167,14 @@ NATS subject patterns:
 - Per-route SUB rules from inbound event hooks.
 - Alt-host SUB rules for own routes registered on a different
   hostname (e.g. `//openapi.json:0`, `//root`).
+
+The destination of every rule is the host the connector routes on
+(`schema.RoutingHost`): lowercased, and without the leading `id-`,
+`loc-` and `ext-` segments, which the connector moves into the slot
+or drops. Flattening the host as written granted `X_Example` for
+`ForHost("X.Example")` and `id-abc_x_example` for an instance-pinned
+host, subjects the connector never publishes, so those calls worked
+in one process and were denied across processes.
 
 `subsumptionDedup` drops any rule whose subject is strictly subsumed by
 another rule in the same set (same verb). Lossless: NATS treats a

@@ -42,6 +42,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -64,6 +65,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -90,6 +92,7 @@ func (_c Client) Login(ctx context.Context, method string, relativeURL string, b
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Login.Method, _c.host, Login.Route),
 	)
 }
 
@@ -110,6 +113,7 @@ func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL 
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Login.Method, _c.host, Login.Route),
 	)
 }
 
@@ -128,6 +132,7 @@ func (_c Client) Logout(ctx context.Context, method string, relativeURL string, 
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Logout.Method, _c.host, Logout.Route),
 	)
 }
 
@@ -146,6 +151,7 @@ func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Logout.Method, _c.host, Logout.Route),
 	)
 }
 
@@ -165,6 +171,7 @@ func (_c Client) Welcome(ctx context.Context, method string, relativeURL string,
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Welcome.Method, _c.host, Welcome.Route),
 	)
 }
 
@@ -184,6 +191,7 @@ func (_c MulticastClient) Welcome(ctx context.Context, method string, relativeUR
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Welcome.Method, _c.host, Welcome.Route),
 	)
 }
 
@@ -195,6 +203,7 @@ func (_c Client) AdminOnly(ctx context.Context, relativeURL string) (res *http.R
 		pub.URL(httpx.JoinHostAndPath(_c.host, AdminOnly.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(AdminOnly.Method, _c.host, AdminOnly.Route),
 	)
 }
 
@@ -206,6 +215,7 @@ func (_c MulticastClient) AdminOnly(ctx context.Context, relativeURL string) ite
 		pub.URL(httpx.JoinHostAndPath(_c.host, AdminOnly.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(AdminOnly.Method, _c.host, AdminOnly.Route),
 	)
 }
 
@@ -217,6 +227,7 @@ func (_c Client) ManagerOnly(ctx context.Context, relativeURL string) (res *http
 		pub.URL(httpx.JoinHostAndPath(_c.host, ManagerOnly.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(ManagerOnly.Method, _c.host, ManagerOnly.Route),
 	)
 }
 
@@ -228,5 +239,6 @@ func (_c MulticastClient) ManagerOnly(ctx context.Context, relativeURL string) i
 		pub.URL(httpx.JoinHostAndPath(_c.host, ManagerOnly.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(ManagerOnly.Method, _c.host, ManagerOnly.Route),
 	)
 }

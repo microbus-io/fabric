@@ -88,8 +88,9 @@ The generated client method's arity depends on the method, which matters when wr
 - A non-body method (`GET`, `HEAD`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE`): `MyWeb(ctx, relativeURL string)`
 - `ANY`: `MyWeb(ctx, method string, relativeURL string, body any)`
 
-`relativeURL` is resolved against the endpoint's route and may change only its path and query, e.g. `?id=5`. A
-`relativeURL` with a scheme or host, e.g. `https://other.host/x`, is refused; use `ForHost` to call another host.
+`relativeURL` is resolved against the endpoint's route and may set only the query and the values of the route's path
+arguments, e.g. `?id=5`, or `5` for a route `/items/{id}`. A `relativeURL` with a scheme or host, e.g.
+`https://other.host/x`, or with a path the route does not match, is refused; use `ForHost` to call another host.
 
 Then verify the microservice compiles with `go vet ./...` from the project root.
 

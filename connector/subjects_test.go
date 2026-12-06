@@ -18,10 +18,13 @@ package connector
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 )
@@ -100,6 +103,87 @@ func TestConnector_SubjectOfRequest(t *testing.T) {
 	assert.Equal("p0.safe.443.by_com.example_com.id-abcd1234.GET.path", SubjectOfRequest("p0", "443", "by.com", "example.com", "id-abcd1234", "GET", "path"))
 	// Per-locality position
 	assert.Equal("p0.safe.443.by_com.example_com.loc-us-west.GET.path", SubjectOfRequest("p0", "443", "by.com", "example.com", "loc-us-west", "GET", "path"))
+}
+
+func TestConnector_ConfineAgreesWithSubscription(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// pub.Confine admits a request exactly when its subject matches the subscription of the endpoint's route
+	matches := func(pattern string, subject string) bool {
+		p := strings.Split(pattern, ".")
+		s := strings.Split(subject, ".")
+		for i := range p {
+			if p[i] == ">" {
+				return len(s) > i
+			}
+			if i >= len(s) || (p[i] != "*" && p[i] != s[i]) {
+				return false
+			}
+		}
+		return len(s) == len(p)
+	}
+	check := func(routeMethod string, route string, method string, rawURL string) {
+		endpoint, err := httpx.ParseURL(httpx.JoinHostAndPath("x.example", route))
+		if !assert.NoError(err) {
+			return
+		}
+		port := httpx.EffectivePort(endpoint)
+		subscription := SubjectOfRequestSub("p0", port, endpoint.Hostname(), "", routeMethod, endpoint.Path)
+		filled, err := httpx.FillPathArguments(rawURL)
+		if !assert.NoError(err) {
+			return
+		}
+		u, err := httpx.ParseURL(filled)
+		if !assert.NoError(err) {
+			return
+		}
+		subject := SubjectOfRequest("p0", httpx.EffectivePort(u), "src.example", u.Hostname(), "", method, u.Path)
+		_, err = pub.NewRequest(
+			pub.Method(method),
+			pub.URL(rawURL),
+			pub.Confine(routeMethod, "x.example", route),
+		)
+		assert.Equal(matches(subscription, subject), err == nil, "%s %s to %s %s", method, rawURL, routeMethod, route)
+	}
+
+	// Literal paths
+	routes := []string{
+		"", "/obj", "/obj/{id}", "/obj/{id}/edit", "/files/{path...}", "/{...}", "/UPPER.xml", "/a.b/c_d",
+		":444/obj", ":0/obj", ":666/obj", "//y.example/obj",
+	}
+	bases := []string{
+		"https://x.example", "https://x.example:444", "https://x.example:666", "https://x.example:0",
+		"https://y.example",
+	}
+	paths := []string{
+		"", "/", "//", "/obj", "/obj/", "/obj/5", "/obj/5/edit", "/obj//edit", "/obj/5/more", "/files", "/files/",
+		"/files/a/b", "/other", "/OBJ", "/UPPER.xml", "/upper.xml", "/a.b/c_d", "/a%2Eb/c_d",
+	}
+	for _, route := range routes {
+		for _, routeMethod := range []string{"GET", "ANY"} {
+			for _, base := range bases {
+				for _, path := range paths {
+					for _, method := range []string{"GET", "POST"} {
+						check(routeMethod, route, method, base+path)
+					}
+				}
+			}
+		}
+	}
+
+	// Path arguments filled from the query
+	argRoutes := []string{"/obj/{id}", "/obj/{id}/edit", "/files/{path...}", "/{...}"}
+	argPaths := append(argRoutes, "/obj/{path...}", "/obj/{x}/{y...}")
+	values := []string{"5", "5/delete", "", "a b", "{x}", "..", "a%2Fb"}
+	for _, route := range argRoutes {
+		for _, path := range argPaths {
+			for _, v := range values {
+				query := url.Values{"id": {v}, "path": {v}, "path1": {v}, "x": {v}, "y": {v}}
+				check("GET", route, "GET", "https://x.example"+path+"?"+query.Encode())
+			}
+		}
+	}
 }
 
 func TestConnector_subjectOfResponseSub(t *testing.T) {

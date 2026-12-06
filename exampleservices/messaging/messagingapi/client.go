@@ -42,6 +42,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -64,6 +65,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -81,6 +83,7 @@ func (_c Client) Home(ctx context.Context, relativeURL string) (res *http.Respon
 		pub.URL(httpx.JoinHostAndPath(_c.host, Home.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(Home.Method, _c.host, Home.Route),
 	)
 }
 
@@ -92,6 +95,7 @@ func (_c MulticastClient) Home(ctx context.Context, relativeURL string) iter.Seq
 		pub.URL(httpx.JoinHostAndPath(_c.host, Home.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(Home.Method, _c.host, Home.Route),
 	)
 }
 
@@ -105,6 +109,7 @@ func (_c Client) NoQueue(ctx context.Context, relativeURL string) (res *http.Res
 		pub.URL(httpx.JoinHostAndPath(_c.host, NoQueue.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(NoQueue.Method, _c.host, NoQueue.Route),
 	)
 }
 
@@ -118,6 +123,7 @@ func (_c MulticastClient) NoQueue(ctx context.Context, relativeURL string) iter.
 		pub.URL(httpx.JoinHostAndPath(_c.host, NoQueue.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(NoQueue.Method, _c.host, NoQueue.Route),
 	)
 }
 
@@ -131,6 +137,7 @@ func (_c Client) DefaultQueue(ctx context.Context, relativeURL string) (res *htt
 		pub.URL(httpx.JoinHostAndPath(_c.host, DefaultQueue.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(DefaultQueue.Method, _c.host, DefaultQueue.Route),
 	)
 }
 
@@ -144,6 +151,7 @@ func (_c MulticastClient) DefaultQueue(ctx context.Context, relativeURL string) 
 		pub.URL(httpx.JoinHostAndPath(_c.host, DefaultQueue.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(DefaultQueue.Method, _c.host, DefaultQueue.Route),
 	)
 }
 
@@ -155,6 +163,7 @@ func (_c Client) CacheLoad(ctx context.Context, relativeURL string) (res *http.R
 		pub.URL(httpx.JoinHostAndPath(_c.host, CacheLoad.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(CacheLoad.Method, _c.host, CacheLoad.Route),
 	)
 }
 
@@ -166,6 +175,7 @@ func (_c MulticastClient) CacheLoad(ctx context.Context, relativeURL string) ite
 		pub.URL(httpx.JoinHostAndPath(_c.host, CacheLoad.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(CacheLoad.Method, _c.host, CacheLoad.Route),
 	)
 }
 
@@ -177,6 +187,7 @@ func (_c Client) CacheStore(ctx context.Context, relativeURL string) (res *http.
 		pub.URL(httpx.JoinHostAndPath(_c.host, CacheStore.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(CacheStore.Method, _c.host, CacheStore.Route),
 	)
 }
 
@@ -188,5 +199,6 @@ func (_c MulticastClient) CacheStore(ctx context.Context, relativeURL string) it
 		pub.URL(httpx.JoinHostAndPath(_c.host, CacheStore.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(CacheStore.Method, _c.host, CacheStore.Route),
 	)
 }

@@ -138,6 +138,26 @@ func TestCalculator_Arithmetic(t *testing.T) { // MARKER: Arithmetic
 			}
 		})
 	}
+
+	t.Run("outside_endpoint_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, _, _, _, err := client.ForHost(svc.Hostname()+":443").Arithmetic(ctx, 1, "+", 2)
+		assert.Contains(err, "may not name a port")
+		_, _, _, _, err = client.WithOptions(pub.URL("https://"+svc.Hostname()+"/square")).Arithmetic(ctx, 1, "+", 2)
+		assert.Contains(err, "outside endpoint")
+		_, _, _, _, err = client.WithOptions(pub.Method("POST")).Arithmetic(ctx, 1, "+", 2)
+		assert.Contains(err, "is not the method")
+
+		count := 0
+		multicastClient := calculatorapi.NewMulticastClient(tester).ForHost(svc.Hostname() + ":443")
+		for r := range multicastClient.Arithmetic(ctx, 1, "+", 2) {
+			_, _, _, _, err := r.Get()
+			assert.Contains(err, "may not name a port")
+			count++
+		}
+		assert.Equal(1, count)
+	})
 }
 
 func TestCalculator_Square(t *testing.T) { // MARKER: Square

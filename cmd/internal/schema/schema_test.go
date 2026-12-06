@@ -49,6 +49,28 @@ func TestFlattenHostname(t *testing.T) {
 	}
 }
 
+// Goldens mirror connector.routingHost (TestConnector_RoutingHost) and the lowercasing of connector.subjectOf.
+func TestRoutingHost(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cases := []struct{ in, want string }{
+		{"example.com", "example.com"},
+		{"Example.COM", "example.com"},
+		{"id-abc.example.com", "example.com"},
+		{"ID-ABC.Example.com", "example.com"},
+		{"loc-us-west.example.com", "example.com"},
+		{"ext-1.id-abc.loc-us.example.com", "example.com"},
+		{"my.id-thing.example", "my.id-thing.example"},
+		{"example.core.ext-123", "example.core.ext-123"},
+		{"id-abc", "id-abc"},
+		{"my$.xml", "my$.xml"},
+	}
+	for _, tc := range cases {
+		assert.Equal(tc.want, RoutingHost(tc.in), "RoutingHost(%q)", tc.in)
+	}
+}
+
 func TestEncodePathSegment(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

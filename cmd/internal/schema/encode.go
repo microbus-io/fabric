@@ -22,6 +22,27 @@ import "strings"
 // Mirrors connector.subjectHexDigits.
 const hexDigits = "0123456789abcdef"
 
+// RoutingHost returns the hostname a request is routed on, lowercased, without the leading segments with the
+// reserved prefixes id-, loc- and ext-. Mirrors connector.routingHost and the lowercasing of connector.subjectOf;
+// the id- or loc- slot that routingHost also returns is always wildcarded in ACL subjects.
+func RoutingHost(hostname string) string {
+	for {
+		i := strings.IndexByte(hostname, '.')
+		if i <= 0 {
+			break
+		}
+		segment := strings.ToLower(hostname[:i])
+		reserved := strings.HasPrefix(segment, "id-") ||
+			strings.HasPrefix(segment, "loc-") ||
+			strings.HasPrefix(segment, "ext-")
+		if !reserved {
+			break
+		}
+		hostname = hostname[i+1:]
+	}
+	return strings.ToLower(hostname)
+}
+
 // FlattenHostname encodes a hostname for use as a single NATS subject segment.
 // '.' becomes '_'; characters outside [A-Za-z0-9_-] are percent-encoded as %XX
 // (uppercase hex). Mirrors connector.escapeHostname; output must be byte-

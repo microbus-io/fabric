@@ -224,6 +224,13 @@ func TestWeather_Answer(t *testing.T) { // MARKER: Answer
 			assert.Equal(url, llmapi.ChatLoop.URL())
 		}
 	})
+
+	t.Run("outside_endpoint_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := exec.ForHost(svc.Hostname()+":428").Answer(ctx, "What is the weather in London?")
+		assert.Contains(err, "may not name a port")
+	})
 }
 
 func TestWeather_Ask(t *testing.T) { // MARKER: Ask

@@ -42,6 +42,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -64,6 +65,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -85,6 +87,7 @@ func (_c Client) MCP(ctx context.Context, relativeURL string, body any) (res *ht
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(MCP.Method, _c.host, MCP.Route),
 	)
 }
 
@@ -100,5 +103,6 @@ func (_c MulticastClient) MCP(ctx context.Context, relativeURL string, body any)
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(MCP.Method, _c.host, MCP.Route),
 	)
 }

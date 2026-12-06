@@ -27,6 +27,7 @@ import (
 
 	"github.com/microbus-io/fabric/cmd/internal/schema"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/pub"
 )
 
 // aclRule is one ACL line. Verb is "PUB" or "SUB"; Subject is the NATS
@@ -170,12 +171,28 @@ func buildDownstreamSubject(self string, ds aclDownstream, ep aclEndpoint) (subj
 	effectiveHost := ds.Hostname
 	if ep.HostnameOverride != "" {
 		effectiveHost = ep.HostnameOverride
+		if effectiveHost != "*" && !forHostAdmitted(effectiveHost, ep.Route) {
+			return "", fmt.Sprintf(
+				"downstream %s route %q: the client refuses a call to it with ForHost(%q)",
+				ds.Hostname, ep.Route, effectiveHost,
+			)
+		}
 	}
 	dest, port, path, ok := resolveACLRoute(effectiveHost, ep.Route)
 	if !ok {
 		return "", fmt.Sprintf("downstream %s route %q failed to resolve", ds.Hostname, ep.Route)
 	}
 	return formatPubSubject(self, dest, port, ep.Method, path), ""
+}
+
+// forHostAdmitted reports whether a generated client admits a call to the route on the host, by the same
+// pub.Confine check the client makes before it publishes.
+func forHostAdmitted(host string, route string) bool {
+	_, err := pub.NewRequest(
+		pub.URL(httpx.JoinHostAndPath(host, route)),
+		pub.Confine("ANY", host, route),
+	)
+	return err == nil
 }
 
 // buildOutboundEventSubject constructs the self-PUB subject for an
@@ -215,7 +232,7 @@ func resolveACLRoute(effectiveHost, route string) (dest, port, encodedPath strin
 	if route == "*" {
 		dest = "*"
 		if effectiveHost != "*" {
-			dest = schema.FlattenHostname(effectiveHost)
+			dest = schema.FlattenHostname(schema.RoutingHost(effectiveHost))
 		}
 		return dest, "*", ">", true
 	}
@@ -238,7 +255,7 @@ func resolveACLRoute(effectiveHost, route string) (dest, port, encodedPath strin
 	// Don't apply strict identity validation here. Route hostnames (`//my$.xml/...`)
 	// legitimately contain URL specials that fail the identity check; they're already
 	// validated by sub.NewSubscription at registration time and are simply encoded here.
-	return schema.FlattenHostname(host), httpx.EffectivePort(u), encodePath(u.Path), true
+	return schema.FlattenHostname(schema.RoutingHost(host)), httpx.EffectivePort(u), encodePath(u.Path), true
 }
 
 // formatPubSubject renders a PUB rule's subject pattern from resolved parts.

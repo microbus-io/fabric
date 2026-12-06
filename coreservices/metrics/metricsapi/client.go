@@ -42,6 +42,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -64,6 +65,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -83,6 +85,7 @@ func (_c Client) Collect(ctx context.Context, relativeURL string) (res *http.Res
 		pub.URL(httpx.JoinHostAndPath(_c.host, Collect.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(Collect.Method, _c.host, Collect.Route),
 	)
 }
 
@@ -96,5 +99,6 @@ func (_c MulticastClient) Collect(ctx context.Context, relativeURL string) iter.
 		pub.URL(httpx.JoinHostAndPath(_c.host, Collect.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(Collect.Method, _c.host, Collect.Route),
 	)
 }

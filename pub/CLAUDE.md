@@ -41,7 +41,45 @@ to another host goes through `ForHost`, which `gencreds` reads.
 The check is on the reference, not on where it resolves, so a full URL that names the request's own host is refused
 too. One rule that needs no comparison is easier to state and to rely on, and such a call can drop the host.
 
-The path stays open. A changed path also leaves the grant, since `gencreds` pins a route's path apart from its path
-arguments, but it stays on the same host and port, and so reaches another endpoint of the same trust tier, which its
-own required claims still protect. Holding the path to the route's pattern would close that as well, at the cost of
-matching every relative URL against the route.
+`RelativeURL` itself leaves the path open, since a raw request may resolve a reference to any path on its host. A
+generated client holds the path to its route with `Confine`.
+
+### `Confine` holds a generated client's request to its endpoint
+
+`gencreds` grants a typed client call the host named by `ForHost` (a literal, or `*` for a variable), and the port,
+method and path of the endpoint's route. `Confine` is the last option of every request a generated client makes, and
+refuses the request unless it is still within that grant after all the options before it, the caller's
+`WithOptions` included, have run. It checks the outcome rather than looking for particular options, because an
+option is a function value that cannot be told apart from another: `pub.URL`, `pub.GET` and the other method helpers,
+`pub.Method`, `pub.Options` nesting, and a hand-written option that sets `req.URL` are all caught the same way. Without
+it, a call outside the grant fails across processes, where the broker denies it, and goes through between
+microservices in one process, where the short-circuit transport never reaches the broker.
+
+Each part of the URL has one source that `gencreds` reads:
+
+- **Host** comes from `ForHost`, and must be a hostname alone: without a port, path, query, fragment or user. A route
+  without a port then always means `:443`, as it does for a subscription. Granting a variable `ForHost` any port
+  instead would have widened every such grant to `:444`, `:417` and `:428` on any host, to cover a value that names a
+  port. The expected URL is joined from the same host as the request's, so a host such as `x.example/admin?` would
+  add its path to both and the two would still agree; refusing anything but a hostname is what keeps the path the
+  route's. `gencreds` makes the same check on a literal `ForHost`, through `Confine`, and grants no rule for a
+  literal it refuses. Hosts are compared lowercased, and methods uppercased, as the connector writes them into the
+  subject: `strings.EqualFold` would also equate names that lowercase apart, such as the long s (U+017F) and `s`,
+  whose subjects differ.
+- **Port** comes from the route. A route on `:0` admits any port but `:666`, which is what `gencreds` grants it
+  (`safe.*`): its caller chooses the port, as the MCP portal does for the OpenAPI portal's aggregate document.
+- **Method** comes from the route. `ANY`, or an empty method, admits any method. A method changed by an option would
+  otherwise reach the other half of a REST pair on the same path.
+- **Path** must be one the route's subscription receives. `matchRoutePath` follows the subject encoding in
+  `connector/subjects.go`: a `{name}` or `*` segment takes one segment, a trailing `{name...}` takes one or more, and
+  any other segment must be equal, case included. A relative URL may therefore set the query, the fragment and the
+  values of path arguments. `Confine` runs before `Apply` fills path arguments from the query, so it fills them
+  itself, as `Apply` will, and checks the filled path. The subject is built from the decoded path, so a value with a
+  `/` in a non-greedy argument adds a segment and is refused, and so is a `{name...}` placed in the request's path
+  by a relative URL. `TestConnector_ConfineAgreesWithSubscription` checks `Confine` against the subject match, for
+  literal paths and filled arguments alike.
+
+A typed client cannot be pointed at an arbitrary URL to reuse its marshaling. A call to any other URL goes through
+`svc.Request` with `pub.URL`, which `gencreds` scans: a literal URL is granted exactly, and a variable one is granted
+any host, port and path of the `safe` tier. `Confine` has no status code, as `RelativeURL`'s refusal has none: what
+it refuses is a fault of the caller's code, even when the value came from input.

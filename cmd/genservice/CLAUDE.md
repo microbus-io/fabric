@@ -314,6 +314,15 @@ Proxies are values that callers derive from one another freely, and `append` wri
 when it has spare capacity, so two proxies derived from the same parent could share that array and each overwrite the
 option the other added last. `ForHost` and the other copies may share the parent's list, since nothing writes to it.
 
+## Every published request ends with `pub.Confine`
+
+Each request a generated proxy publishes (functions, web handlers, tasks, outbound events) passes
+`pub.Confine(method, host, route)` as its last option, after `pub.Options(opts...)`, so the caller's `WithOptions`
+cannot take the request to another host, port, method or path than the endpoint's.
+It must stay last, since it checks the request as the options before it left it. The marshal helpers keep the
+declared method for `Confine` (`ANY` admits any method) and send `POST` for an `ANY` function as before. Executor
+workflows run through the workflow runner and `Hook` subscribes, so neither publishes through it.
+
 ## Feature-selective emission, conditional imports, no var guards
 
 The client emits only the proxy types a microservice actually needs: no `MulticastTrigger` without outbound

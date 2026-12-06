@@ -26,6 +26,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -48,6 +49,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -72,6 +74,7 @@ func (_c Client) ListFlows(ctx context.Context, method string, relativeURL strin
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ListFlows.Method, _c.host, ListFlows.Route),
 	)
 }
 
@@ -90,6 +93,7 @@ func (_c MulticastClient) ListFlows(ctx context.Context, method string, relative
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ListFlows.Method, _c.host, ListFlows.Route),
 	)
 }
 
@@ -108,6 +112,7 @@ func (_c Client) FlowDetail(ctx context.Context, method string, relativeURL stri
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(FlowDetail.Method, _c.host, FlowDetail.Route),
 	)
 }
 
@@ -126,6 +131,7 @@ func (_c MulticastClient) FlowDetail(ctx context.Context, method string, relativ
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(FlowDetail.Method, _c.host, FlowDetail.Route),
 	)
 }
 
@@ -144,6 +150,7 @@ func (_c Client) StepDetail(ctx context.Context, method string, relativeURL stri
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(StepDetail.Method, _c.host, StepDetail.Route),
 	)
 }
 
@@ -162,6 +169,7 @@ func (_c MulticastClient) StepDetail(ctx context.Context, method string, relativ
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(StepDetail.Method, _c.host, StepDetail.Route),
 	)
 }
 
@@ -180,6 +188,7 @@ func (_c Client) ListWorkflows(ctx context.Context, method string, relativeURL s
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ListWorkflows.Method, _c.host, ListWorkflows.Route),
 	)
 }
 
@@ -198,6 +207,7 @@ func (_c MulticastClient) ListWorkflows(ctx context.Context, method string, rela
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ListWorkflows.Method, _c.host, ListWorkflows.Route),
 	)
 }
 
@@ -216,6 +226,7 @@ func (_c Client) WorkflowDetail(ctx context.Context, method string, relativeURL 
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(WorkflowDetail.Method, _c.host, WorkflowDetail.Route),
 	)
 }
 
@@ -234,6 +245,7 @@ func (_c MulticastClient) WorkflowDetail(ctx context.Context, method string, rel
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(WorkflowDetail.Method, _c.host, WorkflowDetail.Route),
 	)
 }
 
@@ -252,6 +264,7 @@ func (_c Client) RunWorkflow(ctx context.Context, method string, relativeURL str
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(RunWorkflow.Method, _c.host, RunWorkflow.Route),
 	)
 }
 
@@ -270,6 +283,7 @@ func (_c MulticastClient) RunWorkflow(ctx context.Context, method string, relati
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(RunWorkflow.Method, _c.host, RunWorkflow.Route),
 	)
 }
 
@@ -288,6 +302,7 @@ func (_c Client) ContinueFlow(ctx context.Context, method string, relativeURL st
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ContinueFlow.Method, _c.host, ContinueFlow.Route),
 	)
 }
 
@@ -306,6 +321,7 @@ func (_c MulticastClient) ContinueFlow(ctx context.Context, method string, relat
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ContinueFlow.Method, _c.host, ContinueFlow.Route),
 	)
 }
 
@@ -324,6 +340,7 @@ func (_c Client) ResumeFlow(ctx context.Context, method string, relativeURL stri
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ResumeFlow.Method, _c.host, ResumeFlow.Route),
 	)
 }
 
@@ -342,6 +359,7 @@ func (_c MulticastClient) ResumeFlow(ctx context.Context, method string, relativ
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ResumeFlow.Method, _c.host, ResumeFlow.Route),
 	)
 }
 
@@ -360,6 +378,7 @@ func (_c Client) ForkFromStep(ctx context.Context, method string, relativeURL st
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ForkFromStep.Method, _c.host, ForkFromStep.Route),
 	)
 }
 
@@ -378,6 +397,7 @@ func (_c MulticastClient) ForkFromStep(ctx context.Context, method string, relat
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(ForkFromStep.Method, _c.host, ForkFromStep.Route),
 	)
 }
 
@@ -389,6 +409,7 @@ func (_c Client) PollFlow(ctx context.Context, relativeURL string) (res *http.Re
 		pub.URL(httpx.JoinHostAndPath(_c.host, PollFlow.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(PollFlow.Method, _c.host, PollFlow.Route),
 	)
 }
 
@@ -400,6 +421,7 @@ func (_c MulticastClient) PollFlow(ctx context.Context, relativeURL string) iter
 		pub.URL(httpx.JoinHostAndPath(_c.host, PollFlow.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(PollFlow.Method, _c.host, PollFlow.Route),
 	)
 }
 
@@ -418,6 +440,7 @@ func (_c Client) TaskDetail(ctx context.Context, method string, relativeURL stri
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(TaskDetail.Method, _c.host, TaskDetail.Route),
 	)
 }
 
@@ -436,6 +459,7 @@ func (_c MulticastClient) TaskDetail(ctx context.Context, method string, relativ
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(TaskDetail.Method, _c.host, TaskDetail.Route),
 	)
 }
 
@@ -454,6 +478,7 @@ func (_c Client) Dashboard(ctx context.Context, method string, relativeURL strin
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Dashboard.Method, _c.host, Dashboard.Route),
 	)
 }
 
@@ -472,6 +497,7 @@ func (_c MulticastClient) Dashboard(ctx context.Context, method string, relative
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Dashboard.Method, _c.host, Dashboard.Route),
 	)
 }
 
@@ -483,6 +509,7 @@ func (_c Client) Assets(ctx context.Context, relativeURL string) (res *http.Resp
 		pub.URL(httpx.JoinHostAndPath(_c.host, Assets.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(Assets.Method, _c.host, Assets.Route),
 	)
 }
 
@@ -494,5 +521,6 @@ func (_c MulticastClient) Assets(ctx context.Context, relativeURL string) iter.S
 		pub.URL(httpx.JoinHostAndPath(_c.host, Assets.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(Assets.Method, _c.host, Assets.Route),
 	)
 }

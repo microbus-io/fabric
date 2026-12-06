@@ -29,6 +29,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -328,6 +329,104 @@ func TestPub_RelativeURL(t *testing.T) {
 	for _, relative := range refused {
 		_, err := NewRequest(GET(base), RelativeURL(relative))
 		assert.Error(err, "%q", relative)
+	}
+}
+
+func TestPub_Confine(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cases := []struct {
+		name    string
+		method  string
+		host    string
+		route   string
+		options []Option
+		ok      bool
+	}{
+		{"endpoint", "GET", "x.example", "/obj", nil, true},
+		{"query and fragment", "GET", "x.example", "/obj", []Option{RelativeURL("?a=1#frag")}, true},
+		{"path argument filled later", "GET", "x.example", "/obj/{id}", []Option{QueryArg("id", 5)}, true},
+		{"path argument value", "GET", "x.example", "/obj/{id}", []Option{RelativeURL("5")}, true},
+		{"path argument empty", "GET", "x.example", "/obj/{id}", []Option{RelativeURL("/obj/")}, true},
+		{"greedy argument", "GET", "x.example", "/files/{path...}", []Option{RelativeURL("/files/a/b/c")}, true},
+		{"greedy argument empty", "GET", "x.example", "/files/{path...}", []Option{RelativeURL("/files/")}, true},
+		{"greedy argument missing", "GET", "x.example", "/files/{path...}", []Option{RelativeURL("/files")}, false},
+		{"greedy argument filled later", "GET", "x.example", "/files/{path...}", []Option{
+			QueryArg("path", "a/b"),
+		}, true},
+		{"slash in path argument", "GET", "x.example", "/obj/{id}", []Option{QueryArg("id", "5/delete")}, false},
+		{"slash in path argument value", "GET", "x.example", "/obj/{id}", []Option{RelativeURL("5%2Fdelete")}, false},
+		{"argument placed in path", "GET", "x.example", "/obj/{id}", []Option{
+			RelativeURL("/obj/{x...}"),
+			QueryArg("x", "5/delete"),
+		}, false},
+		{"another path", "GET", "x.example", "/obj", []Option{RelativeURL("/other")}, false},
+		{"longer path", "GET", "x.example", "/obj", []Option{RelativeURL("/obj/more")}, false},
+		{"trailing slash", "GET", "x.example", "/obj", []Option{RelativeURL("/obj/")}, false},
+		{"path case", "GET", "x.example", "/obj", []Option{RelativeURL("/OBJ")}, false},
+		{"root", "GET", "x.example", "", []Option{RelativeURL("/")}, true},
+		{"off root", "GET", "x.example", "", []Option{RelativeURL("/x")}, false},
+		{"URL of endpoint", "GET", "x.example", "/obj", []Option{URL("https://x.example:443/obj?a=1")}, true},
+		{"URL to another host", "GET", "x.example", "/obj", []Option{URL("https://y.example/obj")}, false},
+		{"URL to another port", "GET", "x.example", "/obj", []Option{URL("https://x.example:444/obj")}, false},
+		{"URL over http", "GET", "x.example", "/obj", []Option{URL("http://x.example/obj")}, false},
+		{"GET to another host", "GET", "x.example", "/obj", []Option{GET("https://y.example/obj")}, false},
+		{"hand-written option", "GET", "x.example", "/obj", []Option{func(req *Request) error {
+			req.URL = "https://y.example/obj"
+			return nil
+		}}, false},
+		{"nested options", "GET", "x.example", "/obj", []Option{Options(URL("https://y.example/obj"))}, false},
+		{"host with port", "GET", "x.example:443", "/obj", nil, false},
+		{"host with path", "GET", "x.example/admin", "/obj", nil, false},
+		{"host with query", "GET", "x.example/secret?", ":888/obj", nil, false},
+		{"host with fragment", "GET", "x.example#", "/obj", nil, false},
+		{"host with user", "GET", "user@x.example", "/obj", nil, false},
+		{"instance host", "GET", "id-abc123.x.example", "/obj", nil, true},
+		{"host with port of route", "GET", "x.example:444", ":444/obj", nil, false},
+		{"host case", "GET", "X.Example", "/obj", nil, true},
+		{"URL host case", "GET", "x.example", "/obj", []Option{URL("https://X.EXAMPLE/obj")}, true},
+		{"URL host that folds but does not lower", "GET", "s.example", "/obj", []Option{
+			URL("https://\u017f.example/obj"),
+		}, false},
+		{"route port", "GET", "x.example", ":444/obj", nil, true},
+		{"route host", "GET", "x.example", "//y.example/obj", nil, true},
+		{"route host left", "GET", "x.example", "//y.example/obj", []Option{URL("https://x.example/obj")}, false},
+		{"any port", "GET", "x.example", ":0/obj", []Option{URL("https://x.example:444/obj")}, true},
+		{"any port but 666", "GET", "x.example", ":0/obj", []Option{URL("https://x.example:666/obj")}, false},
+		{"another method", "GET", "x.example", "/obj", []Option{Method("DELETE")}, false},
+		{"method case", "get", "x.example", "/obj", nil, true},
+		{"any method", "ANY", "x.example", "/obj", []Option{Method("DELETE")}, true},
+		{"no method", "", "x.example", "/obj", []Option{Method("DELETE")}, true},
+	}
+	for _, tc := range cases {
+		opts := []Option{
+			Method("GET"),
+			URL(httpx.JoinHostAndPath(tc.host, tc.route)),
+		}
+		opts = append(opts, tc.options...)
+		opts = append(opts, Confine(tc.method, tc.host, tc.route))
+		_, err := NewRequest(opts...)
+		if tc.ok {
+			assert.NoError(err, tc.name)
+		} else {
+			assert.Error(err, tc.name)
+		}
+	}
+
+	// The host is refused for itself, whatever the URL
+	badHosts := []string{"x.example:443", "x.example/obj", "x.example?", "x.example#", "user@x.example", "x example"}
+	for _, host := range badHosts {
+		_, err := NewRequest(GET("https://x.example/obj"), Confine("GET", host, "/obj"))
+		if assert.Error(err, "%q", host) {
+			assert.Contains(err.Error(), "host '", "%q", host)
+		}
+	}
+
+	// The endpoint is named as its route is written
+	_, err := NewRequest(GET("https://x.example/other"), Confine("GET", "x.example", "/obj/{id}"))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "'https://x.example/obj/{id}'")
 	}
 }
 

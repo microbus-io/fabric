@@ -42,6 +42,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -64,6 +65,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -88,6 +90,7 @@ func (_c Client) Hello(ctx context.Context, method string, relativeURL string, b
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Hello.Method, _c.host, Hello.Route),
 	)
 }
 
@@ -106,6 +109,7 @@ func (_c MulticastClient) Hello(ctx context.Context, method string, relativeURL 
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Hello.Method, _c.host, Hello.Route),
 	)
 }
 
@@ -124,6 +128,7 @@ func (_c Client) Echo(ctx context.Context, method string, relativeURL string, bo
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Echo.Method, _c.host, Echo.Route),
 	)
 }
 
@@ -142,6 +147,7 @@ func (_c MulticastClient) Echo(ctx context.Context, method string, relativeURL s
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Echo.Method, _c.host, Echo.Route),
 	)
 }
 
@@ -160,6 +166,7 @@ func (_c Client) Ping(ctx context.Context, method string, relativeURL string, bo
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Ping.Method, _c.host, Ping.Route),
 	)
 }
 
@@ -178,6 +185,7 @@ func (_c MulticastClient) Ping(ctx context.Context, method string, relativeURL s
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Ping.Method, _c.host, Ping.Route),
 	)
 }
 
@@ -196,6 +204,7 @@ func (_c Client) Calculator(ctx context.Context, method string, relativeURL stri
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Calculator.Method, _c.host, Calculator.Route),
 	)
 }
 
@@ -214,6 +223,7 @@ func (_c MulticastClient) Calculator(ctx context.Context, method string, relativ
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Calculator.Method, _c.host, Calculator.Route),
 	)
 }
 
@@ -225,6 +235,7 @@ func (_c Client) BusPNG(ctx context.Context, relativeURL string) (res *http.Resp
 		pub.URL(httpx.JoinHostAndPath(_c.host, BusPNG.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(BusPNG.Method, _c.host, BusPNG.Route),
 	)
 }
 
@@ -236,6 +247,7 @@ func (_c MulticastClient) BusPNG(ctx context.Context, relativeURL string) iter.S
 		pub.URL(httpx.JoinHostAndPath(_c.host, BusPNG.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Options(_c.opts...),
+		pub.Confine(BusPNG.Method, _c.host, BusPNG.Route),
 	)
 }
 
@@ -254,6 +266,7 @@ func (_c Client) Localization(ctx context.Context, method string, relativeURL st
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Localization.Method, _c.host, Localization.Route),
 	)
 }
 
@@ -272,6 +285,7 @@ func (_c MulticastClient) Localization(ctx context.Context, method string, relat
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Localization.Method, _c.host, Localization.Route),
 	)
 }
 
@@ -290,6 +304,7 @@ func (_c Client) Root(ctx context.Context, method string, relativeURL string, bo
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Root.Method, _c.host, Root.Route),
 	)
 }
 
@@ -308,5 +323,6 @@ func (_c MulticastClient) Root(ctx context.Context, method string, relativeURL s
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Root.Method, _c.host, Root.Route),
 	)
 }

@@ -45,6 +45,7 @@ func NewClient(caller service.Publisher) Client {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Client) ForHost(host string) Client {
 	return Client{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -67,6 +68,7 @@ func NewMulticastClient(caller service.Publisher) MulticastClient {
 }
 
 // ForHost returns a copy of the client with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c MulticastClient) ForHost(host string) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: host, opts: _c.opts}
 }
@@ -100,6 +102,7 @@ func NewExecutor(caller service.Publisher) Executor {
 }
 
 // ForHost returns a copy of the executor with a different hostname to be applied to requests.
+// The hostname may not name a port.
 func (_c Executor) ForHost(host string) Executor {
 	return Executor{svc: _c.svc, host: host, opts: _c.opts, inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
 }
@@ -172,6 +175,7 @@ func marshalTask(ctx context.Context, svc service.Publisher, opts []pub.Option, 
 		pub.Body(body),
 		pub.ContentType("application/json"),
 		pub.Options(opts...),
+		pub.Confine(method, host, route),
 	)
 	if err != nil {
 		return err // No trace
@@ -241,6 +245,7 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Demo.Method, _c.host, Demo.Route),
 	)
 }
 
@@ -259,6 +264,7 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
+		pub.Confine(Demo.Method, _c.host, Demo.Route),
 	)
 }
 

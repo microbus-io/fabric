@@ -212,11 +212,12 @@ Unnamed path arguments - bare `{}` - are auto-named `path1`, `path2`, ... in lef
 
 ### `JoinHostAndPath` lets the route's port override the host's
 
-The host may carry a port, as when a generated client's `ForHost` names one. A route with a port of its own (`:444/x`)
-replaces the host's port rather than being appended to it, as a route with a host of its own (`//other.host/x`)
-replaces the host. The route's port is where the endpoint subscribes and what `gencreds` grants, so the declared route
-wins, and the host's port applies only to a route that names none. The copy of the function in `define` follows the
-same rule.
+The host may carry a port. A route with a port of its own (`:444/x`) replaces the host's port rather than being
+appended to it, as a route with a host of its own (`//other.host/x`) replaces the host. The route's port is where the
+endpoint subscribes and what `gencreds` grants, so the declared route wins, and the host's port applies only to a
+route that names none. The copy of the function in `define` follows the same rule. A generated client's request
+with a host that names a port is refused by `pub.Confine`, so for a generated client a route without a port always
+means `:443`.
 
 ### `FillPathArguments` and `ResolveURL` unescape `{` and `}`
 

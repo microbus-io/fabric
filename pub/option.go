@@ -80,6 +80,80 @@ func RelativeURL(relative string) Option {
 	}
 }
 
+/*
+Confine refuses the request unless it goes to the endpoint at the route on the host, with the endpoint's method.
+The request must keep the endpoint's host and port, and a path that the route matches once its path arguments are
+filled. A route on port 0 admits any port but 666, and the method ANY or an empty method admits any method. The host
+must be a hostname alone, without a port, user, path, query or fragment.
+
+Confine checks the request as the options before it left it, so it must follow every option that sets the method or
+the URL.
+*/
+func Confine(method string, host string, route string) Option {
+	return func(req *Request) error {
+		if strings.Contains(host, ":") {
+			return errors.New("host '%s' may not name a port", host)
+		}
+		hostURL, err := url.Parse("https://" + host)
+		if err != nil || hostURL.Host != host {
+			return errors.New("invalid host '%s'", host)
+		}
+		endpoint, err := httpx.ParseURL(httpx.JoinHostAndPath(host, route))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		endpointURL := func() string {
+			return strings.NewReplacer("%7B", "{", "%7D", "}").Replace(endpoint.String())
+		}
+		// Check the path as it is sent, after Apply fills its arguments
+		filled, err := httpx.FillPathArguments(req.URL)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		u, err := httpx.ParseURL(filled)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		port := httpx.EffectivePort(u)
+		endpointPort := httpx.EffectivePort(endpoint)
+		portOK := port == endpointPort || (endpointPort == "0" && port != "666")
+		sameHost := strings.ToLower(u.Hostname()) == strings.ToLower(endpoint.Hostname())
+		if !sameHost || !portOK || !matchRoutePath(endpoint.Path, u.Path) {
+			sent, _, _ := strings.Cut(filled, "?")
+			return errors.New("URL '%s' is outside endpoint '%s'", sent, endpointURL())
+		}
+		anyMethod := method == "" || strings.ToUpper(method) == "ANY"
+		if !anyMethod && strings.ToUpper(req.Method) != strings.ToUpper(method) {
+			return errors.New("method '%s' is not the method '%s' of endpoint '%s'",
+				req.Method, method, endpointURL())
+		}
+		return nil
+	}
+}
+
+// matchRoutePath reports whether a request to the path reaches a subscription to the route's path.
+func matchRoutePath(routePath string, path string) bool {
+	routeParts := strings.Split(strings.TrimPrefix(routePath, "/"), "/")
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i, routePart := range routeParts {
+		isArg := strings.HasPrefix(routePart, "{") && strings.HasSuffix(routePart, "}")
+		if isArg && i == len(routeParts)-1 && strings.HasSuffix(routePart, "...}") {
+			// A greedy argument takes one or more segments
+			return len(parts) > i
+		}
+		if i >= len(parts) {
+			return false
+		}
+		if isArg || routePart == "*" {
+			continue
+		}
+		if routePart != parts[i] {
+			return false
+		}
+	}
+	return len(parts) == len(routeParts)
+}
+
 // GET sets the method and URL of the request.
 func GET(url string) Option {
 	return func(req *Request) error {

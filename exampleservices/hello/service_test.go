@@ -220,6 +220,23 @@ func TestHello_Echo(t *testing.T) { // MARKER: Echo
 		assert.Error(err)
 	})
 
+	t.Run("outside_endpoint_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.Echo(ctx, "GET", "/hello", nil)
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "outside endpoint")
+		}
+		_, err = client.WithOptions(pub.URL("https://"+svc.Hostname()+":444/echo")).Echo(ctx, "GET", "", nil)
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "outside endpoint")
+		}
+		_, err = client.ForHost(svc.Hostname()+":443").Echo(ctx, "GET", "", nil)
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "may not name a port")
+		}
+	})
+
 	t.Run("post_with_form_data", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -436,6 +453,15 @@ func TestHello_BusPNG(t *testing.T) { // MARKER: BusPNG
 				assert.Equal("image/png", res.Header.Get("Content-Type"))
 				assert.Equal(body, img)
 			}
+		}
+	})
+
+	t.Run("another_method_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.WithOptions(pub.Method("DELETE")).BusPNG(ctx, "")
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "is not the method")
 		}
 	})
 }

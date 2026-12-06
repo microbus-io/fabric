@@ -35,7 +35,7 @@ an error with its `yield` (9), and needs a column added to the foreman's existin
 `Application.AddAndStartup` is removed (11), and so are the distributed cache's `SetOffloadDuration` and
 `OffloadDuration` (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13).
 A web client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the
-default port (15).
+default port (15). A generated client refuses a request that leaves its endpoint (16).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -444,3 +444,42 @@ Leave a match that is unrelated, such as a comment or a port of a server the cod
   `httpx.EffectivePort(r.URL)` instead, which returns `443` for `https` and `80` for `http` when the URL names none.
 - **Code that compares a host or URL** with `:443` or `:80` in it, such as a test asserting `r.Host` or
   `r.URL.String()`: drop the default port from the expected value.
+
+### 16. Keep a Generated Client's Calls on Their Endpoint (Grep-Guided)
+
+A generated client now checks each request against its endpoint before sending it, and returns an error for one that
+leaves it:
+
+- a `ForHost` host that is not a hostname alone, such as one with a port (`ForHost("my.host:444")`) or a path;
+- an option passed to `WithOptions` that sets another host or port, or a path the route does not match, such as
+  `pub.URL` or `pub.GET` with a full URL. An endpoint whose route is on `:0` still accepts another port;
+- an option passed to `WithOptions` that sets another method, such as `pub.Method`, unless the endpoint's method is
+  `ANY`;
+- a web client's `relativeURL` whose path the route does not match, such as `/other` for an endpoint routed `/my-web`.
+  A relative URL may still set the query, and the values of the route's path arguments.
+
+The code still compiles, so `go vet` does not catch it. Find the calls that may do it:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor 'ForHost\(.*[:/?#@]|WithOptions\(|\((ctx|[A-Za-z_]+\.Context\(\)), *("[A-Z]+", *)?"(\.\.?)?/[^/]' . | grep -v '/client.go:'
+```
+
+Leave a match that is unrelated: a `WithOptions` whose options only set headers, an actor, a timeout or the like, or a
+call of a connector method such as `GET` or `Request` that takes a full URL. For each other match:
+
+- **`ForHost` with a port:** drop the port if the endpoint's route already names it. Otherwise the port belongs to
+  another endpoint: call that one through its own client method, or with `svc.Request` and a full `pub.URL`. A path
+  in the host belongs to another endpoint too.
+- **`WithOptions` that sets a URL or method:** move another host to `ForHost`, e.g.
+  `client.WithOptions(pub.URL("https://other.host/my-func")).MyFunc(ctx)` becomes
+  `client.ForHost("other.host").MyFunc(ctx)`. A URL with another port or path, or another method, names another
+  endpoint: call that one through its own client method, or with `svc.Request` and a full `pub.URL`.
+- **A web client call whose relative URL changes the path:** call the endpoint of that path through its own client
+  method, or with `svc.Request` and a full `pub.URL`.
+
+The grep cannot see a host, URL or option that arrives in a variable, nor a relative URL that starts with neither `/`
+nor `.`, such as `other`. Ask the user whether any `ForHost` takes a host from input that may carry a port or a path,
+any `WithOptions` takes options built elsewhere, or any web client call takes a relative path from input, and rewrite
+those the same way.
+A call that leaves its endpoint fails with an error that says `outside endpoint`, `may not name a port` or
+`is not the method`, so a test that runs it finds it.
