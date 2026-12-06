@@ -68,6 +68,8 @@ type Service struct {
 	retryCancel           context.CancelFunc
 	retryWG               sync.WaitGroup
 	certs                 *httpx.CertStore
+	certsCancel           context.CancelFunc
+	certsWG               sync.WaitGroup
 	mux                   sync.Mutex
 	credentialedOrigins   atomic.Pointer[map[string]bool]
 	uncredentialedOrigins atomic.Pointer[map[string]bool]
@@ -142,7 +144,11 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	svc.Go(ctx, svc.certs.Watch)
+	var certsCtx context.Context
+	certsCtx, svc.certsCancel = context.WithCancel(svc.Lifetime())
+	svc.certsWG.Go(func() {
+		_ = svc.certs.Watch(certsCtx) // Returns only once cancelled
+	})
 
 	// ASCII art fun
 	if svc.Deployment() == connector.LOCAL {
@@ -168,6 +174,10 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	}
 	svc.mux.Unlock()
 	svc.retryWG.Wait()
+	if svc.certsCancel != nil {
+		svc.certsCancel()
+	}
+	svc.certsWG.Wait()
 	err = svc.stopHTTPServers(ctx)
 	if err != nil {
 		return errors.Trace(err)

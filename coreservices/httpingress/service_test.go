@@ -1750,6 +1750,33 @@ func TestHTTPIngress_EncodedBraces(t *testing.T) {
 	}
 }
 
+// TestHTTPIngress_ShutdownStopsCertWatch verifies that shutdown stops the certificate watch rather than waiting it out
+// in the connector's drain.
+func TestHTTPIngress_ShutdownStopsCertWatch(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(port)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	err = app.Shutdown(ctx)
+	assert.NoError(err)
+	assert.True(time.Since(t0) < 2*time.Second, "shutdown took %v", time.Since(t0))
+}
+
 // TestHTTPIngress_StopReleasesPorts verifies that stopping the HTTP servers frees their ports at once, even when a
 // server has yet to begin serving on its listener.
 func TestHTTPIngress_StopReleasesPorts(t *testing.T) {
