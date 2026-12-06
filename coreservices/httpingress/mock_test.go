@@ -85,6 +85,26 @@ func TestHttpingress_Mock(t *testing.T) {
 		assert.NoError(err)
 	})
 
+	t.Run("on_changed_allowed_hosts", func(t *testing.T) { // MARKER: AllowedHosts
+		assert := testarossa.For(t)
+
+		mock.MockOnChangedAllowedHosts(func(ctx context.Context) (err error) {
+			return
+		})
+		err := mock.OnChangedAllowedHosts(ctx)
+		assert.NoError(err)
+	})
+
+	t.Run("on_changed_trusted_proxies", func(t *testing.T) { // MARKER: TrustedProxies
+		assert := testarossa.For(t)
+
+		mock.MockOnChangedTrustedProxies(func(ctx context.Context) (err error) {
+			return
+		})
+		err := mock.OnChangedTrustedProxies(ctx)
+		assert.NoError(err)
+	})
+
 	t.Run("on_changed_port_mappings", func(t *testing.T) { // MARKER: PortMappings
 		assert := testarossa.For(t)
 

@@ -17,7 +17,6 @@ limitations under the License.
 package middleware
 
 import (
-	"crypto/tls"
 	"net/http"
 	"testing"
 
@@ -29,11 +28,11 @@ func TestCors_AllowedOrigin(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	mw := Cors(func(r *http.Request, origin string) (string, bool) {
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) {
 		if origin == "https://allowed.example" {
-			return origin, true
+			return origin, true, false
 		}
-		return "", false
+		return "", false, true
 	})
 
 	w := httpx.NewResponseRecorder()
@@ -50,8 +49,8 @@ func TestCors_WildcardOriginIsUncredentialed(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	mw := Cors(func(r *http.Request, origin string) (string, bool) {
-		return "*", false
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) {
+		return "*", false, false
 	})
 
 	w := httpx.NewResponseRecorder()
@@ -71,8 +70,8 @@ func TestCors_NamedUncredentialedOrigin(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	mw := Cors(func(r *http.Request, origin string) (string, bool) {
-		return origin, false
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) {
+		return origin, false, false
 	})
 
 	w := httpx.NewResponseRecorder()
@@ -90,7 +89,7 @@ func TestCors_RejectedOrigin(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	mw := Cors(func(r *http.Request, origin string) (string, bool) { return "", false })
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) { return "", false, true })
 
 	w := httpx.NewResponseRecorder()
 	r, _ := http.NewRequest("GET", "http://ingress.example/x", nil)
@@ -106,9 +105,9 @@ func TestCors_NoOriginPassesThrough(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	mw := Cors(func(r *http.Request, origin string) (string, bool) {
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) {
 		t.Fatal("allowedOrigin must not be consulted when Origin is absent")
-		return "", false
+		return "", false, false
 	})
 
 	called := false
@@ -123,49 +122,64 @@ func TestCors_NoOriginPassesThrough(t *testing.T) {
 	assert.Equal("", w.Header().Get("Access-Control-Allow-Origin"))
 }
 
-func TestCors_SameOriginPinningFromRequest(t *testing.T) {
+func TestCors_PassThroughWithoutHeaders(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	// Simulates the default config: pin ACAO to scheme://host derived from
-	// the request itself. X-Forwarded-* must be ignored so an edge attacker
-	// cannot inflate ACAO to a host they control.
-	allow := func(r *http.Request, origin string) (string, bool) {
-		scheme := "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
-		return scheme + "://" + r.Host, false
-	}
-	mw := Cors(allow)
+	// An empty value that is not refused passes the request on with no CORS headers
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) { return "", false, false })
 
-	// Plain HTTP request: scheme is derived from r.TLS == nil.
+	called := false
 	w := httpx.NewResponseRecorder()
-	r, _ := http.NewRequest("GET", "http://ingress.example:4040/x", nil)
-	r.Host = "ingress.example:4040"
-	r.Header.Set("Origin", "https://attacker.example")
-	r.Header.Set("X-Forwarded-Host", "attacker.tld")
-	r.Header.Set("X-Forwarded-Proto", "https")
-	err := mw(func(w http.ResponseWriter, r *http.Request) error { return nil })(w, r)
+	r, _ := http.NewRequest("POST", "http://ingress.example/x", nil)
+	r.Header.Set("Origin", "https://other.example")
+	err := mw(func(w http.ResponseWriter, r *http.Request) error {
+		called = true
+		return nil
+	})(w, r)
 	assert.NoError(err)
-	assert.Equal("http://ingress.example:4040", w.Header().Get("Access-Control-Allow-Origin"))
+	assert.True(called)
+	assert.Len(w.Header().Values("Access-Control-Allow-Origin"), 0)
+	assert.Len(w.Header().Values("Access-Control-Allow-Methods"), 0)
+	assert.Len(w.Header().Values("Vary"), 0)
 
-	// TLS request: scheme flips to https.
+	// A preflight is answered without CORS headers, so it fails in the browser
 	w = httpx.NewResponseRecorder()
-	r, _ = http.NewRequest("GET", "https://ingress.example/x", nil)
-	r.Host = "ingress.example"
-	r.TLS = &tls.ConnectionState{}
-	r.Header.Set("Origin", "https://attacker.example")
-	err = mw(func(w http.ResponseWriter, r *http.Request) error { return nil })(w, r)
+	r, _ = http.NewRequest("OPTIONS", "http://ingress.example/x", nil)
+	r.Header.Set("Origin", "https://other.example")
+	r.Header.Set("Access-Control-Request-Method", "PUT")
+	err = mw(func(w http.ResponseWriter, r *http.Request) error {
+		t.Fatal("preflight must not call the downstream handler")
+		return nil
+	})(w, r)
 	assert.NoError(err)
-	assert.Equal("https://ingress.example", w.Header().Get("Access-Control-Allow-Origin"))
+	assert.Equal(http.StatusNoContent, w.Result().StatusCode)
+	assert.Len(w.Header().Values("Access-Control-Allow-Origin"), 0)
+}
+
+func TestCors_OptionsWithoutRequestMethodIsNotAPreflight(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, allowed := range []string{"https://allowed.example", ""} {
+		mw := Cors(func(r *http.Request, origin string) (string, bool, bool) { return allowed, false, false })
+		called := false
+		r, _ := http.NewRequest("OPTIONS", "http://ingress.example/x", nil)
+		r.Header.Set("Origin", "https://allowed.example")
+		err := mw(func(w http.ResponseWriter, r *http.Request) error {
+			called = true
+			return nil
+		})(httpx.NewResponseRecorder(), r)
+		assert.NoError(err)
+		assert.True(called, allowed)
+	}
 }
 
 func TestCors_PreflightShortCircuits(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	mw := Cors(func(r *http.Request, origin string) (string, bool) { return origin, true })
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) { return origin, true, false })
 
 	w := httpx.NewResponseRecorder()
 	r, _ := http.NewRequest("OPTIONS", "http://ingress.example/x", nil)

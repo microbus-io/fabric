@@ -69,6 +69,14 @@ working listeners to protect yet, and the platform's restart is the retry.
 `SecureRedirect` reads whether `:443` is actually listening with TLS, not whether the config asks for it, so `:80`
 does not redirect to a `:443` that failed to bind.
 
+`SecureRedirect` redirects a `GET` that arrived without TLS, and whose `Host` names port 80 or no port, while `:443`
+serves TLS. It reads no forwarding header, since the ingress trusts no proxy for the scheme, and it reads the port
+from `Host`, not from the listener the request arrived on. Behind a proxy that redirects to HTTPS itself and forwards
+to `:443`, requests arrive over TLS and are left alone. Behind a proxy that decrypts, forwards plain HTTP to any
+listener of an ingress that also serves TLS on `:443`, and keeps a `Host` without a port, every request is redirected
+and the browser loops; Cloudflare's "Flexible" SSL mode is the well-known case. The deployment guide says to forward
+to `:443` (Cloudflare's "Full (strict)" mode), or not to serve TLS on the ingress.
+
 ### `Ports` is validated by a rule that mirrors the parser
 
 The `Ports` config has a `str` validation rule that accepts exactly the values `parsePorts` accepts, so a value that
@@ -121,8 +129,125 @@ wildcard by the Fetch spec and must be named, `Expose-Headers: *`). Credentialed
 (a `*` is matched literally in credentialed mode), so the preflight's own `Access-Control-Request-Method` and
 `Access-Control-Request-Headers` are reflected instead - safe because the origin gate has already passed and the
 connector enforces methods and `requiredClaims` downstream. Every reflected (non-`*`) origin adds `Vary: Origin` so
-a shared cache never serves one origin's ACAO to another. When both lists are empty, ACAO is pinned to the request's
-own `scheme://host`, permitting only same-origin reads.
+a shared cache never serves one origin's ACAO to another. A preflight, answered with `204` and nothing else, is an
+`OPTIONS` request with both `Origin` and `Access-Control-Request-Method`; any other `OPTIONS` goes on to its
+endpoint.
+
+When both lists are empty, the callback answers with no CORS headers and refuses nothing. Browsers allow same-origin
+reads, which never consult `Access-Control-Allow-Origin`, and block every cross-origin read. A fixed value would not
+do: `Host` leaves out a default port, so a value such as `https://` and `Host` can equal the origin of an HTTPS page on
+the same hostname that calls the ingress over plain HTTP, and grant that page a read. The callback says so by
+returning an empty value without refusing, which is why it returns whether to refuse separately. When either list is
+set, a page's own requests are admitted without its origin being listed, under the rules in "CORS recognizes a page's
+own origin from the browser".
+
+### `AllowedHosts` guards against DNS rebinding
+
+In DNS rebinding, an attacker serves a page on their own domain and then points the domain's DNS record at the
+ingress. The browser treats the page's requests to the ingress as same-origin and lets its script read the
+responses. `GET` and `HEAD` carry no `Origin`, so CORS never sees them. HTTPS stops the attack, since the browser
+rejects a certificate that does not name the attacker's domain, and so does a proxy in front that routes by `Host`.
+What remains is a plain-HTTP ingress the attacker cannot reach directly, LOCAL on a developer's machine above all,
+with the victim's browser as the bridge. The `Hosts` middleware closes it by checking the host of every request
+against `AllowedHosts` and refusing others with `421`. It is a middleware of its own rather than part of CORS because
+CORS sees only requests that carry `Origin`. It sits after `Logger`, so a refused request is logged as a warning and a
+name missing from the list shows in the logs, where deployed modes redact the response. It sits before `Enter`, so
+nothing after it, including middleware a project inserts there, sees an unknown name.
+
+The host checked is the request's `Host`, which page script cannot set, so a rebound page cannot name a listed host.
+`X-Forwarded-Host` is never read: the ingress trusts no proxy for the host, and the `XForwarded` middleware deletes
+it before `Hosts` runs. Proxies in front are expected to preserve `Host`, as Cloudflare, AWS ALB, Google Cloud,
+Traefik, Caddy, Kubernetes ingress-nginx and Envoy do by default. A proxy that rewrites it to an upstream name needs
+that name listed, unless it is an IP address, and hides the browser's host from the check, so the deployment guide
+asks for `Host` to be preserved.
+
+A host that is an IP address always passes. Rebinding needs a name, a load balancer's health check sends the instance's
+IP as `Host` and often cannot be told otherwise, and in LOCAL a phone on the network reaches the ingress by IP. So does
+a request with no `Host`, which HTTP/1.0 allows and some health checks send, and which no browser sends. The ingress
+passes no host downstream and links are relative, so no microservice builds a URL from a `Host` a client forged.
+
+An empty `AllowedHosts` serves `localhost` and `*.localhost` in LOCAL, the plain-HTTP deployment that any page a
+developer visits can target. No one can register a name under `localhost`, so those names cannot be pointed elsewhere.
+TESTING serves any name, following the internal-port firewall, which relaxes LOCAL only, so tests that send public
+hostnames keep working.
+
+In LAB and PROD, `AllowedHosts` is required: the ingress refuses to start unless it has a usable entry (a hostname, a
+wildcard, an IP address, or `*` to serve any name knowingly). The requirement covers every listener, HTTPS included,
+rather than plain HTTP alone, because the ingress cannot tell the two cases that matter apart: plain HTTP from a proxy
+that terminates TLS, where the browser used HTTPS and the certificate already stops rebinding, and plain HTTP straight
+to a browser, the classic rebinding target. Telling them apart would take the proxy trust the ingress gave up. Refusing
+plain-HTTP requests instead was considered and dropped: it would break every deployment behind a TLS-terminating proxy,
+and fail per request rather than at startup. The cost is one line of config in every LAB and PROD deployment, the
+hostnames it already knows.
+
+A live change cannot fail (see below), so an empty value applied while running serves no hostname in LAB and PROD, only
+IP addresses, and logs an error: the ingress fails closed, with requests refused with `421`, rather than open.
+
+The callback that applies `AllowedHosts` never fails. The connector commits a value that passes validation before it
+invokes the callback, and only logs the callback's error, so a callback that rejected a value on a live update would
+leave the old policy active while the config reports the new one, and the next restart would then refuse the value.
+Instead, an entry's scheme, port and path are dropped, since only its hostname counts, and an entry that still names no
+hostname is skipped with a warning while the others apply. A refresh and a restart build the same policy from the same
+value, and an operator who tightens the list gets it tightened, less the bad entry. Only a value with no entries takes
+the default: one whose every entry is skipped names no host. Cleanup never widens or replaces an entry, so `*.` is
+skipped rather than read as `*`, an entry with user info (`user:pass@app.example`) is skipped rather than read as
+`user`, and brackets count only around an IPv6 address, so `[*]` and `[app.example]` are skipped rather than read as `*`
+and a name, and a `://` counts as a scheme separator only after a scheme, so `app.example/x?to=https://evil.example`
+allows `app.example`.
+
+### CORS recognizes a page's own origin from the browser
+
+Browsers send `Origin` on same-origin requests other than `GET` and `HEAD`, and on WebSocket upgrades, so with an
+origin list set, a page's own writes would be refused unless its origin were listed too. The CORS callback admits a
+request whose `Origin` is the page's own (`sameOrigin`):
+
+1. **`Sec-Fetch-Site` present: admit when it is `same-origin`.** Browsers set this Fetch Metadata header, page script
+   cannot, and the value means the browser found the scheme, host and port equal across every URL of the redirect
+   chain. It covers HTTPS behind any TLS-terminating proxy, since the browser compared the scheme itself. DNS
+   rebinding cannot produce it: browsers send it only to potentially trustworthy URLs, which are HTTPS, where an
+   attacker's name fails the certificate, and loopback names and addresses, which an attacker cannot own. A name
+   rebound to `127.0.0.1` is still not trustworthy, since the check is on the name.
+2. **Absent, `https` `Origin`: admit when it names the host the request addressed** (its host and port equal `Host`,
+   with port 443 as the default).
+3. **Absent, `http` `Origin`: admit only in LOCAL, on a plain HTTP request (`r.TLS` nil) from a loopback peer
+   (`r.RemoteAddr`), to a loopback host (`localhost`, a name under `.localhost`, `127.0.0.0/8`, `::1`), with `Origin`
+   equal to `http://` and `Host`.**
+4. **Anything else is refused unless listed**, including a plain-HTTP page's own requests outside LOCAL or from a LAN
+   address, such as a page opened from a phone.
+
+Rules 2 and 3 matter for browsers from before 2023, and for requests that browsers send without Fetch Metadata: Chromium
+sends none on WebSocket handshakes, for one, while Safari does.
+
+An admitted same-origin request passes on with no CORS headers. A same-origin read does not need them, and sending
+none means that a request of another scheme admitted by mistake (below) still cannot read the response: reflecting its
+`Origin` in `Access-Control-Allow-Origin` would have granted the read. A listed origin, by contrast, gets the headers.
+
+The destination's scheme is the part the ingress cannot see behind a TLS-terminating proxy, and a page can call the
+other scheme on its own host, which is a different origin. An admitted request still runs, with whatever credentials
+the browser attaches, even though its response cannot be read, and a WebSocket handshake carries cookies with no CORS
+check at all. So each rule's residual risk is the writes and WebSocket upgrades of a page of the other scheme on the
+same host. Rule 2 admits an `https` page calling the ingress over plain HTTP on the same hostname, which browsers allow
+for plain-HTTP loopback destinations and, at their discretion, for top-level form submissions. Such a page must be
+served over HTTPS for the ingress's own hostname, so in practice it is one of the app's own pages, or a server on a
+developer's machine. Behind an HTTPS proxy the destination is HTTPS and the rule is exact. Refusing this case unless
+the ingress terminated TLS itself was considered, and dropped: every Chromium WebSocket behind a proxy would need its
+origin listed. Rule 3's risk is a page served by another process on the developer's machine, which already has local
+access; requiring plain HTTP keeps an `http` page from an ingress that serves TLS on the same name.
+
+Rules 1 and 3 rule out DNS rebinding on their own. Rule 2 does when the ingress serves HTTPS, but not over plain HTTP:
+an attacker's page on its own HTTPS name can rebind that name to the ingress and post a form to it over `http://`, and
+the request then carries an `https` `Origin` naming its `Host`. The `Hosts` check refuses it, since LAB and PROD require
+`AllowedHosts` to name the ingress's hosts, unless it is `*`. Such a deployment is open to rebinding reads in any case,
+which carry no `Origin`. The rule reads the socket peer in `r.RemoteAddr`, which the `ClientIP` middleware leaves alone.
+
+### The middleware chain is customizable, and each job is done once
+
+A project can insert, replace, remove or reorder the ingress's middleware through `Middleware()`. That flexibility
+carries its own risk, and the ingress does not guard against it. Each job is done once, by the middleware that owns
+it: a header one middleware strips is not stripped again by another, and nothing at the handoff to the bus re-checks
+what a middleware is responsible for. A project that removes or replaces a middleware takes on its job. Second,
+defensive copies would make each job harder to find and to change, and still would not cover every way a chain can be
+edited.
 
 ### `ServeHTTP` recovers panics and forces traces on server errors
 
@@ -160,25 +285,49 @@ with its status, including a 408 when the request's deadline passes while it wai
 anonymous would hide an outage behind a stream of 401s. The fetch timeout is a fixed 2s: the ingress cannot read the
 connector's round-trip time, and a bearer fetch is a single round trip with no multicast behind it.
 
-### X-Forwarded trust is positional, and the ingress is the single trust boundary
+### The ingress trusts no proxy, except to attribute the client IP
 
-`TrustedProxyHops` (default 0) states how many reverse proxies in front of the ingress are trusted. The count
-exists because `X-Forwarded-For` is an append-only chain: each proxy appends the peer address it accepted the
-connection from and faithfully relays the rest, so even a fully-trusted CDN forwards whatever fabricated prefix
-the client sent, with the real client IP appended after it. Trust is therefore positional - the last N entries
-were authored by trusted proxies; everything to their left is client input - and a boolean cannot express "which
-entry is the real client" once there is more than one tier. At 0, the edge posture, all inbound `X-Forwarded`
-headers are ignored and rewritten from the actual request, so a directly-internet-facing ingress cannot be spoofed.
+The forwarding headers (`X-Forwarded-*`, `Forwarded`, and the headers in which common proxies pass the client's
+address or host, such as `X-Real-IP`, `CF-Connecting-IP` and `X-Original-Host`) are client input that the ingress
+does not use for any decision, and does not pass downstream. The list the `XForwarded` middleware deletes covers the
+common proxies, matched regardless of case and of hyphens or underscores, but no list can name every header some
+proxy uses, so a microservice should read the client IP from `Microbus-Client-Ip` and nothing else.
+Trusting the address that connected says that a request came through a proxy, not that the proxy wrote each header:
+Cloudflare, AWS ALB and Google Cloud keep `Host` and pass a client's `X-Forwarded-Host` and `Forwarded` through, a
+proxy that writes no `X-Forwarded-For` passes the client's own list through, and a proxy that strips a prefix may pass
+a client's `X-Forwarded-Prefix` through on a route where it strips none. Designs that trusted them by hop count, and
+then by proxy address with per-header opt-ins, each turned into a contract with every proxy, header by header, where
+any misconfiguration let the client choose its own address, scheme or host. Nothing needs them: `Hosts` reads `Host`,
+CORS asks the browser, `SecureRedirect` needs only TLS, links are relative (`connector.ExternalizeURL`), the OpenAPI
+server URL is relative, and links that must work outside the request, such as in emails, need an address the app
+configures, since building them from the request is how password-reset poisoning happens.
 
-The `XForwarded` middleware sanitizes as well as derives: whatever the posture, it deletes every inbound
-`X-Forwarded-*` header and emits exactly one canonical set downstream - `-For` truncated to the trusted subset
-(client leftmost), `-Host`/`-Proto` from the end user's perspective (first value wins, since the outermost proxy
-writes first; appending stacks like Apache produce comma lists), `-Prefix` combining the routing prefixes stripped
-by each proxy tier into one (outermost first, so `/x` and `/y` become `/x/y`), and `-Path` always ingress-authored
-as the external path after prefixes were stripped. Downstream microservices consume these via
-`frame.XForwardedBaseURL` / `ExternalizeURL` with zero trust logic of their own; concentrating the trust decision
-in the ingress is the point, since the connector's `Publish` allowlist propagates `X-Forwarded-*` mesh-wide.
+The chain begins `CharsetUTF8 -> ErrorPrinter -> InternalHeaders -> ClientIP -> XForwarded -> ...`:
 
-The operator's side of the contract is not verifiable by the framework: the edge proxy must record the client-facing
-host and proto (or preserve the `Host` header through the chain), and interior hops must pass them through. That
-is standard reverse-proxy configuration and belongs in the deployment guide.
+- `InternalHeaders` runs first. It strips inbound `Microbus-` headers, so the client cannot send `Microbus-Client-Ip`,
+  and runs before anything that sets one: `ClientIP`, project middleware at `Enter` setting baggage, and
+  `Authorization` setting the actor.
+- `ClientIP` resolves the client IP, before `BlockedPaths`, `Hosts` and CORS, so requests they refuse are attributed
+  too.
+- `XForwarded` deletes the forwarding headers right after `ClientIP` has read `X-Forwarded-For`. Nothing after it,
+  middleware or microservice, sees them. It keeps its name so that project middleware anchored to it still finds it.
+
+The client IP is for attribution only: traces, logs, audit trails, and rate limits an app chooses to keep. Nothing in
+the framework decides on it, so the one place the ingress trusts proxies is narrow, and a wrong `TrustedProxies`
+mislabels the client and opens no hole. `ClientIP` takes the client to be the connection's peer, unless the peer is in
+`TrustedProxies`; then it walks `X-Forwarded-For` from the right and takes the first address that is not in it, which
+the trusted proxy to its right wrote. When the walk finds none (every entry trusted, an entry not an IP address, or no
+header), the client is unknown rather than the proxy's address, which would group unrelated users into one bucket of an
+IP rate limit. The walk relies on every listed proxy appending the address it observed, and the listed addresses must
+belong to proxies only: a client inside a listed range is taken for a proxy. No proxy gets special treatment, Cloudflare
+included; its operator lists Cloudflare's published ranges. Entries are separated by commas or whitespace, so a list
+pasted one range per line, as Cloudflare publishes them, works. An entry that names an IPv6 zone is skipped: matching is
+by address alone, and the zone would be ignored, matching the same link-local address on any interface.
+
+`ClientIP` records the client in the `Microbus-Client-Ip` header and as the span's `client.address`, the same value in
+both, and neither when the client is unknown. It leaves `r.RemoteAddr` alone, since other middleware and CORS rule 3
+expect the socket peer there, and `ServeHTTP` records that peer as `network.peer.address` and `network.peer.port` when
+the span starts. `client.port` is not recorded: a client's port behind a proxy is unknown, and the peer's port beside
+the visitor's address would mislead. `Publish` carries `Microbus-Client-Ip` downstream, where `frame.ClientIP` reads
+it. It is mutable mesh metadata, like baggage: a microservice can set it on the calls it makes. It suits attribution
+where the calling path is trusted; a security-sensitive IP rate limit belongs at the ingress, or at the edge proxy.

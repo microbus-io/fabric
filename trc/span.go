@@ -19,8 +19,6 @@ package trc
 import (
 	"fmt"
 	"log/slog"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -210,19 +208,15 @@ func (s Span) SetAttributes(args ...any) {
 	}
 }
 
-// SetClientIP tags the span during its creation with the IP address and port number of the client.
-func (s Span) SetClientIP(ipPort string) {
+// SetClientIP tags the span with the IP address of the client, and its port number if given, such as 192.0.2.1,
+// 192.0.2.1:52345, 2001:db8::1 or [2001:db8::1]:52345.
+func (s Span) SetClientIP(ip string) {
 	if s.internal == nil {
 		return
 	}
-	p := strings.LastIndex(ipPort, ":")
-	b := strings.LastIndex(ipPort, "]") // For IPv6, e.g. [::1]:443
-	if p > 0 && p > b {
-		portInt, _ := strconv.Atoi(ipPort[p+1:])
-		s.internal.SetAttributes(
-			attribute.String("client.address", ipPort[:p]),
-			attribute.Int("client.port", portInt),
-		)
+	attrs := addressAttributes("client", ip)
+	if len(attrs) > 0 {
+		s.internal.SetAttributes(attrs...)
 	}
 }
 

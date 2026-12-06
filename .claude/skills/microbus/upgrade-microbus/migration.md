@@ -23,19 +23,21 @@ DEST   = v1.52.0
 `go vet` itself. Confine it to source edits. When the release has no breaking change, it is empty.*
 
 v1.52.0 is mostly stability fixes, which need no edit. It moves three framework packages under `internal/`, where a
-project can no longer import them: `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils`
-and `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`,
-and Phase 1's `genservice` rewrites it, so only hand-written code needs an edit (1). The foreman now ignores the
-`Baggage` of the flow options passed to `Create` and `Run` (2). A few other changes can alter what a project sees at
-runtime (3). The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat`
-rejects tool URLs with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant,
-and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and
-`genservice` checks a few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return
-an error with its `yield` (9), and needs a column added to the foreman's existing databases (10).
-`Application.AddAndStartup` is removed (11), and so are the distributed cache's `SetOffloadDuration` and
-`OffloadDuration` (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13).
-A web client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the
-default port (15). A generated client refuses a request that leaves its endpoint (16).
+project can no longer import them: `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
+`github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`, and
+Phase 1's `genservice` rewrites it, so only hand-written code needs an edit (1). The foreman now ignores the `Baggage`
+of the flow options passed to `Create` and `Run` (2). A few other changes can alter what a project sees at runtime (3).
+The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat` rejects tool URLs
+with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant, and requires a
+metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and `genservice` checks a
+few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return an error with its `yield`
+(9), and needs a column added to the foreman's existing databases (10). `Application.AddAndStartup` is removed (11), and
+so are the distributed cache's `SetOffloadDuration` and `OffloadDuration` (12). A new rules file guides Codex, and the
+project's `AGENTS.md` needs a line pointing to it (13). A web client's relative URL may no longer name a scheme or host
+(14). A request's URL and `Host` no longer name the default port (15). A generated client refuses a request that leaves
+its endpoint (16). The HTTP ingress no longer trusts or forwards the `X-Forwarded` headers, makes links relative, and
+passes the client IP in a header of its own, and a few APIs that served the forwarding headers change (17). The ingress
+requires `AllowedHosts` in LAB and PROD (18).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -130,6 +132,46 @@ These need no edit, but can change what a project sees at runtime:
 - **Token keys expire.** Verifiers trust each key a token service publishes for its `JWKSMaxAge` config (15m by
   default), refreshing it before then, so a bearer key removed from `PrivateKey` or `AltPrivateKey` stops verifying
   within that time of every replica applying the change.
+- **The ingress checks each request's host.** The new `AllowedHosts` config lists the hostnames the HTTP ingress serves,
+  and a request addressed to another name gets a `421`; an IP address always passes. In LAB and PROD it is required, and
+  the ingress refuses to start without it (step 18). Left empty, it serves only `localhost` and `*.localhost` in LOCAL,
+  and any name in TESTING. A developer who reaches a LOCAL ingress by another name, such as a hosts-file alias, a
+  container's service name or a tunnel, adds that name to `AllowedHosts`. The ingress checks `Host` only, never
+  `X-Forwarded-Host`, so a proxy in front must preserve `Host`, as Cloudflare, AWS ALB, Google Cloud, Traefik, Caddy,
+  Kubernetes ingress-nginx and Envoy do by default; behind plain nginx, add `proxy_set_header Host $host`, and behind
+  Apache, `ProxyPreserveHost On`.
+- **Same-origin requests are admitted without listing.** With `AllowedCredentialedOrigins` or
+  `AllowedUncredentialedOrigins` set, a page's own requests no longer need its origin listed when the browser marks
+  them same-origin (`Sec-Fetch-Site`), when the page is served over HTTPS for the host it calls, or in LOCAL on
+  `http://localhost`. A plain-HTTP page outside LOCAL, or one opened by LAN address, still lists its origin.
+- **No CORS headers without origin lists.** With both lists empty, responses no longer carry an
+  `Access-Control-Allow-Origin` pinned to the request's own origin. Browsers allow same-origin reads and block
+  cross-origin ones, as before.
+- **Only a real preflight is answered by CORS.** An `OPTIONS` request with an allowed `Origin` was answered with a
+  `204` whatever it was. Now only one that also carries `Access-Control-Request-Method` is; any other `OPTIONS`
+  reaches its endpoint.
+- **Forwarding headers stop at the ingress.** Microservices no longer receive `X-Forwarded-*`, `Forwarded` or the
+  headers in which common proxies pass the client's address or host (`X-Real-IP`, `CF-Connecting-IP`, `True-Client-IP`,
+  `X-Original-Host` and the like), whatever the client or a proxy sent, and `Publish` no longer copies `X-Forwarded-*`
+  to downstream calls. The client IP arrives in the `Microbus-Client-Ip` header instead, read with
+  `frame.Of(ctx).ClientIP()`: the connection's peer, or, behind the proxies listed in the ingress's new `TrustedProxies`
+  config, the client behind them, and absent when a listed proxy's client cannot be verified. A deployment that set
+  `TrustedProxyHops` to get the visitor's address lists its proxies in `TrustedProxies` to keep getting it (step 17);
+  until then it gets the proxy's address. Behind Cloudflare, list Cloudflare's published ranges
+  (`https://www.cloudflare.com/ips/`).
+- **The OpenAPI server URL** defaults to the relative `/` instead of `https://localhost/`, so a client resolves it
+  against the URL it fetched the document from. A caller that sets `RemoteURI` on an `openapi.Service` still gets an
+  absolute one.
+- **`Microbus-` headers set by project middleware now reach the bus.** `InternalHeaders`, which strips inbound
+  `Microbus-` headers, moved to the front of the chain, so a header that middleware at `Enter` or later sets, such as
+  baggage, is no longer stripped. Middleware anchored to `Logger`, `Enter`, `SecureRedirect` or `CORS` keeps its
+  place relative to them.
+- **The ingress's trace** records the connection's peer as `network.peer.address` and `network.peer.port`, and the
+  client as `client.address`, without `client.port`.
+- **`SecureRedirect`** still redirects to HTTPS a `GET` that arrived without TLS and whose `Host` names port 80 or no
+  port, when `:443` serves TLS. It reads no forwarding header. An ingress that serves TLS on `:443` behind a proxy that
+  decrypts and forwards plain HTTP to any of its listeners, keeping the `Host`, such as Cloudflare in its "Flexible"
+  SSL mode, redirects in a loop; forward to `:443` instead ("Full (strict)").
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 
@@ -430,8 +472,8 @@ from input, such as a request or a config, that may hold a full URL, and rewrite
 
 A request's URL and `Host` no longer name the scheme's default port, as with any HTTP server: a handler of
 `https://my.host/x` sees `r.Host` as `my.host` rather than `my.host:443`, and `r.URL.Port()` as the empty string. A
-request to another port, such as `:444`, still names it. The HTTP ingress forwards the client's `Host` as it arrived,
-so `X-Forwarded-Host` no longer gains `:443` or `:80`. The code still compiles, so `go vet` does not catch it. Find the
+request to another port, such as `:444`, still names it. The code still compiles, so `go vet` does not catch it. Find
+the
 code that reads a port or expects a default port in a host:
 
 ```bash
@@ -483,3 +525,66 @@ any `WithOptions` takes options built elsewhere, or any web client call takes a 
 those the same way.
 A call that leaves its endpoint fails with an error that says `outside endpoint`, `may not name a port` or
 `is not the method`, so a test that runs it finds it.
+
+### 17. Stop Relying on the Forwarding Headers (Grep-Guided)
+
+The HTTP ingress no longer trusts or forwards `X-Forwarded-*`, `Forwarded` or the single-IP headers, and the APIs
+built on them change. Some uses fail to compile, which `go vet` reports, and others change silently. Find them:
+
+```bash
+grep -rniE --include='*.go' --include='*.yaml' --exclude-dir=vendor 'ExternalizeURL|XForwarded|IsLocalhostAddress|IsPrivateIPAddress|TrustedProxyHops|InternalHeaders|X-Forwarded|X-Real-IP|Client-IP|CF-Connecting-IP|X-AppEngine-User-IP|X-Envoy-External-Address|X-Original-Forwarded-For|X-Original-Host|X-Host|"Forwarded|middleware\.Cors\(' .
+```
+
+For each match, by what it is:
+
+- **`ExternalizeURL`** returns a root-relative URL, such as `/my.host/my/path`, instead of an absolute one built from
+  the forwarding headers. This changes silently. A link or redirect a browser follows within the site keeps working.
+  A URL that must work outside the request, such as a link in an email, a webhook registered elsewhere or an OAuth
+  callback, needs an absolute URL: add a config holding the app's public URL (or resolve it from the app's own list of
+  tenant domains), and prefix the relative URL with it. Ask the user which uses need an absolute URL.
+- **`frame.XForwardedBaseURL` / `XForwardedFullURL`** are removed. Use a configured public URL as above, or a relative
+  URL.
+- **`httpx.IsLocalhostAddress` / `IsPrivateIPAddress`** are removed. Read the client IP with
+  `frame.Of(r).ClientIP()` and check it with `netip.ParseAddr` and `IsLoopback` or `IsPrivate`. It holds the proxy's
+  address behind proxies not listed in `TrustedProxies`, so confirm with the user how the deployment is set before
+  deciding anything on it.
+- **A forwarding or client-IP header read by a microservice**, such as `X-Forwarded-For`, `X-Forwarded-Host`,
+  `Forwarded`, `X-Real-IP` or `CF-Connecting-IP`, arrives no more. For the client IP, read `frame.Of(r).ClientIP()`
+  instead, and handle it being empty. For the host or scheme, use a configured public URL, or a relative URL.
+- **`TrustedProxyHops`** in a config file is no longer a config. Remove it. If it was above 0, ask the user for the
+  addresses or CIDR ranges of the proxies in front of the ingress, and set them in `TrustedProxies` under
+  `http.ingress.core`, naming the proxies' own subnets rather than whole private ranges. Behind Cloudflare, they
+  include Cloudflare's ranges from `https://www.cloudflare.com/ips/`.
+- **Middleware anchored to `XForwarded` or `InternalHeaders`** with `InsertBefore`, `InsertAfter` or `Replace`: both
+  moved to the front of the chain (`CharsetUTF8 -> ErrorPrinter -> InternalHeaders -> ClientIP -> XForwarded ->
+  BlockedPaths -> ...`), and `XForwarded` now deletes the forwarding headers. A middleware anchored to either now runs
+  before `Hosts` and CORS, and after `XForwarded` it sees no forwarding headers. Ask the user where it belongs, and
+  anchor it to another name if needed, such as `Enter` or `CORS`.
+- **`middleware.Cors(...)`** with a custom callback fails to compile: the callback returns a third value, whether to
+  refuse. Return `true` for it where the callback returned an empty value to refuse, and `false` elsewhere. An empty
+  value with `false` now passes the request on with no CORS headers.
+- **`middleware.XForwarded(...)`** takes no arguments, and deletes the forwarding headers.
+
+Then ask the user whether the ingress is deployed behind a proxy that strips a path prefix, such as `/app`, which
+nothing in the code shows. Root-relative links drop such a prefix, and prefix mounting is not supported: the ingress
+should be served at the root of its host.
+
+### 18. Set `AllowedHosts` for LAB and PROD (Ask the User)
+
+In the LAB and PROD deployments, the HTTP ingress now refuses to start unless its `AllowedHosts` config lists the
+hostnames it serves. An empty value applied while running serves no hostname, only IP addresses. A deployment is
+PROD not only when `MICROBUS_DEPLOYMENT` says so, but also when it is unset and `MICROBUS_NATS` names a NATS server
+that is not on the local machine, such as `nats://nats:4222` in a docker-compose setup. Nothing in the code shows the
+hostnames, so ask the user:
+
+- Which hostnames each LAB and PROD deployment of the ingress serves, such as `app.example.com`, or `*.example.com`
+  for a family of names. Include every name browsers and clients use, including those of the proxy or CDN in front,
+  and the names that internal callers use: `localhost` for a health check run inside the container, a docker-compose
+  service name, or a Kubernetes Service DNS name. A request addressed to an IP address, or with no `Host`, always
+  passes.
+- Where the configuration of those deployments lives, such as `config.yaml`, a deployment-specific file, or the
+  environment.
+
+Set `AllowedHosts` under `http.ingress.core` there, as a list separated by commas or whitespace. The user can set it to
+`*` to serve any hostname knowingly, which leaves an ingress that serves plain HTTP to browsers open to DNS rebinding.
+LOCAL and TESTING need nothing: LOCAL serves `localhost` and `*.localhost` by default, and TESTING any hostname.

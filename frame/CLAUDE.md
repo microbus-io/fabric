@@ -64,6 +64,14 @@ Baggage entries land in headers named `Microbus-Baggage-<name>`. Because HTTP he
 
 `OpCodeError` (`Err`), `OpCodeAck` (`Ack`), `OpCodeRequest` (`Req`), `OpCodeResponse` (`Res`) are the four control-message types carried in `Microbus-Op-Code`. They're three-letter strings to keep header overhead low; new op codes should follow the same pattern.
 
-### `XForwardedBaseURL` / `XForwardedFullURL` are not Microbus headers
+### `ClientIP` is attribution, not identity
 
-These methods read standard `X-Forwarded-Proto` / `Host` / `Prefix` / `Path` headers, set by the HTTP ingress proxy. They live on `Frame` purely as a convenience because they're frequently combined with Microbus control header reads on the same request. Don't read this as "Microbus owns the X-Forwarded family" - they're standard HTTP, and the proxy is what populates them.
+`Microbus-Client-Ip` holds the IP address of the client of the request the HTTP ingress received, without a port. The
+ingress's `ClientIP` middleware sets it: to the connection's peer, or, behind the proxies listed in the ingress's
+`TrustedProxies`, to the client behind them, and leaves it out when that client cannot be verified. `Publish` copies it
+to every downstream call. A microservice can set it on the calls it makes, as it can baggage, so it is as trustworthy
+as the calling path: fine for traces, audit trails and rate limits keyed by client, not for authentication, which the
+signed actor carries.
+
+The frame has no accessors for the `X-Forwarded-*` headers. The ingress deletes them before a request reaches the bus,
+and links are relative, so there is no external base URL to compose.

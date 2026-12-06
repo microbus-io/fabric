@@ -230,7 +230,7 @@ The canonical URL names a port only when it is not the scheme's default: `https:
 `Host` header mirrors the URL's authority and omits the default port, as browsers and standard clients send it. The
 connector writes the canonical URL into the request line, so a handler sees the request as a standard HTTP server
 would show it, with `r.Host` and `r.URL` free of `:443`. The HTTP ingress likewise leaves the client's `Host` as it
-arrived, so `X-Forwarded-Host` carries it downstream unchanged.
+arrived.
 Stripping an explicit default port, rather than only declining to add one, keeps one canonical form per URL, which
 matters to anything keyed by it, such as the connector's locality cache. An empty port, as in `example.com:/x`, is
 stripped too, since HTTP reads it as the default (RFC 9110, section 4.2.3).

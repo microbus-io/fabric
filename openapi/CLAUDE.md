@@ -70,11 +70,16 @@ Three internal consumers read these fields today:
 
 Nothing prevents external callers from depending on these extensions if `mcpportal` or `openapiportal` exposes the doc to them. Treat them as load-bearing.
 
-### Server URL is derived from `RemoteURI` if present
+### Server URL is relative unless `RemoteURI` is set
 
-If `Service.RemoteURI` is set, the renderer searches it for `/<serviceName>/` or `/<serviceName>:` and takes everything *before* that match as the `servers[0].url`. This is what makes a rendered doc point at the actual external ingress host (e.g. `https://my.example.com/`) rather than `localhost`. The default is `https://localhost/` when no `RemoteURI` is set.
+The default `servers[0].url` is `/`, which a client resolves against the URL it fetched the document from. The
+OpenAPI portal serves documents at the root of the HTTP ingress, so `/` lands on the ingress's root, where every
+endpoint's path (`/<serviceName>/...`) starts. The framework does not derive an absolute URL from the request: the
+ingress no longer passes forwarding headers downstream, and a URL built from them would be one the client chose.
 
-If `RemoteURI` doesn't contain the service name, the localhost default sticks. The connector's OpenAPI handler pulls `RemoteURI` from the request's `X-Forwarded-*` headers, so a doc fetched without those headers always reads as `localhost`.
+If `Service.RemoteURI` is set, the renderer searches it for `/<serviceName>/` or `/<serviceName>:` and takes
+everything *before* that match as the `servers[0].url`, so a caller that knows its public URL can still produce a
+document that stands on its own. If `RemoteURI` doesn't contain the service name, the relative default stays.
 
 ### Method defaults differ per feature type
 

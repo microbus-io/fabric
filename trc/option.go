@@ -17,6 +17,7 @@ limitations under the License.
 package trc
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -110,15 +111,34 @@ func attributesOfRequest(r *http.Request) []attribute.KeyValue {
 	return attrs
 }
 
-// ClientIP tags the span during its creation with the IP address and port number of the client.
+// ClientIP tags the span during its creation with the IP address of the client, and its port number if given, such as
+// 192.0.2.1, 192.0.2.1:52345, 2001:db8::1 or [2001:db8::1]:52345.
 func ClientIP(ip string) Option {
-	p := strings.LastIndex(ip, ":")
-	if p > 0 {
-		portInt, _ := strconv.Atoi(ip[p+1:])
-		return trace.WithAttributes(
-			attribute.String("client.address", ip[:p]),
-			attribute.Int("client.port", portInt),
-		)
+	return trace.WithAttributes(addressAttributes("client", ip)...)
+}
+
+// PeerAddress tags the span during its creation with the IP address and port number of the peer of the network
+// connection, such as 192.0.2.1:52345 or [2001:db8::1]:52345.
+func PeerAddress(ipPort string) Option {
+	return trace.WithAttributes(addressAttributes("network.peer", ipPort)...)
+}
+
+// addressAttributes returns the address and port attributes, under the namespace, of an IP address with an optional
+// port. The port attribute is left out when there is no port, and both are left out when the address is empty.
+func addressAttributes(namespace string, addr string) []attribute.KeyValue {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		// A bare address, possibly an IPv6 one in brackets
+		host = strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]")
+		portStr = ""
 	}
-	return trace.WithAttributes() // No op
+	if host == "" {
+		return nil
+	}
+	attrs := []attribute.KeyValue{attribute.String(namespace+".address", host)}
+	port, err := strconv.Atoi(portStr)
+	if err == nil && port > 0 {
+		attrs = append(attrs, attribute.Int(namespace+".port", port))
+	}
+	return attrs
 }

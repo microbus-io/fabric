@@ -2368,7 +2368,8 @@ func TestConnector_Baggage(t *testing.T) {
 			betaCalled = true
 			assert.Equal("Clothes", frame.Of(r).Baggage("Suitcase"))
 			assert.Equal("en-US", r.Header.Get("Accept-Language"))
-			assert.Equal("1.2.3.4", r.Header.Get("X-Forwarded-For"))
+			assert.Equal("1.2.3.4", frame.Of(r).ClientIP())
+			assert.Equal("9.9.9.9", r.Header.Get("X-Forwarded-For"))
 			// Call gamma without making changes
 			beta.Request(r.Context(),
 				pub.GET("https://gamma.baggage.connector/noop"),
@@ -2386,13 +2387,14 @@ func TestConnector_Baggage(t *testing.T) {
 			gammaCalled = true
 			assert.Equal("Clothes", frame.Of(r).Baggage("Suitcase"))
 			assert.Equal("en-US", r.Header.Get("Accept-Language"))
-			assert.Equal("1.2.3.4", r.Header.Get("X-Forwarded-For"))
+			assert.Equal("1.2.3.4", frame.Of(r).ClientIP())
+			assert.Equal("", r.Header.Get("X-Forwarded-For")) // Not copied
 			gamma.Request(r.Context(),
 				// Call delta making changes to non-empty values
 				pub.GET("https://delta.baggage.connector/noop"),
 				pub.Baggage("Suitcase", "Books"),
 				pub.Header("Accept-Language", "en-UK"),
-				pub.Header("X-Forwarded-For", "11.22.33.44"),
+				pub.Header(frame.HeaderClientIP, "11.22.33.44"),
 			)
 			return nil
 		},
@@ -2407,13 +2409,13 @@ func TestConnector_Baggage(t *testing.T) {
 			deltaCalled = true
 			assert.Equal("Books", frame.Of(r).Baggage("Suitcase"))
 			assert.Equal("en-UK", r.Header.Get("Accept-Language"))
-			assert.Equal("11.22.33.44", r.Header.Get("X-Forwarded-For"))
+			assert.Equal("11.22.33.44", frame.Of(r).ClientIP())
 			delta.Request(r.Context(),
 				// Call epsilon making changes to empty values
 				pub.GET("https://epsilon.baggage.connector/noop"),
 				pub.Baggage("Suitcase", ""),
 				pub.Header("Accept-Language", ""),
-				pub.Header("X-Forwarded-For", ""),
+				pub.Header(frame.HeaderClientIP, ""),
 			)
 			return nil
 		},
@@ -2428,7 +2430,7 @@ func TestConnector_Baggage(t *testing.T) {
 			epsilonCalled = true
 			assert.Equal("", frame.Of(r).Baggage("Suitcase"))
 			assert.Equal("", r.Header.Get("Accept-Language"))
-			assert.Equal("", r.Header.Get("X-Forwarded-For"))
+			assert.Equal("", frame.Of(r).ClientIP())
 			return nil
 		},
 		sub.At("GET", "noop"),
@@ -2458,7 +2460,8 @@ func TestConnector_Baggage(t *testing.T) {
 		pub.Baggage("Suitcase", "Clothes"),
 		pub.Baggage("Glass", "Full"),
 		pub.Header("Accept-Language", "en-US"),
-		pub.Header("X-Forwarded-For", "1.2.3.4"),
+		pub.Header(frame.HeaderClientIP, "1.2.3.4"),
+		pub.Header("X-Forwarded-For", "9.9.9.9"),
 	)
 	assert.NoError(err)
 	assert.True(betaCalled)

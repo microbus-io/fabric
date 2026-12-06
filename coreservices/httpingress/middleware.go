@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -32,13 +33,15 @@ import (
 const (
 	CharsetUTF8     = "CharsetUTF8"
 	ErrorPrinter    = "ErrorPrinter"
+	InternalHeaders = "InternalHeaders"
+	ClientIP        = "ClientIP"
+	XForwarded      = "XForwarded"
 	BlockedPaths    = "BlockedPaths"
 	Logger          = "Logger"
+	Hosts           = "Hosts"
 	Enter           = "Enter"
 	SecureRedirect  = "SecureRedirect"
 	CORS            = "CORS"
-	XForwarded      = "XForwarded"
-	InternalHeaders = "InternalHeaders"
 	RootPath        = "RootPath"
 	Timeout         = "Timeout"
 	Authorization   = "Authorization"
@@ -54,6 +57,9 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	m := &middleware.Chain{}
 	m.Append(CharsetUTF8, middleware.CharsetUTF8())
 	m.Append(ErrorPrinter, middleware.ErrorPrinter(svc.redactErrors))
+	m.Append(InternalHeaders, middleware.InternalHeaders())
+	m.Append(ClientIP, middleware.ClientIP(svc.trustedProxyPrefixes))
+	m.Append(XForwarded, middleware.XForwarded())
 	m.Append(BlockedPaths, middleware.BlockedPaths(func(path string) bool {
 		if svc.blockedPaths[path] {
 			return true
@@ -77,36 +83,12 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 		return false
 	}))
 	m.Append(Logger, middleware.Logger(svc))
+	m.Append(Hosts, middleware.Hosts(svc.hostAllowed))
 	m.Append(Enter, middleware.NoOp()) // Marker
 	m.Append(SecureRedirect, middleware.SecureRedirect(func() bool {
 		return svc.secure443.Load()
 	}))
-	m.Append(CORS, middleware.Cors(func(r *http.Request, origin string) (allowed string, credentialed bool) {
-		normalized := browserOrigin(origin)
-		if svc.credentialedOrigins[normalized] {
-			return origin, true
-		}
-		if svc.uncredentialedOrigins["*"] {
-			// The literal * allows any origin without credentials
-			return "*", false
-		}
-		if svc.uncredentialedOrigins[normalized] {
-			return origin, false
-		}
-		if len(svc.credentialedOrigins) == 0 && len(svc.uncredentialedOrigins) == 0 {
-			// No allowlist configured: permit only same-origin reads by pinning
-			// ACAO to the request's own scheme://host. The browser then rejects
-			// cross-origin reads because the reflected ACAO won't match the
-			// caller's Origin. X-Forwarded-* headers are deliberately ignored
-			// since they are attacker-controlled at the edge.
-			return requestSameOrigin(r), false
-		}
-		return "", false
-	}))
-	m.Append(XForwarded, middleware.XForwarded(func() int {
-		return svc.TrustedProxyHops()
-	}))
-	m.Append(InternalHeaders, middleware.InternalHeaders())
+	m.Append(CORS, middleware.Cors(svc.corsAllowedOrigin))
 	m.Append(RootPath, middleware.RootPath("/root"))
 	m.Append(Timeout, middleware.Timeout(func() time.Duration {
 		return svc.TimeBudget()
@@ -148,14 +130,39 @@ func browserOrigin(origin string) string {
 	return scheme + "://" + host
 }
 
-// requestSameOrigin returns scheme://host derived directly from r, never from
-// X-Forwarded-* headers. r.Host carries host[:port] exactly as the browser
-// uses it when constructing the Origin header, so the returned value matches
-// only same-origin callers.
-func requestSameOrigin(r *http.Request) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
+// corsAllowedOrigin is the callback of the CORS middleware. It admits the origins listed in AllowedCredentialedOrigins
+// and AllowedUncredentialedOrigins. It passes a page's own origin through with no CORS headers when an origin list is
+// set, and every origin when none is.
+func (svc *Service) corsAllowedOrigin(r *http.Request, origin string) (allowed string, credentialed bool, refuse bool) {
+	credentialedOrigins := loadOrigins(&svc.credentialedOrigins)
+	uncredentialedOrigins := loadOrigins(&svc.uncredentialedOrigins)
+	normalized := browserOrigin(origin)
+	if credentialedOrigins[normalized] {
+		return origin, true, false
 	}
-	return scheme + "://" + r.Host
+	if uncredentialedOrigins["*"] {
+		// The literal * allows any origin without credentials
+		return "*", false, false
+	}
+	if uncredentialedOrigins[normalized] {
+		return origin, false, false
+	}
+	if len(credentialedOrigins) == 0 && len(uncredentialedOrigins) == 0 {
+		// No origin list: no CORS headers, so browsers allow only same-origin reads
+		return "", false, false
+	}
+	if svc.sameOrigin(r, origin) {
+		// A same-origin read needs no CORS headers, and sending none grants nothing if the scheme differs after all
+		return "", false, false
+	}
+	return "", false, true
+}
+
+// loadOrigins returns the set of origins an OnChanged callback stored, or nil before it ran.
+func loadOrigins(origins *atomic.Pointer[map[string]bool]) map[string]bool {
+	m := origins.Load()
+	if m == nil {
+		return nil
+	}
+	return *m
 }

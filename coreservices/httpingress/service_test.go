@@ -17,6 +17,7 @@ limitations under the License.
 package httpingress
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -167,7 +168,11 @@ func TestHttpingress_Incoming(t *testing.T) {
 			c.Subscribe("Ok",
 				func(w http.ResponseWriter, r *http.Request) error {
 					var sb strings.Builder
-					for _, h := range []string{"X-Forwarded-Host", "X-Forwarded-Prefix", "X-Forwarded-Proto", "X-Forwarded-For", "X-Forwarded-Path"} {
+					headers := []string{
+						"X-Forwarded-Host", "X-Forwarded-Prefix", "X-Forwarded-Proto", "X-Forwarded-For",
+						"X-Forwarded-Path", "Forwarded", "X-Real-Ip", frame.HeaderClientIP,
+					}
+					for _, h := range headers {
 						if r.Header.Get(h) != "" {
 							sb.WriteString(h)
 							sb.WriteString(": ")
@@ -507,95 +512,50 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("forwarded_headers", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// Make a standard request
-		req, err := http.NewRequest("GET", "http://localhost:4040/forwarded.headers/ok", nil)
-		assert.NoError(err)
-		res, err := httpClient.Do(req)
-		if assert.NoError(err) {
-			b, err := io.ReadAll(res.Body)
-			if assert.NoError(err) {
-				body := string(b)
-				assert.True(strings.Contains(body, "X-Forwarded-Host: localhost:4040\n"))
-				assert.False(strings.Contains(body, "X-Forwarded-Prefix:"))
-				assert.True(strings.Contains(body, "X-Forwarded-Proto: http\n"))
-				assert.True(strings.Contains(body, "X-Forwarded-For: "))
-				assert.True(strings.Contains(body, "X-Forwarded-Path: /forwarded.headers/ok"))
-				assert.True(strings.Contains(body, "Host: forwarded.headers\n"))
-				assert.True(strings.Contains(body, "URL: https://forwarded.headers/ok\n"))
+		get := func(path string, headers ...string) string {
+			req, err := http.NewRequest("GET", "http://localhost:4040"+path, nil)
+			if !assert.NoError(err) {
+				return ""
 			}
+			for i := 0; i+1 < len(headers); i += 2 {
+				req.Header.Set(headers[i], headers[i+1])
+			}
+			res, err := httpClient.Do(req)
+			if !assert.NoError(err) {
+				return ""
+			}
+			b, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			return string(b)
 		}
 
-		// A Host that names no port is forwarded as the client sent it, without the scheme's default port
-		req, err = http.NewRequest("GET", "http://localhost:4040/forwarded.headers/ok", nil)
-		assert.NoError(err)
-		req.Host = "www.example.com"
-		res, err = httpClient.Do(req)
-		if assert.NoError(err) {
-			b, err := io.ReadAll(res.Body)
-			if assert.NoError(err) {
-				body := string(b)
-				assert.True(strings.Contains(body, "X-Forwarded-Host: www.example.com\n"))
-				assert.True(strings.Contains(body, "Host: forwarded.headers\n"))
-			}
-		}
+		// The forwarding headers do not reach the microservice, and the client is the peer, replacing any client IP
+		// the client claimed
+		body := get("/forwarded.headers/ok",
+			"X-Forwarded-Host", "www.spoofed.example",
+			"X-Forwarded-Prefix", "/app",
+			"X-Forwarded-For", "1.2.3.4",
+			"X-Forwarded-Proto", "https",
+			"Forwarded", "for=1.2.3.4",
+			"X-Real-IP", "1.2.3.4",
+			frame.HeaderClientIP, "1.2.3.4",
+		)
+		assert.NotContains(body, "X-Forwarded-")
+		assert.NotContains(body, "Forwarded:")
+		assert.NotContains(body, "X-Real-Ip:")
+		assert.NotContains(body, "1.2.3.4")
+		assert.True(
+			strings.Contains(body, frame.HeaderClientIP+": 127.0.0.1\n") ||
+				strings.Contains(body, frame.HeaderClientIP+": ::1\n"),
+			body,
+		)
+		assert.Contains(body, "Host: forwarded.headers\n")
+		assert.Contains(body, "URL: https://forwarded.headers/ok\n")
 
 		// The default internal port is left out of the internal host and URL when the external path names it
-		req, err = http.NewRequest("GET", "http://localhost:4040/forwarded.headers:443/ok", nil)
-		assert.NoError(err)
-		res, err = httpClient.Do(req)
-		if assert.NoError(err) {
-			b, err := io.ReadAll(res.Body)
-			if assert.NoError(err) {
-				body := string(b)
-				assert.True(strings.Contains(body, "Host: forwarded.headers\n"))
-				assert.True(strings.Contains(body, "URL: https://forwarded.headers/ok\n"))
-			}
-		}
-
-		// With no trusted proxies (the default), client-supplied X-Forwarded headers are ignored and rewritten
-		req, err = http.NewRequest("GET", "http://localhost:4040/forwarded.headers/ok", nil)
-		assert.NoError(err)
-		req.Header.Set("X-Forwarded-Host", "www.spoofed.example")
-		req.Header.Set("X-Forwarded-Prefix", "/app")
-		req.Header.Set("X-Forwarded-For", "1.2.3.4")
-		req.Header.Set("X-Forwarded-Proto", "https")
-		res, err = httpClient.Do(req)
-		if assert.NoError(err) {
-			b, err := io.ReadAll(res.Body)
-			if assert.NoError(err) {
-				body := string(b)
-				assert.True(strings.Contains(body, "X-Forwarded-Host: localhost:4040\n"))
-				assert.False(strings.Contains(body, "X-Forwarded-Prefix:"))
-				assert.True(strings.Contains(body, "X-Forwarded-Proto: http\n"))
-				assert.False(strings.Contains(body, "1.2.3.4"))
-				assert.True(strings.Contains(body, "X-Forwarded-Path: /forwarded.headers/ok"))
-			}
-		}
-
-		// Behind one trusted proxy, its X-Forwarded headers are trusted,
-		// but the untrusted portion of the For chain is truncated
-		err = svc.SetTrustedProxyHops(1)
-		assert.NoError(err)
-		defer svc.SetTrustedProxyHops(0)
-		req, err = http.NewRequest("GET", "http://localhost:4040/forwarded.headers/ok", nil)
-		assert.NoError(err)
-		req.Header.Set("X-Forwarded-Host", "www.example.com")
-		req.Header.Set("X-Forwarded-Prefix", "/app")
-		req.Header.Set("X-Forwarded-For", "6.6.6.6, 1.2.3.4") // 6.6.6.6 fabricated by the client, 1.2.3.4 appended by the proxy
-		req.Header.Set("X-Forwarded-Proto", "https")
-		res, err = httpClient.Do(req)
-		if assert.NoError(err) {
-			b, err := io.ReadAll(res.Body)
-			if assert.NoError(err) {
-				body := string(b)
-				assert.True(strings.Contains(body, "X-Forwarded-Host: www.example.com\n"))
-				assert.True(strings.Contains(body, "X-Forwarded-Prefix: /app\n"))
-				assert.True(strings.Contains(body, "X-Forwarded-Proto: https\n"))
-				assert.True(strings.Contains(body, "X-Forwarded-For: 1.2.3.4\n"))
-				assert.False(strings.Contains(body, "6.6.6.6"))
-				assert.True(strings.Contains(body, "X-Forwarded-Path: /forwarded.headers/ok"))
-			}
-		}
+		body = get("/forwarded.headers:443/ok")
+		assert.Contains(body, "Host: forwarded.headers\n")
+		assert.Contains(body, "URL: https://forwarded.headers/ok\n")
 	})
 
 	t.Run("root", func(t *testing.T) {
@@ -651,6 +611,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		req, err = http.NewRequest("OPTIONS", "http://localhost:4040/cors/ok", nil)
 		assert.NoError(err)
 		req.Header.Set("Origin", "allowed.origin")
+		req.Header.Set("Access-Control-Request-Method", "GET")
 		res, err = httpClient.Do(req)
 		if assert.NoError(err) {
 			assert.Equal(http.StatusNoContent, res.StatusCode)
@@ -1427,8 +1388,8 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 
 		err := svc.SetAllowedCredentialedOrigins("https://app.example, https://admin.example")
 		assert.NoError(err)
-		assert.True(svc.credentialedOrigins["https://app.example"])
-		assert.True(svc.credentialedOrigins["https://admin.example"])
+		assert.True(loadOrigins(&svc.credentialedOrigins)["https://app.example"])
+		assert.True(loadOrigins(&svc.credentialedOrigins)["https://admin.example"])
 	})
 
 	t.Run("wildcard_rejected", func(t *testing.T) {
@@ -1443,9 +1404,9 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 
 		err := svc.SetAllowedCredentialedOrigins("https://App.Example:443, http://local.example:80, https://dev.example:8443")
 		assert.NoError(err)
-		assert.True(svc.credentialedOrigins["https://app.example"])
-		assert.True(svc.credentialedOrigins["http://local.example"])
-		assert.True(svc.credentialedOrigins["https://dev.example:8443"])
+		assert.True(loadOrigins(&svc.credentialedOrigins)["https://app.example"])
+		assert.True(loadOrigins(&svc.credentialedOrigins)["http://local.example"])
+		assert.True(loadOrigins(&svc.credentialedOrigins)["https://dev.example:8443"])
 	})
 }
 
@@ -1471,8 +1432,8 @@ func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MA
 
 		err := svc.SetAllowedUncredentialedOrigins("https://reader.example, *")
 		assert.NoError(err)
-		assert.True(svc.uncredentialedOrigins["https://reader.example"])
-		assert.True(svc.uncredentialedOrigins["*"])
+		assert.True(loadOrigins(&svc.uncredentialedOrigins)["https://reader.example"])
+		assert.True(loadOrigins(&svc.uncredentialedOrigins)["*"])
 	})
 }
 
@@ -1746,5 +1707,374 @@ func TestHTTPIngress_PortInUse(t *testing.T) {
 		assert.Contains(strings.ToLower(err.Error()), "address already in use")
 	} else {
 		svc2.Shutdown(startCtx)
+	}
+}
+
+func TestHTTPIngress_OnChangedAllowedHosts(t *testing.T) { // MARKER: AllowedHosts
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+	svc.SetPorts("40921") // Avoid contention on the default port with parallel tests
+	svc.SetAllowedUncredentialedOrigins("https://other.example")
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		connector.New("allowed.hosts").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Ok",
+				func(w http.ResponseWriter, r *http.Request) error {
+					w.Write([]byte("ok"))
+					return nil
+				},
+				sub.At("ANY", "ok"),
+				sub.Web(),
+			)
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := svc.SetAllowedHosts(value)
+			assert.NoError(err)
+		})
+	*/
+
+	send := func(method string, host string, headers ...string) int {
+		return sendWithHost(method, "http://localhost:40921/allowed.hosts/ok", host, headers...)
+	}
+
+	t.Run("listed_hosts_served", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetAllowedHosts("app.example, *.tenants.example")
+		assert.NoError(err)
+		assert.Equal(http.StatusOK, send("GET", "app.example"))
+		assert.Equal(http.StatusOK, send("GET", "APP.example:40921"))
+		assert.Equal(http.StatusOK, send("GET", "a.tenants.example"))
+		assert.Equal(http.StatusMisdirectedRequest, send("GET", "tenants.example"))
+		assert.Equal(http.StatusMisdirectedRequest, send("GET", "evil.example"))
+		assert.Equal(http.StatusMisdirectedRequest, send("GET", "localhost:40921"))
+	})
+
+	t.Run("ip_addresses_always_served", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetAllowedHosts("app.example")
+		assert.NoError(err)
+		assert.Equal(http.StatusOK, send("GET", "10.0.0.5:40921"))
+		assert.Equal(http.StatusOK, send("GET", "127.0.0.1:40921"))
+		assert.Equal(http.StatusOK, send("GET", "[::1]:40921"))
+	})
+
+	t.Run("forwarded_host_ignored", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetAllowedHosts("app.example")
+		assert.NoError(err)
+		assert.Equal(http.StatusMisdirectedRequest, send("GET", "internal.example", "X-Forwarded-Host", "app.example"))
+		assert.Equal(http.StatusOK, send("GET", "app.example", "X-Forwarded-Host", "evil.example"))
+	})
+
+	t.Run("no_host_served", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// An HTTP/1.0 request may come without a Host, as some health checks send it; no browser does
+		err := svc.SetAllowedHosts("app.example")
+		assert.NoError(err)
+		conn, err := net.DialTimeout("tcp", "localhost:40921", 4*time.Second)
+		if !assert.NoError(err) {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		_, err = conn.Write([]byte("GET /allowed.hosts/ok HTTP/1.0\r\n\r\n"))
+		assert.NoError(err)
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if assert.NoError(err) {
+			res.Body.Close()
+			assert.Equal(http.StatusOK, res.StatusCode)
+		}
+	})
+
+	t.Run("empty_serves_any_host_outside_local", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetAllowedHosts("")
+		assert.NoError(err)
+		assert.Equal(http.StatusOK, send("GET", "evil.example"))
+	})
+
+	t.Run("bad_entry_skipped_on_live_update", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Tightening an empty list with a value that has a port and an entry that names no hostname
+		err := svc.SetAllowedHosts("")
+		assert.NoError(err)
+		assert.Equal(http.StatusOK, send("GET", "evil.example"))
+		err = svc.SetAllowedHosts("app.example:443, a*b.example")
+		assert.NoError(err)
+		assert.Equal(http.StatusOK, send("GET", "app.example"))
+		assert.Equal(http.StatusMisdirectedRequest, send("GET", "evil.example"))
+		assert.Equal(http.StatusMisdirectedRequest, send("GET", "a*b.example"))
+
+		// The active policy is the one a restart would build from the same value
+		fresh, _ := parseAllowedHosts(svc.AllowedHosts(), svc.Deployment())
+		assert.Equal(fresh, svc.allowedHosts.Load())
+	})
+}
+
+func TestHTTPIngress_SameOrigin(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// Initialize the microservice under test
+	svc := NewService()
+	svc.SetPorts("40922") // Avoid contention on the default port with parallel tests
+	svc.SetAllowedUncredentialedOrigins("https://other.example")
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("same.origin").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Ok",
+				func(w http.ResponseWriter, r *http.Request) error {
+					w.Write([]byte("ok"))
+					return nil
+				},
+				sub.At("ANY", "ok"),
+				sub.Web(),
+			)
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	send := func(method string, host string, headers ...string) (status int, allowOrigin string) {
+		req, err := http.NewRequest(method, "http://localhost:40922/same.origin/ok", nil)
+		if !assert.NoError(err) {
+			return 0, ""
+		}
+		req.Host = host
+		for i := 0; i+1 < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		res, err := httpClient.Do(req)
+		if !assert.NoError(err) {
+			return 0, ""
+		}
+		res.Body.Close()
+		return res.StatusCode, res.Header.Get("Access-Control-Allow-Origin")
+	}
+
+	// With an origin list, a listed origin is admitted
+	status, allowOrigin := send("POST", "app.example", "Origin", "https://other.example")
+	assert.Equal(http.StatusOK, status)
+	assert.Equal("https://other.example", allowOrigin)
+
+	// The browser's same-origin mark admits the page's own origin, as behind a TLS-terminating proxy, with no CORS
+	// headers, which a same-origin read does not need
+	status, allowOrigin = send("POST", "app.example", "Origin", "https://app.example", "Sec-Fetch-Site", "same-origin")
+	assert.Equal(http.StatusOK, status)
+	assert.Equal("", allowOrigin)
+	status, _ = send("POST", "app.example", "Origin", "http://app.example", "Sec-Fetch-Site", "cross-site")
+	assert.Equal(http.StatusForbidden, status)
+
+	// Without the mark, an https origin naming the host is admitted, as a WebSocket handshake from Chromium, with no
+	// CORS headers, so a page of the other scheme admitted by mistake cannot read the response
+	status, allowOrigin = send("POST", "app.example", "Origin", "https://app.example")
+	assert.Equal(http.StatusOK, status)
+	assert.Equal("", allowOrigin)
+	status, _ = send("POST", "app.example:8443", "Origin", "https://app.example:8443")
+	assert.Equal(http.StatusOK, status)
+	status, _ = send("POST", "app.example", "Origin", "https://evil.example")
+	assert.Equal(http.StatusForbidden, status)
+
+	// Without the mark, an http origin is not, outside LOCAL, including a rebound page
+	status, _ = send("POST", "app.example", "Origin", "http://app.example")
+	assert.Equal(http.StatusForbidden, status)
+	status, _ = send("POST", "evil.example", "Origin", "http://evil.example")
+	assert.Equal(http.StatusForbidden, status)
+
+	// With no origin list, nothing is refused and no Access-Control-Allow-Origin is sent
+	err := svc.SetAllowedUncredentialedOrigins("")
+	assert.NoError(err)
+	status, allowOrigin = send("POST", "app.example", "Origin", "https://evil.example")
+	assert.Equal(http.StatusOK, status)
+	assert.Equal("", allowOrigin)
+	status, allowOrigin = send("POST", "app.example", "Origin", "https://app.example")
+	assert.Equal(http.StatusOK, status)
+	assert.Equal("", allowOrigin)
+}
+
+// sendWithHost sends a request to the URL with the Host header set to host and the headers given as name and value
+// pairs, and returns the status code of the response, or 0 if there was none.
+func sendWithHost(method string, url string, host string, headers ...string) int {
+	req, err := http.NewRequest(method, url, nil)
+	if err != nil {
+		return 0
+	}
+	req.Host = host
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+func TestHTTPIngress_OnChangedTrustedProxies(t *testing.T) { // MARKER: TrustedProxies
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+	svc.SetPorts("40923") // Avoid contention on the default port with parallel tests
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		connector.New("trusted.proxies").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("ClientIP",
+				func(w http.ResponseWriter, r *http.Request) error {
+					w.Write([]byte(frame.Of(r).ClientIP()))
+					return nil
+				},
+				sub.At("GET", "client-ip"),
+				sub.Web(),
+			)
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	clientIP := func(xff string, headers ...string) string {
+		req, err := http.NewRequest("GET", "http://localhost:40923/trusted.proxies/client-ip", nil)
+		if err != nil {
+			return "error"
+		}
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		for i := 0; i+1 < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		res, err := httpClient.Do(req)
+		if err != nil {
+			return "error"
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	isLoopback := func(ip string) bool {
+		return ip == "127.0.0.1" || ip == "::1"
+	}
+
+	t.Run("empty_attributes_to_the_peer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetTrustedProxies("")
+		assert.NoError(err)
+		assert.True(isLoopback(clientIP("")))
+		assert.True(isLoopback(clientIP("192.0.2.1")))
+	})
+
+	t.Run("untrusted_peer_is_the_client", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetTrustedProxies("10.0.0.0/8")
+		assert.NoError(err)
+		assert.True(isLoopback(clientIP("192.0.2.1")))
+	})
+
+	t.Run("trusted_peer_reads_x_forwarded_for", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetTrustedProxies("127.0.0.1, ::1, 10.0.0.0/8")
+		assert.NoError(err)
+		assert.Equal("192.0.2.1", clientIP("192.0.2.1"))
+		assert.Equal("192.0.2.1", clientIP("6.6.6.6, 192.0.2.1, 10.0.0.5"))
+		assert.Equal("", clientIP(""))
+		assert.Equal("", clientIP("10.0.0.5"))
+		assert.Equal("", clientIP("unknown"))
+
+		// A client IP the client claims is stripped, even when the walk finds none to replace it
+		assert.Equal("", clientIP("", frame.HeaderClientIP, "1.2.3.4"))
+	})
+
+	t.Run("bad_entry_skipped_on_live_update", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetTrustedProxies("127.0.0.1, not-an-address, ::1")
+		assert.NoError(err)
+		assert.Equal("192.0.2.1", clientIP("192.0.2.1"))
+
+		// The active list is the one a restart would build from the same value
+		fresh, _ := parseTrustedProxies(svc.TrustedProxies())
+		assert.Equal(fresh, svc.trustedProxyPrefixes())
+	})
+}
+
+func TestHTTPIngress_EnterMiddlewareSetsBaggage(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// Initialize the microservice under test, with a project middleware at Enter that sets baggage
+	svc := NewService()
+	svc.SetPorts("40924") // Avoid contention on the default port with parallel tests
+	svc.Middleware().InsertAfter(Enter, "SetBaggage", func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			frame.Of(r).SetBaggage("Suitcase", "Clothes")
+			return next(w, r)
+		}
+	})
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("enter.baggage").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Baggage",
+				func(w http.ResponseWriter, r *http.Request) error {
+					w.Write([]byte(frame.Of(r).Baggage("Suitcase")))
+					return nil
+				},
+				sub.At("GET", "baggage"),
+				sub.Web(),
+			)
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	// InternalHeaders runs before Enter, so the baggage reaches the microservice
+	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := httpClient.Get("http://localhost:40924/enter.baggage/baggage")
+	if assert.NoError(err) {
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		assert.Equal("Clothes", string(b))
 	}
 }

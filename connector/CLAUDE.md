@@ -492,12 +492,18 @@ The sweeper is **not** counted in `pendingOps` and instead stopped via a dedicat
 
 Outgoing requests do *not* inherit the inbound request's full header set. `Publish` copies only:
 
-- `X-Forwarded-*` (set by the ingress proxy)
 - `Accept-Language`
 - The actor (access token) header
+- The client IP header (`Microbus-Client-Ip`, set by the ingress proxy)
 - Any header with the baggage prefix
 
 This is a security boundary, not an oversight. Internal control headers (`Microbus-Op-Code`, `Microbus-From-*`, etc.) are set per-call from connector state, so a malicious upstream that smuggled them onto an inbound request cannot have them propagate.
+
+The `X-Forwarded-*` headers are not on the list. The HTTP ingress deletes them, with `Forwarded` and the single-IP
+headers, before a request reaches the bus, and nothing in the framework reads them: links are relative, and the client
+IP travels in `Microbus-Client-Ip`. A header a microservice sets on one call therefore does not leak into the calls
+the callee makes. Like baggage, `Microbus-Client-Ip` can be replaced by a `Publish` option, so any microservice in a
+call chain can change it for the calls it makes, unlike the signed actor.
 
 ### Header names are canonical on the wire
 

@@ -30,7 +30,6 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/dlru"
-	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/transport"
@@ -351,26 +350,53 @@ func (c *Connector) DistribCache() *dlru.Cache {
 }
 
 /*
-ExternalizeURL converts an internal Microbus URL to an external one using the X-Forwarded-* headers from the context's frame.
-The internal Microbus URL is assumed relative to the hostname of this connector.
-Relative URLs are returned as is.
+ExternalizeURL converts an internal Microbus URL to the root-relative URL at which the HTTP ingress proxy exposes it.
+The internal Microbus URL is assumed relative to the hostname of this connector. Relative URLs are returned as is.
+The result has no scheme or host, so a browser resolves it against the page it is on, and it never starts with // or
+\, which a browser would read as a link to another host. A link that must work outside the request, such as in an
+email, needs an absolute URL, which an app configures rather than derives from a request.
 
 Examples:
-  - https://my.host/my/path -> https://localhost:8080/my.host/my/path
-  - //other.host:123/other/path -> https://localhost:8080/other.host:123/other/path
-  - /my/path -> https://localhost:8080/my.host/my/path
+  - https://my.host/my/path -> /my.host/my/path
+  - //other.host:123/other/path -> /other.host:123/other/path
+  - /my/path -> /my.host/my/path
   - ../my-other/path -> ../my-other/path
 */
 func (c *Connector) ExternalizeURL(ctx context.Context, internalURL string) string {
-	xf := frame.Of(ctx).XForwardedBaseURL() + "/"
-	if i := strings.Index(internalURL, "://"); i >= 0 {
-		return xf + internalURL[i+3:]
+	// Read the URL as a browser would: without tabs and newlines, and without leading or trailing spaces and controls
+	u := strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, internalURL)
+	u = strings.TrimFunc(u, func(r rune) bool { return r <= ' ' })
+	scheme, rest, found := strings.Cut(u, ":")
+	if found && isURLScheme(scheme) {
+		return "/" + strings.TrimLeft(rest, `/\`)
 	}
-	if strings.HasPrefix(internalURL, "//") {
-		return xf + internalURL[2:]
+	if strings.HasPrefix(u, "//") || strings.HasPrefix(u, `\`) || strings.HasPrefix(u, `/\`) {
+		return "/" + strings.TrimLeft(u, `/\`)
 	}
-	if strings.HasPrefix(internalURL, "/") {
-		return xf + c.hostname + internalURL
+	if strings.HasPrefix(u, "/") {
+		return "/" + c.hostname + u
 	}
-	return internalURL
+	return u
+}
+
+// isURLScheme reports whether the text is a URL scheme: a letter followed by letters, digits, +, - or dots.
+func isURLScheme(text string) bool {
+	if text == "" {
+		return false
+	}
+	for i, c := range text {
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+		if i == 0 && !isLetter {
+			return false
+		}
+		if !isLetter && (c < '0' || c > '9') && c != '+' && c != '-' && c != '.' {
+			return false
+		}
+	}
+	return true
 }

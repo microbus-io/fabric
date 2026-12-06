@@ -23,19 +23,34 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// Cors returns a middleware that responds to the CORS origin OPTION request and blocks requests from disallowed origins.
-// allowedOrigin returns the value to set in Access-Control-Allow-Origin for the given request and Origin header,
-// and whether the origin is trusted to make credentialed requests. An empty value rejects the request with 403.
-// The literal "*" value allows any origin; it is never credentialed.
-func Cors(allowedOrigin func(r *http.Request, origin string) (allowed string, credentialed bool)) Middleware {
+/*
+Cors returns a middleware that responds to CORS preflight requests (OPTIONS with Origin and
+Access-Control-Request-Method) and blocks requests from disallowed origins.
+allowedOrigin decides for a request with an Origin header. It returns the value to set in
+Access-Control-Allow-Origin, whether the origin is trusted to make credentialed requests, and whether to refuse the
+request with a 403. The literal "*" value allows any origin; it is never credentialed. An empty value that is not
+refused passes the request on with no CORS headers, so browsers allow only same-origin reads of its response.
+*/
+func Cors(
+	allowedOrigin func(r *http.Request, origin string) (allowed string, credentialed bool, refuse bool),
+) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			// https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
 			origin := r.Header.Get("Origin")
 			if origin != "" {
-				allowed, credentialed := allowedOrigin(r, origin)
-				if allowed == "" {
+				allowed, credentialed, refuse := allowedOrigin(r, origin)
+				if refuse {
 					return errors.New("disallowed origin '%s'", origin, http.StatusForbidden)
+				}
+				preflight := r.Method == "OPTIONS" && r.Header.Get("Access-Control-Request-Method") != ""
+				if allowed == "" {
+					if preflight {
+						// A preflight without CORS headers fails in the browser
+						w.WriteHeader(http.StatusNoContent)
+						return nil
+					}
+					return next(w, r) // No trace
 				}
 				// https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers
 				h := w.Header()
@@ -68,7 +83,7 @@ func Cors(allowedOrigin func(r *http.Request, origin string) (allowed string, cr
 					h.Set("Access-Control-Allow-Headers", "*, Authorization")
 					h.Set("Access-Control-Expose-Headers", "*")
 				}
-				if r.Method == "OPTIONS" {
+				if preflight {
 					// CORS preflight requests are returned empty
 					w.WriteHeader(http.StatusNoContent)
 					return nil

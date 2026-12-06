@@ -178,6 +178,7 @@ func TestFrame_NilWrites(t *testing.T) {
 		f.SetBaggage("name", "value")
 		f.SetLanguages("en", "fr")
 		f.SetLocality("az1.dc2.west.us")
+		f.SetClientIP("2001:db8::1")
 		err := f.SetActor(map[string]any{"sub": "harry"})
 		assert.NoError(err)
 		err = f.SetToken(token)
@@ -191,28 +192,29 @@ func TestFrame_NilWrites(t *testing.T) {
 		assert.Zero(f.TimeBudget())
 		assert.Equal("", f.Baggage("name"))
 		assert.Len(f.Languages(), 0)
+		assert.Equal("", f.ClientIP())
 		ok, err := f.ParseActor(&map[string]any{})
 		assert.NoError(err)
 		assert.False(ok)
 	}
 }
 
-func TestFrame_XForwarded(t *testing.T) {
+func TestFrame_ClientIP(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
 	httpRequest, err := http.NewRequest("GET", "https://www.example.com", nil)
 	assert.NoError(err)
 	frame := Of(httpRequest)
-	assert.Equal("", frame.XForwardedBaseURL())
+	assert.Equal("", frame.ClientIP())
 
-	httpRequest.Header.Set("X-Forwarded-Proto", "https")
-	httpRequest.Header.Set("X-Forwarded-Host", "www.proxy.com")
-	httpRequest.Header.Set("X-Forwarded-Prefix", "/example")
-	assert.Equal("https://www.proxy.com/example", frame.XForwardedBaseURL())
+	frame.SetClientIP("2001:db8::1")
+	assert.Equal("2001:db8::1", frame.ClientIP())
+	assert.Equal("2001:db8::1", httpRequest.Header.Get("Microbus-Client-Ip"))
 
-	httpRequest.Header.Set("X-Forwarded-Prefix", "/example/")
-	assert.Equal("https://www.proxy.com/example", frame.XForwardedBaseURL())
+	frame.SetClientIP("")
+	assert.Equal("", frame.ClientIP())
+	assert.Len(httpRequest.Header.Values("Microbus-Client-Ip"), 0)
 }
 
 func TestFrame_Languages(t *testing.T) {

@@ -542,3 +542,30 @@ func TestRender_DV8ParamConstraints(t *testing.T) {
 	importItems := importIn["items"].(map[string]any)
 	assert.Expect(importItems["minLength"], float64(1)) // each len>0
 }
+
+func TestRender_ServerURL(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// Relative by default
+	doc := Render(&Service{ServiceName: "my.service"})
+	if assert.Len(doc.Servers, 1) {
+		assert.Equal("/", doc.Servers[0].URL)
+	}
+
+	// A RemoteURI the caller sets is cut at the service's own path segment
+	doc = Render(&Service{ServiceName: "my.service", RemoteURI: "https://app.example/my.service/openapi.json"})
+	if assert.Len(doc.Servers, 1) {
+		assert.Equal("https://app.example/", doc.Servers[0].URL)
+	}
+	doc = Render(&Service{ServiceName: "my.service", RemoteURI: "https://app.example/app/my.service:444/x"})
+	if assert.Len(doc.Servers, 1) {
+		assert.Equal("https://app.example/app/", doc.Servers[0].URL)
+	}
+
+	// A RemoteURI that does not name the service leaves the relative default
+	doc = Render(&Service{ServiceName: "my.service", RemoteURI: "https://app.example/other/path"})
+	if assert.Len(doc.Servers, 1) {
+		assert.Equal("/", doc.Servers[0].URL)
+	}
+}

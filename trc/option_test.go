@@ -17,11 +17,16 @@ limitations under the License.
 package trc
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestTrc_RequestAttributesExcludeHeadersAndQuery(t *testing.T) {
@@ -54,4 +59,53 @@ func TestTrc_RequestAttributesExcludeHeadersAndQuery(t *testing.T) {
 		assert.NotContains(value, "secret")
 		assert.NotContains(value, "hunter2")
 	}
+}
+
+func TestTrc_AddressAttributes(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	byKey := func(attrs []attribute.KeyValue) map[string]string {
+		m := map[string]string{}
+		for _, kv := range attrs {
+			m[string(kv.Key)] = kv.Value.Emit()
+		}
+		return m
+	}
+
+	assert.Equal(map[string]string{"client.address": "192.0.2.1"}, byKey(addressAttributes("client", "192.0.2.1")))
+	assert.Equal(map[string]string{"client.address": "2001:db8::1"}, byKey(addressAttributes("client", "2001:db8::1")))
+	assert.Equal(map[string]string{"client.address": "::1"}, byKey(addressAttributes("client", "[::1]")))
+	assert.Equal(
+		map[string]string{"client.address": "192.0.2.1", "client.port": "52345"},
+		byKey(addressAttributes("client", "192.0.2.1:52345")),
+	)
+	assert.Equal(
+		map[string]string{"network.peer.address": "2001:db8::1", "network.peer.port": "443"},
+		byKey(addressAttributes("network.peer", "[2001:db8::1]:443")),
+	)
+	assert.Len(addressAttributes("client", ""), 0)
+}
+
+func TestTrc_PeerAddressAndClientIP(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	recorder := tracetest.NewSpanRecorder()
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+	_, span := tracer.Start(context.Background(), "request",
+		trace.SpanStartOption(PeerAddress("[2001:db8::1]:52345")),
+	)
+	NewSpan(span).SetClientIP("192.0.2.1")
+	span.End()
+
+	attrs := map[string]string{}
+	for _, kv := range recorder.Ended()[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value.Emit()
+	}
+	assert.Equal("2001:db8::1", attrs["network.peer.address"])
+	assert.Equal("52345", attrs["network.peer.port"])
+	assert.Equal("192.0.2.1", attrs["client.address"])
+	_, hasPort := attrs["client.port"]
+	assert.False(hasPort)
 }

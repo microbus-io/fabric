@@ -98,12 +98,12 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	}
 	outboundFrame := frame.Of(req.Header)
 
-	// Copy X-Forwarded headers (set by ingress proxy), baggage, actor, and Accept-Language headers
+	// Copy baggage, the actor, the client IP, and the Accept-Language header
 	for k, vv := range inboundFrame.Header() {
-		if strings.HasPrefix(k, "X-Forwarded-") ||
-			strings.HasPrefix(k, frame.HeaderBaggagePrefix) ||
+		if strings.HasPrefix(k, frame.HeaderBaggagePrefix) ||
 			k == "Accept-Language" ||
-			k == frame.HeaderActor {
+			k == frame.HeaderActor ||
+			k == frame.HeaderClientIP {
 			for _, v := range vv {
 				outboundFrame.Header().Add(k, v)
 			}

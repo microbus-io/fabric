@@ -48,7 +48,8 @@ func Render(s *Service) *Document {
 		},
 		Servers: []*Server{
 			{
-				URL: "https://localhost/",
+				// Relative to the document, which the ingress serves from its root
+				URL: "/",
 			},
 		},
 	}

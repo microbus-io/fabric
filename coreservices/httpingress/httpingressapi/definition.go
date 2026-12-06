@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 384
+const Version = 386
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -88,8 +88,12 @@ A listed origin is reflected in Access-Control-Allow-Origin along with Access-Co
 permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
 The wildcard origin is rejected: combining any-origin with credentials is the classic CORS vulnerability,
 and this config exists to make it inexpressible.
-When both origin lists are empty (the default), Access-Control-Allow-Origin is pinned to the request's
-own scheme://host, which permits only same-origin browser reads.
+When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
+browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
+page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
+host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
+request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
+need.
 */
 var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOrigins
 	Value:    string(""),
@@ -100,8 +104,12 @@ var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOr
 AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 requests, or * to allow all origins. The browser blocks credentials for these origins, which is the
 correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
-When both origin lists are empty (the default), Access-Control-Allow-Origin is pinned to the request's
-own scheme://host, which permits only same-origin browser reads.
+When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
+browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
+page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
+host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
+request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
+need.
 */
 var AllowedUncredentialedOrigins = define.Config{ // MARKER: AllowedUncredentialedOrigins
 	Value:    string(""),
@@ -109,17 +117,31 @@ var AllowedUncredentialedOrigins = define.Config{ // MARKER: AllowedUncredential
 }
 
 /*
-TrustedProxyHops is the number of trusted reverse proxies (CDN, load balancer) between the internet and the ingress.
-When 0 (the default), the ingress is assumed to face the internet directly: all inbound X-Forwarded headers are
-ignored and rewritten from the actual request, so clients cannot spoof their address or origin. When N or more,
-the last N entries of X-Forwarded-For and the proxy-authored X-Forwarded-Host, -Proto and -Prefix are trusted,
-and any untrusted remainder is discarded. In all cases the ingress forwards a single sanitized set of X-Forwarded
-headers downstream, so microservices never apply trust logic themselves.
+AllowedHosts is a list of the hostnames the ingress serves, separated by commas or whitespace, such as
+app.example.com or *.example.com, or * for any hostname. A request addressed to another hostname is refused with 421.
+A request addressed to an IP address, or with no Host, is always allowed. It is required in the LAB and PROD
+deployments, where the ingress refuses to start without a usable entry, and an empty value applied while running
+serves no hostname, only IP addresses. When empty, the ingress serves only localhost and *.localhost in LOCAL, and
+any hostname in TESTING. A scheme, port or path in an entry is ignored, and an entry that names no hostname is
+skipped with a warning.
 */
-var TrustedProxyHops = define.Config{ // MARKER: TrustedProxyHops
-	Value:      int(0),
-	Default:    "0",
-	Validation: "int [0,32]",
+var AllowedHosts = define.Config{ // MARKER: AllowedHosts
+	Value:    string(""),
+	Callback: true,
+}
+
+/*
+TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies (CDN, load balancer) in front of
+the ingress, separated by commas or whitespace, such as 203.0.113.7 or 10.0.0.0/24. It is used only to attribute a
+request to its client IP. A request from a listed proxy is attributed to the first address in its X-Forwarded-For,
+read from the right, that is not listed, or to no client when none can be verified. Any other request is attributed
+to the address that connected to the ingress. Each listed proxy must append the address it observed to
+X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with
+a warning.
+*/
+var TrustedProxies = define.Config{ // MARKER: TrustedProxies
+	Value:    string(""),
+	Callback: true,
 }
 
 /*

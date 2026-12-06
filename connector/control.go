@@ -94,7 +94,6 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 		ServiceName: c.hostname,
 		Description: c.description,
 		Version:     c.version,
-		RemoteURI:   frame.Of(r).XForwardedFullURL(),
 	}
 	// Only subs on the bus are documented. This excludes manual subs registered via
 	// sub.Manual() that haven't yet been activated via ActivateSubscription -

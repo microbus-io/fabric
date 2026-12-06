@@ -47,6 +47,7 @@ const (
 	HeaderFragment      = HeaderPrefix + "Fragment"
 	HeaderLocality      = HeaderPrefix + "Locality"
 	HeaderActor         = HeaderPrefix + "Actor"
+	HeaderClientIP      = HeaderPrefix + "Client-Ip"
 
 	OpCodeError    = "Err"
 	OpCodeAck      = "Ack"
@@ -155,35 +156,17 @@ func (f Frame) Header() http.Header {
 	return f.h
 }
 
-// XForwardedBaseURL returns the amalgamated headers X-Forwarded-Proto, -Host and -Prefix, without a trailing slash.
-// The empty string is returned if the headers are not present.
-func (f Frame) XForwardedBaseURL() string {
-	proto := f.Header().Get("X-Forwarded-Proto")
-	host := f.Header().Get("X-Forwarded-Host")
-	prefix := f.Header().Get("X-Forwarded-Prefix")
-	if host == "" {
-		return strings.TrimRight(prefix, "/")
-	}
-	if proto == "" {
-		return strings.TrimRight("//"+host+prefix, "/")
-	}
-	return strings.TrimRight(proto+"://"+host+prefix, "/")
+// ClientIP is the IP address of the client of the request that the HTTP ingress proxy received, without a port.
+// It is empty when the request did not come through the ingress, or when the ingress could not verify the client
+// behind its trusted proxies. Any microservice in the call chain can set it on the calls it makes, so it suits
+// attribution, not authentication.
+func (f Frame) ClientIP() string {
+	return f.h.Get(HeaderClientIP)
 }
 
-// XForwardedFullURL returns the amalgamated headers X-Forwarded-Proto, -Host, -Prefix and -Path, without a trailing slash.
-// The empty string is returned if the headers are not present.
-func (f Frame) XForwardedFullURL() string {
-	proto := f.Header().Get("X-Forwarded-Proto")
-	host := f.Header().Get("X-Forwarded-Host")
-	prefix := f.Header().Get("X-Forwarded-Prefix")
-	path := f.Header().Get("X-Forwarded-Path")
-	if host == "" {
-		return strings.TrimRight(prefix+path, "/")
-	}
-	if proto == "" {
-		return strings.TrimRight("//"+host+prefix+path, "/")
-	}
-	return strings.TrimRight(proto+"://"+host+prefix+path, "/")
+// SetClientIP sets the IP address of the client, without a port. An empty value clears it.
+func (f Frame) SetClientIP(ip string) {
+	f.Set(HeaderClientIP, ip)
 }
 
 // OpCode indicates the type of the control message.
