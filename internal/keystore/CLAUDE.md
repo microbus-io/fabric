@@ -69,4 +69,5 @@ verified. A JWKS request carrying it would make the token service's connector ve
 kid, fetch its own JWKS with the same token, looping until the call-depth limit.
 
 The fetch's in-flight state is released on every exit: when it completes, when the fetcher panics (the panic is
-recovered and recorded as the fetch's error), and when the launcher refuses to start it, as `Go` does during shutdown.
+recovered and recorded as the fetch's error), and when the launcher refuses to start it, as `Go` does once the
+connector's lifetime context is cancelled.

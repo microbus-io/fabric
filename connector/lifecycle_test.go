@@ -373,6 +373,53 @@ func TestConnector_GoGracefulShutdown(t *testing.T) {
 	assert.True(done300)
 }
 
+func TestConnector_GoDuringShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("go.during.shutdown.connector")
+	var done atomic.Bool
+	var launchErr error
+	con.SetOnShutdown(func(ctx context.Context) error {
+		launchErr = con.Go(ctx, func(ctx context.Context) (err error) {
+			time.Sleep(200 * time.Millisecond)
+			done.Store(true)
+			return nil
+		})
+		return nil
+	})
+	lateErr := make(chan error, 1)
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	con.Go(ctx, func(ctx context.Context) (err error) {
+		<-ctx.Done() // The lifetime context is cancelled after the soft drain
+		lateErr <- con.Go(ctx, func(ctx context.Context) (err error) { return nil })
+		return nil
+	})
+
+	shutdownCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+
+	// A goroutine launched in OnShutdown is waited for by the drain
+	assert.NoError(launchErr)
+	assert.True(done.Load())
+	// A launch after the lifetime context is cancelled is refused
+	select {
+	case err = <-lateErr:
+		assert.Error(err)
+	default:
+		t.Error("late launch did not run")
+	}
+	// A launch after shutdown is refused
+	err = con.Go(ctx, func(ctx context.Context) (err error) { return nil })
+	assert.Error(err)
+}
+
 func TestConnector_Parallel(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

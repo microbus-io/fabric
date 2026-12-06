@@ -577,9 +577,14 @@ func (c *Connector) captureInitErr(err error) error {
 // Go launches a goroutine in the lifetime context of the microservice.
 // Errors and panics are automatically captured and logged.
 // On shutdown, the microservice will attempt to gracefully end a pending goroutine before termination.
+// Go may be called while the microservice is starting up, started, or shutting down until its lifetime context is
+// cancelled, which includes OnShutdown.
 func (c *Connector) Go(ctx context.Context, f func(ctx context.Context) (err error)) error {
-	if !c.isPhase(startedUp, startingUp) {
+	if !c.isPhase(startedUp, startingUp, shuttingDown) {
 		return errors.New("not started")
+	}
+	if c.isPhase(shuttingDown) && c.Lifetime().Err() != nil {
+		return errors.New("shut down")
 	}
 	c.pendingOps.Add(1)
 	subCtx := frame.ContextWithClonedFrameOf(c.Lifetime(), ctx)        // Copy the original frame headers

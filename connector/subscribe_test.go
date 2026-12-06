@@ -1626,6 +1626,58 @@ func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
 	}
 }
 
+// TestConnector_ActorKeyFetchDuringShutdown verifies that an actor key that is not cached can still be fetched in
+// OnShutdown, while the connector is shutting down.
+func TestConnector_ActorKeyFetchDuringShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	pubKey, _, err := ed25519.GenerateKey(rand.Reader)
+	if !assert.NoError(err) {
+		return
+	}
+	hash := sha256.Sum256(pubKey)
+	kid := base64.RawURLEncoding.EncodeToString(hash[:8])
+
+	issuer := New("bearer.token.core")
+	issuer.Subscribe("JWKS",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Set("Content-Type", "application/json")
+			return json.NewEncoder(w).Encode(map[string]any{
+				"keys": []map[string]any{{
+					"kty": "OKP",
+					"crv": "Ed25519",
+					"x":   base64.RawURLEncoding.EncodeToString(pubKey),
+					"kid": kid,
+				}},
+				"maxAgeSeconds": 60,
+			})
+		},
+		sub.At("GET", ":888/jwks"),
+		sub.Web(),
+	)
+	var fetchErr error
+	con := New("actor.key.fetch.during.shutdown.connector")
+	con.SetOnShutdown(func(ctx context.Context) error {
+		_, fetchErr = con.actorKeys.Key(ctx, "bearer.token.core", kid)
+		return nil
+	})
+
+	err = issuer.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer issuer.Shutdown(ctx)
+	err = con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	assert.NoError(fetchErr)
+}
+
 // TestConnector_ActorPinnedIssuer verifies that the JWKS-pinning gate rejects tokens
 // whose iss claim points at a hostname that is not on the framework's pinned-issuer list,
 // even when the token would otherwise be syntactically valid and signed correctly. The

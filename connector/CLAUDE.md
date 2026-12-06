@@ -518,6 +518,20 @@ transports agree.
 
 `c.Go(ctx, fn)` clones the *frame* of `ctx` (so baggage and actor flow), copies the trace span, but parents the new goroutine on `c.Lifetime()` rather than `ctx`. The goroutine therefore outlives the originating request but is cancelled by Shutdown. `Parallel` follows the same accounting via `pendingOps` so the shutdown drain waits for it.
 
+`Go` is for work that finishes. A loop that runs for the microservice's lifetime belongs on a goroutine of its own,
+on a context derived from `c.Lifetime()`, that `OnShutdown` cancels and waits for: launched with `Go`, it is counted
+in `pendingOps`, so the soft drain waits out its whole partition for a loop that never ends.
+
+`Go` launches while the connector is starting up, started, or shutting down until the lifetime context is cancelled.
+`OnShutdown` and the soft drain both come before that cancellation, and a goroutine launched during either is counted
+in `pendingOps`, so the drain waits for it as it does for requests in flight. Both key stores launch their fetches
+with `Go`, so this is also what lets a request served during `OnShutdown` or the soft drain fetch a key that is not
+cached (`TestConnector_ActorKeyFetchDuringShutdown`). Once the lifetime context is cancelled, `Go` refuses: the
+goroutine would start on a cancelled context, and one launched after the hard drain would never be waited for. A
+launch from a request or from a goroutine of `Go` cannot slip past the drains, because its caller is itself counted
+and keeps the drain from finishing while it runs. Only a caller outside `pendingOps`, such as a bare goroutine, can
+check the lifetime context just before it is cancelled and launch a goroutine that the drains miss.
+
 ### `:888` control surface
 
 Control endpoints subscribe twice: once on the connector's own host, once mirrored on `//all<route>` (e.g. `//all:888/ping`) so they are reachable via the broadcast hostname `all`. The mirror preserves the port - only the hostname segment is replaced. The OpenAPI handler skips the `//all` mirror entries when rendering the document because they are not separate operations.
