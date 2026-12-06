@@ -298,6 +298,37 @@ func TestPub_RelativeURL(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal("GET", httpReq.Method)
 	assert.Equal("/path/another-file", httpReq.URL.Path)
+
+	base := "https://www.example.com:444/path/to/file"
+	allowed := map[string]string{
+		"":              "https://www.example.com:444/path/to/file",
+		"?a=1":          "https://www.example.com:444/path/to/file?a=1",
+		"#frag":         "https://www.example.com:444/path/to/file#frag",
+		"another-file":  "https://www.example.com:444/path/to/another-file",
+		"/root?a=1":     "https://www.example.com:444/root?a=1",
+		"../../../../x": "https://www.example.com:444/x",
+		"///x":          "https://www.example.com:444///x",
+	}
+	for relative, expected := range allowed {
+		req, err := NewRequest(GET(base), RelativeURL(relative))
+		if assert.NoError(err, "%q", relative) {
+			assert.Equal(expected, req.URL, "%q", relative)
+		}
+	}
+	refused := []string{
+		"https://other.example/x",
+		"http://www.example.com:444/path",
+		"//other.example/x",
+		"//other.example:666/x",
+		"//www.example.com:666/path/to/file",
+		"//:666/x",
+		"//user@/x",
+		"mailto:someone",
+	}
+	for _, relative := range refused {
+		_, err := NewRequest(GET(base), RelativeURL(relative))
+		assert.Error(err, "%q", relative)
+	}
 }
 
 func TestPub_FillPathArguments(t *testing.T) {

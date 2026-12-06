@@ -211,17 +211,13 @@ func TestHello_Echo(t *testing.T) { // MARKER: Echo
 		}
 	})
 
-	t.Run("get_with_absolute_url", func(t *testing.T) {
+	t.Run("absolute_url_refused", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res, err := client.Echo(ctx, "GET", "https://"+svc.Hostname()+"/echo?arg=12345", nil)
-		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
-			body, err := io.ReadAll(res.Body)
-			if assert.NoError(err) {
-				assert.Equal("text/plain", res.Header.Get("Content-Type"))
-				assert.True(strings.HasPrefix(string(body), "GET /echo?arg=12345 "))
-			}
-		}
+		_, err := client.Echo(ctx, "GET", "https://"+svc.Hostname()+"/echo?arg=12345", nil)
+		assert.Error(err)
+		_, err = client.Echo(ctx, "GET", "//"+svc.Hostname()+"/echo?arg=12345", nil)
+		assert.Error(err)
 	})
 
 	t.Run("post_with_form_data", func(t *testing.T) {

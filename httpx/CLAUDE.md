@@ -210,6 +210,14 @@ that value alone. `TestHttpx_DeepObjectValueParsing` bounds the calls to a type'
 
 Unnamed path arguments - bare `{}` - are auto-named `path1`, `path2`, ... in left-to-right declaration order. Greedy arguments `{name...}` capture the entire path tail.
 
+### `JoinHostAndPath` lets the route's port override the host's
+
+The host may carry a port, as when a generated client's `ForHost` names one. A route with a port of its own (`:444/x`)
+replaces the host's port rather than being appended to it, as a route with a host of its own (`//other.host/x`)
+replaces the host. The route's port is where the endpoint subscribes and what `gencreds` grants, so the declared route
+wins, and the host's port applies only to a route that names none. The copy of the function in `define` follows the
+same rule.
+
 ### `FillPathArguments` and `ResolveURL` unescape `{` and `}`
 
 `url.Parse` percent-encodes braces (`{` → `%7B`, `}` → `%7D`), which is correct for arbitrary URLs but breaks Microbus's parameterized-route format. `ResolveURL` does a post-pass `ReplaceAll` to restore the literal braces. `FillPathArguments` lifts query-string values into matching `{name}` placeholders before publishing - so a client can pass path args as either part of the URL or as query args, and the framework normalizes.

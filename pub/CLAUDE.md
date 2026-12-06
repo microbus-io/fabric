@@ -24,3 +24,24 @@ can opt out with `bytes.Clone` at its own cost.
 
 The receiving side has the matching rule: `httpx.BodyReader.Bytes()` may be shared with the sender and with other
 recipients, and must not be modified (`httpx/CLAUDE.md`).
+
+### `RelativeURL` changes only the path, query and fragment
+
+`RelativeURL` refuses a reference with a scheme or an authority, such as `https://other.host/x` or
+`//other.host:666/x`, though RFC 3986 resolution would follow one to another host or port. Every generated web client
+passes its `relativeURL` argument through it, and that argument is a value at run time, often taken from a request,
+while the endpoint's host and port come from its declared route. `gencreds` grants a microservice `PUB` rights for the
+hosts and ports its code names, read from routes and from literal `ForHost` arguments, so a call that a relative URL
+sends elsewhere is outside the grant. Across processes the broker denies it. Between microservices in one process the
+short-circuit transport never reaches the broker, and the call goes through. The same code would then work or fail
+depending on where its target is deployed, and a caller that forwards a relative URL it was given could be steered to
+any microservice in its process, on any port, including `:888` and `:666`, which the ingress firewall blocks. A call
+to another host goes through `ForHost`, which `gencreds` reads.
+
+The check is on the reference, not on where it resolves, so a full URL that names the request's own host is refused
+too. One rule that needs no comparison is easier to state and to rely on, and such a call can drop the host.
+
+The path stays open. A changed path also leaves the grant, since `gencreds` pins a route's path apart from its path
+arguments, but it stays on the same host and port, and so reaches another endpoint of the same trust tier, which its
+own required claims still protect. Holding the path to the route's pattern would close that as well, at the cost of
+matching every relative URL against the route.

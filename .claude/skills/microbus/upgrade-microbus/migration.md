@@ -34,6 +34,7 @@ and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration 
 an error with its `yield` (9), and needs a column added to the foreman's existing databases (10).
 `Application.AddAndStartup` is removed (11), and so are the distributed cache's `SetOffloadDuration` and
 `OffloadDuration` (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13).
+A web client's relative URL may no longer name a scheme or host (14).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -400,3 +401,26 @@ fi
 The script creates `AGENTS.md` if the project has none, and otherwise keeps its content below the new line. It writes
 through a symlink rather than replacing it, so a project whose `AGENTS.md` links to `CLAUDE.md` gets the line at the
 top of `CLAUDE.md`.
+
+### 14. Pass Only a Path and Query as a Web Client's Relative URL (Grep-Guided)
+
+A generated web client's `relativeURL` argument, and `pub.RelativeURL`, now refuse a URL with a scheme or a host,
+such as `https://other.host/x` or `//other.host:444/x`: the call returns an error. The code still compiles, so
+`go vet` does not catch it. Find the calls that may pass one, as a literal or built in code:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\(ctx, *("[A-Z]+", *)?"(https?:)?//|pub\.RelativeURL\(' . | grep -v '/client.go:'
+```
+
+A match on the connector's own `GET`, `POST`, `Request` or `Publish`, or on a `pub.URL`, `pub.GET` or similar option,
+takes a full URL and is unrelated: leave it. For each call of a web client method, rewrite the URL by what it named:
+
+- **The endpoint's own host and port:** drop the scheme and host, and keep the path and query, e.g.
+  `client.MyWeb(ctx, "https://my.host/my-web?x=1")` becomes `client.MyWeb(ctx, "/my-web?x=1")`.
+- **Another host:** move the host to `ForHost`, e.g. `client.MyWeb(ctx, "https://other.host/my-web?x=1")` becomes
+  `client.ForHost("other.host").MyWeb(ctx, "/my-web?x=1")`.
+- **Another port:** that is another endpoint. Call it through its own client method, or with `svc.Request` and a full
+  `pub.URL`.
+
+The grep cannot see a URL that arrives in a variable. Ask the user whether any web client call takes its relative URL
+from input, such as a request or a config, that may hold a full URL, and rewrite those the same way.

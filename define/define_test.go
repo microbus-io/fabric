@@ -25,7 +25,10 @@ import (
 // TestURL_MatchesHttpx pins joinHostAndPath to httpx.JoinHostAndPath, guarding the verbatim copy
 // against drift. The define package itself must not import httpx; the test may.
 func TestURL_MatchesHttpx(t *testing.T) {
-	host := "svc.example"
+	hosts := []string{
+		"svc.example",
+		"svc.example:1234",
+	}
 	routes := []string{
 		"",
 		":443/my-func",
@@ -36,11 +39,13 @@ func TestURL_MatchesHttpx(t *testing.T) {
 		"path/no/slash",
 		"https://external.example/x",
 	}
-	for _, route := range routes {
-		got := Function{Host: host, Route: route}.URL()
-		want := httpx.JoinHostAndPath(host, route)
-		if got != want {
-			t.Errorf("route %q: URL()=%q, httpx=%q", route, got, want)
+	for _, host := range hosts {
+		for _, route := range routes {
+			got := Function{Host: host, Route: route}.URL()
+			want := httpx.JoinHostAndPath(host, route)
+			if got != want {
+				t.Errorf("host %q, route %q: URL()=%q, httpx=%q", host, route, got, want)
+			}
 		}
 	}
 }

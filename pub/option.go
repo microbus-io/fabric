@@ -61,8 +61,16 @@ func URL(url string) Option {
 }
 
 // RelativeURL sets the URL of the request in relation to one already set earlier.
+// It may change the path, query and fragment, but not the scheme, host or port.
 func RelativeURL(relative string) Option {
 	return func(req *Request) error {
+		ref, err := url.Parse(relative)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		if ref.Scheme != "" || ref.Host != "" || ref.User != nil {
+			return errors.New("relative URL '%s' may not name a scheme or host", relative)
+		}
 		resolved, err := httpx.ResolveURL(req.URL, relative)
 		if err != nil {
 			return errors.Trace(err)

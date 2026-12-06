@@ -26,7 +26,8 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// JoinHostAndPath combines the route with a hostname.
+// JoinHostAndPath combines the route with a hostname, which may include a port.
+// A port or host in the route overrides that of the hostname.
 func JoinHostAndPath(host string, route string) string {
 	if route == "" {
 		// (empty)
@@ -34,6 +35,9 @@ func JoinHostAndPath(host string, route string) string {
 	}
 	if strings.HasPrefix(route, ":") {
 		// :1080/path
+		if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") {
+			host = host[:i]
+		}
 		return "https://" + host + route
 	}
 	if strings.HasPrefix(route, "//") {

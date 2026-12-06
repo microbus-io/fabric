@@ -169,6 +169,9 @@ func joinHostAndPath(host string, route string) string {
 	}
 	if strings.HasPrefix(route, ":") {
 		// :1080/path
+		if i := strings.LastIndex(host, ":"); i >= 0 && !strings.Contains(host[i:], "]") {
+			host = host[:i]
+		}
 		return "https://" + host + route
 	}
 	if strings.HasPrefix(route, "//") {
