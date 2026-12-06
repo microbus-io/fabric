@@ -31,7 +31,7 @@ const Hostname = "login.example"
 const Name = "Login"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 93
+const Version = 94
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Login microservice demonstrates usage of authentication and authorization.`

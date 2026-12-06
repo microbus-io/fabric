@@ -104,6 +104,38 @@ func TestLogin_Login(t *testing.T) { // MARKER: Login
 			assert.True(found, "Expected Authorization cookie to be set with JWT token")
 		}
 	})
+
+	t.Run("redirect_to_local_src_only", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		login := func(src string) (location string) {
+			formData := url.Values{
+				"u":   {"manager@example.com"},
+				"p":   {"password"},
+				"l":   {"Login"},
+				"src": {src},
+			}
+			res, err := client.Login(ctx, "POST", "", formData)
+			if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusTemporaryRedirect) {
+				return res.Header.Get("Location")
+			}
+			return ""
+		}
+		assert.Equal("/login.example/manager-only?x=1", login("/login.example/manager-only?x=1"))
+		for _, src := range []string{
+			"",
+			"https://evil.example/x",
+			"//evil.example/x",
+			"/\\evil.example/x",
+			"\\\\evil.example/x",
+			"/\t/evil.example/x",
+			"/\n/evil.example/x",
+			"evil.example/x",
+		} {
+			location := login(src)
+			assert.True(strings.HasSuffix(location, "/welcome"), "%q redirected to %q", src, location)
+		}
+	})
 }
 
 func TestLogin_Logout(t *testing.T) { // MARKER: Logout

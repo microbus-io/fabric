@@ -19,7 +19,7 @@ Three hardcoded users, all with password `"password"`:
 
 Five web handler endpoints:
 
-- `Login` on `ANY /login` - renders `resources/login.html` (template with fields `U`, `P`, `Src`, `Denied`). On POST with valid credentials, calls `bearertokenapi.NewClient(svc).Mint(ctx, claims)` with `sub` and `roles` claims, sets the JWT as an `HttpOnly` cookie named `"Authorization"` (expiry derived from the JWT's `exp` claim via `jwt.Parse`), then redirects. If a `?src=` param was provided and does not contain `"://"`, redirects to `src`; otherwise redirects to the externalized `Welcome` URL via `svc.ExternalizeURL(ctx, loginapi.Welcome.URL())`. On failed login, re-renders the form with `Denied: true`.
+- `Login` on `ANY /login` - renders `resources/login.html` (template with fields `U`, `P`, `Src`, `Denied`). On POST with valid credentials, calls `bearertokenapi.NewClient(svc).Mint(ctx, claims)` with `sub` and `roles` claims, sets the JWT as an `HttpOnly` cookie named `"Authorization"` (expiry derived from the JWT's `exp` claim via `jwt.Parse`), then redirects. If a `?src=` param was provided and is a local path (`isLocalPath`: starts with a single `/`, not `//`, and contains no backslash, tab, newline or carriage return), redirects to `src`; otherwise redirects to the externalized `Welcome` URL via `svc.ExternalizeURL(ctx, loginapi.Welcome.URL())`. On failed login, re-renders the form with `Denied: true`.
 
 - `Logout` on `ANY /logout` - clears the `Authorization` cookie by setting `MaxAge: -1`, then redirects to the externalized `Login` URL.
 

@@ -107,8 +107,8 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 		}
 		http.SetCookie(w, cookie)
 		// Redirect
-		if src != "" && !strings.Contains(src, "://") {
-			// Redirect to the page where they user was denied
+		if isLocalPath(src) {
+			// Redirect to the page where the user was denied
 			http.Redirect(w, r, src, http.StatusTemporaryRedirect)
 		} else {
 			// Redirect to Welcome page by default
@@ -136,6 +136,15 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 		return errors.Trace(err)
 	}
 	return nil
+}
+
+// isLocalPath reports whether src is a path on this site that a browser cannot read as another site, as it does
+// //host, /\host or /\t/host.
+func isLocalPath(src string) bool {
+	if !strings.HasPrefix(src, "/") || strings.HasPrefix(src, "//") {
+		return false
+	}
+	return !strings.ContainsAny(src, "\\\t\n\r")
 }
 
 /*
