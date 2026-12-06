@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/microbus-io/fabric/httpx"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -92,7 +93,7 @@ func Request(r *http.Request) Option {
 // attributesOfRequest populates an attribute array from the HTTP request.
 func attributesOfRequest(r *http.Request) []attribute.KeyValue {
 	// https://opentelemetry.io/docs/specs/semconv/http/http-spans/#http-server
-	portInt, _ := strconv.Atoi(r.URL.Port())
+	portInt, _ := strconv.Atoi(httpx.EffectivePort(r.URL))
 	attrs := []attribute.KeyValue{
 		attribute.String("http.method", r.Method),
 		attribute.String("url.scheme", r.URL.Scheme),

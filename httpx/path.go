@@ -75,7 +75,9 @@ func ResolveURL(base string, relative string) (resolved string, err error) {
 	return result, nil
 }
 
-// ParseURL returns a canonical version of the parsed URL with the scheme and port filled in if omitted.
+// ParseURL returns a canonical version of the parsed URL, with the scheme filled in if omitted and the scheme's
+// default port left out, as HTTP does: https://example.com:443/path becomes https://example.com/path.
+// Use [EffectivePort] to read the port of the canonical URL.
 // It performs syntactic checks only - rejecting backticks, malformed URL strings, and URLs that lack
 // a hostname - but does not enforce the Microbus identity rules. Callers that need an identity check
 // must call ValidateHostname (or the route equivalent) explicitly.
@@ -93,14 +95,28 @@ func ParseURL(rawURL string) (canonical *url.URL, err error) {
 	if parsed.Scheme == "" {
 		parsed.Scheme = "https"
 	}
-	if parsed.Port() == "" {
-		port := "443"
-		if parsed.Scheme == "http" {
-			port = "80"
-		}
-		parsed.Host += ":" + port
+	if port := parsed.Port(); port == "" || port == defaultPort(parsed.Scheme) {
+		// An empty port, as in example.com:, is the default port too
+		parsed.Host = strings.TrimSuffix(parsed.Host, ":"+port)
 	}
 	return parsed, nil
+}
+
+// EffectivePort returns the port of the URL, or the default port of its scheme if the URL names none:
+// 80 for http and 443 otherwise.
+func EffectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	return defaultPort(u.Scheme)
+}
+
+// defaultPort returns the default port of the scheme: 80 for http and 443 otherwise.
+func defaultPort(scheme string) string {
+	if strings.EqualFold(scheme, "http") {
+		return "80"
+	}
+	return "443"
 }
 
 // FillPathArguments transfers query arguments into path arguments, if present.

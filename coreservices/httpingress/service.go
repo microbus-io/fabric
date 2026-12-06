@@ -482,16 +482,6 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	handlerStartTime := time.Now()
 
 	// Fill in the gaps
-	port := ""
-	if p := strings.LastIndex(r.Host, ":"); p >= 0 {
-		port = r.Host[p+1:]
-	} else if r.TLS != nil {
-		r.Host += ":443"
-		port = "443"
-	} else {
-		r.Host += ":80"
-		port = "80"
-	}
 	r.URL.Host = r.Host
 	if r.TLS != nil {
 		r.URL.Scheme = "https"
@@ -501,6 +491,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/") {
 		r.URL.Path = "/" + r.URL.Path
 	}
+	port := httpx.EffectivePort(r.URL)
 
 	// OpenTelemetry: create the root span
 	var span trc.Span
@@ -597,12 +588,9 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 		return errors.Trace(err)
 	}
 	// Apply the internal-port firewall
-	port := 443
-	if u.Port() != "" {
-		port, err = strconv.Atoi(u.Port())
-		if err != nil {
-			return errors.New("", http.StatusNotFound)
-		}
+	port, err := strconv.Atoi(httpx.EffectivePort(u))
+	if err != nil {
+		return errors.New("", http.StatusNotFound)
 	}
 	if !svc.isInternalPortAllowed(port) {
 		return errors.New("", http.StatusNotFound)
@@ -863,7 +851,6 @@ func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 		return nil, errors.New("", http.StatusNotFound)
 	}
 	internalURL.Host = strings.ToLower(internalURL.Host)
-	internalURL.Host = strings.TrimSuffix(internalURL.Host, ":443")
 	return internalURL, nil
 }
 

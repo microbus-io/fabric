@@ -34,7 +34,8 @@ and requires a metric's `Kind` (6). `TimeBudget` and `Interval` become duration 
 an error with its `yield` (9), and needs a column added to the foreman's existing databases (10).
 `Application.AddAndStartup` is removed (11), and so are the distributed cache's `SetOffloadDuration` and
 `OffloadDuration` (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13).
-A web client's relative URL may no longer name a scheme or host (14).
+A web client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the
+default port (15).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -424,3 +425,22 @@ takes a full URL and is unrelated: leave it. For each call of a web client metho
 
 The grep cannot see a URL that arrives in a variable. Ask the user whether any web client call takes its relative URL
 from input, such as a request or a config, that may hold a full URL, and rewrite those the same way.
+
+### 15. Read a Request's Default Port With `httpx.EffectivePort` (Grep-Guided)
+
+A request's URL and `Host` no longer name the scheme's default port, as with any HTTP server: a handler of
+`https://my.host/x` sees `r.Host` as `my.host` rather than `my.host:443`, and `r.URL.Port()` as the empty string. A
+request to another port, such as `:444`, still names it. The HTTP ingress forwards the client's `Host` as it arrived,
+so `X-Forwarded-Host` no longer gains `:443` or `:80`. The code still compiles, so `go vet` does not catch it. Find the
+code that reads a port or expects a default port in a host:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\.Port\(\)|:(443|80)\b' . | grep -v 'Route: *"'
+```
+
+Leave a match that is unrelated, such as a comment or a port of a server the code listens on. For each other match:
+
+- **Code that reads a request's port** with `r.URL.Port()` and needs a number: read
+  `httpx.EffectivePort(r.URL)` instead, which returns `443` for `https` and `80` for `http` when the URL names none.
+- **Code that compares a host or URL** with `:443` or `:80` in it, such as a test asserting `r.Host` or
+  `r.URL.String()`: drop the default port from the expected value.

@@ -129,14 +129,15 @@ func NewSubscription(name string, defaultHost string, handler HTTPHandler, optio
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	if _, err := strconv.Atoi(u.Port()); err != nil {
+	port := httpx.EffectivePort(u)
+	if _, err := strconv.Atoi(port); err != nil {
 		return nil, errors.Trace(err)
 	}
 	if err := validatePathArgs(u.Path); err != nil {
 		return nil, errors.Trace(err)
 	}
 	s.Host = canonicalHost
-	s.Port = u.Port()
+	s.Port = port
 	s.Path = u.Path
 	return s, nil
 }

@@ -1262,7 +1262,7 @@ func TestConnector_SubscriptionNoLocalityWithID(t *testing.T) {
 	beta.Subscribe("ByID",
 		func(w http.ResponseWriter, r *http.Request) error {
 			// When targeting a microservice by its ID, locality-aware optimization should not kick in
-			assert.Equal(beta.id+".beta.subscription.no.locality.with.id.connector:443", r.Host)
+			assert.Equal(beta.id+".beta.subscription.no.locality.with.id.connector", r.Host)
 			return nil
 		},
 		sub.At("GET", "byid"),
@@ -1273,10 +1273,10 @@ func TestConnector_SubscriptionNoLocalityWithID(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) error {
 			// When targeting by host, locality-aware optimization should kick in after the first request
 			if first {
-				assert.Equal("beta.subscription.no.locality.with.id.connector:443", r.Host)
+				assert.Equal("beta.subscription.no.locality.with.id.connector", r.Host)
 				first = false
 			} else {
-				assert.Equal("loc-us-west-dc2-az1.beta.subscription.no.locality.with.id.connector:443", r.Host)
+				assert.Equal("loc-us-west-dc2-az1.beta.subscription.no.locality.with.id.connector", r.Host)
 			}
 			return nil
 		},

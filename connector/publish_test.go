@@ -2643,7 +2643,7 @@ func TestConnector_LocalityRetryBody(t *testing.T) {
 			defer beta.Shutdown(ctx)
 
 			// Prime the locality cache so the first attempt is addressed to the locality slot
-			alpha.localResponder.Store("https://"+betaHost+":443/echo", "us-west-dc2-az1")
+			alpha.localResponder.Store("https://"+betaHost+"/echo", "us-west-dc2-az1")
 
 			res, err := alpha.POST(ctx, "https://"+betaHost+"/echo", testCase.body())
 			assert.NoError(err)
@@ -2700,7 +2700,7 @@ func TestConnector_LocalityNoRetryOnHandlerNotFound(t *testing.T) {
 	defer beta.Shutdown(ctx)
 
 	// Prime the locality cache so the first attempt is addressed to the locality slot
-	cacheKey := "https://" + betaHost + ":443/find"
+	cacheKey := "https://" + betaHost + "/find"
 	alpha.localResponder.Store(cacheKey, "us-west-dc2-az1")
 
 	// The handler's own 404 is its answer, so it is returned without a retry at the original URL
@@ -2783,7 +2783,7 @@ func TestConnector_LocalityRetryIndependentBody(t *testing.T) {
 
 	// Prime the locality cache so the first attempt is addressed to the locality slot, and drop its ack so the
 	// sender retries at the original URL while the localized handler is still reading
-	alpha.localResponder.Store("https://"+betaHost+":443/read", "us-west-dc2-az1")
+	alpha.localResponder.Store("https://"+betaHost+"/read", "us-west-dc2-az1")
 	beta.seams.Inject(faultDropAck("Read"))
 
 	res, err := alpha.POST(ctx, "https://"+betaHost+"/read", payload)

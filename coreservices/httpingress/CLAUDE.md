@@ -113,9 +113,7 @@ rather than silently ignoring an operator's intended posture.
 
 Origins are compared as a browser writes them in the `Origin` header: the scheme and host in lowercase, with the
 scheme's default port omitted (`browserOrigin`). Configured origins are stored in that form, so
-`https://app.example:443` in the config matches the `https://app.example` a browser sends. This form differs from the
-framework's canonical URL, which always spells out the port, because on the bus the port selects the subject and the
-trust tier, while an origin is the browser's string, which CORS must reflect exactly as the browser sent it.
+`https://app.example:443` in the config matches the `https://app.example` a browser sends.
 
 Within the `Cors` middleware, header emission follows the credential mode. Uncredentialed responses use the true
 wildcards (`Allow-Methods: *`, `Allow-Headers: *, Authorization` - the `Authorization` header is carved out of the

@@ -175,6 +175,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 							sb.WriteString("\n")
 						}
 					}
+					fmt.Fprintf(&sb, "Host: %s\nURL: %s\n", r.Host, r.URL)
 					w.Write([]byte(sb.String()))
 					return nil
 				},
@@ -519,6 +520,35 @@ func TestHttpingress_Incoming(t *testing.T) {
 				assert.True(strings.Contains(body, "X-Forwarded-Proto: http\n"))
 				assert.True(strings.Contains(body, "X-Forwarded-For: "))
 				assert.True(strings.Contains(body, "X-Forwarded-Path: /forwarded.headers/ok"))
+				assert.True(strings.Contains(body, "Host: forwarded.headers\n"))
+				assert.True(strings.Contains(body, "URL: https://forwarded.headers/ok\n"))
+			}
+		}
+
+		// A Host that names no port is forwarded as the client sent it, without the scheme's default port
+		req, err = http.NewRequest("GET", "http://localhost:4040/forwarded.headers/ok", nil)
+		assert.NoError(err)
+		req.Host = "www.example.com"
+		res, err = httpClient.Do(req)
+		if assert.NoError(err) {
+			b, err := io.ReadAll(res.Body)
+			if assert.NoError(err) {
+				body := string(b)
+				assert.True(strings.Contains(body, "X-Forwarded-Host: www.example.com\n"))
+				assert.True(strings.Contains(body, "Host: forwarded.headers\n"))
+			}
+		}
+
+		// The default internal port is left out of the internal host and URL when the external path names it
+		req, err = http.NewRequest("GET", "http://localhost:4040/forwarded.headers:443/ok", nil)
+		assert.NoError(err)
+		res, err = httpClient.Do(req)
+		if assert.NoError(err) {
+			b, err := io.ReadAll(res.Body)
+			if assert.NoError(err) {
+				body := string(b)
+				assert.True(strings.Contains(body, "Host: forwarded.headers\n"))
+				assert.True(strings.Contains(body, "URL: https://forwarded.headers/ok\n"))
 			}
 		}
 

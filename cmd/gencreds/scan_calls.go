@@ -503,15 +503,20 @@ func parseInternalURL(s string) (host, port, path string, ok bool) {
 	default:
 		return "", "", "", false
 	}
-	pathStart := strings.IndexByte(rest, '/')
 	authority := rest
-	if pathStart >= 0 {
-		authority = rest[:pathStart]
-		path = rest[pathStart:]
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+		path = rest[end:]
+		if path[0] != '/' {
+			// A query or fragment with no path
+			path = "/" + path
+		}
 	}
 	if i := strings.IndexByte(authority, ':'); i >= 0 {
 		host = authority[:i]
-		port = authority[i+1:]
+		if authority[i+1:] != "" {
+			port = authority[i+1:]
+		}
 	} else {
 		host = authority
 	}

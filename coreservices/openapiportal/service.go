@@ -32,6 +32,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/openapiportal/openapiportalapi"
 	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/openapi"
 )
 
@@ -82,7 +83,7 @@ func (svc *Service) Document(w http.ResponseWriter, r *http.Request) (err error)
 // schemas + tags. Result is cached in DistribCache by (claims-digest, request-port).
 func (svc *Service) openAPIAggregate(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	reqPort := r.URL.Port()
+	reqPort := httpx.EffectivePort(r.URL)
 	cacheKey := "agg:" + claimsDigest(r) + ":" + reqPort
 	cache := svc.DistribCache()
 
@@ -228,7 +229,7 @@ func (svc *Service) Explorer(w http.ResponseWriter, r *http.Request) (err error)
 // exploreList multicasts to every service and renders a one-line summary per service.
 func (svc *Service) exploreList(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	reqPort := r.URL.Port()
+	reqPort := httpx.EffectivePort(r.URL)
 
 	var entries []*exploreSvc
 	for resp := range controlapi.NewMulticastClient(svc).ForHost("all").OpenAPI(ctx) {
@@ -317,7 +318,7 @@ type exploreResp struct {
 // then method.
 func (svc *Service) exploreHost(w http.ResponseWriter, r *http.Request, hostname string) error {
 	ctx := r.Context()
-	reqPort := r.URL.Port()
+	reqPort := httpx.EffectivePort(r.URL)
 
 	doc, status, err := controlapi.NewClient(svc).ForHost(hostname).OpenAPI(ctx)
 	if err != nil {

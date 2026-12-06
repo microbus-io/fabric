@@ -222,6 +222,23 @@ same rule.
 
 `url.Parse` percent-encodes braces (`{` → `%7B`, `}` → `%7D`), which is correct for arbitrary URLs but breaks Microbus's parameterized-route format. `ResolveURL` does a post-pass `ReplaceAll` to restore the literal braces. `FillPathArguments` lifts query-string values into matching `{name}` placeholders before publishing - so a client can pass path args as either part of the URL or as query args, and the framework normalizes.
 
+### `ParseURL` leaves out the scheme's default port
+
+The canonical URL names a port only when it is not the scheme's default: `https://example.com:443/x` canonicalizes to
+`https://example.com/x`, while `:444` and `:80` over `https` stay. HTTP does the same (RFC 9110, section 7.2): the
+`Host` header mirrors the URL's authority and omits the default port, as browsers and standard clients send it. The
+connector writes the canonical URL into the request line, so a handler sees the request as a standard HTTP server
+would show it, with `r.Host` and `r.URL` free of `:443`. The HTTP ingress likewise leaves the client's `Host` as it
+arrived, so `X-Forwarded-Host` carries it downstream unchanged.
+Stripping an explicit default port, rather than only declining to add one, keeps one canonical form per URL, which
+matters to anything keyed by it, such as the connector's locality cache. An empty port, as in `example.com:/x`, is
+stripped too, since HTTP reads it as the default (RFC 9110, section 4.2.3).
+
+Where a number is needed, `EffectivePort` supplies the default: the port segment of a NATS subject, a subscription's
+`Port`, `gencreds`' grants, the ingress's internal-port firewall, and the OpenAPI portal's port filter. A handler that
+reads `r.URL.Port()` gets the empty string for the default port, as it would behind `net/http`, and reads
+`EffectivePort(r.URL)` instead when it needs the number.
+
 ### `ParseURL` rejects backticks
 
 `ParseURL` rejects URLs containing the backtick character (`` ` ``) up front. The reason is that Go raw-string literals are delimited with backticks; allowing them inside URLs would mean a URL embedded in source code via a raw string could break the string boundary. Rejecting them is a small defense that lets Microbus URLs round-trip safely through Go raw strings without escaping concerns.

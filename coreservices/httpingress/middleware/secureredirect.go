@@ -21,16 +21,17 @@ import (
 	"strings"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/httpx"
 )
 
 // SecureRedirect returns a middleware that redirects requests from HTTP port :80 to HTTPS port :443, if appropriate.
 func SecureRedirect(isSecurePort443 func() bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
-			if r.TLS == nil && r.Method == "GET" && r.URL.Port() == "80" && isSecurePort443() {
+			if r.TLS == nil && r.Method == "GET" && httpx.EffectivePort(r.URL) == "80" && isSecurePort443() {
 				u := *r.URL
 				u.Scheme = "https"
-				u.Host, _, _ = strings.Cut(u.Host, ":")
+				u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())
 				s := u.String()
 				http.Redirect(w, r, s, http.StatusTemporaryRedirect)
 				return nil

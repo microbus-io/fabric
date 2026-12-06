@@ -101,14 +101,6 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	if err != nil {
 		return errors.Trace(err)
 	}
-	if req.URL.Port() == "" {
-		switch req.URL.Scheme {
-		case "https":
-			req.URL.Host += ":443"
-		case "http":
-			req.URL.Host += ":80"
-		}
-	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
 	req.Header.Set("Accept-Encoding", "br;q=1.0,deflate;q=0.8,gzip;q=0.6")
 	req = req.WithContext(ctx) // Attach the caller's context

@@ -52,14 +52,25 @@ func TestHttpx_ParseURLValid(t *testing.T) {
 
 	valid := map[string]string{
 		"https://example.com:123/path":         "https://example.com:123/path",
-		"https://example.com/path":             "https://example.com:443/path",
-		"https://example.com/":                 "https://example.com:443/",
-		"https://example.com":                  "https://example.com:443",
-		"https://example":                      "https://example:443",
-		"//example.com/path":                   "https://example.com:443/path",
-		"http://example.com/path":              "http://example.com:80/path",
-		"https://example.com/path/sub?q=1&m=2": "https://example.com:443/path/sub?q=1&m=2",
+		"https://example.com/path":             "https://example.com/path",
+		"https://example.com/":                 "https://example.com/",
+		"https://example.com":                  "https://example.com",
+		"https://example":                      "https://example",
+		"//example.com/path":                   "https://example.com/path",
+		"http://example.com/path":              "http://example.com/path",
+		"https://example.com/path/sub?q=1&m=2": "https://example.com/path/sub?q=1&m=2",
 		"https://example.com:123/0":            "https://example.com:123/0",
+		"https://example.com:443/path":         "https://example.com/path",
+		"//example.com:443/path":               "https://example.com/path",
+		"http://example.com:80/path":           "http://example.com/path",
+		"https://example.com:80/path":          "https://example.com:80/path",
+		"http://example.com:443/path":          "http://example.com:443/path",
+		"https://[::1]:443/path":               "https://[::1]/path",
+		"https://[::1]/path":                   "https://[::1]/path",
+		"https://example.com:/path":            "https://example.com/path",
+		"http://example.com:/path":             "http://example.com/path",
+		"https://[::1]:/path":                  "https://[::1]/path",
+		"https://example.com:0/path":           "https://example.com:0/path",
 	}
 
 	for k, v := range valid {

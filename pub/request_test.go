@@ -193,11 +193,11 @@ func TestPub_Canonical(t *testing.T) {
 
 	r, err = NewRequest(POST("http://www.example.com/path")) // http
 	assert.NoError(err)
-	assert.Equal("http://www.example.com:80/path", r.Canonical())
+	assert.Equal("http://www.example.com/path", r.Canonical())
 
 	r, err = NewRequest(PATCH("//www.example.com/path")) // no scheme
 	assert.NoError(err)
-	assert.Equal("https://www.example.com:443/path", r.Canonical())
+	assert.Equal("https://www.example.com/path", r.Canonical())
 }
 
 func TestPub_Apply(t *testing.T) {
@@ -209,15 +209,15 @@ func TestPub_Apply(t *testing.T) {
 
 	r.Apply(URL("https://www.example.com/delete"), Method("DELETE"))
 	assert.Equal("DELETE", r.Method)
-	assert.Equal("https://www.example.com:443/delete", r.Canonical())
+	assert.Equal("https://www.example.com/delete", r.Canonical())
 
 	r.Apply(GET("https://www.example.com/get"))
 	assert.Equal("GET", r.Method)
-	assert.Equal("https://www.example.com:443/get", r.Canonical())
+	assert.Equal("https://www.example.com/get", r.Canonical())
 
 	r.Apply(POST("https://www.example.com/post"))
 	assert.Equal("POST", r.Method)
-	assert.Equal("https://www.example.com:443/post", r.Canonical())
+	assert.Equal("https://www.example.com/post", r.Canonical())
 
 	r.Apply(Multicast())
 	assert.Equal(true, r.Multicast)
@@ -249,19 +249,19 @@ func TestPub_QueryArgs(t *testing.T) {
 	assert.NoError(err)
 	httpReq, err := toHTTP(req)
 	assert.NoError(err)
-	assert.Equal("https://www.example.com:443/path?a=1", httpReq.URL.String())
+	assert.Equal("https://www.example.com/path?a=1", httpReq.URL.String())
 
 	err = req.Apply(QueryArg("b", "2"))
 	assert.NoError(err)
 	httpReq, err = toHTTP(req)
 	assert.NoError(err)
-	assert.Equal("https://www.example.com:443/path?a=1&b=2", httpReq.URL.String())
+	assert.Equal("https://www.example.com/path?a=1&b=2", httpReq.URL.String())
 
 	err = req.Apply(QueryArg("a", "3"))
 	assert.NoError(err)
 	httpReq, err = toHTTP(req)
 	assert.NoError(err)
-	assert.Equal("https://www.example.com:443/path?a=1&b=2&a=3", httpReq.URL.String())
+	assert.Equal("https://www.example.com/path?a=1&b=2&a=3", httpReq.URL.String())
 
 	err = req.Apply(URL("https://zzz.example.com:123/newpath"))
 	assert.NoError(err)

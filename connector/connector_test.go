@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
@@ -29,6 +30,7 @@ import (
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
+	natsserver "github.com/nats-io/nats-server/v2/server"
 )
 
 func TestConnector_HostAndID(t *testing.T) {
@@ -52,7 +54,7 @@ func TestConnector_NonCanonicalHeaders(t *testing.T) {
 	beta.Subscribe("Headers", func(w http.ResponseWriter, r *http.Request) error {
 		assert.Equal("v", r.Header.Get("X-Lower"))
 		assert.Equal("", r.Header.Get("Host"))
-		assert.Equal("beta.non.canonical.headers.connector:443", r.Host)
+		assert.Equal("beta.non.canonical.headers.connector", r.Host)
 		for name := range r.Header {
 			assert.Equal(http.CanonicalHeaderKey(name), name)
 		}
@@ -76,6 +78,83 @@ func TestConnector_NonCanonicalHeaders(t *testing.T) {
 		},
 	)
 	assert.NoError(err)
+}
+
+func TestConnector_DefaultPortOmitted(t *testing.T) {
+	t.Parallel()
+	exerciseDefaultPortOmitted(t, "default.port.omitted.connector")
+}
+
+func TestConnector_DefaultPortOmittedNATS(t *testing.T) {
+	// No parallel - the transport is pointed at the test's own NATS server through the environment
+	t.Chdir(t.TempDir())
+	srv, err := natsserver.NewServer(&natsserver.Options{
+		Host:   "127.0.0.1",
+		Port:   -1,
+		NoLog:  true,
+		NoSigs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Start()
+	t.Cleanup(func() {
+		srv.Shutdown()
+		srv.WaitForShutdown()
+	})
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("NATS server did not become ready")
+	}
+	t.Setenv("MICROBUS_SHORT_CIRCUIT", "0")
+	t.Setenv("MICROBUS_NATS", srv.ClientURL())
+	t.Setenv("MICROBUS_NATS_USER", "")
+	t.Setenv("MICROBUS_NATS_PASSWORD", "")
+	t.Setenv("MICROBUS_NATS_TOKEN", "")
+	t.Setenv("MICROBUS_NATS_USER_JWT", "")
+	t.Setenv("MICROBUS_NATS_NKEY_SEED", "")
+	exerciseDefaultPortOmitted(t, "nats.default.port.omitted.connector")
+}
+
+// exerciseDefaultPortOmitted checks the host and URL that a handler sees for a default and a non-default port.
+func exerciseDefaultPortOmitted(t *testing.T, hostSuffix string) {
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	alpha := New("alpha." + hostSuffix)
+	beta := New("beta." + hostSuffix)
+	var host, url string
+	handler := func(w http.ResponseWriter, r *http.Request) error {
+		host = r.Host
+		url = r.URL.String()
+		return nil
+	}
+	beta.Subscribe("Default", handler, sub.At("GET", ":443/default"), sub.Web())
+	beta.Subscribe("Internal", handler, sub.At("GET", ":444/internal"), sub.Web())
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+
+	// The default port is left out of the host and the URL, whether or not the caller named it
+	for _, u := range []string{
+		"https://beta." + hostSuffix + "/default?x=1",
+		"https://beta." + hostSuffix + ":443/default?x=1",
+	} {
+		_, err = alpha.Request(ctx, pub.GET(u))
+		if assert.NoError(err) {
+			assert.Equal("beta."+hostSuffix, host)
+			assert.Equal("https://beta."+hostSuffix+"/default?x=1", url)
+		}
+	}
+
+	// Any other port is kept
+	_, err = alpha.Request(ctx, pub.GET("https://beta."+hostSuffix+":444/internal"))
+	if assert.NoError(err) {
+		assert.Equal("beta."+hostSuffix+":444", host)
+		assert.Equal("https://beta."+hostSuffix+":444/internal", url)
+	}
 }
 
 func TestConnector_BadHostname(t *testing.T) {

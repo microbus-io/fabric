@@ -294,13 +294,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	c.seams.Checkpoint(ctx, checkpointReqRegistered)
 
 	// Send the message
-	port := "443"
-	if httpReq.URL.Scheme == "http" {
-		port = "80"
-	}
-	if httpReq.URL.Port() != "" {
-		port = httpReq.URL.Port()
-	}
+	port := httpx.EffectivePort(httpReq.URL)
 	host := httpReq.URL.Hostname()
 	host, idOrLocality := routingHost(host)
 	subject := SubjectOfRequest(c.plane, port, c.hostname, host, idOrLocality, httpReq.Method, httpReq.URL.Path)

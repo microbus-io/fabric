@@ -29,6 +29,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
 	"github.com/microbus-io/fabric/coreservices/openapiportal/openapiportalapi"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
@@ -275,10 +276,7 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 // from its route) and zeroes out the port filter; the override forces it to filter to the
 // desired port. A missing request port defaults to 443.
 func (svc *Service) fetchAggregate(r *http.Request) (*openapi.Document, error) {
-	port := r.URL.Port()
-	if port == "" {
-		port = "443"
-	}
+	port := httpx.EffectivePort(r.URL)
 	overrideURL := strings.Replace(openapiportalapi.Document.URL(), ":0", ":"+port, 1)
 	res, err := openapiportalapi.NewClient(svc).
 		WithOptions(pub.URL(overrideURL)).

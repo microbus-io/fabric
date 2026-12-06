@@ -238,11 +238,7 @@ func resolveACLRoute(effectiveHost, route string) (dest, port, encodedPath strin
 	// Don't apply strict identity validation here. Route hostnames (`//my$.xml/...`)
 	// legitimately contain URL specials that fail the identity check; they're already
 	// validated by sub.NewSubscription at registration time and are simply encoded here.
-	port = u.Port()
-	if port == "" {
-		port = "443"
-	}
-	return schema.FlattenHostname(host), port, encodePath(u.Path), true
+	return schema.FlattenHostname(host), httpx.EffectivePort(u), encodePath(u.Path), true
 }
 
 // formatPubSubject renders a PUB rule's subject pattern from resolved parts.
