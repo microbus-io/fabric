@@ -138,8 +138,11 @@ func (f Frame) Get(name string) string {
 	return f.h.Get(name)
 }
 
-// Set sets the value of an arbitrary header.
+// Set sets the value of an arbitrary header. An empty value deletes it. A nil frame ignores the write.
 func (f Frame) Set(name string, value string) {
+	if f.h == nil {
+		return
+	}
 	if value == "" {
 		f.h.Del(name)
 	} else {
@@ -190,11 +193,7 @@ func (f Frame) OpCode() string {
 
 // SetOpCode sets the type of the control message.
 func (f Frame) SetOpCode(op string) {
-	if op == "" {
-		f.h.Del(HeaderOpCode)
-	} else {
-		f.h.Set(HeaderOpCode, op)
-	}
+	f.Set(HeaderOpCode, op)
 }
 
 // FromHost is the hostname of the microservice that made the request or response.
@@ -204,11 +203,7 @@ func (f Frame) FromHost() string {
 
 // SetFromHost sets the hostname of the microservice that is making the request or response.
 func (f Frame) SetFromHost(host string) {
-	if host == "" {
-		f.h.Del(HeaderFromHost)
-	} else {
-		f.h.Set(HeaderFromHost, host)
-	}
+	f.Set(HeaderFromHost, host)
 }
 
 // FromID is the unique ID of the instance of the microservice that made the request or response.
@@ -218,11 +213,7 @@ func (f Frame) FromID() string {
 
 // SetFromID sets the unique ID of the instance of the microservice that is making the request or response.
 func (f Frame) SetFromID(id string) {
-	if id == "" {
-		f.h.Del(HeaderFromId)
-	} else {
-		f.h.Set(HeaderFromId, id)
-	}
+	f.Set(HeaderFromId, id)
 }
 
 // FromVersion is the version number of the microservice that made the request or response.
@@ -243,7 +234,7 @@ func (f Frame) SetFromVersion(version int) {
 	if version == 0 {
 		f.h.Del(HeaderFromVersion)
 	} else {
-		f.h.Set(HeaderFromVersion, strconv.Itoa(version))
+		f.Set(HeaderFromVersion, strconv.Itoa(version))
 	}
 }
 
@@ -254,11 +245,7 @@ func (f Frame) MessageID() string {
 
 // SetMessageID sets the unique ID given to each HTTP message or response.
 func (f Frame) SetMessageID(id string) {
-	if id == "" {
-		f.h.Del(HeaderMsgId)
-	} else {
-		f.h.Set(HeaderMsgId, id)
-	}
+	f.Set(HeaderMsgId, id)
 }
 
 // CallDepth is the depth of the call stack beginning at the original request.
@@ -279,7 +266,7 @@ func (f Frame) SetCallDepth(depth int) {
 	if depth == 0 {
 		f.h.Del(HeaderCallDepth)
 	} else {
-		f.h.Set(HeaderCallDepth, strconv.Itoa(depth))
+		f.Set(HeaderCallDepth, strconv.Itoa(depth))
 	}
 }
 
@@ -319,7 +306,7 @@ func (f Frame) SetTimeBudget(budget time.Duration) {
 		f.h.Del(HeaderTimeBudget)
 		return
 	}
-	f.h.Set(HeaderTimeBudget, budget.String())
+	f.Set(HeaderTimeBudget, budget.String())
 }
 
 // Queue indicates the queue of the subscription that handled the request.
@@ -331,11 +318,7 @@ func (f Frame) Queue() string {
 // SetQueue sets the queue of the subscription that handled the request.
 // It is used by the client to optimize multicast requests.
 func (f Frame) SetQueue(queue string) {
-	if queue == "" {
-		f.h.Del(HeaderQueue)
-	} else {
-		f.h.Set(HeaderQueue, queue)
-	}
+	f.Set(HeaderQueue, queue)
 }
 
 // Fragment returns the index of the fragment of large messages out of the total number of fragments.
@@ -366,7 +349,7 @@ func (f Frame) SetFragment(index int, max int) {
 	if index < 1 || max < 1 || (index == 1 && max == 1) {
 		f.h.Del(HeaderFragment)
 	} else {
-		f.h.Set(HeaderFragment, strconv.Itoa(index)+"/"+strconv.Itoa(max))
+		f.Set(HeaderFragment, strconv.Itoa(index)+"/"+strconv.Itoa(max))
 	}
 }
 
@@ -377,11 +360,7 @@ func (f Frame) Baggage(name string) (value string) {
 
 // SetBaggage sets an arbitrary name=value pair that is passed through to downstream microservices.
 func (f Frame) SetBaggage(name string, value string) {
-	if value == "" {
-		f.h.Del(HeaderBaggagePrefix + name)
-	} else {
-		f.h.Set(HeaderBaggagePrefix+name, value)
-	}
+	f.Set(HeaderBaggagePrefix+name, value)
 }
 
 // Languages parses the Accept-Language header and returns the listed languages in order of their q value.
@@ -426,7 +405,7 @@ func (f Frame) SetLanguages(language ...string) {
 	if len(language) == 0 {
 		f.h.Del("Accept-Language")
 	} else {
-		f.h.Set("Accept-Language", strings.Join(language, ", "))
+		f.Set("Accept-Language", strings.Join(language, ", "))
 	}
 }
 
@@ -439,11 +418,7 @@ func (f Frame) Locality() string {
 // SetLocality sets the geographic locality of the microservice that handled the request.
 // It is used by the client to optimize routing of unicast requests.
 func (f Frame) SetLocality(locality string) {
-	if locality == "" {
-		f.h.Del(HeaderLocality)
-	} else {
-		f.h.Set(HeaderLocality, locality)
-	}
+	f.Set(HeaderLocality, locality)
 }
 
 // SetActor sets the actor of the frame as an unsigned JWT with the given claims.
@@ -465,7 +440,7 @@ func (f Frame) SetActor(claims any) error {
 	}
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
 	payload := base64.RawURLEncoding.EncodeToString(b)
-	f.h.Set(HeaderActor, header+"."+payload+".")
+	f.Set(HeaderActor, header+"."+payload+".")
 	return nil
 }
 
@@ -479,7 +454,7 @@ func (f Frame) SetToken(token string) error {
 	if !utils.LooksLikeJWT(token) {
 		return errors.New("actor must be a signed JWT")
 	}
-	f.h.Set(HeaderActor, token)
+	f.Set(HeaderActor, token)
 	return nil
 }
 

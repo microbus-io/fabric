@@ -156,6 +156,47 @@ func TestFrame_GetSet(t *testing.T) {
 	assert.Equal(fm, 1)
 }
 
+func TestFrame_NilWrites(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	token := signTestJWT(t, map[string]any{"sub": "harry"})
+	for _, x := range []any{nil, context.Background(), 123} {
+		f := Of(x)
+		assert.True(f.IsNil())
+
+		f.Set("X-Custom", "value")
+		f.SetOpCode(OpCodeRequest)
+		f.SetFromHost("www.example.com")
+		f.SetFromID("1234567890")
+		f.SetFromVersion(123)
+		f.SetMessageID("1234567890")
+		f.SetCallDepth(123)
+		f.SetTimeBudget(time.Second)
+		f.SetQueue("queue")
+		f.SetFragment(2, 5)
+		f.SetBaggage("name", "value")
+		f.SetLanguages("en", "fr")
+		f.SetLocality("az1.dc2.west.us")
+		err := f.SetActor(map[string]any{"sub": "harry"})
+		assert.NoError(err)
+		err = f.SetToken(token)
+		assert.NoError(err)
+
+		assert.True(f.IsNil())
+		assert.Equal("", f.Get("X-Custom"))
+		assert.Equal("", f.OpCode())
+		assert.Equal("", f.FromHost())
+		assert.Zero(f.CallDepth())
+		assert.Zero(f.TimeBudget())
+		assert.Equal("", f.Baggage("name"))
+		assert.Len(f.Languages(), 0)
+		ok, err := f.ParseActor(&map[string]any{})
+		assert.NoError(err)
+		assert.False(ok)
+	}
+}
+
 func TestFrame_XForwarded(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
