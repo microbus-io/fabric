@@ -1687,6 +1687,69 @@ func TestHTTPIngress_PanicAnswers500(t *testing.T) {
 	assert.Contains(string(body), "middleware exploded")
 }
 
+// TestHTTPIngress_EncodedBraces pins what the ingress forwards for an external URL whose path has encoded braces.
+func TestHTTPIngress_EncodedBraces(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(port)
+	echo := func(name string) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			w.Write([]byte(name + " " + r.URL.RequestURI()))
+			return nil
+		}
+	}
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("braces.example").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Item", echo("Item"), sub.At("GET", "/items/{id}"), sub.Web())
+			c.Subscribe("Files", echo("Files"), sub.At("GET", "/files/{p...}"), sub.Web())
+			c.Subscribe("Secret", echo("Secret"), sub.At("GET", "/secret"), sub.Web())
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	testCases := []struct {
+		path   string
+		status int
+		body   string
+	}{
+		// The query fills the path argument
+		{"/braces.example/items/%7Bid%7D?id=x", http.StatusOK, "Item /items/x"},
+		// A filled .. stays on the subscription the path names, as a plain one does
+		{"/braces.example/files/%7Bp...%7D?p=a/../../secret", http.StatusOK, "Files /files/a/../../secret"},
+		{"/braces.example/files/a/../../secret", http.StatusOK, "Files /files/a/../../secret"},
+		// The host cannot be filled
+		{"/%7Bh%7D/secret?h=braces.example", http.StatusNotFound, ""},
+		// A query that cannot be parsed is the client's error
+		{"/braces.example/items/%7Bid%7D?id=x&q=%zz", http.StatusBadRequest, ""},
+		{"/braces.example/secret?q=1;j=%7B%7D", http.StatusBadRequest, ""},
+	}
+	for _, tc := range testCases {
+		res, err := http.Get("http://127.0.0.1:" + port + tc.path)
+		if !assert.NoError(err, tc.path) {
+			continue
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		assert.NoError(err)
+		assert.Equal(tc.status, res.StatusCode, tc.path)
+		if tc.body != "" {
+			assert.Equal(tc.body, string(body), tc.path)
+		}
+	}
+}
+
 // TestHTTPIngress_StopReleasesPorts verifies that stopping the HTTP servers frees their ports at once, even when a
 // server has yet to begin serving on its listener.
 func TestHTTPIngress_StopReleasesPorts(t *testing.T) {

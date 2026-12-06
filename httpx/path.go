@@ -120,6 +120,7 @@ func defaultPort(scheme string) string {
 }
 
 // FillPathArguments transfers query arguments into path arguments, if present.
+// A query that cannot be parsed is an error with status 400.
 func FillPathArguments(u string) (resolved string, err error) {
 	if !strings.Contains(u, "{") {
 		return u, nil
@@ -129,7 +130,7 @@ func FillPathArguments(u string) (resolved string, err error) {
 	if found {
 		query, err = url.ParseQuery(q)
 		if err != nil {
-			return "", errors.Trace(err)
+			return "", errors.Trace(err, http.StatusBadRequest)
 		}
 	}
 	parts := strings.Split(u, "/")

@@ -24,6 +24,27 @@ The hostname segment of an external URL is lowercased before publishing because 
 
 The hostname is not otherwise validated here. A malformed or unknown hostname surfaces as a no-responder ack-timeout (404) from `Publish`, which is the same shape as any other unresolved internal target. Validating up front would shift the error to a different layer for marginal benefit - the ingress is gated by network position, not by hostname legality.
 
+### Encoded braces in an external URL are filled as path arguments
+
+`resolveInternalURL` keeps the external URL's escapes, and `pub.URL` turns `%7B` and `%7D` back into braces, so
+`Publish` fills a `{x}` segment from the query argument `x`, or empties it, as it does for any URL a microservice
+publishes: `/svc.host/items/%7Bid%7D?id=x` reaches `https://svc.host/items/x`. The ingress leaves this in place because
+it reaches nothing the client could not reach directly:
+
+- The host and port cannot be filled. `url.Parse` rejects an escape in either, so the request is a 404, and the
+  internal-port firewall reads them before any filling.
+- A value is path-escaped as it is filled, so it cannot add query arguments, and the result is a URL the client could
+  have sent. The microservice checks it against its `requiredClaims` as it would that URL.
+- A `..` filled into a greedy argument adds nothing. The ingress serves through no `ServeMux`, so `net/http` does not
+  clean the path, and a plain `..` reaches the microservice too. Routing does not resolve it either: each path segment
+  is escaped into the subject, so the request stays on the subscription its path names.
+- `BlockedPaths` matches the external path, which the filling, the host's case and an explicit `:443` all change. It
+  turns away scanners and is not access control.
+
+A query that the filling cannot parse is a 400 rather than a 500, since a 5xx forces a trace
+(`TestHTTPIngress_EncodedBraces`). What the filling does change is the query: in a URL that holds a brace, it is
+re-encoded with its arguments sorted, so a microservice that checks a signature over the raw query sees it reordered.
+
 ### TLS certificates come from `httpx.CertStore`
 
 Cert loading, SNI matching, resolution order, and the periodic reload all live in `httpx.CertStore`; the rationale is documented in `httpx/CLAUDE.md`. This microservice constructs the store with `httpx.NewCertStore("", svc)` and uses the package's filename convention directly: `{token}-cert.pem` / `{token}-key.pem` for paired files, `{port}-cert.pem` (numeric token) as a per-port default, and bare `cert.pem` / `key.pem` as the server-wide default. The token is the substring after the last `-` in the prefix portion, so legacy `httpingress-{port}-cert.pem` files are still picked up - their token resolves to the port number and they continue to work without renaming.

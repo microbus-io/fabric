@@ -17,9 +17,11 @@ limitations under the License.
 package httpx
 
 import (
+	"net/http"
 	"net/url"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -119,6 +121,23 @@ func TestHttpx_FillPathArguments(t *testing.T) {
 		if assert.NoError(err) {
 			assert.Equal(testCases[i+1], resolved)
 		}
+	}
+
+	// A query that cannot be parsed is the caller's error
+	for _, u := range []string{
+		"https://example.com/article/{user}?user=123&x=%zz",
+		"https://example.com/article/{user}?user=123;x=1",
+		"https://example.com/article?x=%zz&j={}",
+	} {
+		_, err := FillPathArguments(u)
+		if assert.Error(err) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		}
+	}
+	// No braces, no parsing
+	resolved, err := FillPathArguments("https://example.com/article?x=%zz")
+	if assert.NoError(err) {
+		assert.Equal("https://example.com/article?x=%zz", resolved)
 	}
 }
 

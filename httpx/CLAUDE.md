@@ -223,6 +223,10 @@ means `:443`.
 
 `url.Parse` percent-encodes braces (`{` → `%7B`, `}` → `%7D`), which is correct for arbitrary URLs but breaks Microbus's parameterized-route format. `ResolveURL` does a post-pass `ReplaceAll` to restore the literal braces. `FillPathArguments` lifts query-string values into matching `{name}` placeholders before publishing - so a client can pass path args as either part of the URL or as query args, and the framework normalizes.
 
+`FillPathArguments` parses the query only when the URL holds a brace, and a query it cannot parse, such as one with an
+invalid escape or a `;` separator, is a 400. The URL is the caller's, and at the HTTP ingress it is an external
+client's, where a 5xx forces a trace that every microservice is asked to export.
+
 ### `ParseURL` leaves out the scheme's default port
 
 The canonical URL names a port only when it is not the scheme's default: `https://example.com:443/x` canonicalizes to
