@@ -73,10 +73,10 @@ type Service struct {
 	uncredentialedOrigins atomic.Pointer[map[string]bool]
 	allowedHosts          atomic.Pointer[hostPolicy]
 	trustedProxies        atomic.Pointer[[]netip.Prefix]
-	allowedInternalPorts  map[int]bool
+	allowedInternalPorts  atomic.Pointer[map[int]bool]
 	reqMemoryUsed         int64
 	secure443             atomic.Bool
-	blockedPaths          map[string]bool
+	blockedPaths          atomic.Pointer[map[string]bool]
 	middleware            *middleware.Chain
 	handler               connector.HTTPHandler
 	bearerKeys            *keystore.Store
@@ -804,7 +804,7 @@ func (svc *Service) OnChangedAllowedInternalPorts(ctx context.Context) (err erro
 	if err != nil {
 		return errors.Trace(err)
 	}
-	svc.allowedInternalPorts = set
+	svc.allowedInternalPorts.Store(&set)
 	return nil
 }
 
@@ -856,7 +856,7 @@ func (svc *Service) isInternalPortAllowed(port int) bool {
 	if port == 443 {
 		return true
 	}
-	return svc.allowedInternalPorts[port]
+	return loadSet(&svc.allowedInternalPorts)[port]
 }
 
 // resolveInternalURL extracts the internal NATS URL from the external URL.
@@ -920,7 +920,7 @@ func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // 
 			newPaths[path] = true
 		}
 	}
-	svc.blockedPaths = newPaths
+	svc.blockedPaths.Store(&newPaths)
 	return nil
 }
 

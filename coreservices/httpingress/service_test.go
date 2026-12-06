@@ -1188,16 +1188,40 @@ func TestHTTPIngress_OnChangedAllowedInternalPorts(t *testing.T) { // MARKER: Al
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	t.Run("ports_and_ranges_allowed", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+		err := svc.SetAllowedInternalPorts("1234, 10000-10002")
+		assert.NoError(err)
+		assert.True(svc.isInternalPortAllowed(443))
+		assert.True(svc.isInternalPortAllowed(1234))
+		assert.True(svc.isInternalPortAllowed(10000))
+		assert.True(svc.isInternalPortAllowed(10002))
+		assert.False(svc.isInternalPortAllowed(1235))
+		assert.False(svc.isInternalPortAllowed(10003))
+		assert.False(svc.isInternalPortAllowed(666))
+		assert.False(svc.isInternalPortAllowed(888))
+	})
 
-			err := svc.SetAllowedInternalPorts(value)
-			assert.NoError(err)
+	t.Run("change_while_serving", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Run with -race to detect unsynchronized access
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for i := range 200 {
+				svc.SetAllowedInternalPorts(strconv.Itoa(2000 + i%2))
+			}
 		})
-	*/
+		wg.Go(func() {
+			for range 2000 {
+				svc.isInternalPortAllowed(2000)
+			}
+		})
+		wg.Wait()
+		assert.True(svc.isInternalPortAllowed(2001))
+		assert.False(svc.isInternalPortAllowed(2000))
+	})
 }
 
 func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
@@ -1354,16 +1378,38 @@ func TestHTTPIngress_OnChangedBlockedPaths(t *testing.T) { // MARKER: BlockedPat
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	t.Run("paths_prefixes_and_extensions_blocked", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+		err := svc.SetBlockedPaths("/admin.php\n/private/*\n*.bak")
+		assert.NoError(err)
+		assert.True(svc.isPathBlocked("/admin.php"))
+		assert.True(svc.isPathBlocked("/private/x/y"))
+		assert.True(svc.isPathBlocked("/a/b.bak"))
+		assert.False(svc.isPathBlocked("/admin.phpx"))
+		assert.False(svc.isPathBlocked("/privately"))
+		assert.False(svc.isPathBlocked("/a/b.txt"))
+	})
 
-			err := svc.SetBlockedPaths(value)
-			assert.NoError(err)
+	t.Run("change_while_serving", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Run with -race to detect unsynchronized access
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			for i := range 200 {
+				svc.SetBlockedPaths("/" + strconv.Itoa(i%2))
+			}
 		})
-	*/
+		wg.Go(func() {
+			for range 2000 {
+				svc.isPathBlocked("/0")
+			}
+		})
+		wg.Wait()
+		assert.True(svc.isPathBlocked("/1"))
+		assert.False(svc.isPathBlocked("/0"))
+	})
 }
 
 func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARKER: AllowedCredentialedOrigins
@@ -1388,8 +1434,8 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 
 		err := svc.SetAllowedCredentialedOrigins("https://app.example, https://admin.example")
 		assert.NoError(err)
-		assert.True(loadOrigins(&svc.credentialedOrigins)["https://app.example"])
-		assert.True(loadOrigins(&svc.credentialedOrigins)["https://admin.example"])
+		assert.True(loadSet(&svc.credentialedOrigins)["https://app.example"])
+		assert.True(loadSet(&svc.credentialedOrigins)["https://admin.example"])
 	})
 
 	t.Run("wildcard_rejected", func(t *testing.T) {
@@ -1404,9 +1450,9 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 
 		err := svc.SetAllowedCredentialedOrigins("https://App.Example:443, http://local.example:80, https://dev.example:8443")
 		assert.NoError(err)
-		assert.True(loadOrigins(&svc.credentialedOrigins)["https://app.example"])
-		assert.True(loadOrigins(&svc.credentialedOrigins)["http://local.example"])
-		assert.True(loadOrigins(&svc.credentialedOrigins)["https://dev.example:8443"])
+		assert.True(loadSet(&svc.credentialedOrigins)["https://app.example"])
+		assert.True(loadSet(&svc.credentialedOrigins)["http://local.example"])
+		assert.True(loadSet(&svc.credentialedOrigins)["https://dev.example:8443"])
 	})
 }
 
@@ -1432,8 +1478,8 @@ func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MA
 
 		err := svc.SetAllowedUncredentialedOrigins("https://reader.example, *")
 		assert.NoError(err)
-		assert.True(loadOrigins(&svc.uncredentialedOrigins)["https://reader.example"])
-		assert.True(loadOrigins(&svc.uncredentialedOrigins)["*"])
+		assert.True(loadSet(&svc.uncredentialedOrigins)["https://reader.example"])
+		assert.True(loadSet(&svc.uncredentialedOrigins)["*"])
 	})
 }
 

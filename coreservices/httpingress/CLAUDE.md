@@ -69,6 +69,14 @@ working listeners to protect yet, and the platform's restart is the retry.
 `SecureRedirect` reads whether `:443` is actually listening with TLS, not whether the config asks for it, so `:80`
 does not redirect to a `:443` that failed to bind.
 
+### Requests read config-derived state through atomic pointers
+
+A config's change callback runs while requests are in flight. So the state it derives for requests to read (the
+origin sets, the host policy, the trusted proxies, the allowed internal ports and the blocked paths) is built whole
+and stored in an `atomic.Pointer`, and a request loads it once. A request then sees the old value or the new one,
+never a map being replaced under it. A callback that assigns a plain field instead is a data race, which
+`go test -race` reports for the tests that change a config while reading it.
+
 `SecureRedirect` redirects a `GET` that arrived without TLS, and whose `Host` names port 80 or no port, while `:443`
 serves TLS. It reads no forwarding header, since the ingress trusts no proxy for the scheme, and it reads the port
 from `Host`, not from the listener the request arrived on. Behind a proxy that redirects to HTTPS itself and forwards

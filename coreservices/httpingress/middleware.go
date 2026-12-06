@@ -60,28 +60,7 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	m.Append(InternalHeaders, middleware.InternalHeaders())
 	m.Append(ClientIP, middleware.ClientIP(svc.trustedProxyPrefixes))
 	m.Append(XForwarded, middleware.XForwarded())
-	m.Append(BlockedPaths, middleware.BlockedPaths(func(path string) bool {
-		if svc.blockedPaths[path] {
-			return true
-		}
-		p := path
-		for p != "" {
-			if svc.blockedPaths[p+"/*"] {
-				return true
-			}
-			slash := strings.LastIndex(p, "/")
-			if slash >= 0 {
-				p = p[:slash]
-			} else {
-				p = ""
-			}
-		}
-		dot := strings.LastIndex(path, ".")
-		if dot >= 0 && svc.blockedPaths["*"+path[dot:]] {
-			return true
-		}
-		return false
-	}))
+	m.Append(BlockedPaths, middleware.BlockedPaths(svc.isPathBlocked))
 	m.Append(Logger, middleware.Logger(svc))
 	m.Append(Hosts, middleware.Hosts(svc.hostAllowed))
 	m.Append(Enter, middleware.NoOp()) // Marker
@@ -134,8 +113,8 @@ func browserOrigin(origin string) string {
 // and AllowedUncredentialedOrigins. It passes a page's own origin through with no CORS headers when an origin list is
 // set, and every origin when none is.
 func (svc *Service) corsAllowedOrigin(r *http.Request, origin string) (allowed string, credentialed bool, refuse bool) {
-	credentialedOrigins := loadOrigins(&svc.credentialedOrigins)
-	uncredentialedOrigins := loadOrigins(&svc.uncredentialedOrigins)
+	credentialedOrigins := loadSet(&svc.credentialedOrigins)
+	uncredentialedOrigins := loadSet(&svc.uncredentialedOrigins)
 	normalized := browserOrigin(origin)
 	if credentialedOrigins[normalized] {
 		return origin, true, false
@@ -158,9 +137,34 @@ func (svc *Service) corsAllowedOrigin(r *http.Request, origin string) (allowed s
 	return "", false, true
 }
 
-// loadOrigins returns the set of origins an OnChanged callback stored, or nil before it ran.
-func loadOrigins(origins *atomic.Pointer[map[string]bool]) map[string]bool {
-	m := origins.Load()
+// isPathBlocked reports whether BlockedPaths lists the path, a prefix of it ending in "/*", or its extension.
+func (svc *Service) isPathBlocked(path string) bool {
+	blockedPaths := loadSet(&svc.blockedPaths)
+	if blockedPaths[path] {
+		return true
+	}
+	p := path
+	for p != "" {
+		if blockedPaths[p+"/*"] {
+			return true
+		}
+		slash := strings.LastIndex(p, "/")
+		if slash >= 0 {
+			p = p[:slash]
+		} else {
+			p = ""
+		}
+	}
+	dot := strings.LastIndex(path, ".")
+	if dot >= 0 && blockedPaths["*"+path[dot:]] {
+		return true
+	}
+	return false
+}
+
+// loadSet returns the set an OnChanged callback stored, or nil before it ran.
+func loadSet[K comparable](set *atomic.Pointer[map[K]bool]) map[K]bool {
+	m := set.Load()
 	if m == nil {
 		return nil
 	}
