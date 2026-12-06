@@ -5,7 +5,7 @@ general:
   hostname: svc.example
   description: The svc microservice is a fixture exercising every feature kind for code generation.
   package: github.com/microbus-io/fabric/cmd/genservice/testdata/svc
-  modifiedAt: "2099-01-01T00:00:00Z"
+  modifiedAt: "2026-12-06T17:27:36Z"
 
 configs:
   APIKey:
@@ -88,6 +88,23 @@ functions:
     method: POST
     route: :443/ping
     loadBalancing: none
+  CreatePet:
+    signature: CreatePet(httpRequestBody *Pet) (key string, httpStatusCode int)
+    description: CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+    method: POST
+    route: :443/pets
+  LoadPet:
+    signature: LoadPet(petID int64) (httpResponseBody *Pet, httpStatusCode int)
+    description: LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+    method: GET
+    route: :443/pets/{petID}
+  AltHost:
+    signature: AltHost() (thing SrcThing)
+    description: |-
+      AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+      package's type.
+    method: GET
+    route: //alt.example:0/alt
 
 webs:
   Dashboard:
@@ -107,7 +124,7 @@ inboundEvents:
   OnSrcEvent:
     signature: OnSrcEvent(detail string, origin url.URL) (ok bool)
     description: OnSrcEvent handles the upstream srcapi.OnSrcEvent event.
-    package: github.com/microbus-io/fabric/cmd/genservice/testdata/pressuretest/srcapi
+    package: github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi
 
 tasks:
   ProcessStep:
@@ -118,6 +135,7 @@ tasks:
     signature: ReviewStep(count int) (countOut int)
     description: ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.
     route: :428/review-step
+    timeBudget: 1s
 
 workflows:
   MainFlow:

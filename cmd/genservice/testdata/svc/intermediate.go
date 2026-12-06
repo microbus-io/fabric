@@ -14,7 +14,7 @@ import (
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
-	"github.com/microbus-io/fabric/cmd/genservice/testdata/pressuretest/srcapi"
+	"github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/resources"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
@@ -33,19 +33,22 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Greet(ctx context.Context, name string) (greeting string, err error)                      // MARKER: Greet
-	Adopt(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)                   // MARKER: Adopt
-	Ping(ctx context.Context) (err error)                                                     // MARKER: Ping
-	Dashboard(w http.ResponseWriter, r *http.Request) (err error)                             // MARKER: Dashboard
-	Status(w http.ResponseWriter, r *http.Request) (err error)                                // MARKER: Status
-	Upload(w http.ResponseWriter, r *http.Request) (err error)                                // MARKER: Upload
-	ProcessStep(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error) // MARKER: ProcessStep
-	ReviewStep(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error) // MARKER: ReviewStep
-	MainFlow(ctx context.Context) (graph *workflow.Graph, err error)                          // MARKER: MainFlow
-	OnSrcEvent(ctx context.Context, detail string, origin url.URL) (ok bool, err error)       // MARKER: OnSrcEvent
-	Reconcile(ctx context.Context) (err error)                                                // MARKER: Reconcile
-	OnObserveQueueDepth(ctx context.Context) (err error)                                      // MARKER: QueueDepth
-	OnChangedMaxItems(ctx context.Context) (err error)                                        // MARKER: MaxItems
+	Greet(ctx context.Context, name string) (greeting string, err error)                                    // MARKER: Greet
+	Adopt(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)                                 // MARKER: Adopt
+	Ping(ctx context.Context) (err error)                                                                   // MARKER: Ping
+	CreatePet(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) // MARKER: CreatePet
+	LoadPet(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) // MARKER: LoadPet
+	AltHost(ctx context.Context) (thing svcapi.SrcThing, err error)                                         // MARKER: AltHost
+	Dashboard(w http.ResponseWriter, r *http.Request) (err error)                                           // MARKER: Dashboard
+	Status(w http.ResponseWriter, r *http.Request) (err error)                                              // MARKER: Status
+	Upload(w http.ResponseWriter, r *http.Request) (err error)                                              // MARKER: Upload
+	ProcessStep(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error)               // MARKER: ProcessStep
+	ReviewStep(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error)               // MARKER: ReviewStep
+	MainFlow(ctx context.Context) (graph *workflow.Graph, err error)                                        // MARKER: MainFlow
+	OnSrcEvent(ctx context.Context, detail string, origin url.URL) (ok bool, err error)                     // MARKER: OnSrcEvent
+	Reconcile(ctx context.Context) (err error)                                                              // MARKER: Reconcile
+	OnObserveQueueDepth(ctx context.Context) (err error)                                                    // MARKER: QueueDepth
+	OnChangedMaxItems(ctx context.Context) (err error)                                                      // MARKER: MaxItems
 }
 
 // NewService creates a new instance of the microservice.
@@ -89,6 +92,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 			svcapi.GreetIn{},       // MARKER: Greet
 			svcapi.AdoptIn{},       // MARKER: Adopt
 			svcapi.PingIn{},        // MARKER: Ping
+			svcapi.CreatePetIn{},   // MARKER: CreatePet
+			svcapi.LoadPetIn{},     // MARKER: LoadPet
+			svcapi.AltHostIn{},     // MARKER: AltHost
 			svcapi.ProcessStepIn{}, // MARKER: ProcessStep
 			svcapi.ReviewStepIn{},  // MARKER: ReviewStep
 			srcapi.OnSrcEventIn{},  // MARKER: OnSrcEvent
@@ -116,6 +122,25 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Description(`Ping checks liveness; it takes and returns nothing.`),
 		sub.NoQueue(),
 		sub.Function(svcapi.PingIn{}, svcapi.PingOut{}),
+	)
+	svc.Subscribe( // MARKER: CreatePet
+		"CreatePet", svc.doCreatePet,
+		sub.At(svcapi.CreatePet.Method, svcapi.CreatePet.Route),
+		sub.Description(`CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).`),
+		sub.Function(svcapi.CreatePetIn{}, svcapi.CreatePetOut{}),
+	)
+	svc.Subscribe( // MARKER: LoadPet
+		"LoadPet", svc.doLoadPet,
+		sub.At(svcapi.LoadPet.Method, svcapi.LoadPet.Route),
+		sub.Description(`LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).`),
+		sub.Function(svcapi.LoadPetIn{}, svcapi.LoadPetOut{}),
+	)
+	svc.Subscribe( // MARKER: AltHost
+		"AltHost", svc.doAltHost,
+		sub.At(svcapi.AltHost.Method, svcapi.AltHost.Route),
+		sub.Description(`AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+package's type.`),
+		sub.Function(svcapi.AltHostIn{}, svcapi.AltHostOut{}),
 	)
 	svc.Subscribe( // MARKER: Dashboard
 		"Dashboard", svc.Dashboard,
@@ -145,6 +170,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		"ReviewStep", svc.doReviewStep,
 		sub.At(svcapi.ReviewStep.Method, svcapi.ReviewStep.Route),
 		sub.Description(`ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.`),
+		sub.TimeBudget(time.Second),
 		sub.Task(svcapi.ReviewStepIn{}, svcapi.ReviewStepOut{}),
 	)
 	svc.Subscribe( // MARKER: MainFlow
@@ -270,6 +296,39 @@ func (svc *Intermediate) doPing(w http.ResponseWriter, r *http.Request) (err err
 	var out svcapi.PingOut
 	err = marshalFunction(w, r, svcapi.Ping.Route, &in, &out, func(_ any, _ any) error {
 		err = svc.Ping(r.Context())
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doCreatePet handles marshaling for CreatePet.
+func (svc *Intermediate) doCreatePet(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: CreatePet
+	var in svcapi.CreatePetIn
+	var out svcapi.CreatePetOut
+	err = marshalFunction(w, r, svcapi.CreatePet.Route, &in, &out, func(_ any, _ any) error {
+		out.Key, out.HTTPStatusCode, err = svc.CreatePet(r.Context(), in.HTTPRequestBody)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doLoadPet handles marshaling for LoadPet.
+func (svc *Intermediate) doLoadPet(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: LoadPet
+	var in svcapi.LoadPetIn
+	var out svcapi.LoadPetOut
+	err = marshalFunction(w, r, svcapi.LoadPet.Route, &in, &out, func(_ any, _ any) error {
+		out.HTTPResponseBody, out.HTTPStatusCode, err = svc.LoadPet(r.Context(), in.PetID)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doAltHost handles marshaling for AltHost.
+func (svc *Intermediate) doAltHost(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: AltHost
+	var in svcapi.AltHostIn
+	var out svcapi.AltHostOut
+	err = marshalFunction(w, r, svcapi.AltHost.Route, &in, &out, func(_ any, _ any) error {
+		out.Thing, err = svc.AltHost(r.Context())
 		return err // No trace
 	})
 	return err // No trace

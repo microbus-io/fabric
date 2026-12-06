@@ -454,6 +454,107 @@ func (_c MulticastClient) Ping(ctx context.Context) iter.Seq[*PingResponse] { //
 	}
 }
 
+// CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+func (_c Client) CreatePet(ctx context.Context, httpRequestBody *Pet) (key string, httpStatusCode int, err error) { // MARKER: CreatePet
+	_in := CreatePetIn{HTTPRequestBody: httpRequestBody}
+	_out := CreatePetOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, CreatePet.Method, CreatePet.Route, &_in, &_out)
+	return _out.Key, _out.HTTPStatusCode, err // No trace
+}
+
+// CreatePetResponse packs the response of CreatePet.
+type CreatePetResponse multicastResponse // MARKER: CreatePet
+
+// Get unpacks the return arguments of CreatePet.
+func (_res *CreatePetResponse) Get() (key string, httpStatusCode int, err error) { // MARKER: CreatePet
+	_d := _res.data.(*CreatePetOut)
+	return _d.Key, _d.HTTPStatusCode, _res.err
+}
+
+// CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+func (_c MulticastClient) CreatePet(ctx context.Context, httpRequestBody *Pet) iter.Seq[*CreatePetResponse] { // MARKER: CreatePet
+	_in := CreatePetIn{HTTPRequestBody: httpRequestBody}
+	_out := CreatePetOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, CreatePet.Method, CreatePet.Route, &_in, &_out)
+	return func(yield func(*CreatePetResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*CreatePetResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+// LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+func (_c Client) LoadPet(ctx context.Context, petID int64) (httpResponseBody *Pet, httpStatusCode int, err error) { // MARKER: LoadPet
+	_in := LoadPetIn{PetID: petID}
+	_out := LoadPetOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, LoadPet.Method, LoadPet.Route, &_in, &_out)
+	return _out.HTTPResponseBody, _out.HTTPStatusCode, err // No trace
+}
+
+// LoadPetResponse packs the response of LoadPet.
+type LoadPetResponse multicastResponse // MARKER: LoadPet
+
+// Get unpacks the return arguments of LoadPet.
+func (_res *LoadPetResponse) Get() (httpResponseBody *Pet, httpStatusCode int, err error) { // MARKER: LoadPet
+	_d := _res.data.(*LoadPetOut)
+	return _d.HTTPResponseBody, _d.HTTPStatusCode, _res.err
+}
+
+// LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+func (_c MulticastClient) LoadPet(ctx context.Context, petID int64) iter.Seq[*LoadPetResponse] { // MARKER: LoadPet
+	_in := LoadPetIn{PetID: petID}
+	_out := LoadPetOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, LoadPet.Method, LoadPet.Route, &_in, &_out)
+	return func(yield func(*LoadPetResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*LoadPetResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+// AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+// package's type.
+func (_c Client) AltHost(ctx context.Context) (thing SrcThing, err error) { // MARKER: AltHost
+	_in := AltHostIn{}
+	_out := AltHostOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, AltHost.Method, AltHost.Route, &_in, &_out)
+	return _out.Thing, err // No trace
+}
+
+// AltHostResponse packs the response of AltHost.
+type AltHostResponse multicastResponse // MARKER: AltHost
+
+// Get unpacks the return arguments of AltHost.
+func (_res *AltHostResponse) Get() (thing SrcThing, err error) { // MARKER: AltHost
+	_d := _res.data.(*AltHostOut)
+	return _d.Thing, _res.err
+}
+
+// AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+// package's type.
+func (_c MulticastClient) AltHost(ctx context.Context) iter.Seq[*AltHostResponse] { // MARKER: AltHost
+	_in := AltHostIn{}
+	_out := AltHostOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, AltHost.Method, AltHost.Route, &_in, &_out)
+	return func(yield func(*AltHostResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*AltHostResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
 // Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
 func (_c Client) Dashboard(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Dashboard
 	if method == "" {

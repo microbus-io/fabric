@@ -32,7 +32,7 @@ import (
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.yaml.in/yaml/v3"
 
-	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrcapi"
+	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 )
 
 // Hostname is the default hostname of the microservice.

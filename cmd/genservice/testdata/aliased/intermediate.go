@@ -17,7 +17,7 @@ import (
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/resources"
-	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrcapi"
+	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"

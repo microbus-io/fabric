@@ -12,7 +12,7 @@ import (
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
-	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrcapi"
+	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"

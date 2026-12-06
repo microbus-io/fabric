@@ -29,6 +29,15 @@ import (
 // Hostname is the default hostname of the microservice.
 const Hostname = "aliasedsrc.example"
 
+// Name is the decorative PascalCase name of the microservice.
+const Name = "AliasedSrc"
+
+// Version is a generation counter bumped on each regeneration, not a semantic version.
+const Version = 1
+
+// Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
+const Description = `The aliasedsrc microservice is a fixture firing the event that the aliased fixture sinks.`
+
 // OnTock fires on each tock.
 var OnTock = define.OutboundEvent{
 	Host: Hostname, Method: "POST", Route: ":417/on-tock",

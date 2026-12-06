@@ -121,3 +121,28 @@ func (svc *Service) OnChangedMaxItems(ctx context.Context) (err error) { return 
 Reconcile runs a periodic reconciliation.
 */
 func (svc *Service) Reconcile(ctx context.Context) (err error) { return nil }
+
+/*
+CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+*/
+func (svc *Service) CreatePet(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) { // MARKER: CreatePet
+	// TODO: Implement CreatePet
+	return
+}
+
+/*
+LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+*/
+func (svc *Service) LoadPet(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) { // MARKER: LoadPet
+	// TODO: Implement LoadPet
+	return
+}
+
+/*
+AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+package's type.
+*/
+func (svc *Service) AltHost(ctx context.Context) (thing svcapi.SrcThing, err error) { // MARKER: AltHost
+	// TODO: Implement AltHost
+	return
+}

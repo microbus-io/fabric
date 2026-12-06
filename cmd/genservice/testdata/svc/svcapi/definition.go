@@ -24,7 +24,7 @@ import (
 
 	"github.com/microbus-io/fabric/define"
 
-	"github.com/microbus-io/fabric/cmd/genservice/testdata/pressuretest/srcapi"
+	"github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi"
 )
 
 // Hostname is the default hostname of the microservice.
@@ -93,6 +93,55 @@ type PingIn struct{}
 // PingOut are the output arguments of Ping.
 type PingOut struct{}
 
+// CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+var CreatePet = define.Function{
+	Host: Hostname, Method: "POST", Route: ":443/pets",
+	In: CreatePetIn{}, Out: CreatePetOut{},
+}
+
+// CreatePetIn are the input arguments of CreatePet.
+type CreatePetIn struct {
+	HTTPRequestBody *Pet `json:"-" jsonschema_description:"The pet to create"`
+}
+
+// CreatePetOut are the output arguments of CreatePet.
+type CreatePetOut struct {
+	Key            string `json:"key,omitzero"`
+	HTTPStatusCode int    `json:"-"`
+}
+
+// LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+var LoadPet = define.Function{
+	Host: Hostname, Method: "GET", Route: ":443/pets/{petID}",
+	In: LoadPetIn{}, Out: LoadPetOut{},
+}
+
+// LoadPetIn are the input arguments of LoadPet.
+type LoadPetIn struct {
+	PetID int64 `json:"petID,omitzero"`
+}
+
+// LoadPetOut are the output arguments of LoadPet.
+type LoadPetOut struct {
+	HTTPResponseBody *Pet `json:"-"`
+	HTTPStatusCode   int  `json:"-"`
+}
+
+// AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+// package's type.
+var AltHost = define.Function{
+	Host: Hostname, Method: "GET", Route: "//alt.example:0/alt",
+	In: AltHostIn{}, Out: AltHostOut{},
+}
+
+// AltHostIn are the input arguments of AltHost.
+type AltHostIn struct{}
+
+// AltHostOut are the output arguments of AltHost.
+type AltHostOut struct {
+	Thing SrcThing `json:"thing,omitzero"`
+}
+
 // Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
 var Dashboard = define.Web{
 	Host: Hostname, Method: "ANY", Route: "/dashboard",
@@ -127,7 +176,8 @@ type ProcessStepOut struct {
 // ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.
 var ReviewStep = define.Task{
 	Host: Hostname, Method: "POST", Route: ":428/review-step",
-	In: ReviewStepIn{}, Out: ReviewStepOut{},
+	TimeBudget: "1s",
+	In:         ReviewStepIn{}, Out: ReviewStepOut{},
 }
 
 // ReviewStepIn are the input arguments of ReviewStep.

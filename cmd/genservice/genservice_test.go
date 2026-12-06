@@ -43,14 +43,13 @@ var updateGoldens = flag.Bool("update", false, "rewrite committed generated file
 // surfaces if a manifest actually drifts.
 const goldenNow = "2099-01-01T00:00:00Z"
 
-// goldenFixtures are the api-only and full-service fixtures whose generated files are committed and
-// serve as goldens. Each inbound-event source precedes the fixtures that resolve it.
+// goldenFixtures are the fixture microservices whose generated files are committed and serve as goldens. Each
+// inbound-event source precedes the fixtures that resolve it.
 var goldenFixtures = []string{
-	"testdata/pressuretest/srcapi",
-	"testdata/pressuretest/svcapi",
+	"testdata/src",
 	"testdata/svc",
 	"testdata/configonly",
-	"testdata/aliasedsrcapi",
+	"testdata/aliasedsrc",
 	"testdata/aliased",
 }
 
@@ -83,6 +82,35 @@ func TestGoldens(t *testing.T) {
 					o.path, want, o.content)
 			}
 		})
+	}
+}
+
+// TestAPIDirOf asserts that genservice runs on a microservice directory <x> holding <x>api/definition.go, and on no
+// other directory.
+func TestAPIDirOf(t *testing.T) {
+	assert := testarossa.For(t)
+	root := t.TempDir()
+	for _, api := range []string{"foo/fooapi", "bar/other"} {
+		err := os.MkdirAll(filepath.Join(root, api), 0o755)
+		assert.NoError(err)
+		err = os.WriteFile(filepath.Join(root, api, "definition.go"), []byte("package x\n"), 0o644)
+		assert.NoError(err)
+	}
+
+	apiDir, err := apiDirOf(filepath.Join(root, "foo"))
+	if assert.NoError(err) {
+		assert.Equal(filepath.Join(root, "foo/fooapi"), apiDir)
+	}
+	for _, dir := range []string{"foo/fooapi", "bar", "bar/other"} {
+		_, err := apiDirOf(filepath.Join(root, dir))
+		assert.Error(err, dir)
+	}
+
+	// A relative "." is named after the directory it stands for
+	t.Chdir(filepath.Join(root, "foo"))
+	apiDir, err = apiDirOf(".")
+	if assert.NoError(err) {
+		assert.Equal("fooapi", apiDir)
 	}
 }
 

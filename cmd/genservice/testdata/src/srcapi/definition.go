@@ -25,7 +25,16 @@ import (
 )
 
 // Hostname is the default hostname of the microservice.
-const Hostname = "src.pressuretest"
+const Hostname = "src.example"
+
+// Name is the decorative PascalCase name of the microservice.
+const Name = "Src"
+
+// Version is a generation counter bumped on each regeneration, not a semantic version.
+const Version = 1
+
+// Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
+const Description = `The src microservice is a fixture firing the event that the svc fixture sinks.`
 
 // OnSrcEvent fires when the source observes something noteworthy.
 var OnSrcEvent = define.OutboundEvent{

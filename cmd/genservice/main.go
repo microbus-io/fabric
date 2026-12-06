@@ -14,14 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command genservice generates a microservice's boilerplate from its api package definition.go.
-// Given an api package directory it generates client.go; given a service directory (with an <x>api
-// subdirectory) it generates client.go, intermediate.go, mock.go, mock_test.go, and manifest.yaml, and
-// syncs the godoc of each hand-written *Service handler method to its feature's description.
+// Command genservice generates a microservice's boilerplate from its api package definition.go: client.go,
+// intermediate.go, mock.go, mock_test.go, and manifest.yaml. It also syncs the godoc of each hand-written
+// *Service handler method to its feature's description.
 //
-// Usage: genservice [-check] <dir> [<dir>...]. Each dir may be a microservice directory or its api
-// package; an api package belonging to a microservice regenerates all five artifacts, so either points at
-// the same result. With -check, nothing is written; the command exits 2 if any output is out of date (a CI
+// Usage: genservice [-check] <dir> [<dir>...]. Each dir is a microservice directory <x>, which holds
+// <x>api/definition.go. With -check, nothing is written; the command exits 2 if any output is out of date (a CI
 // guard), 1 on error, 0 when everything is current.
 package main
 
@@ -87,54 +85,27 @@ func main() {
 	}
 }
 
-// emitAll detects whether dir is an api package (has definition.go) or a service directory (has an
-// <x>api subdirectory with definition.go) and returns the files to generate, without writing them.
-// now is the RFC 3339 timestamp used for a fresh or content-changed manifest.
-//
-// An api package that belongs to a microservice (its parent is the owning service directory, by the
-// <x>api naming convention and a sibling service.go) is promoted to full service-directory generation, so
-// pointing genservice at the api dir regenerates all five artifacts rather than client.go alone and the
-// other four cannot silently drift. Client-only generation remains for a standalone api/contract package.
+// emitAll returns the files to generate for the microservice directory dir, without writing them. now is the
+// RFC 3339 timestamp used for a fresh or content-changed manifest.
 func emitAll(dir, now string) ([]output, error) {
-	if fileExists(filepath.Join(dir, "definition.go")) {
-		if parent, ok := owningServiceDir(dir); ok {
-			return emitAllService(parent, dir, now)
-		}
-		return emitAllClient(dir)
-	}
-	apiDir, err := findAPISubdir(dir)
+	apiDir, err := apiDirOf(dir)
 	if err != nil {
 		return nil, err
 	}
 	return emitAllService(dir, apiDir, now)
 }
 
-// owningServiceDir reports whether apiDir is the api package of a microservice, returning the parent
-// service directory. The api package of microservice <x> is conventionally <x>/<x>api with a sibling
-// service.go; a standalone api/contract package (no such parent) is not promoted.
-func owningServiceDir(apiDir string) (string, bool) {
-	parent := filepath.Dir(apiDir)
-	if filepath.Base(apiDir) != filepath.Base(parent)+"api" {
-		return "", false
-	}
-	if !fileExists(filepath.Join(parent, "service.go")) {
-		return "", false
-	}
-	return parent, true
-}
-
-// emitAllClient produces the api package's client.go.
-func emitAllClient(apiDir string) ([]output, error) {
-	svc, err := parseService(apiDir)
+// apiDirOf returns the api package <x>/<x>api of the microservice directory <x>.
+func apiDirOf(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	path := filepath.Join(apiDir, "client.go")
-	src, err := emitClient(svc, existingHeader(path))
-	if err != nil {
-		return nil, err
+	apiDir := filepath.Join(dir, filepath.Base(abs)+"api")
+	if !fileExists(filepath.Join(apiDir, "definition.go")) {
+		return "", fmt.Errorf("not a microservice directory: %s not found", filepath.Join(apiDir, "definition.go"))
 	}
-	return []output{{path, src}}, nil
+	return apiDir, nil
 }
 
 // emitAllService produces the api package's client.go plus the service's intermediate.go, mock.go,
@@ -211,24 +182,6 @@ func emitAllService(dir, apiDir, now string) ([]output, error) {
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
-}
-
-// findAPISubdir returns the first subdirectory of dir that contains a definition.go.
-func findAPISubdir(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		cand := filepath.Join(dir, e.Name())
-		if fileExists(filepath.Join(cand, "definition.go")) {
-			return cand, nil
-		}
-	}
-	return "", fmt.Errorf("no api subdirectory with a definition.go found under %s", dir)
 }
 
 // findModule walks up from dir to the nearest go.mod and returns its module path and directory.

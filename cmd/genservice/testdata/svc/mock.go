@@ -22,20 +22,23 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockGreet               func(ctx context.Context, name string) (greeting string, err error)                 // MARKER: Greet
-	mockAdopt               func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)              // MARKER: Adopt
-	mockPing                func(ctx context.Context) (err error)                                               // MARKER: Ping
-	mockDashboard           func(w http.ResponseWriter, r *http.Request) (err error)                            // MARKER: Dashboard
-	mockStatus              func(w http.ResponseWriter, r *http.Request) (err error)                            // MARKER: Status
-	mockUpload              func(w http.ResponseWriter, r *http.Request) (err error)                            // MARKER: Upload
-	mockProcessStep         func(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error)  // MARKER: ProcessStep
-	mockReviewStep          func(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error) // MARKER: ReviewStep
-	mockMainFlowGraph       func(ctx context.Context) (graph *workflow.Graph, err error)                        // MARKER: MainFlow
-	unsubMockMainFlow       func() error                                                                        // MARKER: MainFlow
-	mockOnSrcEvent          func(ctx context.Context, detail string, origin url.URL) (ok bool, err error)       // MARKER: OnSrcEvent
-	mockReconcile           func(ctx context.Context) (err error)                                               // MARKER: Reconcile
-	mockOnObserveQueueDepth func(ctx context.Context) (err error)                                               // MARKER: QueueDepth
-	mockOnChangedMaxItems   func(ctx context.Context) (err error)                                               // MARKER: MaxItems
+	mockGreet               func(ctx context.Context, name string) (greeting string, err error)                                  // MARKER: Greet
+	mockAdopt               func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)                               // MARKER: Adopt
+	mockPing                func(ctx context.Context) (err error)                                                                // MARKER: Ping
+	mockCreatePet           func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error)   // MARKER: CreatePet
+	mockLoadPet             func(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) // MARKER: LoadPet
+	mockAltHost             func(ctx context.Context) (thing svcapi.SrcThing, err error)                                         // MARKER: AltHost
+	mockDashboard           func(w http.ResponseWriter, r *http.Request) (err error)                                             // MARKER: Dashboard
+	mockStatus              func(w http.ResponseWriter, r *http.Request) (err error)                                             // MARKER: Status
+	mockUpload              func(w http.ResponseWriter, r *http.Request) (err error)                                             // MARKER: Upload
+	mockProcessStep         func(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error)                   // MARKER: ProcessStep
+	mockReviewStep          func(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error)                  // MARKER: ReviewStep
+	mockMainFlowGraph       func(ctx context.Context) (graph *workflow.Graph, err error)                                         // MARKER: MainFlow
+	unsubMockMainFlow       func() error                                                                                         // MARKER: MainFlow
+	mockOnSrcEvent          func(ctx context.Context, detail string, origin url.URL) (ok bool, err error)                        // MARKER: OnSrcEvent
+	mockReconcile           func(ctx context.Context) (err error)                                                                // MARKER: Reconcile
+	mockOnObserveQueueDepth func(ctx context.Context) (err error)                                                                // MARKER: QueueDepth
+	mockOnChangedMaxItems   func(ctx context.Context) (err error)                                                                // MARKER: MaxItems
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -99,6 +102,48 @@ func (svc *Mock) Ping(ctx context.Context) (err error) { // MARKER: Ping
 		err = svc.mockPing(ctx)
 	}
 	return errors.Trace(err)
+}
+
+// MockCreatePet sets up a mock handler for CreatePet.
+func (svc *Mock) MockCreatePet(handler func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error)) *Mock { // MARKER: CreatePet
+	svc.mockCreatePet = handler
+	return svc
+}
+
+// CreatePet executes the mock handler.
+func (svc *Mock) CreatePet(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) { // MARKER: CreatePet
+	if svc.mockCreatePet != nil {
+		key, httpStatusCode, err = svc.mockCreatePet(ctx, httpRequestBody)
+	}
+	return key, httpStatusCode, errors.Trace(err)
+}
+
+// MockLoadPet sets up a mock handler for LoadPet.
+func (svc *Mock) MockLoadPet(handler func(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error)) *Mock { // MARKER: LoadPet
+	svc.mockLoadPet = handler
+	return svc
+}
+
+// LoadPet executes the mock handler.
+func (svc *Mock) LoadPet(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) { // MARKER: LoadPet
+	if svc.mockLoadPet != nil {
+		httpResponseBody, httpStatusCode, err = svc.mockLoadPet(ctx, petID)
+	}
+	return httpResponseBody, httpStatusCode, errors.Trace(err)
+}
+
+// MockAltHost sets up a mock handler for AltHost.
+func (svc *Mock) MockAltHost(handler func(ctx context.Context) (thing svcapi.SrcThing, err error)) *Mock { // MARKER: AltHost
+	svc.mockAltHost = handler
+	return svc
+}
+
+// AltHost executes the mock handler.
+func (svc *Mock) AltHost(ctx context.Context) (thing svcapi.SrcThing, err error) { // MARKER: AltHost
+	if svc.mockAltHost != nil {
+		thing, err = svc.mockAltHost(ctx)
+	}
+	return thing, errors.Trace(err)
 }
 
 // MockDashboard sets up a mock handler for Dashboard.

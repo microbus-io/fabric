@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
-	"github.com/microbus-io/fabric/cmd/genservice/testdata/pressuretest/srcapi"
+	"github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
@@ -65,6 +65,38 @@ func TestSvc_Mock(t *testing.T) {
 			return
 		})
 		err := mock.Ping(ctx)
+		assert.NoError(err)
+	})
+
+	t.Run("create_pet", func(t *testing.T) { // MARKER: CreatePet
+		assert := testarossa.For(t)
+
+		mock.MockCreatePet(func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) {
+			return
+		})
+		var in svcapi.CreatePetIn
+		_, _, err := mock.CreatePet(ctx, in.HTTPRequestBody)
+		assert.NoError(err)
+	})
+
+	t.Run("load_pet", func(t *testing.T) { // MARKER: LoadPet
+		assert := testarossa.For(t)
+
+		mock.MockLoadPet(func(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) {
+			return
+		})
+		var in svcapi.LoadPetIn
+		_, _, err := mock.LoadPet(ctx, in.PetID)
+		assert.NoError(err)
+	})
+
+	t.Run("alt_host", func(t *testing.T) { // MARKER: AltHost
+		assert := testarossa.For(t)
+
+		mock.MockAltHost(func(ctx context.Context) (thing svcapi.SrcThing, err error) {
+			return
+		})
+		_, err := mock.AltHost(ctx)
 		assert.NoError(err)
 	})
 

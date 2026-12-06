@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/microbus-io/fabric/application"
-	"github.com/microbus-io/fabric/cmd/genservice/testdata/pressuretest/srcapi"
+	"github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman"
@@ -519,6 +519,119 @@ func TestSvc_Reconcile(t *testing.T) { // MARKER: Reconcile
 
 			err := svc.Reconcile(ctx)
 			assert.NoError(err)
+		})
+	*/
+}
+
+func TestSvc_CreatePet(t *testing.T) { // MARKER: CreatePet
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := svcapi.NewClient(tester)
+	_ = client
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			key, httpStatusCode, err := client.CreatePet(ctx, httpRequestBody)
+			assert.Expect(
+				key, expectedKey,
+				httpStatusCode, expectedHttpStatusCode,
+				err, nil,
+			)
+		})
+	*/
+}
+
+func TestSvc_LoadPet(t *testing.T) { // MARKER: LoadPet
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := svcapi.NewClient(tester)
+	_ = client
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			httpResponseBody, httpStatusCode, err := client.LoadPet(ctx, petID)
+			assert.Expect(
+				httpResponseBody, expectedHttpResponseBody,
+				httpStatusCode, expectedHttpStatusCode,
+				err, nil,
+			)
+		})
+	*/
+}
+
+func TestSvc_AltHost(t *testing.T) { // MARKER: AltHost
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := svcapi.NewClient(tester)
+	_ = client
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			thing, err := client.AltHost(ctx)
+			assert.Expect(
+				thing, expectedThing,
+				err, nil,
+			)
 		})
 	*/
 }

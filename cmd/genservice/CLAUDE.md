@@ -436,17 +436,20 @@ incoming flow, parses the workflow's In struct, calls the typed handler, writes 
 The random suffix comes from `math/rand/v2`. Generated code compiles inside downstream projects, which cannot import
 the framework's `internal/utils`, so no template may use it (`TestNoInternalImports`).
 
-## Mode detection
+## The microservice directory
 
-`emitAll` decides what to generate from the directory shape. A directory with an `<x>api` subdirectory containing
-`definition.go` is a service directory, and all five artifacts are produced. A directory that itself contains
-`definition.go` is an api package; if it belongs to a microservice (`owningServiceDir`: the parent is `<x>` to the
-api's `<x>api` and has a sibling `service.go`) it is **promoted** to full service-directory generation from the
-parent, so pointing genservice at the api dir produces all five artifacts and the other four cannot silently drift
-behind a `client.go`-only regeneration. Only a standalone api/contract package with no owning `service.go` (the
-`pressuretest/*` fixtures) falls back to `client.go`-only. Import paths (api package, resources, service package)
-are computed by walking up to the nearest `go.mod` (`findModule`) and doing string math against the module root
-(`importPathOf`, `inModuleDir`).
+genservice runs on a microservice directory `<x>` that holds `<x>api/definition.go` (`apiDirOf`), and on no other
+directory, its api package included: the directory is the microservice, and one entry point keeps every invocation
+alike. The name is taken from the absolute path, so `genservice .` works. `service.go` is not checked: without it
+the generated code refers to a `Service` type that does not exist, which `go vet` reports.
+
+There is no mode that generates `client.go` alone. An api package without a microservice has no mock for tests to
+use, no manifest for agents to read and no handlers, and it would be one more shape for an agent to know. An API that
+only describes what something else implements belongs in a microservice that does nothing, as `control.core` does
+for the connector's `:888` endpoints.
+
+Import paths (api package, resources, service package) are computed by walking up to the nearest `go.mod`
+(`findModule`) and doing string math against the module root (`importPathOf`, `inModuleDir`).
 
 ## Cross-package inbound events
 
@@ -476,23 +479,23 @@ that compiles but fails at startup, as one did when a duration config was classi
 
 ## Fixtures
 
-- `testdata/svc` is a full service exercising every feature kind: functions (with magic HTTP args and the `xxxOut`
-  task suffix), a web handler, tasks, a workflow, a cross-package inbound event (sourced from
-  `pressuretest/srcapi`), an outbound event (`OnPeerSeen`), counter/gauge(observable)/histogram metrics,
-  secret/callback/duration configs, a ticker, plus a domain type (`Pet`) and an external type (`time.Time`) to
-  exercise qualification across the service-package files. Two fields pin the import-direction rules for events,
+- `testdata/svc` is a full service exercising every feature kind: functions (with magic HTTP args, a route on another
+  host, and the `xxxOut` task suffix), a web handler, tasks, a workflow, a cross-package inbound event (sourced from
+  `testdata/src`), an outbound event (`OnPeerSeen`), counter/gauge(observable)/histogram metrics,
+  secret/callback/duration configs, a ticker, plus a domain type (`Pet`), an alias of another api package's type
+  (`SrcThing`) and an external type (`time.Time`) to exercise qualification across the service-package files. Two
+  fields pin the import-direction rules for events,
   each typed from a package no other feature imports: the inbound source event carries a `net/url` field, and so
   `net/url` must appear in `intermediate.go` (the handler signature) but the golden regresses if an inbound event's
   source-package field types stop reaching `intermediate.go`; the outbound event carries a `net/netip` field, and
   so `net/netip` must appear in `client.go` (the `Trigger`) but *not* in `intermediate.go`, the golden regressing
   if an outbound event's field types start leaking into the handler file that has no handler for it.
-- `testdata/pressuretest/{srcapi,svcapi}` are api-only packages (client.go generation) covering every client type
-  and helper, magic HTTP args, the `xxxOut` suffix, and a cross-package type alias.
+- `testdata/src` is a minimal microservice that fires the outbound event `svc` sinks.
 - `testdata/configonly` is an endpoint-less service (only configs and one metric). Beyond pinning the no-Subscribe
   import mix, its `time.Duration`-valued metric is the *sole* `time` user, so the golden regresses if a metric
   value type's package stops being resolved into `intermediate.go`'s imports. `svc` cannot pin this because its
   duration config imports `time` regardless.
-- `testdata/aliased` and its inbound-event source `testdata/aliasedsrcapi` name packages under aliases and by their
+- `testdata/aliased` and its inbound-event source `testdata/aliasedsrc` name packages under aliases and by their
   paths: a redundant `time "time"`, a redundant alias of a versioned path (`jwt`), the alias that a package declaring
   another name needs (`trace` for `.../trace/v1`), a versioned path left bare (`yaml`), and an aliased source package
   whose own fields use an alias (`u "net/url"`). It also has a `url.URL` config, a duration metric, a fractional time
