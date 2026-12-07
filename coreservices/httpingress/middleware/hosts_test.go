@@ -17,12 +17,15 @@ limitations under the License.
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"testing"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestHosts_RefusesDisallowedHost(t *testing.T) {
@@ -70,4 +73,42 @@ func TestHosts_IgnoresForwardedHost(t *testing.T) {
 	err := mw(func(w http.ResponseWriter, r *http.Request) error { return nil })(httpx.NewResponseRecorder(), r)
 	assert.NoError(err)
 	assert.Equal("internal.example:8080", seen)
+}
+
+func TestHosts_RecordsServerAddress(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	serverAddress := func(host string) (address string, recorded bool) {
+		recorder := tracetest.NewSpanRecorder()
+		tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("test")
+		ctx, span := tracer.Start(context.Background(), "request")
+		r, _ := http.NewRequestWithContext(ctx, "GET", "http://app.example/svc/path", nil)
+		r.Host = host
+		mw := Hosts(func(host string) bool { return host != "evil.example" })
+		_ = mw(func(w http.ResponseWriter, r *http.Request) error { return nil })(httpx.NewResponseRecorder(), r)
+		span.End()
+		for _, kv := range recorder.Ended()[0].Attributes() {
+			if kv.Key == "server.address" {
+				return kv.Value.Emit(), true
+			}
+		}
+		return "", false
+	}
+
+	address, recorded := serverAddress("app.example")
+	assert.True(recorded)
+	assert.Equal("app.example", address)
+
+	// The trailing dot and the port are dropped
+	address, _ = serverAddress("app.example.:8080")
+	assert.Equal("app.example", address)
+	address, _ = serverAddress("[::1]:8080")
+	assert.Equal("::1", address)
+
+	// Nothing is recorded for a refused host or an empty one
+	_, recorded = serverAddress("evil.example")
+	assert.False(recorded)
+	_, recorded = serverAddress("")
+	assert.False(recorded)
 }

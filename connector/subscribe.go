@@ -229,21 +229,6 @@ func (c *Connector) Unsubscribe(name string) error {
 	return nil
 }
 
-// validRequestMethods is the set of HTTP method tokens accepted on inbound wire-level
-// requests. Per RFC 9110 §9. The framework's "ANY" wildcard is deliberately excluded -
-// it is a subscription-side match-anything sentinel that should never appear on the wire.
-var validRequestMethods = map[string]bool{
-	http.MethodGet:     true,
-	http.MethodHead:    true,
-	http.MethodPost:    true,
-	http.MethodPut:     true,
-	http.MethodDelete:  true,
-	http.MethodConnect: true,
-	http.MethodOptions: true,
-	http.MethodTrace:   true,
-	http.MethodPatch:   true,
-}
-
 // onRequest handles an incoming request. It acks it, then calls the handler to process it and responds to the caller.
 func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
 	dd := int32(-1)
@@ -261,15 +246,6 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
 		}
 		msg.Request = httpReq
 	}
-	if !validRequestMethods[msg.Request.Method] {
-		err := errors.New("invalid method",
-			http.StatusMethodNotAllowed,
-			"method", msg.Request.Method,
-			"url", msg.Request.URL.String(),
-		)
-		c.LogError(c.Lifetime(), "Rejecting request", "error", err)
-		return
-	}
 	if msg.Request.Body == nil {
 		msg.Request.Body = http.NoBody
 	}
@@ -277,6 +253,15 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
 	// Overwrite From-Host with the verified source from the subject.
 	_, _, _, src, _, _ := splitSubject(msg.Subject)
 	frame.Of(msg.Request).SetFromHost(src)
+
+	// Refuse a method that is not standard in place of the ack, before a fragment transfer is admitted
+	if !httpx.IsStandardMethod(msg.Request.Method) {
+		err := c.rejectRequest(msg, s, errors.New("unsupported method", http.StatusNotImplemented))
+		if err != nil {
+			c.LogError(c.Lifetime(), "Rejecting request", "error", errors.Trace(err))
+		}
+		return
+	}
 
 	// Create the reassembly entry synchronously before the ack so fragments 2..N don't race it
 	index, fragmentMax := frame.Of(msg.Request).Fragment()
@@ -536,6 +521,40 @@ func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription) (err err
 		return errors.Trace(err)
 	}
 	return nil
+}
+
+// rejectRequest answers a request with an error in place of an ack, without calling its handler.
+func (c *Connector) rejectRequest(msg *transport.Msg, s *sub.Subscription, rejection error) (err error) {
+	frm := frame.Of(msg.Request)
+	fromHost := frm.FromHost()
+	fromID := frm.FromID()
+	msgID := frm.MessageID()
+	if fromHost == "" || fromID == "" || msgID == "" {
+		return errors.New("missing return address")
+	}
+	tracedErr := errors.Convert(rejection)
+	httpRecorder := httpx.NewResponseRecorder()
+	httpRecorder.Header().Set("Content-Type", "application/json")
+	httpRecorder.WriteHeader(tracedErr.StatusCode)
+	err = json.NewEncoder(httpRecorder).Encode(struct {
+		Err error `json:"err"`
+	}{
+		Err: tracedErr,
+	})
+	if err != nil {
+		return errors.Trace(err)
+	}
+	httpRes := httpRecorder.Result()
+	frm = frame.Of(httpRes)
+	frm.SetOpCode(frame.OpCodeError)
+	frm.SetMessageID(msgID)
+	frm.SetFromHost(c.hostname)
+	frm.SetFromID(c.id)
+	frm.SetFromVersion(c.version)
+	frm.SetQueue(s.Queue)
+	frm.SetLocality(c.locality)
+	err = c.transportConn.Response(subjectOfResponse(c.plane, c.hostname, fromHost, fromID), httpRes)
+	return errors.Trace(err)
 }
 
 // handleRequest is called when an incoming HTTP request is received.

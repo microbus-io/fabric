@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -202,4 +203,18 @@ func AnyToString(o any) string {
 		return s.String()
 	}
 	return fmt.Sprintf("%v", o)
+}
+
+// TruncateString returns the string cut to at most maxLen bytes, ending in an ellipsis ("...") when it is cut. The cut
+// falls at the start of a UTF-8 character, so it does not split one. maxLen should be at least 3.
+func TruncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	const ellipsis = "..."
+	cut := max(maxLen-len(ellipsis), 0)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + ellipsis
 }

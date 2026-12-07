@@ -12,6 +12,7 @@ import (
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
+	"github.com/microbus-io/fabric/internal/utils"
 
 	yaml "go.yaml.in/yaml/v3"
 )
@@ -106,13 +107,6 @@ func formatDelta(t, origin time.Time) string {
 	}
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-3] + "..."
-}
-
 // expandable returns the widgets that render value with a "Show more" /
 // "Show less" toggle when it exceeds expandableThreshold.
 func expandable(r *http.Request, stateKey, value string, style func(s string) any) []any {
@@ -120,7 +114,7 @@ func expandable(r *http.Request, stateKey, value string, style func(s string) an
 		return []any{style(value)}
 	}
 	collapsed := wf.StateOf(r).Get(stateKey) == ""
-	short := value[:256] + "..."
+	short := utils.TruncateString(value, 256)
 	shortChildren := []any{""}
 	fullChildren := []any{""}
 	if collapsed {

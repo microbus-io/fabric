@@ -756,6 +756,24 @@ func TestConnector_SubscriptionMethods(t *testing.T) {
 	assert.Equal(1, get)
 	assert.Equal(1, post)
 	assert.Equal(2, star)
+
+	// A method that is not standard is answered with an error, rather than left to time out
+	_, err = con.Request(ctx, pub.Method("FOO"), pub.URL("https://subscription.methods.connector/star"))
+	assert.Error(err)
+	assert.Equal(http.StatusNotImplemented, errors.Convert(err).StatusCode)
+	assert.Equal(2, star)
+
+	// The refusal of a fragmented request comes before its transfer is admitted
+	con.maxFragmentSize = 128
+	_, err = con.Request(ctx,
+		pub.Method("FOO"),
+		pub.URL("https://subscription.methods.connector/star"),
+		pub.Body(bytes.Repeat([]byte("x"), 1024)),
+	)
+	assert.Error(err)
+	assert.Equal(http.StatusNotImplemented, errors.Convert(err).StatusCode)
+	assert.Equal(2, star)
+	assert.Zero(con.requestDefrags.len())
 }
 
 func TestConnector_SubscriptionPorts(t *testing.T) {

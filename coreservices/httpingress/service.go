@@ -52,6 +52,9 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
+// maxRequestURILen is the length of the longest request URI the ingress forwards, in bytes.
+const maxRequestURILen = 1024
+
 /*
 Service implements the http.ingress.core microservice.
 
@@ -516,15 +519,34 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/") {
 		r.URL.Path = "/" + r.URL.Path
 	}
-	port := httpx.EffectivePort(r.URL)
+	r.Method = strings.ToUpper(r.Method)
 
-	// OpenTelemetry: create the root span. The ClientIP middleware records the client address.
-	var span trc.Span
-	ctx, span = svc.StartSpan(ctx, ":"+port+r.URL.Path,
+	// Normalize method, port and path
+	portNum := listenerPort(r)
+	port := strconv.Itoa(portNum)
+	method := r.Method
+	if !httpx.IsStandardMethod(method) {
+		method = "OTHER"
+	}
+	path := strings.ToValidUTF8(utils.TruncateString(r.URL.Path, maxRequestURILen), "\uFFFD")
+
+	// OpenTelemetry: create the root span. The ClientIP middleware records the client address and the Hosts
+	// middleware the server address.
+	spanOptions := []trc.Option{
 		trc.Server(),
-		trc.Request(r),
+		trc.String("http.method", method),
+		trc.String("url.scheme", r.URL.Scheme),
+		trc.String("url.path", path),
 		trc.PeerAddress(r.RemoteAddr),
-	)
+	}
+	if portNum != 0 {
+		spanOptions = append(spanOptions, trc.Int("server.port", portNum))
+	}
+	if r.ContentLength > 0 {
+		spanOptions = append(spanOptions, trc.Int("http.request.body.size", int(r.ContentLength)))
+	}
+	var span trc.Span
+	ctx, span = svc.StartSpan(ctx, requestSpanName(svc.Deployment(), port, path), spanOptions...)
 	spanEnded := false
 	defer func() {
 		if !spanEnded {
@@ -536,19 +558,31 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(ctx)
 
 	ww := httpx.NewResponseRecorder() // This recorder allows modifying the response after it was written
-	returned := false
-	err := errors.CatchPanic(func() error {
-		_ = r.URL.Port() // Validates the port (may panic in malformed requests)
-		err := svc.handler(ww, r)
-		returned = true
-		return err
-	})
-	if !returned {
-		// A panic left the response unwritten, so print the error as the ErrorPrinter middleware does
-		svc.LogError(ctx, "Serving request", "error", err)
-		ww.Clear()
+	printError := func(err error) {
 		failing := func(http.ResponseWriter, *http.Request) error { return err }
 		_ = middleware.ErrorPrinter(svc.redactErrors)(failing)(ww, r)
+	}
+	var err error
+	refused := true // Refused before the chain, which is the client's error whatever its status
+	switch {
+	case !validHost(r.Host):
+		printError(errors.New("invalid host", http.StatusBadRequest))
+	case !httpx.IsStandardMethod(r.Method):
+		printError(errors.New("unsupported method", http.StatusNotImplemented))
+	default:
+		refused = false
+		returned := false
+		err = errors.CatchPanic(func() error {
+			err := svc.handler(ww, r)
+			returned = true
+			return err
+		})
+		if !returned {
+			// A panic left the response unwritten, so print the error as the ErrorPrinter middleware does
+			svc.LogError(ctx, "Serving request", "error", err)
+			ww.Clear()
+			printError(err)
+		}
 	}
 	if err != nil {
 		// OpenTelemetry: record the error
@@ -557,7 +591,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// OpenTelemetry: record the status code
 		span.SetOK(ww.StatusCode())
 	}
-	if err != nil || ww.StatusCode() >= 500 {
+	if !refused && (err != nil || ww.StatusCode() >= 500) {
 		svc.ForceTrace(ctx)
 	}
 	_ = httpx.Copy(w, ww.Result())
@@ -569,7 +603,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		time.Since(handlerStartTime).Seconds(),
 		"name", "ServeHTTP",
 		"port", port,
-		"method", r.Method,
+		"method", method,
 		"code", ww.StatusCode(),
 		"feature", "ingress",
 		"error", func() string {
@@ -585,7 +619,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		float64(ww.ContentLength()),
 		"name", "ServeHTTP",
 		"port", port,
-		"method", r.Method,
+		"method", method,
 		"code", ww.StatusCode(),
 		"feature", "ingress",
 		"error", func() string {
@@ -597,6 +631,24 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	)
 	span.End()
 	spanEnded = true
+}
+
+// listenerPort returns the port of the listener the request arrived on, or 0 if it is not known.
+func listenerPort(r *http.Request) int {
+	addr, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if addr == nil {
+		return 0
+	}
+	return addr.Port
+}
+
+// requestSpanName returns the name of the span of a request to the path that arrived on the port. The name carries the
+// path only in the LOCAL and TESTING deployments.
+func requestSpanName(deployment string, port string, path string) string {
+	if deployment == connector.LOCAL || deployment == connector.TESTING {
+		return ":" + port + path
+	}
+	return ":" + port
 }
 
 // serveHTTP forwards incoming HTTP requests to the appropriate microservice on NATS.
@@ -876,7 +928,7 @@ func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 		externalURI = "/" + externalURI
 	}
 	// NATS subject caps at 1024 so reject outright
-	if len(externalURI) > 1024 {
+	if len(externalURI) > maxRequestURILen {
 		return nil, errors.New("", http.StatusRequestURITooLong)
 	}
 	internalURL, err := httpx.ParseURL("https:/" + externalURI) // First part of the URL is the internal host

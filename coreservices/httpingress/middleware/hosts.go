@@ -18,18 +18,27 @@ package middleware
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/trc"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Hosts returns a middleware that refuses with a 421 a request addressed to a host that isAllowed does not allow.
-// The host passed to isAllowed is the request's Host, port included.
+// The host passed to isAllowed is the request's Host, port included. The hostname of an allowed host, without a
+// trailing dot, is recorded as the server address of the request's trace span.
 func Hosts(isAllowed func(host string) bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			if !isAllowed(r.Host) {
 				return errors.New("disallowed host '%s'", r.Host, http.StatusMisdirectedRequest)
+			}
+			hostname := strings.TrimSuffix((&url.URL{Host: r.Host}).Hostname(), ".")
+			if hostname != "" {
+				trc.NewSpan(trace.SpanFromContext(r.Context())).SetAttributes("server.address", hostname)
 			}
 			return next(w, r) // No trace
 		}

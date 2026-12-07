@@ -285,13 +285,66 @@ and the `Logger` middleware, so `ServeHTTP` logs it and writes the `500` itself,
 the purpose, so the client gets the same JSON and the same redaction as for any other error, rather than an empty
 `200`. It writes only when its own call panicked: an error that the chain returns has already been answered.
 
-The trace is forced on a panic and on any 5xx, which covers the server errors the ingress answers itself, such as a
-failed token exchange. It is not forced on a 4xx: the ingress's requests come from outside, and a client could
-otherwise set off a broadcast to every microservice at will, for instance with ack timeouts to hostnames that do not
-exist. A microservice that fails downstream forces its own trace, which brings in the ingress's spans. The `error`
-attribute of the request metrics stays `OK` for an error that `ErrorPrinter` answered, as the connector's does for a
-status a handler wrote, so a downstream failure is counted once, by the microservice that failed, and `ERROR` marks a
-failure of the ingress itself.
+The trace is forced on a panic and on any 5xx from the middleware chain, which covers the server errors the ingress
+answers itself, such as a failed token exchange. It is not forced on a 4xx: the ingress's requests come from outside,
+and a client could otherwise set off a broadcast to every microservice at will, for instance with ack timeouts to
+hostnames that do not exist. A microservice that fails downstream forces its own trace, which brings in the
+ingress's spans. The `error` attribute of the request metrics stays `OK` for an error that `ErrorPrinter` answered, as
+the connector's does for a status a handler wrote, so a downstream failure is counted once, by the microservice that
+failed, and `ERROR` marks a failure of the ingress itself.
+
+### Spans and metrics are named from what the client cannot choose
+
+`ServeHTTP` names the root span and labels the request metrics itself, before and after the middleware chain, so a
+client must not be able to give them unbounded values (`TestHTTPIngress_RequestSpanName`):
+
+- The `port` label, the span's `server.port` and the port in the span's name are the port of the listener the
+  request arrived on, from `http.LocalAddrContextKey`, which the `Ports` config bounds. The port in `Host` is the
+  client's to choose, and a client sending `Host: x:1`, `x:2`, ... would create a series per port. The listener port
+  is the container's behind a port mapping, which is the port the config names.
+- The `method` label is the method in uppercase, or `OTHER` for a method other than the nine standard ones, since
+  `net/http` accepts any token as a method. The label is Microbus's own, not OpenTelemetry's `http.request.method`,
+  whose `_OTHER` guards against a clash with methods an instrumentation is configured to know; the set here is fixed,
+  so every other method, `OTHER` included, falls into the same value. The span's `http.method` takes the same value:
+  a span-metrics pipeline can be configured to split by it, and `net/http` accepts a method as long as the header
+  limit of a megabyte.
+- The span's name is the listener port, followed by the path only in the LOCAL and TESTING deployments. A
+  span-metrics pipeline turns each span name into series, and the path is the client's to choose. Its routes are known
+  only to the microservices downstream, so the ingress has no template to fold it into. The path stays in the span's
+  `url.path` in every deployment. LAB is held to PROD's rule because it exports every span, where PROD exports only
+  the traces it selects.
+- The path the span records, in `url.path` and in its name, is cut to the 1024 bytes of the longest request URI the
+  ingress forwards (`utils.TruncateString`), since the span starts before a longer one is refused with `414`. It is then
+  made valid UTF-8. The path is percent-decoded, so `/%FF` puts a byte in it that is not UTF-8, and the protobuf
+  encoding of OTLP refuses such a string, failing the export of the whole batch of spans it belongs to. The `Logger`
+  middleware cuts and cleans the path it logs the same way (`utils.TruncateString`, with its own lengths), since log
+  records exported over OTLP are encoded the same way.
+- `server.address` is recorded by `Hosts`, once the host is known to be served, so the span of a refused request does
+  not carry a name the client made up. It is recorded without a trailing dot, so a fully qualified `app.example.`
+  groups with `app.example`, as `Hosts` and the certificate store already treat them alike.
+
+Before the chain runs, `ServeHTTP` refuses a `Host` that is not well formed with `400`: a port outside 1 to 65535 or
+one written with a sign or leading zeros, brackets around anything but an IPv6 address, a port with no hostname, an
+empty label such as in `x..y` or `.x.y` (a trailing dot is allowed), or a `%` escape that the URL parser refuses,
+which is any escape of an ASCII character outside an IPv6 zone. `validHost`
+checks the usual host, a name or IPv4 address with an optional port, in one scan of its bytes, and calls the URL parser
+only for anything else: on an arm64 Mac the scan took about 17ns with no allocation, against about 260ns
+and four allocations for the parse (`BenchmarkHttpingress_ValidHost`). The scan accepts only what the parse accepts
+(`TestHttpingress_PlainHostIsWellFormed`), so it cannot widen the check.
+It refuses a method other than the nine standard ones, the set the connector serves (`httpx.IsStandardMethod`), with
+`501` (`TestHTTPIngress_MalformedRequests`). The checks are not middleware because the chain is customizable and what
+they protect is read throughout it: `SecureRedirect` and the same-origin rules of CORS read the port in `Host`, and an
+unknown method would otherwise reach the token exchange and the bus. A method in lowercase is uppercased, as `Publish`
+always did, so the middleware sees the method the microservice will.
+
+`501` is what RFC 9110 gives a method that the server supports for no resource. A `405` must carry an `Allow` header
+listing the methods of the target, which only the microservice downstream knows. A request refused before the chain
+does not force a trace, whatever its status, since the error is the client's. In the deployed modes `ErrorPrinter`
+redacts the message of any 5xx, so the client sees `501` with "internal server error".
+
+`Host` is checked, not rewritten. Its readers need the host and port the client addressed, which differ from the
+listener's behind a proxy or a port mapping: a page at `https://app.example` sends `Origin: https://app.example`,
+whatever port the ingress listens on.
 
 ### Bearer keys come from the key store
 

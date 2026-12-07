@@ -14,6 +14,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/control/controlapi"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
 
@@ -616,7 +617,7 @@ func (svc *Service) addFlowRows(
 			),
 			statusCell,
 			wf.Duration(flowDuration(f)),
-			wf.QuickSearchUnderliner(truncate(errCell, 80)),
+			wf.QuickSearchUnderliner(utils.TruncateString(errCell, 80)),
 		))
 	}
 }
@@ -779,7 +780,7 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 			formatDelta(fs.step.UpdatedAt, origin),
 			statusChip(fs.step.Status),
 			taskCell,
-			truncate(fs.step.Error, 80),
+			utils.TruncateString(fs.step.Error, 80),
 		))
 	}
 

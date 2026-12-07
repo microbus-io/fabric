@@ -19,6 +19,8 @@ package httpingress
 import (
 	"net"
 	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -195,6 +197,91 @@ func bareHostname(host string) string {
 	}
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+// validHost reports whether the Host of a request is well formed: a name or IP address, with no empty label but for a
+// trailing dot, brackets around an IPv6 address only, no escape of an ASCII character but in an IPv6 zone, and an
+// optional port from 1 to 65535 written without a sign or leading zeros. An empty Host is well formed.
+func validHost(host string) bool {
+	return host == "" || isPlainHost(host) || isWellFormedHost(host)
+}
+
+// isPlainHost reports whether the host is a name or IPv4 address of letters, digits, dots, hyphens and underscores,
+// with no empty label but for a trailing dot, and an optional port from 1 to 65535 written without leading zeros. It
+// accepts only hosts that isWellFormedHost accepts, and allocates nothing.
+func isPlainHost(host string) bool {
+	name, port, hasPort := strings.Cut(host, ":")
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c == '.' {
+			if i == 0 || name[i-1] == '.' {
+				return false // Empty label
+			}
+			continue
+		}
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	if !hasPort {
+		return true
+	}
+	if port == "" || len(port) > 5 || port[0] == '0' {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(port); i++ {
+		c := port[i]
+		if c < '0' || c > '9' {
+			return false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n <= 65535
+}
+
+// isWellFormedHost reports whether the non-empty host is well formed, as validHost describes.
+func isWellFormedHost(host string) bool {
+	// The URL parser checks the escapes
+	_, err := url.Parse("http://" + host + "/")
+	if err != nil {
+		return false
+	}
+	hostname, port, err := net.SplitHostPort(host)
+	if err != nil {
+		// No port, unless the host is malformed
+		hostname, _, err = net.SplitHostPort(host + ":1")
+		if err != nil {
+			return false
+		}
+		port = ""
+	}
+	if hostname == "" {
+		return false
+	}
+	if strings.HasPrefix(host, "[") {
+		addr, err := netip.ParseAddr(hostname)
+		if err != nil || !addr.Is6() {
+			return false
+		}
+	} else {
+		labels := strings.TrimSuffix(hostname, ".")
+		emptyLabel := labels == "" ||
+			strings.HasPrefix(labels, ".") ||
+			strings.HasSuffix(labels, ".") ||
+			strings.Contains(labels, "..")
+		if emptyLabel {
+			return false
+		}
+	}
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == port
 }
 
 // hostAllowed reports whether the ingress serves the host a request addresses. An IP address is always served, and so

@@ -28,6 +28,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
@@ -1748,6 +1749,89 @@ func TestHTTPIngress_EncodedBraces(t *testing.T) {
 			assert.Equal(tc.body, string(body), tc.path)
 		}
 	}
+}
+
+// TestHTTPIngress_MalformedRequests verifies that a request with a malformed Host or a method that is not standard is
+// refused before it is forwarded.
+func TestHTTPIngress_MalformedRequests(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(port)
+	var mux sync.Mutex
+	var methods []string
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("malformed.example").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Any", func(w http.ResponseWriter, r *http.Request) error {
+				mux.Lock()
+				methods = append(methods, r.Method)
+				mux.Unlock()
+				return nil
+			}, sub.At("ANY", "/any"), sub.Web())
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	url := "http://127.0.0.1:" + port + "/malformed.example/any"
+	assert.Equal(http.StatusOK, sendWithHost("GET", url, "app.example"))
+	assert.Equal(http.StatusOK, sendWithHost("GET", url, "app.example:"+port))
+	assert.Equal(http.StatusOK, sendWithHost("GET", url, "[::1]:"+port))
+	for _, host := range []string{
+		"app.example:0",
+		"app.example:65536",
+		"app.example:000000000000443",
+		"app.example:abc",
+		"::1",
+	} {
+		assert.Equal(http.StatusBadRequest, sendWithHost("GET", url, host), host)
+	}
+
+	// A method that is not standard is refused, and one in lowercase is forwarded in uppercase
+	assert.Equal(http.StatusNotImplemented, sendWithHost("FOO123", url, "app.example"))
+	assert.Equal(http.StatusOK, sendWithHost("patch", url, "app.example"))
+	mux.Lock()
+	assert.Equal([]string{"GET", "GET", "GET", "PATCH"}, methods)
+	mux.Unlock()
+}
+
+func TestHTTPIngress_RequestSpanName(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	assert.Equal(":8080/svc.example/path", requestSpanName(connector.LOCAL, "8080", "/svc.example/path"))
+	assert.Equal(":8080/svc.example/path", requestSpanName(connector.TESTING, "8080", "/svc.example/path"))
+	assert.Equal(":8080", requestSpanName(connector.LAB, "8080", "/svc.example/path"))
+	assert.Equal(":8080", requestSpanName(connector.PROD, "8080", "/svc.example/path"))
+}
+
+func TestHTTPIngress_ListenerPort(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var got int
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = listenerPort(r)
+	})
+	for _, server := range []*httptest.Server{httptest.NewServer(handler), httptest.NewTLSServer(handler)} {
+		res, err := server.Client().Get(server.URL)
+		if assert.NoError(err) {
+			res.Body.Close()
+			assert.Equal(server.Listener.Addr().(*net.TCPAddr).Port, got, server.URL)
+		}
+		server.Close()
+	}
+	assert.Zero(listenerPort(httptest.NewRequest("GET", "/", nil)))
 }
 
 // TestHTTPIngress_ShutdownStopsCertWatch verifies that shutdown stops the certificate watch rather than waiting it out

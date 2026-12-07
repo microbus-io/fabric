@@ -23,6 +23,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/metrics/metricsapi"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/service"
 )
 
@@ -31,11 +32,7 @@ import (
 // (tokens, signatures, secret keys) that must never reach the log stream.
 func Logger(logger service.Logger) Middleware {
 	loggedPath := func(r *http.Request, maxLen int) string {
-		s := r.URL.Path
-		if len(s) > maxLen {
-			return s[:maxLen] + "..."
-		}
-		return s
+		return strings.ToValidUTF8(utils.TruncateString(r.URL.Path, maxLen), "\uFFFD")
 	}
 
 	return func(next connector.HTTPHandler) connector.HTTPHandler {

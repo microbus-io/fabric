@@ -19,7 +19,9 @@ package utils
 import (
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/testarossa"
@@ -148,4 +150,22 @@ type stringer struct{}
 
 func (s *stringer) String() string {
 	return "Stringer"
+}
+
+func TestUtils_TruncateString(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	assert.Equal("", TruncateString("", 8))
+	assert.Equal("abcdefgh", TruncateString("abcdefgh", 8))
+	assert.Equal("abcde...", TruncateString("abcdefghi", 8))
+
+	// A cut that would fall inside a character falls before it
+	assert.Equal("abcd...", TruncateString("abcd\u00e9fghi", 8))
+	assert.Equal("ab...", TruncateString("ab\u20acdefghi", 7))
+	for n := 3; n <= 40; n++ {
+		cut := TruncateString(strings.Repeat("\u00e9\u20ac\U0001F600", 10), n)
+		assert.True(utf8.ValidString(cut), n)
+		assert.True(len(cut) <= n, n)
+	}
 }
