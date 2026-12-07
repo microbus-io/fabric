@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"io"
 	"net/http"
@@ -102,7 +103,7 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		return errors.Trace(err)
 	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
-	req.Header.Set("Accept-Encoding", "br;q=1.0,deflate;q=0.8,gzip;q=0.6")
+	req.Header.Set("Accept-Encoding", "br;q=1.0,gzip;q=0.8,deflate;q=0.6")
 	req = req.WithContext(ctx) // Attach the caller's context
 
 	// OpenTelemetry: create a child span
@@ -127,7 +128,7 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		// Decompress as required
 		var decompressed bytes.Buffer
 		isCompressed := true
-		switch resp.Header.Get("Content-Encoding") {
+		switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
 		case "br":
 			rdr := brotli.NewReader(resp.Body)
 			_, err = io.Copy(&decompressed, rdr)
@@ -135,13 +136,18 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 				err = errors.Trace(err)
 			}
 		case "deflate":
-			rdr := flate.NewReader(resp.Body)
-			_, err = io.Copy(&decompressed, rdr)
+			var rdr io.ReadCloser
+			rdr, err = newDeflateReader(resp.Body)
 			if err != nil {
 				err = errors.Trace(err)
+			} else {
+				_, err = io.Copy(&decompressed, rdr)
+				if err != nil {
+					err = errors.Trace(err)
+				}
+				rdr.Close()
 			}
-			rdr.Close()
-		case "gzip":
+		case "gzip", "x-gzip":
 			var rdr *gzip.Reader
 			rdr, err = gzip.NewReader(resp.Body)
 			if err != nil {
@@ -184,4 +190,15 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	span.End()
 	spanEnded = true
 	return errors.Trace(err)
+}
+
+// newDeflateReader returns a reader that decodes a deflate body: as zlib when it begins with a zlib header, and as raw
+// deflate otherwise.
+func newDeflateReader(body io.Reader) (io.ReadCloser, error) {
+	buffered := bufio.NewReader(body)
+	header, _ := buffered.Peek(2)
+	if len(header) == 2 && header[0]&0x0F == 8 && (uint16(header[0])<<8|uint16(header[1]))%31 == 0 {
+		return zlib.NewReader(buffered)
+	}
+	return flate.NewReader(buffered), nil
 }

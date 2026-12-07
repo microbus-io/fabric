@@ -17,10 +17,11 @@ limitations under the License.
 package middleware
 
 import (
-	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/andybalholm/brotli"
@@ -29,7 +30,9 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// Compress returns a middleware that compresses textual responses using brotli, gzip or deflate.
+// Compress returns a middleware that compresses textual responses using brotli, gzip or deflate, whichever the
+// request's Accept-Encoding gives the highest quality, preferring them in that order when the qualities are equal.
+// A compressed response varies by Accept-Encoding.
 func Compress() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
@@ -69,17 +72,14 @@ func Compress() Middleware {
 
 			// Compress the body
 			var compressor io.WriteCloser
-			encoding := ""
-			switch {
-			case strings.Contains(acceptEncoding, "br"):
-				encoding = "br"
+			encoding := acceptedEncoding(acceptEncoding)
+			switch encoding {
+			case "br":
 				compressor = brotli.NewWriterLevel(w, brotli.BestSpeed)
-			case strings.Contains(acceptEncoding, "deflate"):
-				encoding = "deflate"
-				compressor, _ = flate.NewWriter(w, flate.DefaultCompression)
-			case strings.Contains(acceptEncoding, "gzip"):
-				encoding = "gzip"
+			case "gzip":
 				compressor = gzip.NewWriter(w)
+			case "deflate":
+				compressor = zlib.NewWriter(w)
 			default:
 				// No compression
 				err = httpx.Copy(w, res)
@@ -93,10 +93,53 @@ func Compress() Middleware {
 			// Set content headers
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Encoding", encoding)
+			w.Header().Add("Vary", "Accept-Encoding")
 			// Compress the body
 			_, err = io.Copy(compressor, body)
 			compressor.Close()
 			return errors.Trace(err)
 		}
 	}
+}
+
+// acceptedEncoding returns the coding of br, gzip and deflate that the Accept-Encoding header accepts with the highest
+// quality, preferring them in that order when the qualities are equal, or "" when it accepts none of them.
+func acceptedEncoding(acceptEncoding string) string {
+	qualities := map[string]float64{}
+	for entry := range strings.SplitSeq(acceptEncoding, ",") {
+		coding, params, _ := strings.Cut(entry, ";")
+		coding = strings.ToLower(strings.TrimSpace(coding))
+		if coding == "" {
+			continue
+		}
+		if coding == "x-gzip" {
+			coding = "gzip"
+		}
+		quality := 1.0
+		for param := range strings.SplitSeq(params, ";") {
+			name, value, ok := strings.Cut(param, "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(name), "q") {
+				continue
+			}
+			q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil || !(q >= 0 && q <= 1) {
+				q = 0 // Not a valid quality
+			}
+			quality = q
+		}
+		qualities[coding] = quality
+	}
+	best := ""
+	bestQuality := 0.0
+	for _, coding := range []string{"br", "gzip", "deflate"} {
+		quality, ok := qualities[coding]
+		if !ok {
+			quality = qualities["*"] // Zero without a wildcard
+		}
+		if quality > bestQuality {
+			best = coding
+			bestQuality = quality
+		}
+	}
+	return best
 }

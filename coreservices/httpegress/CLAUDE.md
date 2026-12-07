@@ -41,6 +41,16 @@ The client lives in an atomic pointer, and each request acquires and releases th
 previous lifetime that is still running after a restart therefore releases the retired client, whose connections it
 closes as the last request, and leaves the new client's pool alone.
 
+### Compressed responses are decoded
+
+The egress asks for `br`, `gzip` and `deflate`, in that order of preference, and decodes a response sent in any of
+them, so its callers get a plain body without `Content-Encoding`. It prefers `gzip` to `deflate`, whose format servers
+disagree on. The coding is matched regardless of case, and `x-gzip` is read as `gzip`, as RFC 9110
+asks of recipients. A `deflate` response is read as zlib when it begins with a zlib header, the format RFC 9110 gives
+`deflate`, and as raw deflate otherwise, which many servers send instead; the ingress's `Decompress` middleware reads
+request bodies the same way. A response with any other coding, or a list of codings, is passed on as it arrived, with
+its `Content-Encoding`.
+
 ### Destinations are checked where the connection is made, or by the proxy
 
 In PROD and LAB the egress refuses non-public destinations, to keep a caller from using it to reach internal systems or

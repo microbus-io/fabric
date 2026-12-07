@@ -185,6 +185,17 @@ These need no edit, but can change what a project sees at runtime:
   `ReadTimeout` gets a `408` rather than a `500`. `WriteTimeout` now defaults to 5m20s. A deployment that sets it, or
   raises `ReadTimeout` or a time budget, keeps it at least `ReadTimeout` plus the longest time budget of any route, or a
   response after a long upload can be cut off.
+- **The ingress decodes compressed request bodies.** A new `Decompress` middleware, before `RequestBody`, decodes a body
+  sent with a `Content-Encoding` of `gzip`, `deflate` or `br`, so a microservice receives it decoded and without
+  `Content-Encoding`. A handler that decoded such a body only when the header said so keeps working, but one that
+  decoded it whatever the header said now fails: check the handlers that call `gzip.NewReader`, `zlib.NewReader`,
+  `flate.NewReader` or `brotli.NewReader` on a request body. Any other coding, or more than one, is refused with a
+  `415`, where the ingress passed it through.
+- **The ingress compresses responses by the client's preferences.** `Compress` picks the coding the request's
+  `Accept-Encoding` gives the highest quality, prefers `gzip` to `deflate` when both are accepted equally, and no longer
+  uses a coding marked `q=0`. Its `deflate` is now the zlib format that RFC 9110 defines, where it was raw deflate, so a
+  client that decodes the ingress's `deflate` responses as raw deflate, such as with Go's `flate.NewReader`, needs a
+  zlib reader. A compressed response carries `Vary: Accept-Encoding`.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 

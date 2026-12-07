@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"io"
 	"net"
@@ -103,6 +104,22 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 		// Egress proxy should know to decompress
 		w.Header().Set("Content-Encoding", "gzip")
 		compressor := gzip.NewWriter(w)
+		compressor.Write([]byte("The quick brown fox jumps over the lazy dog"))
+		compressor.Close()
+	})
+	for path, coding := range map[string]string{"/x-gzip-compressed": "x-gzip", "/upper-gzip-compressed": "GZip"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			// Egress proxy should know to decompress any spelling of gzip
+			w.Header().Set("Content-Encoding", coding)
+			compressor := gzip.NewWriter(w)
+			compressor.Write([]byte("The quick brown fox jumps over the lazy dog"))
+			compressor.Close()
+		})
+	}
+	mux.HandleFunc("/zlib-deflate-compressed", func(w http.ResponseWriter, r *http.Request) {
+		// Egress proxy should know to decompress deflate in the zlib format that RFC 9110 specifies
+		w.Header().Set("Content-Encoding", "deflate")
+		compressor := zlib.NewWriter(w)
 		compressor.Write([]byte("The quick brown fox jumps over the lazy dog"))
 		compressor.Close()
 	})
@@ -225,7 +242,7 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 	t.Run("compression", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		for _, algo := range []string{"br", "gzip", "deflate"} {
+		for _, algo := range []string{"br", "gzip", "deflate", "x-gzip", "upper-gzip", "zlib-deflate"} {
 			req, err := http.NewRequest(http.MethodGet, ts.URL+"/"+algo+"-compressed", nil)
 			assert.NoError(err)
 			req.Header.Set("Accept-Encoding", "gzip")

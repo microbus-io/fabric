@@ -347,13 +347,14 @@ from a time budget that ran out, so it becomes a `504` too.
 
 ### The body is read before the time budget starts
 
-The chain reads `... -> RootPath -> RequestBody -> Timeout -> Authorization -> Ready -> ...`. `RequestBody` reads the
-whole body into memory before `Timeout` starts the time budget, so the budget is the time a request gets once it has
-arrived, and a slow upload takes none of it from the microservice (`TestHTTPIngress_RequestBody`). The upload is
-bounded by `ReadTimeout` instead, and a body still being read past it is the client's `408`. `serveHTTP` forwards
-`r.Body` as it finds it. Reading the body and bounding the memory it takes are `RequestBody`'s job, and a middleware
-after it that replaces the body bounds what it puts there; the middleware package's `CLAUDE.md` gives the rules of the
-read.
+The chain reads `... -> RootPath -> Decompress -> RequestBody -> Timeout -> Authorization -> Ready -> ...`.
+`RequestBody` reads the whole body into memory before `Timeout` starts the time budget, so the budget is the time a
+request gets once it has arrived, and a slow upload takes none of it from the microservice
+(`TestHTTPIngress_RequestBody`). The upload is bounded by `ReadTimeout` instead, and a body still being read past it is
+the client's `408`. `serveHTTP` forwards `r.Body` as it finds it. Reading the body and bounding the memory it takes are
+`RequestBody`'s job, and a middleware after it that replaces the body bounds what it puts there; the middleware
+package's `CLAUDE.md` gives the rules of the read. `Decompress` decodes a compressed body as `RequestBody` reads it, so
+the memory limit counts the decoded bytes and a microservice gets the body decoded.
 
 `Authorization` comes after `Timeout`, so the access token is minted under the deadline of the request it is
 forwarded with, and outlives it: `Mint` takes the token's lifetime from the budget left when it is called.
