@@ -293,6 +293,20 @@ ingress's spans. The `error` attribute of the request metrics stays `OK` for an 
 the connector's does for a status a handler wrote, so a downstream failure is counted once, by the microservice that
 failed, and `ERROR` marks a failure of the ingress itself.
 
+### A time budget that runs out behind the ingress is a `504`
+
+On the bus, a `408` means that a time budget ran out: the ingress's own `TimeBudget`, or a microservice's further in.
+To an external client, a `408` means that the server did not receive the complete request in time, which is the
+client's doing, and RFC 9110 lets the client send the request again. So the ingress answers a `408` from the bus, or
+from the token exchange's wait for keys, with a `504`, as a gateway whose upstream did not answer in time
+(`gatewayTimeout`, `TestHTTPIngress_DownstreamTimeoutIs504`), and leaves the `408` for a request the client was slow
+to send. As a 5xx, the `504` forces the trace, which covers the one timeout that no microservice forces: a
+microservice that ignores its context and answers after the ingress has given up.
+
+Only an error is translated. A `408` that a handler writes and returns `nil` reaches the ingress as a response, and
+passes through as the handler's own answer to the client. A `408` that a handler returns as an error cannot be told
+from a time budget that ran out, so it becomes a `504` too.
+
 ### Spans and metrics are named from what the client cannot choose
 
 `ServeHTTP` names the root span and labels the request metrics itself, before and after the middleware chain, so a
@@ -377,7 +391,7 @@ the store's refresh before each key's max age that evicts the dropped key
 The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
 a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid
 signature does, so endpoints that require claims reject it and public ones serve it. Any other failure is returned
-with its status, including a 408 when the request's deadline passes while it waits for the keys; reporting it as
+with its status, including a 504 when the request's deadline passes while it waits for the keys; reporting it as
 anonymous would hide an outage behind a stream of 401s. The fetch timeout is a fixed 2s: the ingress cannot read the
 connector's round-trip time, and a bearer fetch is a single round trip with no multicast behind it.
 

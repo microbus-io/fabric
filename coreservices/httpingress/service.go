@@ -734,10 +734,18 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 	// Delegate the request over the bus
 	internalRes, err := svc.Request(ctx, options...)
 	if err != nil {
-		return err // No trace
+		return gatewayTimeout(err) // No trace
 	}
 	err = httpx.Copy(w, internalRes)
 	return errors.Trace(err)
+}
+
+// gatewayTimeout returns a 408, a time budget that ran out behind the ingress, as a 504, and any other error as is.
+func gatewayTimeout(err error) error {
+	if errors.StatusCode(err) == http.StatusRequestTimeout {
+		return errors.Trace(err, http.StatusGatewayTimeout)
+	}
+	return err
 }
 
 // readRequestBody reads the body of the request into memory, within the memory limit set for the proxy.
@@ -1082,7 +1090,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 		return "", nil
 	}
 	if err != nil {
-		return "", errors.Trace(err)
+		return "", errors.Trace(gatewayTimeout(err))
 	}
 
 	// Verify the JWT signature
@@ -1100,7 +1108,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 	// Mint an internal access token JWT with the validated claims
 	accessToken, err = accesstokenapi.NewClient(svc).Mint(ctx, map[string]any(verifiedClaims))
 	if err != nil {
-		return "", errors.Trace(err)
+		return "", errors.Trace(gatewayTimeout(err))
 	}
 	return accessToken, nil
 }

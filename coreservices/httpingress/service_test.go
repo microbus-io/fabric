@@ -1648,8 +1648,51 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 		shortCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
 		_, err := svc.exchangeToken(shortCtx, bearerToken)
-		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 	})
+}
+
+// TestHTTPIngress_DownstreamTimeoutIs504 verifies that a time budget that runs out behind the ingress is answered with
+// a 504, whether the ingress's own budget ran out or a microservice returned a 408.
+func TestHTTPIngress_DownstreamTimeoutIs504(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	release := make(chan struct{})
+	defer close(release)
+	svc := NewService()
+	svc.SetPorts(port)
+	svc.SetTimeBudget(time.Second)
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("timeout.example").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Slow", func(w http.ResponseWriter, r *http.Request) error {
+				<-release
+				return nil
+			}, sub.At("GET", "/slow"), sub.Web())
+			c.Subscribe("Timeout", func(w http.ResponseWriter, r *http.Request) error {
+				return errors.New("timeout", http.StatusRequestTimeout)
+			}, sub.At("GET", "/timeout"), sub.Web())
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	for _, path := range []string{"/slow", "/timeout"} {
+		res, err := http.Get("http://127.0.0.1:" + port + "/timeout.example" + path)
+		if assert.NoError(err) {
+			res.Body.Close()
+			assert.Equal(http.StatusGatewayTimeout, res.StatusCode, path)
+		}
+	}
 }
 
 // TestHTTPIngress_PanicAnswers500 verifies that a panic in the middleware chain is answered with a 500, printed as
