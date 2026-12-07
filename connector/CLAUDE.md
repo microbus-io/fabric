@@ -555,6 +555,20 @@ The selected-trace-IDs map uses a two-generation rotation (`selected1`, `selecte
 
 `ForceTrace` broadcasts to `https://all:888/trace?id=...` so every microservice with spans on that trace exports its share - without this fan-out only the connector that hit the error would flush.
 
+An error a handler returns forces its trace only with a 5xx or a `408` status. Most 4xx are outcomes, not failures:
+a `404` from a lookup, a `401` or `403`, a `400` from validating what a user sent. A client can set them off at will on
+any public endpoint, and each forced trace costs a broadcast to every microservice. A `408` is a time budget that ran
+out, which a client cannot set, since the HTTP ingress strips the `Microbus-` headers, and its trace shows where the
+time went. The ack timeout, a `404`, does not force the trace either. A handler that builds a downstream URL from what
+the client sent lets the client set off ack timeouts at will, and the trace holds nothing of the responder that did not
+answer. A handler that counts a missing dependency as a failure returns a 5xx, as `refreshConfig` turns an ack timeout
+from the configurator into a `503`, and the trace is forced.
+
+The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx or a
+`408` is logged as an error, a `404` as info and any other 4xx as a warning, as the HTTP ingress's `Logger` middleware
+grades them. A client that sets off 4xx at will would otherwise fill the error log of the microservice it reaches, and
+`microbus_log_messages` with the `ERROR` severity, which is what alerts watch.
+
 ### OTLP exporter resilience
 
 Telemetry export is best-effort sideband - its failure must never affect service health. The three signals - traces (`tracer.go`), metrics (`metrics.go`) and logs (`logger.go`, when a logs endpoint is configured) - share two configuration choices that enforce this:
@@ -668,3 +682,8 @@ and an `access.token.core` response as incomplete, since its multicast can miss 
 network round trips, and at least a second: an access-token fetch is four hops plus the ack window of the issuer's
 own multicast, and the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup
 failure of any kind is a 401, with the fetch's error wrapped when there is one.
+
+The 401 is the caller's answer, and the request's log and trace follow its status: a warning, no forced trace. A failed
+fetch is the operator's concern, so `fetchActorKeys` logs it as an error and forces the trace of the request that
+started it. Reporting it there rather than per request also bounds it: the store starts at most one fetch a second per
+issuer, while every request that waits on a failed fetch fails with it.

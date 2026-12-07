@@ -692,7 +692,14 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 		if statusCode == 0 {
 			statusCode = http.StatusInternalServerError
 		}
-		c.LogError(ctx, "Handling request",
+		failed := statusCode >= 500 || statusCode == http.StatusRequestTimeout
+		logFunc := c.LogWarn
+		if failed {
+			logFunc = c.LogError
+		} else if statusCode == http.StatusNotFound {
+			logFunc = c.LogInfo
+		}
+		logFunc(ctx, "Handling request",
 			"error", convertedErr,
 			"path", s.Path,
 			"depth", frame.Of(httpReq).CallDepth(),
@@ -701,7 +708,9 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 
 		// OpenTelemetry: record the error
 		span.SetError(convertedErr)
-		c.ForceTrace(ctx)
+		if failed {
+			c.ForceTrace(ctx)
+		}
 
 		// Enrich error with trace ID
 		convertedErr.Trace = span.TraceID()
@@ -941,6 +950,12 @@ func (c *Connector) jwksFetchTimeout() time.Duration {
 func (c *Connector) fetchActorKeys(ctx context.Context, host string) (
 	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
 ) {
+	defer func() {
+		if err != nil {
+			c.LogError(ctx, "Fetching actor keys", "error", err, "issuer", host)
+			c.ForceTrace(ctx)
+		}
+	}()
 	if c.seams.Enabled() && c.seams.IsFault(faultJWKSFetchErr(host)) {
 		return nil, 0, false, errors.New("injected JWKS fetch failure")
 	}
