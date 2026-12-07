@@ -74,11 +74,11 @@ plain struct fields on each connection, so a timeout change cannot be applied to
 server. The gap on a port is the time between closing the old listener and binding the new one.
 
 A retired server closes its listener at once, so the port can be rebound, and then shuts down gracefully within its
-`WriteTimeout`, which already bounds every request it serves. Requests in flight on it complete, and `OnShutdown`
-closes it outright if it is still draining. Stopping the servers likewise closes each listener as well as its server.
-`http.Server.Close` closes only the listeners `Serve` has registered, and `Serve` runs on a goroutine of its own, so a
-server stopped right after it started would otherwise keep its port bound until that goroutine ran, and an immediate
-restart would fail to bind it (`TestHTTPIngress_StopReleasesPorts`).
+`WriteTimeout`, which already bounds every request it serves. Requests in flight on it complete, within the drain of
+the shutdown if `OnShutdown` begins while it is still draining. Stopping the servers likewise closes each listener
+itself before it shuts its server down. `http.Server` closes only the listeners `Serve` has registered, and `Serve`
+runs on a goroutine of its own, so a server stopped right after it started would otherwise keep its port bound until
+that goroutine ran, and an immediate restart would fail to bind it (`TestHTTPIngress_StopReleasesPorts`).
 
 The connector commits a new value before it invokes the change callback, and does not invoke the callback again for a
 value it already holds, so a port that fails because it is still in use would otherwise stay down after it frees up.
@@ -89,6 +89,44 @@ working listeners to protect yet, and the platform's restart is the retry.
 
 `SecureRedirect` reads whether `:443` is actually listening with TLS, not whether the config asks for it, so `:80`
 does not redirect to a `:443` that failed to bind.
+
+### Shutdown lets the requests in flight complete
+
+`OnShutdown` closes every listener at once, so nothing new is accepted, and then shuts down every server gracefully,
+the retired ones included, in parallel (`stopHTTPServers`). A server that still has requests in flight when the
+shutdown budget, less `shutdownReserve` (4 seconds), runs out is closed, which cuts them off
+(`TestHTTPIngress_ShutdownCompletesRequestsInFlight`, `TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline`). Closing
+the servers outright would reset the connection of every request in flight, though nothing keeps them from
+completing: during `OnShutdown` the transport is still connected and outbound calls work, and the ingress is added to
+the application last, so it shuts down first, while the microservices it forwards to still run.
+
+A retired server is already draining on its own, within its `WriteTimeout`. `stopHTTPServers` cancels that drain at
+the shutdown's deadline rather than starting a second one, so the server closes at the deadline
+(`TestHTTPIngress_StopCutsRetiredDrainsShort`). A second `Shutdown` of the same server would wait for the first one's
+next check for idle connections, which `net/http` makes up to half a second apart, and that wait would come out of the
+reserve.
+
+The budget is the application's, `MICROBUS_SHUTDOWN_TIME_BUDGET`, rather than a config of the ingress, since it bounds
+the shutdown of every microservice in the process and an application has no configs of its own. The application
+passes one context to every group in turn, and the groups after the ingress get what the drain leaves, so the reserve
+is for all of them, as well as for the ingress's own teardown. It covers their telemetry flush, but not the
+distributed cache's goodbye, which the connector skips with no more than 4 seconds left (`cacheGoodbyeMinRemaining`):
+a drain that uses its whole budget costs the ingress and every group after it the goodbye, which the connector's
+`CLAUDE.md` explains is cheap to lose. The drain returns once the last request completes, so it takes the budget only
+when a request outlasts it.
+
+A shutdown context with no deadline, which only code that calls `Shutdown` itself passes, bounds the drain at 20
+seconds (`drainTimeoutNoDeadline`, `TestHTTPIngress_DrainContext`), the default application budget less the reserve.
+An unbounded drain would wait forever on a request stuck on something that ends only after `OnShutdown` returns, such
+as the microservice's lifetime context. The connector's drains likewise fall back to fixed durations without a
+deadline.
+
+`http.Server.Shutdown` does the rest. It closes idle keep-alive connections at once, answers the requests in flight
+with `Connection: close`, and sends HTTP/2 connections a `GOAWAY`, so their clients reconnect elsewhere. It does not
+cancel the requests' contexts, so their bus calls complete. A connection that has sent no request yet, such as a
+browser's preconnect, counts as idle only after 5 seconds, so a drain can take that long with no request in flight,
+and a drain shorter than that closes it and logs a server closed with connections still open. `Shutdown` does not wait
+for hijacked connections, so it is independent of any drain of WebSocket connections.
 
 ### Requests read config-derived state through atomic pointers
 

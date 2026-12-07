@@ -1980,6 +1980,272 @@ func TestHTTPIngress_StopReleasesPorts(t *testing.T) {
 	}
 }
 
+// TestHTTPIngress_ShutdownCompletesRequestsInFlight verifies that shutting down the ingress refuses new connections at
+// once and lets the requests in flight complete, on a running server and on one retired by a config change.
+func TestHTTPIngress_ShutdownCompletesRequestsInFlight(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		port   string
+		retire bool
+	}{
+		{"running_server", "40925", false},
+		{"retired_server", "40926", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+
+			svc := NewService()
+			svc.SetPorts(tc.port) // Avoid contention on the default port with parallel tests
+			entered := make(chan bool)
+			release := make(chan bool)
+			app := application.New()
+			app.Add(
+				svc,
+				connector.New("shutdown.drain").Init(func(c *connector.Connector) (err error) {
+					c.Subscribe("Slow",
+						func(w http.ResponseWriter, r *http.Request) error {
+							entered <- true
+							<-release
+							w.Write([]byte("done"))
+							return nil
+						},
+						sub.At("GET", "slow"),
+						sub.Web(),
+					)
+					return nil
+				}),
+			)
+			app.RunInTest(t)
+
+			done := getInBackground("http://localhost:" + tc.port + "/shutdown.drain/slow")
+			awaitHandler(t, entered, done)
+			if tc.retire {
+				// The new timeout replaces the server on the port while the request is in flight
+				err := svc.SetReadTimeout(2 * time.Minute)
+				assert.NoError(err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			stopped := make(chan error, 1)
+			go func() {
+				stopped <- svc.Shutdown(ctx)
+			}()
+
+			// The port refuses new connections while the request is in flight
+			refused := false
+			for range 100 {
+				conn, err := net.Dial("tcp", "localhost:"+tc.port)
+				if err != nil {
+					refused = true
+					break
+				}
+				conn.Close()
+				time.Sleep(20 * time.Millisecond)
+			}
+			assert.True(refused, "the port still accepts connections")
+			var stopErr error
+			returned := false
+			select {
+			case stopErr = <-stopped:
+				returned = true
+				t.Errorf("shutdown returned before the request in flight completed")
+			case <-time.After(100 * time.Millisecond):
+			}
+
+			close(release)
+			t0 := time.Now()
+			r := <-done
+			if assert.NoError(r.err) {
+				assert.Equal(http.StatusOK, r.res.StatusCode)
+				assert.Equal("done", r.body)
+				assert.True(r.res.Close, "the response does not ask the client to close the connection")
+			}
+			if !returned {
+				stopErr = <-stopped
+			}
+			assert.NoError(stopErr)
+			// The drain returns once the request completes, well before its deadline
+			assert.True(time.Since(t0) < 2*time.Second, "shutdown took %v after the request completed", time.Since(t0))
+		})
+	}
+}
+
+// TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline verifies that shutting down the ingress closes the connections of
+// the requests still in flight when the shutdown budget, less shutdownReserve, runs out, on a running server and on
+// one retired by a config change.
+func TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		port   string
+		retire bool
+	}{
+		{"running_server", "40927", false},
+		{"retired_server", "40928", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+
+			svc := NewService()
+			svc.SetPorts(tc.port) // Avoid contention on the default port with parallel tests
+			entered := make(chan bool)
+			release := make(chan bool)
+			defer close(release)
+			app := application.New()
+			app.Add(
+				svc,
+				connector.New("shutdown.cutoff").Init(func(c *connector.Connector) (err error) {
+					c.Subscribe("Stuck",
+						func(w http.ResponseWriter, r *http.Request) error {
+							entered <- true
+							<-release
+							return nil
+						},
+						sub.At("GET", "stuck"),
+						sub.Web(),
+					)
+					return nil
+				}),
+			)
+			app.RunInTest(t)
+
+			done := getInBackground("http://localhost:" + tc.port + "/shutdown.cutoff/stuck")
+			awaitHandler(t, entered, done)
+			if tc.retire {
+				// The new timeout replaces the server on the port while the request is in flight
+				err := svc.SetReadTimeout(2 * time.Minute)
+				assert.NoError(err)
+			}
+
+			const drainBudget = 500 * time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), shutdownReserve+drainBudget)
+			defer cancel()
+			t0 := time.Now()
+			stopped := make(chan error, 1)
+			go func() {
+				stopped <- svc.Shutdown(ctx)
+			}()
+			select {
+			case err := <-stopped:
+				elapsed := time.Since(t0)
+				assert.NoError(err)
+				assert.True(elapsed >= drainBudget-100*time.Millisecond, "shutdown took %v", elapsed)
+				assert.True(elapsed < drainBudget+time.Second, "shutdown took %v", elapsed)
+			case <-time.After(shutdownReserve):
+				t.Fatal("shutdown did not cut off the request in flight")
+			}
+			select {
+			case r := <-done:
+				assert.Error(r.err, "the request in flight was not cut off")
+			case <-time.After(2 * time.Second):
+				t.Fatal("the request in flight was not cut off")
+			}
+		})
+	}
+}
+
+// TestHTTPIngress_StopCutsRetiredDrainsShort verifies that stopping the HTTP servers cancels the drain of a retired
+// server at the drain deadline, rather than waiting for it to end on its own.
+func TestHTTPIngress_StopCutsRetiredDrainsShort(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	retiredCtx, cancelRetired := context.WithCancel(context.Background())
+	defer cancelRetired()
+	svc.retiring = map[*http.Server]context.CancelFunc{
+		{}: cancelRetired,
+	}
+	svc.retiringWG.Go(func() {
+		// Stands in for the drain of a retired server, which ends when it is cancelled
+		select {
+		case <-retiredCtx.Done():
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	const drainBudget = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownReserve+drainBudget)
+	defer cancel()
+	t0 := time.Now()
+	err := svc.stopHTTPServers(ctx)
+	elapsed := time.Since(t0)
+	assert.NoError(err)
+	assert.Error(retiredCtx.Err(), "the drain of the retired server was not cancelled")
+	assert.True(elapsed < drainBudget+time.Second, "stopping took %v", elapsed)
+}
+
+// TestHTTPIngress_DrainContext verifies the deadline of the drain of the HTTP servers, with and without a deadline on
+// the shutdown context.
+func TestHTTPIngress_DrainContext(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	deadline := time.Now().Add(time.Minute)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	drainCtx, drainCancel := drainContext(ctx)
+	defer drainCancel()
+	got, ok := drainCtx.Deadline()
+	if assert.True(ok, "the drain has no deadline") {
+		assert.True(got.Equal(deadline.Add(-shutdownReserve)), "the drain ends at %v", got)
+	}
+
+	t0 := time.Now()
+	drainCtx, drainCancel = drainContext(context.Background())
+	defer drainCancel()
+	got, ok = drainCtx.Deadline()
+	if assert.True(ok, "the drain has no deadline") {
+		assert.True(got.Sub(t0) >= drainTimeoutNoDeadline, "the drain ends after %v", got.Sub(t0))
+		assert.True(got.Sub(t0) < drainTimeoutNoDeadline+time.Second, "the drain ends after %v", got.Sub(t0))
+	}
+}
+
+// getResult is the outcome of a request sent by getInBackground.
+type getResult struct {
+	res  *http.Response
+	body string
+	err  error
+}
+
+// getInBackground sends a GET request on a goroutine of its own, and delivers its outcome on the returned channel.
+func getInBackground(url string) <-chan getResult {
+	done := make(chan getResult, 1)
+	go func() {
+		res, err := http.Get(url)
+		if err != nil {
+			done <- getResult{err: err}
+			return
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		done <- getResult{res: res, body: string(b), err: err}
+	}()
+	return done
+}
+
+// awaitHandler waits for a request sent by getInBackground to reach its handler, and fails the test if the request
+// ends first or does not arrive in time.
+func awaitHandler(t *testing.T, entered <-chan bool, done <-chan getResult) {
+	t.Helper()
+	select {
+	case <-entered:
+	case r := <-done:
+		if r.err != nil {
+			t.Fatalf("the request ended before reaching its handler: %v", r.err)
+		}
+		t.Fatalf("the request ended before reaching its handler: %d %s", r.res.StatusCode, r.body)
+	case <-time.After(8 * time.Second):
+		t.Fatal("the request did not reach its handler")
+	}
+}
+
 // TestHTTPIngress_PortInUse verifies that startHTTPServers reports a bind failure rather than
 // falsely reporting a healthy start. A first ingress binds :4040; a second ingress on the same
 // port must fail Startup because the bind (net.Listen) now surfaces synchronously.

@@ -57,6 +57,13 @@ import (
 // maxRequestURILen is the length of the longest request URI the ingress forwards, in bytes.
 const maxRequestURILen = 1024
 
+// shutdownReserve is the part of the shutdown budget that draining the HTTP servers leaves to the rest of the
+// application.
+const shutdownReserve = 4 * time.Second
+
+// drainTimeoutNoDeadline bounds the drain of the HTTP servers when the shutdown context has no deadline.
+const drainTimeoutNoDeadline = 20 * time.Second
+
 /*
 Service implements the http.ingress.core microservice.
 
@@ -66,7 +73,7 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	listeners             map[int]*httpListener
-	retiring              map[*http.Server]bool
+	retiring              map[*http.Server]context.CancelFunc
 	retiringWG            sync.WaitGroup
 	retrying              bool
 	retryCtx              context.Context
@@ -143,7 +150,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.retryCtx, svc.retryCancel = context.WithCancel(svc.Lifetime())
 	svc.retrying = false
 	svc.listeners = map[int]*httpListener{}
-	svc.retiring = map[*http.Server]bool{}
+	svc.retiring = map[*http.Server]context.CancelFunc{}
 	err = svc.applyHTTPServers(ctx)
 	svc.mux.Unlock()
 	if err != nil {
@@ -346,15 +353,18 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 // the server's write timeout. svc.mux must be held.
 func (svc *Service) retireHTTPServer(ctx context.Context, l *httpListener) {
 	l.listener.Close()
-	svc.retiring[l.server] = true
+	drainCtx, cancel := context.WithTimeout(context.Background(), l.spec.writeTimeout)
+	svc.retiring[l.server] = cancel
 	svc.retiringWG.Add(1)
 	go func() {
 		defer svc.retiringWG.Done()
-		drainCtx, cancel := context.WithTimeout(context.Background(), l.spec.writeTimeout)
 		defer cancel()
-		err := l.server.Shutdown(drainCtx)
-		if errors.Is(err, context.DeadlineExceeded) {
-			l.server.Close()
+		graceful, _ := drainHTTPServer(drainCtx, l.server)
+		if !graceful {
+			svc.LogWarn(svc.Lifetime(), "Closed HTTP listener with connections still open",
+				"port", l.spec.port,
+				"retired", true,
+			)
 		}
 		svc.mux.Lock()
 		delete(svc.retiring, l.server)
@@ -405,32 +415,79 @@ func (svc *Service) retryHTTPServers() {
 	}()
 }
 
-// stopHTTPServers closes the HTTP servers, including those still completing requests after being retired.
+// stopHTTPServers stops the HTTP servers, including those still completing requests after being retired. The ports
+// are freed at once, and the requests in flight complete within the shutdown budget, less shutdownReserve, or within
+// drainTimeoutNoDeadline when the context has no deadline.
 func (svc *Service) stopHTTPServers(ctx context.Context) (err error) {
 	svc.mux.Lock()
-	var lastErr error
-	for port, l := range svc.listeners {
-		err = l.server.Close() // Not a graceful shutdown
-		l.listener.Close()     // Free the port even if the server has yet to begin serving on it
-		if err != nil {
-			lastErr = errors.Trace(err)
-			svc.LogError(ctx, "Stopping HTTP listener",
-				"port", port,
-				"error", lastErr,
-			)
-		} else {
-			svc.LogInfo(ctx, "Stopped HTTP listener",
-				"port", port,
-			)
-		}
-	}
+	listeners := svc.listeners
 	svc.listeners = nil
-	for server := range svc.retiring {
-		server.Close()
+	for _, l := range listeners {
+		l.listener.Close() // Free the port even if the server has yet to begin serving on it
 	}
+	retiring := slices.Collect(maps.Values(svc.retiring))
 	svc.mux.Unlock()
+
+	drainCtx, cancel := drainContext(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	var errMux sync.Mutex
+	var lastErr error
+	for port, l := range listeners {
+		wg.Go(func() {
+			graceful, err := drainHTTPServer(drainCtx, l.server)
+			switch {
+			case err != nil:
+				errMux.Lock()
+				lastErr = err
+				errMux.Unlock()
+				svc.LogError(ctx, "Stopping HTTP listener",
+					"port", port,
+					"error", err,
+				)
+			case !graceful:
+				svc.LogWarn(ctx, "Closed HTTP listener with connections still open",
+					"port", port,
+				)
+			default:
+				svc.LogInfo(ctx, "Stopped HTTP listener",
+					"port", port,
+				)
+			}
+		})
+	}
+	for _, cancelRetiring := range retiring {
+		// Cut the drain of a retired server short at the same deadline
+		stop := context.AfterFunc(drainCtx, cancelRetiring)
+		defer stop()
+	}
+	wg.Wait()
 	svc.retiringWG.Wait()
 	return lastErr
+}
+
+// drainContext returns a context that ends shutdownReserve before the deadline of the shutdown context, or after
+// drainTimeoutNoDeadline when the shutdown context has no deadline.
+func drainContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithTimeout(ctx, drainTimeoutNoDeadline)
+	}
+	return context.WithDeadline(ctx, deadline.Add(-shutdownReserve))
+}
+
+// drainHTTPServer shuts down a server gracefully, and closes it if any of its connections is still open when ctx is
+// done. It reports whether the connections all closed in time.
+func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, err error) {
+	err = server.Shutdown(ctx)
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		server.Close()
+		return false, nil
+	}
+	if err == nil || errors.Is(err, net.ErrClosed) { // The listener may have been closed before the server
+		return true, nil
+	}
+	return true, errors.Trace(err)
 }
 
 // portSpec is a single parsed entry of the Ports config.
