@@ -95,12 +95,13 @@ func Request(r *http.Request) Option {
 func attributesOfRequest(r *http.Request) []attribute.KeyValue {
 	// https://opentelemetry.io/docs/specs/semconv/http/http-spans/#http-server
 	portInt, _ := strconv.Atoi(httpx.EffectivePort(r.URL))
+	// Decoded values may not be valid UTF-8, which the protobuf encoding of OTLP refuses
 	attrs := []attribute.KeyValue{
 		attribute.String("http.method", r.Method),
 		attribute.String("url.scheme", r.URL.Scheme),
-		attribute.String("server.address", r.URL.Hostname()),
+		attribute.String("server.address", strings.ToValidUTF8(r.URL.Hostname(), "\uFFFD")),
 		attribute.Int("server.port", portInt),
-		attribute.String("url.path", r.URL.Path),
+		attribute.String("url.path", strings.ToValidUTF8(r.URL.Path, "\uFFFD")),
 	}
 	if r.ContentLength > 0 {
 		attrs = append(attrs, attribute.Int("http.request.body.size", int(r.ContentLength)))

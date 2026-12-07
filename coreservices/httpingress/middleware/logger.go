@@ -32,7 +32,7 @@ import (
 // (tokens, signatures, secret keys) that must never reach the log stream.
 func Logger(logger service.Logger) Middleware {
 	loggedPath := func(r *http.Request, maxLen int) string {
-		return strings.ToValidUTF8(utils.TruncateString(r.URL.Path, maxLen), "\uFFFD")
+		return utils.TruncateString(strings.ToValidUTF8(r.URL.Path, "\uFFFD"), maxLen)
 	}
 
 	return func(next connector.HTTPHandler) connector.HTTPHandler {

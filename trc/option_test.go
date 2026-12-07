@@ -61,6 +61,20 @@ func TestTrc_RequestAttributesExcludeHeadersAndQuery(t *testing.T) {
 	}
 }
 
+func TestTrc_RequestAttributesAreValidUTF8(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	r, err := http.NewRequest("GET", "https://%FF.example/items/%FF/caf%C3%A9", nil)
+	assert.NoError(err)
+	values := map[string]string{}
+	for _, kv := range attributesOfRequest(r) {
+		values[string(kv.Key)] = kv.Value.Emit()
+	}
+	assert.Equal("\uFFFD.example", values["server.address"])
+	assert.Equal("/items/\uFFFD/caf\u00e9", values["url.path"])
+}
+
 func TestTrc_AddressAttributes(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

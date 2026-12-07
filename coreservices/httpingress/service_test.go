@@ -1777,13 +1777,13 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 				methods = append(methods, r.Method)
 				mux.Unlock()
 				return nil
-			}, sub.At("ANY", "/any"), sub.Web())
+			}, sub.At("ANY", "/any/{p...}"), sub.Web())
 			return nil
 		}),
 	)
 	app.RunInTest(t)
 
-	url := "http://127.0.0.1:" + port + "/malformed.example/any"
+	url := "http://127.0.0.1:" + port + "/malformed.example/any/x"
 	assert.Equal(http.StatusOK, sendWithHost("GET", url, "app.example"))
 	assert.Equal(http.StatusOK, sendWithHost("GET", url, "app.example:"+port))
 	assert.Equal(http.StatusOK, sendWithHost("GET", url, "[::1]:"+port))
@@ -1800,9 +1800,46 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 	// A method that is not standard is refused, and one in lowercase is forwarded in uppercase
 	assert.Equal(http.StatusNotImplemented, sendWithHost("FOO123", url, "app.example"))
 	assert.Equal(http.StatusOK, sendWithHost("patch", url, "app.example"))
+
+	// A path that is not valid UTF-8, holds a control character or is too long is refused
+	base := "http://127.0.0.1:" + port + "/malformed.example/any/"
+	assert.Equal(http.StatusOK, sendWithHost("GET", base+"caf%C3%A9", "app.example"))
+	for _, path := range []string{"%FF", "caf%C3", "a%00b", "a%0Ab", "a%7Fb", "a%C2%85b"} {
+		assert.Equal(http.StatusBadRequest, sendWithHost("GET", base+path, "app.example"), path)
+	}
+	assert.Equal(http.StatusRequestURITooLong, sendWithHost("GET", base+strings.Repeat("a", 1024), "app.example"))
+
 	mux.Lock()
-	assert.Equal([]string{"GET", "GET", "GET", "PATCH"}, methods)
+	assert.Equal([]string{"GET", "GET", "GET", "PATCH", "GET"}, methods)
 	mux.Unlock()
+}
+
+func TestHTTPIngress_AdmitRequest(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	r := httptest.NewRequest("GET", "/svc.example/path", nil)
+	assert.NoError(admitRequest(r))
+
+	// A path that a handler in front rewrote, or that a request built in code holds, is measured too
+	r.URL.Path = "/" + strings.Repeat("a", maxRequestURILen)
+	assert.Equal(http.StatusRequestURITooLong, errors.StatusCode(admitRequest(r)))
+	r = httptest.NewRequest("GET", "/svc.example/path", nil)
+	r.RequestURI = ""
+	r.URL.Path = "/" + strings.Repeat("a", maxRequestURILen)
+	assert.Equal(http.StatusRequestURITooLong, errors.StatusCode(admitRequest(r)))
+}
+
+func TestHTTPIngress_ValidPath(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, path := range []string{"/", "/svc.example/path", "/caf\u00e9", "/\U0001F600", "/a b"} {
+		assert.True(validPath(path), path)
+	}
+	for _, path := range []string{"/\xff", "/caf\xc3", "/a\x00b", "/a\nb", "/a\tb", "/a\x7fb", "/a\u0085b"} {
+		assert.False(validPath(path), path)
+	}
 }
 
 func TestHTTPIngress_RequestSpanName(t *testing.T) {

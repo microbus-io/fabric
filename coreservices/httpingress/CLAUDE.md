@@ -305,42 +305,56 @@ client must not be able to give them unbounded values (`TestHTTPIngress_RequestS
 - The `method` label is the method in uppercase, or `OTHER` for a method other than the nine standard ones, since
   `net/http` accepts any token as a method. The label is Microbus's own, not OpenTelemetry's `http.request.method`,
   whose `_OTHER` guards against a clash with methods an instrumentation is configured to know; the set here is fixed,
-  so every other method, `OTHER` included, falls into the same value. The span's `http.method` takes the same value:
-  a span-metrics pipeline can be configured to split by it, and `net/http` accepts a method as long as the header
-  limit of a megabyte.
+  so every other method, `OTHER` included, falls into the same value. A request with such a method is refused before
+  its span starts (below), so the span's `http.method` is always a standard method.
 - The span's name is the listener port, followed by the path only in the LOCAL and TESTING deployments. A
   span-metrics pipeline turns each span name into series, and the path is the client's to choose. Its routes are known
   only to the microservices downstream, so the ingress has no template to fold it into. The path stays in the span's
   `url.path` in every deployment. LAB is held to PROD's rule because it exports every span, where PROD exports only
   the traces it selects.
-- The path the span records, in `url.path` and in its name, is cut to the 1024 bytes of the longest request URI the
-  ingress forwards (`utils.TruncateString`), since the span starts before a longer one is refused with `414`. It is then
-  made valid UTF-8. The path is percent-decoded, so `/%FF` puts a byte in it that is not UTF-8, and the protobuf
-  encoding of OTLP refuses such a string, failing the export of the whole batch of spans it belongs to. The `Logger`
-  middleware cuts and cleans the path it logs the same way (`utils.TruncateString`, with its own lengths), since log
-  records exported over OTLP are encoded the same way.
+- The span's path, in `url.path` and in its name, needs no cutting or cleaning, since a request whose path is too long
+  or not valid UTF-8 is refused before the span starts (below). The path is percent-decoded, so `/%FF` would put a
+  byte in it that is not UTF-8, and the protobuf encoding of OTLP refuses such a string, failing the export of the
+  whole batch of spans it belongs to.
 - `server.address` is recorded by `Hosts`, once the host is known to be served, so the span of a refused request does
   not carry a name the client made up. It is recorded without a trailing dot, so a fully qualified `app.example.`
   groups with `app.example`, as `Hosts` and the certificate store already treat them alike.
 
-Before the chain runs, `ServeHTTP` refuses a `Host` that is not well formed with `400`: a port outside 1 to 65535 or
-one written with a sign or leading zeros, brackets around anything but an IPv6 address, a port with no hostname, an
-empty label such as in `x..y` or `.x.y` (a trailing dot is allowed), or a `%` escape that the URL parser refuses,
-which is any escape of an ASCII character outside an IPv6 zone. `validHost`
-checks the usual host, a name or IPv4 address with an optional port, in one scan of its bytes, and calls the URL parser
-only for anything else: on an arm64 Mac the scan took about 17ns with no allocation, against about 260ns
+Before the span starts, `ServeHTTP` refuses a malformed request (`admitRequest`,
+`TestHTTPIngress_MalformedRequests`):
+
+- a method other than the nine standard ones, the set the connector serves (`httpx.IsStandardMethod`), with `501`;
+- a `Host` that is not well formed, with `400`;
+- a request URI as the client sent it, or a decoded path, longer than 1024 bytes, with `414`. The path is measured
+  too because the span records it, and it can be longer than the request URI when a handler in front of `ServeHTTP`
+  rewrites it, or when a request built in code has no request URI;
+- a decoded path that is not valid UTF-8 or holds a control character, such as `%00` or `%0A`, with `400`.
+
+A refused request gets no span and reaches no middleware, so it is not logged and nothing downstream sees it. It is
+still counted in the request metrics, with the method label `OTHER` when its method is not standard, so malformed
+traffic stays visible. Middleware can still rewrite the path after the check, and the `Logger` middleware can run in a
+chain outside the ingress, so the `Logger` makes the path it logs valid UTF-8 before it cuts it to its own lengths
+(`utils.TruncateString`), and `resolveInternalURL` keeps its own `414`. The query and the headers are not checked:
+neither is recorded in spans or logs, and handlers decode them safely. A client that percent-encodes a path in a legacy
+charset, such as Latin-1 `%E9`, is refused; browsers encode it in UTF-8.
+
+A `Host` is not well formed with a port outside 1 to 65535 or one written with a sign or leading zeros, brackets around
+anything but an IPv6 address, a port with no hostname, an empty label such as in `x..y` or `.x.y` (a trailing dot is
+allowed), or a `%` escape that the URL parser refuses, which is any escape of an ASCII character outside an IPv6 zone.
+`validHost` checks the usual host, a name or IPv4 address with an optional port, in one scan of its bytes, and calls
+the URL parser only for anything else: on an arm64 Mac the scan took about 17ns with no allocation, against about 260ns
 and four allocations for the parse (`BenchmarkHttpingress_ValidHost`). The scan accepts only what the parse accepts
 (`TestHttpingress_PlainHostIsWellFormed`), so it cannot widen the check.
-It refuses a method other than the nine standard ones, the set the connector serves (`httpx.IsStandardMethod`), with
-`501` (`TestHTTPIngress_MalformedRequests`). The checks are not middleware because the chain is customizable and what
-they protect is read throughout it: `SecureRedirect` and the same-origin rules of CORS read the port in `Host`, and an
-unknown method would otherwise reach the token exchange and the bus. A method in lowercase is uppercased, as `Publish`
-always did, so the middleware sees the method the microservice will.
+
+The checks are not middleware because the chain is customizable and what they protect is read throughout it:
+`SecureRedirect` and the same-origin rules of CORS read the port in `Host`, the `Logger` and the span read the path,
+and an unknown method would otherwise reach the token exchange and the bus. A method in lowercase is uppercased, as
+`Publish` always did, so the middleware sees the method the microservice will.
 
 `501` is what RFC 9110 gives a method that the server supports for no resource. A `405` must carry an `Allow` header
-listing the methods of the target, which only the microservice downstream knows. A request refused before the chain
-does not force a trace, whatever its status, since the error is the client's. In the deployed modes `ErrorPrinter`
-redacts the message of any 5xx, so the client sees `501` with "internal server error".
+listing the methods of the target, which only the microservice downstream knows. A refused request does not force a
+trace, whatever its status, since the error is the client's. In the deployed modes `ErrorPrinter` redacts the message
+of any 5xx, so the client sees `501` with "internal server error".
 
 `Host` is checked, not rewritten. Its readers need the host and port the client addressed, which differ from the
 listener's behind a proxy or a port mapping: a page at `https://app.example` sends `Origin: https://app.example`,

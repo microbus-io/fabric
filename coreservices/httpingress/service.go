@@ -36,6 +36,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
@@ -521,32 +523,36 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Method = strings.ToUpper(r.Method)
 
-	// Normalize method, port and path
+	// Normalize method and port
 	portNum := listenerPort(r)
 	port := strconv.Itoa(portNum)
 	method := r.Method
 	if !httpx.IsStandardMethod(method) {
 		method = "OTHER"
 	}
-	path := strings.ToValidUTF8(utils.TruncateString(r.URL.Path, maxRequestURILen), "\uFFFD")
+
+	// Refuse a malformed request fast, before it reaches the span, the middleware or the bus
+	refusal := admitRequest(r)
 
 	// OpenTelemetry: create the root span. The ClientIP middleware records the client address and the Hosts
 	// middleware the server address.
-	spanOptions := []trc.Option{
-		trc.Server(),
-		trc.String("http.method", method),
-		trc.String("url.scheme", r.URL.Scheme),
-		trc.String("url.path", path),
-		trc.PeerAddress(r.RemoteAddr),
+	span := trc.NewSpan(nil)
+	if refusal == nil {
+		spanOptions := []trc.Option{
+			trc.Server(),
+			trc.String("http.method", method),
+			trc.String("url.scheme", r.URL.Scheme),
+			trc.String("url.path", r.URL.Path),
+			trc.PeerAddress(r.RemoteAddr),
+		}
+		if portNum != 0 {
+			spanOptions = append(spanOptions, trc.Int("server.port", portNum))
+		}
+		if r.ContentLength > 0 {
+			spanOptions = append(spanOptions, trc.Int("http.request.body.size", int(r.ContentLength)))
+		}
+		ctx, span = svc.StartSpan(ctx, requestSpanName(svc.Deployment(), port, r.URL.Path), spanOptions...)
 	}
-	if portNum != 0 {
-		spanOptions = append(spanOptions, trc.Int("server.port", portNum))
-	}
-	if r.ContentLength > 0 {
-		spanOptions = append(spanOptions, trc.Int("http.request.body.size", int(r.ContentLength)))
-	}
-	var span trc.Span
-	ctx, span = svc.StartSpan(ctx, requestSpanName(svc.Deployment(), port, path), spanOptions...)
 	spanEnded := false
 	defer func() {
 		if !spanEnded {
@@ -563,14 +569,9 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = middleware.ErrorPrinter(svc.redactErrors)(failing)(ww, r)
 	}
 	var err error
-	refused := true // Refused before the chain, which is the client's error whatever its status
-	switch {
-	case !validHost(r.Host):
-		printError(errors.New("invalid host", http.StatusBadRequest))
-	case !httpx.IsStandardMethod(r.Method):
-		printError(errors.New("unsupported method", http.StatusNotImplemented))
-	default:
-		refused = false
+	if refusal != nil {
+		printError(refusal)
+	} else {
 		returned := false
 		err = errors.CatchPanic(func() error {
 			err := svc.handler(ww, r)
@@ -591,7 +592,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// OpenTelemetry: record the status code
 		span.SetOK(ww.StatusCode())
 	}
-	if !refused && (err != nil || ww.StatusCode() >= 500) {
+	if refusal == nil && (err != nil || ww.StatusCode() >= 500) {
 		svc.ForceTrace(ctx)
 	}
 	_ = httpx.Copy(w, ww.Result())
@@ -640,6 +641,38 @@ func listenerPort(r *http.Request) int {
 		return 0
 	}
 	return addr.Port
+}
+
+// admitRequest admits a request at the gate of the ingress, or returns the error with which to refuse it when it is
+// malformed: a method other than the standard ones, a Host that is not well formed, a request URI or a path longer
+// than maxRequestURILen, or a path that is not valid UTF-8 or holds a control character.
+func admitRequest(r *http.Request) error {
+	if !httpx.IsStandardMethod(r.Method) {
+		return errors.New("unsupported method", http.StatusNotImplemented)
+	}
+	if !validHost(r.Host) {
+		return errors.New("invalid host", http.StatusBadRequest)
+	}
+	if len(r.RequestURI) > maxRequestURILen || len(r.URL.Path) > maxRequestURILen {
+		return errors.New("", http.StatusRequestURITooLong)
+	}
+	if !validPath(r.URL.Path) {
+		return errors.New("invalid path", http.StatusBadRequest)
+	}
+	return nil
+}
+
+// validPath reports whether the decoded path of a request is valid UTF-8 and holds no control character.
+func validPath(path string) bool {
+	if !utf8.ValidString(path) {
+		return false
+	}
+	for _, c := range path {
+		if unicode.IsControl(c) {
+			return false
+		}
+	}
+	return true
 }
 
 // requestSpanName returns the name of the span of a request to the path that arrived on the port. The name carries the
