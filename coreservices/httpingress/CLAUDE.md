@@ -367,8 +367,8 @@ and an unknown method would otherwise reach the token exchange and the bus. A me
 
 `501` is what RFC 9110 gives a method that the server supports for no resource. A `405` must carry an `Allow` header
 listing the methods of the target, which only the microservice downstream knows. A refused request does not force a
-trace, whatever its status, since the error is the client's. In the deployed modes `ErrorPrinter` redacts the message
-of any 5xx, so the client sees `501` with "internal server error".
+trace, whatever its status, since the error is the client's. In the deployed modes `ErrorPrinter` replaces the message
+of any 5xx with the standard text of its status, so the client sees `501` with "not implemented".
 
 `Host` is checked, not rewritten. Its readers need the host and port the client addressed, which differ from the
 listener's behind a proxy or a port mapping: a page at `https://app.example` sends `Origin: https://app.example`,

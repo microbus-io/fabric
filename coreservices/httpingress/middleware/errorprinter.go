@@ -31,6 +31,7 @@ import (
 ErrorPrinter returns a middleware that outputs any error to the response body.
 It should typically be the first middleware in the chain in case any of the other middleware fail.
 Error details and stack trace can be optionally redacted.
+When redacted, the message of an error that is not a 4xx is replaced by the standard text of its status code.
 
 The printer outputs the error as a JSON object nested the property "err" of the root object,
 with its nested properties up-leveled as if they are properties of the error.
@@ -73,7 +74,11 @@ func ErrorPrinter(redact func() bool) Middleware {
 				}
 				// Only reveal 4xx errors to external users
 				if statusCode < 400 || statusCode >= 500 {
-					printedError.Err = fmt.Errorf("internal server error")
+					text := errors.New("", statusCode).Error() // Use the standard error for the status code
+					if text == "" {
+						text = "internal server error"
+					}
+					printedError.Err = fmt.Errorf("%s", text)
 				} else {
 					printedError.Err = tracedError.Err
 				}
