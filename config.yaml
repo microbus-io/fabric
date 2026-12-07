@@ -37,5 +37,8 @@ http.ingress.core:
   # AllowedHosts:
   # TrustedProxies:
 
+http.egress.core:
+  # ResponseMemoryLimit: 4096
+
 petstore.example:
   # RemoteBaseURL: https://petstore3.swagger.io/api/v3

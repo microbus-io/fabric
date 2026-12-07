@@ -59,6 +59,18 @@ var (
 	_ httpegressapi.Client
 )
 
+// doubleGzipped is a text compressed twice with gzip.
+var doubleGzipped = func() []byte {
+	var inner, outer bytes.Buffer
+	zw := gzip.NewWriter(&inner)
+	zw.Write([]byte("The quick brown fox jumps over the lazy dog"))
+	zw.Close()
+	zw = gzip.NewWriter(&outer)
+	zw.Write(inner.Bytes())
+	zw.Close()
+	return outer.Bytes()
+}()
+
 func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 	t.Parallel()
 	ctx := t.Context()
@@ -121,6 +133,38 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 		w.Header().Set("Content-Encoding", "deflate")
 		compressor := zlib.NewWriter(w)
 		compressor.Write([]byte("The quick brown fox jumps over the lazy dog"))
+		compressor.Close()
+	})
+	mux.HandleFunc("/sized", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
+		if r.URL.Query().Get("chunked") == "" {
+			w.Header().Set("Content-Length", strconv.Itoa(n))
+		}
+		w.Write(bytes.Repeat([]byte("x"), n))
+	})
+	mux.HandleFunc("/stall", func(w http.ResponseWriter, r *http.Request) {
+		// Declares a length, then sends nothing until the request is abandoned
+		w.Header().Set("Content-Length", "600000")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	mux.HandleFunc("/empty-encoded", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", r.URL.Query().Get("coding"))
+	})
+	mux.HandleFunc("/corrupt-gzip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write([]byte("not gzip"))
+	})
+	mux.HandleFunc("/double-gzip", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Content-Encoding", "gzip")
+		w.Header().Add("Content-Encoding", "gzip")
+		w.Write(doubleGzipped)
+	})
+	mux.HandleFunc("/bomb", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		compressor := gzip.NewWriter(w)
+		compressor.Write(make([]byte, 1024*1024))
 		compressor.Close()
 	})
 	mux.HandleFunc("/deflate-compressed", func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +300,82 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 				assert.Equal("The quick brown fox jumps over the lazy dog", string(raw))
 				assert.Equal(strconv.Itoa(len("The quick brown fox jumps over the lazy dog")), resp.Header.Get("Content-Length"))
 			}
+		}
+	})
+
+	t.Run("empty_compressed", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// A response without a body reads as empty, whatever its Content-Encoding
+		for _, algo := range []string{"br", "gzip", "deflate", "zlib-deflate"} {
+			req, err := http.NewRequest(http.MethodHead, ts.URL+"/"+algo+"-compressed", nil)
+			assert.NoError(err)
+			resp, err := client.Do(ctx, req)
+			if assert.NoError(err, algo) {
+				assert.Equal(http.StatusOK, resp.StatusCode, algo)
+				assert.Equal("", resp.Header.Get("Content-Encoding"), algo)
+			}
+		}
+		for _, coding := range []string{"br", "gzip", "deflate"} {
+			resp, err := client.Get(ctx, ts.URL+"/empty-encoded?coding="+coding)
+			if assert.NoError(err, coding) {
+				assert.Equal(http.StatusOK, resp.StatusCode, coding)
+				raw, _ := io.ReadAll(resp.Body)
+				assert.Len(raw, 0, coding)
+			}
+		}
+	})
+
+	t.Run("undecodable", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// A body that does not decode is the upstream's error
+		_, err := client.Get(ctx, ts.URL+"/corrupt-gzip")
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+
+		// A list of codings is passed on as it arrived
+		resp, err := client.Get(ctx, ts.URL+"/double-gzip")
+		if assert.NoError(err) {
+			assert.Equal([]string{"gzip", "gzip"}, resp.Header.Values("Content-Encoding"))
+			raw, _ := io.ReadAll(resp.Body)
+			assert.Equal(doubleGzipped, raw)
+		}
+	})
+
+	t.Run("response_memory_limit", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		origLimit := svc.ResponseMemoryLimit()
+		svc.SetResponseMemoryLimit(1) // 1MB, half of which holds responses
+		defer svc.SetResponseMemoryLimit(origLimit)
+
+		// A response over the limit is refused, before it is read when it declares its length
+		_, err := client.Get(ctx, ts.URL+"/sized?n=600000")
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+		stallCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		_, err = client.Get(stallCtx, ts.URL+"/stall")
+		cancel()
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+
+		// A response to a HEAD request has no body to hold, whatever length it declares
+		req, err := http.NewRequest(http.MethodHead, ts.URL+"/sized?n=600000", nil)
+		assert.NoError(err)
+		headResp, err := client.Do(ctx, req)
+		if assert.NoError(err) {
+			assert.Equal(http.StatusOK, headResp.StatusCode)
+		}
+		_, err = client.Get(ctx, ts.URL+"/sized?n=600000&chunked=1")
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+
+		// So is a compressed response that decodes past the limit, however small it was sent
+		_, err = client.Get(ctx, ts.URL+"/bomb")
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+
+		// The memory is released, so a response that fits is written
+		resp, err := client.Get(ctx, ts.URL+"/sized?n=400000&chunked=1")
+		if assert.NoError(err) {
+			raw, _ := io.ReadAll(resp.Body)
+			assert.Len(raw, 400000)
 		}
 	})
 

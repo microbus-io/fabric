@@ -78,40 +78,16 @@ if bodyReader, ok := r.Body.(*httpx.BodyReader); ok {
 The bytes are shared and read-only. A middleware that transforms the body writes the result to a buffer of its own, and
 one that drops part of it takes a slice of the bytes, and either puts the result in `r.Body` in a new
 `httpx.BodyReader`. Bounding the body is `RequestBody`'s job, so a middleware after it that replaces the body bounds
-what it puts there. A middleware that transforms the body as it streams, such as `Decompress`, goes before `RequestBody`
-instead, so that the limit counts the bytes it produces.
-
-### `Decompress` decodes a body before `RequestBody` counts it
-
-`Decompress` comes just before `RequestBody`, so the bytes that `RequestBody` holds and counts against its memory limit
-are the decoded ones, and a body that decodes past the limit is refused with a `413` however small it was sent. It
-decodes as the body is read, and passes the request on with an unknown length and without `Content-Encoding`, so a
-microservice gets the body it would have got had the client sent it uncompressed. Its decoder is created on the first
-read, so an error in the coding's header surfaces, like any other decoding error, as a read error of `RequestBody`'s,
-and is answered as the client's: a `400`, or a `408` past the read timeout.
-
-It decodes `gzip`, and `x-gzip`, which RFC 9110 asks recipients to treat as `gzip`, `deflate` and `br`: the codings
-`Compress` writes, from the standard library and the brotli package that `Compress` already uses. RFC 9110 defines
-`deflate` as the zlib format, which `Compress` writes, but many servers and clients send raw deflate instead, so a body
-that begins with a zlib header is read as zlib and any other as raw deflate. A coding it does not decode is refused with
-a `415`, as RFC 9110 gives for an unsupported content coding, rather than passed on to a microservice that would take
-the encoded bytes for the body. So is a list of more than one coding: stacking codings multiplies how far a body
-expands, a gzip of a gzip of zeros reaching about a million to one, and no client needs it. The codings it decodes are
-named in the error's message rather than in an `Accept-Encoding` header, which RFC 9110 suggests, because `ErrorPrinter`
-writes an error's response afresh, without the headers that the middleware after it set.
-
-`Decompress` has no limit of its own on how far a body expands. A body that decodes past `RequestBody`'s limit, which is
-shared by every request in flight, is refused, but while it decodes it can take the whole limit, so the other requests
-with a body get a `413` until it is refused, and one that decodes to just under the limit is forwarded at that size,
-from a few megabytes sent. A cap of its own, from a config of the ingress, was considered and left out for now. A
-project that wants one inserts a middleware between `Decompress` and `RequestBody` that wraps `r.Body` in an
-`http.MaxBytesReader`, which `RequestBody` answers with a `413`.
+what it puts there. A middleware that transforms the body as it streams, such as one that decompresses it, goes before
+`RequestBody` instead, so that the limit counts the bytes it produces.
 
 ### `Compress` picks a coding by its quality
 
 `Compress` compresses with the coding of `br`, `gzip` and `deflate` that the request's `Accept-Encoding` gives the
-highest quality, and prefers them in that order when the qualities are equal. A coding with `q=0` is refused, and a
-`*` stands for any coding the header does not name. `gzip` comes before `deflate` because servers and clients disagree
-on what `deflate` is, though RFC 9110 defines it as the zlib format, which is what `Compress` writes. A compressed
-response carries `Vary: Accept-Encoding`, so a shared cache does not serve it to a client that did not accept the
-coding.
+highest quality, and prefers them in that order when the qualities are equal. A coding with `q=0` is refused, and a `*`
+stands for any coding the header does not name. `gzip` comes before `deflate` because servers and clients disagree on
+what `deflate` is, though RFC 9110 defines it as the zlib format, which is what `Compress` writes. Every
+`Accept-Encoding` line is read. A response that `Compress` can compress carries `Vary: Accept-Encoding`, whether or not
+the request accepted a coding, so a shared cache does not serve one variant to a client that asked for the other.
+`Compress` sets the response's headers before its status code, so it works with a `ResponseWriter` that sends them with
+the status, and not only behind `ErrorPrinter`'s recorder.

@@ -32,16 +32,10 @@ import (
 
 // Compress returns a middleware that compresses textual responses using brotli, gzip or deflate, whichever the
 // request's Accept-Encoding gives the highest quality, preferring them in that order when the qualities are equal.
-// A compressed response varies by Accept-Encoding.
+// A response it can compress varies by Accept-Encoding, whether or not the request accepted a coding.
 func Compress() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
-			acceptEncoding := r.Header.Get("Accept-Encoding")
-			if acceptEncoding == "" {
-				// Client does not accept compression
-				return next(w, r) // No trace
-			}
-
 			// Delegate the request downstream
 			ww := httpx.NewResponseRecorder()
 			err = next(ww, r)
@@ -70,9 +64,10 @@ func Compress() Middleware {
 				return errors.Trace(err)
 			}
 
-			// Compress the body
+			// The response is compressible, so its representation depends on Accept-Encoding
+			res.Header.Add("Vary", "Accept-Encoding")
 			var compressor io.WriteCloser
-			encoding := acceptedEncoding(acceptEncoding)
+			encoding := acceptedEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ","))
 			switch encoding {
 			case "br":
 				compressor = brotli.NewWriterLevel(w, brotli.BestSpeed)
@@ -86,16 +81,16 @@ func Compress() Middleware {
 				return errors.Trace(err)
 			}
 
-			// Copy status code and headers, without the body
-			body := res.Body
-			res.Body = nil
-			httpx.Copy(w, res)
-			// Set content headers
+			// Set the headers before the status code, then compress the body
+			for k, vv := range res.Header {
+				for _, v := range vv {
+					w.Header().Add(k, v)
+				}
+			}
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Encoding", encoding)
-			w.Header().Add("Vary", "Accept-Encoding")
-			// Compress the body
-			_, err = io.Copy(compressor, body)
+			w.WriteHeader(res.StatusCode)
+			_, err = io.Copy(compressor, res.Body)
 			compressor.Close()
 			return errors.Trace(err)
 		}

@@ -43,13 +43,37 @@ closes as the last request, and leaves the new client's pool alone.
 
 ### Compressed responses are decoded
 
-The egress asks for `br`, `gzip` and `deflate`, in that order of preference, and decodes a response sent in any of
-them, so its callers get a plain body without `Content-Encoding`. It prefers `gzip` to `deflate`, whose format servers
-disagree on. The coding is matched regardless of case, and `x-gzip` is read as `gzip`, as RFC 9110
-asks of recipients. A `deflate` response is read as zlib when it begins with a zlib header, the format RFC 9110 gives
-`deflate`, and as raw deflate otherwise, which many servers send instead; the ingress's `Decompress` middleware reads
-request bodies the same way. A response with any other coding, or a list of codings, is passed on as it arrived, with
-its `Content-Encoding`.
+The egress asks for `br`, `gzip` and `deflate`, in that order of preference, and decodes a response sent in any of them,
+so its callers get a plain body without `Content-Encoding`. It prefers `gzip` to `deflate`, whose format servers
+disagree on. The coding is matched regardless of case, and `x-gzip` is read as `gzip`, as RFC 9110 asks of recipients. A
+`deflate` response is read as zlib when it begins with a zlib header, the format RFC 9110 gives `deflate`, and as raw
+deflate otherwise, which many servers send instead. A response with any other coding, or a list of codings, in one
+header line or several, is passed on as it arrived, with its `Content-Encoding`. A body that fails to decode is the
+upstream's error, a `502`.
+
+### Responses share a memory limit
+
+The egress holds every response it relays in memory, since the connector buffers a handler's response to publish it,
+and a destination is not trusted to keep its responses small. `ResponseMemoryLimit` bounds them the way the ingress's
+`RequestMemoryLimit` bounds request bodies: the bodies of the responses being read may together take half of it, since
+publishing a response copies it once more. `writeResponse` counts each body's bytes as it reads them, decoded when the
+response is compressed, so a few megabytes of gzip that decode to gigabytes are refused once they reach the limit, and
+a response that declares a length that would not fit is refused before it is read. A response to a `HEAD` request, a
+`204` and a `304` have no body, so the length they declare is not checked. A refusal is a `502`, as from a gateway
+whose upstream answered with a response it could not relay; a `413` would tell the caller its own request was too
+large.
+
+The count covers less than the memory it stands for. It is released when `writeResponse` returns, but the connector
+still holds the response after the handler returns, while it publishes it, so responses being published are not
+counted at all. The buffers grow by doubling, so their capacity can approach twice the bytes counted. A brotli decoder
+allocates a window of up to 16 MB, sized by the stream's header, which is not counted either. These are known gaps,
+not design choices.
+
+The body is decoded straight into the response, with no buffer of its own between them. A decoding error, or a refusal,
+part way through leaves a partial response behind, but the connector discards whatever a handler wrote when it returns
+an error. The decoder is created once a byte of the body has arrived, so an empty body, such as that of a `HEAD`
+response, reads as empty whatever its `Content-Encoding`: the deflate and brotli decoders take an empty stream for a
+truncated one.
 
 ### Destinations are checked where the connection is made, or by the proxy
 

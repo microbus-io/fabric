@@ -43,7 +43,6 @@ const (
 	SecureRedirect  = "SecureRedirect"
 	CORS            = "CORS"
 	RootPath        = "RootPath"
-	Decompress      = "Decompress"
 	RequestBody     = "RequestBody"
 	Timeout         = "Timeout"
 	Authorization   = "Authorization"
@@ -71,7 +70,6 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	}))
 	m.Append(CORS, middleware.Cors(svc.corsAllowedOrigin))
 	m.Append(RootPath, middleware.RootPath("/root"))
-	m.Append(Decompress, middleware.Decompress())
 	m.Append(RequestBody, middleware.RequestBody(func() int64 {
 		return int64(svc.RequestMemoryLimit()) * 1024 * 1024 / 2 // Publishing copies the body once more
 	}))

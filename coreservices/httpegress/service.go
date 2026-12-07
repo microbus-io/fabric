@@ -18,14 +18,12 @@ package httpegress
 
 import (
 	"bufio"
-	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
 	"context"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -45,7 +43,8 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	// HINT: Add member variables here
-	client atomic.Pointer[egressClient]
+	client         atomic.Pointer[egressClient]
+	respMemoryUsed atomic.Int64
 }
 
 // OnStartup is called when the microservice is started up.
@@ -124,61 +123,7 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	resp, err := client.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
-
-		// Decompress as required
-		var decompressed bytes.Buffer
-		isCompressed := true
-		switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
-		case "br":
-			rdr := brotli.NewReader(resp.Body)
-			_, err = io.Copy(&decompressed, rdr)
-			if err != nil {
-				err = errors.Trace(err)
-			}
-		case "deflate":
-			var rdr io.ReadCloser
-			rdr, err = newDeflateReader(resp.Body)
-			if err != nil {
-				err = errors.Trace(err)
-			} else {
-				_, err = io.Copy(&decompressed, rdr)
-				if err != nil {
-					err = errors.Trace(err)
-				}
-				rdr.Close()
-			}
-		case "gzip", "x-gzip":
-			var rdr *gzip.Reader
-			rdr, err = gzip.NewReader(resp.Body)
-			if err != nil {
-				err = errors.Trace(err)
-			} else {
-				_, err = io.Copy(&decompressed, rdr)
-				if err != nil {
-					err = errors.Trace(err)
-				}
-				rdr.Close()
-			}
-		default:
-			isCompressed = false
-		}
-		if err == nil {
-			if isCompressed {
-				resp.Header.Del("Content-Encoding")
-				resp.Header.Set("Content-Length", strconv.Itoa(decompressed.Len()))
-			}
-			for k, vv := range resp.Header {
-				for _, v := range vv {
-					w.Header().Add(k, v)
-				}
-			}
-			w.WriteHeader(resp.StatusCode)
-			if isCompressed {
-				_, err = io.Copy(w, &decompressed)
-			} else {
-				_, err = io.Copy(w, resp.Body)
-			}
-		}
+		err = svc.writeResponse(w, resp)
 	}
 	if err != nil {
 		// OpenTelemetry: record the error
@@ -190,6 +135,130 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	span.End()
 	spanEnded = true
 	return errors.Trace(err)
+}
+
+// writeResponse writes the response to w, with its body decoded when it is compressed in a coding the egress asked for.
+// The bodies of the responses being written share the memory that ResponseMemoryLimit sets, and a response that does
+// not fit is refused with a 502, as is a body that fails to read or to decode.
+func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response) (err error) {
+	limit := int64(svc.ResponseMemoryLimit()) * 1024 * 1024
+	limit /= 2 // Publishing the response copies it once more
+	bodiless := resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified ||
+		(resp.Request != nil && resp.Request.Method == http.MethodHead)
+	if !bodiless && resp.ContentLength > 0 && svc.respMemoryUsed.Load()+resp.ContentLength > limit {
+		return errors.New("insufficient memory", http.StatusBadGateway)
+	}
+	var body io.Reader = resp.Body
+	coding := ""
+	if codings := resp.Header.Values("Content-Encoding"); len(codings) == 1 {
+		coding = strings.ToLower(strings.TrimSpace(codings[0])) // A list of codings is passed on as it arrived
+	}
+	switch coding {
+	case "br", "gzip", "x-gzip", "deflate":
+		decoded := &decodedBody{
+			body:   resp.Body,
+			coding: coding,
+		}
+		defer decoded.Close()
+		body = decoded
+	}
+	for k, vv := range resp.Header {
+		if body != resp.Body && (k == "Content-Encoding" || k == "Content-Length") {
+			continue // The body is written decoded, and its length is set when it is published
+		}
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
+	}
+	bounded := &boundedBody{
+		body:  body,
+		used:  &svc.respMemoryUsed,
+		limit: limit,
+	}
+	defer func() {
+		svc.respMemoryUsed.Add(-bounded.held) // Release the memory once the response is written, or fails
+	}()
+	w.WriteHeader(resp.StatusCode)
+	_, err = io.Copy(w, bounded)
+	return errors.Trace(err)
+}
+
+// boundedBody counts the bytes read from a body against the memory shared by the responses being written, and fails the
+// read that takes it past the limit.
+type boundedBody struct {
+	body  io.Reader
+	used  *atomic.Int64
+	held  int64
+	limit int64
+}
+
+// Read implements the io.Reader interface. An error reading or decoding the body is the upstream's, and is returned
+// with a 502, unless it is the end of the body or of the request's context.
+func (bb *boundedBody) Read(p []byte) (n int, err error) {
+	n, err = bb.body.Read(p)
+	if n > 0 {
+		bb.held += int64(n)
+		if bb.used.Add(int64(n)) > bb.limit {
+			return n, errors.New("insufficient memory", http.StatusBadGateway)
+		}
+	}
+	if err != nil && err != io.EOF && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return n, errors.Trace(err, http.StatusBadGateway)
+	}
+	return n, err
+}
+
+// decodedBody decodes a body as it is read. Its decoder is created on the first read, once a byte of the body is known
+// to have arrived, so an empty body, such as that of a response to a HEAD request, reads as empty whatever its coding,
+// where some decoders take it for a truncated stream.
+type decodedBody struct {
+	body    io.Reader
+	coding  string
+	decoder io.Reader
+	err     error
+}
+
+// Read implements the io.Reader interface.
+func (db *decodedBody) Read(p []byte) (n int, err error) {
+	if db.decoder == nil && db.err == nil {
+		buffered := bufio.NewReader(db.body)
+		_, err := buffered.Peek(1)
+		if err != nil {
+			db.err = err // io.EOF for an empty body
+		} else {
+			decoder, err := newDecoder(db.coding, buffered)
+			if err != nil {
+				db.err = err
+			} else {
+				db.decoder = decoder
+			}
+		}
+	}
+	if db.err != nil {
+		return 0, db.err
+	}
+	return db.decoder.Read(p)
+}
+
+// Close closes the decoder.
+func (db *decodedBody) Close() error {
+	if closer, ok := db.decoder.(io.Closer); ok {
+		return closer.Close()
+	}
+	return nil
+}
+
+// newDecoder returns a reader that decodes the body from the coding.
+func newDecoder(coding string, body io.Reader) (io.Reader, error) {
+	switch coding {
+	case "br":
+		return brotli.NewReader(body), nil
+	case "gzip", "x-gzip":
+		return gzip.NewReader(body)
+	case "deflate":
+		return newDeflateReader(body)
+	}
+	return body, nil
 }
 
 // newDeflateReader returns a reader that decodes a deflate body: as zlib when it begins with a zlib header, and as raw

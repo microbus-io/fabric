@@ -21,6 +21,7 @@ import (
 	"compress/zlib"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -103,9 +104,63 @@ func TestCompress_Response(t *testing.T) {
 		assert.Equal(text, decode(res))
 	}
 
-	// A refused coding is not used, and a response that is not compressed does not vary
-	res := send("br;q=0, gzip;q=0")
-	assert.Equal("", res.Header.Get("Content-Encoding"))
-	assert.Len(res.Header.Values("Vary"), 0)
-	assert.Equal(text, decode(res))
+	// A refused coding is not used, and a compressible response varies by Accept-Encoding even when not compressed
+	for _, acceptEncoding := range []string{"br;q=0, gzip;q=0", "identity", ""} {
+		res := send(acceptEncoding)
+		assert.Equal("", res.Header.Get("Content-Encoding"), acceptEncoding)
+		assert.Contains(res.Header.Values("Vary"), "Accept-Encoding", acceptEncoding)
+		assert.Equal(text, decode(res))
+	}
+
+	// Every Accept-Encoding line is read
+	req, _ := http.NewRequest("GET", "/", nil)
+	req.Header.Add("Accept-Encoding", "br;q=0")
+	req.Header.Add("Accept-Encoding", "gzip")
+	rec := httpx.NewResponseRecorder()
+	err := handler(rec, req)
+	if assert.NoError(err) {
+		assert.Equal("gzip", rec.Result().Header.Get("Content-Encoding"))
+	}
+
+	// A response too small to compress does not vary
+	small := Compress()(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Write([]byte("hello"))
+		return nil
+	})
+	req, _ = http.NewRequest("GET", "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec = httpx.NewResponseRecorder()
+	err = small(rec, req)
+	if assert.NoError(err) {
+		assert.Len(rec.Result().Header.Values("Vary"), 0)
+	}
+}
+
+func TestCompress_HeadersBeforeStatus(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// Writing to a ResponseWriter that sends its headers with the status code, the compressed response carries its
+	// Content-Encoding and Vary, and not the length of the uncompressed body
+	text := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 100)
+	handler := Compress()(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Write([]byte(text))
+		return nil
+	})
+	req, _ := http.NewRequest("GET", "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	err := handler(rec, req)
+	if assert.NoError(err) {
+		res := rec.Result()
+		assert.Equal("gzip", res.Header.Get("Content-Encoding"))
+		assert.Contains(res.Header.Values("Vary"), "Accept-Encoding")
+		assert.Equal("", res.Header.Get("Content-Length"))
+		zr, err := gzip.NewReader(res.Body)
+		if assert.NoError(err) {
+			b, _ := io.ReadAll(zr)
+			assert.Equal(text, string(b))
+		}
+	}
 }

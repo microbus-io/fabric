@@ -4,21 +4,23 @@ Create a core microservice at hostname `http.egress.core` that proxies outbound 
 
 Expose one endpoint:
 
-- `MakeRequest` on `POST :444/make-request` - receives a raw HTTP request serialized in binary RFC 7231 wire format in the POST body, executes it against the target URL, decompresses the response, and writes the decompressed response (headers + body) back to the caller.
+- `MakeRequest` on `POST :444/make-request` - receives a raw HTTP request serialized in binary RFC 7231 wire format in the POST body, executes it against the target URL, and writes the response (headers + body) back to the caller, decoded when it is compressed.
+
+### Configuration
+
+- `ResponseMemoryLimit` (int, megabytes, default `4096`, validation `int [1,]`) - the memory capacity used to hold pending responses. The bodies of the responses being written may together take half of it, since publishing a response copies it once more.
 
 ### MakeRequest Logic
 
-1. Read the proxied request from `r.Body` using `http.ReadRequest(bufio.NewReaderSize(r.Body, 64))`.
-2. If the URL has no explicit port, append `:443` for `https` or `:80` for `http`.
-3. Clear `req.RequestURI` (required by Go's HTTP client).
-4. Set `Accept-Encoding: br;q=1.0,deflate;q=0.8,gzip;q=0.6` to accept all common compression formats.
-5. Create a child OpenTelemetry span named after `req.URL.Hostname()`. In `LOCAL` deployment, attach the full request to the span for debugging; in other deployments, only add request attributes on error.
-6. Execute the request with the client of the current lifetime, and defer closing the response body as soon as the round trip succeeds. A refusal from the destination guard is a `TracedError` with a 403 inside the client's error, which `errors.Trace` keeps.
-7. Decompress the response body if the `Content-Encoding` header indicates `br` (brotli, via `github.com/andybalholm/brotli`), `deflate`, or `gzip`. After decompression, remove the `Content-Encoding` header and set `Content-Length` to the decompressed size.
-8. Copy all response headers and the body to `w`. Write the response status code.
-9. On any error, attach the request to the span, record the error, and call `svc.ForceTrace`.
-
-The service has no config properties. It is a pure proxy.
+1. Refuse with a 500 a request whose context has no deadline; the outbound call is bounded only by the caller's deadline.
+2. Read the proxied request from `r.Body` using `http.ReadRequest(bufio.NewReaderSize(r.Body, 64))`, clear `req.RequestURI` (required by Go's HTTP client), set `Accept-Encoding: br;q=1.0,gzip;q=0.8,deflate;q=0.6`, and attach the caller's context.
+3. Create a client span named after `req.URL.Hostname()` with `trc.Client()` and `trc.Request(req)`.
+4. Execute the request with the client of the current lifetime, and defer closing the response body as soon as the round trip succeeds. A refusal from the destination guard is a `TracedError` with a 403 inside the client's error, which `errors.Trace` keeps.
+5. Write the response with `writeResponse`:
+   - Refuse with a 502 ("insufficient memory") a response whose declared `Content-Length` would take the memory counted for the responses being written past half of `ResponseMemoryLimit`, before reading it. A response to a `HEAD` request, a `204` and a `304` have no body and skip this check.
+   - When the response has a single `Content-Encoding` line naming `br` (via `github.com/andybalholm/brotli`), `gzip` or `x-gzip`, or `deflate`, matched regardless of case, decode the body as it is read, and drop `Content-Encoding` and `Content-Length`. Read `deflate` as zlib when it begins with a zlib header and as raw deflate otherwise. Create the decoder only once a byte of the body has arrived, so an empty body reads as empty. A list of codings, in one line or several, or any other coding, is passed on as it arrived.
+   - Copy the headers to `w`, write the status code, and stream the body into `w`, counting each byte read against the shared memory, and failing the read that passes the limit with a 502. An error reading or decoding the body is a 502, unless it is the end of the body or of the request's context. Release the bytes counted when `writeResponse` returns.
+6. On an error, record it on the span and call `svc.ForceTrace`.
 
 ### Client Lifecycle
 

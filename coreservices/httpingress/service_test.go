@@ -19,7 +19,6 @@ package httpingress
 import (
 	"bufio"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -453,51 +452,6 @@ func TestHttpingress_Incoming(t *testing.T) {
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 		}
-	})
-
-	t.Run("decompress", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		post := func(coding string, body []byte) (status int, echo string) {
-			req, err := http.NewRequest("POST", "http://localhost:4040/request.memory.limit/ok", bytes.NewReader(body))
-			if !assert.NoError(err) {
-				return 0, ""
-			}
-			req.Header.Set("Content-Type", "text/plain")
-			req.Header.Set("Content-Encoding", coding)
-			res, err := httpClient.Do(req)
-			if !assert.NoError(err) {
-				return 0, ""
-			}
-			defer res.Body.Close()
-			b, _ := io.ReadAll(res.Body)
-			return res.StatusCode, string(b)
-		}
-
-		// A compressed body reaches the microservice decoded
-		var gzipped bytes.Buffer
-		zw := gzip.NewWriter(&gzipped)
-		zw.Write([]byte("hello world"))
-		zw.Close()
-		status, echo := post("gzip", gzipped.Bytes())
-		assert.Equal(http.StatusOK, status)
-		assert.Equal("hello world", echo)
-
-		// A coding the ingress does not decode is refused
-		status, _ = post("compress", []byte("hello world"))
-		assert.Equal(http.StatusUnsupportedMediaType, status)
-
-		// A body that decodes past the memory limit is refused, however small it was sent
-		origLimit := svc.RequestMemoryLimit()
-		svc.SetRequestMemoryLimit(1) // 1MB
-		defer svc.SetRequestMemoryLimit(origLimit)
-		gzipped.Reset()
-		zw = gzip.NewWriter(&gzipped)
-		zw.Write(make([]byte, 1024*1024))
-		zw.Close()
-		assert.True(gzipped.Len() < 16*1024)
-		status, _ = post("gzip", gzipped.Bytes())
-		assert.Equal(http.StatusRequestEntityTooLarge, status)
 	})
 
 	t.Run("compression", func(t *testing.T) {

@@ -21,7 +21,9 @@ package httpegress
 import (
 	"context"
 	"net/http"
+	"strconv"
 
+	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 	"github.com/microbus-io/fabric/coreservices/httpegress/resources"
@@ -90,6 +92,12 @@ localhost or a name under it, or a host that is not a standard hostname or IP ad
 connects to every other destination, and is responsible for enforcing the policy on them.`),
 		sub.Web(),
 	)
+	svc.DefineConfig( // MARKER: ResponseMemoryLimit
+		"ResponseMemoryLimit",
+		cfg.Description(`ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.`),
+		cfg.DefaultValue(`4096`),
+		cfg.Validation(`int [1,]`),
+	)
 
 	return svc
 }
@@ -102,4 +110,16 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
 	return nil
+}
+
+// ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.
+func (svc *Intermediate) ResponseMemoryLimit() (value int) { // MARKER: ResponseMemoryLimit
+	_val := svc.Config("ResponseMemoryLimit")
+	_i, _ := strconv.ParseInt(_val, 10, 64)
+	return int(_i)
+}
+
+// SetResponseMemoryLimit sets the value of the configuration property.
+func (svc *Intermediate) SetResponseMemoryLimit(value int) (err error) { // MARKER: ResponseMemoryLimit
+	return svc.SetConfig("ResponseMemoryLimit", strconv.Itoa(value))
 }
