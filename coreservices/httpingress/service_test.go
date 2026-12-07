@@ -409,7 +409,6 @@ func TestHttpingress_Incoming(t *testing.T) {
 		defer svc.SetRequestMemoryLimit(origLimit)
 
 		// Small request at 25% of capacity
-		assert.Zero(svc.reqMemoryUsed)
 		payload := utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 4)
 		res, err := httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
@@ -420,7 +419,6 @@ func TestHttpingress_Incoming(t *testing.T) {
 		}
 
 		// Big request at 55% of capacity
-		assert.Zero(svc.reqMemoryUsed)
 		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 55 / 100)
 		res, err = httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
@@ -428,7 +426,6 @@ func TestHttpingress_Incoming(t *testing.T) {
 		}
 
 		// Two small requests that together are over 50% of capacity
-		assert.Zero(svc.reqMemoryUsed)
 		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 3)
 		returned := make(chan bool)
 		go func() {
@@ -436,7 +433,6 @@ func TestHttpingress_Incoming(t *testing.T) {
 			returned <- true
 		}()
 		<-entered
-		assert.NotZero(svc.reqMemoryUsed)
 		res, err = httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusRequestEntityTooLarge, res.StatusCode)
@@ -450,7 +446,12 @@ func TestHttpingress_Incoming(t *testing.T) {
 			}
 		}
 
-		assert.Zero(svc.reqMemoryUsed)
+		// The memory is released once the requests are done
+		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 45 / 100)
+		res, err = httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
+		if assert.NoError(err) {
+			assert.Equal(http.StatusOK, res.StatusCode)
+		}
 	})
 
 	t.Run("compression", func(t *testing.T) {
@@ -1854,6 +1855,110 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 
 	mux.Lock()
 	assert.Equal([]string{"GET", "GET", "GET", "PATCH", "GET"}, methods)
+	mux.Unlock()
+}
+
+// TestHTTPIngress_RequestBody verifies that the ingress forwards only a complete request body, read within the time
+// budget.
+func TestHTTPIngress_RequestBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(port)
+	svc.SetTimeBudget(time.Second)
+	svc.SetReadTimeout(2 * time.Second)
+	svc.Middleware().InsertAfter(Ready, "Skip", func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			if r.Header.Get("Skip") != "" {
+				r.Body.Read(make([]byte, 1))
+			}
+			return next(w, r) // No trace
+		}
+	})
+	var mux sync.Mutex
+	var received []string
+	var budgets []time.Duration
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("body.example").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Upload", func(w http.ResponseWriter, r *http.Request) error {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					return errors.Trace(err)
+				}
+				mux.Lock()
+				received = append(received, string(body))
+				budgets = append(budgets, frame.Of(r).TimeBudget())
+				mux.Unlock()
+				return nil
+			}, sub.At("POST", "/upload"), sub.Web())
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	// send writes a request with the header and the parts of its body, pausing between parts, and returns the status
+	// code of the response. It closes its side of the connection after the body when closeWrite is set.
+	send := func(header string, parts []string, pause time.Duration, closeWrite bool) int {
+		conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+		if !assert.NoError(err) {
+			return 0
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(10 * time.Second))
+		_, err = conn.Write([]byte("POST /body.example/upload HTTP/1.1\r\nHost: app.example\r\n" + header + "\r\n"))
+		if !assert.NoError(err) {
+			return 0
+		}
+		for i, part := range parts {
+			if i > 0 {
+				time.Sleep(pause)
+			}
+			_, err = conn.Write([]byte(part))
+			if !assert.NoError(err) {
+				return 0
+			}
+		}
+		if closeWrite {
+			conn.(*net.TCPConn).CloseWrite()
+		}
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if !assert.NoError(err) {
+			return 0
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	// A complete body is forwarded whole, even after a middleware read part of it
+	assert.Equal(http.StatusOK, send("Content-Length: 5\r\n", []string{"hello"}, 0, false))
+	assert.Equal(http.StatusOK, send("Content-Length: 5\r\nSkip: 1\r\n", []string{"hello"}, 0, false))
+
+	// A body cut short is not forwarded, whether before its Content-Length or in the middle of a chunk
+	assert.Equal(http.StatusBadRequest, send("Content-Length: 10\r\n", []string{"hello"}, 0, true))
+	assert.Equal(http.StatusBadRequest, send("Transfer-Encoding: chunked\r\n", []string{"a\r\nhello"}, 0, true))
+
+	// An upload that takes longer than the time budget is forwarded, with the whole budget left for the microservice
+	parts := []string{"ab", "cd", "ef", "gh"}
+	assert.Equal(http.StatusOK, send("Content-Length: 8\r\n", parts, 400*time.Millisecond, false))
+
+	// A body that stalls past ReadTimeout is the client's timeout
+	assert.Equal(http.StatusRequestTimeout, send("Content-Length: 10\r\n", []string{"hello"}, 0, false))
+
+	mux.Lock()
+	assert.Equal([]string{"hello", "hello", "abcdefgh"}, received)
+	if assert.Len(budgets, 3) {
+		assert.True(budgets[2] > 900*time.Millisecond, "budget left after the upload: %v", budgets[2])
+	}
 	mux.Unlock()
 }
 

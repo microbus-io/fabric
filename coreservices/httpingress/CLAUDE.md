@@ -345,6 +345,53 @@ Only an error is translated. A `408` that a handler writes and returns `nil` rea
 passes through as the handler's own answer to the client. A `408` that a handler returns as an error cannot be told
 from a time budget that ran out, so it becomes a `504` too.
 
+### The body is read before the time budget starts
+
+The chain reads `... -> RootPath -> RequestBody -> Timeout -> Authorization -> Ready -> ...`. `RequestBody` reads the
+whole body into memory before `Timeout` starts the time budget, so the budget is the time a request gets once it has
+arrived, and a slow upload takes none of it from the microservice (`TestHTTPIngress_RequestBody`). The upload is
+bounded by `ReadTimeout` instead, and a body still being read past it is the client's `408`. `serveHTTP` forwards
+`r.Body` as it finds it. Reading the body and bounding the memory it takes are `RequestBody`'s job, and a middleware
+after it that replaces the body bounds what it puts there; the middleware package's `CLAUDE.md` gives the rules of the
+read.
+
+`Authorization` comes after `Timeout`, so the access token is minted under the deadline of the request it is
+forwarded with, and outlives it: `Mint` takes the token's lifetime from the budget left when it is called.
+
+The cost is that everything from `Ready` on runs after the upload. A middleware there that refuses a request by its
+claims refuses it after the body is read and `100 Continue` is sent. That protects little: the ingress refuses nothing
+by claims itself, `requiredClaims` are checked downstream, after the upload whatever the order, and an anonymous client
+can make the ingress read a body up to the limit by sending it to any URL, including one on a hostname that does not
+exist. What protects the memory shared by the requests in flight is `RequestMemoryLimit` and `ReadTimeout`, not
+claims. A middleware that must refuse before the upload goes before `RequestBody`, where the actor is not yet known.
+Likewise, the internal-port firewall in `serveHTTP` runs after the upload, so a request to a blocked port has its body
+read before its `404`, as one to a hostname that does not exist does.
+
+`WriteTimeout` runs from before the upload: HTTP/1.1 starts it when the header is read, and HTTP/2 when the stream
+opens. A request can be forwarded at the end of an upload that took up to `ReadTimeout`, so `WriteTimeout` should be
+at least `ReadTimeout` plus the longest time budget of any route, or the microservice may do its work after the
+connection is cut and the client never sees the result. The default of 5m20s covers the default `ReadTimeout` of 5m
+and `TimeBudget` of 20s. Keeping the two timeouts apart also lets an HTTP/2 upload that stalls get its `408` before the
+stream's write deadline resets it. The ingress does not raise `WriteTimeout` to `ReadTimeout` plus `TimeBudget` on its
+own. That would read the config of `Timeout`, which a project's own `Timeout` that gives some routes a longer budget
+does not follow, and a change to `TimeBudget` would replace every listener, since `net/http` reads its timeouts once
+per server.
+
+Three other designs were tried and dropped:
+
+- **The budget covering the upload,** with the body read in `serveHTTP`. An upload that took most of the budget left a
+  sliver for the microservice and failed downstream with a `504`. `serveHTTP` had to tell a budget spent during the
+  read, the client's `408`, from one spent before it, a `504`, and it could not end a stalled read at the budget without
+  `ServeHTTP` reading the `TimeBudget` config.
+- **Pausing the clock.** `serveHTTP` pushed the deadline back by the time the read took. That moves the context's
+  deadline, but not what was set from it before the read: the access token, minted with the budget then left, expired
+  during a long upload and the request was refused with a `401`, and a middleware's own deadline, which a pause cannot
+  tell from the budget's, was pushed back with it.
+- **Reading the body after `Authorization`** (`... -> Authorization -> Ready -> RequestBody -> Timeout -> ...`), so
+  that middleware at `Ready` could refuse by claims before the upload. `Authorization` then ran with no deadline, so
+  `Mint` got the connector's default budget of 20s, and the token expired during an upload of more than a few seconds,
+  or during the request after it.
+
 ### Spans and metrics are named from what the client cannot choose
 
 `ServeHTTP` names the root span and labels the request metrics itself, before and after the middleware chain, so a

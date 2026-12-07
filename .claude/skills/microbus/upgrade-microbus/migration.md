@@ -172,6 +172,19 @@ These need no edit, but can change what a project sees at runtime:
   port, when `:443` serves TLS. It reads no forwarding header. An ingress that serves TLS on `:443` behind a proxy that
   decrypts and forwards plain HTTP to any of its listeners, keeping the `Host`, such as Cloudflare in its "Flexible"
   SSL mode, redirects in a loop; forward to `:443` instead ("Full (strict)").
+- **The ingress reads a request's body before its time budget starts.** A new `RequestBody` middleware, between
+  `RootPath` and `Timeout`, reads the body into memory, so the upload no longer counts against `TimeBudget`. Middleware
+  that a project inserted before `Timeout`, or around `Authorization` and `Ready`, now runs after the body is read; one
+  that must refuse a request before its body is read moves before `RequestBody`, where the actor is not yet known. A
+  body that such middleware replaces is no longer bounded by `RequestMemoryLimit`, so one that transforms the body as it
+  streams, such as one that decompresses it, moves before `RequestBody`, where what it produces is counted, or bounds
+  its own output. One that only reads the body takes the `Bytes()` of the `*httpx.BodyReader` that `RequestBody` leaves
+  in `r.Body`, without a copy, checking the type assertion, since an empty body is `http.NoBody`. Reading the body no
+  longer changes what is forwarded, which is always the whole body: one that drops part of the body replaces `r.Body`
+  instead. A body cut short is refused with a `400` rather than forwarded truncated, and one still being read past
+  `ReadTimeout` gets a `408` rather than a `500`. `WriteTimeout` now defaults to 5m20s. A deployment that sets it, or
+  raises `ReadTimeout` or a time budget, keeps it at least `ReadTimeout` plus the longest time budget of any route, or a
+  response after a long upload can be cut off.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 

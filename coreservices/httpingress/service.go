@@ -17,7 +17,6 @@ limitations under the License.
 package httpingress
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
@@ -88,7 +87,6 @@ type Service struct {
 	allowedHosts          atomic.Pointer[hostPolicy]
 	trustedProxies        atomic.Pointer[[]netip.Prefix]
 	allowedInternalPorts  atomic.Pointer[map[int]bool]
-	reqMemoryUsed         int64
 	secure443             atomic.Bool
 	blockedPaths          atomic.Pointer[map[string]bool]
 	middleware            *middleware.Chain
@@ -764,21 +762,17 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 	}
 	internalURL := u.String()
 
-	// Read the body fully
-	body, err := svc.readRequestBody(r)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	defer svc.releaseRequestBody(body)
-
 	// Prepare the internal request options
+	var body io.Reader = r.Body
+	if body == nil {
+		body = http.NoBody
+	}
 	options := []pub.Option{
 		pub.Method(r.Method),
 		pub.URL(internalURL),
-		pub.Body(body),
 		pub.Unicast(),
-		pub.CopyHeaders(r.Header),    // Copy all headers
-		pub.ContentLength(len(body)), // Overwrite the Content-Length header
+		pub.CopyHeaders(r.Header), // Copy all headers
+		pub.Body(body),            // Overwrite the Content-Length header
 	}
 
 	// OpenTelemetry: pass the span in the headers
@@ -803,58 +797,6 @@ func gatewayTimeout(err error) error {
 		return errors.Trace(err, http.StatusGatewayTimeout)
 	}
 	return err
-}
-
-// readRequestBody reads the body of the request into memory, within the memory limit set for the proxy.
-func (svc *Service) readRequestBody(r *http.Request) (body []byte, err error) {
-	if r.Body == nil || r.ContentLength == 0 {
-		return []byte{}, nil
-	}
-	defer r.Body.Close()
-	limit := int64(svc.RequestMemoryLimit()) * 1024 * 1024
-	limit /= 2 // Because body is duplicated when creating the NATS request
-	if r.ContentLength > 0 {
-		used := atomic.LoadInt64(&svc.reqMemoryUsed)
-		if used+r.ContentLength > limit {
-			return nil, errors.New("insufficient memory", http.StatusRequestEntityTooLarge)
-		}
-	}
-	bufSize := r.ContentLength
-	if bufSize < 0 || bufSize > 64*1024 {
-		// Max 64KB
-		bufSize = 64 * 1024
-	}
-	var result bytes.Buffer
-	buf := make([]byte, bufSize)
-	nn := 0
-	done := false
-	for !done {
-		n, err := io.ReadFull(r.Body, buf)
-		if err == io.EOF {
-			break
-		}
-		if err == io.ErrUnexpectedEOF {
-			err = nil
-			done = true
-		}
-		if err != nil {
-			atomic.AddInt64(&svc.reqMemoryUsed, -int64(nn))
-			return nil, errors.Trace(err)
-		}
-		nn += n
-		used := atomic.AddInt64(&svc.reqMemoryUsed, int64(n))
-		if used > limit {
-			atomic.AddInt64(&svc.reqMemoryUsed, -int64(nn))
-			return nil, errors.New("insufficient memory", http.StatusRequestEntityTooLarge)
-		}
-		result.Write(buf[:n])
-	}
-	return result.Bytes(), nil
-}
-
-// releaseRequestBody should be called when the request is done to update the used memory counter.
-func (svc *Service) releaseRequestBody(body []byte) {
-	atomic.AddInt64(&svc.reqMemoryUsed, -int64(len(body)))
 }
 
 /*
@@ -1049,7 +991,8 @@ func (svc *Service) OnChangedReadTimeout(ctx context.Context) (err error) { // M
 /*
 OnChangedWriteTimeout is called when the WriteTimeout config property changes.
 
-WriteTimeout specifies the timeout for fully writing the response to a request.
+WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
+request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
 */
 func (svc *Service) OnChangedWriteTimeout(ctx context.Context) (err error) { // MARKER: WriteTimeout
 	return svc.updateHTTPServers(ctx)

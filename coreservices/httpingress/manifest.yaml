@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-06T19:39:01Z"
+  modifiedAt: "2026-12-07T12:55:38Z"
 
 configs:
   TimeBudget:
@@ -127,9 +127,11 @@ configs:
     callback: true
   WriteTimeout:
     signature: WriteTimeout() (value time.Duration)
-    description: WriteTimeout specifies the timeout for fully writing the response to a request.
+    description: |-
+      WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
+      request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
     validation: dur [1s,]
-    default: 5m
+    default: 5m20s
     callback: true
   ReadHeaderTimeout:
     signature: ReadHeaderTimeout() (value time.Duration)

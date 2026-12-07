@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 391
+const Version = 392
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -178,11 +178,12 @@ var ReadTimeout = define.Config{ // MARKER: ReadTimeout
 }
 
 /*
-WriteTimeout specifies the timeout for fully writing the response to a request.
+WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
+request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
 */
 var WriteTimeout = define.Config{ // MARKER: WriteTimeout
 	Value:      time.Duration(0),
-	Default:    "5m",
+	Default:    "5m20s",
 	Validation: "dur [1s,]",
 	Callback:   true,
 }

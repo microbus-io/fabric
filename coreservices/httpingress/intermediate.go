@@ -189,8 +189,9 @@ deployment this config is ignored and every port except :666 and :888 is reachab
 	)
 	svc.DefineConfig( // MARKER: WriteTimeout
 		"WriteTimeout",
-		cfg.Description(`WriteTimeout specifies the timeout for fully writing the response to a request.`),
-		cfg.DefaultValue(`5m`),
+		cfg.Description(`WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
+request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.`),
+		cfg.DefaultValue(`5m20s`),
 		cfg.Validation(`dur [1s,]`),
 	)
 	svc.DefineConfig( // MARKER: ReadHeaderTimeout
@@ -509,7 +510,8 @@ func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MA
 	return svc.SetConfig("ReadTimeout", value.String())
 }
 
-// WriteTimeout specifies the timeout for fully writing the response to a request.
+// WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
+// request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
 func (svc *Intermediate) WriteTimeout() (value time.Duration) { // MARKER: WriteTimeout
 	_val := svc.Config("WriteTimeout")
 	_dur, _ := time.ParseDuration(_val)
