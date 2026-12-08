@@ -20,8 +20,11 @@ package calculator
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/exampleservices/calculator/calculatorapi"
 	"github.com/microbus-io/testarossa"
@@ -31,62 +34,73 @@ func TestCalculator_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := calculatorapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("arithmetic", func(t *testing.T) { // MARKER: Arithmetic
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockArithmetic(func(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) {
+		_mock.MockArithmetic(func(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) {
 			return
 		})
-		var in calculatorapi.ArithmeticIn
-		_, _, _, _, err := mock.Arithmetic(ctx, in.X, in.Op, in.Y)
-		assert.NoError(err)
+		var _in calculatorapi.ArithmeticIn
+		_, _, _, _, err := _client.Arithmetic(ctx, _in.X, _in.Op, _in.Y)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, _, err = _mock.Arithmetic(ctx, _in.X, _in.Op, _in.Y)
+		_assert.NoError(err)
 	})
 
 	t.Run("square", func(t *testing.T) { // MARKER: Square
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockSquare(func(ctx context.Context, x int) (xEcho int, result int, err error) {
+		_mock.MockSquare(func(ctx context.Context, x int) (xEcho int, result int, err error) {
 			return
 		})
-		var in calculatorapi.SquareIn
-		_, _, err := mock.Square(ctx, in.X)
-		assert.NoError(err)
+		var _in calculatorapi.SquareIn
+		_, _, err := _client.Square(ctx, _in.X)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.Square(ctx, _in.X)
+		_assert.NoError(err)
 	})
 
 	t.Run("distance", func(t *testing.T) { // MARKER: Distance
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDistance(func(ctx context.Context, p1 calculatorapi.Point, p2 calculatorapi.Point) (d float64, err error) {
+		_mock.MockDistance(func(ctx context.Context, p1 calculatorapi.Point, p2 calculatorapi.Point) (d float64, err error) {
 			return
 		})
-		var in calculatorapi.DistanceIn
-		_, err := mock.Distance(ctx, in.P1, in.P2)
-		assert.NoError(err)
+		var _in calculatorapi.DistanceIn
+		_, err := _client.Distance(ctx, _in.P1, _in.P2)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Distance(ctx, _in.P1, _in.P2)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_observe_sum_operations", func(t *testing.T) { // MARKER: SumOperations
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnObserveSumOperations(func(ctx context.Context) (err error) {
+		_mock.MockOnObserveSumOperations(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnObserveSumOperations(ctx)
-		assert.NoError(err)
+		err := _mock.OnObserveSumOperations(ctx)
+		_assert.NoError(err)
 	})
 
 }

@@ -32,7 +32,7 @@ import (
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.yaml.in/yaml/v3"
 
-	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
+	client "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 )
 
 // Hostname is the default hostname of the microservice.
@@ -98,14 +98,14 @@ var Tick = define.Ticker{
 // OnTock reacts to the aliased source's event.
 var OnTock = define.InboundEvent{
 	Name:   "OnTock",
-	Source: src.OnTock, TimeBudget: "2s",
+	Source: client.OnTock, TimeBudget: "2s", Manual: true,
 }
 
 // Flow is a workflow whose input names a package that no other feature uses, which intermediate.go, referring to
 // the workflow's In and Out only as api types, must not import.
 var Flow = define.Workflow{
 	Name: "Flow",
-	Host: Hostname, Method: "POST", Route: ":428/flow",
+	Host: Hostname, Method: "GET", Route: ":428/flow",
 	In: FlowIn{}, Out: FlowOut{},
 }
 

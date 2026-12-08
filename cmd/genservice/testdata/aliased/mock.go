@@ -16,6 +16,7 @@ import (
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
+	client "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
@@ -46,11 +47,23 @@ func (svc *Mock) OnStartup(ctx context.Context) (err error) {
 	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
 		return errors.New("mocking disallowed in %s deployment", svc.Deployment())
 	}
+	err = svc.ActivateSubscription(
+		client.OnTock.Name,
+	)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
+	err = svc.DeactivateSubscription(ctx,
+		client.OnTock.Name,
+	)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 

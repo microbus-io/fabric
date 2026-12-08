@@ -24,6 +24,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/embedder/embedderapi"
 )
 
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
@@ -49,11 +50,25 @@ func (svc *Mock) OnStartup(ctx context.Context) (err error) {
 	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
 		return errors.New("mocking disallowed in %s deployment", svc.Deployment())
 	}
+	err = svc.ActivateSubscription(
+		embedderapi.Embed.Name,
+		embedderapi.Similarity.Name,
+	)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
+	err = svc.DeactivateSubscription(ctx,
+		embedderapi.Embed.Name,
+		embedderapi.Similarity.Name,
+	)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 

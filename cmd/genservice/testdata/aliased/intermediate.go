@@ -17,7 +17,7 @@ import (
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/resources"
-	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
+	client "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
@@ -81,7 +81,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
 			aliasedapi.WaitIn{}, // MARKER: Wait
-			src.OnTockIn{},      // MARKER: OnTock
+			client.OnTockIn{},   // MARKER: OnTock
 		)
 	})
 
@@ -99,10 +99,10 @@ func NewIntermediate(impl ToDo) *Intermediate {
 the workflow's In and Out only as api types, must not import.`),
 		sub.Workflow(aliasedapi.FlowIn{}, aliasedapi.FlowOut{}),
 	)
-	src.NewHook(svc).WithOptions(sub.TimeBudget(2 * time.Second)).OnTock(svc.OnTock) // MARKER: OnTock
-	svc.DescribeGauge("", `Lag is a gauge whose value is a duration.`)               // MARKER: Lag
-	svc.StartTicker(aliasedapi.Tick.Name, 90*time.Second, svc.Tick)                  // MARKER: Tick
-	svc.DefineConfig(                                                                // MARKER: Timeout
+	client.NewHook(svc).WithOptions(sub.TimeBudget(2*time.Second), sub.Manual()).OnTock(svc.OnTock) // MARKER: OnTock
+	svc.DescribeGauge("", `Lag is a gauge whose value is a duration.`)                              // MARKER: Lag
+	svc.StartTicker(aliasedapi.Tick.Name, 90*time.Second, svc.Tick)                                 // MARKER: Tick
+	svc.DefineConfig(                                                                               // MARKER: Timeout
 		aliasedapi.Timeout.Name,
 		cfg.Description(`Timeout is a duration config.`),
 		cfg.DefaultValue(`1s`),

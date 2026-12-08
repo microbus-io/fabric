@@ -588,7 +588,6 @@ func TestConnector_ManualSubscriptionDuringOnShutdown(t *testing.T) {
 	ctx := t.Context()
 
 	con := New("manual.subscription.during.on.shutdown.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	con.Subscribe("Manual",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return r.Context().Err()
@@ -867,7 +866,6 @@ func TestConnector_DistribCacheLeftOpen(t *testing.T) {
 
 	// A cache left open is taken off the bus once OnShutdown returns, like any manual subscription
 	con := New("distrib.cache.left.open.connector")
-	con.SetDeployment(LOCAL) // TESTING treats manual subscriptions as automatic
 	con.SetOnStartup(func(ctx context.Context) (err error) {
 		_, err = con.NewDistribCache(ctx, "Forgotten", 1<<20, time.Minute)
 		return err

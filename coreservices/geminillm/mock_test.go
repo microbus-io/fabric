@@ -20,8 +20,11 @@ package geminillm
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/geminillm/geminillmapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
@@ -32,51 +35,61 @@ func TestGeminillm_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := geminillmapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("turn", func(t *testing.T) { // MARKER: Turn
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+		_mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		var in geminillmapi.TurnIn
-		_, _, _, err := mock.Turn(ctx, in.Model, in.Items, in.Tools, in.Options)
-		assert.NoError(err)
+		var _in geminillmapi.TurnIn
+		_, _, _, err := _client.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_resolve_provider", func(t *testing.T) { // MARKER: OnResolveProvider
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnResolveProvider(func(ctx context.Context, model string) (ok bool, err error) {
+		_mock.MockOnResolveProvider(func(ctx context.Context, model string) (ok bool, err error) {
 			return
 		})
-		var in llmapi.OnResolveProviderIn
-		_, err := mock.OnResolveProvider(ctx, in.Model)
-		assert.NoError(err)
+		var _in llmapi.OnResolveProviderIn
+		_count := 0
+		for _r := range llmapi.NewMulticastTrigger(_tester).OnResolveProvider(ctx, _in.Model) {
+			_, err := _r.Get()
+			if err != nil {
+				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			}
+			_count++
+		}
+		_assert.Equal(1, _count)
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err := _mock.OnResolveProvider(ctx, _in.Model)
+		_assert.NoError(err)
 	})
 
 	t.Run("refresh_models", func(t *testing.T) { // MARKER: RefreshModels
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRefreshModels(func(ctx context.Context) (err error) {
+		_mock.MockRefreshModels(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.RefreshModels(ctx)
-		assert.NoError(err)
+		err := _mock.RefreshModels(ctx)
+		_assert.NoError(err)
 	})
 
 }

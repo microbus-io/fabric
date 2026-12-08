@@ -121,6 +121,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.At(svcapi.Ping.Method, svcapi.Ping.Route),
 		sub.Description(`Ping checks liveness; it takes and returns nothing.`),
 		sub.NoQueue(),
+		sub.Manual(),
 		sub.Function(svcapi.PingIn{}, svcapi.PingOut{}),
 	)
 	svc.Subscribe( // MARKER: CreatePet
@@ -152,12 +153,14 @@ package's type.`),
 		svcapi.Status.Name, svc.Status,
 		sub.At(svcapi.Status.Method, svcapi.Status.Route),
 		sub.Description(`Status serves a plain status page (GET -> 2-arg web client, no body).`),
+		sub.Manual(),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Upload
 		svcapi.Upload.Name, svc.Upload,
 		sub.At(svcapi.Upload.Method, svcapi.Upload.Route),
 		sub.Description(`Upload accepts a file upload (POST -> 3-arg web client, with body).`),
+		sub.RequiredClaims(`roles.admin`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ProcessStep

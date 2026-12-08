@@ -17,6 +17,7 @@ limitations under the License.
 package embedder
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -57,6 +58,7 @@ func TestEmbedder_PythonSubscriptionsManual(t *testing.T) {
 		if tt.True(ok, "subscription %s not found", name) {
 			tt.True(s.Manual, "%s must be a manual subscription", name)
 			tt.True(slices.Contains(s.Tags, "python"), "%s must be tagged python", name)
+			tt.False(s.Active, "%s must stay off the bus until the venv is ready", name)
 		}
 	}
 
@@ -64,7 +66,31 @@ func TestEmbedder_PythonSubscriptionsManual(t *testing.T) {
 	demo, ok := subs["Demo"]
 	if tt.True(ok, "subscription Demo not found") {
 		tt.False(demo.Manual, "Demo must not be a manual subscription")
+		tt.True(demo.Active, "Demo must be on the bus")
 	}
+}
+
+func TestEmbedder_MockOverBus(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// The mock puts its manual endpoints on the bus, having no venv to wait for
+	mock := NewMock()
+	mock.MockEmbed(func(ctx context.Context, text string) (vector []float64, err error) {
+		return []float64{float64(len(text))}, nil
+	})
+	tester := connector.New("tester.client")
+	client := embedderapi.NewClient(tester)
+	app := application.New()
+	app.Add(mock, tester)
+	app.RunInTest(t)
+
+	vector, err := client.Embed(ctx, "hello")
+	assert.Expect(
+		vector, []float64{5},
+		err, nil,
+	)
 }
 
 func TestEmbedder_Embed(t *testing.T) { // MARKER: Embed

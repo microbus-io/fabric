@@ -23,6 +23,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/exampleservices/chatbox/chatboxapi"
@@ -34,42 +36,43 @@ func TestChatbox_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := chatboxapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("turn", func(t *testing.T) { // MARKER: Turn
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+		_mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		var in chatboxapi.TurnIn
-		_, _, _, err := mock.Turn(ctx, in.Model, in.Items, in.Tools, in.Options)
-		assert.NoError(err)
+		var _in chatboxapi.TurnIn
+		_, _, _, err := _client.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
+		_assert.NoError(err)
 	})
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Demo(w, r)
-		assert.NoError(err)
+		_, err := _client.Demo(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 }

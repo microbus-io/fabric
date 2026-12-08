@@ -25,7 +25,10 @@ import (
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/exampleservices/creditflow/creditflowapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
@@ -35,197 +38,285 @@ func TestCreditflow_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := creditflowapi.NewClient(_tester)
+	_exec := creditflowapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
+	_app := application.New()
+	_app.Add(_mock, foreman.NewService(), _tester)
+	_app.RunInTest(t)
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Demo(w, r)
-		assert.NoError(err)
+		_, err := _client.Demo(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("submit_credit_application", func(t *testing.T) { // MARKER: SubmitCreditApplication
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockSubmitCreditApplication(func(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) {
+		_mock.MockSubmitCreditApplication(func(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) {
 			return
 		})
-		var in creditflowapi.SubmitCreditApplicationIn
-		_, _, _, _, _, _, err := mock.SubmitCreditApplication(ctx, nil, in.Applicant)
-		assert.NoError(err)
+		var _in creditflowapi.SubmitCreditApplicationIn
+		_, _, _, _, _, _, err := _exec.SubmitCreditApplication(ctx, _in.Applicant)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, _, _, _, err = _mock.SubmitCreditApplication(ctx, nil, _in.Applicant)
+		_assert.NoError(err)
 	})
 
 	t.Run("verify_credit", func(t *testing.T) { // MARKER: VerifyCredit
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockVerifyCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int) (creditVerified bool, err error) {
+		_mock.MockVerifyCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int) (creditVerified bool, err error) {
 			return
 		})
-		var in creditflowapi.VerifyCreditIn
-		_, err := mock.VerifyCredit(ctx, nil, in.CreditScore)
-		assert.NoError(err)
+		var _in creditflowapi.VerifyCreditIn
+		_, err := _exec.VerifyCredit(ctx, _in.CreditScore)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.VerifyCredit(ctx, nil, _in.CreditScore)
+		_assert.NoError(err)
 	})
 
 	t.Run("verify_employment", func(t *testing.T) { // MARKER: VerifyEmployment
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockVerifyEmployment(func(ctx context.Context, flow *workflow.Flow, applicantName string, employerName string) (employmentFailuresOut int, err error) {
+		_mock.MockVerifyEmployment(func(ctx context.Context, flow *workflow.Flow, applicantName string, employerName string) (employmentFailuresOut int, err error) {
 			return
 		})
-		var in creditflowapi.VerifyEmploymentIn
-		_, err := mock.VerifyEmployment(ctx, nil, in.ApplicantName, in.EmployerName)
-		assert.NoError(err)
+		var _in creditflowapi.VerifyEmploymentIn
+		_, err := _exec.VerifyEmployment(ctx, _in.ApplicantName, _in.EmployerName)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.VerifyEmployment(ctx, nil, _in.ApplicantName, _in.EmployerName)
+		_assert.NoError(err)
 	})
 
 	t.Run("init_identity_verification", func(t *testing.T) { // MARKER: InitIdentityVerification
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockInitIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (err error) {
+		_mock.MockInitIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (err error) {
 			return
 		})
-		var in creditflowapi.InitIdentityVerificationIn
-		err := mock.InitIdentityVerification(ctx, nil, in.ApplicantName, in.SSN, in.Address, in.Phone)
-		assert.NoError(err)
+		var _in creditflowapi.InitIdentityVerificationIn
+		err := _exec.InitIdentityVerification(ctx, _in.ApplicantName, _in.SSN, _in.Address, _in.Phone)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _mock.InitIdentityVerification(ctx, nil, _in.ApplicantName, _in.SSN, _in.Address, _in.Phone)
+		_assert.NoError(err)
 	})
 
 	t.Run("verify_s_s_n", func(t *testing.T) { // MARKER: VerifySSN
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockVerifySSN(func(ctx context.Context, flow *workflow.Flow, ssn string) (ssnVerified bool, err error) {
+		_mock.MockVerifySSN(func(ctx context.Context, flow *workflow.Flow, ssn string) (ssnVerified bool, err error) {
 			return
 		})
-		var in creditflowapi.VerifySSNIn
-		_, err := mock.VerifySSN(ctx, nil, in.SSN)
-		assert.NoError(err)
+		var _in creditflowapi.VerifySSNIn
+		_, err := _exec.VerifySSN(ctx, _in.SSN)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.VerifySSN(ctx, nil, _in.SSN)
+		_assert.NoError(err)
 	})
 
 	t.Run("verify_address", func(t *testing.T) { // MARKER: VerifyAddress
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockVerifyAddress(func(ctx context.Context, flow *workflow.Flow, address string) (addressVerified bool, err error) {
+		_mock.MockVerifyAddress(func(ctx context.Context, flow *workflow.Flow, address string) (addressVerified bool, err error) {
 			return
 		})
-		var in creditflowapi.VerifyAddressIn
-		_, err := mock.VerifyAddress(ctx, nil, in.Address)
-		assert.NoError(err)
+		var _in creditflowapi.VerifyAddressIn
+		_, err := _exec.VerifyAddress(ctx, _in.Address)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.VerifyAddress(ctx, nil, _in.Address)
+		_assert.NoError(err)
 	})
 
 	t.Run("verify_phone_number", func(t *testing.T) { // MARKER: VerifyPhoneNumber
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockVerifyPhoneNumber(func(ctx context.Context, flow *workflow.Flow, phone string) (phoneVerified bool, err error) {
+		_mock.MockVerifyPhoneNumber(func(ctx context.Context, flow *workflow.Flow, phone string) (phoneVerified bool, err error) {
 			return
 		})
-		var in creditflowapi.VerifyPhoneNumberIn
-		_, err := mock.VerifyPhoneNumber(ctx, nil, in.Phone)
-		assert.NoError(err)
+		var _in creditflowapi.VerifyPhoneNumberIn
+		_, err := _exec.VerifyPhoneNumber(ctx, _in.Phone)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.VerifyPhoneNumber(ctx, nil, _in.Phone)
+		_assert.NoError(err)
 	})
 
 	t.Run("identity_decision", func(t *testing.T) { // MARKER: IdentityDecision
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockIdentityDecision(func(ctx context.Context, flow *workflow.Flow, ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool, err error) {
+		_mock.MockIdentityDecision(func(ctx context.Context, flow *workflow.Flow, ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool, err error) {
 			return
 		})
-		var in creditflowapi.IdentityDecisionIn
-		_, err := mock.IdentityDecision(ctx, nil, in.SsnVerified, in.AddressVerified, in.PhoneVerified)
-		assert.NoError(err)
+		var _in creditflowapi.IdentityDecisionIn
+		_, err := _exec.IdentityDecision(ctx, _in.SsnVerified, _in.AddressVerified, _in.PhoneVerified)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.IdentityDecision(ctx, nil, _in.SsnVerified, _in.AddressVerified, _in.PhoneVerified)
+		_assert.NoError(err)
 	})
 
 	t.Run("run_identity_verification", func(t *testing.T) { // MARKER: RunIdentityVerification
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRunIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
+		_mock.MockRunIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
 			return
 		})
-		var in creditflowapi.RunIdentityVerificationIn
-		_, err := mock.RunIdentityVerification(ctx, nil, in.ApplicantName, in.SSN, in.Address, in.Phone)
-		assert.NoError(err)
+		var _in creditflowapi.RunIdentityVerificationIn
+		_, err := _exec.RunIdentityVerification(ctx, _in.ApplicantName, _in.SSN, _in.Address, _in.Phone)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.RunIdentityVerification(ctx, nil, _in.ApplicantName, _in.SSN, _in.Address, _in.Phone)
+		_assert.NoError(err)
 	})
 
 	t.Run("request_more_info", func(t *testing.T) { // MARKER: RequestMoreInfo
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRequestMoreInfo(func(ctx context.Context, flow *workflow.Flow, reviewAttempts int) (reviewAttemptsOut int, err error) {
+		_mock.MockRequestMoreInfo(func(ctx context.Context, flow *workflow.Flow, reviewAttempts int) (reviewAttemptsOut int, err error) {
 			return
 		})
-		var in creditflowapi.RequestMoreInfoIn
-		_, err := mock.RequestMoreInfo(ctx, nil, in.ReviewAttempts)
-		assert.NoError(err)
+		var _in creditflowapi.RequestMoreInfoIn
+		_, err := _exec.RequestMoreInfo(ctx, _in.ReviewAttempts)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.RequestMoreInfo(ctx, nil, _in.ReviewAttempts)
+		_assert.NoError(err)
 	})
 
 	t.Run("review_credit", func(t *testing.T) { // MARKER: ReviewCredit
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockReviewCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) {
+		_mock.MockReviewCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) {
 			return
 		})
-		var in creditflowapi.ReviewCreditIn
-		_, err := mock.ReviewCredit(ctx, nil, in.CreditScore, in.CreditVerified, in.ReviewAttempts)
-		assert.NoError(err)
+		var _in creditflowapi.ReviewCreditIn
+		_, err := _exec.ReviewCredit(ctx, _in.CreditScore, _in.CreditVerified, _in.ReviewAttempts)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.ReviewCredit(ctx, nil, _in.CreditScore, _in.CreditVerified, _in.ReviewAttempts)
+		_assert.NoError(err)
 	})
 
 	t.Run("handle_credit_error", func(t *testing.T) { // MARKER: HandleCreditError
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockHandleCreditError(func(ctx context.Context, flow *workflow.Flow, onErr *errors.TracedError) (creditVerified bool, err error) {
+		_mock.MockHandleCreditError(func(ctx context.Context, flow *workflow.Flow, onErr *errors.TracedError) (creditVerified bool, err error) {
 			return
 		})
-		var in creditflowapi.HandleCreditErrorIn
-		_, err := mock.HandleCreditError(ctx, nil, in.OnErr)
-		assert.NoError(err)
+		var _in creditflowapi.HandleCreditErrorIn
+		_, err := _exec.HandleCreditError(ctx, _in.OnErr)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.HandleCreditError(ctx, nil, _in.OnErr)
+		_assert.NoError(err)
 	})
 
 	t.Run("decision", func(t *testing.T) { // MARKER: Decision
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDecision(func(ctx context.Context, flow *workflow.Flow, creditVerified bool, employmentFailures int, identityVerified bool) (approved bool, err error) {
+		_mock.MockDecision(func(ctx context.Context, flow *workflow.Flow, creditVerified bool, employmentFailures int, identityVerified bool) (approved bool, err error) {
 			return
 		})
-		var in creditflowapi.DecisionIn
-		_, err := mock.Decision(ctx, nil, in.CreditVerified, in.EmploymentFailures, in.IdentityVerified)
-		assert.NoError(err)
+		var _in creditflowapi.DecisionIn
+		_, err := _exec.Decision(ctx, _in.CreditVerified, _in.EmploymentFailures, _in.IdentityVerified)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Decision(ctx, nil, _in.CreditVerified, _in.EmploymentFailures, _in.IdentityVerified)
+		_assert.NoError(err)
 	})
 
 	t.Run("identity_verification", func(t *testing.T) { // MARKER: IdentityVerification
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
+		_mock.MockIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
 			return
 		})
-		graph, err := mock.IdentityVerification(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in creditflowapi.IdentityVerificationIn
+		_, _status, err := _exec.IdentityVerification(ctx, _in.ApplicantName, _in.SSN, _in.Address, _in.Phone)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.IdentityVerification(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 
 	t.Run("credit_approval", func(t *testing.T) { // MARKER: CreditApproval
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockCreditApproval(func(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (approved bool, creditVerified bool, employmentFailures int, identityVerified bool, err error) {
+		_mock.MockCreditApproval(func(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (approved bool, creditVerified bool, employmentFailures int, identityVerified bool, err error) {
 			return
 		})
-		graph, err := mock.CreditApproval(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in creditflowapi.CreditApprovalIn
+		_, _, _, _, _status, err := _exec.CreditApproval(ctx, _in.Applicant)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.CreditApproval(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 

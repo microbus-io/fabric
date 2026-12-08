@@ -23,6 +23,8 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/exampleservices/embedder/embedderapi"
 	"github.com/microbus-io/fabric/httpx"
@@ -33,77 +35,98 @@ func TestEmbedder_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := embedderapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("embed", func(t *testing.T) { // MARKER: Embed
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockEmbed(func(ctx context.Context, text string) (vector []float64, err error) {
+		_mock.MockEmbed(func(ctx context.Context, text string) (vector []float64, err error) {
 			return
 		})
-		var in embedderapi.EmbedIn
-		_, err := mock.Embed(ctx, in.Text)
-		assert.NoError(err)
+		var _in embedderapi.EmbedIn
+		_, err := _client.Embed(ctx, _in.Text)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Embed(ctx, _in.Text)
+		_assert.NoError(err)
 	})
 
 	t.Run("similarity", func(t *testing.T) { // MARKER: Similarity
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockSimilarity(func(ctx context.Context, a string, b string) (score float64, err error) {
+		_mock.MockSimilarity(func(ctx context.Context, a string, b string) (score float64, err error) {
 			return
 		})
-		var in embedderapi.SimilarityIn
-		_, err := mock.Similarity(ctx, in.A, in.B)
-		assert.NoError(err)
+		var _in embedderapi.SimilarityIn
+		_, err := _client.Similarity(ctx, _in.A, _in.B)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Similarity(ctx, _in.A, _in.B)
+		_assert.NoError(err)
 	})
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Demo(w, r)
-		assert.NoError(err)
+		_, err := _client.Demo(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("demo_init", func(t *testing.T) { // MARKER: DemoInit
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDemoInit(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockDemoInit(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.DemoInit(w, r)
-		assert.NoError(err)
+		_, err := _client.DemoInit(ctx, "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.DemoInit(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("demo_status", func(t *testing.T) { // MARKER: DemoStatus
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDemoStatus(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockDemoStatus(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.DemoStatus(w, r)
-		assert.NoError(err)
+		_, err := _client.DemoStatus(ctx, "")
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.DemoStatus(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
+	t.Run("on_shutdown", func(t *testing.T) {
+		_assert := testarossa.For(t)
+
+		// The mock takes its manual subscriptions off, before the connector would take them off and log them
+		err := _mock.OnShutdown(ctx)
+		_assert.NoError(err)
+		for _, _s := range _mock.Subscriptions() {
+			_assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
+		}
+	})
 }

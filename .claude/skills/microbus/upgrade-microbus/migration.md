@@ -199,6 +199,18 @@ These need no edit, but can change what a project sees at runtime:
   bodies of the responses the egress relays at once, as `RequestMemoryLimit` does the ingress's requests: together they
   may take half of it. A response that does not fit, counted decoded when it is compressed, fails with a `502`. A
   deployment that relays very large responses raises it.
+- **Manual subscriptions stay off the bus in TESTING.** The connector no longer activates them at startup in TESTING,
+  so a test runs the same lifecycle as a deployment. A mock activates its own in its generated `OnStartup`, so a test
+  that calls a mocked endpoint over the bus needs no change, and a mock in LOCAL now serves them too. A test of the
+  microservice itself that calls one of its manual endpoints without starting the resource behind it, such as a Python
+  venv, now gets a 404: it starts the resource, such as with `svc.StartPyVenv(ctx)`, or activates the endpoint with
+  `svc.ActivateSubscription(myserviceapi.MyEndpoint.Name)` after `app.RunInTest(t)`.
+- **The generated mock test calls the mock over the bus.** `mock_test.go`, which Phase 1 regenerates, now runs the
+  mock in an application, with the foreman if the microservice has workflows, and calls each feature twice: through
+  its client, executor or event trigger, and then through the mock's method directly. The bus call passes with no
+  error, or with the `400` of the zero input refused by validation, and with a `401` for an endpoint with
+  `requiredClaims`. It fails for a declaration no caller could reach, such as a workflow whose `Method` is not `GET`,
+  which the foreman cannot fetch. Fix the declaration in `definition.go` and regenerate.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 

@@ -22,7 +22,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/browser/browserapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -31,31 +33,26 @@ func TestBrowser_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := browserapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("browse", func(t *testing.T) { // MARKER: Browse
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockBrowse(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockBrowse(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Browse(w, r)
-		assert.NoError(err)
+		_, err := _client.Browse(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Browse(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 }

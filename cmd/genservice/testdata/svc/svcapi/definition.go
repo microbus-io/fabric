@@ -78,7 +78,7 @@ type AdoptOut struct {
 
 // Pet is a domain type adopted by the microservice.
 type Pet struct {
-	Name string `json:"name,omitzero"`
+	Name string `json:"name,omitzero" dv8:"notzero"`
 	Age  int    `json:"age,omitzero"`
 }
 
@@ -86,8 +86,8 @@ type Pet struct {
 var Ping = define.Function{
 	Name: "Ping",
 	Host: Hostname, Method: "POST", Route: ":443/ping",
-	LoadBalancing: define.None,
-	In:            PingIn{}, Out: PingOut{},
+	LoadBalancing: define.None, Manual: true,
+	In: PingIn{}, Out: PingOut{},
 }
 
 // PingIn are the input arguments of Ping.
@@ -158,12 +158,14 @@ var Dashboard = define.Web{
 var Status = define.Web{
 	Name: "Status",
 	Host: Hostname, Method: "GET", Route: "/status",
+	Manual: true,
 }
 
 // Upload accepts a file upload (POST -> 3-arg web client, with body).
 var Upload = define.Web{
 	Name: "Upload",
 	Host: Hostname, Method: "POST", Route: "/upload",
+	RequiredClaims: "roles.admin",
 }
 
 // ProcessStep is a workflow task that processes an item.
@@ -175,7 +177,7 @@ var ProcessStep = define.Task{
 
 // ProcessStepIn are the input arguments of ProcessStep.
 type ProcessStepIn struct {
-	Item string `json:"item,omitzero"`
+	Item string `json:"item,omitzero" dv8:"notzero"`
 }
 
 // ProcessStepOut are the output arguments of ProcessStep.

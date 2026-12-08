@@ -20,10 +20,15 @@ package llm
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/testarossa"
 )
@@ -32,96 +37,133 @@ func TestLlm_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := llmapi.NewClient(_tester)
+	_exec := llmapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
+	_app := application.New()
+	_app.Add(_mock, foreman.NewService(), _tester)
+	_app.RunInTest(t)
 
 	t.Run("chat", func(t *testing.T) { // MARKER: Chat
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockChat(func(ctx context.Context, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, resolvedProvider string, err error) {
+		_mock.MockChat(func(ctx context.Context, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, resolvedProvider string, err error) {
 			return
 		})
-		var in llmapi.ChatIn
-		_, _, _, err := mock.Chat(ctx, in.Provider, in.Model, in.Items, in.ToolURLs, in.Options)
-		assert.NoError(err)
+		var _in llmapi.ChatIn
+		_, _, _, err := _client.Chat(ctx, _in.Provider, _in.Model, _in.Items, _in.ToolURLs, _in.Options)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.Chat(ctx, _in.Provider, _in.Model, _in.Items, _in.ToolURLs, _in.Options)
+		_assert.NoError(err)
 	})
 
 	t.Run("turn", func(t *testing.T) { // MARKER: Turn
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+		_mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		var in llmapi.TurnIn
-		_, _, _, err := mock.Turn(ctx, in.Model, in.Items, in.Tools, in.Options)
-		assert.NoError(err)
+		var _in llmapi.TurnIn
+		_, _, _, err := _client.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
+		_assert.NoError(err)
 	})
 
 	t.Run("init_chat", func(t *testing.T) { // MARKER: InitChat
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockInitChat(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (err error) {
+		_mock.MockInitChat(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (err error) {
 			return
 		})
-		var in llmapi.InitChatIn
-		err := mock.InitChat(ctx, nil, in.Provider, in.Model, in.Items, in.ToolURLs, in.Options)
-		assert.NoError(err)
+		var _in llmapi.InitChatIn
+		err := _exec.InitChat(ctx, _in.Provider, _in.Model, _in.Items, _in.ToolURLs, _in.Options)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _mock.InitChat(ctx, nil, _in.Provider, _in.Model, _in.Items, _in.ToolURLs, _in.Options)
+		_assert.NoError(err)
 	})
 
 	t.Run("call_l_l_m", func(t *testing.T) { // MARKER: CallLLM
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockCallLLM(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolResults []llmapi.ToolResult) (itemsOut []llmapi.Item, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, err error) {
+		_mock.MockCallLLM(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolResults []llmapi.ToolResult) (itemsOut []llmapi.Item, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, err error) {
 			return
 		})
-		var in llmapi.CallLLMIn
-		_, _, _, err := mock.CallLLM(ctx, nil, in.Provider, in.Model, in.Items, in.ToolResults)
-		assert.NoError(err)
+		var _in llmapi.CallLLMIn
+		_, _, _, err := _exec.CallLLM(ctx, _in.Provider, _in.Model, _in.Items, _in.ToolResults)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.CallLLM(ctx, nil, _in.Provider, _in.Model, _in.Items, _in.ToolResults)
+		_assert.NoError(err)
 	})
 
 	t.Run("process_response", func(t *testing.T) { // MARKER: ProcessResponse
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockProcessResponse(func(ctx context.Context, flow *workflow.Flow, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, toolRounds int) (toolsRequested bool, toolRoundsOut int, usageOut llmapi.Usage, err error) {
+		_mock.MockProcessResponse(func(ctx context.Context, flow *workflow.Flow, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, toolRounds int) (toolsRequested bool, toolRoundsOut int, usageOut llmapi.Usage, err error) {
 			return
 		})
-		var in llmapi.ProcessResponseIn
-		_, _, _, err := mock.ProcessResponse(ctx, nil, in.PendingToolCalls, in.TurnUsage, in.ToolRounds)
-		assert.NoError(err)
+		var _in llmapi.ProcessResponseIn
+		_, _, _, err := _exec.ProcessResponse(ctx, _in.PendingToolCalls, _in.TurnUsage, _in.ToolRounds)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.ProcessResponse(ctx, nil, _in.PendingToolCalls, _in.TurnUsage, _in.ToolRounds)
+		_assert.NoError(err)
 	})
 
 	t.Run("execute_tool", func(t *testing.T) { // MARKER: ExecuteTool
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockExecuteTool(func(ctx context.Context, flow *workflow.Flow, currentTool llmapi.ToolCall) (toolResults []llmapi.ToolResult, err error) {
+		_mock.MockExecuteTool(func(ctx context.Context, flow *workflow.Flow, currentTool llmapi.ToolCall) (toolResults []llmapi.ToolResult, err error) {
 			return
 		})
-		var in llmapi.ExecuteToolIn
-		_, err := mock.ExecuteTool(ctx, nil, in.CurrentTool)
-		assert.NoError(err)
+		var _in llmapi.ExecuteToolIn
+		_, err := _exec.ExecuteTool(ctx, _in.CurrentTool)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.ExecuteTool(ctx, nil, _in.CurrentTool)
+		_assert.NoError(err)
 	})
 
 	t.Run("chat_loop", func(t *testing.T) { // MARKER: ChatLoop
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockChatLoop(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, err error) {
+		_mock.MockChatLoop(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, err error) {
 			return
 		})
-		graph, err := mock.ChatLoop(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in llmapi.ChatLoopIn
+		_, _, _status, err := _exec.ChatLoop(ctx, _in.Provider, _in.Model, _in.Items, _in.ToolURLs, _in.Options)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.ChatLoop(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 

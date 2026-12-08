@@ -93,7 +93,13 @@ found it active and never subscribed it again. A distributed cache that the micr
 the same way: its subscriptions are taken off and logged. Its background loop runs on, and a restart in place fails
 to create it again, since its subscriptions are still registered, which makes the forgotten `Close` hard to miss.
 
-In `TESTING` deployment the `sub.Manual` flag is ignored: `activateSubs` brings every registered subscription on-bus, and `deactivateAutoSubs` takes them all off-bus on shutdown. This keeps mocks reachable in `application.RunInTest` without per-test setup - tests typically swap the backing resource for a mock, so the "wait for resource ready, then activate" idiom that real `OnStartup` code uses doesn't run. The carve-out is scoped to `TESTING`; `LOCAL`, `LAB`, and `PROD` retain the manual-stay-off-bus behavior.
+A manual subscription behaves the same in every deployment, `TESTING` included. A mock has no resource to wait for,
+so the generated `Mock`'s `OnStartup` activates its manual subscriptions itself, and a test of an upstream
+microservice reaches the mocked endpoints. The connector once ignored the `sub.Manual` flag in `TESTING` for the same
+purpose. That missed mocks in `LOCAL`, where they are also allowed, and tested a lifecycle other than the deployed
+one: manual subscriptions were activated, drained and taken off with the automatic ones, so a test could not catch a
+bug in the code that activates them. A test of the microservice itself that needs its manual endpoints without their
+resource activates them with `ActivateSubscription`.
 
 ### Distributed caches are the microservice's
 

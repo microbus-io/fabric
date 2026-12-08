@@ -54,11 +54,25 @@ func (svc *Mock) OnStartup(ctx context.Context) (err error) {
 	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
 		return errors.New("mocking disallowed in %s deployment", svc.Deployment())
 	}
+	err = svc.ActivateSubscription(
+		svcapi.Ping.Name,
+		svcapi.Status.Name,
+	)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
+	err = svc.DeactivateSubscription(ctx,
+		svcapi.Ping.Name,
+		svcapi.Status.Name,
+	)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 

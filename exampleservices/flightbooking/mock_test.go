@@ -8,7 +8,11 @@ import (
 	"testing"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/exampleservices/flightbooking/flightbookingapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
@@ -18,130 +22,182 @@ func TestFlightbooking_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := flightbookingapi.NewClient(_tester)
+	_exec := flightbookingapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
+	_app := application.New()
+	_app.Add(_mock, foreman.NewService(), _tester)
+	_app.RunInTest(t)
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Demo(w, r)
-		assert.NoError(err)
+		_, err := _client.Demo(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("search_flights", func(t *testing.T) { // MARKER: SearchFlights
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockSearchFlights(func(ctx context.Context, flow *workflow.Flow, origin string, destination string) (candidates []flightbookingapi.Flight, flightIndex int, err error) {
+		_mock.MockSearchFlights(func(ctx context.Context, flow *workflow.Flow, origin string, destination string) (candidates []flightbookingapi.Flight, flightIndex int, err error) {
 			return
 		})
-		var in flightbookingapi.SearchFlightsIn
-		_, _, err := mock.SearchFlights(ctx, nil, in.Origin, in.Destination)
-		assert.NoError(err)
+		var _in flightbookingapi.SearchFlightsIn
+		_, _, err := _exec.SearchFlights(ctx, _in.Origin, _in.Destination)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.SearchFlights(ctx, nil, _in.Origin, _in.Destination)
+		_assert.NoError(err)
 	})
 
 	t.Run("propose_flight", func(t *testing.T) { // MARKER: ProposeFlight
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockProposeFlight(func(ctx context.Context, flow *workflow.Flow, candidates []flightbookingapi.Flight, flightIndex int) (currentFlight flightbookingapi.Flight, exhausted bool, err error) {
+		_mock.MockProposeFlight(func(ctx context.Context, flow *workflow.Flow, candidates []flightbookingapi.Flight, flightIndex int) (currentFlight flightbookingapi.Flight, exhausted bool, err error) {
 			return
 		})
-		var in flightbookingapi.ProposeFlightIn
-		_, _, err := mock.ProposeFlight(ctx, nil, in.Candidates, in.FlightIndex)
-		assert.NoError(err)
+		var _in flightbookingapi.ProposeFlightIn
+		_, _, err := _exec.ProposeFlight(ctx, _in.Candidates, _in.FlightIndex)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.ProposeFlight(ctx, nil, _in.Candidates, _in.FlightIndex)
+		_assert.NoError(err)
 	})
 
 	t.Run("await_decision", func(t *testing.T) { // MARKER: AwaitDecision
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockAwaitDecision(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) {
+		_mock.MockAwaitDecision(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) {
 			return
 		})
-		var in flightbookingapi.AwaitDecisionIn
-		_, _, err := mock.AwaitDecision(ctx, nil, in.CurrentFlight, in.FlightIndex)
-		assert.NoError(err)
+		var _in flightbookingapi.AwaitDecisionIn
+		_, _, err := _exec.AwaitDecision(ctx, _in.CurrentFlight, _in.FlightIndex)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.AwaitDecision(ctx, nil, _in.CurrentFlight, _in.FlightIndex)
+		_assert.NoError(err)
 	})
 
 	t.Run("choose_seat", func(t *testing.T) { // MARKER: ChooseSeat
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockChooseSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, currentFlight flightbookingapi.Flight) (seat string, err error) {
+		_mock.MockChooseSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, currentFlight flightbookingapi.Flight) (seat string, err error) {
 			return
 		})
-		var in flightbookingapi.ChooseSeatIn
-		_, err := mock.ChooseSeat(ctx, nil, in.SeatPreference, in.CurrentFlight)
-		assert.NoError(err)
+		var _in flightbookingapi.ChooseSeatIn
+		_, err := _exec.ChooseSeat(ctx, _in.SeatPreference, _in.CurrentFlight)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.ChooseSeat(ctx, nil, _in.SeatPreference, _in.CurrentFlight)
+		_assert.NoError(err)
 	})
 
 	t.Run("confirm_booking", func(t *testing.T) { // MARKER: ConfirmBooking
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockConfirmBooking(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, seat string) (confirmation string, airline string, flightNo string, err error) {
+		_mock.MockConfirmBooking(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, seat string) (confirmation string, airline string, flightNo string, err error) {
 			return
 		})
-		var in flightbookingapi.ConfirmBookingIn
-		_, _, _, err := mock.ConfirmBooking(ctx, nil, in.CurrentFlight, in.Seat)
-		assert.NoError(err)
+		var _in flightbookingapi.ConfirmBookingIn
+		_, _, _, err := _exec.ConfirmBooking(ctx, _in.CurrentFlight, _in.Seat)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.ConfirmBooking(ctx, nil, _in.CurrentFlight, _in.Seat)
+		_assert.NoError(err)
 	})
 
 	t.Run("no_flights", func(t *testing.T) { // MARKER: NoFlights
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockNoFlights(func(ctx context.Context, flow *workflow.Flow) (confirmation string, err error) {
+		_mock.MockNoFlights(func(ctx context.Context, flow *workflow.Flow) (confirmation string, err error) {
 			return
 		})
-		_, err := mock.NoFlights(ctx, nil)
-		assert.NoError(err)
+		_, err := _exec.NoFlights(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.NoFlights(ctx, nil)
+		_assert.NoError(err)
 	})
 
 	t.Run("pick_seat", func(t *testing.T) { // MARKER: PickSeat
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockPickSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
+		_mock.MockPickSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
 			return
 		})
-		var in flightbookingapi.PickSeatIn
-		_, err := mock.PickSeat(ctx, nil, in.SeatPreference, in.AvailableSeats)
-		assert.NoError(err)
+		var _in flightbookingapi.PickSeatIn
+		_, err := _exec.PickSeat(ctx, _in.SeatPreference, _in.AvailableSeats)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.PickSeat(ctx, nil, _in.SeatPreference, _in.AvailableSeats)
+		_assert.NoError(err)
 	})
 
 	t.Run("book_flight", func(t *testing.T) { // MARKER: BookFlight
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockBookFlight(func(ctx context.Context, flow *workflow.Flow, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, err error) {
+		_mock.MockBookFlight(func(ctx context.Context, flow *workflow.Flow, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, err error) {
 			return
 		})
-		graph, err := mock.BookFlight(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in flightbookingapi.BookFlightIn
+		_, _, _, _, _status, err := _exec.BookFlight(ctx, _in.Origin, _in.Destination, _in.SeatPreference)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.BookFlight(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 
 	t.Run("choose_seat_agent", func(t *testing.T) { // MARKER: ChooseSeatAgent
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockChooseSeatAgent(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
+		_mock.MockChooseSeatAgent(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
 			return
 		})
-		graph, err := mock.ChooseSeatAgent(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in flightbookingapi.ChooseSeatAgentIn
+		_, _status, err := _exec.ChooseSeatAgent(ctx, _in.SeatPreference, _in.AvailableSeats)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.ChooseSeatAgent(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 

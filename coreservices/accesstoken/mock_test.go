@@ -20,8 +20,11 @@ package accesstoken
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 	"github.com/microbus-io/testarossa"
@@ -31,60 +34,71 @@ func TestAccesstoken_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := accesstokenapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("mint", func(t *testing.T) { // MARKER: Mint
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+		_mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
 			return
 		})
-		var in accesstokenapi.MintIn
-		_, err := mock.Mint(ctx, in.Claims)
-		assert.NoError(err)
+		var _in accesstokenapi.MintIn
+		_, err := _client.Mint(ctx, _in.Claims)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Mint(ctx, _in.Claims)
+		_assert.NoError(err)
 	})
 
 	t.Run("j_w_k_s", func(t *testing.T) { // MARKER: JWKS
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockJWKS(func(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) {
+		_mock.MockJWKS(func(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) {
 			return
 		})
-		_, _, err := mock.JWKS(ctx)
-		assert.NoError(err)
+		_, _, err := _client.JWKS(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.JWKS(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("local_keys", func(t *testing.T) { // MARKER: LocalKeys
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockLocalKeys(func(ctx context.Context) (keys []accesstokenapi.JWK, err error) {
+		_mock.MockLocalKeys(func(ctx context.Context) (keys []accesstokenapi.JWK, err error) {
 			return
 		})
-		_, err := mock.LocalKeys(ctx)
-		assert.NoError(err)
+		_, err := _client.LocalKeys(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.LocalKeys(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("rotate_key", func(t *testing.T) { // MARKER: RotateKey
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRotateKey(func(ctx context.Context) (err error) {
+		_mock.MockRotateKey(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.RotateKey(ctx)
-		assert.NoError(err)
+		err := _mock.RotateKey(ctx)
+		_assert.NoError(err)
 	})
 
 }

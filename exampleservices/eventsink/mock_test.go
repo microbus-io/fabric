@@ -20,9 +20,13 @@ package eventsink
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/eventsink/eventsinkapi"
 	"github.com/microbus-io/fabric/exampleservices/eventsource/eventsourceapi"
 	"github.com/microbus-io/testarossa"
 )
@@ -31,51 +35,72 @@ func TestEventsink_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := eventsinkapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("registered", func(t *testing.T) { // MARKER: Registered
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRegistered(func(ctx context.Context) (emails []string, err error) {
+		_mock.MockRegistered(func(ctx context.Context) (emails []string, err error) {
 			return
 		})
-		_, err := mock.Registered(ctx)
-		assert.NoError(err)
+		_, err := _client.Registered(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Registered(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_allow_register", func(t *testing.T) { // MARKER: OnAllowRegister
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnAllowRegister(func(ctx context.Context, email string) (allow bool, err error) {
+		_mock.MockOnAllowRegister(func(ctx context.Context, email string) (allow bool, err error) {
 			return
 		})
-		var in eventsourceapi.OnAllowRegisterIn
-		_, err := mock.OnAllowRegister(ctx, in.Email)
-		assert.NoError(err)
+		var _in eventsourceapi.OnAllowRegisterIn
+		_count := 0
+		for _r := range eventsourceapi.NewMulticastTrigger(_tester).OnAllowRegister(ctx, _in.Email) {
+			_, err := _r.Get()
+			if err != nil {
+				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			}
+			_count++
+		}
+		_assert.Equal(1, _count)
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err := _mock.OnAllowRegister(ctx, _in.Email)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_registered", func(t *testing.T) { // MARKER: OnRegistered
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnRegistered(func(ctx context.Context, email string) (err error) {
+		_mock.MockOnRegistered(func(ctx context.Context, email string) (err error) {
 			return
 		})
-		var in eventsourceapi.OnRegisteredIn
-		err := mock.OnRegistered(ctx, in.Email)
-		assert.NoError(err)
+		var _in eventsourceapi.OnRegisteredIn
+		_count := 0
+		for _r := range eventsourceapi.NewMulticastTrigger(_tester).OnRegistered(ctx, _in.Email) {
+			err := _r.Get()
+			if err != nil {
+				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			}
+			_count++
+		}
+		_assert.Equal(1, _count)
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err := _mock.OnRegistered(ctx, _in.Email)
+		_assert.NoError(err)
 	})
 
 }

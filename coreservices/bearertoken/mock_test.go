@@ -20,8 +20,11 @@ package bearertoken
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
 	"github.com/microbus-io/testarossa"
@@ -31,60 +34,65 @@ func TestBearertoken_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := bearertokenapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("mint", func(t *testing.T) { // MARKER: Mint
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+		_mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
 			return
 		})
-		var in bearertokenapi.MintIn
-		_, err := mock.Mint(ctx, in.Claims)
-		assert.NoError(err)
+		var _in bearertokenapi.MintIn
+		_, err := _client.Mint(ctx, _in.Claims)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Mint(ctx, _in.Claims)
+		_assert.NoError(err)
 	})
 
 	t.Run("j_w_k_s", func(t *testing.T) { // MARKER: JWKS
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
+		_mock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
 			return
 		})
-		_, _, err := mock.JWKS(ctx)
-		assert.NoError(err)
+		_, _, err := _client.JWKS(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.JWKS(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_private_key", func(t *testing.T) { // MARKER: PrivateKey
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedPrivateKey(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedPrivateKey(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedPrivateKey(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedPrivateKey(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_alt_private_key", func(t *testing.T) { // MARKER: AltPrivateKey
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedAltPrivateKey(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedAltPrivateKey(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedAltPrivateKey(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedAltPrivateKey(ctx)
+		_assert.NoError(err)
 	})
 
 }

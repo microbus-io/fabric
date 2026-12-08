@@ -22,6 +22,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
 )
@@ -30,69 +31,61 @@ func TestSmtpingress_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("on_changed_port", func(t *testing.T) { // MARKER: Port
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedPort(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedPort(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedPort(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedPort(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_enabled", func(t *testing.T) { // MARKER: Enabled
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedEnabled(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedEnabled(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedEnabled(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedEnabled(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_max_size", func(t *testing.T) { // MARKER: MaxSize
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedMaxSize(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedMaxSize(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedMaxSize(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedMaxSize(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_max_clients", func(t *testing.T) { // MARKER: MaxClients
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedMaxClients(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedMaxClients(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedMaxClients(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedMaxClients(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_workers", func(t *testing.T) { // MARKER: Workers
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedWorkers(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedWorkers(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedWorkers(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedWorkers(ctx)
+		_assert.NoError(err)
 	})
 
 }

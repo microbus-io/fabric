@@ -12,47 +12,84 @@ import (
 
 func {{.TestFuncName}}(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+{{if or .Methods .Manual}}	ctx := t.Context()
+{{end}}
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+{{if .HasClient}}	_client := {{.APIPkg}}.NewClient(_tester)
+{{end}}{{if .HasExec}}	_exec := {{.APIPkg}}.NewExecutor(_tester){{if .HasWorkflow}}.WithWorkflowRunner(foremanapi.NewClient(_tester)){{end}}
+{{end}}	_app := application.New()
+	_app.Add(_mock, {{if .HasWorkflow}}foreman.NewService(), {{end}}_tester)
+	_app.RunInTest(t)
 
 {{range .Methods}}	t.Run("{{snake .Name}}", func(t *testing.T) { // MARKER: {{.Marker}}
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-{{if eq .Kind "graph"}}		mock.Mock{{.Name}}({{.HandlerSig}} {
+{{if eq .Kind "graph"}}		_mock.Mock{{.Name}}({{.HandlerSig}} {
 			return
 		})
-		graph, err := mock.{{.Name}}(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
-		}
-{{else if eq .Kind "web"}}		mock.Mock{{.Name}}(func(w http.ResponseWriter, r *http.Request) (err error) {
+{{else if eq .Kind "web"}}		_mock.Mock{{.Name}}(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.{{.Name}}(w, r)
-		assert.NoError(err)
-{{else}}		mock.Mock{{.Name}}(func({{.Sig}}) ({{.Results}}) {
+{{else}}		_mock.Mock{{.Name}}(func({{.Sig}}) ({{.Results}}) {
 			return
 		})
-{{range .TestVarDecls}}		var {{.Name}} {{.Type}}
-{{end}}{{if eq .TestLHS "err"}}		err := mock.{{.Name}}({{.TestArgs}})
-{{else}}		{{.TestLHS}} := mock.{{.Name}}({{.TestArgs}})
-{{end}}		assert.NoError(err)
+{{end}}{{range .TestVarDecls}}		var {{.Name}} {{.Type}}
+{{end}}{{if eq .Call "web"}}		_, err := _client.{{.Name}}(ctx, {{if eq .WebShape "any"}}"GET", "", nil{{else if eq .WebShape "body"}}"", nil{{else}}""{{end}})
+{{if .Gated}}		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+{{else}}		_assert.NoError(err)
+{{end}}
+		// A direct call runs the mock's code
+		err = _mock.{{.Name}}(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
+{{else if eq .Call "flow"}}		{{.TestLHS}} := _exec.{{.Name}}({{.BusArgs}})
+{{if .Gated}}		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_ = _status
+{{else}}		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+{{end}}
+		// A direct call runs the mock's code
+		_graph, err := _mock.{{.Name}}(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
+		}
+{{else if eq .Call "trigger"}}		_count := 0
+		for _r := range {{.SrcPkg}}.NewMulticastTrigger(_tester).{{.SrcEvent}}({{.BusArgs}}) {
+			{{.TestLHS}} := _r.Get()
+{{if .Gated}}			_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+{{else}}			if err != nil {
+				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			}
+{{end}}			_count++
+		}
+		_assert.Equal(1, _count)
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		{{.TestLHS}} := _mock.{{.Name}}({{.TestArgs}})
+		_assert.NoError(err)
+{{else if eq .Call "direct"}}		{{.TestLHS}} := _mock.{{.Name}}({{.TestArgs}})
+		_assert.NoError(err)
+{{else}}		{{.TestLHS}} := {{if eq .Call "client"}}_client{{else}}_exec{{end}}.{{.Name}}({{.BusArgs}})
+{{if .Gated}}		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+{{else}}		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+{{end}}
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		{{.TestLHS}} = _mock.{{.Name}}({{.TestArgs}})
+		_assert.NoError(err)
 {{end}}	})
 
+{{end}}{{if .Manual}}	t.Run("on_shutdown", func(t *testing.T) {
+		_assert := testarossa.For(t)
+
+		// The mock takes its manual subscriptions off, before the connector would take them off and log them
+		err := _mock.OnShutdown(ctx)
+		_assert.NoError(err)
+		for _, _s := range _mock.Subscriptions() {
+			_assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
+		}
+	})
 {{end}}}

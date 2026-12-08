@@ -22,6 +22,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
 )
@@ -30,139 +31,131 @@ func TestHttpingress_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("on_changed_ports", func(t *testing.T) { // MARKER: Ports
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedPorts(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedPorts(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedPorts(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedPorts(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_origins", func(t *testing.T) { // MARKER: AllowedOrigins
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedAllowedOrigins(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedAllowedOrigins(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedAllowedOrigins(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedAllowedOrigins(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_credentialed_origins", func(t *testing.T) { // MARKER: AllowedCredentialedOrigins
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedAllowedCredentialedOrigins(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedAllowedCredentialedOrigins(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedAllowedCredentialedOrigins(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedAllowedCredentialedOrigins(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_uncredentialed_origins", func(t *testing.T) { // MARKER: AllowedUncredentialedOrigins
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedAllowedUncredentialedOrigins(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedAllowedUncredentialedOrigins(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedAllowedUncredentialedOrigins(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedAllowedUncredentialedOrigins(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_hosts", func(t *testing.T) { // MARKER: AllowedHosts
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedAllowedHosts(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedAllowedHosts(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedAllowedHosts(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedAllowedHosts(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_trusted_proxies", func(t *testing.T) { // MARKER: TrustedProxies
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedTrustedProxies(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedTrustedProxies(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedTrustedProxies(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedTrustedProxies(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_port_mappings", func(t *testing.T) { // MARKER: PortMappings
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedPortMappings(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedPortMappings(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedPortMappings(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedPortMappings(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_internal_ports", func(t *testing.T) { // MARKER: AllowedInternalPorts
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedAllowedInternalPorts(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedAllowedInternalPorts(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedAllowedInternalPorts(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedAllowedInternalPorts(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_read_timeout", func(t *testing.T) { // MARKER: ReadTimeout
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedReadTimeout(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedReadTimeout(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedReadTimeout(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedReadTimeout(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_write_timeout", func(t *testing.T) { // MARKER: WriteTimeout
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedWriteTimeout(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedWriteTimeout(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedWriteTimeout(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedWriteTimeout(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_read_header_timeout", func(t *testing.T) { // MARKER: ReadHeaderTimeout
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedReadHeaderTimeout(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedReadHeaderTimeout(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedReadHeaderTimeout(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedReadHeaderTimeout(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_blocked_paths", func(t *testing.T) { // MARKER: BlockedPaths
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedBlockedPaths(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedBlockedPaths(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedBlockedPaths(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedBlockedPaths(ctx)
+		_assert.NoError(err)
 	})
 
 }

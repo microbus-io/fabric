@@ -259,12 +259,6 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 	return nil
 }
 
-// isManual reports whether the microservice, rather than the connector, activates the subscription and takes it off.
-// In TESTING deployment the [sub.Manual] flag is ignored, and every subscription is automatic.
-func (c *Connector) isManual(s *sub.Subscription) bool {
-	return s.Manual && c.deployment != TESTING
-}
-
 // deactivateLeftoverSubs takes off the subscriptions still active after OnShutdown returns, and logs their names. The
 // automatic subscriptions are off by then, so these are manual subscriptions that the microservice left active, such
 // as those of a distributed cache it did not close. Their requests in flight are not drained.
@@ -321,7 +315,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 		c.seams.Checkpoint(c.Lifetime(), checkpointBeforeRequestCounted(s.Name))
 	}
 	dd := int32(-1)
-	runtime := !c.isManual(s)
+	runtime := !s.Manual
 	c.lifetimeOps.Add(1)
 	s.InFlight.Add(1)
 	if runtime {
@@ -407,12 +401,6 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 // once their backing resource is ready.
 //
 // It announces every active subscription, including the manual ones activated earlier in the startup.
-//
-// In TESTING deployment the [sub.Manual] flag is ignored and every registered
-// subscription is activated. Tests typically replace the backing resource with a
-// mock, so the gating that real OnStartup code would do (wait for the resource,
-// then call [Connector.ActivateSubscription]) doesn't run - activating manual
-// subs here keeps mocked endpoints reachable on the bus without per-test setup.
 func (c *Connector) activateSubs() (err error) {
 	var active []*sub.Subscription
 	c.subsLock.Lock()
@@ -426,7 +414,7 @@ func (c *Connector) activateSubs() (err error) {
 		return nil
 	}
 	for _, s := range c.subs.Values() {
-		if len(s.Subs) == 0 && !c.isManual(s) {
+		if len(s.Subs) == 0 && !s.Manual {
 			err = c.activateSub(s)
 			if err != nil {
 				c.subsLock.Unlock()
@@ -526,16 +514,13 @@ func (c *Connector) deactivateSubs() error {
 // manual subscriptions (distributed caches, Python venv handlers, etc.) remain reachable
 // to OnShutdown. Manual subscriptions are the microservice's to take off in OnShutdown;
 // those it leaves active are taken off by deactivateLeftoverSubs after OnShutdown returns.
-//
-// In TESTING deployment the [sub.Manual] flag is ignored, mirroring [Connector.activateSubs]:
-// manual subs were brought online during startup, so they come off the bus here.
 func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 	var lastErr error
 	deactivated := false
 	c.subsLock.Lock()
 	c.subsActivated = false
 	for _, s := range c.subs.Values() {
-		if c.isManual(s) {
+		if s.Manual {
 			continue
 		}
 		err := c.deactivateSub(s)
@@ -682,7 +667,7 @@ func (c *Connector) rejectRequest(msg *transport.Msg, s *sub.Subscription, rejec
 func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err error) {
 	// Requests on manual subscriptions can arrive during OnShutdown, after the runtime context is cancelled
 	root := c.runtime()
-	if c.isManual(s) {
+	if s.Manual {
 		root = c.Lifetime()
 	}
 	ctx := root

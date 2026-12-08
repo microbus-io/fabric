@@ -20,9 +20,12 @@ package configurator
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/configurator/configuratorapi"
 	"github.com/microbus-io/testarossa"
@@ -32,61 +35,72 @@ func TestConfigurator_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := configuratorapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("values", func(t *testing.T) { // MARKER: Values
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
+		_mock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
 			return
 		})
-		var in configuratorapi.ValuesIn
-		_, err := mock.Values(ctx, in.Names)
-		assert.NoError(err)
+		var _in configuratorapi.ValuesIn
+		_, err := _client.Values(ctx, _in.Names)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Values(ctx, _in.Names)
+		_assert.NoError(err)
 	})
 
 	t.Run("refresh", func(t *testing.T) { // MARKER: Refresh
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRefresh(func(ctx context.Context) (err error) {
+		_mock.MockRefresh(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.Refresh(ctx)
-		assert.NoError(err)
+		err := _client.Refresh(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _mock.Refresh(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("sync_repo", func(t *testing.T) { // MARKER: SyncRepo
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockSyncRepo(func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
+		_mock.MockSyncRepo(func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
 			return
 		})
-		var in configuratorapi.SyncRepoIn
-		err := mock.SyncRepo(ctx, in.Timestamp, in.Values)
-		assert.NoError(err)
+		var _in configuratorapi.SyncRepoIn
+		err := _client.SyncRepo(ctx, _in.Timestamp, _in.Values)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _mock.SyncRepo(ctx, _in.Timestamp, _in.Values)
+		_assert.NoError(err)
 	})
 
 	t.Run("periodic_refresh", func(t *testing.T) { // MARKER: PeriodicRefresh
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockPeriodicRefresh(func(ctx context.Context) (err error) {
+		_mock.MockPeriodicRefresh(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.PeriodicRefresh(ctx)
-		assert.NoError(err)
+		err := _mock.PeriodicRefresh(ctx)
+		_assert.NoError(err)
 	})
 
 }

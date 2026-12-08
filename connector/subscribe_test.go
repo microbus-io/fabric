@@ -2055,7 +2055,6 @@ func TestConnector_ManualSubscription(t *testing.T) {
 
 	calls := 0
 	con := New("manual.subscription.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("ManualEndpoint",
 		func(w http.ResponseWriter, r *http.Request) error {
 			calls++
@@ -2134,7 +2133,6 @@ func TestConnector_ActivateAutomaticSubscriptionsInOnStartup(t *testing.T) {
 	ctx := t.Context()
 
 	con := New("activate.subscriptions.on.startup.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Auto",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return nil
@@ -2228,7 +2226,6 @@ func TestConnector_ActivateSubscription_Variadic(t *testing.T) {
 
 	ctx := t.Context()
 	con := New("activate.variadic.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	for _, name := range []string{"A", "B", "C"} {
 		err := con.Subscribe(name,
 			func(w http.ResponseWriter, r *http.Request) error { return nil },
@@ -2282,7 +2279,6 @@ func TestConnector_DeactivateSubscriptionDrains(t *testing.T) {
 	entered := make(chan bool, 1)
 	release := make(chan bool)
 	con := New("deactivate.drains.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Slow",
 		func(w http.ResponseWriter, r *http.Request) error {
 			entered <- true
@@ -2355,7 +2351,6 @@ func TestConnector_DeliveryAfterDeactivationIsDropped(t *testing.T) {
 
 	var calls atomic.Int32
 	con := New("delivery.after.deactivation.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Late",
 		func(w http.ResponseWriter, r *http.Request) error {
 			calls.Add(1)
@@ -2398,7 +2393,6 @@ func TestConnector_DeliveryAcrossReactivationIsDropped(t *testing.T) {
 
 	var calls atomic.Int32
 	con := New("delivery.across.reactivation.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Late",
 		func(w http.ResponseWriter, r *http.Request) error {
 			calls.Add(1)
@@ -2445,7 +2439,6 @@ func TestConnector_NoActivationDuringShutdown(t *testing.T) {
 	ctx := t.Context()
 
 	con := New("no.activation.during.shutdown.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Manual",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return nil
@@ -2501,7 +2494,6 @@ func TestConnector_QueuedActivationDuringShutdown(t *testing.T) {
 	ctx := t.Context()
 
 	con := New("queued.activation.during.shutdown.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Manual",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return nil
@@ -2545,7 +2537,6 @@ func TestConnector_LeftoverManualSubscription(t *testing.T) {
 	ctx := t.Context()
 
 	con := New("leftover.manual.subscription.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Manual",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return nil
@@ -2599,7 +2590,6 @@ func TestConnector_ActivateSubscription_IteratesByTag(t *testing.T) {
 
 	ctx := t.Context()
 	con := New("activate.by.tag.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	callsA, callsB, callsC := 0, 0, 0
 	con.Subscribe("A",
 		func(w http.ResponseWriter, r *http.Request) error { callsA++; return nil },
@@ -2689,7 +2679,6 @@ func TestConnector_ManualSubscriptionAnnouncedInStartupBatch(t *testing.T) {
 
 	// A newcomer activates a manual subscription on the alias host in OnStartup
 	newcomer := New("newcomer.startup.batch.announce.connector")
-	newcomer.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	newcomer.Subscribe("Cast",
 		func(w http.ResponseWriter, r *http.Request) error {
 			return nil
@@ -2721,7 +2710,6 @@ func exerciseConcurrentSubscriptionChanges(t *testing.T, hostname string) {
 	ctx := t.Context()
 
 	con := New(hostname)
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	handler := func(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
@@ -2837,7 +2825,6 @@ func TestConnector_Subscriptions_Snapshot(t *testing.T) {
 
 	ctx := t.Context()
 	con := New("subscriptions.snapshot.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	err := con.Subscribe("Tagged",
 		func(w http.ResponseWriter, r *http.Request) error { return nil },
 		sub.At("GET", "tagged"), sub.Web(), sub.Manual(), sub.Tag("a", "b"),

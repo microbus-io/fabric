@@ -10,9 +10,13 @@ import (
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -21,194 +25,268 @@ func TestSvc_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := svcapi.NewClient(_tester)
+	_exec := svcapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
+	_app := application.New()
+	_app.Add(_mock, foreman.NewService(), _tester)
+	_app.RunInTest(t)
 
 	t.Run("greet", func(t *testing.T) { // MARKER: Greet
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockGreet(func(ctx context.Context, name string) (greeting string, err error) {
+		_mock.MockGreet(func(ctx context.Context, name string) (greeting string, err error) {
 			return
 		})
-		var in svcapi.GreetIn
-		_, err := mock.Greet(ctx, in.Name)
-		assert.NoError(err)
+		var _in svcapi.GreetIn
+		_, err := _client.Greet(ctx, _in.Name)
+		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Greet(ctx, _in.Name)
+		_assert.NoError(err)
 	})
 
 	t.Run("adopt", func(t *testing.T) { // MARKER: Adopt
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockAdopt(func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error) {
+		_mock.MockAdopt(func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error) {
 			return
 		})
-		var in svcapi.AdoptIn
-		_, err := mock.Adopt(ctx, in.Pet)
-		assert.NoError(err)
+		var _in svcapi.AdoptIn
+		_, err := _client.Adopt(ctx, _in.Pet)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Adopt(ctx, _in.Pet)
+		_assert.NoError(err)
 	})
 
 	t.Run("ping", func(t *testing.T) { // MARKER: Ping
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockPing(func(ctx context.Context) (err error) {
+		_mock.MockPing(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.Ping(ctx)
-		assert.NoError(err)
+		err := _client.Ping(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _mock.Ping(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("create_pet", func(t *testing.T) { // MARKER: CreatePet
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockCreatePet(func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) {
+		_mock.MockCreatePet(func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) {
 			return
 		})
-		var in svcapi.CreatePetIn
-		_, _, err := mock.CreatePet(ctx, in.HTTPRequestBody)
-		assert.NoError(err)
+		var _in svcapi.CreatePetIn
+		_, _, err := _client.CreatePet(ctx, _in.HTTPRequestBody)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.CreatePet(ctx, _in.HTTPRequestBody)
+		_assert.NoError(err)
 	})
 
 	t.Run("load_pet", func(t *testing.T) { // MARKER: LoadPet
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockLoadPet(func(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) {
+		_mock.MockLoadPet(func(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) {
 			return
 		})
-		var in svcapi.LoadPetIn
-		_, _, err := mock.LoadPet(ctx, in.PetID)
-		assert.NoError(err)
+		var _in svcapi.LoadPetIn
+		_, _, err := _client.LoadPet(ctx, _in.PetID)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.LoadPet(ctx, _in.PetID)
+		_assert.NoError(err)
 	})
 
 	t.Run("alt_host", func(t *testing.T) { // MARKER: AltHost
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockAltHost(func(ctx context.Context) (thing svcapi.SrcThing, err error) {
+		_mock.MockAltHost(func(ctx context.Context) (thing svcapi.SrcThing, err error) {
 			return
 		})
-		_, err := mock.AltHost(ctx)
-		assert.NoError(err)
+		_, err := _client.AltHost(ctx)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.AltHost(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("dashboard", func(t *testing.T) { // MARKER: Dashboard
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockDashboard(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockDashboard(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Dashboard(w, r)
-		assert.NoError(err)
+		_, err := _client.Dashboard(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Dashboard(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("status", func(t *testing.T) { // MARKER: Status
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockStatus(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockStatus(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Status(w, r)
-		assert.NoError(err)
+		_, err := _client.Status(ctx, "")
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Status(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("upload", func(t *testing.T) { // MARKER: Upload
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockUpload(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockUpload(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Upload(w, r)
-		assert.NoError(err)
+		_, err := _client.Upload(ctx, "", nil)
+		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+
+		// A direct call runs the mock's code
+		err = _mock.Upload(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("process_step", func(t *testing.T) { // MARKER: ProcessStep
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockProcessStep(func(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error) {
+		_mock.MockProcessStep(func(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error) {
 			return
 		})
-		var in svcapi.ProcessStepIn
-		_, err := mock.ProcessStep(ctx, nil, in.Item)
-		assert.NoError(err)
+		var _in svcapi.ProcessStepIn
+		_, err := _exec.ProcessStep(ctx, _in.Item)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.ProcessStep(ctx, nil, _in.Item)
+		_assert.NoError(err)
 	})
 
 	t.Run("review_step", func(t *testing.T) { // MARKER: ReviewStep
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockReviewStep(func(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error) {
+		_mock.MockReviewStep(func(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error) {
 			return
 		})
-		var in svcapi.ReviewStepIn
-		_, err := mock.ReviewStep(ctx, nil, in.Count)
-		assert.NoError(err)
+		var _in svcapi.ReviewStepIn
+		_, err := _exec.ReviewStep(ctx, _in.Count)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.ReviewStep(ctx, nil, _in.Count)
+		_assert.NoError(err)
 	})
 
 	t.Run("main_flow", func(t *testing.T) { // MARKER: MainFlow
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockMainFlow(func(ctx context.Context, flow *workflow.Flow, item string, pet svcapi.Pet) (done bool, since time.Time, err error) {
+		_mock.MockMainFlow(func(ctx context.Context, flow *workflow.Flow, item string, pet svcapi.Pet) (done bool, since time.Time, err error) {
 			return
 		})
-		graph, err := mock.MainFlow(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in svcapi.MainFlowIn
+		_, _, _status, err := _exec.MainFlow(ctx, _in.Item, _in.Pet)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.MainFlow(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 
 	t.Run("on_src_event", func(t *testing.T) { // MARKER: OnSrcEvent
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnSrcEvent(func(ctx context.Context, detail string, origin url.URL) (ok bool, err error) {
+		_mock.MockOnSrcEvent(func(ctx context.Context, detail string, origin url.URL) (ok bool, err error) {
 			return
 		})
-		var in srcapi.OnSrcEventIn
-		_, err := mock.OnSrcEvent(ctx, in.Detail, in.Origin)
-		assert.NoError(err)
+		var _in srcapi.OnSrcEventIn
+		_count := 0
+		for _r := range srcapi.NewMulticastTrigger(_tester).OnSrcEvent(ctx, _in.Detail, _in.Origin) {
+			_, err := _r.Get()
+			if err != nil {
+				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			}
+			_count++
+		}
+		_assert.Equal(1, _count)
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err := _mock.OnSrcEvent(ctx, _in.Detail, _in.Origin)
+		_assert.NoError(err)
 	})
 
 	t.Run("reconcile", func(t *testing.T) { // MARKER: Reconcile
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockReconcile(func(ctx context.Context) (err error) {
+		_mock.MockReconcile(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.Reconcile(ctx)
-		assert.NoError(err)
+		err := _mock.Reconcile(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_observe_queue_depth", func(t *testing.T) { // MARKER: QueueDepth
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnObserveQueueDepth(func(ctx context.Context) (err error) {
+		_mock.MockOnObserveQueueDepth(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnObserveQueueDepth(ctx)
-		assert.NoError(err)
+		err := _mock.OnObserveQueueDepth(ctx)
+		_assert.NoError(err)
 	})
 
 	t.Run("on_changed_max_items", func(t *testing.T) { // MARKER: MaxItems
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnChangedMaxItems(func(ctx context.Context) (err error) {
+		_mock.MockOnChangedMaxItems(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedMaxItems(ctx)
-		assert.NoError(err)
+		err := _mock.OnChangedMaxItems(ctx)
+		_assert.NoError(err)
 	})
 
+	t.Run("on_shutdown", func(t *testing.T) {
+		_assert := testarossa.For(t)
+
+		// The mock takes its manual subscriptions off, before the connector would take them off and log them
+		err := _mock.OnShutdown(ctx)
+		_assert.NoError(err)
+		for _, _s := range _mock.Subscriptions() {
+			_assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
+		}
+	})
 }

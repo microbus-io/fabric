@@ -4,10 +4,15 @@ package weather
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/exampleservices/weather/weatherapi"
 	"github.com/microbus-io/testarossa"
 )
@@ -16,74 +21,99 @@ func TestWeather_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := weatherapi.NewClient(_tester)
+	_exec := weatherapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
+	_app := application.New()
+	_app.Add(_mock, foreman.NewService(), _tester)
+	_app.RunInTest(t)
 
 	t.Run("lat_lng", func(t *testing.T) { // MARKER: LatLng
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockLatLng(func(ctx context.Context, location string) (lat float64, lng float64, err error) {
+		_mock.MockLatLng(func(ctx context.Context, location string) (lat float64, lng float64, err error) {
 			return
 		})
-		var in weatherapi.LatLngIn
-		_, _, err := mock.LatLng(ctx, in.Location)
-		assert.NoError(err)
+		var _in weatherapi.LatLngIn
+		_, _, err := _client.LatLng(ctx, _in.Location)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.LatLng(ctx, _in.Location)
+		_assert.NoError(err)
 	})
 
 	t.Run("forecast", func(t *testing.T) { // MARKER: Forecast
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockForecast(func(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) {
+		_mock.MockForecast(func(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) {
 			return
 		})
-		var in weatherapi.ForecastIn
-		_, _, _, err := mock.Forecast(ctx, in.Lat, in.Lng)
-		assert.NoError(err)
+		var _in weatherapi.ForecastIn
+		_, _, _, err := _client.Forecast(ctx, _in.Lat, _in.Lng)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, _, err = _mock.Forecast(ctx, _in.Lat, _in.Lng)
+		_assert.NoError(err)
 	})
 
 	t.Run("ask", func(t *testing.T) { // MARKER: Ask
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockAsk(func(ctx context.Context, q string) (answer string, err error) {
+		_mock.MockAsk(func(ctx context.Context, q string) (answer string, err error) {
 			return
 		})
-		var in weatherapi.AskIn
-		_, err := mock.Ask(ctx, in.Q)
-		assert.NoError(err)
+		var _in weatherapi.AskIn
+		_, err := _client.Ask(ctx, _in.Q)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Ask(ctx, _in.Q)
+		_assert.NoError(err)
 	})
 
 	t.Run("answer", func(t *testing.T) { // MARKER: Answer
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockAnswer(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
+		_mock.MockAnswer(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
 			return
 		})
-		var in weatherapi.AnswerIn
-		_, err := mock.Answer(ctx, nil, in.Question)
-		assert.NoError(err)
+		var _in weatherapi.AnswerIn
+		_, err := _exec.Answer(ctx, _in.Question)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Answer(ctx, nil, _in.Question)
+		_assert.NoError(err)
 	})
 
 	t.Run("ask_agent", func(t *testing.T) { // MARKER: AskAgent
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockAskAgent(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
+		_mock.MockAskAgent(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
 			return
 		})
-		graph, err := mock.AskAgent(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in weatherapi.AskAgentIn
+		_, _status, err := _exec.AskAgent(ctx, _in.Question)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.AskAgent(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 

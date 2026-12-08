@@ -20,8 +20,11 @@ package eventsource
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/exampleservices/eventsource/eventsourceapi"
 	"github.com/microbus-io/testarossa"
@@ -31,30 +34,29 @@ func TestEventsource_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := eventsourceapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("register", func(t *testing.T) { // MARKER: Register
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRegister(func(ctx context.Context, email string) (allowed bool, err error) {
+		_mock.MockRegister(func(ctx context.Context, email string) (allowed bool, err error) {
 			return
 		})
-		var in eventsourceapi.RegisterIn
-		_, err := mock.Register(ctx, in.Email)
-		assert.NoError(err)
+		var _in eventsourceapi.RegisterIn
+		_, err := _client.Register(ctx, _in.Email)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _mock.Register(ctx, _in.Email)
+		_assert.NoError(err)
 	})
 
 }

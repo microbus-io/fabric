@@ -23,7 +23,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/exampleservices/hello/helloapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -32,113 +34,120 @@ func TestHello_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := helloapi.NewClient(_tester)
+	_app := application.New()
+	_app.Add(_mock, _tester)
+	_app.RunInTest(t)
 
 	t.Run("hello", func(t *testing.T) { // MARKER: Hello
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockHello(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockHello(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Hello(w, r)
-		assert.NoError(err)
+		_, err := _client.Hello(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Hello(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("echo", func(t *testing.T) { // MARKER: Echo
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockEcho(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockEcho(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Echo(w, r)
-		assert.NoError(err)
+		_, err := _client.Echo(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Echo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("ping", func(t *testing.T) { // MARKER: Ping
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockPing(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockPing(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Ping(w, r)
-		assert.NoError(err)
+		_, err := _client.Ping(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Ping(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("calculator", func(t *testing.T) { // MARKER: Calculator
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockCalculator(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockCalculator(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Calculator(w, r)
-		assert.NoError(err)
+		_, err := _client.Calculator(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Calculator(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("bus_p_n_g", func(t *testing.T) { // MARKER: BusPNG
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockBusPNG(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockBusPNG(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.BusPNG(w, r)
-		assert.NoError(err)
+		_, err := _client.BusPNG(ctx, "")
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.BusPNG(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("localization", func(t *testing.T) { // MARKER: Localization
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockLocalization(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockLocalization(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Localization(w, r)
-		assert.NoError(err)
+		_, err := _client.Localization(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Localization(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("root", func(t *testing.T) { // MARKER: Root
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockRoot(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_mock.MockRoot(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		w := httpx.NewResponseRecorder()
-		r := httpx.MustNewRequest("GET", "/", nil)
-		err := mock.Root(w, r)
-		assert.NoError(err)
+		_, err := _client.Root(ctx, "GET", "", nil)
+		_assert.NoError(err)
+
+		// A direct call runs the mock's code
+		err = _mock.Root(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_assert.NoError(err)
 	})
 
 	t.Run("tick_tock", func(t *testing.T) { // MARKER: TickTock
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockTickTock(func(ctx context.Context) (err error) {
+		_mock.MockTickTock(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.TickTock(ctx)
-		assert.NoError(err)
+		err := _mock.TickTock(ctx)
+		_assert.NoError(err)
 	})
 
 }

@@ -4,6 +4,7 @@ package aliased
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 	u "net/url"
 	"testing"
@@ -11,9 +12,13 @@ import (
 
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
-	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
+	client "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/testarossa"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.yaml.in/yaml/v3"
@@ -23,63 +28,91 @@ func TestAliased_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_mock := NewMock()
+	_tester := connector.New("tester.client")
+	_client := aliasedapi.NewClient(_tester)
+	_exec := aliasedapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
+	_app := application.New()
+	_app.Add(_mock, foreman.NewService(), _tester)
+	_app.RunInTest(t)
 
 	t.Run("wait", func(t *testing.T) { // MARKER: Wait
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockWait(func(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) (at time.Time, span *trace.Span, err error) {
+		_mock.MockWait(func(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) (at time.Time, span *trace.Span, err error) {
 			return
 		})
-		var in aliasedapi.WaitIn
-		_, _, err := mock.Wait(ctx, in.Delay, in.Claims, in.Doc)
-		assert.NoError(err)
+		var _in aliasedapi.WaitIn
+		_, _, err := _client.Wait(ctx, _in.Delay, _in.Claims, _in.Doc)
+		if err != nil {
+			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, _, err = _mock.Wait(ctx, _in.Delay, _in.Claims, _in.Doc)
+		_assert.NoError(err)
 	})
 
 	t.Run("flow", func(t *testing.T) { // MARKER: Flow
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockFlow(func(ctx context.Context, flow *workflow.Flow, addr netip.Addr) (err error) {
+		_mock.MockFlow(func(ctx context.Context, flow *workflow.Flow, addr netip.Addr) (err error) {
 			return
 		})
-		graph, err := mock.Flow(ctx)
-		if assert.NoError(err) {
-			assert.NotNil(graph)
+		var _in aliasedapi.FlowIn
+		_status, err := _exec.Flow(ctx, _in.Addr)
+		if _assert.NoError(err) {
+			_assert.Equal(workflow.StatusCompleted, _status)
+		}
+
+		// A direct call runs the mock's code
+		_graph, err := _mock.Flow(ctx)
+		if _assert.NoError(err) {
+			_assert.NotNil(_graph)
 		}
 	})
 
 	t.Run("on_tock", func(t *testing.T) { // MARKER: OnTock
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockOnTock(func(ctx context.Context, origin u.URL) (delay time.Duration, err error) {
+		_mock.MockOnTock(func(ctx context.Context, origin u.URL) (delay time.Duration, err error) {
 			return
 		})
-		var in src.OnTockIn
-		_, err := mock.OnTock(ctx, in.Origin)
-		assert.NoError(err)
+		var _in client.OnTockIn
+		_count := 0
+		for _r := range client.NewMulticastTrigger(_tester).OnTock(ctx, _in.Origin) {
+			_, err := _r.Get()
+			if err != nil {
+				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			}
+			_count++
+		}
+		_assert.Equal(1, _count)
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err := _mock.OnTock(ctx, _in.Origin)
+		_assert.NoError(err)
 	})
 
 	t.Run("tick", func(t *testing.T) { // MARKER: Tick
-		assert := testarossa.For(t)
+		_assert := testarossa.For(t)
 
-		mock.MockTick(func(ctx context.Context) (err error) {
+		_mock.MockTick(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.Tick(ctx)
-		assert.NoError(err)
+		err := _mock.Tick(ctx)
+		_assert.NoError(err)
 	})
 
+	t.Run("on_shutdown", func(t *testing.T) {
+		_assert := testarossa.For(t)
+
+		// The mock takes its manual subscriptions off, before the connector would take them off and log them
+		err := _mock.OnShutdown(ctx)
+		_assert.NoError(err)
+		for _, _s := range _mock.Subscriptions() {
+			_assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
+		}
+	})
 }

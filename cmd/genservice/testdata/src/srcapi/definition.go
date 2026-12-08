@@ -52,7 +52,7 @@ type SrcThing struct {
 // (net/url) is imported by no other feature, pinning that an inbound event's source-package field
 // types contribute their imports to the downstream service-package files (intermediate.go).
 type OnSrcEventIn struct {
-	Detail string  `json:"detail,omitzero"`
+	Detail string  `json:"detail,omitzero" dv8:"notzero"`
 	Origin url.URL `json:"origin,omitzero"`
 }
 

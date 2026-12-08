@@ -190,7 +190,6 @@ func TestConnector_OpenAPI_ExcludesManualUntilActivated(t *testing.T) {
 	ctx := t.Context()
 
 	con := New("openapi.manual.connector")
-	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
 	noopHandler := func(w http.ResponseWriter, r *http.Request) error { return nil }
 	type emptyIn struct{}
 	type emptyOut struct{}
