@@ -8,17 +8,17 @@ The lifetime context is the exception. `Startup` replaces it on every restart, y
 
 `captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking each error; the *first* init error is stashed and re-raised by `Startup`. After `Startup` runs, `initErr` is cleared so a subsequent restart isn't poisoned.
 
-`Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` as a fallback so a startup that errors out before reaching `startedUp` returns the connector to a startable state. The error path also calls `Shutdown` to clean up partially-initialized state (transport, dlru, OTel providers) - the deferred CAS only fires if `Shutdown` didn't already advance the phase. That `Shutdown` gets a budget of its own, as described in "A failed startup cleans up on a budget of its own" below.
+`Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` as a fallback so a startup that errors out before reaching `startedUp` returns the connector to a startable state. The error path also calls `Shutdown` to clean up partially-initialized state (transport, OTel providers) - the deferred CAS only fires if `Shutdown` didn't already advance the phase. That `Shutdown` gets a budget of its own, as described in "A failed startup cleans up on a budget of its own" below.
 
 ### Subscription activation order during Startup
 
 Subscriptions activate in deliberate waves, not all at once:
 
 0. **Response sub.** Immediately after the transport connects, the connector subscribes to its own response subject (`<plane>.r.<reverseHost>.<id>`). This must come before everything else because the connector itself makes outbound requests during the rest of Startup - most obviously to `configurator.core` to fetch config values - and those replies have nowhere to land without the response sub already in place.
-1. **dlru subs** activate *before* the user's `OnStartup` callback runs, so the distributed cache is reachable from
-   inside `OnStartup`. The cache does this itself: `dlru.NewCache`, which the connector calls before `OnStartup`,
-   registers its `:888/dcache/all` and `:888/dcache/one` subscriptions with `sub.Manual()` and activates them. The
-   connector does not look for them.
+1. **Distributed cache subs** of a cache that `OnStartup` creates with `NewDistribCache` activate as the cache is
+   created, so that the cache can join its peers before the microservice goes live. The cache does this itself: it
+   registers its `/all` and `/one` subscriptions with `sub.Manual()` and activates them. The connector does not look
+   for them.
 2. **Control subs** (`:888/ping`, `/config-refresh`, `/metrics`, `/trace`, `/on-new-subs`, `/openapi.json`) are registered before `OnStartup` runs and activate when the microservice goes live, *after* `OnStartup` returns unless `OnStartup` goes live itself - the control plane is not exposed until the service has finished its own init. Registering them up front, rather than as part of going live, leaves going live nothing to register, so two calls to `ActivateAutomaticSubscriptions` cannot both register them.
 3. **User business subs** activate after the control subs, via `activateSubs` which skips any sub marked `sub.Manual`. User-owned manual subs (Python venv handlers, etc.) come on-bus when user code calls `Connector.ActivateSubscription` - typically from inside `OnStartup` once a backing resource is ready, or from a recovery path on `410 Gone`.
 
@@ -43,11 +43,10 @@ Tickers start only after `phase` reaches `startedUp`. The lifetime context (`lif
 
 ### Manual subscriptions
 
-`sub.Manual()` opts a subscription out of the connector's automatic activate/deactivate passes. The framework uses
-it for the [distributed cache](../dlru), which must be reachable from `OnStartup` and through `OnShutdown`. The cache
-registers its two subscriptions, `:888/dcache/all` and `:888/dcache/one`, with `sub.Manual()`, so the connector's
-passes skip them. It activates them in `dlru.NewCache` and unsubscribes them in `Cache.Close`, which the connector
-calls during the mandatory teardown.
+`sub.Manual()` opts a subscription out of the connector's automatic activate/deactivate passes. A [distributed
+cache](../dlru) uses it, since it must be reachable from `OnStartup`, where the microservice creates it, and through
+`OnShutdown`, where the microservice closes it. The cache registers its two subscriptions with `sub.Manual()`, so the
+connector's passes skip them, activates them as it is created, and unsubscribes them in `Cache.Close`.
 
 User code uses the same `sub.Manual()` mechanism for any subscription whose backing resource is not ready by the end of `OnStartup` (Python venvs, ML model loads, database pools). Those subscriptions stay off-bus through Startup and are activated by user code once the resource is ready - typically by iterating `Connector.Subscriptions()` filtered by a user-chosen tag (e.g. `"python"`).
 
@@ -90,10 +89,49 @@ takes it off without draining it and logs its name, and its requests in flight e
 no drain because the shutdown budget is shared: the application shuts its groups down one after another, each on a
 share of what remains, so time spent on one microservice's forgotten subscription is time every later group loses. Before this
 step, a forgotten subscription kept its transport handles after the transport disconnected, so a restart in place
-found it active and never subscribed it again. The distributed cache's two subscriptions are exempt
-(`isDistribCacheSub`, by their port and path): they stay until the teardown closes the cache.
+found it active and never subscribed it again. A distributed cache that the microservice did not close is caught
+the same way: its subscriptions are taken off and logged. Its background loop runs on, and a restart in place fails
+to create it again, since its subscriptions are still registered, which makes the forgotten `Close` hard to miss.
 
 In `TESTING` deployment the `sub.Manual` flag is ignored: `activateSubs` brings every registered subscription on-bus, and `deactivateAutoSubs` takes them all off-bus on shutdown. This keeps mocks reachable in `application.RunInTest` without per-test setup - tests typically swap the backing resource for a mock, so the "wait for resource ready, then activate" idiom that real `OnStartup` code uses doesn't run. The carve-out is scoped to `TESTING`; `LOCAL`, `LAB`, and `PROD` retain the manual-stay-off-bus behavior.
+
+### Distributed caches are the microservice's
+
+The connector creates no distributed cache of its own. A microservice that wants one creates it in `OnStartup` with
+`NewDistribCache(ctx, name, maxMemory, maxAge)`, keeps it in a field, and closes it in `OnShutdown`. Every connector
+used to create one before `OnStartup`, whether or not the microservice used it, which cost each replica four NATS
+subscriptions, more with a locality, and a join of the cache's peers, while two microservices in the repo used it. A
+microservice may create several, each with subscriptions of its own: few have more than one, and routing several
+caches through shared subscriptions by name would take more machinery than the subscriptions it saves.
+
+The cache lives at `:888/dcache-<name>`, and its subscriptions are named `Dcache<Name>All` and `Dcache<Name>One`. The
+prefix keeps them from colliding with the subscriptions of the microservice's features, which are named after their
+declarations, and the name is limited to a letter followed by letters or digits so that the route and the
+subscription names derive from it cleanly. The subscription names capitalize the name's first letter, so `orders` and
+`Orders` would share them; `NewDistribCache` therefore keeps the lowercased names it created since startup
+(`distribCacheNames`) and rejects a second use of one, with an error that names the cache rather than the duplicate
+subscription that `Subscribe` would report. The set is cleared at `Startup`, not when a cache closes, which the
+connector does not see: a cache closed mid-life cannot be created again under its name in the same lifetime, and
+resizing one needs no new cache, since `SetMaxMemory` and `SetMaxAge` change it in place.
+
+`maxMemory` and `maxAge` have no default. A size is a choice about the data the cache holds, and a zero that meant a
+default would have hidden the missing choice. Zero or less disables the cache, as the cache's setters read it, so the
+same value means the same thing in both places, and a size taken from a config can turn the cache off without a
+branch in the code. Port `:888` is the connector's, but `gencreds` grants every microservice
+the right to publish to its own `:888` and to subscribe to its own subjects, so a cache needs no rule of its own. On
+another port, `gencreds` would have to find the cache in the microservice's code, since the cache's requests to its
+peers are made inside `dlru`.
+
+The cache's subscriptions are manual: it activates them as it is created, so it can join its peers during
+`OnStartup` before the microservice goes live, and they stay on the bus through `OnShutdown`. `Close` is the
+microservice's to call. One it forgets is caught by the check after `OnShutdown`, as any manual subscription left
+active is (see "Manual subscriptions"), rather than closed by the connector, which would have to track every cache it
+created.
+
+Each cache records the size of its local shard in the `microbus_cache_elements` and `microbus_cache_memory_bytes`
+gauges, labeled `cache` with the last segment of its route: once it joins, after each rediscovery round, and as zero
+when it closes. The connector describes the gauges but no longer records them, having no cache of its own to read at
+scrape time, and does not know the caches a microservice creates.
 
 ### One lock guards the subscriptions' transport handles
 
@@ -122,8 +160,8 @@ observe cancellation once a peer has acked. `OnShutdown` is for cleanup, not for
 taking input: the exception is a microservice whose input is not the bus, such as the HTTP ingress's connections,
 which drains that input in `OnShutdown`, the only point it has, with manual subscriptions that stay live for it.
 
-1. **Stop the input.** Stop tickers; deactivate the automatic subscriptions. Manual subscriptions (dlru's
-   `:888/dcache/...` plus the microservice's own) stay on-bus.
+1. **Stop the input.** Stop tickers; deactivate the automatic subscriptions. Manual subscriptions, those of the
+   microservice's distributed caches included, stay on-bus.
 2. **Drain the runtime context.** Polls until nothing runs on the runtime context (`runtimeOps`): no request on an
    automatic subscription, ticker invocation or goroutine of `Go`. `onRequest` counts a request there when it arrives,
    so a request whose subscription is removed with `Unsubscribe` while it runs is still waited for. The drain takes
@@ -132,19 +170,19 @@ which drains that input in `OnShutdown`, the only point it has, with manual subs
    eighth, at most 1s) always follows, to give what still runs a moment to observe it, and what remains is logged. A handler that returns
    because its context was cancelled answers `503`, since the replica went away, rather than the `500` an
    unexplained `context.Canceled` would get. From the cancellation on, `Go` refuses to launch.
-3. **`OnShutdown(ctx)`.** `c.Lifetime()` is still valid, dlru is still up, the transport is still connected, and
-   outbound calls work. User code that owns long-lived workers drains them here (the foreman, for example, drains its
-   worker pool, timer, and refiller in strict order before returning), and takes its manual subscriptions off with
-   `DeactivateSubscription`, which drains them.
-4. **Take off the manual subscriptions left active** (`deactivateLeftoverSubs`), other than the distributed cache's,
-   and log them, without a drain (see "Manual subscriptions").
+3. **`OnShutdown(ctx)`.** `c.Lifetime()` is still valid, the distributed caches are still up, the transport is still
+   connected, and outbound calls work. User code that owns long-lived workers drains them here (the foreman, for
+   example, drains its worker pool, timer, and refiller in strict order before returning), takes its manual
+   subscriptions off with `DeactivateSubscription`, which drains them, and closes its distributed caches.
+4. **Take off the manual subscriptions left active** (`deactivateLeftoverSubs`), and log them, without a drain (see
+   "Manual subscriptions").
 5. **Cancel the lifetime context.** What still runs on it, such as a request on a subscription left active, observes
    `Lifetime().Done()` and should exit promptly.
 6. **Hard drain.** A short tail of `lifetimeOps`, which counts every request, ticker goroutine and invocation, and
    goroutine launched by `Go`, `goLifetime` or `Parallel`, for what observes the cancellation to exit
    (`shutdownDrainBudget`: a quarter of what remains, between 100ms and 2s). Anything launched with bare `go` is
    invisible to the counters.
-7. **Mandatory teardown.** Closes dlru, unsubscribes the response sub, disconnects the transport, flushes OTel. These steps run on the shutdown context itself, capped at 2 seconds (`teardownBudget`), so they get only what remains of the caller's budget. See "One budget for the whole shutdown" below.
+7. **Mandatory teardown.** Unsubscribes the response sub, disconnects the transport, flushes OTel. These steps run on the shutdown context itself, capped at 2 seconds (`teardownBudget`), so they get only what remains of the caller's budget. See "One budget for the whole shutdown" below.
 
 There is no soft drain after `OnShutdown`. The work that runs on the lifetime context after it, requests on manual
 subscriptions left active, is a bug in the microservice, and the budget is shared by every group of the application
@@ -153,13 +191,11 @@ ran before any drain, and requests and goroutines of `Go` could still run while 
 microservice had to stop its own workers there first. The connector cannot tell a request that is done with a
 resource from one that is not, so the only safe order is for the requests to end first.
 
-dlru-specific asymmetries:
-
-- **dlru subs stay active *through* OnShutdown.** User shutdown code can still hit `DistribCache`.
-- **dlru subs go down inside `dlru.Close` itself.** `Cache.Close` drops the replica's shard and refuses writes, says
-  goodbye to its peers, and only then unsubscribes its `/all` and `/one` subscriptions, so a peer that has not yet
-  processed the goodbye gets a refusal rather than no answer. The connector just calls `Close`; the cache owns the
-  ordering.
+A distributed cache stays reachable through `OnShutdown`, since its subscriptions are manual, and goes down inside
+`Cache.Close`, which the microservice calls there. `Close` drops the replica's shard and refuses writes, says goodbye
+to its peers, and only then unsubscribes its `/all` and `/one` subscriptions, so a peer that has not yet processed the
+goodbye gets a refusal rather than no answer. The goodbye runs on the context `Close` is given, and is skipped once
+that context is done.
 
 Drain budgets: if the caller ctx has a deadline, `remaining = time.Until(deadline) - teardownBudget`, and the drains
 take the shares above of it, measured when each begins; when no more than `teardownBudget` remains, the drains get
@@ -170,9 +206,9 @@ the hard drain 2s. `application.Run` reads `MICROBUS_SHUTDOWN_TIME_BUDGET` (defa
 
 `OnShutdown`, the drains and the mandatory teardown all run on the context passed to `Shutdown`. A callback that
 returns early leaves the drains their partition and the teardown its full 2 seconds, and a callback that spends the
-budget leaves them nothing: the distributed cache does not say goodbye and the last telemetry is not flushed,
-including the "Shutdown" log line and any error trace of `OnShutdown`. The steps that take no time still run, so the
-cache still unsubscribes, the response sub is still unsubscribed and the transport is still closed. Waits that would
+budget leaves them nothing: the last telemetry is not flushed, including the "Shutdown" log line and any error trace
+of `OnShutdown`. The steps that take no time still run, so the response sub is still unsubscribed and the transport is
+still closed. Waits that would
 otherwise take their own time are bounded by the context too: the confirmation from NATS that the auto subscriptions
 are gone (`WaitForSub`), and the drains.
 
@@ -198,12 +234,6 @@ of six groups whose first group spent its budget could take up to about 12 secon
 Kubernetes' SIGKILL. With every step on the same context, an application whose callbacks honor their context finishes
 within the budget, and a group reached late releases its local resources and returns at once.
 
-The distributed cache takes the lowest priority among the teardown steps. Its goodbye gets at most 1 second
-(`cacheGoodbyeBudget`), and is skipped when no more than 4 seconds remain of the shutdown budget
-(`cacheGoodbyeMinRemaining`), because the groups that shut down after this one share what is left. Losing the goodbye
-is cheap: the replica's keys are dropped either way, and peers treat a replica that leaves unannounced as a crash and
-remove it by rediscovery, while the OTel flush that follows has nothing to fall back on.
-
 ### A failed startup cleans up on a budget of its own
 
 When `Startup` fails, its error path calls `Shutdown` to undo what it set up. It cannot use the startup context: a
@@ -226,7 +256,7 @@ its time budget, which is what remained of the startup budget when it was sent.
 A startup that is still running when its context is done fails too, even if `OnStartup` returned without an error. A
 callback that returns `nil` once its context is done has most likely given up rather than finished, and a startup that
 took longer than its budget did not start within it. The connector checks right after `OnStartup`, before its control
-and business subscriptions are activated (its response subscription and the distributed cache's are active by then),
+and business subscriptions are activated (its response subscription, and those of any distributed cache `OnStartup` created, are active by then),
 and again after activating them, just before it marks itself started. The application checks once more after each
 group.
 
@@ -376,8 +406,8 @@ round trips and at least a second, has run out, which is why the broadcast canno
 delaying `Subscribe`.
 
 The startup batch announces the host of every subscription active when `activateSubs` collects it under `subsLock`,
-not only of those it activated, so the manual subscriptions activated earlier in `Startup`, the distributed cache's
-and any from `OnStartup`, ride along with the automatic ones. The batch marks the microservice live (`subsActivated`) under
+not only of those it activated, so the manual subscriptions activated earlier in `Startup`, such as those of a
+distributed cache that `OnStartup` created, ride along with the automatic ones. The batch marks the microservice live (`subsActivated`) under
 the same lock, and from then on `ActivateSubscription` announces its own activation. An activation either lands before
 the batch collects, and rides along, or finds the microservice live, and announces itself. While shutting down the
 microservice is no longer live, and an activation is not announced.
@@ -412,7 +442,7 @@ discarded and the shared generation advances, which keeps fencing multicasts tha
 generation. Only multicasts read a generation, so unicast requests never take the cache's mutex.
 
 A connector uses and learns responders only in multicasts it published once started up. During startup it can
-already multicast (the distributed cache does, and so may `OnStartup`), but its own `:888/on-new-subs` subscription
+already multicast (`OnStartup` may, and a distributed cache it creates does), but its own `:888/on-new-subs` subscription
 is not active until `activateSubs`, so broadcasts from peers starting at the same time never reach it, and a set
 learned then could miss a peer with nothing to invalidate it. Anything a peer announced before this connector could
 hear it was already on-bus, so a multicast published after startup observes it directly. Shutdown takes that

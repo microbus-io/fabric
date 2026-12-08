@@ -124,6 +124,7 @@ type Cache struct {
 	stop        context.CancelFunc
 	loopDone    chan struct{}
 	background  sync.WaitGroup
+	recordMux   sync.Mutex // Orders the samples of the gauges, so that a closed cache's zero is the last
 }
 
 // NewCache starts a new cache for the service at a given path. The cache's subscription names are
@@ -282,7 +283,26 @@ func (c *Cache) start(ctx context.Context) error {
 	case <-t.C:
 	case <-ctx.Done():
 	}
+	c.recordShard(ctx)
 	return nil
+}
+
+// recordShard records the size of this replica's shard of the cache, labeled with the last segment of the cache's
+// path, in the gauges the connector describes.
+func (c *Cache) recordShard(ctx context.Context) {
+	c.recordMux.Lock()
+	defer c.recordMux.Unlock()
+	c.mux.RLock()
+	closed := c.state == stateClosed
+	c.mux.RUnlock()
+	elements, weight := c.localCache.Len(), c.localCache.Weight()
+	if closed {
+		// A sample taken before the close must not outlast its zero
+		elements, weight = 0, 0
+	}
+	name := c.basePath[strings.LastIndex(c.basePath, "/")+1:]
+	_ = c.svc.RecordGauge(ctx, "microbus_cache_elements", float64(elements), "cache", name)
+	_ = c.svc.RecordGauge(ctx, "microbus_cache_memory_bytes", float64(weight), "cache", name)
 }
 
 // Close takes this replica off the cache. It drops its local shard and stops accepting writes, announces its
@@ -336,6 +356,7 @@ func (c *Cache) Close(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 	c.localCache.Clear()
+	c.recordShard(ctx)
 	return lastErr
 }
 

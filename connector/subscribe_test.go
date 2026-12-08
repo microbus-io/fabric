@@ -2569,38 +2569,12 @@ func TestConnector_LeftoverManualSubscription(t *testing.T) {
 	s, _ := con.subs.Load("Manual")
 	assert.Len(s.Subs, 0)
 
-	// The distributed cache's subscriptions are left for its close
-	for _, s := range con.subs.Values() {
-		assert.False(isDistribCacheSub(s), s.Name)
-	}
-
 	// A restart brings it back
 	err = con.Startup(ctx)
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 	_, err = con.GET(ctx, "https://leftover.manual.subscription.connector/manual")
 	assert.NoError(err)
-}
-
-func TestConnector_IsDistribCacheSub(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	ctx := t.Context()
-
-	con := New("is.distrib.cache.sub.connector")
-	err := con.Startup(ctx)
-	assert.NoError(err)
-	defer con.Shutdown(ctx)
-
-	found := 0
-	for _, s := range con.subs.Values() {
-		if isDistribCacheSub(s) {
-			found++
-			assert.True(s.Manual, s.Name)
-		}
-	}
-	assert.Equal(2, found)
 }
 
 func TestConnector_ActivateSubscription_UnknownName(t *testing.T) {

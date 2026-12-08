@@ -215,7 +215,7 @@ laid out. A microservice that needs another's data picks one of three strategies
 
 - **On-demand querying** - call the other microservice's endpoints, preferably bulk ones, when the data is needed.
   Always consistent, at the cost of a round trip.
-- **Caching** - keep the other microservice's objects in a cache (for example `svc.DistribCache`), invalidated by its
+- **Caching** - keep the other microservice's objects in a cache (for example one made with `svc.NewDistribCache`), invalidated by its
   events.
 - **Denormalization** - copy the needed columns into this microservice's own table, kept current by the other
   microservice's events. Enables local `JOIN`s and filtering.

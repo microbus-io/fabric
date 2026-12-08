@@ -18,12 +18,12 @@ Five web handler endpoints:
 
 - `DefaultQueue` on `GET /default-queue` - responds with `"DefaultQueue <instanceID>"`. Standard load-balanced subscription; only one instance responds per request.
 
-- `CacheLoad` on `GET /cache-load` - reads `?key=` from the query string (returns error if missing), looks up the key in `svc.DistribCache()` using `Get(ctx, key, &value)`, and returns a plain-text report indicating whether the key was found, its value, and which instance served the request.
+- `CacheLoad` on `GET /cache-load` - reads `?key=` from the query string (returns error if missing), looks up the key in the distributed cache using `Get(ctx, key, &value)`, and returns a plain-text report indicating whether the key was found, its value, and which instance served the request.
 
-- `CacheStore` on `GET /cache-store` - reads `?key=` and `?value=` from the query string (returns error if either is missing), stores the value via `svc.DistribCache().Set(ctx, key, []byte(value))`, and returns a plain-text confirmation with the storing instance's ID.
+- `CacheStore` on `GET /cache-store` - reads `?key=` and `?value=` from the query string (returns error if either is missing), stores the value in the distributed cache via `Set(ctx, key, []byte(value))`, and returns a plain-text confirmation with the storing instance's ID.
 
 ## Non-obvious Details
 
 - `Home` uses the `frame` package to read Microbus-specific metadata from HTTP response frames (`FromID`, `FromHost`). Import `github.com/microbus-io/fabric/frame` and `github.com/microbus-io/fabric/pub`.
 - Direct addressing prepends the instance ID and a dot to the hostname: `https://<id>.messaging.example/...`. This routes to the exact replica regardless of load balancing.
-- The distributed cache does not require initialization in `OnStartup` for this example (no TTL or memory limits are set).
+- `OnStartup` creates the distributed cache, `Messages`, with `svc.NewDistribCache`, 32MB per replica and an hour per element, keeping it in a field of the `Service` struct, and `OnShutdown` closes it.

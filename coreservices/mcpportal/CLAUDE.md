@@ -32,7 +32,7 @@ start, `Poll` for `tasks/get`), but it needs both client and server to opt in an
 
 ### `tools/call` re-fetches the aggregate
 
-The handler re-fetches the aggregate on every call rather than caching tool→URL mappings. The portal's `DistribCache` already absorbs the cost, and a stateless handler avoids cache-invalidation logic when services come or go.
+The handler re-fetches the aggregate on every call rather than caching tool→URL mappings. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when services come or go.
 
 ### Errors as content blocks, not JSON-RPC errors
 

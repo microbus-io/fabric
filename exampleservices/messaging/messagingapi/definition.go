@@ -31,7 +31,7 @@ const Hostname = "messaging.example"
 const Name = "Messaging"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 231
+const Version = 232
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Messaging microservice demonstrates service-to-service communication patterns.`

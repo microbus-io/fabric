@@ -8,7 +8,7 @@ Exactly one of `Function`, `Web`, `InboundEvent`, `Task`, `Workflow` must be app
 
 ### `specPath` and the host/port/route triple are not the same field
 
-A subscription stores the route the user supplied (`specPath`, e.g. `:888/dcache` or `//all/ping`) *separately* from the parsed-out `Host`, `Port`, and `Route` fields. The reason is `RefreshHostname`: when the connector's hostname changes (e.g., testing scenarios that re-host a connector), the parsed triple can be recomputed from `specPath` against the new default host without re-running the user's options.
+A subscription stores the route the user supplied (`specPath`, e.g. `:888/ping` or `//all/ping`) *separately* from the parsed-out `Host`, `Port`, and `Route` fields. The reason is `RefreshHostname`: when the connector's hostname changes (e.g., testing scenarios that re-host a connector), the parsed triple can be recomputed from `specPath` against the new default host without re-running the user's options.
 
 This is also why the connector calls `RefreshHostname(c.hostname)` in `activateSub` - subs created before `SetHostname` would otherwise hold a stale `Host`. `RefreshHostname` writes `Host` only when it changes, so reactivating a subscription while the connector runs, when its hostname cannot change, does not write a field that request handlers and the OpenAPI handler read without a lock.
 

@@ -43,6 +43,10 @@ func startCluster(t *testing.T, ctx context.Context, host string, n int) ([]*con
 		caches = append(caches, cache)
 	}
 	converge(t, caches...)
+	// Wait out the window in which the first replica, which activated alone, rejoins when a peer joins it, so that a
+	// late rejoin does not disturb the test
+	time.Sleep(2 * caches[0].PingInterval())
+	converge(t, caches...)
 	return cons, caches
 }
 

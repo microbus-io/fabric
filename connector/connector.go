@@ -51,12 +51,6 @@ var (
 	_ = service.Service(&Connector{})
 )
 
-// The distributed cache's subscriptions are on this port, under this path.
-const (
-	distribCachePort = "888"
-	distribCachePath = "/dcache"
-)
-
 /*
 Connector is the base class of a microservice.
 It provides the microservice such functions as connecting to the NATS messaging bus,
@@ -142,9 +136,11 @@ type Connector struct {
 	tickers     map[string]*tickerCallback
 	tickersLock sync.Mutex
 
-	distribCache *dlru.Cache
-	resourcesFS  fs.FS
-	stringBundle map[string]map[string]string
+	resourcesFS fs.FS
+
+	distribCacheNames map[string]bool // The lowercase names of the distributed caches created since startup
+	distribCacheLock  sync.Mutex
+	stringBundle      map[string]map[string]string
 
 	actorKeys *keystore.Store
 
@@ -344,8 +340,15 @@ func (c *Connector) Locality() string {
 	return c.locality
 }
 
-// DistribCache is a cache that stores data among all peers of the microservice.
-// By default the cache is limited to 32MB per peer and a 1 hour TTL.
+// distribCacheName is the form of the name of a distributed cache: a letter, then letters or digits.
+var distribCacheName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
+
+// NewDistribCache creates a cache that stores data among all the replicas of the microservice. Each replica holds at
+// most maxMemory bytes of it, and each element is kept for at most maxAge. A maxMemory or maxAge of zero or less
+// disables the cache, which then stores nothing, so that a config can turn it off. The name tells the microservice's
+// caches apart: a letter followed by letters or digits, used once per startup, regardless of case.
+// Create the cache in OnStartup and close it in OnShutdown. A cache left open when OnShutdown returns is taken off the
+// bus and reported.
 //
 // Operating on a distributed cache is slower than on a local cache because
 // it involves network communication among peers.
@@ -356,8 +359,39 @@ func (c *Connector) Locality() string {
 // Cache only that which you can afford to lose and reconstruct.
 // Do not use the cache to share state among peers.
 // The cache is subject to race conditions in rare situations.
-func (c *Connector) DistribCache() *dlru.Cache {
-	return c.distribCache
+func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory int, maxAge time.Duration) (cache *dlru.Cache, err error) {
+	if !distribCacheName.MatchString(name) {
+		return nil, errors.New("invalid cache name '%s', must be a letter followed by letters or digits", name)
+	}
+	key := strings.ToLower(name)
+	c.distribCacheLock.Lock()
+	if c.distribCacheNames[key] {
+		c.distribCacheLock.Unlock()
+		return nil, errors.New("cache name '%s' is already used", name)
+	}
+	if c.distribCacheNames == nil {
+		c.distribCacheNames = map[string]bool{}
+	}
+	c.distribCacheNames[key] = true
+	c.distribCacheLock.Unlock()
+
+	cache, err = dlru.NewCache(ctx, c, ":888/dcache-"+name)
+	if err == nil {
+		err = cache.SetMaxMemory(maxMemory)
+		if err == nil {
+			err = cache.SetMaxAge(maxAge)
+		}
+		if err != nil {
+			cache.Close(ctx)
+		}
+	}
+	if err != nil {
+		c.distribCacheLock.Lock()
+		delete(c.distribCacheNames, key)
+		c.distribCacheLock.Unlock()
+		return nil, errors.Trace(err)
+	}
+	return cache, nil
 }
 
 /*

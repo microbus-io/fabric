@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/service"
@@ -172,6 +171,9 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		}
 	}()
 	c.onStartupCalled = false
+	c.distribCacheLock.Lock()
+	c.distribCacheNames = nil
+	c.distribCacheLock.Unlock()
 
 	// OpenTelemetry: init
 	err = c.initMeter(ctx)
@@ -248,14 +250,6 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	}
 	c.logConfigs(ctx)
 
-	// Set up the distributed cache (before the callbacks)
-	if c.distribCache == nil {
-		c.distribCache, err = dlru.NewCache(ctx, c, ":"+distribCachePort+distribCachePath)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-
 	// Register the :888 control subscriptions, but don't yet activate them
 	err = c.subscribeControl()
 	if err != nil {
@@ -324,10 +318,8 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	c.requestDefrags.stop()
 	c.responseDefrags.stop()
 
-	// Deactivate the auto subscriptions. Manual subscriptions (the distributed cache plus
-	// anything the user marked sub.Manual) stay active so OnShutdown code can still use
-	// them. The distributed cache unsubscribes its own when the teardown closes it; other
-	// manual subscriptions (Python venv handlers, etc.) are the caller's responsibility.
+	// Deactivate the auto subscriptions. Manual subscriptions (distributed caches, Python venv
+	// handlers, etc.) stay active so OnShutdown code can still use them, and take them off.
 	err = c.deactivateAutoSubs(ctx)
 	if err != nil {
 		lastErr = errors.Trace(err)
@@ -388,25 +380,10 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	}
 
 	// The mandatory teardown runs on the same context, capped at teardownBudget, so it gets
-	// only what remains of the shutdown budget. Closing the distributed cache, unsubscribing
-	// and disconnecting the transport still run with no time left; the cache's goodbye and
-	// the OTel flush do not.
+	// only what remains of the shutdown budget. Unsubscribing and disconnecting the transport
+	// still run with no time left; the OTel flush does not.
 	mctx, mcancel := context.WithTimeout(ctx, teardownBudget)
 	defer mcancel()
-
-	// Close the distributed cache.
-	// Reset to nil so the next Startup creates a fresh cache - otherwise the
-	// "if c.distribCache == nil" guard skips dlru.NewCache and the cache's
-	// manual subs stay off the bus across the restart.
-	if c.distribCache != nil {
-		cacheCtx, cacheCancel := context.WithTimeout(mctx, cacheCloseBudget(ctx))
-		err = c.distribCache.Close(cacheCtx)
-		cacheCancel()
-		if err != nil {
-			lastErr = errors.Trace(err)
-		}
-		c.distribCache = nil
-	}
 
 	// Unsubscribe from the response subject
 	if c.responseSub != nil {
@@ -460,27 +437,10 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	return lastErr
 }
 
-// teardownBudget caps the mandatory teardown steps of Shutdown (closing the distributed cache,
-// disconnecting, flushing OTel), which run on the shutdown context and get only what remains of it.
+// teardownBudget caps the mandatory teardown steps of Shutdown (unsubscribing, disconnecting, flushing OTel),
+// which run on the shutdown context and get only what remains of it.
 // The per-export OTLP timeout (see OTel docs) governs each network attempt within that.
 const teardownBudget = 2 * time.Second
-
-// cacheGoodbyeBudget caps the distributed cache's announcement of its departure on shutdown.
-const cacheGoodbyeBudget = time.Second
-
-// cacheGoodbyeMinRemaining is the least time the shutdown budget must have left for the distributed
-// cache to announce its departure. With less, the cache skips it.
-const cacheGoodbyeMinRemaining = 4 * time.Second
-
-// cacheCloseBudget returns the time allotted to closing the distributed cache during the shutdown
-// bounded by ctx: cacheGoodbyeBudget, or zero if no more than cacheGoodbyeMinRemaining remains.
-func cacheCloseBudget(ctx context.Context) time.Duration {
-	deadline, ok := ctx.Deadline()
-	if ok && time.Until(deadline) <= cacheGoodbyeMinRemaining {
-		return 0
-	}
-	return cacheGoodbyeBudget
-}
 
 // failedStartupCleanupBudget is the time allotted to shutting down after a failed startup.
 const failedStartupCleanupBudget = 8 * time.Second

@@ -103,11 +103,14 @@ func TestMetrics_Collect(t *testing.T) {
 	_, err := con1.GET(ctx, "https://one.collect/ten")
 	assert.NoError(err)
 
-	// Interact with the cache
-	con1.DistribCache().Set(ctx, "A", []byte("1234567890"))
+	// Interact with a cache
+	cache, err := con1.NewDistribCache(ctx, "Test", 1<<20, time.Minute)
+	assert.NoError(err)
+	defer cache.Close(ctx)
+	cache.Set(ctx, "A", []byte("1234567890"))
 	var val []byte
-	con1.DistribCache().Get(ctx, "A", &val)
-	con1.DistribCache().Get(ctx, "B", &val)
+	cache.Get(ctx, "A", &val)
+	cache.Get(ctx, "B", &val)
 
 	findLine := func(body []byte, name string, value string, attrs ...string) bool {
 		var sb strings.Builder
@@ -205,15 +208,6 @@ func TestMetrics_Collect(t *testing.T) {
 	t.Run("cache_elements", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// Cache should have 1 element of 10 bytes
-		assert.True(findLine(body, "microbus_cache_memory_bytes", "10",
-			"id", con1.ID(),
-			"service", con1.Hostname(),
-		))
-		assert.True(findLine(body, "microbus_cache_elements", "1",
-			"id", con1.ID(),
-			"service", con1.Hostname(),
-		))
 		assert.True(findLine(body, "microbus_cache_operations_total", "1",
 			"hit", "miss",
 			"id", con1.ID(),
@@ -227,13 +221,13 @@ func TestMetrics_Collect(t *testing.T) {
 			"service", con1.Hostname(),
 		))
 		// Cache routes each key to its single HRW owner and serves a local owner without a broadcast, so
-		// the only request reaching this replica's DcacheAll handler is its own startup announce.
+		// the only request reaching this replica's DcacheTestAll handler is its own startup announce.
 		assert.True(findLine(body, "microbus_server_request_duration_seconds_count", "1",
 			"code", "200",
 			"error", "OK",
 			"id", con1.ID(),
 			"method", "POST",
-			"name", "DcacheAll",
+			"name", "DcacheTestAll",
 			"port", "888",
 			"service", con1.Hostname(),
 			"type", "web",

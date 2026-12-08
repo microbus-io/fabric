@@ -49,15 +49,14 @@ var (
 // the bus's OpenAPI documents.
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
+
+	cache *dlru.Cache
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	cache := svc.DistribCache()
-	if err := cache.SetMaxAge(30 * time.Second); err != nil {
-		return errors.Trace(err)
-	}
-	if err := cache.SetMaxMemory(64 * 1024 * 1024); err != nil {
+	svc.cache, err = svc.NewDistribCache(ctx, "Documents", 64*1024*1024, 30*time.Second)
+	if err != nil {
 		return errors.Trace(err)
 	}
 	return nil
@@ -65,6 +64,12 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	if svc.cache != nil {
+		err = svc.cache.Close(ctx)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
 	return nil
 }
 
@@ -80,12 +85,12 @@ func (svc *Service) Document(w http.ResponseWriter, r *http.Request) (err error)
 
 // openAPIAggregate multicasts `//all:888/openapi.json`, merges the per-service docs into one
 // document with one tag per service, filters paths by the request's port, and prunes orphan
-// schemas + tags. Result is cached in DistribCache by (claims-digest, request-port).
+// schemas + tags. Result is cached in the distributed cache by (claims-digest, request-port).
 func (svc *Service) openAPIAggregate(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	reqPort := httpx.EffectivePort(r.URL)
 	cacheKey := "agg:" + claimsDigest(r) + ":" + reqPort
-	cache := svc.DistribCache()
+	cache := svc.cache
 
 	var cached []byte
 	found, err := cache.Get(ctx, cacheKey, &cached)

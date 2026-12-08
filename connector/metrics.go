@@ -163,15 +163,15 @@ func (c *Connector) initMeter(ctx context.Context) (err error) {
 	)
 	c.DescribeGauge(
 		"microbus_cache_memory_bytes",
-		"Total size of the elements in the local shard of the distributed cache [bytes]",
+		"Total size of the elements in the local shard of a distributed cache [bytes]",
 	)
 	c.DescribeGauge(
 		"microbus_cache_elements",
-		"Total number of elements in the local shard of the distributed cache",
+		"Total number of elements in the local shard of a distributed cache",
 	)
 	c.DescribeCounter(
 		"microbus_cache_operations",
-		"Number of operations performed on the local shard of the distributed cache",
+		"Number of operations performed on the local shard of a distributed cache",
 	)
 	return nil
 }
@@ -260,8 +260,6 @@ func (c *Connector) observeMetricsJustInTime(ctx context.Context) error {
 
 	uptime := max(time.Since(c.startupTime), 0)
 	_ = c.RecordGauge(ctx, "microbus_uptime_duration_seconds", uptime.Seconds())
-	_ = c.RecordGauge(ctx, "microbus_cache_elements", float64(c.distribCache.LocalCache().Len()))
-	_ = c.RecordGauge(ctx, "microbus_cache_memory_bytes", float64(c.distribCache.LocalCache().Weight()))
 
 	if c.onObserveMetrics == nil {
 		return nil

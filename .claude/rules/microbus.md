@@ -445,10 +445,41 @@ external clients outside `LOCAL` and `TESTING`. The framework marks the errors i
 
 ### Caching
 
-The distributed cache allows multiple replicas of the same microservice to share a single cache.
-Access the distributed cache at `svc.DistribCache`.
-Use `Get`, `Set`, `Delete`, `Peek`, `Has` or `Clear` to interact with the distributed cache.
-Initialize the cache in the microservice's `OnStartup` callback, with the distributed cache's `SetMaxAge` and `SetMaxMemory`.
+A distributed cache lets the replicas of a microservice share one cache, each replica holding a shard of it. Create
+it in `OnStartup` with `svc.NewDistribCache(ctx, name, maxMemory, maxAge)`, keep it in a field of the `Service`
+struct, and close it in `OnShutdown`. The name tells the microservice's caches apart: a letter followed by letters or
+digits, used once regardless of case. `maxMemory` is the bytes each replica holds and `maxAge` how long an element is
+kept; choose them for the data, or take them from configs. Zero or less disables the cache, which then stores nothing.
+A cache left open when `OnShutdown` returns is taken off the bus and logged.
+
+```go
+type Service struct {
+	*Intermediate // IMPORTANT: Do not remove
+
+	cache *dlru.Cache
+}
+
+func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	svc.cache, err = svc.NewDistribCache(ctx, "Orders", 64<<20, time.Hour)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return nil
+}
+
+func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	if svc.cache != nil {
+		err = svc.cache.Close(ctx)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return nil
+}
+```
+
+Use `Get`, `Set`, `Delete`, `Peek`, `Has` or `Clear` to interact with the cache, and `GetOrCompute` to compute a
+missing value once per key and process.
 
 ### Reading Path Argument Values
 

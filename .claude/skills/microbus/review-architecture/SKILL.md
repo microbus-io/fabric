@@ -92,10 +92,10 @@ Examine the `functions`, `webs`, and `outboundEvents` sections across all manife
 
 #### Step 5: Cross-Service Data Consistency
 
-Evaluate consistency strategies for data that flows between microservices. Per-microservice cache mechanics (`DistribCache` init, invalidation, stampede protection) and a microservice's own migration-file safety are `review-microservice` concerns; here the focus is the cross-service data flow.
+Evaluate consistency strategies for data that flows between microservices. Per-microservice cache mechanics (distributed cache setup, invalidation, stampede protection) and a microservice's own migration-file safety are `review-microservice` concerns; here the focus is the cross-service data flow.
 
 - **Consistency strategy** - is there an explicit choice between strong and eventual consistency for each cross-service data flow? Flag flows where the consistency model is ambiguous or implicit.
-- **Cross-service data access** - when a microservice needs data owned by another, is the strategy appropriate? The three strategies are: on-demand querying via client stubs (strong consistency, higher latency), caching via `DistribCache` with event-driven invalidation (eventual consistency, volatile storage), or denormalization into local tables (eventual consistency, durable storage). Flag mismatches between the chosen strategy and the consistency requirement.
+- **Cross-service data access** - when a microservice needs data owned by another, is the strategy appropriate? The three strategies are: on-demand querying via client stubs (strong consistency, higher latency), caching in a distributed cache with event-driven invalidation (eventual consistency, volatile storage), or denormalization into local tables (eventual consistency, durable storage). Flag mismatches between the chosen strategy and the consistency requirement.
 - **No distributed transactions** - are there implicit distributed transactions where multiple microservices are mutated in sequence without compensation or saga logic? Flag operations that partially succeed across microservices with no rollback path.
 - **Event ordering** - do event sinks assume events arrive in a particular order? In a distributed system, events can arrive out of order or be delivered more than once. Flag handlers that depend on sequencing (e.g., "created" before "updated") without explicit ordering logic or idempotency guards.
 

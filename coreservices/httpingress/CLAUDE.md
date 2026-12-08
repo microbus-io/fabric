@@ -112,11 +112,8 @@ gives each group half of what remains of it, and the ingress, added last and so 
 The groups after it have shares of their own, so the reserve is for the ingress's own shutdown after `OnShutdown`: the
 last drain, of up to 2 seconds, and the teardown, of up to 2 seconds. It is capped at half of what remains, because
 the ingress's share can be short, such as 4 seconds of an 8-second budget, and a fixed 4 seconds would then leave the
-drain nothing, cutting off every request in flight. It covers the ingress's telemetry flush, but
-not its distributed cache's goodbye, which the connector skips with no more than 4 seconds left
-(`cacheGoodbyeMinRemaining`): a drain that uses its whole budget costs the ingress the goodbye, which the connector's
-`CLAUDE.md` explains is cheap to lose. The drain returns once the last request completes, so it takes the budget only
-when a request outlasts it.
+drain nothing, cutting off every request in flight. It covers the ingress's telemetry flush. The drain returns once the
+last request completes, so it takes the budget only when a request outlasts it.
 
 A shutdown context with no deadline, which only code that calls `Shutdown` itself passes, bounds the drain at 20
 seconds (`drainTimeoutNoDeadline`, `TestHTTPIngress_DrainContext`), the default application budget less the reserve.

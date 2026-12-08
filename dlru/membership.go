@@ -523,6 +523,7 @@ func (c *Cache) pingLoop(ctx context.Context) {
 		if discover {
 			c.discoverPeers(ctx)
 		}
+		c.recordShard(ctx)
 		t.Reset(c.PingInterval())
 	}
 }

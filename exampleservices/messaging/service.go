@@ -22,8 +22,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
 )
@@ -40,15 +42,27 @@ The Messaging microservice demonstrates service-to-service communication pattern
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
+
+	cache *dlru.Cache
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	svc.cache, err = svc.NewDistribCache(ctx, "Messages", 32<<20, time.Hour)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	if svc.cache != nil {
+		err = svc.cache.Close(ctx)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
 	return nil
 }
 
@@ -178,7 +192,7 @@ func (svc *Service) CacheLoad(w http.ResponseWriter, r *http.Request) (err error
 		return errors.New("missing key")
 	}
 	var value []byte
-	ok, err := svc.DistribCache().Get(r.Context(), key, &value)
+	ok, err := svc.cache.Get(r.Context(), key, &value)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -213,7 +227,7 @@ func (svc *Service) CacheStore(w http.ResponseWriter, r *http.Request) (err erro
 	if value == "" {
 		return errors.New("missing value")
 	}
-	err = svc.DistribCache().Set(r.Context(), key, []byte(value))
+	err = svc.cache.Set(r.Context(), key, []byte(value))
 	if err != nil {
 		return errors.Trace(err)
 	}

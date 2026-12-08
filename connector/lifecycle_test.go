@@ -21,7 +21,6 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +29,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
+	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
@@ -305,7 +305,7 @@ func TestConnector_Restart(t *testing.T) {
 	err = con.Shutdown(ctx)
 	assert.NoError(err)
 	assert.Equal(int32(1), shutdownCalled.Load())
-	assert.Equal(subCount-2, con.subs.Len()) // 2 dlru subs unregistered by Cache.Close
+	assert.Equal(subCount, con.subs.Len())
 
 	startupCalled.Store(0)
 	shutdownCalled.Store(0)
@@ -340,7 +340,7 @@ func TestConnector_Restart(t *testing.T) {
 	err = con.Shutdown(ctx)
 	assert.NoError(err)
 	assert.Equal(int32(1), shutdownCalled.Load())
-	assert.Equal(subCount-2, con.subs.Len()) // 2 dlru subs unregistered by Cache.Close
+	assert.Equal(subCount, con.subs.Len())
 }
 
 func TestConnector_GoGracefulShutdown(t *testing.T) {
@@ -778,59 +778,109 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 	cancel()
 }
 
-func TestConnector_ShutdownCacheGoodbye(t *testing.T) {
+func TestConnector_NewDistribCache(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	assert := testarossa.For(t)
 
+	// Two replicas share a cache
+	var alphaCache, betaCache *dlru.Cache
+	alpha := New("new.distrib.cache.connector")
+	alpha.SetOnStartup(func(ctx context.Context) (err error) {
+		alphaCache, err = alpha.NewDistribCache(ctx, "Shared", 1<<20, time.Minute)
+		return err
+	})
+	alpha.SetOnShutdown(func(ctx context.Context) error {
+		return alphaCache.Close(ctx)
+	})
+	beta := New("new.distrib.cache.connector")
+	beta.SetOnStartup(func(ctx context.Context) (err error) {
+		betaCache, err = beta.NewDistribCache(ctx, "Shared", 1<<20, time.Minute)
+		return err
+	})
+	beta.SetOnShutdown(func(ctx context.Context) error {
+		return betaCache.Close(ctx)
+	})
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+	assert.Equal(1<<20, alphaCache.MaxMemory())
+	assert.Equal(time.Minute, alphaCache.MaxAge())
+
+	err = alphaCache.Set(ctx, "key", "value")
+	assert.NoError(err)
+	var value string
+	found, err := betaCache.Get(ctx, "key", &value)
+	assert.NoError(err)
+	assert.True(found)
+	assert.Equal("value", value)
+
+	// The cache's subscriptions are named after it
+	_, ok := alpha.subs.Load("DcacheSharedAll")
+	assert.True(ok)
+	_, ok = alpha.subs.Load("DcacheSharedOne")
+	assert.True(ok)
+
+	// A name must be a letter followed by letters or digits
+	for _, name := range []string{"", "1st", "my-cache", "my_cache", "my cache"} {
+		_, err = alpha.NewDistribCache(ctx, name, 1<<20, time.Minute)
+		assert.Error(err, name)
+	}
+
+	// A name is used once, regardless of case
+	for _, name := range []string{"Shared", "shared", "SHARED"} {
+		_, err = alpha.NewDistribCache(ctx, name, 1<<20, time.Minute)
+		if assert.Error(err, name) {
+			assert.Contains(err.Error(), "already used")
+		}
+	}
+
+	// A size of zero disables the cache
 	for _, tc := range []struct {
-		hostname string
-		budget   time.Duration
-		goodbye  bool
+		name      string
+		maxMemory int
+		maxAge    time.Duration
 	}{
-		{"long.shutdown.cache.goodbye.connector", cacheGoodbyeMinRemaining + 6*time.Second, true},
-		{"short.shutdown.cache.goodbye.connector", cacheGoodbyeMinRemaining - time.Second, false},
+		{"NoMemory", 0, time.Minute},
+		{"NoAge", 1 << 20, 0},
 	} {
-		alpha := New(tc.hostname)
-		err := alpha.Startup(ctx)
-		assert.NoError(err)
-		beta := New(tc.hostname)
-		err = beta.Startup(ctx)
-		assert.NoError(err)
-
-		// Each key is held by its owner
-		const numKeys = 20
-		var alphaKey string
-		for i := range numKeys {
-			key := "key" + strconv.Itoa(i)
-			err = beta.DistribCache().Store(ctx, key, []byte("value"))
-			assert.NoError(err)
-			if alpha.DistribCache().LocalCache().Exists(key) {
-				alphaKey = key
-			}
+		disabled, err := alpha.NewDistribCache(ctx, tc.name, tc.maxMemory, tc.maxAge)
+		if !assert.NoError(err, tc.name) {
+			continue
 		}
-		betaLen := beta.DistribCache().LocalCache().Len()
-		assert.NotEqual("", alphaKey)
+		err = disabled.Set(ctx, "key", "value")
+		assert.NoError(err, tc.name)
+		found, err := disabled.Get(ctx, "key", &value)
+		assert.NoError(err, tc.name)
+		assert.False(found, tc.name)
+		disabled.Close(ctx)
+	}
+}
 
-		shutdownCtx, cancel := context.WithTimeout(ctx, tc.budget)
-		err = alpha.Shutdown(shutdownCtx)
-		cancel()
-		assert.NoError(err)
+func TestConnector_DistribCacheLeftOpen(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
 
-		// Nothing moves on a leave
-		assert.Equal(betaLen, beta.DistribCache().LocalCache().Len(), tc.hostname)
-
-		// After the goodbye, beta owns alpha's keys at once. Without it, beta still routes them to alpha.
-		err = beta.DistribCache().Store(ctx, alphaKey, []byte("value"))
-		if tc.goodbye {
-			assert.NoError(err, tc.hostname)
-			assert.True(beta.DistribCache().LocalCache().Exists(alphaKey), tc.hostname)
-		} else {
-			assert.Error(err, tc.hostname)
+	// A cache left open is taken off the bus once OnShutdown returns, like any manual subscription
+	con := New("distrib.cache.left.open.connector")
+	con.SetDeployment(LOCAL) // TESTING treats manual subscriptions as automatic
+	con.SetOnStartup(func(ctx context.Context) (err error) {
+		_, err = con.NewDistribCache(ctx, "Forgotten", 1<<20, time.Minute)
+		return err
+	})
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	for _, name := range []string{"DcacheForgottenAll", "DcacheForgottenOne"} {
+		s, ok := con.subs.Load(name)
+		if assert.True(ok, name) {
+			assert.Len(s.Subs, 0, name)
 		}
-
-		err = beta.Shutdown(ctx)
-		assert.NoError(err)
 	}
 }
 

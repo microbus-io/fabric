@@ -14,7 +14,7 @@ Without `?hostname`, `Document` multicasts `//all:888/openapi.json` and merges e
 
 ### Aggregate caching, single-host pass-through
 
-Aggregates are cached in `DistribCache` keyed by `(claims-digest, request-port)` with a 30s TTL and 64 MiB memory cap. Per-service docs change rarely, and a stale aggregate is benign - a short TTL absorbs most of the cost while keeping latency low under bursty traffic. The single-host variant (`?hostname=X`) is a thin pass-through to `:888/openapi.json` and isn't cached: the source is one bus hop away and its result already varies per caller, so an extra cache layer would only complicate invalidation.
+Aggregates are cached in a distributed cache, `Documents`, which `OnStartup` creates and `OnShutdown` closes, keyed by `(claims-digest, request-port)` with a 30s TTL and 64 MiB memory cap. Per-service docs change rarely, and a stale aggregate is benign - a short TTL absorbs most of the cost while keeping latency low under bursty traffic. The single-host variant (`?hostname=X`) is a thin pass-through to `:888/openapi.json` and isn't cached: the source is one bus hop away and its result already varies per caller, so an extra cache layer would only complicate invalidation.
 
 ### Aggregate `info`
 

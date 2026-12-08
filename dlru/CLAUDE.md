@@ -2,9 +2,9 @@
 
 The `dlru` cache is a distributed LRU cache segmented across the replicas of a microservice. Each key is owned by
 exactly one replica, chosen by rendezvous (HRW) hashing over the replica's view of the membership, and every operation
-is routed to that owner. It sits on top of the single-node [lru](../lru) cache (one per replica) and is tied to the
-connector lifecycle: the connector constructs it during `Startup`, closes it during `Shutdown`, and exposes it as
-`DistribCache()`.
+is routed to that owner. It sits on top of the single-node [lru](../lru) cache (one per replica). A microservice
+creates one with the connector's `NewDistribCache` in `OnStartup`, which calls `NewCache`, and closes it in
+`OnShutdown`.
 
 ### The contract
 
@@ -263,7 +263,16 @@ so the connector's activation passes skip them, and activates them itself, so th
 `OnStartup` and through `OnShutdown`. Both lead to one handler, which dispatches on the `do` query argument and
 rejects messages from other hosts. The replica takes its attempt and becomes pending before it subscribes, so no
 request ever sees it without one. `Close` unsubscribes fully, rather than deactivating, so that a connector restart
-can create a fresh cache under the same subscription names.
+can create a fresh cache under the same subscription names. A cache that the microservice does not close has its
+subscriptions taken off, and logged, by the connector's check after `OnShutdown`, as any manual subscription left
+active.
+
+The cache records the size of its local shard in the connector's `microbus_cache_elements` and
+`microbus_cache_memory_bytes` gauges, labeled `cache` with the last segment of its path, once it joins, after each
+rediscovery round, and as zero when it closes. The gauges lag a write by up to the ping interval, which is enough for
+the capacity they track, and recording them at every write would touch every path that changes the shard. The samples
+are taken one at a time (`recordMux`), and a sample of a closed cache is zero, so a rediscovery round's sample that
+was in flight when `Close` gave up waiting for the loop cannot land after the close's zero.
 
 ### Options that do not fit the single-owner model are no-ops
 

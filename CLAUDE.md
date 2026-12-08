@@ -15,7 +15,7 @@ This repository is the **Microbus framework** itself - the foundation that downs
 - **Generated code and skill templates never import `internal/`.** They compile inside downstream projects, where an
   internal import fails. genservice's `TestNoInternalImports` checks the generated files.
 - **`connector/`** is the backbone - it implements the messaging bus, subscriptions, lifecycle, and configuration machinery that every microservice relies on.
-- **`service/`** builds on `connector/` to provide the higher-level `Service` base type with convenience methods (`LogInfo`, `DistribCache`, `Now`, etc.).
+- **`service/`** builds on `connector/` to provide the higher-level `Service` base type with convenience methods (`LogInfo`, `NewDistribCache`, `Now`, etc.).
 - **`application/`** handles microservice orchestration, startup/shutdown sequencing, and the test harness (`RunInTest`).
 - **Tests** for framework packages are standard Go unit tests (`go test ./connector/...`), not the microservice integration test pattern used in `coreservices/` and `exampleservices/`.
 

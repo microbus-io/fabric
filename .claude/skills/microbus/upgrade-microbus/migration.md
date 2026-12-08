@@ -42,6 +42,7 @@ gains `ActivateAutomaticSubscriptions` (19). Every declaration in `definition.go
 `DeactivateSubscription` takes a context and several names, and drains what it takes off (21).
 Shutdown ends the requests in flight and the goroutines of `svc.Go` before it calls `OnShutdown` (22).
 The HTTP ingress refuses compressed request bodies (23).
+The connector no longer creates a distributed cache: a microservice that uses one creates it with `NewDistribCache` (24).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -750,3 +751,37 @@ httpingress.NewService().Init(func(svc *httpingress.Service) (err error) {
 
 Tell the user that the handler is then the one to bound what it decodes, such as with an `http.MaxBytesReader` over
 the decoder, since a few megabytes of gzip can decode to gigabytes. If nothing matches, there is nothing to do.
+
+### 24. Create the Distributed Cache With `NewDistribCache` (Grep-Guided)
+
+The connector no longer creates a distributed cache for every microservice, and `svc.DistribCache()` is gone. A
+microservice that uses a cache creates it in `OnStartup` with `svc.NewDistribCache(ctx, name, maxMemory, maxAge)`,
+keeps it in a field of its `Service` struct, and closes it in `OnShutdown`. The name is a letter followed by letters
+or digits, used once regardless of case. `maxMemory` and `maxAge` have no default, and zero or less disables the
+cache, as it does in the setters. Find the uses:
+
+```bash
+grep -rnw --include='*.go' --exclude-dir=vendor 'DistribCache' . | grep -v 'Code generated'
+```
+
+For each microservice with a match:
+
+1. Add a field to its `Service` struct, `cache *dlru.Cache`, importing `github.com/microbus-io/fabric/dlru`.
+2. In `OnStartup`, create the cache: `svc.cache, err = svc.NewDistribCache(ctx, "Cache", maxMemory, maxAge)`, followed
+   by the usual error check. Name it after what it holds, such as `Orders`. Give it explicit sizes, taken from the
+   microservice's code:
+   - A `svc.DistribCache().SetMaxMemory(n)` or `SetMaxAge(d)` in `OnStartup`: pass its value to `NewDistribCache`,
+     zero included, and delete the call. For `SetMaxMemoryMB(n)`, pass `n<<20`.
+   - None: pass the sizes the cache had by default, `32<<20` and `time.Hour`.
+   - A call outside `OnStartup`, such as one that resizes the cache when a config changes: keep it, on `svc.cache`.
+3. In `OnShutdown`, close it: `if svc.cache != nil { err = svc.cache.Close(ctx) ... }`, with the usual error check.
+4. Replace every other `svc.DistribCache()` with `svc.cache`. Code that held the method as a value, such as
+   `getCache := svc.DistribCache`, reads the field instead.
+
+A match in a test that uses a connector's cache directly, such as `con.DistribCache().Set(...)`, creates a cache on
+that connector after it starts, with `con.NewDistribCache(ctx, "Test", 32<<20, time.Hour)`, and closes it at the end of
+the test.
+
+Tell the user that a microservice without a cache no longer subscribes to the cache's routes or joins its peers, and
+that the cache's `microbus_cache_elements` and `microbus_cache_memory_bytes` gauges now carry a `cache` label, and are
+recorded when the cache joins and once a minute rather than at each scrape.

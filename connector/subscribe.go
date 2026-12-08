@@ -265,15 +265,15 @@ func (c *Connector) isManual(s *sub.Subscription) bool {
 	return s.Manual && c.deployment != TESTING
 }
 
-// deactivateLeftoverSubs takes off the subscriptions still active after OnShutdown returns, other than the
-// distributed cache's, which its close takes off, and logs their names. The automatic subscriptions are off by then,
-// so these are manual subscriptions that the microservice left active. Their requests in flight are not drained.
+// deactivateLeftoverSubs takes off the subscriptions still active after OnShutdown returns, and logs their names. The
+// automatic subscriptions are off by then, so these are manual subscriptions that the microservice left active, such
+// as those of a distributed cache it did not close. Their requests in flight are not drained.
 func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
 	var lastErr error
 	var leftovers []string
 	c.subsLock.Lock()
 	for _, s := range c.subs.Values() {
-		if len(s.Subs) == 0 || isDistribCacheSub(s) {
+		if len(s.Subs) == 0 {
 			continue
 		}
 		err := c.deactivateSub(s)
@@ -290,11 +290,6 @@ func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
 		)
 	}
 	return lastErr // No trace
-}
-
-// isDistribCacheSub reports whether the subscription is one of the distributed cache's.
-func isDistribCacheSub(s *sub.Subscription) bool {
-	return s.Port == distribCachePort && strings.HasPrefix(s.Path, distribCachePath+"/")
 }
 
 // Unsubscribe removes the subscription registered with [Connector.Subscribe] under the given name.
@@ -528,10 +523,9 @@ func (c *Connector) deactivateSubs() error {
 
 // deactivateAutoSubs unsubscribes all non-[sub.Manual] subscriptions. It is called during
 // shutdown before OnShutdown runs, so user code stops receiving routine traffic while any
-// manual subscriptions (the distributed cache, Python venv handlers, etc.) remain reachable
-// to OnShutdown. Manual subscriptions are the caller's responsibility - either user code
-// deactivates them inside OnShutdown, or the connector deactivates a framework-owned tag
-// group via [Connector.deactivateSubsByTag] after OnShutdown returns.
+// manual subscriptions (distributed caches, Python venv handlers, etc.) remain reachable
+// to OnShutdown. Manual subscriptions are the microservice's to take off in OnShutdown;
+// those it leaves active are taken off by deactivateLeftoverSubs after OnShutdown returns.
 //
 // In TESTING deployment the [sub.Manual] flag is ignored, mirroring [Connector.activateSubs]:
 // manual subs were brought online during startup, so they come off the bus here.
