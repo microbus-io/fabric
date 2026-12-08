@@ -353,20 +353,33 @@ the client.
 
 ### The body is read before the time budget starts
 
-The chain reads `... -> RootPath -> RequestBody -> Timeout -> Authorization -> Ready -> ...`. `RequestBody` reads the
-whole body into memory before `Timeout` starts the time budget, so the budget is the time a request gets once it has
-arrived, and a slow upload takes none of it from the microservice (`TestHTTPIngress_RequestBody`). The upload is bounded
-by `ReadTimeout` instead, and a body still being read past it is the client's `408`. `serveHTTP` forwards `r.Body` as it
-finds it. Reading the body and bounding the memory it takes are `RequestBody`'s job, and a middleware after it that
+The chain reads `... -> RootPath -> RequestEncoding -> RequestBody -> Timeout -> Authorization -> Ready -> ...`.
+`RequestBody` reads the whole body into memory before `Timeout` starts the time budget, so the budget is the time a
+request gets once it has arrived, and a slow upload takes none of it from the microservice
+(`TestHTTPIngress_RequestBody`). The upload is bounded by `ReadTimeout` instead, and a body still being read past it is
+the client's `408`. `serveHTTP` forwards `r.Body` as it finds it. Reading the body and bounding the memory it takes are `RequestBody`'s job, and a middleware after it that
 replaces the body bounds what it puts there; the middleware package's `CLAUDE.md` gives the rules of the read.
 
-A compressed request body is forwarded as it arrived, with its `Content-Encoding`, for the microservice to decode, and
-the memory limit counts its compressed bytes. Decoding it at the ingress, in a middleware before `RequestBody`, was
-built and removed. A few megabytes of gzip could decode to fill the memory shared by the requests in flight, so that
-every other body was refused until it was, or be forwarded to a microservice at nearly that size. A brotli decoder
-allocates a window of up to 16 MB, sized by the stream's header, before it decodes anything, so a client that sent a few
-bytes and stalled held that much, uncounted, until `ReadTimeout`. Clients rarely compress a request, since they cannot
-know whether the server accepts it, so decoding was not worth the risk.
+`RequestEncoding` refuses a body with a `Content-Encoding` other than `identity` with a `415`, so no compressed body
+reaches a microservice. Nothing in the framework decodes a request body, so a compressed body reached only a handler
+that decoded it on its own, and a decoder there is bounded by nothing: a few megabytes of gzip can decode to gigabytes,
+and stacked codings (`gzip, gzip`) multiply the ratio to about a million to one. A functional endpoint failed to parse
+such a body anyway, with a `400` that hid the cause. Clients rarely compress a request, since they cannot know whether
+the server accepts it, but some senders do by default, such as OpenTelemetry collectors exporting OTLP over HTTP and
+log shippers. A project that receives them exempts their routes by replacing `RequestEncoding` with one wrapped in
+`OnRoute`, and the handler that decodes takes on bounding what it decodes.
+
+`RequestEncoding` sits before `RequestBody`, so the body is refused before it is read, and a client that sent
+`Expect: 100-continue` is not told to send it. A request without a body passes whatever its `Content-Encoding`, since
+there is nothing to decode. The message is fixed rather than naming the coding, as `ErrorPrinter` shows a `4xx`'s
+message in every deployment and the coding is the client's text. The `415` sets `Accept-Encoding: identity`, as RFC
+9110 suggests for an unsupported coding, but `ErrorPrinter` drops it until it keeps the headers that middleware set.
+
+Decoding the body at the ingress instead, in a middleware before `RequestBody`, was built and removed. A few megabytes
+of gzip could decode to fill the memory shared by the requests in flight, so that every other body was refused until it
+was, or be forwarded to a microservice at nearly that size. A brotli decoder allocates a window of up to 16 MB, sized by
+the stream's header, before it decodes anything, so a client that sent a few bytes and stalled held that much,
+uncounted, until `ReadTimeout`. Decoding was not worth that risk for the few clients that compress.
 
 `Authorization` comes after `Timeout`, so the access token is minted under the deadline of the request it is
 forwarded with, and outlives it: `Mint` takes the token's lifetime from the budget left when it is called.

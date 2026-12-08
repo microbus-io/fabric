@@ -41,6 +41,7 @@ requires `AllowedHosts` in LAB and PROD (18). `ActivateSubscription` takes sever
 gains `ActivateAutomaticSubscriptions` (19). Every declaration in `definition.go` sets a `Name` field (20).
 `DeactivateSubscription` takes a context and several names, and drains what it takes off (21).
 Shutdown ends the requests in flight and the goroutines of `svc.Go` before it calls `OnShutdown` (22).
+The HTTP ingress refuses compressed request bodies (23).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -722,3 +723,30 @@ the user that the
 application now gives each group of microservices half of what remains of the shutdown budget, and the last group all
 of it, so the deadline on `OnShutdown`'s `ctx` is that share rather than the whole budget: the first group to shut
 down, usually the HTTP ingress, gets half of `MICROBUS_SHUTDOWN_TIME_BUDGET`.
+
+### 23. Exempt the Routes That Take Compressed Request Bodies (Grep-Guided)
+
+A new `RequestEncoding` middleware of the HTTP ingress, between `RootPath` and `RequestBody`, refuses with a `415` a
+request whose body has a `Content-Encoding` other than `identity`, such as `gzip`, before the body is read. A handler
+that decoded compressed bodies on its own receives them no more. Find such handlers:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '(gzip|zlib|flate|brotli|zstd)\.NewReader\(r\.Body|\.Header\.(Get|Values)\("Content-Encoding"\)' . | grep -v '_test.go:'
+```
+
+Leave alone a match that reads the `Content-Encoding` of a response, such as one from the HTTP egress. For a handler
+that decodes a request body, confirm with the user that its route takes compressed bodies, such as OTLP from an
+OpenTelemetry collector or logs from a log shipper, which compress by default. Then, where `main/main.go` creates the
+ingress, apply `RequestEncoding` to the other routes only, by external path:
+
+```go
+httpingress.NewService().Init(func(svc *httpingress.Service) (err error) {
+	svc.Middleware().Replace(httpingress.RequestEncoding, middleware.OnRoute(func(path string) bool {
+		return !strings.HasPrefix(path, "/"+ingest.Hostname+"/")
+	}, middleware.RequestEncoding()))
+	return nil
+})
+```
+
+Tell the user that the handler is then the one to bound what it decodes, such as with an `http.MaxBytesReader` over
+the decoder, since a few megabytes of gzip can decode to gigabytes. If nothing matches, there is nothing to do.

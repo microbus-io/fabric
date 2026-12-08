@@ -1967,6 +1967,10 @@ func TestHTTPIngress_RequestBody(t *testing.T) {
 	// A body that stalls past ReadTimeout is the client's timeout
 	assert.Equal(http.StatusRequestTimeout, send("Content-Length: 10\r\n", []string{"hello"}, 0, false))
 
+	// A compressed body is refused before it is read, so a client that expects 100 Continue is not told to send it
+	assert.Equal(http.StatusUnsupportedMediaType, send("Content-Length: 5\r\nContent-Encoding: gzip\r\n", []string{"hello"}, 0, false))
+	assert.Equal(http.StatusUnsupportedMediaType, send("Content-Length: 5\r\nContent-Encoding: gzip\r\nExpect: 100-continue\r\n", nil, 0, false))
+
 	mux.Lock()
 	assert.Equal([]string{"hello", "hello", "abcdefgh"}, received)
 	if assert.Len(budgets, 3) {
