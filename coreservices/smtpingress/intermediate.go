@@ -22,7 +22,6 @@ import (
 	"context"
 	"strconv"
 
-	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/resources"
@@ -80,37 +79,41 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
-	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.DefineConfig( // MARKER: Port
 		smtpingressapi.Port.Name,
 		cfg.Description(`Port is the TCP port to listen to.`),
 		cfg.DefaultValue(`25`),
 		cfg.Validation(`int [1,65535]`),
+		cfg.OnChanged(svc.OnChangedPort),
 	)
 	svc.DefineConfig( // MARKER: Enabled
 		smtpingressapi.Enabled.Name,
 		cfg.Description(`Enabled determines whether the email server is started.`),
 		cfg.DefaultValue(`true`),
 		cfg.Validation(`bool`),
+		cfg.OnChanged(svc.OnChangedEnabled),
 	)
 	svc.DefineConfig( // MARKER: MaxSize
 		smtpingressapi.MaxSize.Name,
 		cfg.Description(`MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.`),
 		cfg.DefaultValue(`10`),
 		cfg.Validation(`int [0,1024]`),
+		cfg.OnChanged(svc.OnChangedMaxSize),
 	)
 	svc.DefineConfig( // MARKER: MaxClients
 		smtpingressapi.MaxClients.Name,
 		cfg.Description(`MaxClients controls how many client connections can be opened in parallel. Defaults to 128.`),
 		cfg.DefaultValue(`128`),
 		cfg.Validation(`int [1,1024]`),
+		cfg.OnChanged(svc.OnChangedMaxClients),
 	)
 	svc.DefineConfig( // MARKER: Workers
 		smtpingressapi.Workers.Name,
 		cfg.Description(`Workers controls how many workers process incoming mail. Defaults to 8.`),
 		cfg.DefaultValue(`8`),
 		cfg.Validation(`int [1,1024]`),
+		cfg.OnChanged(svc.OnChangedWorkers),
 	)
 
 	return svc
@@ -119,41 +122,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 // doOnObserveMetrics is called when metrics are produced.
 func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 	return svc.Parallel(ctx)
-}
-
-// doOnConfigChanged is called when the config of the microservice changes.
-func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed(smtpingressapi.Port.Name) {
-		err = svc.OnChangedPort(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(smtpingressapi.Enabled.Name) {
-		err = svc.OnChangedEnabled(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(smtpingressapi.MaxSize.Name) {
-		err = svc.OnChangedMaxSize(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(smtpingressapi.MaxClients.Name) {
-		err = svc.OnChangedMaxClients(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(smtpingressapi.Workers.Name) {
-		err = svc.OnChangedWorkers(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	return nil
 }
 
 // Port is the TCP port to listen to.

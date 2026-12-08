@@ -95,14 +95,13 @@ kind, also those whose generated code would compile unexported, such as a ticker
 the declaration's `Name` field must be a string literal equal to the var's name (the `define` package's `CLAUDE.md`
 explains the field). genservice only checks it, and never writes it into `definition.go`. Generated code never
 writes a feature's name as a string: it names each feature by `svcapi.X.Name` wherever it registers, reads or sets
-it (`Subscribe`, `StartTicker`, `DefineConfig`, the config getters and setters, the `changed` checks of the config
-callbacks, and the graph of a workflow's mock and its scaffold in `service.go`), and the generated hook names its
-subscription `X.Name` after the source event. An inbound event must therefore be named after its source event,
-which `parseService` checks right after the `Name` field, so that the sink's `Name` is the name of its subscription
-(the `define` package's `CLAUDE.md` explains the parity). No feature may be named `OnStartup` or `OnShutdown`
-(`lifecycleNames`), the methods of the `ToDo` interface and the `Mock` that the lifecycle callbacks take. That
-includes an outbound event, whose sinks are named after it, and a sink of an event of that name is told to have the
-source rename it, rather than to rename itself after a callback.
+it (`Subscribe`, `StartTicker`, `DefineConfig`, the config getters and setters, and the graph of a workflow's mock and
+its scaffold in `service.go`), and the generated hook names its subscription `X.Name` after the source event. An
+inbound event must therefore be named after its source event, which `parseService` checks right after the `Name`
+field, so that the sink's `Name` is the name of its subscription (the `define` package's `CLAUDE.md` explains the
+parity). No feature may be named `OnStartup` or `OnShutdown` (`lifecycleNames`), the methods of the `ToDo` interface
+and the `Mock` that the lifecycle callbacks take. That includes an outbound event, whose sinks are named after it, and
+a sink of an event of that name is told to have the source rename it, rather than to rename itself after a callback.
 
 ### Durations are strings
 
@@ -242,6 +241,14 @@ cannot live in the service package without an import cycle) - which is exactly w
 package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json` + `errors` + `dv8` are added to
 `intermediate.go`'s imports only when a non-scalar config is present. `mock.go` is unaffected (a config surfaces
 there only as its `OnChanged` callback, which carries no value type).
+
+## Config callbacks are registered per config
+
+A config declared with `Callback: true` passes its `OnChanged<Name>` method to its own `DefineConfig` with
+`cfg.OnChanged`. The connector then calls each callback on its own, in the order of the configs' names, knows which one
+failed, and calls that one again at the next refresh (the connector's `CLAUDE.md` explains the refresh). A generated
+dispatcher that called the callbacks of the changed configs in turn would stop at the first failure and leave the
+connector unable to tell which config's value was not applied.
 
 ## Input validation via dv8
 

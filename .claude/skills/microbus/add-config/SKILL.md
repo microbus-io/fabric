@@ -111,7 +111,7 @@ var Retry = define.Config{ // MARKER: Retry
 
 #### Step 5: Generate the Boilerplate
 
-From the microservice's directory, run the generator. It regenerates `intermediate.go` (the getter, setter, validation, and change dispatcher), `mock.go`, `mock_test.go`, and `manifest.yaml` from the updated `definition.go`. It also scaffolds a placeholder handler in `service.go` and a placeholder test in `service_test.go` for any new feature that lacks one, each ready for you to fill in.
+From the microservice's directory, run the generator. It regenerates `intermediate.go` (the getter, setter, validation, and the registration of the callback), `mock.go`, `mock_test.go`, and `manifest.yaml` from the updated `definition.go`. It also scaffolds a placeholder handler in `service.go` and a placeholder test in `service_test.go` for any new feature that lacks one, each ready for you to fill in.
 
 ```shell
 go run github.com/microbus-io/fabric/cmd/genservice .
@@ -124,6 +124,8 @@ Then verify the microservice compiles with `go vet ./...` from the project root.
 Skip this step if the config does not have a callback.
 
 For a config with a callback, the previous step generated a placeholder `func (svc *Service) OnChangedMyConfig(ctx context.Context) (err error)` in `service.go`, tagged `// MARKER: MyConfig` and holding a `// TODO` body. Fill in that body to handle the new value; leave the generated signature and godoc as they are.
+
+The callback applies the value; it does not judge it. The value passed validation before it was committed, so read it with the getter and apply it. Put any check of the value in its validation instead (the `Validation` rule, or `dv8` tags or a `Validate` method on a structured config's type), where an invalid value is rejected before it is committed. Return an error only when the environment is not ready for the value, such as a port in use: the connector calls a failed callback again at every refresh, which can be 20 minutes apart, so retry on your own if the microservice must recover sooner.
 
 #### Step 7: Use the Config
 

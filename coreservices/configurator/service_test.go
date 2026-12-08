@@ -165,7 +165,7 @@ nested.yaml.configurator:
 
 	assert.Equal(`{"read":8,"write":4}`, con.Config("limits"))
 
-	// A nested value failing the validator falls back to the default on refresh
+	// A nested value failing the validator is rejected on refresh, and the current value kept
 	err = configSvc.loadYAML(`
 nested.yaml.configurator:
   limits:
@@ -174,8 +174,10 @@ nested.yaml.configurator:
 `)
 	assert.NoError(err)
 	err = configSvc.Refresh(ctx)
-	assert.NoError(err)
-	assert.Equal(`{"read":1,"write":1}`, con.Config("limits"))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "limits must be positive")
+	}
+	assert.Equal(`{"read":8,"write":4}`, con.Config("limits"))
 }
 
 func TestConfigurator_ManyMicroservices(t *testing.T) {
@@ -194,15 +196,17 @@ func TestConfigurator_ManyMicroservices(t *testing.T) {
 	var wg sync.WaitGroup
 	for range n {
 		con := connector.New("many.microservices.configurator")
-		con.DefineConfig("foo", cfg.DefaultValue("bar"))
+		con.DefineConfig("foo",
+			cfg.DefaultValue("bar"),
+			cfg.OnChanged(func(ctx context.Context) error {
+				con.LogDebug(ctx, "Config changed",
+					"foo", con.Config("foo"),
+				)
+				wg.Done()
+				return nil
+			}),
+		)
 		con.DefineConfig("moo")
-		con.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-			con.LogDebug(ctx, "Config changed",
-				"foo", con.Config("foo"),
-			)
-			wg.Done()
-			return nil
-		})
 		services = append(services, con)
 	}
 
@@ -269,13 +273,14 @@ func TestConfigurator_Callback(t *testing.T) {
 	con := connector.New("callback.configurator")
 	con.SetDeployment(connector.LAB)
 	con.SetPlane(plane)
-	con.DefineConfig("foo", cfg.DefaultValue("bar"))
 	var wg sync.WaitGroup
-	err := con.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-		assert.True(changed("foo"))
-		wg.Done()
-		return nil
-	})
+	err := con.DefineConfig("foo",
+		cfg.DefaultValue("bar"),
+		cfg.OnChanged(func(ctx context.Context) error {
+			wg.Done()
+			return nil
+		}),
+	)
 	assert.NoError(err)
 
 	err = configSvc.Startup(ctx)
@@ -368,10 +373,11 @@ blocking.callback.configurator:
 	failing := connector.New("failing.callback.configurator")
 	failing.SetDeployment(connector.LAB)
 	failing.SetPlane(plane)
-	failing.DefineConfig("Foo")
-	failing.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-		return errors.New("downstream not found", http.StatusNotFound)
-	})
+	failing.DefineConfig("Foo",
+		cfg.OnChanged(func(ctx context.Context) error {
+			return errors.New("downstream not found", http.StatusNotFound)
+		}),
+	)
 	err = failing.Startup(ctx)
 	assert.NoError(err)
 	defer failing.Shutdown(ctx)
@@ -384,14 +390,15 @@ blocking.callback.configurator:
 	blocking := connector.New("blocking.callback.configurator")
 	blocking.SetDeployment(connector.LAB)
 	blocking.SetPlane(plane)
-	blocking.DefineConfig("Foo")
-	blocking.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-		select {
-		case <-unblock:
-		case <-ctx.Done():
-		}
-		return nil
-	})
+	blocking.DefineConfig("Foo",
+		cfg.OnChanged(func(ctx context.Context) error {
+			select {
+			case <-unblock:
+			case <-ctx.Done():
+			}
+			return nil
+		}),
+	)
 	err = blocking.Startup(ctx)
 	assert.NoError(err)
 	defer blocking.Shutdown(ctx)
@@ -417,15 +424,16 @@ blocking.callback.configurator:
 	assert.True(awaitConfig(failing, "Foo", "v2"))
 	release()
 
-	// A caller of Refresh learns of the failed callback, with its status, though it is 404
+	// A caller of Refresh learns of the failed callback, as a 500 that names the replica though the callback's is 404
 	config2.loadYAML(`
 failing.callback.configurator:
   Foo: v3
 `)
 	err = configuratorapi.NewClient(config2).Refresh(ctx)
 	if assert.Error(err) {
-		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+		assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 		assert.Contains(err.Error(), "downstream not found")
+		assert.Contains(err.Error(), failing.ID())
 	}
 }
 

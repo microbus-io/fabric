@@ -173,6 +173,14 @@ func (c *Connector) initMeter(ctx context.Context) (err error) {
 		"microbus_cache_operations",
 		"Number of operations performed on the local shard of a distributed cache",
 	)
+	c.DescribeCounter(
+		"microbus_config_rejections",
+		"Number of config values that failed validation",
+	)
+	c.DescribeGauge(
+		"microbus_config_pending_callbacks",
+		"Number of configs whose committed value its callback failed to apply",
+	)
 	return nil
 }
 
@@ -260,6 +268,10 @@ func (c *Connector) observeMetricsJustInTime(ctx context.Context) error {
 
 	uptime := max(time.Since(c.startupTime), 0)
 	_ = c.RecordGauge(ctx, "microbus_uptime_duration_seconds", uptime.Seconds())
+	c.configLock.Lock()
+	pending := len(c.configDirty)
+	c.configLock.Unlock()
+	_ = c.RecordGauge(ctx, "microbus_config_pending_callbacks", float64(pending))
 
 	if c.onObserveMetrics == nil {
 		return nil

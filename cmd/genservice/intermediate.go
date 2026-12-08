@@ -184,7 +184,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 	if m.HasCompileInputs() {
 		imports.addPaths(impDV8)
 	}
-	if len(m.Funcs) > 0 || m.HasTask() || m.HasWorkflow() || len(m.CallbackConfigs()) > 0 {
+	if len(m.Funcs) > 0 || m.HasTask() || m.HasWorkflow() {
 		imports.addPaths(impErrors)
 	}
 	if m.HasTask() || m.HasWorkflow() {

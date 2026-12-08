@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
@@ -88,7 +87,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
-	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.DefineConfig( // MARKER: TimeBudget
 		httpingressapi.TimeBudget.Name,
@@ -104,6 +102,7 @@ certificates; a bare port enables TLS only when its legacy httpingress-{port}-ce
 files are present. Port 80 is always plaintext.`),
 		cfg.DefaultValue(`8080`),
 		cfg.Validation(`str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$`),
+		cfg.OnChanged(svc.OnChangedPorts),
 	)
 	svc.DefineConfig( // MARKER: RequestMemoryLimit
 		httpingressapi.RequestMemoryLimit.Name,
@@ -119,6 +118,7 @@ Setting this config to any non-empty value causes the microservice to refuse to 
 rather than silently ignore an operator's intended posture.
 
 Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead`),
+		cfg.OnChanged(svc.OnChangedAllowedOrigins),
 	)
 	svc.DefineConfig( // MARKER: AllowedCredentialedOrigins
 		httpingressapi.AllowedCredentialedOrigins.Name,
@@ -133,6 +133,7 @@ page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that
 host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
 request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 need.`),
+		cfg.OnChanged(svc.OnChangedAllowedCredentialedOrigins),
 	)
 	svc.DefineConfig( // MARKER: AllowedUncredentialedOrigins
 		httpingressapi.AllowedUncredentialedOrigins.Name,
@@ -145,6 +146,7 @@ page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that
 host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
 request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 need.`),
+		cfg.OnChanged(svc.OnChangedAllowedUncredentialedOrigins),
 	)
 	svc.DefineConfig( // MARKER: AllowedHosts
 		httpingressapi.AllowedHosts.Name,
@@ -155,6 +157,7 @@ deployments, where the ingress refuses to start without a usable entry, and an e
 serves no hostname, only IP addresses. When empty, the ingress serves only localhost and *.localhost in LOCAL, and
 any hostname in TESTING. A scheme, port or path in an entry is ignored, and an entry that names no hostname is
 skipped with a warning.`),
+		cfg.OnChanged(svc.OnChangedAllowedHosts),
 	)
 	svc.DefineConfig( // MARKER: TrustedProxies
 		httpingressapi.TrustedProxies.Name,
@@ -165,12 +168,14 @@ read from the right, that is not listed, or to no client when none can be verifi
 to the address that connected to the ingress. Each listed proxy must append the address it observed to
 X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with
 a warning.`),
+		cfg.OnChanged(svc.OnChangedTrustedProxies),
 	)
 	svc.DefineConfig( // MARKER: PortMappings
 		httpingressapi.PortMappings.Name,
 		cfg.Description(`PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
 (internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
 microservice to refuse to start, rather than silently ignore an operator's intended posture.`),
+		cfg.OnChanged(svc.OnChangedPortMappings),
 	)
 	svc.DefineConfig( // MARKER: AllowedInternalPorts
 		httpingressapi.AllowedInternalPorts.Name,
@@ -180,12 +185,14 @@ comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234
 All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
 Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
 deployment this config is ignored and every port except :666 and :888 is reachable.`),
+		cfg.OnChanged(svc.OnChangedAllowedInternalPorts),
 	)
 	svc.DefineConfig( // MARKER: ReadTimeout
 		httpingressapi.ReadTimeout.Name,
 		cfg.Description(`ReadTimeout specifies the timeout for fully reading a request.`),
 		cfg.DefaultValue(`5m`),
 		cfg.Validation(`dur [1s,]`),
+		cfg.OnChanged(svc.OnChangedReadTimeout),
 	)
 	svc.DefineConfig( // MARKER: WriteTimeout
 		httpingressapi.WriteTimeout.Name,
@@ -193,12 +200,14 @@ deployment this config is ignored and every port except :666 and :888 is reachab
 request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.`),
 		cfg.DefaultValue(`5m20s`),
 		cfg.Validation(`dur [1s,]`),
+		cfg.OnChanged(svc.OnChangedWriteTimeout),
 	)
 	svc.DefineConfig( // MARKER: ReadHeaderTimeout
 		httpingressapi.ReadHeaderTimeout.Name,
 		cfg.Description(`ReadHeaderTimeout specifies the timeout for fully reading the header of a request.`),
 		cfg.DefaultValue(`20s`),
 		cfg.Validation(`dur [1s,]`),
+		cfg.OnChanged(svc.OnChangedReadHeaderTimeout),
 	)
 	svc.DefineConfig( // MARKER: BlockedPaths
 		httpingressapi.BlockedPaths.Name,
@@ -262,6 +271,7 @@ Extensions are specified with "*.ext" and are matched against the extension of t
 *.dll
 *.esp
 *.exe`),
+		cfg.OnChanged(svc.OnChangedBlockedPaths),
 	)
 
 	return svc
@@ -270,83 +280,6 @@ Extensions are specified with "*.ext" and are matched against the extension of t
 // doOnObserveMetrics is called when metrics are produced.
 func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 	return svc.Parallel(ctx)
-}
-
-// doOnConfigChanged is called when the config of the microservice changes.
-func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed(httpingressapi.Ports.Name) {
-		err = svc.OnChangedPorts(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.AllowedOrigins.Name) {
-		err = svc.OnChangedAllowedOrigins(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.AllowedCredentialedOrigins.Name) {
-		err = svc.OnChangedAllowedCredentialedOrigins(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.AllowedUncredentialedOrigins.Name) {
-		err = svc.OnChangedAllowedUncredentialedOrigins(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.AllowedHosts.Name) {
-		err = svc.OnChangedAllowedHosts(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.TrustedProxies.Name) {
-		err = svc.OnChangedTrustedProxies(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.PortMappings.Name) {
-		err = svc.OnChangedPortMappings(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.AllowedInternalPorts.Name) {
-		err = svc.OnChangedAllowedInternalPorts(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.ReadTimeout.Name) {
-		err = svc.OnChangedReadTimeout(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.WriteTimeout.Name) {
-		err = svc.OnChangedWriteTimeout(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.ReadHeaderTimeout.Name) {
-		err = svc.OnChangedReadHeaderTimeout(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(httpingressapi.BlockedPaths.Name) {
-		err = svc.OnChangedBlockedPaths(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	return nil
 }
 
 // TimeBudget specifies the timeout for handling a request, after it has been read.

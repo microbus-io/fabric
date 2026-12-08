@@ -24,6 +24,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/microbus-io/errors"
@@ -183,7 +184,7 @@ func TestConnector_FetchConfig(t *testing.T) {
 	mockCfg.SetDeployment(LAB) // Configs are disabled in TESTING
 	mockCfg.SetPlane(plane)
 	fooValue := "baz"
-	intValue := "$$$"
+	intValue := "6"
 	mockCfg.Subscribe("Values",
 		func(w http.ResponseWriter, r *http.Request) error {
 			w.Header().Set("Content-Type", "application/json")
@@ -202,17 +203,23 @@ func TestConnector_FetchConfig(t *testing.T) {
 	con := New("fetch.config.connector")
 	con.SetDeployment(LAB) // Configs are disabled in TESTING
 	con.SetPlane(plane)
-	err = con.DefineConfig("foo", cfg.DefaultValue("bar"))
+	var fooCalled, intCalled atomic.Int32
+	err = con.DefineConfig("foo",
+		cfg.DefaultValue("bar"),
+		cfg.OnChanged(func(ctx context.Context) error {
+			fooCalled.Add(1)
+			return nil
+		}),
+	)
 	assert.NoError(err)
-	err = con.DefineConfig("int", cfg.Validation("int"), cfg.DefaultValue("5"))
-	assert.NoError(err)
-	callbackCalled := false
-	err = con.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-		assert.True(changed("foo"))
-		assert.True(changed("int"))
-		callbackCalled = true
-		return nil
-	})
+	err = con.DefineConfig("int",
+		cfg.Validation("int"),
+		cfg.DefaultValue("5"),
+		cfg.OnChanged(func(ctx context.Context) error {
+			intCalled.Add(1)
+			return nil
+		}),
+	)
 	assert.NoError(err)
 
 	assert.Equal("bar", con.Config("foo"))
@@ -223,8 +230,9 @@ func TestConnector_FetchConfig(t *testing.T) {
 	defer con.Shutdown(ctx)
 
 	assert.Equal("baz", con.Config("foo"), "New value should be read from configurator")
-	assert.Equal("5", con.Config("int"), "Invalid value should not be accepted")
-	assert.False(callbackCalled)
+	assert.Equal("6", con.Config("int"))
+	assert.Zero(fooCalled.Load())
+	assert.Zero(intCalled.Load())
 
 	fooValue = "bam"
 	intValue = "8"
@@ -233,7 +241,15 @@ func TestConnector_FetchConfig(t *testing.T) {
 
 	assert.Equal("bam", con.Config("foo"))
 	assert.Equal("8", con.Config("int"))
-	assert.True(callbackCalled)
+	assert.Equal(int32(1), fooCalled.Load())
+	assert.Equal(int32(1), intCalled.Load())
+
+	// A refresh that changes only one config calls only its callback
+	intValue = "9"
+	_, err = mockCfg.GET(ctx, "https://fetch.config.connector:888/config-refresh")
+	assert.NoError(err)
+	assert.Equal(int32(1), fooCalled.Load())
+	assert.Equal(int32(2), intCalled.Load())
 }
 
 func TestConnector_ValidatorConfig(t *testing.T) {
@@ -291,11 +307,13 @@ func TestConnector_ValidatorConfig(t *testing.T) {
 
 	assert.Equal(`{"n":5}`, con.Config("j"), "Valid value should be accepted")
 
-	// A value passing the rule but failing the validator falls back to the default
+	// A value passing the rule but failing the validator is rejected, and the current value kept
 	jValue = `{"n":50}`
 	_, err = mockCfg.GET(ctx, "https://validator.config.connector:888/config-refresh")
-	assert.NoError(err)
-	assert.Equal(`{"n":1}`, con.Config("j"))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "n must be less than 10")
+	}
+	assert.Equal(`{"n":5}`, con.Config("j"))
 
 	jValue = `{"n":8}`
 	_, err = mockCfg.GET(ctx, "https://validator.config.connector:888/config-refresh")
@@ -418,13 +436,14 @@ func TestConnector_NoFetchInTestingApp(t *testing.T) {
 	// Connector
 	con := New("no.fetch.in.testing.app.config.connector")
 	con.SetPlane(plane)
-	err = con.DefineConfig("foo", cfg.DefaultValue("bar"))
-	assert.NoError(err)
-	callbackCalled := false
-	err = con.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-		callbackCalled = true
-		return nil
-	})
+	var callbackCalled atomic.Bool
+	err = con.DefineConfig("foo",
+		cfg.DefaultValue("bar"),
+		cfg.OnChanged(func(ctx context.Context) error {
+			callbackCalled.Store(true)
+			return nil
+		}),
+	)
 	assert.NoError(err)
 
 	err = con.Startup(ctx)
@@ -432,7 +451,7 @@ func TestConnector_NoFetchInTestingApp(t *testing.T) {
 	defer con.Shutdown(ctx)
 
 	assert.Equal("bar", con.Config("foo"))
-	assert.False(callbackCalled)
+	assert.False(callbackCalled.Load())
 }
 
 func TestConnector_CallbackWhenStarted(t *testing.T) {
@@ -442,14 +461,14 @@ func TestConnector_CallbackWhenStarted(t *testing.T) {
 
 	// Connector
 	con := New("callback.when.started.config.connector")
-	err := con.DefineConfig("foo", cfg.DefaultValue("bar"))
-	assert.NoError(err)
 	callbackCalled := 0
-	err = con.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-		callbackCalled++
-		assert.True(changed("foo"))
-		return nil
-	})
+	err := con.DefineConfig("foo",
+		cfg.DefaultValue("bar"),
+		cfg.OnChanged(func(ctx context.Context) error {
+			callbackCalled++
+			return nil
+		}),
+	)
 	assert.NoError(err)
 
 	con.SetConfig("foo", "baz")
@@ -496,15 +515,14 @@ func TestConnector_CaseSensitiveConfig(t *testing.T) {
 	con := New("case.sensitive.config.connector")
 	con.SetDeployment(LAB) // Configs are disabled in TESTING
 	con.SetPlane(plane)
-	err = con.DefineConfig("foo-config_", cfg.DefaultValue("bar"))
-	assert.NoError(err)
-	callbackCalled := false
-	err = con.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
-		assert.True(changed("foo-config_"))
-		assert.False(changed("FOO-CONFIG_"))
-		callbackCalled = true
-		return nil
-	})
+	var callbackCalled atomic.Bool
+	err = con.DefineConfig("foo-config_",
+		cfg.DefaultValue("bar"),
+		cfg.OnChanged(func(ctx context.Context) error {
+			callbackCalled.Store(true)
+			return nil
+		}),
+	)
 	assert.Expect(
 		err, nil,
 		con.Config("foo-config_"), configValue,
@@ -515,13 +533,13 @@ func TestConnector_CaseSensitiveConfig(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	assert.False(callbackCalled)
+	assert.False(callbackCalled.Load())
 
 	configValue = "baz"
 	_, err = mockCfg.GET(ctx, "https://case.sensitive.config.connector:888/config-refresh")
 	assert.Expect(
 		err, nil,
-		callbackCalled, true,
+		callbackCalled.Load(), true,
 		con.Config("foo-config_"), configValue,
 		con.Config("FOO-CONFIG_"), "",
 	)

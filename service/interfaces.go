@@ -120,17 +120,12 @@ type Identifier interface {
 	Locality() string
 }
 
-// ConfigChangedHandler handles the OnConfigChanged callback.
-type ConfigChangedHandler func(ctx context.Context, changed func(string) bool) error
-
 // Configurable are the actions used to configure the microservice.
 type Configurable interface {
 	DefineConfig(name string, options ...cfg.Option) error
 	Config(name string) (value string)
 	SetConfig(name string, value any) error
 	ResetConfig(name string) error
-
-	SetOnConfigChanged(handler ConfigChangedHandler) error
 }
 
 // Resourcer provides access to the connector's FS.

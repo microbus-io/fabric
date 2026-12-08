@@ -43,6 +43,8 @@ gains `ActivateAutomaticSubscriptions` (19). Every declaration in `definition.go
 Shutdown ends the requests in flight and the goroutines of `svc.Go` before it calls `OnShutdown` (22).
 The HTTP ingress refuses compressed request bodies (23).
 The connector no longer creates a distributed cache: a microservice that uses one creates it with `NewDistribCache` (24).
+A config's callback is registered with the config, `SetOnConfigChanged` is removed, and an invalid config value is
+rejected rather than replaced by the default (25).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -827,3 +829,35 @@ the test.
 Tell the user that a microservice without a cache no longer subscribes to the cache's routes or joins its peers, and
 that the cache's `microbus_cache_elements` and `microbus_cache_memory_bytes` gauges now carry a `cache` label, and are
 recorded when the cache joins and once a minute rather than at each scrape.
+
+### 25. Register Config Callbacks Per Config (Grep-Guided)
+
+A config's callback is now registered with the config, with the `cfg.OnChanged` option, and `SetOnConfigChanged` is
+removed from the connector and from the `service` interfaces, with `service.ConfigChangedHandler`. Phase 1's
+`genservice` rewrites the generated registration, so only hand-written code needs an edit. Find it:
+
+```bash
+grep -rn --include='*.go' --exclude-dir=vendor -e 'SetOnConfigChanged' -e 'ConfigChangedHandler' . \
+  | grep -v '/intermediate.go:'
+```
+
+Rewrite each call as `cfg.OnChanged(fn)` options on the `DefineConfig` calls of the configs its handler covered, where
+`fn` is `func(ctx context.Context) error`. A handler that checked `changed("A")` for one config becomes that config's
+callback. A handler for several configs is registered with each of them: it then runs once for each of them that
+changed, in the order of their names, so it must tolerate running more than once for one refresh, and it reads the
+values it needs with the getters rather than asking which configs changed. A handler that acted only when two configs
+changed together has no direct equivalent: stop and ask the user how it should behave. A type that implemented the
+`service.Configurable` interface drops its `SetOnConfigChanged` method. If nothing matches, there is nothing to edit.
+
+Tell the user about the changes in behavior, which need no edit:
+
+- **An invalid config value is rejected, not replaced by the default.** A deployment whose configs hold a value that
+  fails validation started on the default before, and now refuses to start, naming every invalid value. A refresh
+  that brings one is rejected whole, and the microservice keeps its current values. Check the deployed configs before
+  rolling out, for example by starting the new version in a staging environment first.
+- **A failed config callback is called again** at every refresh, with the value committed, until it succeeds, and the
+  refresh's error names the microservice, its replica and each config whose callback failed.
+- **Each config callback is measured on its own**: its samples of `microbus_callback_duration_seconds` are named
+  `OnChanged<Name>` rather than `OnConfigChanged`. Two metrics are new: `microbus_config_rejections`, the values that
+  failed validation by config, and `microbus_config_pending_callbacks`, the configs whose callback has not yet applied
+  their value.

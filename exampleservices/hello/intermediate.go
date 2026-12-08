@@ -85,7 +85,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
-	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: Hello
 		helloapi.Hello.Name, svc.Hello,
@@ -148,11 +147,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 // doOnObserveMetrics is called when metrics are produced.
 func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 	return svc.Parallel(ctx)
-}
-
-// doOnConfigChanged is called when the config of the microservice changes.
-func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	return nil
 }
 
 // Greeting to use.

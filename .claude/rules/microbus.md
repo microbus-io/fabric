@@ -360,6 +360,15 @@ Add the HTTP egress proxy to the main app in `main/main.go`, if not already adde
   }
   ```
 
+### Config Callbacks
+
+A config's value is validated before it is committed. At startup an invalid value fails `Startup`, and a refresh that
+brings one is rejected whole, keeping the current values. Put every check of a value in its validation (a `Validation`
+rule, or a struct type with `dv8` tags or a `Validate` method), not in its callback. An `OnChanged<Name>` callback
+applies a value that passed validation, reading it with the config's getter, and returns an error only when the
+environment is not ready for it, such as a port in use. A callback that fails is called again at every refresh, which
+can be 20 minutes apart, so a microservice that must recover sooner retries on its own.
+
 ### Recording Metrics
 
 Use `svc.IncrementMyMetric(ctx, delta)` for counters and `svc.RecordMyMetric(ctx, value)` for gauges and histograms. The method names are generated from the metric name defined in the manifest.

@@ -57,6 +57,40 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 	t.Skip("requires an SMTP daemon")
 }
 
+// TestSMTPIngress_RestartAgainstShutdown pins that a config callback that runs after OnShutdown does not start the
+// daemon again, and that stopping without a daemon does not panic.
+func TestSMTPIngress_RestartAgainstShutdown(t *testing.T) {
+	// No parallel - go-guerrilla registers the processor process-wide
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	listener, err := net.Listen("tcp", ":0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+
+	svc := NewService()
+	svc.SetPort(port)
+	err = svc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	err = svc.Shutdown(ctx)
+	assert.NoError(err)
+	assert.Nil(svc.daemon)
+
+	// A callback after OnShutdown does not start the daemon
+	err = svc.OnChangedPort(ctx)
+	assert.NoError(err)
+	assert.Nil(svc.daemon)
+
+	// Stopping without a daemon does nothing
+	err = svc.OnShutdown(ctx)
+	assert.NoError(err)
+}
+
 func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 	t.Parallel()
 	ctx := t.Context()

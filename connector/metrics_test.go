@@ -182,7 +182,7 @@ func TestConnector_StandardMetrics(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	assert.Len(con.metricInstruments, 10)
+	assert.Len(con.metricInstruments, 12)
 	assert.NotNil(con.metricInstruments["microbus_callback_duration_seconds"])
 	assert.NotNil(con.metricInstruments["microbus_server_request_duration_seconds"])
 	assert.NotNil(con.metricInstruments["microbus_server_response_body_bytes"])
@@ -193,6 +193,8 @@ func TestConnector_StandardMetrics(t *testing.T) {
 	assert.NotNil(con.metricInstruments["microbus_cache_memory_bytes"])
 	assert.NotNil(con.metricInstruments["microbus_cache_elements"])
 	assert.NotNil(con.metricInstruments["microbus_cache_operations"])
+	assert.NotNil(con.metricInstruments["microbus_config_rejections"])
+	assert.NotNil(con.metricInstruments["microbus_config_pending_callbacks"])
 }
 
 func TestConnector_InferUnit(t *testing.T) {

@@ -69,18 +69,25 @@ The SMTP ingress microservice listens for incoming emails and fires correspondin
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
-	daemon *guerrilla.Daemon
-	mux    sync.Mutex
+	daemon  *guerrilla.Daemon
+	stopped bool
+	mux     sync.Mutex
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	svc.mux.Lock()
+	defer svc.mux.Unlock()
+	svc.stopped = false
 	err = svc.startDaemon(ctx)
 	return errors.Trace(err)
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	svc.mux.Lock()
+	defer svc.mux.Unlock()
+	svc.stopped = true
 	svc.stopDaemon(ctx)
 	return nil
 }
@@ -202,22 +209,29 @@ func (svc *Service) startDaemon(ctx context.Context) (err error) {
 
 	err = svc.daemon.Start()
 	if err != nil {
+		svc.daemon.Shutdown() // Stops the backend workers it may have started
+		svc.daemon = nil
 		return errors.Trace(err)
 	}
 	return nil
 }
 
-// stopDaemon stops the email daemon.
+// stopDaemon stops the email daemon, if it is running.
 func (svc *Service) stopDaemon(_ context.Context) (err error) {
-	svc.daemon.Shutdown()
-	svc.daemon = nil
+	if svc.daemon != nil {
+		svc.daemon.Shutdown()
+		svc.daemon = nil
+	}
 	return nil
 }
 
-// restartDaemon refreshes the config of the email daemon.
+// restartDaemon refreshes the config of the email daemon, unless the microservice has shut it down.
 func (svc *Service) restartDaemon(ctx context.Context) (err error) {
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
+	if svc.stopped {
+		return nil
+	}
 	svc.stopDaemon(ctx)
 	err = svc.startDaemon(ctx)
 	return errors.Trace(err)

@@ -121,9 +121,10 @@ type Connector struct {
 	postRequestData           *lru.Cache[string, string]
 	localResponder            *lru.Cache[string, string]
 
-	configs         map[string]*cfg.Config
-	configLock      sync.Mutex
-	onConfigChanged service.ConfigChangedHandler
+	configs     map[string]*cfg.Config
+	configDirty map[string]bool // Guarded by configLock
+	configLock  sync.Mutex
+	refreshLock chan struct{}
 
 	// logger is atomic because request handlers read it concurrently with Shutdown's termLogger, including
 	// via in-process short-circuit deliveries from a peer connector that is shutting down at the same time.
@@ -154,6 +155,8 @@ func NewConnector() *Connector {
 	c := &Connector{
 		id:                idPrefix + strings.ToLower(utils.RandomIdentifier(10)),
 		configs:           map[string]*cfg.Config{},
+		configDirty:       map[string]bool{},
+		refreshLock:       make(chan struct{}, 1),
 		networkRoundtrip:  300 * time.Millisecond,
 		defaultTimeBudget: 20 * time.Second,
 		maxTimeBudget:     15 * time.Minute,

@@ -80,12 +80,13 @@ itself before it shuts its server down. `http.Server` closes only the listeners 
 runs on a goroutine of its own, so a server stopped right after it started would otherwise keep its port bound until
 that goroutine ran, and an immediate restart would fail to bind it (`TestHTTPIngress_StopReleasesPorts`).
 
-The connector commits a new value before it invokes the change callback, and does not invoke the callback again for a
-value it already holds, so a port that fails because it is still in use would otherwise stay down after it frees up.
-`retryHTTPServers` applies the configs again in the background, every second and backing off to every 30 seconds,
-until every port listens or the microservice shuts down. Each attempt reads the current configs, so a newer change
-replaces the target. Startup still fails when a port cannot be bound (`TestHTTPIngress_PortInUse`): there are no
-working listeners to protect yet, and the platform's restart is the retry.
+The connector commits a new value before it invokes the change callback, and calls a callback that failed again only
+at the next refresh, which can be 20 minutes later, so a port that fails because it is still in use would stay down that
+long after it frees up. `retryHTTPServers` applies the configs again in the background, every second and backing off
+to every 30 seconds, until every port listens or the microservice shuts down; the connector's retry is a backstop. Each
+attempt reads the current configs, so a newer change replaces the target. Startup still fails when a port cannot be
+bound (`TestHTTPIngress_PortInUse`): there are no working listeners to protect yet, and the platform's restart is the
+retry.
 
 `SecureRedirect` reads whether `:443` is actually listening with TLS, not whether the config asks for it, so `:80`
 does not redirect to a `:443` that failed to bind.
@@ -149,8 +150,8 @@ to `:443` (Cloudflare's "Full (strict)" mode), or not to serve TLS on the ingres
 The `Ports` config has a `str` validation rule that accepts exactly the values `parsePorts` accepts, so a value that
 passes validation never fails in the change callback. `TestHttpingress_PortsValidation` compares the two on edge
 cases and on random strings, so a change to either one must be made in both. A value that fails validation is
-handled by the connector's uniform rule: a refresh logs a warning and applies the default, and startup does the same
-rather than refusing to start. A port listed more than once is a single listener, with TLS if any of its entries asks
+handled by the connector's uniform rule: a refresh that holds it is rejected whole, and startup refuses to start. A port
+listed more than once is a single listener, with TLS if any of its entries asks
 for it, because a duplicate is redundant rather than contradictory.
 
 The rule is a regular expression rather than a structured config value (`[]PortSpec`) because of the compatibility
@@ -251,8 +252,9 @@ A live change cannot fail (see below), so an empty value applied while running s
 IP addresses, and logs an error: the ingress fails closed, with requests refused with `421`, rather than open.
 
 The callback that applies `AllowedHosts` never fails. The connector commits a value that passes validation before it
-invokes the callback, and only logs the callback's error, so a callback that rejected a value on a live update would
-leave the old policy active while the config reports the new one, and the next restart would then refuse the value.
+invokes the callback, and a callback's error only reports it and calls it again at the next refresh, so a callback
+that rejected a value on a live update would leave the old policy active while the config reports the new one, and the
+next restart would then refuse the value.
 Instead, an entry's scheme, port and path are dropped, since only its hostname counts, and an entry that still names no
 hostname is skipped with a warning while the others apply. A refresh and a restart build the same policy from the same
 value, and an operator who tightens the list gets it tightened, less the bad entry. Only a value with no entries takes

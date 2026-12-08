@@ -850,6 +850,52 @@ configurator that answers with an error is a different failure and keeps its own
 decode is a third. The log is not rate limited: one line per microservice per attempt, a second apart, is the signal
 an operator needs while the configurator is down.
 
+### A refresh validates its revision whole and retries failed callbacks
+
+A value is validated before it is committed, and a value that fails is rejected, not replaced by the default. At
+startup, `Startup` fails with an error that names every rejected config. What is validated is the value selected for
+each config, the one given or the default when none is, so a required config whose default its validator rejects starts
+once a valid value is given. On refresh, a revision with any invalid value commits nothing: the microservice keeps its
+current values, which passed validation when they were committed, and the refresh reports every rejection. Committing
+the valid values beside the kept ones would run a mix that nobody approved together. Validation is pure, so it decides
+the same on every replica, and nothing was applied that would need undoing. Replacing an invalid value with the default,
+as the connector once did, ran the microservice on a value nobody chose, which the configurator never heard of, and
+turned a check meant to fail closed into a quiet change of posture. The cost is that one bad value holds back the
+microservice's other changes until it is fixed, and that a deployment holding an invalid value refuses to start.
+
+A config's callback is registered with the config (`cfg.OnChanged`), so the connector knows which one failed. A refresh
+calls the callbacks of the configs that changed and of those whose callback failed before (`configDirty`), one at a time
+in the order of their names, each inside `CatchPanic` and with a sample of its own in
+`microbus_callback_duration_seconds`, named `OnChanged<Name>`. A failure stops no other callback. A config whose
+callback failed stays dirty, and its callback is called again at every refresh, with the committed value, until it
+succeeds, also when the refresh's revision is rejected. The refresh reports each rejection, each failed callback and
+each skipped one in a single error with status `500` that names the hostname and instance ID: the multicast's error path
+rebuilds the error from the response's body and drops its headers, the dirty set is per replica, and a callback's own
+`404` must not pass for an ack timeout. `microbus_config_rejections` counts the rejections by config, and
+`microbus_config_pending_callbacks` is the dirty set's size. `Startup` clears the dirty set, since `OnStartup` applies
+every value.
+
+One refresh runs at a time, behind `refreshLock`, a channel of capacity one held from the fetch through the callbacks,
+so the commits and callbacks of two refreshes do not interleave and a callback never runs twice at once. A refresh
+waiting for it gives up when its request's context ends, with an error saying that a refresh is still running, which
+tells the configurator which replica is stuck. The startup refresh takes the lock too, and the lock belongs to the
+connector, not to a lifetime, so a restart in place waits for a callback of the previous lifetime that is still running,
+and fails its startup if the callback outlasts the startup budget. The revision is committed under one hold of
+`configLock`, so a getter never sees part of it. Running the callbacks on a goroutine of their own, so that a stuck
+callback could not hold back later commits, was considered and dropped: the configurator does not wait on a
+microservice's refresh, and a stuck callback holds back only the refreshes of its own microservice, each of which
+reports it.
+
+A refresh is live while the runtime context it began under is not done. Once it is not, the refresh commits nothing, and
+the callbacks it has not called yet are skipped and reported. A refresh is a request on an automatic control
+subscription, so shutdown drains it with the other requests and cancels it before `OnShutdown`, and a config callback
+does not overlap `OnShutdown`, within the bound of that drain. The runtime context decides rather than the phase,
+because a restart in place reuses the connector: a refresh of the previous lifetime that is still waiting or running
+would see the next lifetime's phase, while its own runtime context is cancelled, so it cannot commit, call a callback or
+touch the dirty set of the next lifetime.
+
+`SetConfig`, which only TESTING allows once started, calls the config's own callback when the value changes.
+
 ### Configurator is disabled in TESTING
 
 `refreshConfig` skips the call to `configurator.core` when `deployment == TESTING` and uses YAML defaults plus values set via `SetConfig`. Tests that want to override config call `SetConfig` / `ResetConfig` directly; outside of TESTING those calls error out.

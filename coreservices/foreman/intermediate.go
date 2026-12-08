@@ -88,7 +88,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
-	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
@@ -311,11 +310,6 @@ file shard.`),
 // doOnObserveMetrics is called when metrics are produced.
 func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 	return svc.Parallel(ctx)
-}
-
-// doOnConfigChanged is called when the config of the microservice changes.
-func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	return nil
 }
 
 // marshalFunction handles marshaling for functional endpoints.

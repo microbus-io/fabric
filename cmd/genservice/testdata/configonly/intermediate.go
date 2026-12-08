@@ -63,7 +63,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
-	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.DescribeHistogram("configonly_reconcile_duration", `ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
 is the only thing in this fixture that requires the time import in the generated recorder.`, []float64{0.1, 0.5, 1, 5}) // MARKER: ReconcileDuration
@@ -78,6 +77,7 @@ is the only thing in this fixture that requires the time import in the generated
 		cfg.Description(`DenyList is a multi-line config default; changes fire OnChangedDenyList.`),
 		cfg.DefaultValue(`/admin
 /.git`),
+		cfg.OnChanged(svc.OnChangedDenyList),
 	)
 	svc.DefineConfig( // MARKER: Retry
 		configonlyapi.Retry.Name,
@@ -101,17 +101,6 @@ and the qualification of the value type into the service package.`),
 // doOnObserveMetrics is called when metrics are produced.
 func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 	return svc.Parallel(ctx)
-}
-
-// doOnConfigChanged is called when the config of the microservice changes.
-func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed(configonlyapi.DenyList.Name) {
-		err = svc.OnChangedDenyList(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	return nil
 }
 
 // ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type

@@ -31,6 +31,7 @@ type Config struct {
 	Validation   string
 	Validator    func(ctx context.Context, value string) error
 	Secret       bool
+	OnChanged    func(ctx context.Context) error
 
 	Set   bool
 	Value string

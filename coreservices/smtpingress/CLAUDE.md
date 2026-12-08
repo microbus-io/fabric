@@ -33,3 +33,11 @@ there are no consumers, so the message is accepted with `250`.
 
 Retrying after a handler failed re-delivers the message to every handler, including those that already succeeded, so
 handlers must tolerate duplicates.
+
+### A restart does not outlive the shutdown
+
+The config callbacks restart the daemon under `mux`, and `OnShutdown` takes `mux` and marks the daemon stopped, so a
+callback that runs after it returns without starting a daemon that nothing would stop. The connector cancels a refresh
+before `OnShutdown`, but a callback that does not return once its context is cancelled can outlast the drain. A daemon
+that fails to start is shut down at once, since go-guerrilla may have started its backend workers before a listener
+failed, and is not kept, so `stopDaemon` stops one only if there is one (`TestSMTPIngress_RestartAgainstShutdown`).

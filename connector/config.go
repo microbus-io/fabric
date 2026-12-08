@@ -19,10 +19,12 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,18 +32,8 @@ import (
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
-	"github.com/microbus-io/fabric/service"
 	"go.yaml.in/yaml/v3"
 )
-
-// SetOnConfigChanged sets the function to be called when a new config was received from the configurator.
-func (c *Connector) SetOnConfigChanged(handler service.ConfigChangedHandler) error {
-	if !c.isPhase(shutDown) {
-		return c.captureInitErr(errors.New("already started"))
-	}
-	c.onConfigChanged = handler
-	return nil
-}
 
 // DefineConfig defines a property used to configure the microservice.
 // Properties must be defined before the service starts.
@@ -160,30 +152,9 @@ func (c *Connector) SetConfig(name string, value any) error {
 	config.Set = true
 	c.configLock.Unlock()
 
-	// Call the callback function, if provided
-	if c.isPhase(startedUp) && changed && c.onConfigChanged != nil {
-		startTime := time.Now()
-		err := errors.CatchPanic(func() error {
-			return c.onConfigChanged(
-				c.Lifetime(),
-				func(n string) bool {
-					return strings.EqualFold(n, name)
-				},
-			)
-		})
-		_ = c.RecordHistogram(
-			c.Lifetime(),
-			"microbus_callback_duration_seconds",
-			time.Since(startTime).Seconds(),
-			"name", "OnConfigChanged",
-			"type", "config",
-			"error", func() string {
-				if err != nil {
-					return "ERROR"
-				}
-				return "OK"
-			}(),
-		)
+	// Call the config's callback, if it has one
+	if c.isPhase(startedUp) && changed && config.OnChanged != nil {
+		err := c.callOnChanged(c.Lifetime(), config)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -217,140 +188,226 @@ func (c *Connector) logConfigs(ctx context.Context) {
 	}
 }
 
-// refreshConfig contacts the configurator microservices to fetch values for the config properties.
+// refreshConfig fetches the values of the config properties, validates every one of them before it commits any, and,
+// when callback is true, calls the callbacks of the configs that changed and of those whose callback failed before.
+// One refresh runs at a time. A refresh is live while the runtime context it began under is not done, and once it is
+// not, the refresh commits nothing and calls no further callback.
 func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error) {
 	if !c.isPhase(startedUp, startingUp) {
 		return errors.New("not started")
 	}
-	var fetchedValues map[string]string
-	if c.deployment == TESTING {
-		fetchedValues = map[string]string{} // Do not read configs from files
-		c.LogDebug(ctx, "Configurator disabled while testing")
-		c.configLock.Lock()
-		for _, config := range c.configs {
-			if config.Set {
-				fetchedValues[config.Name] = config.Value
-			}
-			if _, ok := fetchedValues[config.Name]; !ok {
-				fetchedValues[config.Name] = config.Value
-			}
-		}
-		count := len(c.configs)
-		c.configLock.Unlock()
-		if count == 0 {
-			return nil
-		}
-	} else {
-		fetchedValues, err = c.readConfigFile(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-		c.configLock.Lock()
-		var req struct {
-			Names []string `json:"names"`
-		}
-		for _, config := range c.configs {
-			req.Names = append(req.Names, config.Name)
-		}
-		count := len(c.configs)
-		c.configLock.Unlock()
-		if count == 0 {
-			return nil
-		}
-		c.LogDebug(ctx, "Requesting config values",
-			"names", strings.Join(req.Names, " "),
-		)
-		response, err := c.Request(
-			ctx,
-			pub.POST("https://configurator.core:888/values"),
-			pub.Body(req),
-		)
-		if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
-			return errors.New("no response from configurator", err, http.StatusServiceUnavailable)
-		}
-		if err != nil {
-			return errors.New("fetching config", err)
-		}
-		var responseObj struct {
-			Values map[string]string `json:"values"`
-		}
-		err = json.NewDecoder(response.Body).Decode(&responseObj)
-		if err != nil {
-			return errors.New("decoding config", err)
-		}
-		maps.Copy(fetchedValues, responseObj.Values)
+	runtimeCtx := c.runtime()
+	live := func() bool {
+		return runtimeCtx.Err() == nil
 	}
 
-	// Snapshot the configs; all fields except Value and Set are immutable once the connector starts.
-	// Validation runs outside the lock because the validator function may execute user code.
+	// Run one refresh at a time
+	select {
+	case c.refreshLock <- struct{}{}:
+	case <-ctx.Done():
+		return errors.New("config refresh of '%s' replica '%s' gave up waiting for a refresh that is still running",
+			c.hostname, c.id,
+			http.StatusInternalServerError,
+		)
+	}
+	defer func() { <-c.refreshLock }()
+	err = ctx.Err()
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if !live() {
+		return errors.New("not started")
+	}
+	if !callback {
+		// The startup applies every value, so no callback is pending
+		c.configLock.Lock()
+		clear(c.configDirty)
+		c.configLock.Unlock()
+	}
+
+	fetchedValues, err := c.fetchConfigValues(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if fetchedValues == nil {
+		return nil
+	}
+
+	// Validate every value before committing any. Validation runs outside the lock because the validator function
+	// may execute user code. All fields of a config except Value and Set are immutable once the connector starts.
 	c.configLock.Lock()
-	configs := make([]*cfg.Config, 0, len(c.configs))
-	for _, config := range c.configs {
-		configs = append(configs, config)
-	}
+	configs := slices.SortedFunc(maps.Values(c.configs), func(a, b *cfg.Config) int {
+		return strings.Compare(a.Name, b.Name)
+	})
 	c.configLock.Unlock()
-
-	changed := map[string]bool{}
+	values := make(map[string]string, len(configs))
+	var rejections []string
 	for _, config := range configs {
-		valueToSet := config.DefaultValue
+		value := config.DefaultValue
 		if fetchedValue, ok := fetchedValues[config.Name]; ok {
-			err := c.validateConfigValue(ctx, config, fetchedValue)
-			if err == nil {
-				valueToSet = fetchedValue
-			} else {
-				c.LogWarn(ctx, "Invalid config value",
+			value = fetchedValue
+		}
+		err := c.validateConfigValue(ctx, config, value)
+		if err != nil {
+			rejections = append(rejections, fmt.Sprintf("invalid value '%s' of config '%s': %s",
+				c.printableConfigValue(value, config.Secret), config.Name, err.Error()))
+			_ = c.IncrementCounter(ctx, "microbus_config_rejections", 1, "config", config.Name)
+			continue
+		}
+		values[config.Name] = value
+	}
+	if len(rejections) > 0 && !callback {
+		return errors.New("%s", strings.Join(rejections, "; "))
+	}
+
+	// Commit the revision whole, or not at all
+	var changed []string
+	if len(rejections) == 0 {
+		c.configLock.Lock()
+		if !live() {
+			c.configLock.Unlock()
+			return errors.New("not started")
+		}
+		for _, config := range configs {
+			if config.Value != values[config.Name] {
+				config.Value = values[config.Name]
+				changed = append(changed, config.Name)
+				c.LogInfo(ctx, "Config updated",
 					"name", config.Name,
-					"value", c.printableConfigValue(fetchedValue, config.Secret),
-					"error", err,
+					"value", c.printableConfigValue(config.Value, config.Secret),
 				)
 			}
 		}
-		err := c.validateConfigValue(ctx, config, valueToSet)
+		c.configLock.Unlock()
+	}
+	if !callback {
+		return nil
+	}
+
+	// Call the callbacks of the configs that changed and of those whose callback failed before
+	dispatch := map[string]bool{}
+	c.configLock.Lock()
+	maps.Copy(dispatch, c.configDirty)
+	c.configLock.Unlock()
+	for _, name := range changed {
+		dispatch[name] = true
+	}
+	var failures, skipped []string
+	for _, config := range configs {
+		if !dispatch[config.Name] || config.OnChanged == nil {
+			continue
+		}
+		if !live() {
+			skipped = append(skipped, config.Name)
+			continue
+		}
+		err := c.callOnChanged(ctx, config)
 		if err != nil {
-			return errors.New("invalid value '%s' of config '%s'", c.printableConfigValue(valueToSet, config.Secret), config.Name, err)
+			failures = append(failures, fmt.Sprintf("callback of config '%s' failed: %s", config.Name, err.Error()))
 		}
 		c.configLock.Lock()
-		if valueToSet != config.Value {
-			changed[config.Name] = true
-			config.Value = valueToSet
-			c.LogInfo(ctx, "Config updated",
-				"name", config.Name,
-				"value", c.printableConfigValue(valueToSet, config.Secret),
-			)
+		if live() {
+			if err != nil {
+				c.configDirty[config.Name] = true
+			} else {
+				delete(c.configDirty, config.Name)
+			}
 		}
 		c.configLock.Unlock()
 	}
 
-	// Call the callback function, if provided
-	if callback && len(changed) > 0 && c.onConfigChanged != nil {
-		startTime := time.Now()
-		err := errors.CatchPanic(func() error {
-			return c.onConfigChanged(
-				ctx,
-				func(name string) bool {
-					return changed[name]
-				},
-			)
-		})
-		_ = c.RecordHistogram(
-			ctx,
-			"microbus_callback_duration_seconds",
-			time.Since(startTime).Seconds(),
-			"name", "OnConfigChanged",
-			"type", "config",
-			"error", func() string {
-				if err != nil {
-					return "ERROR"
-				}
-				return "OK"
-			}(),
-		)
-		if err != nil {
-			return errors.Trace(err)
+	// Report every problem in one error
+	if len(rejections) == 0 && len(failures) == 0 && len(skipped) == 0 {
+		return nil
+	}
+	problems := slices.Concat(rejections, failures)
+	if len(skipped) > 0 {
+		problems = append(problems, fmt.Sprintf("callbacks of configs '%s' skipped while shutting down",
+			strings.Join(skipped, "', '")))
+	}
+	return errors.New("refreshing the configs of '%s' replica '%s': %s",
+		c.hostname, c.id, strings.Join(problems, "; "),
+		http.StatusInternalServerError,
+	)
+}
+
+// callOnChanged calls the callback of the config and records its duration.
+func (c *Connector) callOnChanged(ctx context.Context, config *cfg.Config) (err error) {
+	startTime := time.Now()
+	err = errors.CatchPanic(func() error {
+		return config.OnChanged(ctx)
+	})
+	_ = c.RecordHistogram(
+		ctx,
+		"microbus_callback_duration_seconds",
+		time.Since(startTime).Seconds(),
+		"name", "OnChanged"+config.Name,
+		"type", "config",
+		"error", func() string {
+			if err != nil {
+				return "ERROR"
+			}
+			return "OK"
+		}(),
+	)
+	return err // No trace
+}
+
+// fetchConfigValues fetches the values of the config properties from the configurator, or from the values set in
+// TESTING. It returns nil when the microservice defines no config properties.
+func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]string, err error) {
+	if c.deployment == TESTING {
+		c.LogDebug(ctx, "Configurator disabled while testing")
+		c.configLock.Lock()
+		defer c.configLock.Unlock()
+		if len(c.configs) == 0 {
+			return nil, nil
 		}
+		values = map[string]string{} // Do not read configs from files
+		for _, config := range c.configs {
+			values[config.Name] = config.Value
+		}
+		return values, nil
 	}
 
-	return nil
+	values, err = c.readConfigFile(ctx)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	c.configLock.Lock()
+	var req struct {
+		Names []string `json:"names"`
+	}
+	for _, config := range c.configs {
+		req.Names = append(req.Names, config.Name)
+	}
+	c.configLock.Unlock()
+	if len(req.Names) == 0 {
+		return nil, nil
+	}
+	c.LogDebug(ctx, "Requesting config values",
+		"names", strings.Join(req.Names, " "),
+	)
+	response, err := c.Request(
+		ctx,
+		pub.POST("https://configurator.core:888/values"),
+		pub.Body(req),
+	)
+	if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
+		return nil, errors.New("no response from configurator", err, http.StatusServiceUnavailable)
+	}
+	if err != nil {
+		return nil, errors.New("fetching config", err)
+	}
+	var responseObj struct {
+		Values map[string]string `json:"values"`
+	}
+	err = json.NewDecoder(response.Body).Decode(&responseObj)
+	if err != nil {
+		return nil, errors.New("decoding config", err)
+	}
+	maps.Copy(values, responseObj.Values)
+	return values, nil
 }
 
 // printableConfigValue prints up to 40 returns up to 40 characters of the value of the config.

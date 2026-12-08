@@ -101,3 +101,18 @@ func Validator(fn func(ctx context.Context, value string) error) Option {
 		return nil
 	}
 }
+
+/*
+OnChanged sets the function to call when the value of the config property changes, once the microservice is started.
+The function applies the new value, which it reads with the config's getter, and returns an error if it fails to
+apply it, such as when a port is in use. The value has passed validation by then, so the function does not judge it.
+A function that fails is called again on every refresh until it succeeds. One function may be set on several config
+properties, in which case it is called once for each of them that changes. It is typically wired by code-generated
+intermediates rather than by hand.
+*/
+func OnChanged(fn func(ctx context.Context) error) Option {
+	return func(c *Config) error {
+		c.OnChanged = fn
+		return nil
+	}
+}

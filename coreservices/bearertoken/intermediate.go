@@ -83,7 +83,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
-	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
@@ -117,11 +116,13 @@ sent the request, and must not trust it longer unless a later response renews it
 		bearertokenapi.PrivateKey.Name,
 		cfg.Description(`PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.`),
 		cfg.Secret(),
+		cfg.OnChanged(svc.OnChangedPrivateKey),
 	)
 	svc.DefineConfig( // MARKER: AltPrivateKey
 		bearertokenapi.AltPrivateKey.Name,
 		cfg.Description(`AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.`),
 		cfg.Secret(),
+		cfg.OnChanged(svc.OnChangedAltPrivateKey),
 	)
 	svc.DefineConfig( // MARKER: JWKSMaxAge
 		bearertokenapi.JWKSMaxAge.Name,
@@ -136,23 +137,6 @@ sent the request, and must not trust it longer unless a later response renews it
 // doOnObserveMetrics is called when metrics are produced.
 func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 	return svc.Parallel(ctx)
-}
-
-// doOnConfigChanged is called when the config of the microservice changes.
-func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed(bearertokenapi.PrivateKey.Name) {
-		err = svc.OnChangedPrivateKey(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	if changed(bearertokenapi.AltPrivateKey.Name) {
-		err = svc.OnChangedAltPrivateKey(ctx)
-		if err != nil {
-			return errors.Trace(err)
-		}
-	}
-	return nil
 }
 
 // marshalFunction handles marshaling for functional endpoints.
