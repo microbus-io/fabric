@@ -91,7 +91,13 @@ declared names rather than rebuilding them from the feature's.
 A feature's name is checked before anything else: every `var X = define.<Kind>` must be an exported identifier. It
 names the handler, the `MARKER`, and the `define` var that generated code in the service package refers to (e.g.
 `sub.At(svcapi.X.Method, ...)`), so it is PascalCase like every feature the scaffolding creates. The rule covers every
-kind, also those whose generated code would compile unexported, such as a ticker, for one convention.
+kind, also those whose generated code would compile unexported, such as a ticker, for one convention. Right after it,
+the declaration's `Name` field must be a string literal equal to the var's name (the `define` package's `CLAUDE.md`
+explains the field). genservice only checks it, and never writes it into `definition.go`. Generated code never
+writes a feature's name as a string: it names each feature by `svcapi.X.Name` wherever it registers, reads or sets
+it (`Subscribe`, `StartTicker`, `DefineConfig`, the config getters and setters, the `changed` checks of the config
+callbacks, and the graph of a workflow's mock and its scaffold in `service.go`), and the generated hook names its
+subscription `X.Name` after the source event.
 
 ### Durations are strings
 

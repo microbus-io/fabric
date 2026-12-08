@@ -111,74 +111,74 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Plain
-		"Plain", svc.doPlain,
+		weirdapi.Plain.Name, svc.doPlain,
 		sub.At(weirdapi.Plain.Method, weirdapi.Plain.Route),
 		sub.Description(`Plain is a baseline function on the safe trust segment.`),
 		sub.TimeBudget(30*time.Second),
 		sub.Function(weirdapi.PlainIn{}, weirdapi.PlainOut{}),
 	)
 	svc.Subscribe( // MARKER: PathArg
-		"PathArg", svc.doPathArg,
+		weirdapi.PathArg.Name, svc.doPathArg,
 		sub.At(weirdapi.PathArg.Method, weirdapi.PathArg.Route),
 		sub.Description(`PathArg accepts a path argument.`),
 		sub.Function(weirdapi.PathArgIn{}, weirdapi.PathArgOut{}),
 	)
 	svc.Subscribe( // MARKER: GreedyArg
-		"GreedyArg", svc.doGreedyArg,
+		weirdapi.GreedyArg.Name, svc.doGreedyArg,
 		sub.At(weirdapi.GreedyArg.Method, weirdapi.GreedyArg.Route),
 		sub.Description(`GreedyArg accepts a greedy tail path argument.`),
 		sub.Function(weirdapi.GreedyArgIn{}, weirdapi.GreedyArgOut{}),
 	)
 	svc.Subscribe( // MARKER: PeriodInPath
-		"PeriodInPath", svc.doPeriodInPath,
+		weirdapi.PeriodInPath.Name, svc.doPeriodInPath,
 		sub.At(weirdapi.PeriodInPath.Method, weirdapi.PeriodInPath.Route),
 		sub.Description(`PeriodInPath has a period inside its path segment.`),
 		sub.Function(weirdapi.PeriodInPathIn{}, weirdapi.PeriodInPathOut{}),
 	)
 	svc.Subscribe( // MARKER: AnyMethod
-		"AnyMethod", svc.doAnyMethod,
+		weirdapi.AnyMethod.Name, svc.doAnyMethod,
 		sub.At(weirdapi.AnyMethod.Method, weirdapi.AnyMethod.Route),
 		sub.Description(`AnyMethod accepts any HTTP method.`),
 		sub.Function(weirdapi.AnyMethodIn{}, weirdapi.AnyMethodOut{}),
 	)
 	svc.Subscribe( // MARKER: InternalPort
-		"InternalPort", svc.doInternalPort,
+		weirdapi.InternalPort.Name, svc.doInternalPort,
 		sub.At(weirdapi.InternalPort.Method, weirdapi.InternalPort.Route),
 		sub.Description(`InternalPort is on the :444 internal port.`),
 		sub.Function(weirdapi.InternalPortIn{}, weirdapi.InternalPortOut{}),
 	)
 	svc.Subscribe( // MARKER: TrustRoot
-		"TrustRoot", svc.doTrustRoot,
+		weirdapi.TrustRoot.Name, svc.doTrustRoot,
 		sub.At(weirdapi.TrustRoot.Method, weirdapi.TrustRoot.Route),
 		sub.Description(`TrustRoot is the trust-root :666 endpoint.`),
 		sub.Function(weirdapi.TrustRootIn{}, weirdapi.TrustRootOut{}),
 	)
 	svc.Subscribe( // MARKER: SlashHostRoot
-		"SlashHostRoot", svc.doSlashHostRoot,
+		weirdapi.SlashHostRoot.Name, svc.doSlashHostRoot,
 		sub.At(weirdapi.SlashHostRoot.Method, weirdapi.SlashHostRoot.Route),
 		sub.Description(`SlashHostRoot has route "//root".`),
 		sub.Function(weirdapi.SlashHostRootIn{}, weirdapi.SlashHostRootOut{}),
 	)
 	svc.Subscribe( // MARKER: SlashHostPort
-		"SlashHostPort", svc.doSlashHostPort,
+		weirdapi.SlashHostPort.Name, svc.doSlashHostPort,
 		sub.At(weirdapi.SlashHostPort.Method, weirdapi.SlashHostPort.Route),
 		sub.Description(`SlashHostPort has route "//alt.host:0/alt-path".`),
 		sub.Function(weirdapi.SlashHostPortIn{}, weirdapi.SlashHostPortOut{}),
 	)
 	svc.Subscribe( // MARKER: SlashHostPathArg
-		"SlashHostPathArg", svc.doSlashHostPathArg,
+		weirdapi.SlashHostPathArg.Name, svc.doSlashHostPathArg,
 		sub.At(weirdapi.SlashHostPathArg.Method, weirdapi.SlashHostPathArg.Route),
 		sub.Description(`SlashHostPathArg has route "//alt.host/items/{id}".`),
 		sub.Function(weirdapi.SlashHostPathArgIn{}, weirdapi.SlashHostPathArgOut{}),
 	)
 	svc.Subscribe( // MARKER: SpecialHostRoute
-		"SpecialHostRoute", svc.doSpecialHostRoute,
+		weirdapi.SpecialHostRoute.Name, svc.doSpecialHostRoute,
 		sub.At(weirdapi.SpecialHostRoute.Method, weirdapi.SpecialHostRoute.Route),
 		sub.Description(`SpecialHostRoute has route "//my$.xml/lookup" - URL-special character in the hostname segment.`),
 		sub.Function(weirdapi.SpecialHostRouteIn{}, weirdapi.SpecialHostRouteOut{}),
 	)
 	svc.Subscribe( // MARKER: UpperCasePath
-		"UpperCasePath", svc.doUpperCasePath,
+		weirdapi.UpperCasePath.Name, svc.doUpperCasePath,
 		sub.At(weirdapi.UpperCasePath.Method, weirdapi.UpperCasePath.Route),
 		sub.Description(`UpperCasePath has route ":443/UPPERCASE.xml" - uppercase path segment with a period.`),
 		sub.Function(weirdapi.UpperCasePathIn{}, weirdapi.UpperCasePathOut{}),

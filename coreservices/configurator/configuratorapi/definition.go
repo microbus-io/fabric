@@ -32,13 +32,14 @@ const Hostname = "configurator.core"
 const Name = "Configurator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 256
+const Version = 257
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.`
 
 // Values returns the values associated with the specified config property names for the caller microservice.
 var Values = define.Function{ // MARKER: Values
+	Name: "Values",
 	Host: Hostname, Method: "ANY", Route: ":888/values",
 	In: ValuesIn{}, Out: ValuesOut{},
 }
@@ -56,6 +57,7 @@ type ValuesOut struct { // MARKER: Values
 // Refresh tells all microservices to contact the configurator and refresh their configs.
 // An error is returned if any of the values sent to the microservices fails validation.
 var Refresh = define.Function{ // MARKER: Refresh
+	Name: "Refresh",
 	Host: Hostname, Method: "ANY", Route: ":444/refresh",
 	In: RefreshIn{}, Out: RefreshOut{},
 }
@@ -70,6 +72,7 @@ type RefreshOut struct { // MARKER: Refresh
 
 // SyncRepo is used to synchronize values among replica peers of the configurator.
 var SyncRepo = define.Function{ // MARKER: SyncRepo
+	Name: "SyncRepo",
 	Host: Hostname, Method: "ANY", Route: ":888/sync-repo",
 	LoadBalancing: define.None,
 	In:            SyncRepoIn{}, Out: SyncRepoOut{},
@@ -88,5 +91,6 @@ type SyncRepoOut struct { // MARKER: SyncRepo
 // PeriodicRefresh tells all microservices to contact the configurator and refresh their configs. An error
 // is returned if any of the values sent to the microservices fails validation.
 var PeriodicRefresh = define.Ticker{ // MARKER: PeriodicRefresh
+	Name:     "PeriodicRefresh",
 	Interval: "20m",
 }

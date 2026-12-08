@@ -36,6 +36,7 @@ Append the `define.Ticker` var to `myserviceapi/definition.go`. `Interval` is ho
 MyTicker does X.
 */
 var MyTicker = define.Ticker{ // MARKER: MyTicker
+	Name:     "MyTicker",
 	Interval: "1m",
 }
 ```

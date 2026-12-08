@@ -184,7 +184,7 @@ func (c Hook) OnIncomingEmail(handler func(ctx context.Context, email *Email) (e
 			return err
 		}) // No trace
 	}
-	const name = "OnIncomingEmail"
+	name := OnIncomingEmail.Name
 	path := httpx.JoinHostAndPath(c.host, OnIncomingEmail.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnIncomingEmail.Method, path),

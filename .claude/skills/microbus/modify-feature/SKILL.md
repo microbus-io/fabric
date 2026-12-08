@@ -55,7 +55,7 @@ Edit `definition.go` and/or `service.go` according to the kind of change. The ge
 - **Implementation only** - edit the handler body in `service.go`.
 - **Property change** (route, method, required claims, time budget, load balancing, config default/validation/secret/callback, metric buckets/labels, ticker interval) - edit the corresponding field on the `define.*` var in `definition.go`. Add or remove the field's import if its type requires one (e.g. `"time"`).
 - **Signature change** (arguments added, removed, renamed, or retyped) - edit the In/Out structs in `definition.go` (add/remove fields and their `jsonschema` tags), add or remove sibling complex-type files in the api package as needed, and update the handler signature in `service.go`.
-- **Rename** - rename the `define.*` var, its In/Out structs, and their `// MARKER` comments in `definition.go`; rename the handler and its `// MARKER` in `service.go`. The generated files pick up the new name on regeneration.
+- **Rename** - rename the `define.*` var, its `Name` field, its In/Out structs, and their `// MARKER` comments in `definition.go`; rename the handler and its `// MARKER` in `service.go`. The generated files pick up the new name on regeneration. Code that names the feature by its `Name` field (`myapi.MyFeature.Name`) follows the rename of the var.
 
 These scopes can overlap; handle a rename-plus-signature change in a single pass.
 

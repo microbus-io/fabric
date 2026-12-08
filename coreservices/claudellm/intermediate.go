@@ -94,27 +94,27 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Turn
-		"Turn", svc.doTurn,
+		claudellmapi.Turn.Name, svc.doTurn,
 		sub.At(claudellmapi.Turn.Method, claudellmapi.Turn.Route),
 		sub.Description(`Turn executes a single LLM turn using the Claude provider.`),
 		sub.Function(claudellmapi.TurnIn{}, claudellmapi.TurnOut{}),
 	)
-	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)     // MARKER: OnResolveProvider
-	svc.StartTicker("RefreshModels", 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
-	svc.DefineConfig(                                                // MARKER: MessagesURL
-		"MessagesURL",
+	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)                     // MARKER: OnResolveProvider
+	svc.StartTicker(claudellmapi.RefreshModels.Name, 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
+	svc.DefineConfig(                                                                // MARKER: MessagesURL
+		claudellmapi.MessagesURL.Name,
 		cfg.Description(`MessagesURL is the URL of the Claude messages endpoint.`),
 		cfg.DefaultValue(`https://api.anthropic.com/v1/messages`),
 		cfg.Validation(`url`),
 	)
 	svc.DefineConfig( // MARKER: ModelsURL
-		"ModelsURL",
+		claudellmapi.ModelsURL.Name,
 		cfg.Description(`ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.`),
 		cfg.DefaultValue(`https://api.anthropic.com/v1/models`),
 		cfg.Validation(`url`),
 	)
 	svc.DefineConfig( // MARKER: APIKey
-		"APIKey",
+		claudellmapi.APIKey.Name,
 		cfg.Description(`APIKey is the API key for the Claude API.`),
 		cfg.Secret(),
 	)
@@ -168,30 +168,30 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 
 // MessagesURL is the URL of the Claude messages endpoint.
 func (svc *Intermediate) MessagesURL() (value string) { // MARKER: MessagesURL
-	return svc.Config("MessagesURL")
+	return svc.Config(claudellmapi.MessagesURL.Name)
 }
 
 // SetMessagesURL sets the value of the configuration property.
 func (svc *Intermediate) SetMessagesURL(value string) (err error) { // MARKER: MessagesURL
-	return svc.SetConfig("MessagesURL", value)
+	return svc.SetConfig(claudellmapi.MessagesURL.Name, value)
 }
 
 // ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
-	return svc.Config("ModelsURL")
+	return svc.Config(claudellmapi.ModelsURL.Name)
 }
 
 // SetModelsURL sets the value of the configuration property.
 func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: ModelsURL
-	return svc.SetConfig("ModelsURL", value)
+	return svc.SetConfig(claudellmapi.ModelsURL.Name, value)
 }
 
 // APIKey is the API key for the Claude API.
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
-	return svc.Config("APIKey")
+	return svc.Config(claudellmapi.APIKey.Name)
 }
 
 // SetAPIKey sets the value of the configuration property.
 func (svc *Intermediate) SetAPIKey(value string) (err error) { // MARKER: APIKey
-	return svc.SetConfig("APIKey", value)
+	return svc.SetConfig(claudellmapi.APIKey.Name, value)
 }

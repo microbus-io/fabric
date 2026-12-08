@@ -233,7 +233,7 @@ func (svc *Mock) MockMainFlow(handler func(ctx context.Context, flow *workflow.F
 	mockRoute := ":428/mock-main-flow-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockMainFlowGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("MainFlow")
+		g := workflow.NewGraph(svcapi.MainFlow.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}

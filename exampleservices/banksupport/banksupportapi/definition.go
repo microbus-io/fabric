@@ -15,23 +15,26 @@ const Hostname = "banksupport.example"
 const Name = "BankSupport"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 5
+const Version = 6
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BankSupport is an LLM agent that answers a signed-in customer's banking questions using their own balance and transactions as tools, gated by actor-claims authentication.`
 
 // Login renders the login screen and, on valid credentials, mints a customer bearer token and redirects to the demo.
 var Login = define.Web{ // MARKER: Login
+	Name: "Login",
 	Host: Hostname, Method: "ANY", Route: "/login",
 }
 
 // Logout clears the customer session cookie and returns to the login screen.
 var Logout = define.Web{ // MARKER: Logout
+	Name: "Logout",
 	Host: Hostname, Method: "ANY", Route: "/logout",
 }
 
 // Demo is the signed-in support console where a customer asks natural-language banking questions.
 var Demo = define.Web{ // MARKER: Demo
+	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "/demo",
 	RequiredClaims: "roles.customer",
 }
@@ -39,6 +42,7 @@ var Demo = define.Web{ // MARKER: Demo
 // Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
 // from an argument, and is exposed to the LLM as a tool.
 var Balance = define.Function{ // MARKER: Balance
+	Name: "Balance",
 	Host: Hostname, Method: "ANY", Route: "/balance",
 	RequiredClaims: "roles.customer",
 	In:             BalanceIn{}, Out: BalanceOut{},
@@ -57,6 +61,7 @@ type BalanceOut struct { // MARKER: Balance
 // Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
 // actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.
 var Transactions = define.Function{ // MARKER: Transactions
+	Name: "Transactions",
 	Host: Hostname, Method: "ANY", Route: "/transactions",
 	RequiredClaims: "roles.customer",
 	In:             TransactionsIn{}, Out: TransactionsOut{},
@@ -81,6 +86,7 @@ synchronous call because the multi-turn agent conversation routinely exceeds a s
 each turn is its own durable, independently-budgeted foreman step.
 */
 var Support = define.Workflow{ // MARKER: Support
+	Name: "Support",
 	Host: Hostname, Method: "GET", Route: ":428/support",
 	In: SupportIn{}, Out: SupportOut{},
 }
@@ -102,6 +108,7 @@ RunSupport is the single task of the Support workflow. It runs llm.core's ChatLo
 Balance and Transactions tools and parses the model's final message into the structured verdict.
 */
 var RunSupport = define.Task{ // MARKER: RunSupport
+	Name: "RunSupport",
 	Host: Hostname, Method: "POST", Route: ":428/run-support",
 	In: RunSupportIn{}, Out: RunSupportOut{},
 }
@@ -121,6 +128,7 @@ type RunSupportOut struct { // MARKER: RunSupport
 // DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
 // when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
 var DemoStatus = define.Function{ // MARKER: DemoStatus
+	Name: "DemoStatus",
 	Host: Hostname, Method: "ANY", Route: "/demo-status",
 	RequiredClaims: "roles.customer",
 	In:             DemoStatusIn{}, Out: DemoStatusOut{},

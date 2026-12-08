@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -69,6 +70,8 @@ type Subscription struct {
 	Queue          string
 	Handler        any
 	Subs           []*transport.Subscription
+	Activation     atomic.Uint64 // The activation that put it on the bus, or zero while off it, set by the connector
+	InFlight       atomic.Int32  // Requests in flight, counted by the connector
 	specPath       string
 	RequiredClaims string
 	TimeBudget     time.Duration

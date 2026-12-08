@@ -93,7 +93,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Registered
-		"Registered", svc.doRegistered,
+		eventsinkapi.Registered.Name, svc.doRegistered,
 		sub.At(eventsinkapi.Registered.Method, eventsinkapi.Registered.Route),
 		sub.Description(`Registered returns the list of registered users.`),
 		sub.Function(eventsinkapi.RegisteredIn{}, eventsinkapi.RegisteredOut{}),

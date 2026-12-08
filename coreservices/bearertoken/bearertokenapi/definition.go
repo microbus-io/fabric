@@ -33,13 +33,14 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 4
+const Version = 5
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
 
 // AuthTokenTTL sets the TTL of the JWT.
 var AuthTokenTTL = define.Config{ // MARKER: AuthTokenTTL
+	Name:       "AuthTokenTTL",
 	Value:      time.Duration(0),
 	Default:    "720h",
 	Validation: "dur [1m,]",
@@ -47,6 +48,7 @@ var AuthTokenTTL = define.Config{ // MARKER: AuthTokenTTL
 
 // PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
 var PrivateKey = define.Config{ // MARKER: PrivateKey
+	Name:     "PrivateKey",
 	Value:    string(""),
 	Secret:   true,
 	Callback: true,
@@ -54,6 +56,7 @@ var PrivateKey = define.Config{ // MARKER: PrivateKey
 
 // AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
 var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
+	Name:     "AltPrivateKey",
 	Value:    string(""),
 	Secret:   true,
 	Callback: true,
@@ -61,6 +64,7 @@ var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
 
 // JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
 var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
+	Name:       "JWKSMaxAge",
 	Value:      time.Duration(0),
 	Default:    "15m",
 	Validation: "dur [1m,24h]",
@@ -68,6 +72,7 @@ var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
 
 // Mint signs a JWT with the given claims.
 var Mint = define.Function{ // MARKER: Mint
+	Name: "Mint",
 	Host: Hostname, Method: "ANY", Route: ":666/mint",
 	In: MintIn{}, Out: MintOut{},
 }
@@ -88,6 +93,7 @@ The response holds the replica's complete key set. A caller may trust each key f
 sent the request, and must not trust it longer unless a later response renews it.
 */
 var JWKS = define.Function{ // MARKER: JWKS
+	Name: "JWKS",
 	Host: Hostname, Method: "ANY", Route: ":888/jwks",
 	In: JWKSIn{}, Out: JWKSOut{},
 }

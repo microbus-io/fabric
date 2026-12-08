@@ -103,25 +103,25 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Chat
-		"Chat", svc.doChat,
+		llmapi.Chat.Name, svc.doChat,
 		sub.At(llmapi.Chat.Method, llmapi.Chat.Route),
 		sub.Description(`Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. opus), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. On error it still returns the items accumulated before the failure, so a caller running its own retry can resume from them (e.g. wait llmapi.RetryAfter(err) and re-call with the returned items) instead of restarting the conversation.`),
 		sub.Function(llmapi.ChatIn{}, llmapi.ChatOut{}),
 	)
 	svc.Subscribe( // MARKER: Turn
-		"Turn", svc.doTurn,
+		llmapi.Turn.Name, svc.doTurn,
 		sub.At(llmapi.Turn.Method, llmapi.Turn.Route),
 		sub.Description(`Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.`),
 		sub.Function(llmapi.TurnIn{}, llmapi.TurnOut{}),
 	)
 	svc.Subscribe( // MARKER: InitChat
-		"InitChat", svc.doInitChat,
+		llmapi.InitChat.Name, svc.doInitChat,
 		sub.At(llmapi.InitChat.Method, llmapi.InitChat.Route),
 		sub.Description(`InitChat resolves caller-supplied tool URLs into LLM tool schemas via each host's OpenAPI document and stores them, along with chat options, in flow state for use by the rest of the chat loop.`),
 		sub.Task(llmapi.InitChatIn{}, llmapi.InitChatOut{}),
 	)
 	svc.Subscribe( // MARKER: CallLLM
-		"CallLLM", svc.doCallLLM,
+		llmapi.CallLLM.Name, svc.doCallLLM,
 		sub.At(llmapi.CallLLM.Method, llmapi.CallLLM.Route),
 		sub.Description(`CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
 results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
@@ -130,14 +130,14 @@ conversation.`),
 		sub.Task(llmapi.CallLLMIn{}, llmapi.CallLLMOut{}),
 	)
 	svc.Subscribe( // MARKER: ProcessResponse
-		"ProcessResponse", svc.doProcessResponse,
+		llmapi.ProcessResponse.Name, svc.doProcessResponse,
 		sub.At(llmapi.ProcessResponse.Method, llmapi.ProcessResponse.Route),
 		sub.Description(`ProcessResponse accumulates usage and routes the loop: it fans out one ExecuteTool per pending tool
 call, or ends the loop. It does not write the conversation - CallLLM owns the items state key.`),
 		sub.Task(llmapi.ProcessResponseIn{}, llmapi.ProcessResponseOut{}),
 	)
 	svc.Subscribe( // MARKER: ExecuteTool
-		"ExecuteTool", svc.doExecuteTool,
+		llmapi.ExecuteTool.Name, svc.doExecuteTool,
 		sub.At(llmapi.ExecuteTool.Method, llmapi.ExecuteTool.Route),
 		sub.Description(`ExecuteTool executes a single tool call, identified by the currentTool forEach variable, and returns
 its result. The results of all fanned-out ExecuteTool branches are Append-reduced into the
@@ -145,7 +145,7 @@ toolResults state key, which the next CallLLM folds into the conversation.`),
 		sub.Task(llmapi.ExecuteToolIn{}, llmapi.ExecuteToolOut{}),
 	)
 	svc.Subscribe( // MARKER: ChatLoop
-		"ChatLoop", svc.doChatLoop,
+		llmapi.ChatLoop.Name, svc.doChatLoop,
 		sub.At(llmapi.ChatLoop.Method, llmapi.ChatLoop.Route),
 		sub.Description(`ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.`),
 		sub.Workflow(llmapi.ChatLoopIn{}, llmapi.ChatLoopOut{}),
@@ -153,7 +153,7 @@ toolResults state key, which the next CallLLM folds into the conversation.`),
 	svc.DescribeCounter("microbus_llm_tokens", `LLMTokens counts tokens consumed per LLM turn`)                                                                                                             // MARKER: LLMTokens
 	svc.DescribeCounter("microbus_llm_tool_calls", `ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/web/workflow), and the outcome (ok/error)`) // MARKER: ToolCalls
 	svc.DefineConfig(                                                                                                                                                                                       // MARKER: MaxToolRounds
-		"MaxToolRounds",
+		llmapi.MaxToolRounds.Name,
 		cfg.Description(`MaxToolRounds is the maximum number of tool call round-trips per invocation.`),
 		cfg.DefaultValue(`10`),
 		cfg.Validation(`int [1,50]`),
@@ -396,12 +396,12 @@ func (svc *Intermediate) IncrementToolCalls(ctx context.Context, value int, tool
 
 // MaxToolRounds is the maximum number of tool call round-trips per invocation.
 func (svc *Intermediate) MaxToolRounds() (value int) { // MARKER: MaxToolRounds
-	_val := svc.Config("MaxToolRounds")
+	_val := svc.Config(llmapi.MaxToolRounds.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetMaxToolRounds sets the value of the configuration property.
 func (svc *Intermediate) SetMaxToolRounds(value int) (err error) { // MARKER: MaxToolRounds
-	return svc.SetConfig("MaxToolRounds", strconv.Itoa(value))
+	return svc.SetConfig(llmapi.MaxToolRounds.Name, strconv.Itoa(value))
 }

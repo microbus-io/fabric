@@ -466,18 +466,18 @@ func TestAccessToken_JWKSPartial(t *testing.T) {
 		assert := testarossa.For(t)
 
 		// Only the failing replica answers
-		err := svc.DeactivateSubscription("LocalKeys")
+		err := svc.DeactivateSubscription(ctx, accesstokenapi.LocalKeys.Name)
 		assert.NoError(err)
 		_, _, err = svc.JWKS(ctx)
 		assert.Error(err)
 
 		// No replica answers
-		err = failing.DeactivateSubscription("LocalKeys")
+		err = failing.DeactivateSubscription(ctx, accesstokenapi.LocalKeys.Name)
 		assert.NoError(err)
 		_, _, err = svc.JWKS(ctx)
 		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
 
-		err = svc.ActivateSubscription("LocalKeys")
+		err = svc.ActivateSubscription(accesstokenapi.LocalKeys.Name)
 		assert.NoError(err)
 		keys, _, err := svc.JWKS(ctx)
 		if assert.NoError(err) {

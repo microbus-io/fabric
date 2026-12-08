@@ -167,7 +167,7 @@ func (svc *Mock) MockSupport(handler func(ctx context.Context, flow *workflow.Fl
 	mockRoute := ":428/mock-support-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockSupportGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("Support")
+		g := workflow.NewGraph(banksupportapi.Support.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}

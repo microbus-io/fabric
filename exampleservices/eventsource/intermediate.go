@@ -88,7 +88,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Register
-		"Register", svc.doRegister,
+		eventsourceapi.Register.Name, svc.doRegister,
 		sub.At(eventsourceapi.Register.Method, eventsourceapi.Register.Route),
 		sub.Description(`Register attempts to register a new user.`),
 		sub.Function(eventsourceapi.RegisterIn{}, eventsourceapi.RegisterOut{}),

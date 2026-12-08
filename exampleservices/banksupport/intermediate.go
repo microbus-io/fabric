@@ -84,7 +84,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Balance
-		"Balance", svc.doBalance,
+		banksupportapi.Balance.Name, svc.doBalance,
 		sub.At(banksupportapi.Balance.Method, banksupportapi.Balance.Route),
 		sub.Description(`Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
 from an argument, and is exposed to the LLM as a tool.`),
@@ -92,7 +92,7 @@ from an argument, and is exposed to the LLM as a tool.`),
 		sub.Function(banksupportapi.BalanceIn{}, banksupportapi.BalanceOut{}),
 	)
 	svc.Subscribe( // MARKER: Transactions
-		"Transactions", svc.doTransactions,
+		banksupportapi.Transactions.Name, svc.doTransactions,
 		sub.At(banksupportapi.Transactions.Method, banksupportapi.Transactions.Route),
 		sub.Description(`Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
 actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.`),
@@ -100,7 +100,7 @@ actor claim, never from an argument, and is exposed to the LLM as a tool for spe
 		sub.Function(banksupportapi.TransactionsIn{}, banksupportapi.TransactionsOut{}),
 	)
 	svc.Subscribe( // MARKER: DemoStatus
-		"DemoStatus", svc.doDemoStatus,
+		banksupportapi.DemoStatus.Name, svc.doDemoStatus,
 		sub.At(banksupportapi.DemoStatus.Method, banksupportapi.DemoStatus.Route),
 		sub.Description(`DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
 when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.`),
@@ -108,33 +108,33 @@ when the flow has stopped, or a running status so the demo page can re-poll imme
 		sub.Function(banksupportapi.DemoStatusIn{}, banksupportapi.DemoStatusOut{}),
 	)
 	svc.Subscribe( // MARKER: Login
-		"Login", svc.Login,
+		banksupportapi.Login.Name, svc.Login,
 		sub.At(banksupportapi.Login.Method, banksupportapi.Login.Route),
 		sub.Description(`Login renders the login screen and, on valid credentials, mints a customer bearer token and redirects to the demo.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Logout
-		"Logout", svc.Logout,
+		banksupportapi.Logout.Name, svc.Logout,
 		sub.At(banksupportapi.Logout.Method, banksupportapi.Logout.Route),
 		sub.Description(`Logout clears the customer session cookie and returns to the login screen.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Demo
-		"Demo", svc.Demo,
+		banksupportapi.Demo.Name, svc.Demo,
 		sub.At(banksupportapi.Demo.Method, banksupportapi.Demo.Route),
 		sub.Description(`Demo is the signed-in support console where a customer asks natural-language banking questions.`),
 		sub.RequiredClaims(`roles.customer`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: RunSupport
-		"RunSupport", svc.doRunSupport,
+		banksupportapi.RunSupport.Name, svc.doRunSupport,
 		sub.At(banksupportapi.RunSupport.Method, banksupportapi.RunSupport.Route),
 		sub.Description(`RunSupport is the single task of the Support workflow. It runs llm.core's ChatLoop as a subgraph with the
 Balance and Transactions tools and parses the model's final message into the structured verdict.`),
 		sub.Task(banksupportapi.RunSupportIn{}, banksupportapi.RunSupportOut{}),
 	)
 	svc.Subscribe( // MARKER: Support
-		"Support", svc.doSupport,
+		banksupportapi.Support.Name, svc.doSupport,
 		sub.At(banksupportapi.Support.Method, banksupportapi.Support.Route),
 		sub.Description(`Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
 tool-calling loop (ChatLoop) with the Balance and Transactions endpoints as tools and produces a structured

@@ -121,6 +121,9 @@ Two invariants keep the chain intact:
 ## Working on code
 
 - **Comments explain the API, not the rationale.** A comment on a function, type, or field should describe what it is and how to use it. Design rationale (the *why*) belongs in the package's `CLAUDE.md`, not in godoc or inline comments.
+- **Godoc of an exported identifier is written for its downstream user.** Address the developer or coding agent who
+  calls it from an application: what it does, when to use it, and what it guarantees. How the framework implements
+  it, and what its maintainers need to know, belongs in the package's `CLAUDE.md`.
 - **Keep comments brief.** Default to a single short sentence. Do not restate what well-named identifiers already convey, and do not reference the current task, caller, or recent fix.
 - **Use `//` for short, single-paragraph comments.** Switch to `/* */` block comments only when the comment spans multiple paragraphs or contains an example.
 - **No trailing period on short one-liner inline comments.** A code-block comment that is a label or fragment (e.g. `// Locality-aware routing`) ends without a period. Godoc comments on declarations, and any comment that is a complete sentence, keep their terminal punctuation.

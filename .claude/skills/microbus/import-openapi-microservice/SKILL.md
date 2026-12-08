@@ -226,6 +226,7 @@ param/property `description`). The magic Go field names `HTTPRequestBody`, `HTTP
 RemoteFunction does X.
 */
 var RemoteFunction = define.Function{ // MARKER: RemoteFunction
+	Name: "RemoteFunction",
 	Host: Hostname, Method: "GET", Route: "/things/{id}",
 	In: RemoteFunctionIn{}, Out: RemoteFunctionOut{},
 }
@@ -255,6 +256,7 @@ handler has no In/Out structs):
 RemoteWeb does X.
 */
 var RemoteWeb = define.Web{ // MARKER: RemoteWeb
+	Name: "RemoteWeb",
 	Host: Hostname, Method: "POST", Route: "/things/{id}/upload",
 }
 ```

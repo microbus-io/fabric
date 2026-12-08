@@ -95,7 +95,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Embed
-		"Embed", svc.doEmbed,
+		embedderapi.Embed.Name, svc.doEmbed,
 		sub.At(embedderapi.Embed.Method, embedderapi.Embed.Route),
 		sub.Description(`Embed returns the sentence-embedding vector for the input text.`),
 		sub.Manual(),
@@ -103,7 +103,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Function(embedderapi.EmbedIn{}, embedderapi.EmbedOut{}),
 	)
 	svc.Subscribe( // MARKER: Similarity
-		"Similarity", svc.doSimilarity,
+		embedderapi.Similarity.Name, svc.doSimilarity,
 		sub.At(embedderapi.Similarity.Method, embedderapi.Similarity.Route),
 		sub.Description(`Similarity returns the cosine similarity between the embeddings of strings a and b.`),
 		sub.Manual(),
@@ -111,20 +111,20 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Function(embedderapi.SimilarityIn{}, embedderapi.SimilarityOut{}),
 	)
 	svc.Subscribe( // MARKER: Demo
-		"Demo", svc.Demo,
+		embedderapi.Demo.Name, svc.Demo,
 		sub.At(embedderapi.Demo.Method, embedderapi.Demo.Route),
 		sub.Description(`Demo serves the interactive demo page for the embedder.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: DemoInit
-		"DemoInit", svc.DemoInit,
+		embedderapi.DemoInit.Name, svc.DemoInit,
 		sub.At(embedderapi.DemoInit.Method, embedderapi.DemoInit.Route),
 		sub.Description(`DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
 initialization is pending or already ready returns the current status without restarting.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: DemoStatus
-		"DemoStatus", svc.DemoStatus,
+		embedderapi.DemoStatus.Name, svc.DemoStatus,
 		sub.At(embedderapi.DemoStatus.Method, embedderapi.DemoStatus.Route),
 		sub.Description(`DemoStatus is a long-poll endpoint reporting venv initialization status and tailed logs. The client
 passes its last-seen ETag via If-None-Match; the server snapshots the current status and logs, hashes
@@ -138,7 +138,7 @@ A fresh client (no If-None-Match) gets the current snapshot back on the first it
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: MaxWorkers
-		"MaxWorkers",
+		embedderapi.MaxWorkers.Name,
 		cfg.Description(`MaxWorkers caps how many calls into the Python venv may run concurrently.`),
 		cfg.DefaultValue(`2`),
 		cfg.Validation(`int [1,]`),
@@ -204,12 +204,12 @@ func (svc *Intermediate) doSimilarity(w http.ResponseWriter, r *http.Request) (e
 
 // MaxWorkers caps how many calls into the Python venv may run concurrently.
 func (svc *Intermediate) MaxWorkers() (value int) { // MARKER: MaxWorkers
-	_val := svc.Config("MaxWorkers")
+	_val := svc.Config(embedderapi.MaxWorkers.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetMaxWorkers sets the value of the configuration property.
 func (svc *Intermediate) SetMaxWorkers(value int) (err error) { // MARKER: MaxWorkers
-	return svc.SetConfig("MaxWorkers", strconv.Itoa(value))
+	return svc.SetConfig(embedderapi.MaxWorkers.Name, strconv.Itoa(value))
 }

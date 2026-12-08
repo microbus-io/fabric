@@ -184,7 +184,7 @@ func (svc *Mock) MockBookFlight(handler func(ctx context.Context, flow *workflow
 	mockRoute := ":428/mock-book-flight-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockBookFlightGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("BookFlight")
+		g := workflow.NewGraph(flightbookingapi.BookFlight.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
@@ -254,7 +254,7 @@ func (svc *Mock) MockChooseSeatAgent(handler func(ctx context.Context, flow *wor
 	mockRoute := ":428/mock-choose-seat-agent-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockChooseSeatAgentGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("ChooseSeatAgent")
+		g := workflow.NewGraph(flightbookingapi.ChooseSeatAgent.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}

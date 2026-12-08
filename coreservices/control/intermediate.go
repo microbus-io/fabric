@@ -95,34 +95,34 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Ping
-		"Ping", svc.doPing,
+		controlapi.Ping.Name, svc.doPing,
 		sub.At(controlapi.Ping.Method, controlapi.Ping.Route),
 		sub.Description(`Ping responds to the message with a pong.`),
 		sub.NoQueue(),
 		sub.Function(controlapi.PingIn{}, controlapi.PingOut{}),
 	)
 	svc.Subscribe( // MARKER: ConfigRefresh
-		"ConfigRefresh", svc.doConfigRefresh,
+		controlapi.ConfigRefresh.Name, svc.doConfigRefresh,
 		sub.At(controlapi.ConfigRefresh.Method, controlapi.ConfigRefresh.Route),
 		sub.Description(`ConfigRefresh pulls the latest config values from the configurator microservice.`),
 		sub.NoQueue(),
 		sub.Function(controlapi.ConfigRefreshIn{}, controlapi.ConfigRefreshOut{}),
 	)
 	svc.Subscribe( // MARKER: Trace
-		"Trace", svc.doTrace,
+		controlapi.Trace.Name, svc.doTrace,
 		sub.At(controlapi.Trace.Method, controlapi.Trace.Route),
 		sub.Description(`Trace forces exporting the indicated tracing span.`),
 		sub.NoQueue(),
 		sub.Function(controlapi.TraceIn{}, controlapi.TraceOut{}),
 	)
 	svc.Subscribe( // MARKER: OpenAPI
-		"OpenAPI", svc.doOpenAPI,
+		controlapi.OpenAPI.Name, svc.doOpenAPI,
 		sub.At(controlapi.OpenAPI.Method, controlapi.OpenAPI.Route),
 		sub.Description(`OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.`),
 		sub.Function(controlapi.OpenAPIIn{}, controlapi.OpenAPIOut{}),
 	)
 	svc.Subscribe( // MARKER: Metrics
-		"Metrics", svc.Metrics,
+		controlapi.Metrics.Name, svc.Metrics,
 		sub.At(controlapi.Metrics.Method, controlapi.Metrics.Route),
 		sub.Description(`Metrics returns the Prometheus metrics collected by the microservice.`),
 		sub.NoQueue(),

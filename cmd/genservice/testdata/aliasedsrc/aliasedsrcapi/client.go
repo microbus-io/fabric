@@ -171,7 +171,7 @@ func (c Hook) OnTock(handler func(ctx context.Context, origin u.URL) (delay time
 			return err
 		}) // No trace
 	}
-	const name = "OnTock"
+	name := OnTock.Name
 	path := httpx.JoinHostAndPath(c.host, OnTock.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnTock.Method, path),

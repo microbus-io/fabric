@@ -36,7 +36,8 @@ type handlerStub struct {
 	Results  string // result list without parens, e.g. "greeting string, err error"
 	Marker   string // the feature name, placed as the // MARKER comment
 	Kind     string // feature kind; Workflow selects the NewGraph body
-	Name     string // the feature name, used in the TODO text and NewGraph label
+	Name     string // the feature name, used in the TODO text
+	NameRef  string // the feature's Name field in the service package, e.g. svcapi.MyFlow.Name, the NewGraph label
 
 	imports importSet
 }
@@ -141,6 +142,7 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 	case "Workflow":
 		params, results = "ctx context.Context", "graph *workflow.Graph, err error"
 		imports.addPaths(impContext, impWorkflow)
+		imports.add(apiRef)
 	case "InboundEvent":
 		iv, _, _, err := inboundView(svc, f, resolveSource)
 		if err != nil {
@@ -174,7 +176,7 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 	}
 	return handlerStub{
 		Godoc: godocBlock, FuncName: name, Params: params, Results: results,
-		Marker: f.name, Kind: kind, Name: f.name, imports: imports,
+		Marker: f.name, Kind: kind, Name: f.name, NameRef: svc.apiPkg + "." + f.name + ".Name", imports: imports,
 	}, nil
 }
 

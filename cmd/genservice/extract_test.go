@@ -36,13 +36,31 @@ func writeDefinition(t *testing.T, body string) string {
 	return dir
 }
 
+// TestParseServiceRequiresName pins that every declaration sets Name to the name of its var, as a string literal.
+func TestParseServiceRequiresName(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, decl := range []string{
+		"var Tick = define.Ticker{Interval: \"1m\"}",
+		"var Tick = define.Ticker{Name: \"Tock\", Interval: \"1m\"}",
+		"var Tick = define.Ticker{Name: \"tick\", Interval: \"1m\"}",
+		"const tickName = \"Tick\"\n\nvar Tick = define.Ticker{Name: tickName, Interval: \"1m\"}",
+	} {
+		_, err := parseService(writeDefinition(t, decl))
+		if assert.Error(err, decl) {
+			assert.Contains(err.Error(), `set the Name field of Tick to "Tick"`)
+		}
+	}
+	_, err := parseService(writeDefinition(t, "var Tick = define.Ticker{Name: `Tick`, Interval: \"1m\"}"))
+	assert.NoError(err)
+}
+
 // TestParseServiceRejectsBacktickConfigDefault pins that a config whose Default value contains a
 // backtick is rejected, because the value is embedded into a Go raw string literal in the generated
 // code where a backtick would close the literal early and yield uncompilable Go.
 func TestParseServiceRejectsBacktickConfigDefault(t *testing.T) {
 	assert := testarossa.For(t)
 	// A double-quoted Go string may hold a literal backtick.
-	body := "var MyConfig = define.Config{ Default: \"wei" + "`" + "rd\" }"
+	body := "var MyConfig = define.Config{Name: \"MyConfig\", Default: \"wei" + "`" + "rd\" }"
 	_, err := parseService(writeDefinition(t, body))
 	if assert.Error(err) {
 		assert.Contains(err.Error(), "MyConfig")
@@ -53,7 +71,7 @@ func TestParseServiceRejectsBacktickConfigDefault(t *testing.T) {
 // TestParseServiceAcceptsCleanConfigDefault pins that an ordinary config default parses.
 func TestParseServiceAcceptsCleanConfigDefault(t *testing.T) {
 	assert := testarossa.For(t)
-	body := "var MyConfig = define.Config{ Default: \"normal\" }"
+	body := "var MyConfig = define.Config{Name: \"MyConfig\", Default: \"normal\" }"
 	_, err := parseService(writeDefinition(t, body))
 	assert.NoError(err)
 }
@@ -61,7 +79,7 @@ func TestParseServiceAcceptsCleanConfigDefault(t *testing.T) {
 // TestParseServiceRejectsBacktickGodoc pins the sibling rule for a feature's godoc.
 func TestParseServiceRejectsBacktickGodoc(t *testing.T) {
 	assert := testarossa.For(t)
-	body := "// MyConfig holds a wei" + "`" + "rd value.\nvar MyConfig = define.Config{ Default: \"x\" }"
+	body := "// MyConfig holds a wei" + "`" + "rd value.\nvar MyConfig = define.Config{Name: \"MyConfig\", Default: \"x\" }"
 	_, err := parseService(writeDefinition(t, body))
 	if assert.Error(err) {
 		assert.Contains(err.Error(), "MyConfig")
@@ -76,30 +94,30 @@ func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 	consts := "const (\n\tstr = \"x\"\n\tflag = true\n\tlimit = 10.0\n)\n" +
 		"var (\n\tstrs = []string{\"a\"}\n\tnums = []float64{1}\n\tzero = 0\n)\n"
 	for _, tc := range []struct{ field, want, decl string }{
-		{"Method", "string literal", `define.Function{Host: Hostname, Method: str, Route: "/f"}`},
-		{"Route", "string literal", `define.Function{Host: Hostname, Method: "GET", Route: str}`},
-		{"RequiredClaims", "string literal", `define.Function{Host: Hostname, Method: "GET", Route: "/f", RequiredClaims: str}`},
-		{"LoadBalancing", "define.None", `define.Function{Host: Hostname, Method: "GET", Route: "/f", LoadBalancing: str}`},
-		{"LoadBalancing", "define.None", `define.InboundEvent{LoadBalancing: define.Other}`},
-		{"Manual", "true or false", `define.Function{Host: Hostname, Method: "GET", Route: "/f", Manual: flag}`},
-		{"Tags", "[]string literal", `define.Function{Host: Hostname, Method: "GET", Route: "/f", Tags: strs}`},
-		{"Tags", "[]string literal", `define.Web{Host: Hostname, Method: "GET", Route: "/f", Tags: []string{"a", str}}`},
-		{"TimeBudget", "duration string literal", `define.Function{Host: Hostname, Method: "GET", Route: "/f", TimeBudget: str}`},
-		{"TimeBudget", "duration string literal", `define.InboundEvent{TimeBudget: 5 * time.Second}`},
-		{"Interval", "duration string literal", `define.Ticker{Interval: time.Minute}`},
-		{"Default", "string literal", `define.Config{Value: string(""), Default: str}`},
-		{"Validation", "string literal", `define.Config{Value: int(0), Validation: str}`},
-		{"Secret", "true or false", `define.Config{Value: string(""), Secret: flag}`},
-		{"Secret", "true or false", `define.Config{Value: string(""), Secret: !false}`},
-		{"Callback", "true or false", `define.Config{Value: string(""), Callback: flag}`},
-		{"Value", "type carrier", `define.Config{Value: zero}`},
-		{"Kind", "define.Counter", `define.Metric{Kind: str, Value: int(0)}`},
-		{"Kind", "define.Counter", `define.Metric{Kind: "Counter", Value: int(0)}`},
-		{"OTelName", "string literal", `define.Metric{Kind: define.Counter, Value: int(0), OTelName: str}`},
-		{"Labels", "[]string literal", `define.Metric{Kind: define.Counter, Value: int(0), Labels: strs}`},
-		{"Buckets", "[]float64 literal", `define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: nums}`},
-		{"Buckets", "[]float64 literal", `define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{1, limit}}`},
-		{"Observable", "true or false", `define.Metric{Kind: define.Gauge, Value: int(0), Observable: flag}`},
+		{"Method", "string literal", `define.Function{Name: "Feature", Host: Hostname, Method: str, Route: "/f"}`},
+		{"Route", "string literal", `define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: str}`},
+		{"RequiredClaims", "string literal", `define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", RequiredClaims: str}`},
+		{"LoadBalancing", "define.None", `define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", LoadBalancing: str}`},
+		{"LoadBalancing", "define.None", `define.InboundEvent{Name: "Feature", LoadBalancing: define.Other}`},
+		{"Manual", "true or false", `define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", Manual: flag}`},
+		{"Tags", "[]string literal", `define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", Tags: strs}`},
+		{"Tags", "[]string literal", `define.Web{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", Tags: []string{"a", str}}`},
+		{"TimeBudget", "duration string literal", `define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", TimeBudget: str}`},
+		{"TimeBudget", "duration string literal", `define.InboundEvent{Name: "Feature", TimeBudget: 5 * time.Second}`},
+		{"Interval", "duration string literal", `define.Ticker{Name: "Feature", Interval: time.Minute}`},
+		{"Default", "string literal", `define.Config{Name: "Feature", Value: string(""), Default: str}`},
+		{"Validation", "string literal", `define.Config{Name: "Feature", Value: int(0), Validation: str}`},
+		{"Secret", "true or false", `define.Config{Name: "Feature", Value: string(""), Secret: flag}`},
+		{"Secret", "true or false", `define.Config{Name: "Feature", Value: string(""), Secret: !false}`},
+		{"Callback", "true or false", `define.Config{Name: "Feature", Value: string(""), Callback: flag}`},
+		{"Value", "type carrier", `define.Config{Name: "Feature", Value: zero}`},
+		{"Kind", "define.Counter", `define.Metric{Name: "Feature", Kind: str, Value: int(0)}`},
+		{"Kind", "define.Counter", `define.Metric{Name: "Feature", Kind: "Counter", Value: int(0)}`},
+		{"OTelName", "string literal", `define.Metric{Name: "Feature", Kind: define.Counter, Value: int(0), OTelName: str}`},
+		{"Labels", "[]string literal", `define.Metric{Name: "Feature", Kind: define.Counter, Value: int(0), Labels: strs}`},
+		{"Buckets", "[]float64 literal", `define.Metric{Name: "Feature", Kind: define.Histogram, Value: float64(0), Buckets: nums}`},
+		{"Buckets", "[]float64 literal", `define.Metric{Name: "Feature", Kind: define.Histogram, Value: float64(0), Buckets: []float64{1, limit}}`},
+		{"Observable", "true or false", `define.Metric{Name: "Feature", Kind: define.Gauge, Value: int(0), Observable: flag}`},
 	} {
 		_, err := parseService(writeDefinition(t, consts+"var Feature = "+tc.decl))
 		if assert.Error(err, tc.decl) {
@@ -113,16 +131,16 @@ func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 // readers return their values.
 func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	assert := testarossa.For(t)
-	body := "var F = define.Function{Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles.a\",\n" +
+	body := "var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: `/f`, RequiredClaims: \"roles.a\",\n" +
 		"\tTimeBudget: \"5s\", LoadBalancing: \"my.queue\", Manual: true, Tags: []string{\"python\", `gpu`}, In: FIn{}, Out: FOut{}}\n" +
-		"var G = define.Function{Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: `1m`, LoadBalancing: define.None, Manual: false,\n" +
+		"var G = define.Function{Name: \"G\", Host: Hostname, Method: \"GET\", Route: \"/g\", TimeBudget: `1m`, LoadBalancing: define.None, Manual: false,\n" +
 		"\tIn: GIn{}, Out: GOut{}}\n" +
-		"var H = define.Web{Host: Hostname, Method: \"GET\", Route: \"/h\", TimeBudget: \"1.5s\", LoadBalancing: define.Default}\n" +
-		"var C = define.Config{Value: time.Duration(0), Default: \"5s\", Validation: `dur [1s,]`, Secret: true, Callback: false}\n" +
-		"var S = define.Config{Value: Policy{}, Validation: \"json\"}\n" +
-		"var M = define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{0.1, 1e3, -1, 2 * 5}, Labels: []string{\"op\"}, OTelName: \"m_seconds\", Observable: true}\n" +
-		"var N = define.Metric{Kind: \"counter\", Value: int(0)}\n" +
-		"var T = define.Ticker{Interval: \"30s\"}\n" +
+		"var H = define.Web{Name: \"H\", Host: Hostname, Method: \"GET\", Route: \"/h\", TimeBudget: \"1.5s\", LoadBalancing: define.Default}\n" +
+		"var C = define.Config{Name: \"C\", Value: time.Duration(0), Default: \"5s\", Validation: `dur [1s,]`, Secret: true, Callback: false}\n" +
+		"var S = define.Config{Name: \"S\", Value: Policy{}, Validation: \"json\"}\n" +
+		"var M = define.Metric{Name: \"M\", Kind: define.Histogram, Value: float64(0), Buckets: []float64{0.1, 1e3, -1, 2 * 5}, Labels: []string{\"op\"}, OTelName: \"m_seconds\", Observable: true}\n" +
+		"var N = define.Metric{Name: \"N\", Kind: \"counter\", Value: int(0)}\n" +
+		"var T = define.Ticker{Name: \"T\", Interval: \"30s\"}\n" +
 		"type Policy struct{}\n" +
 		"type FIn struct{}\n" +
 		"type FOut struct{}\n" +
@@ -153,16 +171,16 @@ func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 func TestParseServiceValueTypes(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, tc := range []struct{ decl, want string }{
-		{`define.Config{}`, "string"},
-		{`define.Config{Value: ""}`, "string"},
-		{`define.Config{Value: 0}`, "int"},
-		{`define.Config{Value: 0.0}`, "float64"},
-		{`define.Config{Value: false}`, "bool"},
-		{`define.Config{Value: time.Duration(0)}`, "time.Duration"},
-		{`define.Metric{Kind: define.Counter}`, "int"},
-		{`define.Metric{Kind: define.Counter, Value: 0}`, "int"},
-		{`define.Metric{Kind: define.Gauge, Value: 0.0}`, "float64"},
-		{`define.Metric{Kind: define.Gauge, Value: float64(0)}`, "float64"},
+		{`define.Config{Name: "V"}`, "string"},
+		{`define.Config{Name: "V", Value: ""}`, "string"},
+		{`define.Config{Name: "V", Value: 0}`, "int"},
+		{`define.Config{Name: "V", Value: 0.0}`, "float64"},
+		{`define.Config{Name: "V", Value: false}`, "bool"},
+		{`define.Config{Name: "V", Value: time.Duration(0)}`, "time.Duration"},
+		{`define.Metric{Name: "V", Kind: define.Counter}`, "int"},
+		{`define.Metric{Name: "V", Kind: define.Counter, Value: 0}`, "int"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: 0.0}`, "float64"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: float64(0)}`, "float64"},
 	} {
 		svc, err := parseService(writeDefinition(t, "var V = "+tc.decl))
 		if !assert.NoError(err, tc.decl) {
@@ -183,10 +201,10 @@ func TestParseServiceValueTypes(t *testing.T) {
 func TestParseServiceAcceptsNilSlices(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, decl := range []string{
-		`define.Function{Host: Hostname, Method: "GET", Route: "/f", Tags: nil, In: FIn{}, Out: FOut{}}`,
-		`define.Web{Host: Hostname, Method: "GET", Route: "/f", Tags: nil}`,
-		`define.Metric{Kind: define.Counter, Value: int(0), Labels: nil}`,
-		`define.Metric{Kind: define.Gauge, Value: int(0), Buckets: nil}`,
+		`define.Function{Name: "F", Host: Hostname, Method: "GET", Route: "/f", Tags: nil, In: FIn{}, Out: FOut{}}`,
+		`define.Web{Name: "F", Host: Hostname, Method: "GET", Route: "/f", Tags: nil}`,
+		`define.Metric{Name: "F", Kind: define.Counter, Value: int(0), Labels: nil}`,
+		`define.Metric{Name: "F", Kind: define.Gauge, Value: int(0), Buckets: nil}`,
 	} {
 		_, err := parseService(writeDefinition(t, "var F = "+decl+"\ntype FIn struct{}\ntype FOut struct{}\n"))
 		assert.NoError(err, decl)
@@ -198,13 +216,13 @@ func TestParseServiceAcceptsNilSlices(t *testing.T) {
 func TestParseServiceRejectsMetricValues(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, tc := range []struct{ decl, want string }{
-		{`define.Metric{Kind: define.Gauge, Value: ""}`, "Value field of M must be numeric"},
-		{`define.Metric{Kind: define.Counter, Value: string("")}`, "Value field of M must be numeric"},
-		{`define.Metric{Kind: define.Gauge, Value: true}`, "Value field of M must be numeric"},
-		{`define.Metric{Kind: define.Histogram, Value: float64(0)}`, "Buckets field of M is required for a histogram"},
-		{`define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: nil}`, "Buckets field of M is required for a histogram"},
-		{`define.Metric{Kind: define.Histogram, Value: float64(0), Buckets: []float64{}}`, "Buckets field of M is required for a histogram"},
-		{`define.Config{Value: 'x'}`, "type carrier"},
+		{`define.Metric{Name: "M", Kind: define.Gauge, Value: ""}`, "Value field of M must be numeric"},
+		{`define.Metric{Name: "M", Kind: define.Counter, Value: string("")}`, "Value field of M must be numeric"},
+		{`define.Metric{Name: "M", Kind: define.Gauge, Value: true}`, "Value field of M must be numeric"},
+		{`define.Metric{Name: "M", Kind: define.Histogram, Value: float64(0)}`, "Buckets field of M is required for a histogram"},
+		{`define.Metric{Name: "M", Kind: define.Histogram, Value: float64(0), Buckets: nil}`, "Buckets field of M is required for a histogram"},
+		{`define.Metric{Name: "M", Kind: define.Histogram, Value: float64(0), Buckets: []float64{}}`, "Buckets field of M is required for a histogram"},
+		{`define.Config{Name: "M", Value: 'x'}`, "type carrier"},
 	} {
 		_, err := parseService(writeDefinition(t, "var M = "+tc.decl))
 		if assert.Error(err, tc.decl) {
@@ -232,7 +250,7 @@ func TestParseServiceValueConversions(t *testing.T) {
 		{"[]int(nil)", ""},
 		{"map[string]int(nil)", ""},
 	} {
-		decl := "var C = define.Config{Value: " + tc.value + "}"
+		decl := "var C = define.Config{Name: \"C\", Value: " + tc.value + "}"
 		_, err := parseService(writeDefinition(t, decl+"\n"+decls))
 		if tc.want == "" {
 			assert.NoError(err, decl)
@@ -254,7 +272,7 @@ func TestParseServiceUnquotesLiterals(t *testing.T) {
 		"\tVersion     = 1\n" +
 		"\tDescription = \"Says \\\"hi\\\"\\nand bye\"\n" +
 		")\n\n" +
-		"var C = define.Config{Value: string(\"\"), Default: \"a\\\"b\", Validation: `str ^[a-z]+$`}\n"
+		"var C = define.Config{Name: \"C\", Value: string(\"\"), Default: \"a\\\"b\", Validation: `str ^[a-z]+$`}\n"
 	err := os.WriteFile(filepath.Join(dir, "definition.go"), []byte(src), 0o644)
 	assert.NoError(err)
 	svc, err := parseService(dir)
@@ -274,7 +292,7 @@ func TestParseServiceUnquotesLiterals(t *testing.T) {
 // TestParseServiceRequiresMetricKind pins that a metric must declare its kind.
 func TestParseServiceRequiresMetricKind(t *testing.T) {
 	assert := testarossa.For(t)
-	_, err := parseService(writeDefinition(t, "var M = define.Metric{Value: int(0)}"))
+	_, err := parseService(writeDefinition(t, "var M = define.Metric{Name: \"M\", Value: int(0)}"))
 	if assert.Error(err) {
 		assert.Contains(err.Error(), "Kind field of M is required")
 	}
@@ -320,7 +338,7 @@ func TestParseServiceRejectsStringOption(t *testing.T) {
 		{out: "\tCount int64 `json:\"count,omitzero,string\"`\n"},
 		{in: "\tCount int64 `json:\"count,string\"`\n"},
 	} {
-		dir := writeDefinition(t, "var Step = define.Task{Host: Hostname, Method: \"POST\", Route: \":428/step\", In: StepIn{}, Out: StepOut{}}\n"+
+		dir := writeDefinition(t, "var Step = define.Task{Name: \"Step\", Host: Hostname, Method: \"POST\", Route: \":428/step\", In: StepIn{}, Out: StepOut{}}\n"+
 			"type StepIn struct {\n"+tc.in+"}\n"+
 			"type StepOut struct {\n"+tc.out+"}\n")
 		_, err := parseService(dir)
@@ -335,10 +353,10 @@ func TestParseServiceRejectsStringOption(t *testing.T) {
 func TestParseServiceRejectsEmbeddedArguments(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, tc := range []struct{ decl, in, out, want string }{
-		{decl: `define.Workflow{Host: Hostname, Method: "GET", Route: ":428/f", In: FIn{}, Out: FOut{}}`, in: "\tCommon\n", want: "In struct FIn of F embeds Common"},
-		{decl: `define.Task{Host: Hostname, Method: "POST", Route: ":428/f", In: FIn{}, Out: FOut{}}`, out: "\t*Common\n", want: "Out struct FOut of F embeds *Common"},
-		{decl: `define.Function{Host: Hostname, Method: "GET", Route: "/f", In: FIn{}, Out: FOut{}}`, in: "\tCommon\n\tHello int\n", want: "In struct FIn of F embeds Common"},
-		{decl: `define.OutboundEvent{Host: Hostname, Method: "POST", Route: ":417/f", In: FIn{}, Out: FOut{}}`, out: "\ttime.Time\n", want: "Out struct FOut of F embeds time.Time"},
+		{decl: `define.Workflow{Name: "F", Host: Hostname, Method: "GET", Route: ":428/f", In: FIn{}, Out: FOut{}}`, in: "\tCommon\n", want: "In struct FIn of F embeds Common"},
+		{decl: `define.Task{Name: "F", Host: Hostname, Method: "POST", Route: ":428/f", In: FIn{}, Out: FOut{}}`, out: "\t*Common\n", want: "Out struct FOut of F embeds *Common"},
+		{decl: `define.Function{Name: "F", Host: Hostname, Method: "GET", Route: "/f", In: FIn{}, Out: FOut{}}`, in: "\tCommon\n\tHello int\n", want: "In struct FIn of F embeds Common"},
+		{decl: `define.OutboundEvent{Name: "F", Host: Hostname, Method: "POST", Route: ":417/f", In: FIn{}, Out: FOut{}}`, out: "\ttime.Time\n", want: "Out struct FOut of F embeds time.Time"},
 	} {
 		dir := writeDefinition(t, "var F = "+tc.decl+"\n"+
 			"type Common struct {\n\tTenant string `json:\"tenant,omitzero\"`\n}\n"+
@@ -375,10 +393,10 @@ func TestParseServiceRequiresLocalCarriers(t *testing.T) {
 		{"In: FIn{}, Out: FIn{}", "Out of F is FIn: name it FOut, after the feature"},
 	} {
 		for _, kind := range []string{
-			`define.Function{Host: Hostname, Method: "GET", Route: "/f", `,
-			`define.Task{Host: Hostname, Method: "POST", Route: ":428/f", `,
-			`define.Workflow{Host: Hostname, Method: "GET", Route: ":428/f", `,
-			`define.OutboundEvent{Host: Hostname, Method: "POST", Route: ":417/f", `,
+			`define.Function{Name: "F", Host: Hostname, Method: "GET", Route: "/f", `,
+			`define.Task{Name: "F", Host: Hostname, Method: "POST", Route: ":428/f", `,
+			`define.Workflow{Name: "F", Host: Hostname, Method: "GET", Route: ":428/f", `,
+			`define.OutboundEvent{Name: "F", Host: Hostname, Method: "POST", Route: ":417/f", `,
 		} {
 			decl := kind + tc.carriers + "}"
 			_, err := parseService(writeDefinition(t, "var F = "+decl+"\n"+decls))
@@ -387,7 +405,7 @@ func TestParseServiceRequiresLocalCarriers(t *testing.T) {
 			}
 		}
 	}
-	_, err := parseService(writeDefinition(t, "var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", In: FIn{Hello: 1}, Out: FOut{}}\n"+decls))
+	_, err := parseService(writeDefinition(t, "var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: \"/f\", In: FIn{Hello: 1}, Out: FOut{}}\n"+decls))
 	assert.NoError(err)
 }
 
@@ -396,10 +414,10 @@ func TestParseServiceRequiresLocalCarriers(t *testing.T) {
 func TestParseServiceRejectsReservedParamNames(t *testing.T) {
 	assert := testarossa.For(t)
 	kinds := map[string]string{
-		"Function":      `define.Function{Host: Hostname, Method: "GET", Route: "/f", In: FIn{}, Out: FOut{}}`,
-		"Task":          `define.Task{Host: Hostname, Method: "POST", Route: ":428/f", In: FIn{}, Out: FOut{}}`,
-		"Workflow":      `define.Workflow{Host: Hostname, Method: "GET", Route: ":428/f", In: FIn{}, Out: FOut{}}`,
-		"OutboundEvent": `define.OutboundEvent{Host: Hostname, Method: "POST", Route: ":417/f", In: FIn{}, Out: FOut{}}`,
+		"Function":      `define.Function{Name: "F", Host: Hostname, Method: "GET", Route: "/f", In: FIn{}, Out: FOut{}}`,
+		"Task":          `define.Task{Name: "F", Host: Hostname, Method: "POST", Route: ":428/f", In: FIn{}, Out: FOut{}}`,
+		"Workflow":      `define.Workflow{Name: "F", Host: Hostname, Method: "GET", Route: ":428/f", In: FIn{}, Out: FOut{}}`,
+		"OutboundEvent": `define.OutboundEvent{Name: "F", Host: Hostname, Method: "POST", Route: ":417/f", In: FIn{}, Out: FOut{}}`,
 	}
 	parse := func(kind, in, out string) error {
 		body := "var F = " + kinds[kind] + "\n" +
@@ -450,7 +468,7 @@ func TestParseServiceRejectsReservedParamNames(t *testing.T) {
 func TestParseServiceRejectsReservedStateNames(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, tag := range []string{"items+", "summary!", "order.items", "2nd", "-,"} {
-		dir := writeDefinition(t, "var Flow = define.Workflow{Host: Hostname, Method: \"GET\", Route: \":428/flow\", In: FlowIn{}, Out: FlowOut{}}\n"+
+		dir := writeDefinition(t, "var Flow = define.Workflow{Name: \"Flow\", Host: Hostname, Method: \"GET\", Route: \":428/flow\", In: FlowIn{}, Out: FlowOut{}}\n"+
 			"type FlowIn struct{}\n"+
 			"type FlowOut struct {\n\tValue string `json:\""+tag+"\"`\n}\n")
 		_, err := parseService(dir)
@@ -470,7 +488,7 @@ func TestParseServiceRejectsUnmarshaledArguments(t *testing.T) {
 		{out: "\tSecret string `json:\"-\"`\n"},
 		{out: "\tsecret string\n"},
 	} {
-		dir := writeDefinition(t, "var Flow = define.Workflow{Host: Hostname, Method: \"GET\", Route: \":428/flow\", In: FlowIn{}, Out: FlowOut{}}\n"+
+		dir := writeDefinition(t, "var Flow = define.Workflow{Name: \"Flow\", Host: Hostname, Method: \"GET\", Route: \":428/flow\", In: FlowIn{}, Out: FlowOut{}}\n"+
 			"type FlowIn struct {\n"+tc.in+"}\n"+
 			"type FlowOut struct {\n\tDone bool `json:\"done,omitzero\"`\n"+tc.out+"}\n")
 		_, err := parseService(dir)

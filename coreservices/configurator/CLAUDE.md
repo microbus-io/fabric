@@ -40,10 +40,11 @@ error. This is why a test app does not need the configurator present.
 ### Distribution is push-triggered-pull, with no file watch
 
 The configurator loads the config files once at its `OnStartup`, then multicasts `config-refresh` to tell every
-microservice to pull its values from `:888/values`. There is no file-system watch: an edit to `config.yaml` on disk
-takes effect only when the configurator is restarted (which re-triggers the refresh) or on the periodic refresh
-below. The `PeriodicRefresh` ticker (20 minutes) is the only autonomous propagation path, so a config change made
-without a configurator restart can take up to that interval to reach every microservice.
+microservice to pull its values from `:888/values`. It calls `ActivateAutomaticSubscriptions` first, so that `Values` is
+live when the microservices pull, and `SyncRepo` is live when its peers answer its sync. There is no file-system watch:
+an edit to `config.yaml` on disk takes effect only when the configurator is restarted (which re-triggers the refresh) or
+on the periodic refresh below. The `PeriodicRefresh` ticker (20 minutes) is the only autonomous propagation path, so a
+config change made without a configurator restart can take up to that interval to reach every microservice.
 
 ### Refresh coalescing must not drop a change, and every waiter shares a result
 

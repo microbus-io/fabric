@@ -91,13 +91,13 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.DefineConfig( // MARKER: TimeBudget
-		"TimeBudget",
+		httpingressapi.TimeBudget.Name,
 		cfg.Description(`TimeBudget specifies the timeout for handling a request, after it has been read.`),
 		cfg.DefaultValue(`20s`),
 		cfg.Validation(`dur [1s,15m]`),
 	)
 	svc.DefineConfig( // MARKER: Ports
-		"Ports",
+		httpingressapi.Ports.Name,
 		cfg.Description(`Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be
 followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed
 certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
@@ -106,13 +106,13 @@ files are present. Port 80 is always plaintext.`),
 		cfg.Validation(`str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$`),
 	)
 	svc.DefineConfig( // MARKER: RequestMemoryLimit
-		"RequestMemoryLimit",
+		httpingressapi.RequestMemoryLimit.Name,
 		cfg.Description(`RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes.`),
 		cfg.DefaultValue(`4096`),
 		cfg.Validation(`int [1,]`),
 	)
 	svc.DefineConfig( // MARKER: AllowedOrigins
-		"AllowedOrigins",
+		httpingressapi.AllowedOrigins.Name,
 		cfg.Description(`AllowedOrigins is DEPRECATED. It has been split into AllowedCredentialedOrigins and
 AllowedUncredentialedOrigins so that an origin's access to credentials is always explicit.
 Setting this config to any non-empty value causes the microservice to refuse to start,
@@ -121,7 +121,7 @@ rather than silently ignore an operator's intended posture.
 Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead`),
 	)
 	svc.DefineConfig( // MARKER: AllowedCredentialedOrigins
-		"AllowedCredentialedOrigins",
+		httpingressapi.AllowedCredentialedOrigins.Name,
 		cfg.Description(`AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
 A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
 permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
@@ -135,7 +135,7 @@ request from a loopback address. The page's own origin gets no CORS headers, whi
 need.`),
 	)
 	svc.DefineConfig( // MARKER: AllowedUncredentialedOrigins
-		"AllowedUncredentialedOrigins",
+		httpingressapi.AllowedUncredentialedOrigins.Name,
 		cfg.Description(`AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 requests, or * to allow all origins. The browser blocks credentials for these origins, which is the
 correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
@@ -147,7 +147,7 @@ request from a loopback address. The page's own origin gets no CORS headers, whi
 need.`),
 	)
 	svc.DefineConfig( // MARKER: AllowedHosts
-		"AllowedHosts",
+		httpingressapi.AllowedHosts.Name,
 		cfg.Description(`AllowedHosts is a list of the hostnames the ingress serves, separated by commas or whitespace, such as
 app.example.com or *.example.com, or * for any hostname. A request addressed to another hostname is refused with 421.
 A request addressed to an IP address, or with no Host, is always allowed. It is required in the LAB and PROD
@@ -157,7 +157,7 @@ any hostname in TESTING. A scheme, port or path in an entry is ignored, and an e
 skipped with a warning.`),
 	)
 	svc.DefineConfig( // MARKER: TrustedProxies
-		"TrustedProxies",
+		httpingressapi.TrustedProxies.Name,
 		cfg.Description(`TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies (CDN, load balancer) in front of
 the ingress, separated by commas or whitespace, such as 203.0.113.7 or 10.0.0.0/24. It is used only to attribute a
 request to its client IP. A request from a listed proxy is attributed to the first address in its X-Forwarded-For,
@@ -167,13 +167,13 @@ X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or tha
 a warning.`),
 	)
 	svc.DefineConfig( // MARKER: PortMappings
-		"PortMappings",
+		httpingressapi.PortMappings.Name,
 		cfg.Description(`PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
 (internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
 microservice to refuse to start, rather than silently ignore an operator's intended posture.`),
 	)
 	svc.DefineConfig( // MARKER: AllowedInternalPorts
-		"AllowedInternalPorts",
+		httpingressapi.AllowedInternalPorts.Name,
 		cfg.Description(`AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
 ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are
 comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
@@ -182,26 +182,26 @@ Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allo
 deployment this config is ignored and every port except :666 and :888 is reachable.`),
 	)
 	svc.DefineConfig( // MARKER: ReadTimeout
-		"ReadTimeout",
+		httpingressapi.ReadTimeout.Name,
 		cfg.Description(`ReadTimeout specifies the timeout for fully reading a request.`),
 		cfg.DefaultValue(`5m`),
 		cfg.Validation(`dur [1s,]`),
 	)
 	svc.DefineConfig( // MARKER: WriteTimeout
-		"WriteTimeout",
+		httpingressapi.WriteTimeout.Name,
 		cfg.Description(`WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
 request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.`),
 		cfg.DefaultValue(`5m20s`),
 		cfg.Validation(`dur [1s,]`),
 	)
 	svc.DefineConfig( // MARKER: ReadHeaderTimeout
-		"ReadHeaderTimeout",
+		httpingressapi.ReadHeaderTimeout.Name,
 		cfg.Description(`ReadHeaderTimeout specifies the timeout for fully reading the header of a request.`),
 		cfg.DefaultValue(`20s`),
 		cfg.Validation(`dur [1s,]`),
 	)
 	svc.DefineConfig( // MARKER: BlockedPaths
-		"BlockedPaths",
+		httpingressapi.BlockedPaths.Name,
 		cfg.Description(`A newline-separated list of paths or extensions to block with a 404.
 Paths should not include any arguments and are matched exactly.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.`),
@@ -274,73 +274,73 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed("Ports") {
+	if changed(httpingressapi.Ports.Name) {
 		err = svc.OnChangedPorts(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("AllowedOrigins") {
+	if changed(httpingressapi.AllowedOrigins.Name) {
 		err = svc.OnChangedAllowedOrigins(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("AllowedCredentialedOrigins") {
+	if changed(httpingressapi.AllowedCredentialedOrigins.Name) {
 		err = svc.OnChangedAllowedCredentialedOrigins(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("AllowedUncredentialedOrigins") {
+	if changed(httpingressapi.AllowedUncredentialedOrigins.Name) {
 		err = svc.OnChangedAllowedUncredentialedOrigins(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("AllowedHosts") {
+	if changed(httpingressapi.AllowedHosts.Name) {
 		err = svc.OnChangedAllowedHosts(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("TrustedProxies") {
+	if changed(httpingressapi.TrustedProxies.Name) {
 		err = svc.OnChangedTrustedProxies(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("PortMappings") {
+	if changed(httpingressapi.PortMappings.Name) {
 		err = svc.OnChangedPortMappings(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("AllowedInternalPorts") {
+	if changed(httpingressapi.AllowedInternalPorts.Name) {
 		err = svc.OnChangedAllowedInternalPorts(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("ReadTimeout") {
+	if changed(httpingressapi.ReadTimeout.Name) {
 		err = svc.OnChangedReadTimeout(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("WriteTimeout") {
+	if changed(httpingressapi.WriteTimeout.Name) {
 		err = svc.OnChangedWriteTimeout(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("ReadHeaderTimeout") {
+	if changed(httpingressapi.ReadHeaderTimeout.Name) {
 		err = svc.OnChangedReadHeaderTimeout(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("BlockedPaths") {
+	if changed(httpingressapi.BlockedPaths.Name) {
 		err = svc.OnChangedBlockedPaths(ctx)
 		if err != nil {
 			return errors.Trace(err)
@@ -351,14 +351,14 @@ func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(str
 
 // TimeBudget specifies the timeout for handling a request, after it has been read.
 func (svc *Intermediate) TimeBudget() (value time.Duration) { // MARKER: TimeBudget
-	_val := svc.Config("TimeBudget")
+	_val := svc.Config(httpingressapi.TimeBudget.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetTimeBudget sets the value of the configuration property.
 func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MARKER: TimeBudget
-	return svc.SetConfig("TimeBudget", value.String())
+	return svc.SetConfig(httpingressapi.TimeBudget.Name, value.String())
 }
 
 // Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be
@@ -366,24 +366,24 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 // certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
 // files are present. Port 80 is always plaintext.
 func (svc *Intermediate) Ports() (value string) { // MARKER: Ports
-	return svc.Config("Ports")
+	return svc.Config(httpingressapi.Ports.Name)
 }
 
 // SetPorts sets the value of the configuration property.
 func (svc *Intermediate) SetPorts(value string) (err error) { // MARKER: Ports
-	return svc.SetConfig("Ports", value)
+	return svc.SetConfig(httpingressapi.Ports.Name, value)
 }
 
 // RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes.
 func (svc *Intermediate) RequestMemoryLimit() (value int) { // MARKER: RequestMemoryLimit
-	_val := svc.Config("RequestMemoryLimit")
+	_val := svc.Config(httpingressapi.RequestMemoryLimit.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetRequestMemoryLimit sets the value of the configuration property.
 func (svc *Intermediate) SetRequestMemoryLimit(value int) (err error) { // MARKER: RequestMemoryLimit
-	return svc.SetConfig("RequestMemoryLimit", strconv.Itoa(value))
+	return svc.SetConfig(httpingressapi.RequestMemoryLimit.Name, strconv.Itoa(value))
 }
 
 // AllowedOrigins is DEPRECATED. It has been split into AllowedCredentialedOrigins and
@@ -393,12 +393,12 @@ func (svc *Intermediate) SetRequestMemoryLimit(value int) (err error) { // MARKE
 //
 // Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
 func (svc *Intermediate) AllowedOrigins() (value string) { // MARKER: AllowedOrigins
-	return svc.Config("AllowedOrigins")
+	return svc.Config(httpingressapi.AllowedOrigins.Name)
 }
 
 // SetAllowedOrigins sets the value of the configuration property.
 func (svc *Intermediate) SetAllowedOrigins(value string) (err error) { // MARKER: AllowedOrigins
-	return svc.SetConfig("AllowedOrigins", value)
+	return svc.SetConfig(httpingressapi.AllowedOrigins.Name, value)
 }
 
 // AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
@@ -413,12 +413,12 @@ func (svc *Intermediate) SetAllowedOrigins(value string) (err error) { // MARKER
 // request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 // need.
 func (svc *Intermediate) AllowedCredentialedOrigins() (value string) { // MARKER: AllowedCredentialedOrigins
-	return svc.Config("AllowedCredentialedOrigins")
+	return svc.Config(httpingressapi.AllowedCredentialedOrigins.Name)
 }
 
 // SetAllowedCredentialedOrigins sets the value of the configuration property.
 func (svc *Intermediate) SetAllowedCredentialedOrigins(value string) (err error) { // MARKER: AllowedCredentialedOrigins
-	return svc.SetConfig("AllowedCredentialedOrigins", value)
+	return svc.SetConfig(httpingressapi.AllowedCredentialedOrigins.Name, value)
 }
 
 // AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
@@ -431,12 +431,12 @@ func (svc *Intermediate) SetAllowedCredentialedOrigins(value string) (err error)
 // request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 // need.
 func (svc *Intermediate) AllowedUncredentialedOrigins() (value string) { // MARKER: AllowedUncredentialedOrigins
-	return svc.Config("AllowedUncredentialedOrigins")
+	return svc.Config(httpingressapi.AllowedUncredentialedOrigins.Name)
 }
 
 // SetAllowedUncredentialedOrigins sets the value of the configuration property.
 func (svc *Intermediate) SetAllowedUncredentialedOrigins(value string) (err error) { // MARKER: AllowedUncredentialedOrigins
-	return svc.SetConfig("AllowedUncredentialedOrigins", value)
+	return svc.SetConfig(httpingressapi.AllowedUncredentialedOrigins.Name, value)
 }
 
 // AllowedHosts is a list of the hostnames the ingress serves, separated by commas or whitespace, such as
@@ -447,12 +447,12 @@ func (svc *Intermediate) SetAllowedUncredentialedOrigins(value string) (err erro
 // any hostname in TESTING. A scheme, port or path in an entry is ignored, and an entry that names no hostname is
 // skipped with a warning.
 func (svc *Intermediate) AllowedHosts() (value string) { // MARKER: AllowedHosts
-	return svc.Config("AllowedHosts")
+	return svc.Config(httpingressapi.AllowedHosts.Name)
 }
 
 // SetAllowedHosts sets the value of the configuration property.
 func (svc *Intermediate) SetAllowedHosts(value string) (err error) { // MARKER: AllowedHosts
-	return svc.SetConfig("AllowedHosts", value)
+	return svc.SetConfig(httpingressapi.AllowedHosts.Name, value)
 }
 
 // TrustedProxies is a list of the IP addresses and CIDR ranges of the reverse proxies (CDN, load balancer) in front of
@@ -463,24 +463,24 @@ func (svc *Intermediate) SetAllowedHosts(value string) (err error) { // MARKER: 
 // X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or that names an IPv6 zone, is skipped with
 // a warning.
 func (svc *Intermediate) TrustedProxies() (value string) { // MARKER: TrustedProxies
-	return svc.Config("TrustedProxies")
+	return svc.Config(httpingressapi.TrustedProxies.Name)
 }
 
 // SetTrustedProxies sets the value of the configuration property.
 func (svc *Intermediate) SetTrustedProxies(value string) (err error) { // MARKER: TrustedProxies
-	return svc.SetConfig("TrustedProxies", value)
+	return svc.SetConfig(httpingressapi.TrustedProxies.Name, value)
 }
 
 // PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
 // (internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
 // microservice to refuse to start, rather than silently ignore an operator's intended posture.
 func (svc *Intermediate) PortMappings() (value string) { // MARKER: PortMappings
-	return svc.Config("PortMappings")
+	return svc.Config(httpingressapi.PortMappings.Name)
 }
 
 // SetPortMappings sets the value of the configuration property.
 func (svc *Intermediate) SetPortMappings(value string) (err error) { // MARKER: PortMappings
-	return svc.SetConfig("PortMappings", value)
+	return svc.SetConfig(httpingressapi.PortMappings.Name, value)
 }
 
 // AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
@@ -490,59 +490,59 @@ func (svc *Intermediate) SetPortMappings(value string) (err error) { // MARKER: 
 // Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
 // deployment this config is ignored and every port except :666 and :888 is reachable.
 func (svc *Intermediate) AllowedInternalPorts() (value string) { // MARKER: AllowedInternalPorts
-	return svc.Config("AllowedInternalPorts")
+	return svc.Config(httpingressapi.AllowedInternalPorts.Name)
 }
 
 // SetAllowedInternalPorts sets the value of the configuration property.
 func (svc *Intermediate) SetAllowedInternalPorts(value string) (err error) { // MARKER: AllowedInternalPorts
-	return svc.SetConfig("AllowedInternalPorts", value)
+	return svc.SetConfig(httpingressapi.AllowedInternalPorts.Name, value)
 }
 
 // ReadTimeout specifies the timeout for fully reading a request.
 func (svc *Intermediate) ReadTimeout() (value time.Duration) { // MARKER: ReadTimeout
-	_val := svc.Config("ReadTimeout")
+	_val := svc.Config(httpingressapi.ReadTimeout.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetReadTimeout sets the value of the configuration property.
 func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MARKER: ReadTimeout
-	return svc.SetConfig("ReadTimeout", value.String())
+	return svc.SetConfig(httpingressapi.ReadTimeout.Name, value.String())
 }
 
 // WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
 // request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
 func (svc *Intermediate) WriteTimeout() (value time.Duration) { // MARKER: WriteTimeout
-	_val := svc.Config("WriteTimeout")
+	_val := svc.Config(httpingressapi.WriteTimeout.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetWriteTimeout sets the value of the configuration property.
 func (svc *Intermediate) SetWriteTimeout(value time.Duration) (err error) { // MARKER: WriteTimeout
-	return svc.SetConfig("WriteTimeout", value.String())
+	return svc.SetConfig(httpingressapi.WriteTimeout.Name, value.String())
 }
 
 // ReadHeaderTimeout specifies the timeout for fully reading the header of a request.
 func (svc *Intermediate) ReadHeaderTimeout() (value time.Duration) { // MARKER: ReadHeaderTimeout
-	_val := svc.Config("ReadHeaderTimeout")
+	_val := svc.Config(httpingressapi.ReadHeaderTimeout.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetReadHeaderTimeout sets the value of the configuration property.
 func (svc *Intermediate) SetReadHeaderTimeout(value time.Duration) (err error) { // MARKER: ReadHeaderTimeout
-	return svc.SetConfig("ReadHeaderTimeout", value.String())
+	return svc.SetConfig(httpingressapi.ReadHeaderTimeout.Name, value.String())
 }
 
 // A newline-separated list of paths or extensions to block with a 404.
 // Paths should not include any arguments and are matched exactly.
 // Extensions are specified with "*.ext" and are matched against the extension of the path only.
 func (svc *Intermediate) BlockedPaths() (value string) { // MARKER: BlockedPaths
-	return svc.Config("BlockedPaths")
+	return svc.Config(httpingressapi.BlockedPaths.Name)
 }
 
 // SetBlockedPaths sets the value of the configuration property.
 func (svc *Intermediate) SetBlockedPaths(value string) (err error) { // MARKER: BlockedPaths
-	return svc.SetConfig("BlockedPaths", value)
+	return svc.SetConfig(httpingressapi.BlockedPaths.Name, value)
 }

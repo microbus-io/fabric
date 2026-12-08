@@ -31,25 +31,28 @@ const Hostname = "calculator.example"
 const Name = "Calculator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 353
+const Version = 354
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Calculator microservice performs simple mathematical operations.`
 
 // UsedOperators tracks the types of the arithmetic operators used.
 var UsedOperators = define.Metric{ // MARKER: UsedOperators
+	Name: "UsedOperators",
 	Kind: define.Counter, Value: int(0), Labels: []string{"op"},
 	OTelName: "used_operators",
 }
 
 // SumOperations tracks the total sum of the results of all operators.
 var SumOperations = define.Metric{ // MARKER: SumOperations
+	Name: "SumOperations",
 	Kind: define.Gauge, Value: int(0), Labels: []string{"op"},
 	OTelName: "sum_operations", Observable: true,
 }
 
 // Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
 var Arithmetic = define.Function{ // MARKER: Arithmetic
+	Name: "Arithmetic",
 	Host: Hostname, Method: "GET", Route: ":443/arithmetic",
 	In: ArithmeticIn{}, Out: ArithmeticOut{},
 }
@@ -71,6 +74,7 @@ type ArithmeticOut struct { // MARKER: Arithmetic
 
 // Square prints the square of the integer x.
 var Square = define.Function{ // MARKER: Square
+	Name: "Square",
 	Host: Hostname, Method: "GET", Route: ":443/square",
 	In: SquareIn{}, Out: SquareOut{},
 }
@@ -88,6 +92,7 @@ type SquareOut struct { // MARKER: Square
 
 // Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
 var Distance = define.Function{ // MARKER: Distance
+	Name: "Distance",
 	Host: Hostname, Method: "ANY", Route: ":443/distance",
 	In: DistanceIn{}, Out: DistanceOut{},
 }

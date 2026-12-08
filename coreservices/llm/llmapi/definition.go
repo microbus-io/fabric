@@ -31,7 +31,7 @@ const Hostname = "llm.core"
 const Name = "LLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 19
+const Version = 20
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.`
@@ -51,6 +51,7 @@ const (
 
 // MaxToolRounds is the maximum number of tool call round-trips per invocation.
 var MaxToolRounds = define.Config{ // MARKER: MaxToolRounds
+	Name:       "MaxToolRounds",
 	Value:      int(0),
 	Default:    "10",
 	Validation: "int [1,50]",
@@ -58,18 +59,21 @@ var MaxToolRounds = define.Config{ // MARKER: MaxToolRounds
 
 // LLMTokens counts tokens consumed per LLM turn
 var LLMTokens = define.Metric{ // MARKER: LLMTokens
+	Name: "LLMTokens",
 	Kind: define.Counter, Value: int(0), Labels: []string{"provider", "model", "direction"},
 	OTelName: "microbus_llm_tokens",
 }
 
 // ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/web/workflow), and the outcome (ok/error)
 var ToolCalls = define.Metric{ // MARKER: ToolCalls
+	Name: "ToolCalls",
 	Kind: define.Counter, Value: int(0), Labels: []string{"tool_url", "tool_type", "outcome"},
 	OTelName: "microbus_llm_tool_calls",
 }
 
 // OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. Each provider microservice sinks it and answers ok=true when it is configured (holds an API key) and its catalog recognizes the model. llm.core reads the responder's hostname from the response frame and routes the turn there; the simulated chatbox provider does not subscribe, so it never participates in resolution.
 var OnResolveProvider = define.OutboundEvent{ // MARKER: OnResolveProvider
+	Name: "OnResolveProvider",
 	Host: Hostname, Method: "POST", Route: ":417/on-resolve-provider",
 	In: OnResolveProviderIn{}, Out: OnResolveProviderOut{},
 }
@@ -86,6 +90,7 @@ type OnResolveProviderOut struct { // MARKER: OnResolveProvider
 
 // Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. opus), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. On error it still returns the items accumulated before the failure, so a caller running its own retry can resume from them (e.g. wait llmapi.RetryAfter(err) and re-call with the returned items) instead of restarting the conversation.
 var Chat = define.Function{ // MARKER: Chat
+	Name: "Chat",
 	Host: Hostname, Method: "POST", Route: ":444/chat",
 	In: ChatIn{}, Out: ChatOut{},
 }
@@ -108,6 +113,7 @@ type ChatOut struct { // MARKER: Chat
 
 // Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
 var Turn = define.Function{ // MARKER: Turn
+	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
 	In: TurnIn{}, Out: TurnOut{},
 }
@@ -129,6 +135,7 @@ type TurnOut struct { // MARKER: Turn
 
 // InitChat resolves caller-supplied tool URLs into LLM tool schemas via each host's OpenAPI document and stores them, along with chat options, in flow state for use by the rest of the chat loop.
 var InitChat = define.Task{ // MARKER: InitChat
+	Name: "InitChat",
 	Host: Hostname, Method: "POST", Route: ":428/init-chat",
 	In: InitChatIn{}, Out: InitChatOut{},
 }
@@ -152,6 +159,7 @@ type InitChatOut struct { // MARKER: InitChat
 // and contributes the folded tool results and the new turn to items, whose append reducer adds them to the
 // conversation.
 var CallLLM = define.Task{ // MARKER: CallLLM
+	Name: "CallLLM",
 	Host: Hostname, Method: "POST", Route: ":428/call-llm",
 	In: CallLLMIn{}, Out: CallLLMOut{},
 }
@@ -175,6 +183,7 @@ type CallLLMOut struct { // MARKER: CallLLM
 // ProcessResponse accumulates usage and routes the loop: it fans out one ExecuteTool per pending tool
 // call, or ends the loop. It does not write the conversation - CallLLM owns the items state key.
 var ProcessResponse = define.Task{ // MARKER: ProcessResponse
+	Name: "ProcessResponse",
 	Host: Hostname, Method: "POST", Route: ":428/process-response",
 	In: ProcessResponseIn{}, Out: ProcessResponseOut{},
 }
@@ -199,6 +208,7 @@ type ProcessResponseOut struct { // MARKER: ProcessResponse
 // its result. The results of all fanned-out ExecuteTool branches are Append-reduced into the
 // toolResults state key, which the next CallLLM folds into the conversation.
 var ExecuteTool = define.Task{ // MARKER: ExecuteTool
+	Name: "ExecuteTool",
 	Host: Hostname, Method: "POST", Route: ":428/execute-tool",
 	In: ExecuteToolIn{}, Out: ExecuteToolOut{},
 }
@@ -216,6 +226,7 @@ type ExecuteToolOut struct { // MARKER: ExecuteTool
 
 // ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
 var ChatLoop = define.Workflow{ // MARKER: ChatLoop
+	Name: "ChatLoop",
 	Host: Hostname, Method: "GET", Route: ":428/chat-loop",
 	In: ChatLoopIn{}, Out: ChatLoopOut{},
 }

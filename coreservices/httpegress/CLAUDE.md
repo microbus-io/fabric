@@ -13,10 +13,9 @@ closed.
 
 ### A retired client closes every connection it dialed
 
-The connector calls `OnShutdown` after it deactivates the subscriptions but before it drains in-flight handlers.
-Requests can therefore complete on the transport after `OnShutdown` returns, and a handler accepted before
-deactivation can even begin its upstream call then. A request can also outlive the drain, and a restart then builds
-a new client while the old transport still holds connections. Closing the idle connections when the shutdown hook
+The connector drains the handlers in flight, and cancels those that outlast the drain, before it calls `OnShutdown`.
+A canceled request's connection can still be busy when `OnShutdown` runs, and a handler that ignores the cancellation
+can outlive the drain, so that a restart builds a new client while the old transport still holds connections. Closing the idle connections when the shutdown hook
 runs, or when each request completes, does not bound this. Go's HTTP/2 transport closes only the connections that
 are idle at the moment of the call, and when a request is canceled `Do` returns before the transport resets and
 forgets the stream, so the connection is still busy when the caller looks and becomes idle later with nothing to

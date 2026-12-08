@@ -31,19 +31,21 @@ const Hostname = "yellowpages.example"
 const Name = "YellowPages"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 12
+const Version = 13
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `YellowPages persists persons in a SQL database.`
 
 // SQLDataSourceName is the connection string of the SQL database.
 var SQLDataSourceName = define.Config{ // MARKER: SQLDataSourceName
+	Name:   "SQLDataSourceName",
 	Value:  string(""),
 	Secret: true,
 }
 
 // Create creates a new person, returning its key.
 var Create = define.Function{ // MARKER: Create
+	Name: "Create",
 	Host: Hostname, Method: "ANY", Route: "/create",
 	In: CreateIn{}, Out: CreateOut{},
 }
@@ -60,6 +62,7 @@ type CreateOut struct { // MARKER: Create
 
 // Load returns the person with the given key, and whether it was found.
 var Load = define.Function{ // MARKER: Load
+	Name: "Load",
 	Host: Hostname, Method: "ANY", Route: "/load",
 	In: LoadIn{}, Out: LoadOut{},
 }
@@ -77,6 +80,7 @@ type LoadOut struct { // MARKER: Load
 
 // Store updates an existing person, identified by its key, and reports whether it was found.
 var Store = define.Function{ // MARKER: Store
+	Name: "Store",
 	Host: Hostname, Method: "ANY", Route: "/store",
 	In: StoreIn{}, Out: StoreOut{},
 }
@@ -93,6 +97,7 @@ type StoreOut struct { // MARKER: Store
 
 // Delete deletes the person with the given key, and reports whether it was found.
 var Delete = define.Function{ // MARKER: Delete
+	Name: "Delete",
 	Host: Hostname, Method: "ANY", Route: "/delete",
 	In: DeleteIn{}, Out: DeleteOut{},
 }
@@ -109,6 +114,7 @@ type DeleteOut struct { // MARKER: Delete
 
 // List returns the persons matching the query, ordered by key.
 var List = define.Function{ // MARKER: List
+	Name: "List",
 	Host: Hostname, Method: "ANY", Route: "/list",
 	In: ListIn{}, Out: ListOut{},
 }
@@ -125,6 +131,7 @@ type ListOut struct { // MARKER: List
 
 // CreateREST creates a new person via REST, returning its key.
 var CreateREST = define.Function{ // MARKER: CreateREST
+	Name: "CreateREST",
 	Host: Hostname, Method: "POST", Route: "/persons",
 	In: CreateRESTIn{}, Out: CreateRESTOut{},
 }
@@ -142,6 +149,7 @@ type CreateRESTOut struct { // MARKER: CreateREST
 
 // LoadREST loads a person by key via REST.
 var LoadREST = define.Function{ // MARKER: LoadREST
+	Name: "LoadREST",
 	Host: Hostname, Method: "GET", Route: "/persons/{key}",
 	In: LoadRESTIn{}, Out: LoadRESTOut{},
 }
@@ -159,6 +167,7 @@ type LoadRESTOut struct { // MARKER: LoadREST
 
 // StoreREST updates an existing person via REST.
 var StoreREST = define.Function{ // MARKER: StoreREST
+	Name: "StoreREST",
 	Host: Hostname, Method: "PUT", Route: "/persons/{key}",
 	In: StoreRESTIn{}, Out: StoreRESTOut{},
 }
@@ -176,6 +185,7 @@ type StoreRESTOut struct { // MARKER: StoreREST
 
 // DeleteREST deletes an existing person via REST.
 var DeleteREST = define.Function{ // MARKER: DeleteREST
+	Name: "DeleteREST",
 	Host: Hostname, Method: "DELETE", Route: "/persons/{key}",
 	In: DeleteRESTIn{}, Out: DeleteRESTOut{},
 }
@@ -192,6 +202,7 @@ type DeleteRESTOut struct { // MARKER: DeleteREST
 
 // ListREST lists persons matching the query via REST.
 var ListREST = define.Function{ // MARKER: ListREST
+	Name: "ListREST",
 	Host: Hostname, Method: "GET", Route: "/persons",
 	In: ListRESTIn{}, Out: ListRESTOut{},
 }
@@ -209,5 +220,6 @@ type ListRESTOut struct { // MARKER: ListREST
 
 // Demo serves a web page for trying out the REST API.
 var Demo = define.Web{ // MARKER: Demo
+	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "/demo",
 }

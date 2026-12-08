@@ -88,55 +88,55 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: Hello
-		"Hello", svc.Hello,
+		helloapi.Hello.Name, svc.Hello,
 		sub.At(helloapi.Hello.Method, helloapi.Hello.Route),
 		sub.Description(`Hello prints a greeting.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Echo
-		"Echo", svc.Echo,
+		helloapi.Echo.Name, svc.Echo,
 		sub.At(helloapi.Echo.Method, helloapi.Echo.Route),
 		sub.Description(`Echo back the incoming request in wire format.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Ping
-		"Ping", svc.Ping,
+		helloapi.Ping.Name, svc.Ping,
 		sub.At(helloapi.Ping.Method, helloapi.Ping.Route),
 		sub.Description(`Ping all microservices and list them.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Calculator
-		"Calculator", svc.Calculator,
+		helloapi.Calculator.Name, svc.Calculator,
 		sub.At(helloapi.Calculator.Method, helloapi.Calculator.Route),
 		sub.Description(`Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: BusPNG
-		"BusPNG", svc.BusPNG,
+		helloapi.BusPNG.Name, svc.BusPNG,
 		sub.At(helloapi.BusPNG.Method, helloapi.BusPNG.Route),
 		sub.Description(`BusPNG serves an image from the embedded resources.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Localization
-		"Localization", svc.Localization,
+		helloapi.Localization.Name, svc.Localization,
 		sub.At(helloapi.Localization.Method, helloapi.Localization.Route),
 		sub.Description(`Localization prints hello in the language best matching the request's Accept-Language header.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Root
-		"Root", svc.Root,
+		helloapi.Root.Name, svc.Root,
 		sub.At(helloapi.Root.Method, helloapi.Root.Route),
 		sub.Description(`Root is the top-most root page.`),
 		sub.Web(),
 	)
-	svc.StartTicker("TickTock", 10*time.Second, svc.TickTock) // MARKER: TickTock
-	svc.DefineConfig(                                         // MARKER: Greeting
-		"Greeting",
+	svc.StartTicker(helloapi.TickTock.Name, 10*time.Second, svc.TickTock) // MARKER: TickTock
+	svc.DefineConfig(                                                     // MARKER: Greeting
+		helloapi.Greeting.Name,
 		cfg.Description(`Greeting to use.`),
 		cfg.DefaultValue(`Hello`),
 	)
 	svc.DefineConfig( // MARKER: Repeat
-		"Repeat",
+		helloapi.Repeat.Name,
 		cfg.Description(`Repeat indicates how many times to display the greeting.`),
 		cfg.DefaultValue(`1`),
 		cfg.Validation(`int [0,100]`),
@@ -157,22 +157,22 @@ func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(str
 
 // Greeting to use.
 func (svc *Intermediate) Greeting() (value string) { // MARKER: Greeting
-	return svc.Config("Greeting")
+	return svc.Config(helloapi.Greeting.Name)
 }
 
 // SetGreeting sets the value of the configuration property.
 func (svc *Intermediate) SetGreeting(value string) (err error) { // MARKER: Greeting
-	return svc.SetConfig("Greeting", value)
+	return svc.SetConfig(helloapi.Greeting.Name, value)
 }
 
 // Repeat indicates how many times to display the greeting.
 func (svc *Intermediate) Repeat() (value int) { // MARKER: Repeat
-	_val := svc.Config("Repeat")
+	_val := svc.Config(helloapi.Repeat.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetRepeat sets the value of the configuration property.
 func (svc *Intermediate) SetRepeat(value int) (err error) { // MARKER: Repeat
-	return svc.SetConfig("Repeat", strconv.Itoa(value))
+	return svc.SetConfig(helloapi.Repeat.Name, strconv.Itoa(value))
 }

@@ -94,27 +94,27 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Turn
-		"Turn", svc.doTurn,
+		litellmapi.Turn.Name, svc.doTurn,
 		sub.At(litellmapi.Turn.Method, litellmapi.Turn.Route),
 		sub.Description(`Turn executes a single LLM turn through the LiteLLM proxy.`),
 		sub.Function(litellmapi.TurnIn{}, litellmapi.TurnOut{}),
 	)
-	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)     // MARKER: OnResolveProvider
-	svc.StartTicker("RefreshModels", 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
-	svc.DefineConfig(                                                // MARKER: ResponsesURL
-		"ResponsesURL",
+	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)                   // MARKER: OnResolveProvider
+	svc.StartTicker(litellmapi.RefreshModels.Name, 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
+	svc.DefineConfig(                                                              // MARKER: ResponsesURL
+		litellmapi.ResponsesURL.Name,
 		cfg.Description(`ResponsesURL is the URL of the LiteLLM proxy responses endpoint.`),
 		cfg.DefaultValue(`http://localhost:4000/v1/responses`),
 		cfg.Validation(`url`),
 	)
 	svc.DefineConfig( // MARKER: ModelsURL
-		"ModelsURL",
+		litellmapi.ModelsURL.Name,
 		cfg.Description(`ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.`),
 		cfg.DefaultValue(`http://localhost:4000/v1/models`),
 		cfg.Validation(`url`),
 	)
 	svc.DefineConfig( // MARKER: APIKey
-		"APIKey",
+		litellmapi.APIKey.Name,
 		cfg.Description(`APIKey is the virtual key for the LiteLLM proxy.`),
 		cfg.Secret(),
 	)
@@ -168,30 +168,30 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 
 // ResponsesURL is the URL of the LiteLLM proxy responses endpoint.
 func (svc *Intermediate) ResponsesURL() (value string) { // MARKER: ResponsesURL
-	return svc.Config("ResponsesURL")
+	return svc.Config(litellmapi.ResponsesURL.Name)
 }
 
 // SetResponsesURL sets the value of the configuration property.
 func (svc *Intermediate) SetResponsesURL(value string) (err error) { // MARKER: ResponsesURL
-	return svc.SetConfig("ResponsesURL", value)
+	return svc.SetConfig(litellmapi.ResponsesURL.Name, value)
 }
 
 // ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
-	return svc.Config("ModelsURL")
+	return svc.Config(litellmapi.ModelsURL.Name)
 }
 
 // SetModelsURL sets the value of the configuration property.
 func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: ModelsURL
-	return svc.SetConfig("ModelsURL", value)
+	return svc.SetConfig(litellmapi.ModelsURL.Name, value)
 }
 
 // APIKey is the virtual key for the LiteLLM proxy.
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
-	return svc.Config("APIKey")
+	return svc.Config(litellmapi.APIKey.Name)
 }
 
 // SetAPIKey sets the value of the configuration property.
 func (svc *Intermediate) SetAPIKey(value string) (err error) { // MARKER: APIKey
-	return svc.SetConfig("APIKey", value)
+	return svc.SetConfig(litellmapi.APIKey.Name, value)
 }

@@ -264,10 +264,7 @@ func (c *Cache) start(ctx context.Context) error {
 		c.stop()
 		return errors.Trace(err)
 	}
-	err = c.svc.ActivateSubscription(c.oneSubName)
-	if err == nil {
-		err = c.svc.ActivateSubscription(c.allSubName)
-	}
+	err = c.svc.ActivateSubscription(c.oneSubName, c.allSubName)
 	if err != nil {
 		_ = c.svc.Unsubscribe(c.allSubName)
 		_ = c.svc.Unsubscribe(c.oneSubName)

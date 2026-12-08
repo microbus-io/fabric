@@ -31,7 +31,7 @@ const Hostname = "login.example"
 const Name = "Login"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 94
+const Version = 95
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Login microservice demonstrates usage of authentication and authorization.`
@@ -40,29 +40,34 @@ const Description = `The Login microservice demonstrates usage of authentication
 // Known users are hardcoded as "admin", "manager" and "user".
 // The password is "password".
 var Login = define.Web{ // MARKER: Login
+	Name: "Login",
 	Host: Hostname, Method: "ANY", Route: "/login",
 }
 
 // Logout renders a page that logs out the user.
 var Logout = define.Web{ // MARKER: Logout
+	Name: "Logout",
 	Host: Hostname, Method: "ANY", Route: "/logout",
 }
 
 // Welcome renders a page that is shown to the user after a successful login.
 // Rendering is adjusted based on the user's roles.
 var Welcome = define.Web{ // MARKER: Welcome
+	Name: "Welcome",
 	Host: Hostname, Method: "ANY", Route: "/welcome",
 	RequiredClaims: "roles.a || roles.m || roles.u",
 }
 
 // AdminOnly is only accessible by admins.
 var AdminOnly = define.Web{ // MARKER: AdminOnly
+	Name: "AdminOnly",
 	Host: Hostname, Method: "GET", Route: "/admin-only",
 	RequiredClaims: "roles.a",
 }
 
 // ManagerOnly is only accessible by managers.
 var ManagerOnly = define.Web{ // MARKER: ManagerOnly
+	Name: "ManagerOnly",
 	Host: Hostname, Method: "GET", Route: "/manager-only",
 	RequiredClaims: "roles.m",
 }

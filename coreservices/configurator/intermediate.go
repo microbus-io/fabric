@@ -94,26 +94,26 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Values
-		"Values", svc.doValues,
+		configuratorapi.Values.Name, svc.doValues,
 		sub.At(configuratorapi.Values.Method, configuratorapi.Values.Route),
 		sub.Description(`Values returns the values associated with the specified config property names for the caller microservice.`),
 		sub.Function(configuratorapi.ValuesIn{}, configuratorapi.ValuesOut{}),
 	)
 	svc.Subscribe( // MARKER: Refresh
-		"Refresh", svc.doRefresh,
+		configuratorapi.Refresh.Name, svc.doRefresh,
 		sub.At(configuratorapi.Refresh.Method, configuratorapi.Refresh.Route),
 		sub.Description(`Refresh tells all microservices to contact the configurator and refresh their configs.
 An error is returned if any of the values sent to the microservices fails validation.`),
 		sub.Function(configuratorapi.RefreshIn{}, configuratorapi.RefreshOut{}),
 	)
 	svc.Subscribe( // MARKER: SyncRepo
-		"SyncRepo", svc.doSyncRepo,
+		configuratorapi.SyncRepo.Name, svc.doSyncRepo,
 		sub.At(configuratorapi.SyncRepo.Method, configuratorapi.SyncRepo.Route),
 		sub.Description(`SyncRepo is used to synchronize values among replica peers of the configurator.`),
 		sub.NoQueue(),
 		sub.Function(configuratorapi.SyncRepoIn{}, configuratorapi.SyncRepoOut{}),
 	)
-	svc.StartTicker("PeriodicRefresh", 20*time.Minute, svc.PeriodicRefresh) // MARKER: PeriodicRefresh
+	svc.StartTicker(configuratorapi.PeriodicRefresh.Name, 20*time.Minute, svc.PeriodicRefresh) // MARKER: PeriodicRefresh
 
 	return svc
 }

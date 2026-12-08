@@ -22,7 +22,9 @@ these declarations.
 
 Write only statically resolvable values: literals, the In/Out/Value type carriers (e.g. In: FooIn{},
 Value: int(0)), and references to other define.* vars (e.g. an InboundEvent's Source). A duration is a
-string that time.ParseDuration accepts, e.g. TimeBudget: "5s". Design rationale is in CLAUDE.md.
+string that time.ParseDuration accepts, e.g. TimeBudget: "5s". Every declaration sets Name to the name of
+its var, e.g. var Foo = define.Function{Name: "Foo", ...}, so that code can name the feature at run time,
+e.g. svc.ActivateSubscription(fooapi.Foo.Name). Design rationale is in CLAUDE.md.
 */
 package define
 
@@ -46,13 +48,14 @@ const (
 
 // Function is a unicast or multicast request-response RPC endpoint.
 type Function struct {
+	Name           string   // the name of the var that declares the feature, e.g. "MyFeature"
 	Host           string   // the api package's Hostname const
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
 	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
-	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
 	In             any      // the FooIn{} struct, as a type carrier
 	Out            any      // the FooOut{} struct, as a type carrier
@@ -63,13 +66,14 @@ func (f Function) URL() string { return joinHostAndPath(f.Host, f.Route) }
 
 // Web is a raw http.ResponseWriter / *http.Request handler endpoint. It carries no In/Out.
 type Web struct {
+	Name           string   // the name of the var that declares the feature, e.g. "MyFeature"
 	Host           string   // the api package's Hostname const
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
 	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
-	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
 }
 
@@ -78,13 +82,14 @@ func (w Web) URL() string { return joinHostAndPath(w.Host, w.Route) }
 
 // Task is a workflow task endpoint, invoked with a *workflow.Flow carrier.
 type Task struct {
+	Name           string   // the name of the var that declares the feature, e.g. "MyFeature"
 	Host           string   // the api package's Hostname const
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
 	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
-	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
 	In             any      // the FooIn{} struct, as a type carrier
 	Out            any      // the FooOut{} struct, as a type carrier
@@ -95,13 +100,14 @@ func (t Task) URL() string { return joinHostAndPath(t.Host, t.Route) }
 
 // Workflow is a workflow graph endpoint.
 type Workflow struct {
+	Name           string   // the name of the var that declares the feature, e.g. "MyFeature"
 	Host           string   // the api package's Hostname const
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
 	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
-	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
 	In             any      // the FooIn{} struct, as a type carrier
 	Out            any      // the FooOut{} struct, as a type carrier
@@ -112,6 +118,7 @@ func (g Workflow) URL() string { return joinHostAndPath(g.Host, g.Route) }
 
 // OutboundEvent is an event this microservice fires for subscribers to consume.
 type OutboundEvent struct {
+	Name           string // the name of the var that declares the feature, e.g. "MyFeature"
 	Host           string // the api package's Hostname const
 	Method         string // GET, POST, ..., or ANY
 	Route          string // e.g. ":417/on-my-event"
@@ -129,16 +136,18 @@ func (e OutboundEvent) URL() string { return joinHostAndPath(e.Host, e.Route) }
 // source microservice's OutboundEvent var, so a removed or renamed event is a compile error here.
 // The Service method that handles the event is named after the InboundEvent var.
 type InboundEvent struct {
+	Name           string        // the name of the var that declares the feature, e.g. "MyFeature"
 	Source         OutboundEvent // the source microservice's OutboundEvent var
 	RequiredClaims string        // boolean expression over JWT claims; empty means open
 	TimeBudget     string        // per-endpoint max duration, e.g. "5s"; empty means the framework default
 	LoadBalancing  string        // "" (default), define.None, or a custom queue name
-	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription(name)
+	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string      // sub.Tag labels for grouping subscriptions (e.g. "python")
 }
 
 // Config is a runtime configuration property, sourced as a string then converted to Value's Go type.
 type Config struct {
+	Name       string // the name of the var that declares the feature, e.g. "MyFeature"
 	Value      any    // getter return type carrier: string(""), int(0), ..., time.Duration(0), or MyStruct{}
 	Default    string // raw default string, as it would appear in YAML; empty means no default
 	Validation string // cfg validation applied to the raw string, e.g. "int [1,]", "url", "json"
@@ -148,6 +157,7 @@ type Config struct {
 
 // Metric is a counter, gauge, or histogram.
 type Metric struct {
+	Name       string    // the name of the var that declares the feature, e.g. "MyFeature"
 	Kind       string    // define.Counter | define.Gauge | define.Histogram
 	Value      any       // recorder value type carrier: a numeric conversion, e.g. int(0) or float64(0)
 	Labels     []string  // label parameter names (string-typed)
@@ -158,6 +168,7 @@ type Metric struct {
 
 // Ticker runs a recurring operation on a schedule.
 type Ticker struct {
+	Name     string // the name of the var that declares the feature, e.g. "MyFeature"
 	Interval string // duration between iterations, e.g. "30s"
 }
 

@@ -37,7 +37,10 @@ project's `AGENTS.md` needs a line pointing to it (13). A web client's relative 
 (14). A request's URL and `Host` no longer name the default port (15). A generated client refuses a request that leaves
 its endpoint (16). The HTTP ingress no longer trusts or forwards the `X-Forwarded` headers, makes links relative, and
 passes the client IP in a header of its own, and a few APIs that served the forwarding headers change (17). The ingress
-requires `AllowedHosts` in LAB and PROD (18).
+requires `AllowedHosts` in LAB and PROD (18). `ActivateSubscription` takes several names, and the subscriber interface
+gains `ActivateAutomaticSubscriptions` (19). Every declaration in `definition.go` sets a `Name` field (20).
+`DeactivateSubscription` takes a context and several names, and drains what it takes off (21).
+Shutdown ends the requests in flight and the goroutines of `svc.Go` before it calls `OnShutdown` (22).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -610,3 +613,106 @@ hostnames, so ask the user:
 Set `AllowedHosts` under `http.ingress.core` there, as a list separated by commas or whitespace. The user can set it to
 `*` to serve any hostname knowingly, which leaves an ingress that serves plain HTTP to browsers open to DNS rebinding.
 LOCAL and TESTING need nothing: LOCAL serves `localhost` and `*.localhost` by default, and TESTING any hostname.
+
+### 19. Adapt Implementations of the Subscriber Interface (Grep-Guided)
+
+`ActivateSubscription(name string)` becomes `ActivateSubscription(names ...string)`, and waits for the transport to
+confirm the subscriptions in every phase, including inside `OnStartup`. A new method,
+`ActivateAutomaticSubscriptions()`, puts the microservice live from inside `OnStartup`. Calls to `ActivateSubscription`
+compile as they are. What breaks is a type that implements `service.Subscriber`, or an interface that embeds it, such as
+a wrapper or a fake in a test, and code that takes the method as a value. Find them:
+
+```bash
+grep -rlE --include='*.go' --exclude-dir=vendor 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription[^(s]' . \
+  | xargs -r grep -L 'Code generated .* DO NOT EDIT' \
+  | xargs -r grep -nE 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription[^(s]'
+```
+
+Change each such method to take `names ...string`, and give the type an `ActivateAutomaticSubscriptions() error` method
+if it must still satisfy `service.Subscriber`. A wrapper that delegates passes the names on with `names...`. Code that
+held the method as a `func(string) error` holds it as a `func(...string) error`. A match in a comment needs no edit.
+
+`ActivateSubscription` now refuses once shutdown begins, including from `OnShutdown`. If a match activates a
+subscription from `OnShutdown`, or from a callback that can run during shutdown, tell the user: the activation now
+fails, and the subscription stays off the bus.
+
+### 20. Add `Name` to Every Declaration in `definition.go` (Scripted)
+
+Every `define.*` declaration now sets `Name` to the name of its var, as in
+`var MyFunction = define.Function{Name: "MyFunction", ...}`, and `genservice` rejects one that does not. The generated
+code registers each subscription, ticker and config under the field, and code names a feature at run time by it, as in
+`svc.ActivateSubscription(myapi.MyFunction.Name)`. Add the field with the program that ships beside this file, run
+from the project root:
+
+```bash
+go run ./.claude/skills/microbus/upgrade-microbus/addnames.go .
+```
+
+It adds `Name: "X",` as the first field of every `var X = define.<Kind>{...}` in each `definition.go` under the
+project, keeping comments and layout, and skips `vendor` and directories whose name starts with a dot. A declaration
+that already has a `Name` is left alone, so a second run changes nothing. A file it cannot parse is reported and left
+as it is: fix it and run the program again. The `genservice` step that follows the migration reports any declaration
+still missing its `Name`, and says what to write.
+
+Then find the code that names a feature of its own microservice by a string:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor \
+  '(ActivateSubscription|DeactivateSubscription|Unsubscribe|StopTicker)\("[A-Z]' . \
+  | grep -v '/intermediate.go:\|/mock.go:'
+```
+
+Rewrite each string that is the name of a feature in the microservice's own `definition.go` as that declaration's
+`Name`, such as `svc.ActivateSubscription("MyFunction")` as `svc.ActivateSubscription(myapi.MyFunction.Name)`. A
+string that names a subscription the code registered itself with `Subscribe` stays as it is.
+
+### 21. Pass a Context to `DeactivateSubscription` (Grep-Guided)
+
+`DeactivateSubscription(name string)` becomes `DeactivateSubscription(ctx context.Context, names ...string)`. Once the
+named subscriptions are off the bus, it waits for the requests in flight on them to complete, for as long as `ctx`
+allows, so that the caller can release the resource behind them when it returns. It returns an error when `ctx` ends
+first. Find the calls and the implementations:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor 'DeactivateSubscription\(' . \
+  | grep -v 'Code generated'
+```
+
+Pass each call the context in scope as its first argument: `OnShutdown`'s or a handler's `ctx`, or `svc.Lifetime()` in
+a callback that has none, such as a `pyvenv.LivenessCallback`. Ask the user where no context is in scope. A loop that
+deactivates one subscription per iteration can collect the names and make one call, which waits once. A call made
+from a request on one of the subscriptions it deactivates would wait for itself until `ctx` ends: ask the user how to
+restructure it.
+
+A type that implements `service.Subscriber`, or a wrapper or fake of the connector, changes its method to the new
+signature, as in step 19.
+
+Manual subscriptions that `OnShutdown` leaves active are now taken off when it returns, and their names logged as a
+warning. Tell the user that a microservice should take its manual subscriptions off in `OnShutdown` with
+`DeactivateSubscription`, before it releases what they use.
+
+### 22. Adapt to the New Shutdown Order (Grep-Guided)
+
+Shutdown now takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions, its
+ticker invocations and the goroutines launched with `svc.Go` to complete, and cancels those that do not, before it
+calls `OnShutdown`. `OnShutdown` can therefore release what the handlers use, such as a database, without racing them.
+A handler cancelled this way answers `503`. Requests on manual subscriptions are the exception: they keep running
+through `OnShutdown` until the microservice takes the subscriptions off. `svc.Go` refuses to launch once shutdown
+begins, including from `OnShutdown`.
+
+Two patterns need an edit. Find the calls to `svc.Go`:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\bsvc\.Go\(' . | grep -v '_test.go:'
+```
+
+- **A call inside `OnShutdown`**, or in a function that only `OnShutdown` calls, now fails. Do the work inline, or
+  launch a bare goroutine on `OnShutdown`'s `ctx` and wait for it before returning.
+- **A long-lived loop launched from `OnStartup`**, such as a worker pool or a poller that `OnShutdown` stops, is now
+  cancelled before `OnShutdown` runs, after the shutdown waited for it. Launch it as a bare goroutine on
+  `svc.Lifetime()` instead, track it with a `sync.WaitGroup`, and have `OnShutdown` stop it and wait for it, as the
+  "Goroutines" section of the rules describes. A `svc.Go` call whose work finishes on its own, such as a refresh or
+  a fire-and-forget event, stays as it is.
+
+Tell the user that `OnShutdown` no longer overlaps the requests on the automatic subscriptions, so code that guarded
+against a request using a resource after `OnShutdown` closed it can be simplified.

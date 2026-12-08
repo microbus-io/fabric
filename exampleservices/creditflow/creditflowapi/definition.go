@@ -32,19 +32,21 @@ const Hostname = "creditflow.example"
 const Name = "CreditFlow"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `CreditFlow is an example microservice that demonstrates agentic workflow features.`
 
 // Demo serves the demo page for the credit approval workflow.
 var Demo = define.Web{ // MARKER: Demo
+	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "/demo",
 }
 
 // SubmitCreditApplication receives a credit application and unpacks the applicant into individual workflow
 // state fields.
 var SubmitCreditApplication = define.Task{ // MARKER: SubmitCreditApplication
+	Name: "SubmitCreditApplication",
 	Host: Hostname, Method: "POST", Route: ":428/submit-credit-application",
 	In: SubmitCreditApplicationIn{}, Out: SubmitCreditApplicationOut{},
 }
@@ -66,6 +68,7 @@ type SubmitCreditApplicationOut struct { // MARKER: SubmitCreditApplication
 
 // VerifyCredit checks the applicant's credit score.
 var VerifyCredit = define.Task{ // MARKER: VerifyCredit
+	Name: "VerifyCredit",
 	Host: Hostname, Method: "POST", Route: ":428/verify-credit",
 	In: VerifyCreditIn{}, Out: VerifyCreditOut{},
 }
@@ -82,6 +85,7 @@ type VerifyCreditOut struct { // MARKER: VerifyCredit
 
 // VerifyEmployment checks the applicant's employment status.
 var VerifyEmployment = define.Task{ // MARKER: VerifyEmployment
+	Name: "VerifyEmployment",
 	Host: Hostname, Method: "POST", Route: ":428/verify-employment",
 	In: VerifyEmploymentIn{}, Out: VerifyEmploymentOut{},
 }
@@ -99,6 +103,7 @@ type VerifyEmploymentOut struct { // MARKER: VerifyEmployment
 
 // InitIdentityVerification is the entry point for the identity verification subgraph.
 var InitIdentityVerification = define.Task{ // MARKER: InitIdentityVerification
+	Name: "InitIdentityVerification",
 	Host: Hostname, Method: "POST", Route: ":428/init-identity-verification",
 	In: InitIdentityVerificationIn{}, Out: InitIdentityVerificationOut{},
 }
@@ -117,6 +122,7 @@ type InitIdentityVerificationOut struct { // MARKER: InitIdentityVerification
 
 // VerifySSN checks the applicant's SSN.
 var VerifySSN = define.Task{ // MARKER: VerifySSN
+	Name: "VerifySSN",
 	Host: Hostname, Method: "POST", Route: ":428/verify-ssn",
 	In: VerifySSNIn{}, Out: VerifySSNOut{},
 }
@@ -133,6 +139,7 @@ type VerifySSNOut struct { // MARKER: VerifySSN
 
 // VerifyAddress checks the applicant's address.
 var VerifyAddress = define.Task{ // MARKER: VerifyAddress
+	Name: "VerifyAddress",
 	Host: Hostname, Method: "POST", Route: ":428/verify-address",
 	In: VerifyAddressIn{}, Out: VerifyAddressOut{},
 }
@@ -149,6 +156,7 @@ type VerifyAddressOut struct { // MARKER: VerifyAddress
 
 // VerifyPhoneNumber checks the applicant's phone number.
 var VerifyPhoneNumber = define.Task{ // MARKER: VerifyPhoneNumber
+	Name: "VerifyPhoneNumber",
 	Host: Hostname, Method: "POST", Route: ":428/verify-phone-number",
 	TimeBudget: "1s",
 	In:         VerifyPhoneNumberIn{}, Out: VerifyPhoneNumberOut{},
@@ -166,6 +174,7 @@ type VerifyPhoneNumberOut struct { // MARKER: VerifyPhoneNumber
 
 // IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.
 var IdentityDecision = define.Task{ // MARKER: IdentityDecision
+	Name: "IdentityDecision",
 	Host: Hostname, Method: "POST", Route: ":428/identity-decision",
 	In: IdentityDecisionIn{}, Out: IdentityDecisionOut{},
 }
@@ -184,6 +193,7 @@ type IdentityDecisionOut struct { // MARKER: IdentityDecision
 
 // RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.
 var RunIdentityVerification = define.Task{ // MARKER: RunIdentityVerification
+	Name: "RunIdentityVerification",
 	Host: Hostname, Method: "POST", Route: ":428/run-identity-verification",
 	In: RunIdentityVerificationIn{}, Out: RunIdentityVerificationOut{},
 }
@@ -203,6 +213,7 @@ type RunIdentityVerificationOut struct { // MARKER: RunIdentityVerification
 
 // RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.
 var RequestMoreInfo = define.Task{ // MARKER: RequestMoreInfo
+	Name: "RequestMoreInfo",
 	Host: Hostname, Method: "POST", Route: ":428/request-more-info",
 	In: RequestMoreInfoIn{}, Out: RequestMoreInfoOut{},
 }
@@ -221,6 +232,7 @@ type RequestMoreInfoOut struct { // MARKER: RequestMoreInfo
 // it requests more info up to 2 times before deciding; scores of 580+ are approved and below 550 are
 // rejected.
 var ReviewCredit = define.Task{ // MARKER: ReviewCredit
+	Name: "ReviewCredit",
 	Host: Hostname, Method: "POST", Route: ":428/review-credit",
 	In: ReviewCreditIn{}, Out: ReviewCreditOut{},
 }
@@ -239,6 +251,7 @@ type ReviewCreditOut struct { // MARKER: ReviewCredit
 
 // HandleCreditError handles a credit verification error by setting creditVerified to false.
 var HandleCreditError = define.Task{ // MARKER: HandleCreditError
+	Name: "HandleCreditError",
 	Host: Hostname, Method: "POST", Route: ":428/handle-credit-error",
 	In: HandleCreditErrorIn{}, Out: HandleCreditErrorOut{},
 }
@@ -255,6 +268,7 @@ type HandleCreditErrorOut struct { // MARKER: HandleCreditError
 
 // Decision determines whether to approve the credit application based on verification results.
 var Decision = define.Task{ // MARKER: Decision
+	Name: "Decision",
 	Host: Hostname, Method: "POST", Route: ":428/decision",
 	In: DecisionIn{}, Out: DecisionOut{},
 }
@@ -273,6 +287,7 @@ type DecisionOut struct { // MARKER: Decision
 
 // IdentityVerification defines the workflow graph for the identity verification process.
 var IdentityVerification = define.Workflow{ // MARKER: IdentityVerification
+	Name: "IdentityVerification",
 	Host: Hostname, Method: "GET", Route: ":428/identity-verification",
 	In: IdentityVerificationIn{}, Out: IdentityVerificationOut{},
 }
@@ -292,6 +307,7 @@ type IdentityVerificationOut struct { // MARKER: IdentityVerification
 
 // CreditApproval defines the workflow graph for the full credit approval process.
 var CreditApproval = define.Workflow{ // MARKER: CreditApproval
+	Name: "CreditApproval",
 	Host: Hostname, Method: "GET", Route: ":428/credit-approval",
 	In: CreditApprovalIn{}, Out: CreditApprovalOut{},
 }

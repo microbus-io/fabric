@@ -43,6 +43,7 @@ const Description = `The configonly microservice is a fixture exercising an endp
 
 // Threshold is a plain integer config.
 var Threshold = define.Config{
+	Name:       "Threshold",
 	Value:      int(0),
 	Default:    "10",
 	Validation: "int [0,100]",
@@ -50,6 +51,7 @@ var Threshold = define.Config{
 
 // DenyList is a multi-line config default; changes fire OnChangedDenyList.
 var DenyList = define.Config{
+	Name:  "DenyList",
 	Value: string(""),
 	Default: `/admin
 /.git`,
@@ -59,6 +61,7 @@ var DenyList = define.Config{
 // ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
 // is the only thing in this fixture that requires the time import in the generated recorder.
 var ReconcileDuration = define.Metric{
+	Name: "ReconcileDuration",
 	Kind: define.Histogram, Value: time.Duration(0),
 	Buckets:  []float64{0.1, 0.5, 1, 5},
 	OTelName: "configonly_reconcile_duration",
@@ -73,6 +76,7 @@ type RetryPolicy struct {
 // Retry is a structured (JSON) config whose value carrier is a struct, exercising the json getter/setter
 // and the qualification of the value type into the service package.
 var Retry = define.Config{
+	Name:       "Retry",
 	Value:      RetryPolicy{},
 	Default:    `{"maxRetries":3,"backoff":"1s"}`,
 	Validation: "json",

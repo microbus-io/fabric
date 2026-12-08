@@ -32,13 +32,14 @@ const Hostname = "chatgpt.llm.core"
 const Name = "ChatGPTLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 6
+const Version = 7
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The ChatGPT LLM provider microservice implements the Turn endpoint for the OpenAI Responses API.`
 
 // ResponsesURL is the URL of the OpenAI responses endpoint.
 var ResponsesURL = define.Config{ // MARKER: ResponsesURL
+	Name:       "ResponsesURL",
 	Value:      string(""),
 	Default:    "https://api.openai.com/v1/responses",
 	Validation: "url",
@@ -46,6 +47,7 @@ var ResponsesURL = define.Config{ // MARKER: ResponsesURL
 
 // ModelsURL is the URL of the OpenAI models-list endpoint, used to refresh the alias table with the current catalog.
 var ModelsURL = define.Config{ // MARKER: ModelsURL
+	Name:       "ModelsURL",
 	Value:      string(""),
 	Default:    "https://api.openai.com/v1/models",
 	Validation: "url",
@@ -53,22 +55,26 @@ var ModelsURL = define.Config{ // MARKER: ModelsURL
 
 // APIKey is the API key for the OpenAI API.
 var APIKey = define.Config{ // MARKER: APIKey
+	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
 // RefreshModels periodically repopulates the model alias table from the OpenAI models-list API.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
+	Name:     "RefreshModels",
 	Interval: "6h",
 }
 
 // OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
 var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
+	Name:   "OnResolveProvider",
 	Source: llmapi.OnResolveProvider,
 }
 
 // Turn executes a single LLM turn using the ChatGPT provider.
 var Turn = define.Function{ // MARKER: Turn
+	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
 	In: TurnIn{}, Out: TurnOut{},
 }

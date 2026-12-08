@@ -88,58 +88,58 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Demo
-		"Demo", svc.Demo,
+		flightbookingapi.Demo.Name, svc.Demo,
 		sub.At(flightbookingapi.Demo.Method, flightbookingapi.Demo.Route),
 		sub.Description(`Demo serves the human-in-the-loop demo page that drives the BookFlight workflow, presenting each proposed
 flight and resuming the parked flow with the traveler's accept or keep-searching decision.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: SearchFlights
-		"SearchFlights", svc.doSearchFlights,
+		flightbookingapi.SearchFlights.Name, svc.doSearchFlights,
 		sub.At(flightbookingapi.SearchFlights.Method, flightbookingapi.SearchFlights.Route),
 		sub.Description(`SearchFlights looks up the flights serving a route and seeds the candidate list for the workflow to propose.`),
 		sub.Task(flightbookingapi.SearchFlightsIn{}, flightbookingapi.SearchFlightsOut{}),
 	)
 	svc.Subscribe( // MARKER: ProposeFlight
-		"ProposeFlight", svc.doProposeFlight,
+		flightbookingapi.ProposeFlight.Name, svc.doProposeFlight,
 		sub.At(flightbookingapi.ProposeFlight.Method, flightbookingapi.ProposeFlight.Route),
 		sub.Description(`ProposeFlight selects the candidate at the current index, or marks the search exhausted when the list runs out.`),
 		sub.Task(flightbookingapi.ProposeFlightIn{}, flightbookingapi.ProposeFlightOut{}),
 	)
 	svc.Subscribe( // MARKER: AwaitDecision
-		"AwaitDecision", svc.doAwaitDecision,
+		flightbookingapi.AwaitDecision.Name, svc.doAwaitDecision,
 		sub.At(flightbookingapi.AwaitDecision.Method, flightbookingapi.AwaitDecision.Route),
 		sub.Description(`AwaitDecision parks the flow on a human accept/keep-searching decision for the proposed flight and advances
 to the next candidate when the traveler keeps searching.`),
 		sub.Task(flightbookingapi.AwaitDecisionIn{}, flightbookingapi.AwaitDecisionOut{}),
 	)
 	svc.Subscribe( // MARKER: ChooseSeat
-		"ChooseSeat", svc.doChooseSeat,
+		flightbookingapi.ChooseSeat.Name, svc.doChooseSeat,
 		sub.At(flightbookingapi.ChooseSeat.Method, flightbookingapi.ChooseSeat.Route),
 		sub.Description(`ChooseSeat delegates seat selection for the accepted flight to the ChooseSeatAgent child workflow.`),
 		sub.Task(flightbookingapi.ChooseSeatIn{}, flightbookingapi.ChooseSeatOut{}),
 	)
 	svc.Subscribe( // MARKER: ConfirmBooking
-		"ConfirmBooking", svc.doConfirmBooking,
+		flightbookingapi.ConfirmBooking.Name, svc.doConfirmBooking,
 		sub.At(flightbookingapi.ConfirmBooking.Method, flightbookingapi.ConfirmBooking.Route),
 		sub.Description(`ConfirmBooking finalizes the booking of the accepted flight and chosen seat into a confirmation.`),
 		sub.Task(flightbookingapi.ConfirmBookingIn{}, flightbookingapi.ConfirmBookingOut{}),
 	)
 	svc.Subscribe( // MARKER: NoFlights
-		"NoFlights", svc.doNoFlights,
+		flightbookingapi.NoFlights.Name, svc.doNoFlights,
 		sub.At(flightbookingapi.NoFlights.Method, flightbookingapi.NoFlights.Route),
 		sub.Description(`NoFlights ends the workflow with a not-booked message when no flight is available or every candidate is
 declined.`),
 		sub.Task(flightbookingapi.NoFlightsIn{}, flightbookingapi.NoFlightsOut{}),
 	)
 	svc.Subscribe( // MARKER: PickSeat
-		"PickSeat", svc.doPickSeat,
+		flightbookingapi.PickSeat.Name, svc.doPickSeat,
 		sub.At(flightbookingapi.PickSeat.Method, flightbookingapi.PickSeat.Route),
 		sub.Description(`PickSeat asks the LLM to choose one seat from the available list that best matches the traveler's preference.`),
 		sub.Task(flightbookingapi.PickSeatIn{}, flightbookingapi.PickSeatOut{}),
 	)
 	svc.Subscribe( // MARKER: BookFlight
-		"BookFlight", svc.doBookFlight,
+		flightbookingapi.BookFlight.Name, svc.doBookFlight,
 		sub.At(flightbookingapi.BookFlight.Method, flightbookingapi.BookFlight.Route),
 		sub.Description(`BookFlight is the top-level agentic workflow. It searches the route, then loops proposing one candidate flight
 at a time and parking on a human accept/keep-searching decision via Interrupt. On acceptance it invokes the
@@ -147,7 +147,7 @@ ChooseSeatAgent child workflow as an isolated subgraph to pick a seat, then conf
 		sub.Workflow(flightbookingapi.BookFlightIn{}, flightbookingapi.BookFlightOut{}),
 	)
 	svc.Subscribe( // MARKER: ChooseSeatAgent
-		"ChooseSeatAgent", svc.doChooseSeatAgent,
+		flightbookingapi.ChooseSeatAgent.Name, svc.doChooseSeatAgent,
 		sub.At(flightbookingapi.ChooseSeatAgent.Method, flightbookingapi.ChooseSeatAgent.Route),
 		sub.Description(`ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
 natural-language preference. It is invoked as an isolated subgraph by the BookFlight workflow's ChooseSeat task.`),

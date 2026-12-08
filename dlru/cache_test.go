@@ -1370,7 +1370,7 @@ type failingActivation struct {
 	*connector.Connector
 }
 
-func (f *failingActivation) ActivateSubscription(name string) error {
+func (f *failingActivation) ActivateSubscription(names ...string) error {
 	return errors.New("induced activation failure")
 }
 

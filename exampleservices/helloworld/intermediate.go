@@ -78,7 +78,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: HelloWorld
-		"HelloWorld", svc.HelloWorld,
+		helloworldapi.HelloWorld.Name, svc.HelloWorld,
 		sub.At(helloworldapi.HelloWorld.Method, helloworldapi.HelloWorld.Route),
 		sub.Description(`HelloWorld prints the classic greeting.`),
 		sub.Web(),

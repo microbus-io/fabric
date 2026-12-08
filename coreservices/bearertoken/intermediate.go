@@ -94,13 +94,13 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Mint
-		"Mint", svc.doMint,
+		bearertokenapi.Mint.Name, svc.doMint,
 		sub.At(bearertokenapi.Mint.Method, bearertokenapi.Mint.Route),
 		sub.Description(`Mint signs a JWT with the given claims.`),
 		sub.Function(bearertokenapi.MintIn{}, bearertokenapi.MintOut{}),
 	)
 	svc.Subscribe( // MARKER: JWKS
-		"JWKS", svc.doJWKS,
+		bearertokenapi.JWKS.Name, svc.doJWKS,
 		sub.At(bearertokenapi.JWKS.Method, bearertokenapi.JWKS.Route),
 		sub.Description(`JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
 The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
@@ -108,23 +108,23 @@ sent the request, and must not trust it longer unless a later response renews it
 		sub.Function(bearertokenapi.JWKSIn{}, bearertokenapi.JWKSOut{}),
 	)
 	svc.DefineConfig( // MARKER: AuthTokenTTL
-		"AuthTokenTTL",
+		bearertokenapi.AuthTokenTTL.Name,
 		cfg.Description(`AuthTokenTTL sets the TTL of the JWT.`),
 		cfg.DefaultValue(`720h`),
 		cfg.Validation(`dur [1m,]`),
 	)
 	svc.DefineConfig( // MARKER: PrivateKey
-		"PrivateKey",
+		bearertokenapi.PrivateKey.Name,
 		cfg.Description(`PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.`),
 		cfg.Secret(),
 	)
 	svc.DefineConfig( // MARKER: AltPrivateKey
-		"AltPrivateKey",
+		bearertokenapi.AltPrivateKey.Name,
 		cfg.Description(`AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.`),
 		cfg.Secret(),
 	)
 	svc.DefineConfig( // MARKER: JWKSMaxAge
-		"JWKSMaxAge",
+		bearertokenapi.JWKSMaxAge.Name,
 		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
 		cfg.DefaultValue(`15m`),
 		cfg.Validation(`dur [1m,24h]`),
@@ -140,13 +140,13 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed("PrivateKey") {
+	if changed(bearertokenapi.PrivateKey.Name) {
 		err = svc.OnChangedPrivateKey(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("AltPrivateKey") {
+	if changed(bearertokenapi.AltPrivateKey.Name) {
 		err = svc.OnChangedAltPrivateKey(ctx)
 		if err != nil {
 			return errors.Trace(err)
@@ -202,44 +202,44 @@ func (svc *Intermediate) doJWKS(w http.ResponseWriter, r *http.Request) (err err
 
 // AuthTokenTTL sets the TTL of the JWT.
 func (svc *Intermediate) AuthTokenTTL() (value time.Duration) { // MARKER: AuthTokenTTL
-	_val := svc.Config("AuthTokenTTL")
+	_val := svc.Config(bearertokenapi.AuthTokenTTL.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetAuthTokenTTL sets the value of the configuration property.
 func (svc *Intermediate) SetAuthTokenTTL(value time.Duration) (err error) { // MARKER: AuthTokenTTL
-	return svc.SetConfig("AuthTokenTTL", value.String())
+	return svc.SetConfig(bearertokenapi.AuthTokenTTL.Name, value.String())
 }
 
 // PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
 func (svc *Intermediate) PrivateKey() (value string) { // MARKER: PrivateKey
-	return svc.Config("PrivateKey")
+	return svc.Config(bearertokenapi.PrivateKey.Name)
 }
 
 // SetPrivateKey sets the value of the configuration property.
 func (svc *Intermediate) SetPrivateKey(value string) (err error) { // MARKER: PrivateKey
-	return svc.SetConfig("PrivateKey", value)
+	return svc.SetConfig(bearertokenapi.PrivateKey.Name, value)
 }
 
 // AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
 func (svc *Intermediate) AltPrivateKey() (value string) { // MARKER: AltPrivateKey
-	return svc.Config("AltPrivateKey")
+	return svc.Config(bearertokenapi.AltPrivateKey.Name)
 }
 
 // SetAltPrivateKey sets the value of the configuration property.
 func (svc *Intermediate) SetAltPrivateKey(value string) (err error) { // MARKER: AltPrivateKey
-	return svc.SetConfig("AltPrivateKey", value)
+	return svc.SetConfig(bearertokenapi.AltPrivateKey.Name, value)
 }
 
 // JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
 func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
-	_val := svc.Config("JWKSMaxAge")
+	_val := svc.Config(bearertokenapi.JWKSMaxAge.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetJWKSMaxAge sets the value of the configuration property.
 func (svc *Intermediate) SetJWKSMaxAge(value time.Duration) (err error) { // MARKER: JWKSMaxAge
-	return svc.SetConfig("JWKSMaxAge", value.String())
+	return svc.SetConfig(bearertokenapi.JWKSMaxAge.Name, value.String())
 }

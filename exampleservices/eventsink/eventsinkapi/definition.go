@@ -32,13 +32,14 @@ const Hostname = "eventsink.example"
 const Name = "EventSink"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 261
+const Version = 262
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The event sink microservice handles events that are fired by the event source microservice.`
 
 // Registered returns the list of registered users.
 var Registered = define.Function{ // MARKER: Registered
+	Name: "Registered",
 	Host: Hostname, Method: "ANY", Route: ":443/registered",
 	In: RegisteredIn{}, Out: RegisteredOut{},
 }
@@ -54,10 +55,12 @@ type RegisteredOut struct { // MARKER: Registered
 
 // OnAllowRegister blocks registrations from gmail and hotmail domains.
 var OnAllowRegister = define.InboundEvent{ // MARKER: OnAllowRegister
+	Name:   "OnAllowRegister",
 	Source: eventsourceapi.OnAllowRegister,
 }
 
 // OnRegistered keeps track of registrations.
 var OnRegistered = define.InboundEvent{ // MARKER: OnRegistered
+	Name:   "OnRegistered",
 	Source: eventsourceapi.OnRegistered,
 }

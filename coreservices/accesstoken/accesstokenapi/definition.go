@@ -33,13 +33,14 @@ const Hostname = "access.token.core"
 const Name = "AccessToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 5
+const Version = 6
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.`
 
 // KeyRotationInterval is the duration between Ed25519 key rotations.
 var KeyRotationInterval = define.Config{ // MARKER: KeyRotationInterval
+	Name:       "KeyRotationInterval",
 	Value:      time.Duration(0),
 	Default:    "6h",
 	Validation: "dur [2h,]",
@@ -47,6 +48,7 @@ var KeyRotationInterval = define.Config{ // MARKER: KeyRotationInterval
 
 // DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.
 var DefaultTokenLifetime = define.Config{ // MARKER: DefaultTokenLifetime
+	Name:       "DefaultTokenLifetime",
 	Value:      time.Duration(0),
 	Default:    "20s",
 	Validation: "dur [1s,15m]",
@@ -54,6 +56,7 @@ var DefaultTokenLifetime = define.Config{ // MARKER: DefaultTokenLifetime
 
 // MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
 var MaxTokenLifetime = define.Config{ // MARKER: MaxTokenLifetime
+	Name:       "MaxTokenLifetime",
 	Value:      time.Duration(0),
 	Default:    "15m",
 	Validation: "dur [1s,15m]",
@@ -61,6 +64,7 @@ var MaxTokenLifetime = define.Config{ // MARKER: MaxTokenLifetime
 
 // JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
 var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
+	Name:       "JWKSMaxAge",
 	Value:      time.Duration(0),
 	Default:    "15m",
 	Validation: "dur [1m,24h]",
@@ -69,6 +73,7 @@ var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
 // Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
 // falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
 var Mint = define.Function{ // MARKER: Mint
+	Name: "Mint",
 	Host: Hostname, Method: "ANY", Route: ":666/mint",
 	In: MintIn{}, Out: MintOut{},
 }
@@ -90,6 +95,7 @@ key. A caller may trust each key for the returned max age after it sent the requ
 unless a later response renews it.
 */
 var JWKS = define.Function{ // MARKER: JWKS
+	Name: "JWKS",
 	Host: Hostname, Method: "ANY", Route: ":888/jwks",
 	In: JWKSIn{}, Out: JWKSOut{},
 }
@@ -106,6 +112,7 @@ type JWKSOut struct { // MARKER: JWKS
 
 // LocalKeys returns this replica's current and previous public keys in JWKS format.
 var LocalKeys = define.Function{ // MARKER: LocalKeys
+	Name: "LocalKeys",
 	Host: Hostname, Method: "ANY", Route: ":888/local-keys",
 	LoadBalancing: define.None,
 	In:            LocalKeysIn{}, Out: LocalKeysOut{},
@@ -122,5 +129,6 @@ type LocalKeysOut struct { // MARKER: LocalKeys
 
 // RotateKey checks if the current key has exceeded the rotation interval and generates a new key pair if so.
 var RotateKey = define.Ticker{ // MARKER: RotateKey
+	Name:     "RotateKey",
 	Interval: "10m",
 }

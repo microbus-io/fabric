@@ -531,7 +531,7 @@ func (c Hook) OnResolveProvider(handler func(ctx context.Context, model string) 
 			return err
 		}) // No trace
 	}
-	const name = "OnResolveProvider"
+	name := OnResolveProvider.Name
 	path := httpx.JoinHostAndPath(c.host, OnResolveProvider.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnResolveProvider.Method, path),

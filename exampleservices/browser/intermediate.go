@@ -78,7 +78,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: Browse
-		"Browse", svc.Browse,
+		browserapi.Browse.Name, svc.Browse,
 		sub.At(browserapi.Browse.Method, browserapi.Browse.Route),
 		sub.Description(`Browse shows a simple address bar and the source code of a URL.`),
 		sub.Web(),

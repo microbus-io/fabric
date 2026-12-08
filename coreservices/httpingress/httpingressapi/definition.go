@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 394
+const Version = 395
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -42,6 +42,7 @@ const Description = `The HTTP ingress microservice relays incoming HTTP requests
 TimeBudget specifies the timeout for handling a request, after it has been read.
 */
 var TimeBudget = define.Config{ // MARKER: TimeBudget
+	Name:       "TimeBudget",
 	Value:      time.Duration(0),
 	Default:    "20s",
 	Validation: "dur [1s,15m]",
@@ -54,6 +55,7 @@ certificates; a bare port enables TLS only when its legacy httpingress-{port}-ce
 files are present. Port 80 is always plaintext.
 */
 var Ports = define.Config{ // MARKER: Ports
+	Name:       "Ports",
 	Value:      string(""),
 	Default:    "8080",
 	Validation: `str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$`,
@@ -64,6 +66,7 @@ var Ports = define.Config{ // MARKER: Ports
 RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes.
 */
 var RequestMemoryLimit = define.Config{ // MARKER: RequestMemoryLimit
+	Name:       "RequestMemoryLimit",
 	Value:      int(0),
 	Default:    "4096",
 	Validation: "int [1,]",
@@ -78,6 +81,7 @@ rather than silently ignore an operator's intended posture.
 Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
 */
 var AllowedOrigins = define.Config{ // MARKER: AllowedOrigins
+	Name:     "AllowedOrigins",
 	Value:    string(""),
 	Callback: true,
 }
@@ -96,6 +100,7 @@ request from a loopback address. The page's own origin gets no CORS headers, whi
 need.
 */
 var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOrigins
+	Name:     "AllowedCredentialedOrigins",
 	Value:    string(""),
 	Callback: true,
 }
@@ -112,6 +117,7 @@ request from a loopback address. The page's own origin gets no CORS headers, whi
 need.
 */
 var AllowedUncredentialedOrigins = define.Config{ // MARKER: AllowedUncredentialedOrigins
+	Name:     "AllowedUncredentialedOrigins",
 	Value:    string(""),
 	Callback: true,
 }
@@ -126,6 +132,7 @@ any hostname in TESTING. A scheme, port or path in an entry is ignored, and an e
 skipped with a warning.
 */
 var AllowedHosts = define.Config{ // MARKER: AllowedHosts
+	Name:     "AllowedHosts",
 	Value:    string(""),
 	Callback: true,
 }
@@ -140,6 +147,7 @@ X-Forwarded-For. An entry that is neither an IP address nor a CIDR range, or tha
 a warning.
 */
 var TrustedProxies = define.Config{ // MARKER: TrustedProxies
+	Name:     "TrustedProxies",
 	Value:    string(""),
 	Callback: true,
 }
@@ -150,6 +158,7 @@ PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by Allo
 microservice to refuse to start, rather than silently ignore an operator's intended posture.
 */
 var PortMappings = define.Config{ // MARKER: PortMappings
+	Name:     "PortMappings",
 	Value:    string(""),
 	Callback: true,
 }
@@ -163,6 +172,7 @@ Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allo
 deployment this config is ignored and every port except :666 and :888 is reachable.
 */
 var AllowedInternalPorts = define.Config{ // MARKER: AllowedInternalPorts
+	Name:     "AllowedInternalPorts",
 	Value:    string(""),
 	Callback: true,
 }
@@ -171,6 +181,7 @@ var AllowedInternalPorts = define.Config{ // MARKER: AllowedInternalPorts
 ReadTimeout specifies the timeout for fully reading a request.
 */
 var ReadTimeout = define.Config{ // MARKER: ReadTimeout
+	Name:       "ReadTimeout",
 	Value:      time.Duration(0),
 	Default:    "5m",
 	Validation: "dur [1s,]",
@@ -182,6 +193,7 @@ WriteTimeout specifies the timeout for fully writing the response to a request. 
 request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.
 */
 var WriteTimeout = define.Config{ // MARKER: WriteTimeout
+	Name:       "WriteTimeout",
 	Value:      time.Duration(0),
 	Default:    "5m20s",
 	Validation: "dur [1s,]",
@@ -192,6 +204,7 @@ var WriteTimeout = define.Config{ // MARKER: WriteTimeout
 ReadHeaderTimeout specifies the timeout for fully reading the header of a request.
 */
 var ReadHeaderTimeout = define.Config{ // MARKER: ReadHeaderTimeout
+	Name:       "ReadHeaderTimeout",
 	Value:      time.Duration(0),
 	Default:    "20s",
 	Validation: "dur [1s,]",
@@ -204,6 +217,7 @@ Paths should not include any arguments and are matched exactly.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
 */
 var BlockedPaths = define.Config{ // MARKER: BlockedPaths
+	Name:  "BlockedPaths",
 	Value: string(""),
 	Default: `/geoserver
 /console/

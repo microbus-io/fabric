@@ -93,19 +93,19 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Arithmetic
-		"Arithmetic", svc.doArithmetic,
+		calculatorapi.Arithmetic.Name, svc.doArithmetic,
 		sub.At(calculatorapi.Arithmetic.Method, calculatorapi.Arithmetic.Route),
 		sub.Description(`Arithmetic performs an arithmetic operation between two integers x and y given an operator op.`),
 		sub.Function(calculatorapi.ArithmeticIn{}, calculatorapi.ArithmeticOut{}),
 	)
 	svc.Subscribe( // MARKER: Square
-		"Square", svc.doSquare,
+		calculatorapi.Square.Name, svc.doSquare,
 		sub.At(calculatorapi.Square.Method, calculatorapi.Square.Route),
 		sub.Description(`Square prints the square of the integer x.`),
 		sub.Function(calculatorapi.SquareIn{}, calculatorapi.SquareOut{}),
 	)
 	svc.Subscribe( // MARKER: Distance
-		"Distance", svc.doDistance,
+		calculatorapi.Distance.Name, svc.doDistance,
 		sub.At(calculatorapi.Distance.Method, calculatorapi.Distance.Route),
 		sub.Description(`Distance calculates the distance between two points. It demonstrates the use of the defined type Point.`),
 		sub.Function(calculatorapi.DistanceIn{}, calculatorapi.DistanceOut{}),

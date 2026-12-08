@@ -145,22 +145,33 @@ Microservices that need Python libraries (PyTorch, pandas, sentence-transformers
 
 **IMPORTANT**: If the microservice's directory contains a `python.go` and/or a `service.py` at its root (i.e. it was scaffolded with `add-python-microservice`), read `.claude/rules/python.txt` before proceeding.
 
+### Going live during `OnStartup`
+
+The connector puts a microservice live, activating its subscriptions and announcing them, once `OnStartup` returns. Code
+in `OnStartup` that needs the microservice to be reachable, such as code that asks other microservices to call it back,
+calls `svc.ActivateAutomaticSubscriptions()` first. The microservice is live from that point, and the connector finds
+the work done when `OnStartup` returns. The call waits for NATS to confirm the subscriptions, best effort: a failure is
+logged, not returned, and the next call on the bus reports a connection that is down. The call is idempotent, and a
+subscription registered with `svc.Subscribe` after the microservice is live is activated at once, unless it is manual.
+
 ### Manual subscriptions and per-name activation
 
-A subscription can be registered with the `sub.Manual()` option, in which case the connector skips it during the user-business activation wave of `Startup` and during the deactivation wave of `Shutdown`. The subscription stays off the bus and unicast callers see a clean 404 ack-timeout until user code (typically inside `OnStartup` or a resource-ready callback) brings it online via `svc.ActivateSubscription(name)`. The symmetric `svc.DeactivateSubscription(name)` takes it back off the bus while leaving it registered.
+A subscription can be registered with the `sub.Manual()` option, in which case the connector skips it during the user-business activation wave of `Startup` and during the deactivation wave of `Shutdown`. The subscription stays off the bus and unicast callers see a clean 404 ack-timeout until user code (typically inside `OnStartup` or a resource-ready callback) brings it online via `svc.ActivateSubscription(names...)`, which waits for NATS to confirm the named subscriptions before it returns. The confirmation is best effort: a failure is logged, not returned, and NATS registers the subscriptions when the connection comes back. A subscription generated from `definition.go` is named by its declaration's `Name` field, e.g. `svc.ActivateSubscription(myapi.MyFunction.Name)`. The symmetric `svc.DeactivateSubscription(ctx, names...)` takes it back off the bus while leaving it registered, and returns once the requests in flight on it complete, or `ctx` ends, so that the resource behind it can be released safely. A manual subscription belongs to the microservice through `OnShutdown`, which takes it off before it releases the resource; one still active after `OnShutdown` is taken off without waiting for its requests, and logged.
 
 Useful when a handler depends on a heavy resource (Python venv, database connection, ML model load) that isn't ready by the end of `OnStartup`, or that may need to be rebuilt mid-lifecycle (e.g. on a `410 Gone` from an upstream allocator). The microservice goes live on the bus immediately for control-plane reachability while the manual handler stays off-bus until the resource is provisioned. Unicast callers' load balancing routes around the cold replica until the sub activates.
 
-Activation and deactivation are valid while the connector is `startingUp`, `startedUp`, or `shuttingDown`, so user code can drive the lifecycle of a manual sub from inside both `OnStartup` and `OnShutdown`.
+Activation is valid while the connector is `startingUp` or `startedUp`, and refused once shutdown begins, so that a late callback of a resource cannot put a subscription back on the bus. Deactivation is valid through `OnShutdown` too, which is where a microservice takes its manual subscriptions off before it releases what they use.
 
-To act on a group of related subscriptions, tag them at registration with `sub.Tag("name")` (multiple tags allowed) and iterate `svc.Subscriptions()` to filter by tag, type, or any other field on `connector.SubscriptionInfo`. Each call to `svc.ActivateSubscription(name)` is idempotent.
+To act on a group of related subscriptions, tag them at registration with `sub.Tag("name")` (multiple tags allowed) and iterate `svc.Subscriptions()` to filter by tag, type, or any other field on `connector.SubscriptionInfo`. `svc.ActivateSubscription(names...)` is idempotent, and activating the group in one call waits once for all of it.
 
 ```go
+var names []string
 for _, s := range svc.Subscriptions() {
     if slices.Contains(s.Tags, "python") {
-        svc.ActivateSubscription(s.Name)
+        names = append(names, s.Name)
     }
 }
+err := svc.ActivateSubscription(names...)
 ```
 
 The pattern lets a microservice with multiple manual groups (e.g. a Python venv and a database pool) recover one group without disturbing the other.
@@ -225,7 +236,7 @@ Markers are scoped to a single microservice - different microservices can define
 
 Each `*api/` directory contains:
 
-- **`definition.go`** (hand-written, the single source of truth) - the public contract: the `Hostname`, `Name`, `Version`, and `Description` consts, and one `define.*` var per feature together with its In/Out struct types, e.g. `var MyEndpoint = define.Function{Host: Hostname, Method: "POST", Route: "/my-endpoint", In: MyEndpointIn{}, Out: MyEndpointOut{}}`. The In and Out structs are named after the feature, one pair per feature, declared in the api package with no anonymous members. Each field becomes a parameter of the generated code, named after the field with its leading capitals lowered, so no field may be named `Ctx`, `Err`, `Svc`, `Error`, `Errors`, `T` or `Assert`, nor `Flow` in a task or workflow, nor `Status` or `Yield` in a workflow, and no two fields of a feature may lower to the same name: an output that echoes input `X` is `XEcho`, and a task's read-modify-write output of `Count` is `CountOut`. The var's godoc is the feature's description; write it as a `/* */` block comment for better readability when it span multiple lines. Use backticks to quote strings, avoid backticks inside strings, and write field values as literals rather than named constants or variables (other than `Host: Hostname`): `cmd/genservice` reads them without evaluating the code and rejects a value it cannot read. Durations are strings, e.g. `TimeBudget: "5s"` and `Interval: "1m30s"`. `cmd/genservice` names an import by the last element of its path, or the element before a major version element (`github.com/golang-jwt/jwt/v5` is `jwt`), so name each of the project's own packages after the last element of its path, and import any other package whose name differs from that under an alias, e.g. `trace "go.opentelemetry.io/proto/otlp/trace/v1"`, whose package is named `v1`. Import `time` only as the standard `"time"`, without an alias, and give no other package the name `time`.
+- **`definition.go`** (hand-written, the single source of truth) - the public contract: the `Hostname`, `Name`, `Version`, and `Description` consts, and one `define.*` var per feature together with its In/Out struct types, e.g. `var MyEndpoint = define.Function{Name: "MyEndpoint", Host: Hostname, Method: "POST", Route: "/my-endpoint", In: MyEndpointIn{}, Out: MyEndpointOut{}}`. Every `define.*` var sets `Name` to the name of the var, and code names the feature by it at run time rather than by a string, e.g. `svc.ActivateSubscription(myapi.MyEndpoint.Name)`. The In and Out structs are named after the feature, one pair per feature, declared in the api package with no anonymous members. Each field becomes a parameter of the generated code, named after the field with its leading capitals lowered, so no field may be named `Ctx`, `Err`, `Svc`, `Error`, `Errors`, `T` or `Assert`, nor `Flow` in a task or workflow, nor `Status` or `Yield` in a workflow, and no two fields of a feature may lower to the same name: an output that echoes input `X` is `XEcho`, and a task's read-modify-write output of `Count` is `CountOut`. The var's godoc is the feature's description; write it as a `/* */` block comment for better readability when it span multiple lines. Use backticks to quote strings, avoid backticks inside strings, and write field values as literals rather than named constants or variables (other than `Host: Hostname`): `cmd/genservice` reads them without evaluating the code and rejects a value it cannot read. Durations are strings, e.g. `TimeBudget: "5s"` and `Interval: "1m30s"`. `cmd/genservice` names an import by the last element of its path, or the element before a major version element (`github.com/golang-jwt/jwt/v5` is `jwt`), so name each of the project's own packages after the last element of its path, and import any other package whose name differs from that under an alias, e.g. `trace "go.opentelemetry.io/proto/otlp/trace/v1"`, whose package is named `v1`. Import `time` only as the standard `"time"`, without an alias, and give no other package the name `time`.
 - **sibling type files** (hand-written) - one per complex domain type (e.g. `point.go` -> `type Point struct{...}`), plus type aliases to other packages' types (`type Point = anotherapi.Point`).
 - **`client.go`** (generated by `cmd/genservice`) - the proxy stubs: `Client`, `MulticastClient`, `MulticastTrigger`, `Hook`, `Executor`, `Subgraph`, and per-feature methods with `Response` wrappers for multicast.
 
@@ -297,7 +308,7 @@ Every call to an endpoint is automatically wrapped with a trace span. The span c
 
 ### Goroutines
 
-Use `svc.Go(ctx, func)` to launch a goroutine in the context of a microservice. Use `svc.Parallel(ctx, func1, func2, ...)` to launch multiple goroutines and wait for all to complete. Each job receives a cancelable subcontext of `ctx` that is canceled when any job errors, so a job that observes its context can abandon its work early; a job that should run to completion regardless can ignore its context argument and capture the outer `ctx` instead.
+Use `svc.Go(ctx, func)` to launch a goroutine in the context of a microservice. It runs until the microservice shuts down: shutdown waits briefly for it to complete, then cancels its context, before `OnShutdown`. `svc.Go` refuses to launch once shutdown begins, including from `OnShutdown`. Use `svc.Parallel(ctx, func1, func2, ...)` to launch multiple goroutines and wait for all to complete. Each job receives a cancelable subcontext of `ctx` that is canceled when any job errors, so a job that observes its context can abandon its work early; a job that should run to completion regardless can ignore its context argument and capture the outer `ctx` instead.
 
 For long-lived background work that should run for the whole microservice lifetime (worker pools,
 refillers, model warmers, periodic reconcilers), launch raw goroutines from `OnStartup` passing
@@ -307,6 +318,11 @@ your goroutines with a `sync.WaitGroup` and drain them inside `OnShutdown` befor
 in-flight work finishes cleanly before the lifetime ctx is cancelled. Don't capture `OnStartup`'s
 `ctx` argument for this — it's bounded by the startup time budget and will be cancelled out from
 under long-running goroutines.
+
+Shutdown takes the microservice off the bus, lets the requests in flight on its subscriptions complete, and cancels
+those that do not, together with its tickers and the goroutines launched with `svc.Go`, before it calls
+`OnShutdown`. So `OnShutdown` can release what the handlers use, such as a database, without racing them. The
+exceptions are manual subscriptions, which take requests through `OnShutdown` until the microservice takes them off.
 
 Return from `OnStartup` and `OnShutdown` by the deadline on their `ctx`. The framework waits for
 both to return, so a callback that ignores its `ctx` holds up the whole application's startup or

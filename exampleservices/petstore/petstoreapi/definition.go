@@ -15,7 +15,7 @@ const Hostname = "petstore.example"
 const Name = "Petstore"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 1
+const Version = 2
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Petstore delegates to the Swagger Petstore API.
@@ -31,6 +31,7 @@ Some useful links:
 
 // RemoteBaseURL is the base URL of the remote Swagger Petstore API.
 var RemoteBaseURL = define.Config{ // MARKER: RemoteBaseURL
+	Name:       "RemoteBaseURL",
 	Value:      string(""),
 	Default:    "https://petstore3.swagger.io/api/v3",
 	Validation: "url",
@@ -38,12 +39,14 @@ var RemoteBaseURL = define.Config{ // MARKER: RemoteBaseURL
 
 // BearerToken is the OAuth2 bearer token presented to the remote Swagger Petstore API.
 var BearerToken = define.Config{ // MARKER: BearerToken
+	Name:   "BearerToken",
 	Value:  string(""),
 	Secret: true,
 }
 
 // AddPet adds a new pet to the store.
 var AddPet = define.Function{ // MARKER: AddPet
+	Name: "AddPet",
 	Host: Hostname, Method: "POST", Route: "/pet",
 	In: AddPetIn{}, Out: AddPetOut{},
 }
@@ -61,6 +64,7 @@ type AddPetOut struct { // MARKER: AddPet
 
 // GetPetById returns a single pet.
 var GetPetById = define.Function{ // MARKER: GetPetById
+	Name: "GetPetById",
 	Host: Hostname, Method: "GET", Route: "/pet/{petId}",
 	In: GetPetByIdIn{}, Out: GetPetByIdOut{},
 }
@@ -78,5 +82,6 @@ type GetPetByIdOut struct { // MARKER: GetPetById
 
 // UploadFile uploads an image of the pet.
 var UploadFile = define.Web{ // MARKER: UploadFile
+	Name: "UploadFile",
 	Host: Hostname, Method: "POST", Route: "/pet/{petId}/uploadImage",
 }

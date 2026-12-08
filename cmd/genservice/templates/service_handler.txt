@@ -1,6 +1,6 @@
 {{range .Stubs}}{{.Godoc}}func (svc *Service) {{.FuncName}}({{.Params}}) ({{.Results}}) { // MARKER: {{.Marker}}
 {{if eq .Kind "Workflow"}}	// TODO: Define the {{.Name}} workflow graph
-	graph = workflow.NewGraph("{{.Name}}")
+	graph = workflow.NewGraph({{.NameRef}})
 	return
 {{else}}	// TODO: Implement {{.FuncName}}
 	return

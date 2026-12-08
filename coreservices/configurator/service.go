@@ -108,6 +108,12 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		}
 	}
 
+	// Go live, so that peers can sync back and microservices can pull the new config
+	err = svc.ActivateAutomaticSubscriptions()
+	if err != nil {
+		return errors.Trace(err)
+	}
+
 	// Sync the current repo to peers before microservices pull the new config
 	err = svc.publishSync(ctx)
 	if err != nil {

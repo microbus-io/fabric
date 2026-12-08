@@ -31,13 +31,14 @@ const Hostname = "embedder.example"
 const Name = "Embedder"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 2
+const Version = 3
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Embedder is a sentence-embedding microservice backed by sentence-transformers running in an in-process Python virtual environment via github.com/microbus-io/pyvenv.`
 
 // MaxWorkers caps how many calls into the Python venv may run concurrently.
 var MaxWorkers = define.Config{ // MARKER: MaxWorkers
+	Name:       "MaxWorkers",
 	Value:      int(0),
 	Default:    "2",
 	Validation: "int [1,]",
@@ -45,6 +46,7 @@ var MaxWorkers = define.Config{ // MARKER: MaxWorkers
 
 // Embed returns the sentence-embedding vector for the input text.
 var Embed = define.Function{ // MARKER: Embed
+	Name: "Embed",
 	Host: Hostname, Method: "GET", Route: ":443/embed",
 	Manual: true, Tags: []string{"python"},
 	In: EmbedIn{}, Out: EmbedOut{},
@@ -62,6 +64,7 @@ type EmbedOut struct { // MARKER: Embed
 
 // Similarity returns the cosine similarity between the embeddings of strings a and b.
 var Similarity = define.Function{ // MARKER: Similarity
+	Name: "Similarity",
 	Host: Hostname, Method: "GET", Route: ":443/similarity",
 	Manual: true, Tags: []string{"python"},
 	In: SimilarityIn{}, Out: SimilarityOut{},
@@ -80,12 +83,14 @@ type SimilarityOut struct { // MARKER: Similarity
 
 // Demo serves the interactive demo page for the embedder.
 var Demo = define.Web{ // MARKER: Demo
+	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: ":443/demo",
 }
 
 // DemoInit kicks off Python venv allocation in the background. It is idempotent: a second call while
 // initialization is pending or already ready returns the current status without restarting.
 var DemoInit = define.Web{ // MARKER: DemoInit
+	Name: "DemoInit",
 	Host: Hostname, Method: "POST", Route: ":443/demo/init",
 }
 
@@ -99,5 +104,6 @@ var DemoInit = define.Web{ // MARKER: DemoInit
 //
 // A fresh client (no If-None-Match) gets the current snapshot back on the first iteration.
 var DemoStatus = define.Web{ // MARKER: DemoStatus
+	Name: "DemoStatus",
 	Host: Hostname, Method: "GET", Route: ":443/demo/status",
 }

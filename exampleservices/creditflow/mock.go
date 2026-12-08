@@ -290,7 +290,7 @@ func (svc *Mock) MockIdentityVerification(handler func(ctx context.Context, flow
 	mockRoute := ":428/mock-identity-verification-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockIdentityVerificationGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("IdentityVerification")
+		g := workflow.NewGraph(creditflowapi.IdentityVerification.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}
@@ -348,7 +348,7 @@ func (svc *Mock) MockCreditApproval(handler func(ctx context.Context, flow *work
 	mockRoute := ":428/mock-credit-approval-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockCreditApprovalGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("CreditApproval")
+		g := workflow.NewGraph(creditflowapi.CreditApproval.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}

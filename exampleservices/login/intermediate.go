@@ -82,7 +82,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: Login
-		"Login", svc.Login,
+		loginapi.Login.Name, svc.Login,
 		sub.At(loginapi.Login.Method, loginapi.Login.Route),
 		sub.Description(`Login renders a simple login screen that authenticates a user.
 Known users are hardcoded as "admin", "manager" and "user".
@@ -90,13 +90,13 @@ The password is "password".`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Logout
-		"Logout", svc.Logout,
+		loginapi.Logout.Name, svc.Logout,
 		sub.At(loginapi.Logout.Method, loginapi.Logout.Route),
 		sub.Description(`Logout renders a page that logs out the user.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Welcome
-		"Welcome", svc.Welcome,
+		loginapi.Welcome.Name, svc.Welcome,
 		sub.At(loginapi.Welcome.Method, loginapi.Welcome.Route),
 		sub.Description(`Welcome renders a page that is shown to the user after a successful login.
 Rendering is adjusted based on the user's roles.`),
@@ -104,14 +104,14 @@ Rendering is adjusted based on the user's roles.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: AdminOnly
-		"AdminOnly", svc.AdminOnly,
+		loginapi.AdminOnly.Name, svc.AdminOnly,
 		sub.At(loginapi.AdminOnly.Method, loginapi.AdminOnly.Route),
 		sub.Description(`AdminOnly is only accessible by admins.`),
 		sub.RequiredClaims(`roles.a`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ManagerOnly
-		"ManagerOnly", svc.ManagerOnly,
+		loginapi.ManagerOnly.Name, svc.ManagerOnly,
 		sub.At(loginapi.ManagerOnly.Method, loginapi.ManagerOnly.Route),
 		sub.Description(`ManagerOnly is only accessible by managers.`),
 		sub.RequiredClaims(`roles.m`),

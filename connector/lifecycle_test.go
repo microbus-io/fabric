@@ -379,14 +379,13 @@ func TestConnector_GoDuringShutdown(t *testing.T) {
 	ctx := t.Context()
 
 	con := New("go.during.shutdown.connector")
-	var done atomic.Bool
+	var finished, cancelled atomic.Bool
+	var finishedBeforeOnShutdown, cancelledBeforeOnShutdown bool
 	var launchErr error
 	con.SetOnShutdown(func(ctx context.Context) error {
-		launchErr = con.Go(ctx, func(ctx context.Context) (err error) {
-			time.Sleep(200 * time.Millisecond)
-			done.Store(true)
-			return nil
-		})
+		finishedBeforeOnShutdown = finished.Load()
+		cancelledBeforeOnShutdown = cancelled.Load()
+		launchErr = con.Go(ctx, func(ctx context.Context) (err error) { return nil })
 		return nil
 	})
 	lateErr := make(chan error, 1)
@@ -394,30 +393,234 @@ func TestConnector_GoDuringShutdown(t *testing.T) {
 	if !assert.NoError(err) {
 		return
 	}
+	// A goroutine that completes during the drain
 	con.Go(ctx, func(ctx context.Context) (err error) {
-		<-ctx.Done() // The lifetime context is cancelled after the soft drain
+		time.Sleep(200 * time.Millisecond)
+		finished.Store(true)
+		return nil
+	})
+	// A goroutine that runs until its context is cancelled
+	con.Go(ctx, func(ctx context.Context) (err error) {
+		<-ctx.Done()
 		lateErr <- con.Go(ctx, func(ctx context.Context) (err error) { return nil })
+		cancelled.Store(true)
 		return nil
 	})
 
-	shutdownCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	err = con.Shutdown(shutdownCtx)
 	assert.NoError(err)
 
-	// A goroutine launched in OnShutdown is waited for by the drain
-	assert.NoError(launchErr)
-	assert.True(done.Load())
-	// A launch after the lifetime context is cancelled is refused
+	// Both goroutines ended before OnShutdown
+	assert.True(finishedBeforeOnShutdown)
+	assert.True(cancelledBeforeOnShutdown)
+	// A launch once the runtime context is cancelled is refused, as is one in OnShutdown
 	select {
 	case err = <-lateErr:
 		assert.Error(err)
 	default:
 		t.Error("late launch did not run")
 	}
+	assert.Error(launchErr)
 	// A launch after shutdown is refused
 	err = con.Go(ctx, func(ctx context.Context) (err error) { return nil })
 	assert.Error(err)
+}
+
+func TestConnector_GoCountedBeforeCheck(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("go.counted.before.check.connector")
+	var ran atomic.Bool
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+
+	// A launch pauses after it is counted, while the shutdown drains and cancels the runtime context
+	con.seams.Break(checkpointGoCounted)
+	defer con.seams.Resume(checkpointGoCounted)
+	launched := make(chan error, 1)
+	go func() {
+		launched <- con.Go(ctx, func(ctx context.Context) (err error) {
+			ran.Store(true)
+			return nil
+		})
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointGoCounted, 5*time.Second))
+	shutDown := make(chan error, 1)
+	go func() {
+		shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		shutDown <- con.Shutdown(shutdownCtx)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for con.runtime().Err() == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.Error(con.runtime().Err())
+	con.seams.Resume(checkpointGoCounted)
+
+	// The launch finds the context cancelled and refuses, so the goroutine never runs
+	assert.Error(<-launched)
+	assert.NoError(<-shutDown)
+	assert.False(ran.Load())
+}
+
+func TestConnector_RequestsDrainBeforeOnShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	entered := make(chan bool, 2)
+	var completed, cancelled atomic.Bool
+	var completedBeforeOnShutdown, cancelledBeforeOnShutdown bool
+	con := New("requests.drain.before.on.shutdown.connector")
+	con.Subscribe("Short",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- true
+			time.Sleep(200 * time.Millisecond)
+			completed.Store(true)
+			return nil
+		},
+		sub.At("GET", "short"),
+		sub.Web(),
+	)
+	con.Subscribe("Long",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- true
+			<-r.Context().Done()
+			cancelled.Store(true)
+			return r.Context().Err()
+		},
+		sub.At("GET", "long"),
+		sub.Web(),
+	)
+	con.SetOnShutdown(func(ctx context.Context) error {
+		completedBeforeOnShutdown = completed.Load()
+		cancelledBeforeOnShutdown = cancelled.Load()
+		return nil
+	})
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+
+	shortErr := make(chan error, 1)
+	longErr := make(chan error, 1)
+	go func() {
+		_, err := con.GET(ctx, "https://requests.drain.before.on.shutdown.connector/short")
+		shortErr <- err
+	}()
+	go func() {
+		_, err := con.GET(ctx, "https://requests.drain.before.on.shutdown.connector/long")
+		longErr <- err
+	}()
+	<-entered
+	<-entered
+
+	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+
+	// The request that completes on its own is drained, and the other is cancelled, before OnShutdown
+	assert.True(completedBeforeOnShutdown)
+	assert.True(cancelledBeforeOnShutdown)
+	assert.NoError(<-shortErr)
+	err = <-longErr
+	if assert.Error(err) {
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	}
+}
+
+func TestConnector_UnsubscribedRequestDrainsBeforeOnShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	entered := make(chan bool, 1)
+	var completed atomic.Bool
+	var completedBeforeOnShutdown bool
+	con := New("unsubscribed.request.drains.connector")
+	con.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- true
+			time.Sleep(200 * time.Millisecond)
+			completed.Store(true)
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+	)
+	con.SetOnShutdown(func(ctx context.Context) error {
+		completedBeforeOnShutdown = completed.Load()
+		return nil
+	})
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.GET(ctx, "https://unsubscribed.request.drains.connector/slow")
+		called <- err
+	}()
+	<-entered
+
+	// The subscription is removed while its request is in flight, and the shutdown still waits for the request
+	err = con.Unsubscribe("Slow")
+	assert.NoError(err)
+	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+	assert.True(completedBeforeOnShutdown)
+	assert.NoError(<-called)
+}
+
+func TestConnector_ManualSubscriptionDuringOnShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("manual.subscription.during.on.shutdown.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	con.Subscribe("Manual",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return r.Context().Err()
+		},
+		sub.At("GET", "manual"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	var duringErr, afterErr error
+	con.SetOnStartup(func(ctx context.Context) error {
+		return con.ActivateSubscription("Manual")
+	})
+	con.SetOnShutdown(func(ctx context.Context) error {
+		// The manual subscription still takes requests, on a context that is not cancelled
+		_, duringErr = con.GET(ctx, "https://manual.subscription.during.on.shutdown.connector/manual")
+		err := con.DeactivateSubscription(ctx, "Manual")
+		if err != nil {
+			return err
+		}
+		_, afterErr = con.GET(ctx, "https://manual.subscription.during.on.shutdown.connector/manual")
+		return nil
+	})
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+	assert.NoError(duringErr)
+	assert.Error(afterErr)
 }
 
 func TestConnector_Parallel(t *testing.T) {
@@ -540,30 +743,39 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 	con := New("shutdown.drain.budgets.connector")
 
 	// No deadline
-	soft, hard := con.shutdownDrainBudgets(context.Background())
-	assert.Equal(8*time.Second, soft)
-	assert.Equal(2*time.Second, hard)
+	soft, hard := con.runtimeDrainBudgets(context.Background())
+	assert.Equal(4*time.Second, soft)
+	assert.Equal(time.Second, hard)
+	assert.Equal(2*time.Second, con.shutdownDrainBudget(context.Background()))
 
 	// No more than the teardown budget remains
 	ctx, cancel := context.WithTimeout(context.Background(), teardownBudget)
-	soft, hard = con.shutdownDrainBudgets(ctx)
-	cancel()
+	soft, hard = con.runtimeDrainBudgets(ctx)
 	assert.Zero(soft)
 	assert.Zero(hard)
-
-	// The hard drain's floor does not exceed what remains
-	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+50*time.Millisecond)
-	soft, hard = con.shutdownDrainBudgets(ctx)
+	assert.Zero(con.shutdownDrainBudget(ctx))
 	cancel()
-	assert.Zero(soft)
-	assert.True(hard > 0 && hard <= 50*time.Millisecond, "hard drain %v", hard)
+
+	// The floor of the drain after the lifetime context is cancelled does not exceed what remains
+	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+50*time.Millisecond)
+	drain := con.shutdownDrainBudget(ctx)
+	cancel()
+	assert.True(drain > 0 && drain <= 50*time.Millisecond, "drain %v", drain)
+
+	// A short budget gives the runtime drains a share of it
+	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+8*time.Second)
+	soft, hard = con.runtimeDrainBudgets(ctx)
+	cancel()
+	assert.True(soft > 1900*time.Millisecond && soft <= 2*time.Second, "soft drain %v", soft)
+	assert.True(hard > 950*time.Millisecond && hard <= time.Second, "hard drain %v", hard)
 
 	// Plenty remains
 	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+20*time.Second)
-	soft, hard = con.shutdownDrainBudgets(ctx)
+	soft, hard = con.runtimeDrainBudgets(ctx)
+	assert.Equal(4*time.Second, soft)
+	assert.Equal(time.Second, hard)
+	assert.Equal(2*time.Second, con.shutdownDrainBudget(ctx))
 	cancel()
-	assert.Equal(2*time.Second, hard)
-	assert.True(soft > 17*time.Second && soft <= 18*time.Second, "soft drain %v", soft)
 }
 
 func TestConnector_ShutdownCacheGoodbye(t *testing.T) {

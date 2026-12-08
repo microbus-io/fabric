@@ -291,7 +291,7 @@ func (c Hook) OnAllowRegister(handler func(ctx context.Context, email string) (a
 			return err
 		}) // No trace
 	}
-	const name = "OnAllowRegister"
+	name := OnAllowRegister.Name
 	path := httpx.JoinHostAndPath(c.host, OnAllowRegister.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnAllowRegister.Method, path),
@@ -338,7 +338,7 @@ func (c Hook) OnRegistered(handler func(ctx context.Context, email string) (err 
 			return err
 		}) // No trace
 	}
-	const name = "OnRegistered"
+	name := OnRegistered.Name
 	path := httpx.JoinHostAndPath(c.host, OnRegistered.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnRegistered.Method, path),

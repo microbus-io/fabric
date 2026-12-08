@@ -51,6 +51,12 @@ var (
 	_ = service.Service(&Connector{})
 )
 
+// The distributed cache's subscriptions are on this port, under this path.
+const (
+	distribCachePort = "888"
+	distribCachePath = "/dcache"
+)
+
 /*
 Connector is the base class of a microservice.
 It provides the microservice such functions as connecting to the NATS messaging bus,
@@ -67,8 +73,12 @@ type Connector struct {
 	onStartup       service.StartupHandler
 	onShutdown      service.ShutdownHandler
 	lifetimeCtx     atomic.Pointer[context.Context]
-	ctxCancel       context.CancelFunc
-	pendingOps      atomic.Int32
+	lifetimeCancel  context.CancelFunc
+	runtimeCtx      atomic.Pointer[context.Context]
+	runtimeCancel   context.CancelFunc
+	lifetimeOps     atomic.Int32
+	runtimeOps      atomic.Int32
+	activations     atomic.Uint64
 	onStartupCalled bool
 	initErr         error
 	startupTime     time.Time
@@ -95,6 +105,7 @@ type Connector struct {
 	phase         atomic.Int32
 	plane         string
 	controlSubs   bool
+	subsActivated bool // Set once the automatic subscriptions are activated, cleared once they are taken off; guarded by subsLock
 
 	reqs              utils.SyncMap[string, *transferChan]
 	networkRoundtrip  time.Duration
@@ -165,7 +176,7 @@ func NewConnector() *Connector {
 	}
 	c.underTestName, c.underTest = utils.Testing()
 	c.seams = seamster.New(c.underTest)
-	c.actorKeys = keystore.New(c.fetchActorKeys, c.Go, keystore.FetchTimeout(c.jwksFetchTimeout))
+	c.actorKeys = keystore.New(c.fetchActorKeys, c.goLifetime, keystore.FetchTimeout(c.jwksFetchTimeout))
 	c.SetResFSDir(".")
 	return c
 }

@@ -15,13 +15,14 @@ const Hostname = "weather.example"
 const Name = "Weather"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 5
+const Version = 6
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Weather is an LLM agent that answers natural-language weather questions by geocoding a location and fetching its forecast through sequential tool-calling.`
 
 // LatLng geocodes a location name into its latitude and longitude coordinates.
 var LatLng = define.Function{ // MARKER: LatLng
+	Name: "LatLng",
 	Host: Hostname, Method: "ANY", Route: "/lat-lng",
 	In: LatLngIn{}, Out: LatLngOut{},
 }
@@ -39,6 +40,7 @@ type LatLngOut struct { // MARKER: LatLng
 
 // Forecast returns the current weather forecast for a latitude/longitude coordinate.
 var Forecast = define.Function{ // MARKER: Forecast
+	Name: "Forecast",
 	Host: Hostname, Method: "ANY", Route: "/forecast",
 	In: ForecastIn{}, Out: ForecastOut{},
 }
@@ -58,6 +60,7 @@ type ForecastOut struct { // MARKER: Forecast
 
 // Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
 var Answer = define.Task{ // MARKER: Answer
+	Name: "Answer",
 	Host: Hostname, Method: "POST", Route: ":428/answer",
 	In: AnswerIn{}, Out: AnswerOut{},
 }
@@ -74,6 +77,7 @@ type AnswerOut struct { // MARKER: Answer
 
 // AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
 var AskAgent = define.Workflow{ // MARKER: AskAgent
+	Name: "AskAgent",
 	Host: Hostname, Method: "GET", Route: ":428/ask-agent",
 	In: AskAgentIn{}, Out: AskAgentOut{},
 }
@@ -94,6 +98,7 @@ the same tool-calling loop as the AskAgent workflow, but in-process via a single
 than as a durable workflow, giving the tour one browser-clickable endpoint.
 */
 var Ask = define.Function{ // MARKER: Ask
+	Name: "Ask",
 	Host: Hostname, Method: "ANY", Route: "/ask",
 	In: AskIn{}, Out: AskOut{},
 }

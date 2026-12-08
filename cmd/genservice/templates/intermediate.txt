@@ -76,34 +76,34 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 {{end}}{{range .Funcs}}	svc.Subscribe( // MARKER: {{.Name}}
-		"{{.Name}}", svc.do{{.Name}},
+		{{$.APIPkg}}.{{.Name}}.Name, svc.do{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
 {{end}}{{template "subopts" .}}		sub.Function({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
 	)
 {{end}}{{range .Webs}}	svc.Subscribe( // MARKER: {{.Name}}
-		"{{.Name}}", svc.{{.Name}},
+		{{$.APIPkg}}.{{.Name}}.Name, svc.{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
 {{end}}{{template "subopts" .}}		sub.Web(),
 	)
 {{end}}{{range .Tasks}}	svc.Subscribe( // MARKER: {{.Name}}
-		"{{.Name}}", svc.do{{.Name}},
+		{{$.APIPkg}}.{{.Name}}.Name, svc.do{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
 {{end}}{{template "subopts" .}}		sub.Task({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
 	)
 {{end}}{{range .Workflows}}	svc.Subscribe( // MARKER: {{.Name}}
-		"{{.Name}}", svc.do{{.Name}},
+		{{$.APIPkg}}.{{.Name}}.Name, svc.do{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
 {{end}}{{template "subopts" .}}		sub.Workflow({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
 	)
 {{end}}{{range .InboundEvents}}	{{.SrcPkg}}.NewHook(svc){{if .HookOptions}}.WithOptions({{.HookOptions}}){{end}}.{{.SrcEvent}}(svc.{{.Name}}) // MARKER: {{.Name}}
 {{end}}{{range .Metrics}}	svc.{{if eq .Kind "counter"}}DescribeCounter{{else if eq .Kind "gauge"}}DescribeGauge{{else}}DescribeHistogram{{end}}("{{.OTelName}}", `{{.Doc}}`{{if eq .Kind "histogram"}}, {{.Buckets}}{{end}}) // MARKER: {{.Name}}
-{{end}}{{range .Tickers}}	svc.StartTicker("{{.Name}}", {{.Interval}}, svc.{{.Name}}) // MARKER: {{.Name}}
+{{end}}{{range .Tickers}}	svc.StartTicker({{$.APIPkg}}.{{.Name}}.Name, {{.Interval}}, svc.{{.Name}}) // MARKER: {{.Name}}
 {{end}}{{range .Configs}}	svc.DefineConfig( // MARKER: {{.Name}}
-		"{{.Name}}",
+		{{$.APIPkg}}.{{.Name}}.Name,
 		cfg.Description(`{{.Doc}}`),
 {{if .Default}}		cfg.DefaultValue(`{{.Default}}`),
 {{end}}{{if .Validation}}		cfg.Validation(`{{.Validation}}`),
@@ -130,7 +130,7 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-{{range .CallbackConfigs}}	if changed("{{.Name}}") {
+{{range .CallbackConfigs}}	if changed({{$.APIPkg}}.{{.Name}}.Name) {
 		err = svc.OnChanged{{.Name}}(ctx)
 		if err != nil {
 			return errors.Trace(err)
@@ -233,20 +233,20 @@ func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (er
 }
 
 {{end}}{{range .Configs}}{{.DocComment}}func (svc *Intermediate) {{.Name}}() (value {{.GoType}}) { // MARKER: {{.Name}}
-{{if .Scalar}}{{if eq .Type "string"}}	return svc.Config("{{.Name}}")
-{{else if eq .Type "int"}}	_val := svc.Config("{{.Name}}")
+{{if .Scalar}}{{if eq .Type "string"}}	return svc.Config({{$.APIPkg}}.{{.Name}}.Name)
+{{else if eq .Type "int"}}	_val := svc.Config({{$.APIPkg}}.{{.Name}}.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
-{{else if eq .Type "bool"}}	_val := svc.Config("{{.Name}}")
+{{else if eq .Type "bool"}}	_val := svc.Config({{$.APIPkg}}.{{.Name}}.Name)
 	_b, _ := strconv.ParseBool(_val)
 	return _b
-{{else if eq .Type "float64"}}	_val := svc.Config("{{.Name}}")
+{{else if eq .Type "float64"}}	_val := svc.Config({{$.APIPkg}}.{{.Name}}.Name)
 	_f, _ := strconv.ParseFloat(_val, 64)
 	return _f
-{{else if eq .Type "time.Duration"}}	_val := svc.Config("{{.Name}}")
+{{else if eq .Type "time.Duration"}}	_val := svc.Config({{$.APIPkg}}.{{.Name}}.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
-{{end}}{{else}}	_val := svc.Config("{{.Name}}")
+{{end}}{{else}}	_val := svc.Config({{$.APIPkg}}.{{.Name}}.Name)
 	_ = json.Unmarshal([]byte(_val), &value)
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
@@ -254,16 +254,16 @@ func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (er
 
 // Set{{.Name}} sets the value of the configuration property.
 func (svc *Intermediate) Set{{.Name}}(value {{.GoType}}) (err error) { // MARKER: {{.Name}}
-{{if .Scalar}}{{if eq .Type "string"}}	return svc.SetConfig("{{.Name}}", value)
-{{else if eq .Type "int"}}	return svc.SetConfig("{{.Name}}", strconv.Itoa(value))
-{{else if eq .Type "bool"}}	return svc.SetConfig("{{.Name}}", strconv.FormatBool(value))
-{{else if eq .Type "float64"}}	return svc.SetConfig("{{.Name}}", strconv.FormatFloat(value, 'f', -1, 64))
-{{else if eq .Type "time.Duration"}}	return svc.SetConfig("{{.Name}}", value.String())
+{{if .Scalar}}{{if eq .Type "string"}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, value)
+{{else if eq .Type "int"}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, strconv.Itoa(value))
+{{else if eq .Type "bool"}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, strconv.FormatBool(value))
+{{else if eq .Type "float64"}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, strconv.FormatFloat(value, 'f', -1, 64))
+{{else if eq .Type "time.Duration"}}	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, value.String())
 {{end}}{{else}}	_data, err := json.Marshal(value)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return svc.SetConfig("{{.Name}}", string(_data))
+	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, string(_data))
 {{end}}}
 
 {{end}}{{define "subopts"}}{{if .ReqClaims}}		sub.RequiredClaims(`{{.ReqClaims}}`),

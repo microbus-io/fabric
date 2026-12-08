@@ -31,7 +31,7 @@ const Hostname = "http.egress.core"
 const Name = "HTTPEgress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 162
+const Version = 163
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP egress microservice relays HTTP requests to the internet.`
@@ -40,6 +40,7 @@ const Description = `The HTTP egress microservice relays HTTP requests to the in
 ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.
 */
 var ResponseMemoryLimit = define.Config{ // MARKER: ResponseMemoryLimit
+	Name:       "ResponseMemoryLimit",
 	Value:      int(0),
 	Default:    "4096",
 	Validation: "int [1,]",
@@ -56,5 +57,6 @@ localhost or a name under it, or a host that is not a standard hostname or IP ad
 connects to every other destination, and is responsible for enforcing the policy on them.
 */
 var MakeRequest = define.Web{ // MARKER: MakeRequest
+	Name: "MakeRequest",
 	Host: Hostname, Method: "POST", Route: ":444/make-request",
 }

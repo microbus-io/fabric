@@ -95,9 +95,10 @@ func (svc *Service) Ping(ctx context.Context) (err error) { return nil }
 	assert.Contains(s, "// TODO: Implement Reconcile")
 	// The workflow graph builder gets the NewGraph starter that fails validation until defined.
 	assert.Contains(s, "func (svc *Service) MainFlow(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: MainFlow")
-	assert.Contains(s, `graph = workflow.NewGraph("MainFlow")`)
-	// The workflow package import was added.
+	assert.Contains(s, `graph = workflow.NewGraph(svcapi.MainFlow.Name)`)
+	// The workflow package and api package imports were added.
 	assert.Contains(s, impWorkflow)
+	assert.Contains(s, `"example.com/svc/svcapi"`)
 }
 
 // TestEmitServiceHandlersNoop pins that a fully implemented service regenerates to no change.

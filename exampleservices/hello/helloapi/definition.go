@@ -31,19 +31,21 @@ const Hostname = "hello.example"
 const Name = "Hello"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 326
+const Version = 327
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Hello microservice demonstrates the various capabilities of a microservice.`
 
 // Greeting to use.
 var Greeting = define.Config{ // MARKER: Greeting
+	Name:    "Greeting",
 	Value:   string(""),
 	Default: "Hello",
 }
 
 // Repeat indicates how many times to display the greeting.
 var Repeat = define.Config{ // MARKER: Repeat
+	Name:       "Repeat",
 	Value:      int(0),
 	Default:    "1",
 	Validation: "int [0,100]",
@@ -51,40 +53,48 @@ var Repeat = define.Config{ // MARKER: Repeat
 
 // Hello prints a greeting.
 var Hello = define.Web{ // MARKER: Hello
+	Name: "Hello",
 	Host: Hostname, Method: "ANY", Route: "/hello",
 }
 
 // Echo back the incoming request in wire format.
 var Echo = define.Web{ // MARKER: Echo
+	Name: "Echo",
 	Host: Hostname, Method: "ANY", Route: "/echo",
 }
 
 // Ping all microservices and list them.
 var Ping = define.Web{ // MARKER: Ping
+	Name: "Ping",
 	Host: Hostname, Method: "ANY", Route: "/ping",
 }
 
 // Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
 var Calculator = define.Web{ // MARKER: Calculator
+	Name: "Calculator",
 	Host: Hostname, Method: "ANY", Route: "/calculator",
 }
 
 // BusPNG serves an image from the embedded resources.
 var BusPNG = define.Web{ // MARKER: BusPNG
+	Name: "BusPNG",
 	Host: Hostname, Method: "GET", Route: "/bus.png",
 }
 
 // Localization prints hello in the language best matching the request's Accept-Language header.
 var Localization = define.Web{ // MARKER: Localization
+	Name: "Localization",
 	Host: Hostname, Method: "ANY", Route: "/localization",
 }
 
 // Root is the top-most root page.
 var Root = define.Web{ // MARKER: Root
+	Name: "Root",
 	Host: Hostname, Method: "ANY", Route: "//root",
 }
 
 // TickTock is executed every 10 seconds.
 var TickTock = define.Ticker{ // MARKER: TickTock
+	Name:     "TickTock",
 	Interval: "10s",
 }

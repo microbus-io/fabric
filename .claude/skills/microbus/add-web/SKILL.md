@@ -65,6 +65,7 @@ Append the `define.Web` var to `myserviceapi/definition.go`. A web endpoint has 
 MyWeb does X.
 */
 var MyWeb = define.Web{ // MARKER: MyWeb
+	Name: "MyWeb",
 	Host: Hostname, Method: "ANY", Route: "/my-web",
 }
 ```

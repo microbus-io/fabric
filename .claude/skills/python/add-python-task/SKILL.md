@@ -43,6 +43,7 @@ Run the `add-task` skill, with these overrides applied as you reach each of its 
 
   ```go
   var MyTask = define.Task{ // MARKER: MyTask
+      Name: "MyTask",
       Host: Hostname, Method: "POST", Route: ":428/my-task",
       Manual: true, Tags: []string{"python"},
       In: MyTaskIn{}, Out: MyTaskOut{},

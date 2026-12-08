@@ -77,6 +77,7 @@ Append the `define.Workflow` var and its In/Out structs to `myserviceapi/definit
 MyWorkflow does X.
 */
 var MyWorkflow = define.Workflow{ // MARKER: MyWorkflow
+	Name: "MyWorkflow",
 	Host: Hostname, Method: "GET", Route: ":428/my-workflow",
 	In: MyWorkflowIn{}, Out: MyWorkflowOut{},
 }

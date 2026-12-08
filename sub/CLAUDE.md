@@ -32,6 +32,11 @@ The `Subs` field (slice of `*transport.Subscription`) is populated by the connec
 
 A subscription created via `NewSubscription` always has `Subs == nil`.
 
+`Activation` and `InFlight` are the connector piggybacking the same way: one holds the number of the activation that
+put the subscription on the bus, or zero, and the other counts its requests in flight, so that the connector can
+drain the subscription when it takes it off the bus and drop a delivery of an activation that is over. The `sub` package never reads or writes them either. They are atomics, so a
+`Subscription` must not be copied by value.
+
 ### `Inputs` and `Outputs` are reflection seeds, not request-handling state
 
 The `Inputs` / `Outputs` fields hold zero-value struct instances supplied via the feature options (`Function(in, out)`, `InboundEvent(in, out)`, etc.). They are *only* used by the connector's OpenAPI handler, which walks them via reflection to build per-field JSON schemas. Nothing in the request-handling path consults them.

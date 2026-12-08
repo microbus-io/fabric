@@ -79,7 +79,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: Collect
-		"Collect", svc.Collect,
+		metricsapi.Collect.Name, svc.Collect,
 		sub.At(metricsapi.Collect.Method, metricsapi.Collect.Route),
 		sub.Description(`Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
 across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
@@ -87,7 +87,7 @@ The secret key must be provided in an "Authorization: Bearer" header (preferred)
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: SecretKey
-		"SecretKey",
+		metricsapi.SecretKey.Name,
 		cfg.Description(`SecretKey must be provided with the request to collect the metrics, preferably in an "Authorization: Bearer" header,
 or in a "secretKey" query argument.
 This key is required except in local development and tests.`),
@@ -111,10 +111,10 @@ func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(str
 // or in a "secretKey" query argument.
 // This key is required except in local development and tests.
 func (svc *Intermediate) SecretKey() (value string) { // MARKER: SecretKey
-	return svc.Config("SecretKey")
+	return svc.Config(metricsapi.SecretKey.Name)
 }
 
 // SetSecretKey sets the value of the configuration property.
 func (svc *Intermediate) SetSecretKey(value string) (err error) { // MARKER: SecretKey
-	return svc.SetConfig("SecretKey", value)
+	return svc.SetConfig(metricsapi.SecretKey.Name, value)
 }

@@ -83,7 +83,12 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	if svc.venv != nil {
-		err := svc.venv.Close(ctx)
+		// Take the Python endpoints off the bus, and let their calls in flight complete, before the venv closes
+		err := svc.deactivatePythonSubs(ctx)
+		if err != nil {
+			svc.LogError(ctx, "Deactivating python subs", "error", err)
+		}
+		err = svc.venv.Close(ctx)
 		if err != nil {
 			svc.LogError(ctx, "Closing python venv failed", "error", err)
 		}
@@ -106,7 +111,7 @@ func (svc *Service) onVenvLiveness(state pyvenv.State, err error) {
 		svc.setInitStatus("ready", "")
 	case pyvenv.StateDied:
 		svc.LogWarn(ctx, "Python venv died", "error", err)
-		dErr := svc.deactivatePythonSubs()
+		dErr := svc.deactivatePythonSubs(ctx)
 		if dErr != nil {
 			svc.LogError(ctx, "Deactivating python subs", "error", dErr)
 		}

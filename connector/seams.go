@@ -55,12 +55,19 @@ const (
 	checkpointAckTimerFired         = "ackTimerFired"         // makeRequest, when the ack timer fires, after the messages already delivered are handled
 	checkpointBeforeRelease         = "beforeRelease"         // makeRequest, after the request stops awaiting messages, before its registration is released
 	checkpointBeforeStartedUp       = "beforeStartedUp"       // Startup, before the connector is marked started
+	checkpointGoCounted             = "goCounted"             // Go, after it counts the goroutine, before it checks the runtime context
 )
 
 // checkpointBeforeResponseDelivery names the checkpoint handleResponse reaches after it finds the request that a
 // message from one responder hostname (the verified From-Host) answers, before it hands the message to the request.
 func checkpointBeforeResponseDelivery(responderHost string) string {
 	return "beforeResponseDelivery:" + responderHost
+}
+
+// checkpointBeforeRequestCounted names the checkpoint onRequest reaches for a delivery on one subscription before it
+// counts the request.
+func checkpointBeforeRequestCounted(subName string) string {
+	return "beforeRequestCounted:" + subName
 }
 
 // checkpointAfterTick names the checkpoint a ticker reaches after one invocation of its handler has returned and

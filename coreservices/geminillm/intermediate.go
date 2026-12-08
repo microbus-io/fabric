@@ -94,21 +94,21 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Turn
-		"Turn", svc.doTurn,
+		geminillmapi.Turn.Name, svc.doTurn,
 		sub.At(geminillmapi.Turn.Method, geminillmapi.Turn.Route),
 		sub.Description(`Turn executes a single LLM turn using the Gemini provider.`),
 		sub.Function(geminillmapi.TurnIn{}, geminillmapi.TurnOut{}),
 	)
-	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)     // MARKER: OnResolveProvider
-	svc.StartTicker("RefreshModels", 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
-	svc.DefineConfig(                                                // MARKER: ModelsURL
-		"ModelsURL",
+	llmapi.NewHook(svc).OnResolveProvider(svc.OnResolveProvider)                     // MARKER: OnResolveProvider
+	svc.StartTicker(geminillmapi.RefreshModels.Name, 6*time.Hour, svc.RefreshModels) // MARKER: RefreshModels
+	svc.DefineConfig(                                                                // MARKER: ModelsURL
+		geminillmapi.ModelsURL.Name,
 		cfg.Description(`ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.`),
 		cfg.DefaultValue(`https://generativelanguage.googleapis.com/v1beta/models`),
 		cfg.Validation(`url`),
 	)
 	svc.DefineConfig( // MARKER: APIKey
-		"APIKey",
+		geminillmapi.APIKey.Name,
 		cfg.Description(`APIKey is the API key for the Gemini API.`),
 		cfg.Secret(),
 	)
@@ -162,20 +162,20 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 
 // ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
-	return svc.Config("ModelsURL")
+	return svc.Config(geminillmapi.ModelsURL.Name)
 }
 
 // SetModelsURL sets the value of the configuration property.
 func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: ModelsURL
-	return svc.SetConfig("ModelsURL", value)
+	return svc.SetConfig(geminillmapi.ModelsURL.Name, value)
 }
 
 // APIKey is the API key for the Gemini API.
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
-	return svc.Config("APIKey")
+	return svc.Config(geminillmapi.APIKey.Name)
 }
 
 // SetAPIKey sets the value of the configuration property.
 func (svc *Intermediate) SetAPIKey(value string) (err error) { // MARKER: APIKey
-	return svc.SetConfig("APIKey", value)
+	return svc.SetConfig(geminillmapi.APIKey.Name, value)
 }

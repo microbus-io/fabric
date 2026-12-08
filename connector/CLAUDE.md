@@ -4,7 +4,7 @@
 
 The connector lives in one of four phases - `shutDown`, `startingUp`, `startedUp`, `shuttingDown` - held in an `atomic.Int32`. Almost every setter (`SetHostname`, `SetPlane`, `SetDeployment`, `SetOnStartup`, `DefineConfig`, ...) refuses to run unless the phase is `shutDown`. This is what makes the connector effectively immutable once started - there is no locking around the configuration fields because the phase guard makes mutation impossible after `Startup`.
 
-The lifetime context is the exception. `Startup` replaces it on every restart, yet `Lifetime()` is also read on goroutines that neither the phase guard nor the shutdown drain orders against that restart, such as response handling, which `pendingOps` does not count. It is therefore held in an `atomic.Pointer`. The cancel function stays a plain field, because only `Startup` and `Shutdown` touch it.
+The lifetime context is the exception. `Startup` replaces it on every restart, yet `Lifetime()` is also read on goroutines that neither the phase guard nor the shutdown drain orders against that restart, such as response handling, which `lifetimeOps` does not count. It is therefore held in an `atomic.Pointer`. The cancel function stays a plain field, because only `Startup` and `Shutdown` touch it. The runtime context, which `Startup` creates with it, is held the same way.
 
 `captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking each error; the *first* init error is stashed and re-raised by `Startup`. After `Startup` runs, `initErr` is cleared so a subsequent restart isn't poisoned.
 
@@ -19,10 +19,27 @@ Subscriptions activate in deliberate waves, not all at once:
    inside `OnStartup`. The cache does this itself: `dlru.NewCache`, which the connector calls before `OnStartup`,
    registers its `:888/dcache/all` and `:888/dcache/one` subscriptions with `sub.Manual()` and activates them. The
    connector does not look for them.
-2. **Control subs** (`:888/ping`, `/config-refresh`, `/metrics`, `/trace`, `/on-new-subs`, `/openapi.json`) activate *after* `OnStartup` returns - the control plane is not exposed until the service has finished its own init.
+2. **Control subs** (`:888/ping`, `/config-refresh`, `/metrics`, `/trace`, `/on-new-subs`, `/openapi.json`) are registered before `OnStartup` runs and activate when the microservice goes live, *after* `OnStartup` returns unless `OnStartup` goes live itself - the control plane is not exposed until the service has finished its own init. Registering them up front, rather than as part of going live, leaves going live nothing to register, so two calls to `ActivateAutomaticSubscriptions` cannot both register them.
 3. **User business subs** activate after the control subs, via `activateSubs` which skips any sub marked `sub.Manual`. User-owned manual subs (Python venv handlers, etc.) come on-bus when user code calls `Connector.ActivateSubscription` - typically from inside `OnStartup` once a backing resource is ready, or from a recovery path on `410 Gone`.
 
-Tickers start only after `phase` reaches `startedUp`. The lifetime context (`lifetimeCtx`) is created immediately after the transport connects, *before* `OnStartup` runs, so user code can pass `c.Lifetime()` to long-lived goroutines launched from `OnStartup` (worker pools, refillers, ML workers) without rolling its own root context. The lifetime ctx stays valid through `OnShutdown` and is cancelled only after `OnShutdown` returns and the soft drain has elapsed - see "Shutdown's two-phase drain" below.
+Waves 2 and 3 are one step, `ActivateAutomaticSubscriptions`, which `OnStartup` may call itself to put the microservice
+live before it returns. Code that must run once the microservice is reachable, such as the configurator asking every
+microservice to fetch from its `Values` endpoint, then follows the call in `OnStartup`. This is a method rather than a
+callback after `OnStartup`: a callback would split one microservice's startup across two functions, while the method
+lets the code read in order and costs nothing to a microservice that does not call it. It is a one-shot: once the
+microservice is live it does nothing, so `Startup` calls it after `OnStartup` either way. `subsActivated`, guarded by
+`subsLock`, records that the microservice is live: it is set when the batch collects the active subscriptions and
+cleared when shutdown takes the automatic subscriptions off. Once it is set, `Subscribe` activates a new automatic
+subscription at once, so there is nothing left for a later call to do. The phase is checked under `subsLock` too, as in
+`ActivateSubscription` below, so a call waiting for the lock when shutdown begins does not put the microservice back on
+the bus.
+
+`ActivateSubscription` takes several names and waits once for the transport to confirm them all, in every phase. A
+caller that activates a subscription expects it to be reachable when the call returns, which the wait provides while
+NATS is up, and the variadic form keeps the one wait for several subscriptions that the startup batch has. The wait is
+best effort: a failed confirmation is logged, not returned (see "Multicast known-responders cache"). It validates every name before activating any.
+
+Tickers start only after `phase` reaches `startedUp`. The lifetime context (`lifetimeCtx`) is created immediately after the transport connects, *before* `OnStartup` runs, so user code can pass `c.Lifetime()` to long-lived goroutines launched from `OnStartup` (worker pools, refillers, ML workers) without rolling its own root context. The lifetime ctx stays valid through `OnShutdown` and is cancelled only after `OnShutdown` returns - see "Shutdown's ordering and drain budget" below. The runtime context (`runtimeCtx`) is created with it, as its child, and shutdown cancels it before `OnShutdown`.
 
 ### Manual subscriptions
 
@@ -33,6 +50,48 @@ passes skip them. It activates them in `dlru.NewCache` and unsubscribes them in 
 calls during the mandatory teardown.
 
 User code uses the same `sub.Manual()` mechanism for any subscription whose backing resource is not ready by the end of `OnStartup` (Python venvs, ML model loads, database pools). Those subscriptions stay off-bus through Startup and are activated by user code once the resource is ready - typically by iterating `Connector.Subscriptions()` filtered by a user-chosen tag (e.g. `"python"`).
+
+A manual subscription belongs to the microservice through `OnShutdown`. `DeactivateSubscription(ctx, names...)` takes
+it off, waits for the transport to confirm, and then drains it: it waits, for as long as `ctx` allows, until no request
+is in flight on it, so that the caller can tear down the resource behind it once the call returns. Each subscription
+counts its own requests in flight (`InFlight`, which `onRequest` increments beside `lifetimeOps`), and the drain waits
+on the sum for all the named subscriptions under one deadline.
+
+A transport can dispatch a delivery before the unsubscribe and run it after the drain has read a zero count: the
+short-circuit transport calls the handlers it looked up beforehand, and NATS can hold a message it already took off
+the subscription. The subscription's `Activation` closes that window. Each activation takes a new number from a
+connector-wide counter and stores it in the subscription before it subscribes, and the transport callbacks it creates
+carry that number to `onRequest`. Deactivation stores zero before it unsubscribes. `onRequest` counts the request
+first and then compares the subscription's number with the one its delivery carries, dropping the delivery when they
+differ. The number and the counts are atomics, which Go orders as one sequence, so either the drain reads a count
+that includes the request and waits for it, or the request reads the number after the drain began and finds the
+activation over. A number rather than a flag also drops a delivery that the transport dispatched before a
+deactivation and that arrives after the subscription was activated again: its caller has given up on an ack timeout
+by then and may have retried elsewhere, so handling it could run the request twice. A dropped request is answered by
+no one, and its caller sees an ack timeout, as it would had the unsubscribe reached it first. The drain still begins
+after the transport confirms the unsubscribe, so that few deliveries are dropped this way.
+`TestConnector_DeliveryAfterDeactivationIsDropped` and `TestConnector_DeliveryAcrossReactivationIsDropped` hold a
+delivery at the top of `onRequest` (`checkpointBeforeRequestCounted`) across the deactivation.
+
+`ActivateSubscription` refuses once shutdown begins. Activation belongs to the time the microservice takes input, and
+a resource's callback that arrives late, such as a Python venv reporting it is ready after `OnShutdown` has drained
+and closed it, would otherwise put the subscription back on the bus while the microservice shuts down. It checks the
+phase while it holds `subsLock`, which shutdown takes to take the subscriptions off after it sets the phase, so an
+activation that was waiting for the lock when shutdown began is refused too; one that got the lock first is taken off
+by shutdown. `DeactivateSubscription` stays valid through `OnShutdown`, which is where a microservice takes its manual
+subscriptions off.
+
+The framework guarantees the documented sequences (activate in `OnStartup` or a resource's callback, deactivate in
+`OnShutdown`) and makes the rest fail safe, a subscription left active being taken off and logged after `OnShutdown`,
+rather than ordering every interleaving of user goroutines against the lifecycle.
+
+A manual subscription still active when `OnShutdown` returns is a bug in the microservice. `deactivateLeftoverSubs`
+takes it off without draining it and logs its name, and its requests in flight end with the lifetime context. There is
+no drain because the shutdown budget is shared: the application shuts its groups down one after another on one
+context, so time spent on one microservice's forgotten subscription is time every later group loses. Before this
+step, a forgotten subscription kept its transport handles after the transport disconnected, so a restart in place
+found it active and never subscribed it again. The distributed cache's two subscriptions are exempt
+(`isDistribCacheSub`, by their port and path): they stay until the teardown closes the cache.
 
 In `TESTING` deployment the `sub.Manual` flag is ignored: `activateSubs` brings every registered subscription on-bus, and `deactivateAutoSubs` takes them all off-bus on shutdown. This keeps mocks reachable in `application.RunInTest` without per-test setup - tests typically swap the backing resource for a mock, so the "wait for resource ready, then activate" idiom that real `OnStartup` code uses doesn't run. The carve-out is scoped to `TESTING`; `LOCAL`, `LAB`, and `PROD` retain the manual-stay-off-bus behavior.
 
@@ -49,14 +108,47 @@ copied under the lock.
 
 ### Shutdown's ordering and drain budget
 
-`Shutdown` runs in three blocks: prepare, drain, mandatory teardown.
+Two contexts divide a microservice's work. The **runtime context** (`runtimeCtx`) carries the requests on the
+automatic subscriptions, the ticker invocations and the goroutines launched with `Go`: the input the bus brings and
+the work it starts. The **lifetime context** carries the requests on manual subscriptions and what the connector
+launches on their behalf (`goLifetime`), and is the root for the long-lived goroutines a microservice launches from
+`OnStartup` and stops in `OnShutdown`. The runtime context is a child of the lifetime context, created with it.
 
-1. **Prepare.** Stop tickers; deactivate auto subscriptions (inbound business requests stop). Manual subscriptions (dlru's `:888/dcache/...` plus anything user-tagged) stay on-bus.
-2. **`OnShutdown(ctx)`.** Runs *before* any drain. `c.Lifetime()` is still valid, dlru is still up, the transport is still connected, outbound calls work, `svc.Go` can still launch goroutines. User code that owns long-lived workers drains them here (the foreman, for example, drains its worker pool, timer, and refiller in strict order before returning).
-3. **Soft drain.** Cooperatively polls `pendingOps` until it reaches zero, bounded by the partition of the remaining ctx budget. `pendingOps` counts in-flight requests, ticker goroutines and their invocations, and goroutines launched via `Go` / `Parallel`. Anything launched with bare `go` is invisible to this counter. Ticker goroutines are stopped in the prepare phase (each ticker's `Done` channel is closed, and the lifetime context is a backstop), so they exit during the soft drain rather than blocking it.
-4. **Cancel lifetime ctx.** The escalation step. Goroutines still running observe `Lifetime().Done()` and should exit promptly.
-5. **Hard drain.** A short tail (capped at 2s) for cancellation-aware goroutines to exit after seeing it.
-6. **Mandatory teardown.** Closes dlru, unsubscribes the response sub, disconnects the transport, flushes OTel. These steps run on the shutdown context itself, capped at 2 seconds (`teardownBudget`), so they get only what remains of the caller's budget. See "One budget for the whole shutdown" below.
+`Shutdown` stops the input, drains the work, and only then calls `OnShutdown`, so that `OnShutdown` can release what
+the handlers use, such as a database, without racing requests still running. `OnShutdown` is for cleanup, not for
+taking input: the exception is a microservice whose input is not the bus, such as the HTTP ingress's connections,
+which drains that input in `OnShutdown`, the only point it has, with manual subscriptions that stay live for it.
+
+1. **Stop the input.** Stop tickers; deactivate the automatic subscriptions. Manual subscriptions (dlru's
+   `:888/dcache/...` plus the microservice's own) stay on-bus.
+2. **Drain the runtime context.** Polls until nothing runs on the runtime context (`runtimeOps`): no request on an
+   automatic subscription, ticker invocation or goroutine of `Go`. `onRequest` counts a request there when it arrives,
+   so a request whose subscription is removed with `Unsubscribe` while it runs is still waited for. The drain takes
+   a share of the remaining budget (`runtimeDrainBudgets`: a quarter, at most 4s). Then cancels the runtime context,
+   which is the hard kill: Go cannot stop a goroutine, so a kill can only be a cancellation. A short second drain (an
+   eighth, at most 1s) always follows, to give what still runs a moment to observe it, and what remains is logged. A handler that returns
+   because its context was cancelled answers `503`, since the replica went away, rather than the `500` an
+   unexplained `context.Canceled` would get. From the cancellation on, `Go` refuses to launch.
+3. **`OnShutdown(ctx)`.** `c.Lifetime()` is still valid, dlru is still up, the transport is still connected, and
+   outbound calls work. User code that owns long-lived workers drains them here (the foreman, for example, drains its
+   worker pool, timer, and refiller in strict order before returning), and takes its manual subscriptions off with
+   `DeactivateSubscription`, which drains them.
+4. **Take off the manual subscriptions left active** (`deactivateLeftoverSubs`), other than the distributed cache's,
+   and log them, without a drain (see "Manual subscriptions").
+5. **Cancel the lifetime context.** What still runs on it, such as a request on a subscription left active, observes
+   `Lifetime().Done()` and should exit promptly.
+6. **Hard drain.** A short tail of `lifetimeOps`, which counts every request, ticker goroutine and invocation, and
+   goroutine launched by `Go`, `goLifetime` or `Parallel`, for what observes the cancellation to exit
+   (`shutdownDrainBudget`: a quarter of what remains, between 100ms and 2s). Anything launched with bare `go` is
+   invisible to the counters.
+7. **Mandatory teardown.** Closes dlru, unsubscribes the response sub, disconnects the transport, flushes OTel. These steps run on the shutdown context itself, capped at 2 seconds (`teardownBudget`), so they get only what remains of the caller's budget. See "One budget for the whole shutdown" below.
+
+There is no soft drain after `OnShutdown`. The work that runs on the lifetime context after it, requests on manual
+subscriptions left active, is a bug in the microservice, and the budget is shared by every group of the application
+in turn, so a drain there would spend the later groups' time waiting for it. Before the runtime context, `OnShutdown`
+ran before any drain, and requests and goroutines of `Go` could still run while it closed what they used; a
+microservice had to stop its own workers there first. The connector cannot tell a request that is done with a
+resource from one that is not, so the only safe order is for the requests to end first.
 
 dlru-specific asymmetries:
 
@@ -66,7 +158,10 @@ dlru-specific asymmetries:
   processed the goodbye gets a refusal rather than no answer. The connector just calls `Close`; the cache owns the
   ordering.
 
-Drain budget partitioning (`shutdownDrainBudgets`): if the caller ctx has a deadline, `remaining = time.Until(deadline) - teardownBudget`; hard drain is `min(remaining/4, 2s)`, floored at 100ms but never more than `remaining`; soft drain is what's left. When no more than `teardownBudget` remains, both drains get nothing, and either drain also ends when the ctx is cancelled. Without a deadline the fixed defaults are 8s soft and 2s hard. `application.Run` reads `MICROBUS_SHUTDOWN_TIME_BUDGET` (default 24s, deliberately below k8s's 30s `terminationGracePeriodSeconds`) and `MICROBUS_STARTUP_TIME_BUDGET` (default 120s, no comparable k8s ceiling so the budget targets headroom for cache warmup / model load / slow dependency wait) and applies them as deadlines on the ctx it passes to `Shutdown` / `Startup`.
+Drain budgets: if the caller ctx has a deadline, `remaining = time.Until(deadline) - teardownBudget`, and the drains
+take the shares above of it, measured when each begins; when no more than `teardownBudget` remains, the drains get
+nothing, and every drain also ends when the ctx is cancelled. Without a deadline the runtime drains get 4s and 1s and
+the hard drain 2s. `application.Run` reads `MICROBUS_SHUTDOWN_TIME_BUDGET` (default 24s, deliberately below k8s's 30s `terminationGracePeriodSeconds`) and `MICROBUS_STARTUP_TIME_BUDGET` (default 120s, no comparable k8s ceiling so the budget targets headroom for cache warmup / model load / slow dependency wait) and applies them as deadlines on the ctx it passes to `Shutdown` / `Startup`.
 
 ### One budget for the whole shutdown
 
@@ -266,7 +361,12 @@ publishers drop entries, which they re-learn on their next multicast. Announcing
 the set before the new subscription can answer, caching a set that misses it, with no later broadcast to correct it.
 So `Subscribe`, `ActivateSubscription` and `activateSubs` activate, call `WaitForSub`, which waits for the NATS server
 to confirm it has registered the subscription, and only then broadcast. A failed confirmation is logged and the
-broadcast goes out anyway, since the subscription stays registered. The confirmation covers only the server the
+broadcast goes out anyway, since the subscription stays registered and the client sends it again when it reconnects.
+It is not returned to the caller: a failed confirmation means the connection to NATS is down, which the caller's next
+operation on the bus reports anyway, as the configurator's sync with its peers right after going live would. Returning
+it was tried, and made activation a stateful retry: a retry that found the subscriptions active returned at once and
+reported success while NATS was still down, and confirming on every call made the call that `Startup` makes after
+`OnStartup` able to fail a startup that `OnStartup` had already taken live. The confirmation covers only the server the
 connector is attached to; in a NATS cluster, a publisher on another server can still re-learn its set before interest
 reaches it. `Subscribe` does not return until the broadcast has landed or its wait for replies, capped at four network
 round trips and at least a second, has run out, which is why the broadcast cannot be debounced or coalesced without
@@ -274,10 +374,10 @@ delaying `Subscribe`.
 
 The startup batch announces the host of every subscription active when `activateSubs` collects it under `subsLock`,
 not only of those it activated, so the manual subscriptions activated earlier in `Startup`, the distributed cache's
-and any from `OnStartup`, ride along with the automatic ones. Once the connector is started, `ActivateSubscription`
-announces its own activation. An activation from a goroutine launched in `OnStartup` that lands after the batch is
-collected but before the connector is marked started is not announced; subscriptions should not be activated from
-such goroutines.
+and any from `OnStartup`, ride along with the automatic ones. The batch marks the microservice live (`subsActivated`) under
+the same lock, and from then on `ActivateSubscription` announces its own activation. An activation either lands before
+the batch collects, and rides along, or finds the microservice live, and announces itself. While shutting down the
+microservice is no longer live, and an activation is not announced.
 
 Deactivation is never announced, because a departed responder cannot make a multicast wrong, only slow. A cached set
 that lists it never completes, so the next multicast waits out the ack timeout and caches the set it heard instead.
@@ -534,7 +634,7 @@ the first tick that finds the cache empty. The laziness is load-bearing, not tid
 sweeper, waking on a short interval and taking two mutexes, added enough scheduler contention across a bundle of
 hundreds of connectors to tip a tight-timing multicast test into failure. A connector that never reassembles a
 fragment - the overwhelmingly common case - must run no sweeper at all.
-The sweeper is **not** counted in `pendingOps` and instead stopped via a dedicate `stop` called in the shutdown prepare phase.
+The sweeper is **not** counted in `lifetimeOps` and instead stopped via a dedicate `stop` called in the shutdown prepare phase.
 
 ### Frame propagation in Publish is an explicit allowlist
 
@@ -564,21 +664,31 @@ transports agree.
 
 ### `Go` and `Parallel` decouple goroutines from the request that started them
 
-`c.Go(ctx, fn)` clones the *frame* of `ctx` (so baggage and actor flow), copies the trace span, but parents the new goroutine on `c.Lifetime()` rather than `ctx`. The goroutine therefore outlives the originating request but is cancelled by Shutdown. `Parallel` follows the same accounting via `pendingOps` so the shutdown drain waits for it.
+`c.Go(ctx, fn)` clones the *frame* of `ctx` (so baggage and actor flow), copies the trace span, but parents the new
+goroutine on the runtime context rather than `ctx`. The goroutine therefore outlives the originating request but is
+drained and then cancelled when shutdown begins, before `OnShutdown`. It is counted in `runtimeOps`, for that drain,
+and in `lifetimeOps`. `Parallel` follows the same accounting via `lifetimeOps`, and since it waits for its jobs, a job
+is drained with whatever called it.
 
 `Go` is for work that finishes. A loop that runs for the microservice's lifetime belongs on a goroutine of its own,
-on a context derived from `c.Lifetime()`, that `OnShutdown` cancels and waits for: launched with `Go`, it is counted
-in `pendingOps`, so the soft drain waits out its whole partition for a loop that never ends.
+on a context derived from `c.Lifetime()`, that `OnShutdown` cancels and waits for: launched with `Go`, it is counted,
+so the drain waits out its whole share for a loop that never ends, and it is cancelled before `OnShutdown` could stop
+it in order.
 
-`Go` launches while the connector is starting up, started, or shutting down until the lifetime context is cancelled.
-`OnShutdown` and the soft drain both come before that cancellation, and a goroutine launched during either is counted
-in `pendingOps`, so the drain waits for it as it does for requests in flight. Both key stores launch their fetches
-with `Go`, so this is also what lets a request served during `OnShutdown` or the soft drain fetch a key that is not
-cached (`TestConnector_ActorKeyFetchDuringShutdown`). Once the lifetime context is cancelled, `Go` refuses: the
-goroutine would start on a cancelled context, and one launched after the hard drain would never be waited for. A
-launch from a request or from a goroutine of `Go` cannot slip past the drains, because its caller is itself counted
-and keeps the drain from finishing while it runs. Only a caller outside `pendingOps`, such as a bare goroutine, can
-check the lifetime context just before it is cancelled and launch a goroutine that the drains miss.
+`Go` launches while the connector is starting up or started, until the runtime context is cancelled, and refuses
+from then on, which includes `OnShutdown`: the goroutine would start on a cancelled context. An `OnShutdown` that
+needs goroutines launches them itself. No microservice launched any with `Go` in `OnShutdown` when the order changed.
+`Go` counts the goroutine before it checks the runtime context, and backs the count out when it refuses. Shutdown
+cancels the runtime context and then always runs the short second drain, even when the first one found nothing. So a
+launch either is counted before that drain reads the count, and is waited for, or is counted after the cancellation,
+and finds the context cancelled. Checking first and counting after let a caller that paused between the two launch a
+goroutine that started during `OnShutdown` (`TestConnector_GoCountedBeforeCheck`, through `checkpointGoCounted`).
+`goLifetime` counts before it checks the lifetime context, for the same reason.
+
+The connector's own launches on behalf of a request use `goLifetime`, which parents on the lifetime context and
+refuses only once it is cancelled: the key stores' fetches and `ForceTrace`'s broadcast. A request on a manual
+subscription can arrive during `OnShutdown`, after the runtime context is cancelled, and one with an access token
+whose key is not cached must still be verified (`TestConnector_ActorKeyFetchDuringShutdown`).
 
 ### `:888` control surface
 

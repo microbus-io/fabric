@@ -170,7 +170,7 @@ func (c Hook) OnSrcEvent(handler func(ctx context.Context, detail string, origin
 			return err
 		}) // No trace
 	}
-	const name = "OnSrcEvent"
+	name := OnSrcEvent.Name
 	path := httpx.JoinHostAndPath(c.host, OnSrcEvent.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnSrcEvent.Method, path),

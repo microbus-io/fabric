@@ -168,7 +168,7 @@ func (svc *Mock) MockChatLoop(handler func(ctx context.Context, flow *workflow.F
 	mockRoute := ":428/mock-chat-loop-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockChatLoopGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("ChatLoop")
+		g := workflow.NewGraph(llmapi.ChatLoop.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}

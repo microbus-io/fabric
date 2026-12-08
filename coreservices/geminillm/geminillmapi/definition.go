@@ -32,13 +32,14 @@ const Hostname = "gemini.llm.core"
 const Name = "GeminiLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 8
+const Version = 9
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Gemini LLM provider microservice implements the Turn endpoint for the Google Gemini API.`
 
 // ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.
 var ModelsURL = define.Config{ // MARKER: ModelsURL
+	Name:       "ModelsURL",
 	Value:      string(""),
 	Default:    "https://generativelanguage.googleapis.com/v1beta/models",
 	Validation: "url",
@@ -46,22 +47,26 @@ var ModelsURL = define.Config{ // MARKER: ModelsURL
 
 // APIKey is the API key for the Gemini API.
 var APIKey = define.Config{ // MARKER: APIKey
+	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
 // RefreshModels periodically repopulates the model alias table from the Gemini models-list API.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
+	Name:     "RefreshModels",
 	Interval: "6h",
 }
 
 // OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
 var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
+	Name:   "OnResolveProvider",
 	Source: llmapi.OnResolveProvider,
 }
 
 // Turn executes a single LLM turn using the Gemini provider.
 var Turn = define.Function{ // MARKER: Turn
+	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
 	In: TurnIn{}, Out: TurnOut{},
 }

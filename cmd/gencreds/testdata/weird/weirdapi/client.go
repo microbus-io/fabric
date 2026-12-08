@@ -627,7 +627,7 @@ func (c Hook) OnSomething(handler func(ctx context.Context, detail string) (ok b
 			return err
 		}) // No trace
 	}
-	const name = "OnSomething"
+	name := OnSomething.Name
 	path := httpx.JoinHostAndPath(c.host, OnSomething.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnSomething.Method, path),

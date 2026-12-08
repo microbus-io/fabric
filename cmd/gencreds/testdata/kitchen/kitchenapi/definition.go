@@ -39,11 +39,13 @@ const Description = `Kitchen is a gencreds fixture exercising every detected cal
 
 // ApiKey is a plain (non-secret) identifier used by the kitchen fixture.
 var ApiKey = define.Config{ // MARKER: ApiKey
+	Name:  "ApiKey",
 	Value: string(""),
 }
 
 // Threshold caps the kitchen fixture's in-flight requests.
 var Threshold = define.Config{ // MARKER: Threshold
+	Name:       "Threshold",
 	Value:      string(""),
 	Default:    "10",
 	Validation: "int [1,]",
@@ -52,18 +54,21 @@ var Threshold = define.Config{ // MARKER: Threshold
 
 // RequestsTotal counts requests handled by the kitchen fixture, labelled by status.
 var RequestsTotal = define.Metric{ // MARKER: RequestsTotal
+	Name: "RequestsTotal",
 	Kind: define.Counter, Value: int(0), Labels: []string{"status"},
 	OTelName: "kitchen_requests_total",
 }
 
 // QueueDepth records the current depth of the kitchen queue.
 var QueueDepth = define.Metric{ // MARKER: QueueDepth
+	Name: "QueueDepth",
 	Kind: define.Gauge, Value: int(0),
 	OTelName: "kitchen_queue_depth", Observable: true,
 }
 
 // LatencySeconds records request latency in seconds.
 var LatencySeconds = define.Metric{ // MARKER: LatencySeconds
+	Name: "LatencySeconds",
 	Kind: define.Histogram, Value: float64(0),
 	Buckets:  []float64{0.01, 0.05, 0.1, 0.5, 1, 5},
 	OTelName: "kitchen_latency_seconds",
@@ -71,6 +76,7 @@ var LatencySeconds = define.Metric{ // MARKER: LatencySeconds
 
 // OnMyEvent is fired when something happens.
 var OnMyEvent = define.OutboundEvent{ // MARKER: OnMyEvent
+	Name: "OnMyEvent",
 	Host: Hostname, Method: "POST", Route: ":417/on-my-event",
 	In: OnMyEventIn{}, Out: OnMyEventOut{},
 }
@@ -87,6 +93,7 @@ type OnMyEventOut struct {
 
 // MyFunc handles the MyFunc endpoint and exercises every call pattern.
 var MyFunc = define.Function{ // MARKER: MyFunc
+	Name: "MyFunc",
 	Host: Hostname, Method: "POST", Route: ":443/my-func",
 	In: MyFuncIn{}, Out: MyFuncOut{},
 }
@@ -103,6 +110,7 @@ type MyFuncOut struct {
 
 // SelfPing handles peer-to-peer self-pings.
 var SelfPing = define.Function{ // MARKER: SelfPing
+	Name: "SelfPing",
 	Host: Hostname, Method: "POST", Route: ":444/self-ping",
 	In: SelfPingIn{}, Out: SelfPingOut{},
 }
@@ -115,6 +123,7 @@ type SelfPingOut struct{}
 
 // AltHostFn registers on a non-own host via the //host form.
 var AltHostFn = define.Function{ // MARKER: AltHostFn
+	Name: "AltHostFn",
 	Host: Hostname, Method: "GET", Route: "//alt.kitchen:0/alt-fn",
 	In: AltHostFnIn{}, Out: AltHostFnOut{},
 }
@@ -127,5 +136,6 @@ type AltHostFnOut struct{}
 
 // OnSomething is the hook handler for weirdapi.OnSomething inbound events.
 var OnSomething = define.InboundEvent{ // MARKER: OnSomething
+	Name:   "OnSomething",
 	Source: weirdapi.OnSomething,
 }

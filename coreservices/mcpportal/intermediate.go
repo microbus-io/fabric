@@ -78,7 +78,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: MCP
-		"MCP", svc.MCP,
+		mcpportalapi.MCP.Name, svc.MCP,
 		sub.At(mcpportalapi.MCP.Method, mcpportalapi.MCP.Route),
 		sub.Description(`MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
 dispatches on the JSON-RPC method to internal handlers for initialize, tools/list, and tools/call,

@@ -108,73 +108,73 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Create
-		"Create", svc.doCreate,
+		yellowpagesapi.Create.Name, svc.doCreate,
 		sub.At(yellowpagesapi.Create.Method, yellowpagesapi.Create.Route),
 		sub.Description(`Create creates a new person, returning its key.`),
 		sub.Function(yellowpagesapi.CreateIn{}, yellowpagesapi.CreateOut{}),
 	)
 	svc.Subscribe( // MARKER: Load
-		"Load", svc.doLoad,
+		yellowpagesapi.Load.Name, svc.doLoad,
 		sub.At(yellowpagesapi.Load.Method, yellowpagesapi.Load.Route),
 		sub.Description(`Load returns the person with the given key, and whether it was found.`),
 		sub.Function(yellowpagesapi.LoadIn{}, yellowpagesapi.LoadOut{}),
 	)
 	svc.Subscribe( // MARKER: Store
-		"Store", svc.doStore,
+		yellowpagesapi.Store.Name, svc.doStore,
 		sub.At(yellowpagesapi.Store.Method, yellowpagesapi.Store.Route),
 		sub.Description(`Store updates an existing person, identified by its key, and reports whether it was found.`),
 		sub.Function(yellowpagesapi.StoreIn{}, yellowpagesapi.StoreOut{}),
 	)
 	svc.Subscribe( // MARKER: Delete
-		"Delete", svc.doDelete,
+		yellowpagesapi.Delete.Name, svc.doDelete,
 		sub.At(yellowpagesapi.Delete.Method, yellowpagesapi.Delete.Route),
 		sub.Description(`Delete deletes the person with the given key, and reports whether it was found.`),
 		sub.Function(yellowpagesapi.DeleteIn{}, yellowpagesapi.DeleteOut{}),
 	)
 	svc.Subscribe( // MARKER: List
-		"List", svc.doList,
+		yellowpagesapi.List.Name, svc.doList,
 		sub.At(yellowpagesapi.List.Method, yellowpagesapi.List.Route),
 		sub.Description(`List returns the persons matching the query, ordered by key.`),
 		sub.Function(yellowpagesapi.ListIn{}, yellowpagesapi.ListOut{}),
 	)
 	svc.Subscribe( // MARKER: CreateREST
-		"CreateREST", svc.doCreateREST,
+		yellowpagesapi.CreateREST.Name, svc.doCreateREST,
 		sub.At(yellowpagesapi.CreateREST.Method, yellowpagesapi.CreateREST.Route),
 		sub.Description(`CreateREST creates a new person via REST, returning its key.`),
 		sub.Function(yellowpagesapi.CreateRESTIn{}, yellowpagesapi.CreateRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: LoadREST
-		"LoadREST", svc.doLoadREST,
+		yellowpagesapi.LoadREST.Name, svc.doLoadREST,
 		sub.At(yellowpagesapi.LoadREST.Method, yellowpagesapi.LoadREST.Route),
 		sub.Description(`LoadREST loads a person by key via REST.`),
 		sub.Function(yellowpagesapi.LoadRESTIn{}, yellowpagesapi.LoadRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: StoreREST
-		"StoreREST", svc.doStoreREST,
+		yellowpagesapi.StoreREST.Name, svc.doStoreREST,
 		sub.At(yellowpagesapi.StoreREST.Method, yellowpagesapi.StoreREST.Route),
 		sub.Description(`StoreREST updates an existing person via REST.`),
 		sub.Function(yellowpagesapi.StoreRESTIn{}, yellowpagesapi.StoreRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: DeleteREST
-		"DeleteREST", svc.doDeleteREST,
+		yellowpagesapi.DeleteREST.Name, svc.doDeleteREST,
 		sub.At(yellowpagesapi.DeleteREST.Method, yellowpagesapi.DeleteREST.Route),
 		sub.Description(`DeleteREST deletes an existing person via REST.`),
 		sub.Function(yellowpagesapi.DeleteRESTIn{}, yellowpagesapi.DeleteRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: ListREST
-		"ListREST", svc.doListREST,
+		yellowpagesapi.ListREST.Name, svc.doListREST,
 		sub.At(yellowpagesapi.ListREST.Method, yellowpagesapi.ListREST.Route),
 		sub.Description(`ListREST lists persons matching the query via REST.`),
 		sub.Function(yellowpagesapi.ListRESTIn{}, yellowpagesapi.ListRESTOut{}),
 	)
 	svc.Subscribe( // MARKER: Demo
-		"Demo", svc.Demo,
+		yellowpagesapi.Demo.Name, svc.Demo,
 		sub.At(yellowpagesapi.Demo.Method, yellowpagesapi.Demo.Route),
 		sub.Description(`Demo serves a web page for trying out the REST API.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: SQLDataSourceName
-		"SQLDataSourceName",
+		yellowpagesapi.SQLDataSourceName.Name,
 		cfg.Description(`SQLDataSourceName is the connection string of the SQL database.`),
 		cfg.Secret(),
 	)
@@ -327,10 +327,10 @@ func (svc *Intermediate) doListREST(w http.ResponseWriter, r *http.Request) (err
 
 // SQLDataSourceName is the connection string of the SQL database.
 func (svc *Intermediate) SQLDataSourceName() (value string) { // MARKER: SQLDataSourceName
-	return svc.Config("SQLDataSourceName")
+	return svc.Config(yellowpagesapi.SQLDataSourceName.Name)
 }
 
 // SetSQLDataSourceName sets the value of the configuration property.
 func (svc *Intermediate) SetSQLDataSourceName(value string) (err error) { // MARKER: SQLDataSourceName
-	return svc.SetConfig("SQLDataSourceName", value)
+	return svc.SetConfig(yellowpagesapi.SQLDataSourceName.Name, value)
 }

@@ -230,7 +230,10 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	// context. It is cancelled in Shutdown after OnShutdown returns.
 	lifetimeCtx, cancel := context.WithCancel(context.Background())
 	c.lifetimeCtx.Store(&lifetimeCtx)
-	c.ctxCancel = cancel
+	c.lifetimeCancel = cancel
+	runtimeCtx, runtimeCancel := context.WithCancel(lifetimeCtx)
+	c.runtimeCtx.Store(&runtimeCtx)
+	c.runtimeCancel = runtimeCancel
 
 	// Subscribe to the response subject
 	c.responseSub, err = c.transportConn.QueueSubscribe(subjectOfResponseSub(c.plane, c.hostname, c.id), c.id, c.onResponse)
@@ -247,10 +250,16 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 
 	// Set up the distributed cache (before the callbacks)
 	if c.distribCache == nil {
-		c.distribCache, err = dlru.NewCache(ctx, c, ":888/dcache")
+		c.distribCache, err = dlru.NewCache(ctx, c, ":"+distribCachePort+distribCachePath)
 		if err != nil {
 			return errors.Trace(err)
 		}
+	}
+
+	// Register the :888 control subscriptions, but don't yet activate them
+	err = c.subscribeControl()
+	if err != nil {
+		return errors.Trace(err)
 	}
 
 	// Call the callback function
@@ -271,14 +280,8 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		return errors.Trace(ctx.Err())
 	}
 
-	// Subscribe to :888 control messages
-	err = c.subscribeControl()
-	if err != nil {
-		return errors.Trace(err)
-	}
-
-	// Activate subscriptions
-	err = c.activateSubs()
+	// Go live, unless OnStartup already did
+	err = c.ActivateAutomaticSubscriptions()
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -330,9 +333,27 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 		lastErr = errors.Trace(err)
 	}
 
-	// Call OnShutdown while everything is still alive: lifetime context is valid, dlru is up,
-	// transport is up, outbound calls work, svc.Go can still launch goroutines. User code that
-	// needs to drain its own workers or flush state should do it here, bounded by ctx.
+	// Drain what runs on the runtime context: the requests on the automatic subscriptions, the ticker invocations
+	// and the goroutines launched with Go. Then cancel it, and give what still runs a moment to observe the
+	// cancellation, so that none of it overlaps OnShutdown.
+	runtimeSoftDrain, runtimeHardDrain := c.runtimeDrainBudgets(ctx)
+	drainOps(ctx, time.Now().Add(runtimeSoftDrain), c.runtimeOps.Load)
+	if c.runtimeCancel != nil {
+		c.runtimeCancel()
+		c.runtimeCancel = nil
+	}
+	// Even when the first drain found nothing, a launch counted just before the cancellation may still be running
+	undrained := drainOps(ctx, time.Now().Add(runtimeHardDrain), c.runtimeOps.Load)
+	if undrained > 0 {
+		c.LogWarn(ctx, "Unable to drain runtime operations",
+			"ops", int(undrained),
+		)
+	}
+
+	// Call OnShutdown to clean up while the lifetime context is still valid, dlru is up, the transport
+	// is up and outbound calls work. The requests on the automatic subscriptions have completed, and
+	// Go refuses to launch goroutines. User code that owns input of its own, or manual subscriptions,
+	// drains them here, bounded by ctx.
 	if c.onStartupCalled && c.onShutdown != nil {
 		stopWatch := c.logOverdue(ctx, "OnShutdown")
 		err = errors.CatchPanic(func() error {
@@ -344,25 +365,22 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 		}
 	}
 
-	// Two-phase drain: soft (cooperative) then hard (coerced by lifetime ctx cancel).
-	// Partition the remaining ctx budget; fall back to fixed defaults when no deadline was set.
-	softDrain, hardDrain := c.shutdownDrainBudgets(ctx)
-	undrained := c.drainPendingOps(ctx, time.Now().Add(softDrain))
-	if undrained > 0 {
-		c.LogInfo(ctx, "Stubborn pending operations",
-			"ops", int(undrained),
-		)
+	// Take off the manual subscriptions that OnShutdown left active, without draining them
+	err = c.deactivateLeftoverSubs(ctx)
+	if err != nil {
+		lastErr = errors.Trace(err)
 	}
 
-	// Cancel the lifetime context. This is the escalation step: goroutines still running
-	// in svc.Go / svc.Parallel observe ctx.Done() and should exit promptly.
-	if c.ctxCancel != nil {
-		c.ctxCancel()
-		c.ctxCancel = nil
+	// Cancel the lifetime context, which ends the requests still in flight on the subscriptions
+	// left active and what the connector launched on their behalf
+	if c.lifetimeCancel != nil {
+		c.lifetimeCancel()
+		c.lifetimeCancel = nil
 	}
 
 	// Hard drain: short tail for cancellation-aware goroutines to exit after observing it.
-	undrained = c.drainPendingOps(ctx, time.Now().Add(hardDrain))
+	hardDrain := c.shutdownDrainBudget(ctx)
+	undrained = drainOps(ctx, time.Now().Add(hardDrain), c.lifetimeOps.Load)
 	if undrained > 0 {
 		c.LogWarn(ctx, "Unable to drain pending operations",
 			"ops", int(undrained),
@@ -498,39 +516,62 @@ func (c *Connector) logOverdue(ctx context.Context, callback string) (stop func(
 	}
 }
 
-// drainPendingOps polls pendingOps until it reaches zero, the deadline passes or ctx is done.
-// Returns the number of operations still pending when it returns.
-func (c *Connector) drainPendingOps(ctx context.Context, deadline time.Time) int32 {
+// drainOps polls count until it returns zero, the deadline passes or ctx is done, and returns its last count. A zero
+// deadline sets no limit.
+func drainOps(ctx context.Context, deadline time.Time, count func() int32) (undrained int32) {
 	const pollInterval = 20 * time.Millisecond
-	for c.pendingOps.Load() > 0 && ctx.Err() == nil && time.Now().Before(deadline) {
-		time.Sleep(pollInterval)
+	for count() > 0 && ctx.Err() == nil && (deadline.IsZero() || time.Now().Before(deadline)) {
+		wait := pollInterval
+		if !deadline.IsZero() {
+			wait = min(wait, time.Until(deadline))
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
 	}
-	return c.pendingOps.Load()
+	return count()
 }
 
-// shutdownDrainBudgets partitions the remaining ctx budget into soft and hard drains.
-// Soft drain is cooperative (lifetime ctx still valid); hard drain runs after the cancel.
-// When ctx has no deadline, fixed defaults are used. teardownBudget is reserved out of
-// the deadline for the mandatory teardown steps that follow, and the drains get nothing
-// when no more than that remains.
-func (c *Connector) shutdownDrainBudgets(ctx context.Context) (soft, hard time.Duration) {
+// runtimeDrainBudgets returns how long shutdown waits for what runs on the runtime context to complete before it
+// cancels the context, and then for what still runs to observe the cancellation. Each is a share of the remaining
+// budget, after teardownBudget is reserved, so that OnShutdown keeps most of it: a quarter, capped at 4s, and an
+// eighth, capped at 1s. When ctx has no deadline they are 4s and 1s, and when no more than teardownBudget remains
+// they are zero.
+func (c *Connector) runtimeDrainBudgets(ctx context.Context) (soft, hard time.Duration) {
 	const (
-		defaultSoftDrain = 8 * time.Second
-		defaultHardDrain = 2 * time.Second
-		maxHardDrain     = 2 * time.Second
-		minHardDrain     = 100 * time.Millisecond
+		maxSoftDrain = 4 * time.Second
+		maxHardDrain = time.Second
 	)
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return defaultSoftDrain, defaultHardDrain
+		return maxSoftDrain, maxHardDrain
 	}
 	remaining := time.Until(deadline) - teardownBudget
 	if remaining <= 0 {
 		return 0, 0
 	}
-	hard = min(max(remaining/4, minHardDrain), maxHardDrain, remaining)
-	soft = remaining - hard
-	return soft, hard
+	return min(remaining/4, maxSoftDrain), min(remaining/8, maxHardDrain)
+}
+
+// shutdownDrainBudget returns how long shutdown waits, once it cancels the lifetime context, for what still runs to
+// observe the cancellation: a quarter of the remaining budget, after teardownBudget is reserved for the teardown that
+// follows, between 100ms and 2s but never more than what remains. When ctx has no deadline it is 2s, and when no more
+// than teardownBudget remains it is zero.
+func (c *Connector) shutdownDrainBudget(ctx context.Context) time.Duration {
+	const (
+		maxDrain = 2 * time.Second
+		minDrain = 100 * time.Millisecond
+	)
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return maxDrain
+	}
+	remaining := time.Until(deadline) - teardownBudget
+	if remaining <= 0 {
+		return 0
+	}
+	return min(max(remaining/4, minDrain), maxDrain, remaining)
 }
 
 // IsStarted indicates if the microservice has been successfully started up.
@@ -549,19 +590,26 @@ func (c *Connector) isPhase(phase ...int) bool {
 	return false
 }
 
-// Lifetime returns a context that becomes valid before OnStartup runs and is cancelled
-// only after OnShutdown returns and the connector's soft drain elapses. It is the
-// canonical root context for long-lived goroutines launched from OnStartup (worker
-// pools, refillers, background reconcilers) and for outbound calls that should outlive
-// the request that initiated them. Its Done channel signals "the microservice is
-// shutting down, finish up." Use it instead of context.Background for any work whose
-// lifecycle should track the microservice's.
+// Lifetime returns a context that is valid from before OnStartup runs until OnShutdown returns, when it is cancelled.
+// Use it as the root context of long-lived goroutines that OnStartup launches and OnShutdown stops, such as worker
+// pools, and of outbound calls that should outlive the request that made them.
 func (c *Connector) Lifetime() context.Context {
 	lifetimeCtx := c.lifetimeCtx.Load()
 	if lifetimeCtx == nil {
 		return context.Background()
 	}
 	return *lifetimeCtx
+}
+
+// runtime returns the context that the requests on the automatic subscriptions, the ticker invocations and the
+// goroutines launched with Go run on. It is created with the lifetime context, as its child, and shutdown cancels it
+// before OnShutdown.
+func (c *Connector) runtime() context.Context {
+	runtimeCtx := c.runtimeCtx.Load()
+	if runtimeCtx == nil {
+		return context.Background()
+	}
+	return *runtimeCtx
 }
 
 // captureInitErr captures errors during the pre-start phase of the connector.
@@ -574,20 +622,57 @@ func (c *Connector) captureInitErr(err error) error {
 	return err
 }
 
-// Go launches a goroutine in the lifetime context of the microservice.
-// Errors and panics are automatically captured and logged.
-// On shutdown, the microservice will attempt to gracefully end a pending goroutine before termination.
-// Go may be called while the microservice is starting up, started, or shutting down until its lifetime context is
-// cancelled, which includes OnShutdown.
+// Go launches a goroutine that runs f on a context carrying the actor, baggage and trace span of ctx. Its errors and
+// panics are logged. The goroutine may outlive the request that launched it, but not the start of the microservice's
+// shutdown: shutdown waits briefly for it to complete, then cancels its context, before it calls OnShutdown. Go refuses
+// to launch once shutdown begins, including from OnShutdown. Use it for work that finishes; a loop that runs for the
+// microservice's lifetime belongs on a goroutine of its own, rooted in Lifetime and stopped by OnShutdown.
 func (c *Connector) Go(ctx context.Context, f func(ctx context.Context) (err error)) error {
 	if !c.isPhase(startedUp, startingUp, shuttingDown) {
 		return errors.New("not started")
 	}
-	if c.isPhase(shuttingDown) && c.Lifetime().Err() != nil {
+	// Count the goroutine before checking the context, so that a shutdown either waits for it or it finds the context
+	// cancelled
+	c.runtimeOps.Add(1)
+	c.lifetimeOps.Add(1)
+	if c.seams.Enabled() {
+		c.seams.Checkpoint(c.Lifetime(), checkpointGoCounted)
+	}
+	runtime := c.runtime()
+	if runtime.Err() != nil {
+		c.lifetimeOps.Add(-1)
+		c.runtimeOps.Add(-1)
+		return errors.New("shutting down")
+	}
+	c.launch(runtime, ctx, f, func() {
+		c.runtimeOps.Add(-1)
+	})
+	return nil
+}
+
+// goLifetime launches a goroutine as Go does, but in the lifetime context, which stays valid through OnShutdown. The
+// connector launches the work it does on behalf of a request this way, since a request on a manual subscription can
+// arrive during OnShutdown.
+func (c *Connector) goLifetime(ctx context.Context, f func(ctx context.Context) (err error)) error {
+	if !c.isPhase(startedUp, startingUp, shuttingDown) {
+		return errors.New("not started")
+	}
+	// Count the goroutine before checking the context, so that a shutdown either waits for it or it finds the context
+	// cancelled
+	c.lifetimeOps.Add(1)
+	lifetime := c.Lifetime()
+	if lifetime.Err() != nil {
+		c.lifetimeOps.Add(-1)
 		return errors.New("shut down")
 	}
-	c.pendingOps.Add(1)
-	subCtx := frame.ContextWithClonedFrameOf(c.Lifetime(), ctx)        // Copy the original frame headers
+	c.launch(lifetime, ctx, f, nil)
+	return nil
+}
+
+// launch runs f on a goroutine, on a child of parent that carries the frame and the span of ctx. The caller has
+// counted it in lifetimeOps, which launch releases once f returns, after it calls done, if not nil.
+func (c *Connector) launch(parent context.Context, ctx context.Context, f func(ctx context.Context) (err error), done func()) {
+	subCtx := frame.ContextWithClonedFrameOf(parent, ctx)              // Copy the original frame headers
 	subCtx = trace.ContextWithSpan(subCtx, trace.SpanFromContext(ctx)) // Copy the tracing context
 	subCtx, span := c.StartSpan(subCtx, "Goroutine", trc.Consumer())
 
@@ -598,10 +683,12 @@ func (c *Connector) Go(ctx context.Context, f func(ctx context.Context) (err err
 		if err != nil {
 			c.LogError(subCtx, "Goroutine", "error", err)
 		}
-		c.pendingOps.Add(-1)
+		if done != nil {
+			done()
+		}
+		c.lifetimeOps.Add(-1)
 		span.End()
 	}()
-	return nil
 }
 
 // Parallel executes multiple jobs in parallel, waits for all of them to complete,
@@ -618,10 +705,10 @@ func (c *Connector) Parallel(ctx context.Context, jobs ...func(ctx context.Conte
 	errChan := make(chan error, n)
 	var wg sync.WaitGroup
 	wg.Add(n)
-	c.pendingOps.Add(int32(n))
+	c.lifetimeOps.Add(int32(n))
 	for _, j := range jobs {
 		go func() {
-			defer c.pendingOps.Add(-1)
+			defer c.lifetimeOps.Add(-1)
 			defer wg.Done()
 			err := errors.CatchPanic(func() error {
 				return j(subCtx)

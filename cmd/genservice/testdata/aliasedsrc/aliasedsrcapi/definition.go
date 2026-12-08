@@ -40,6 +40,7 @@ const Description = `The aliasedsrc microservice is a fixture firing the event t
 
 // OnTock fires on each tock.
 var OnTock = define.OutboundEvent{
+	Name: "OnTock",
 	Host: Hostname, Method: "POST", Route: ":417/on-tock",
 	In: OnTockIn{}, Out: OnTockOut{},
 }

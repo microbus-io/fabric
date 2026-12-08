@@ -792,7 +792,7 @@ func (s *cutOffTransport) setCutOff(t *testing.T, cut bool) {
 	for _, name := range []string{"TestcacheAll", "TestcacheOne"} {
 		var err error
 		if cut {
-			err = s.DeactivateSubscription(name)
+			err = s.DeactivateSubscription(t.Context(), name)
 		} else {
 			err = s.ActivateSubscription(name)
 		}

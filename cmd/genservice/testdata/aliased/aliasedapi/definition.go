@@ -49,24 +49,28 @@ const Description = `The aliased microservice is a fixture exercising aliased im
 
 // Timeout is a duration config.
 var Timeout = define.Config{
+	Name:    "Timeout",
 	Value:   time.Duration(0),
 	Default: "1s",
 }
 
 // Endpoint is a struct config of a standard library type.
 var Endpoint = define.Config{
+	Name:    "Endpoint",
 	Value:   url.URL{},
 	Default: "{}",
 }
 
 // Lag is a gauge whose value is a duration.
 var Lag = define.Metric{
+	Name:  "Lag",
 	Kind:  define.Gauge,
 	Value: time.Duration(0),
 }
 
 // Wait waits within a fractional time budget.
 var Wait = define.Function{
+	Name: "Wait",
 	Host: Hostname, Method: "POST", Route: ":443/wait",
 	In: WaitIn{}, Out: WaitOut{},
 	TimeBudget: "1.5s",
@@ -87,17 +91,20 @@ type WaitOut struct {
 
 // Tick runs every minute and a half.
 var Tick = define.Ticker{
+	Name:     "Tick",
 	Interval: "90s",
 }
 
 // OnTock reacts to the aliased source's event.
 var OnTock = define.InboundEvent{
+	Name:   "OnTock",
 	Source: src.OnTock, TimeBudget: "2s",
 }
 
 // Flow is a workflow whose input names a package that no other feature uses, which intermediate.go, referring to
 // the workflow's In and Out only as api types, must not import.
 var Flow = define.Workflow{
+	Name: "Flow",
 	Host: Hostname, Method: "POST", Route: ":428/flow",
 	In: FlowIn{}, Out: FlowOut{},
 }

@@ -69,8 +69,10 @@ LivenessCallback. The 503 guard on `!svc.venv.Ready()` inside each handler is de
 The `/demo` web endpoints are untagged and activate normally during startup, so the UI stays
 reachable even while the venv is starting or recovering.
 
-`OnShutdown` calls `svc.venv.Close(ctx)`, which kills the subprocess, drains pending calls
-with `ErrClosed`, and removes the on-disk venv directory.
+`OnShutdown` first takes the python-tagged subscriptions off with `deactivatePythonSubs`, which waits for their
+calls in flight to complete, then calls `svc.venv.Close(ctx)`, which kills the subprocess, drains pending calls with
+`ErrClosed`, and removes the on-disk venv directory. The subscriptions are manual, so they take requests through
+`OnShutdown` until the microservice takes them off, and the venv must outlive them.
 
 ### Why the demo page is one HTML file
 

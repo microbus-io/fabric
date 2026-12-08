@@ -124,7 +124,7 @@ func TestConnector_TickerPendingOps(t *testing.T) {
 	con.StartTicker("myticker1", interval, blockFirst(entered1, release1))
 	con.StartTicker("myticker2", interval, blockFirst(entered2, release2))
 
-	assert.Zero(con.pendingOps.Load())
+	assert.Zero(con.lifetimeOps.Load())
 
 	err := con.Startup(ctx)
 	assert.NoError(err)
@@ -133,7 +133,7 @@ func TestConnector_TickerPendingOps(t *testing.T) {
 	// Each running ticker goroutine holds one pending op; invocations hold one more
 	<-entered1
 	<-entered2
-	assert.Equal(int32(4), con.pendingOps.Load())
+	assert.Equal(int32(4), con.lifetimeOps.Load())
 
 	// Hold each ticker once its first invocation is done, so that a later tick cannot change the count.
 	// Resuming before the deferred shutdown lets the tickers exit.
@@ -144,10 +144,10 @@ func TestConnector_TickerPendingOps(t *testing.T) {
 
 	close(release1)
 	assert.True(con.seams.WaitTimeout(ctx, checkpointAfterTick("myticker1"), 5*time.Second))
-	assert.Equal(int32(3), con.pendingOps.Load())
+	assert.Equal(int32(3), con.lifetimeOps.Load())
 	close(release2)
 	assert.True(con.seams.WaitTimeout(ctx, checkpointAfterTick("myticker2"), 5*time.Second))
-	assert.Equal(int32(2), con.pendingOps.Load())
+	assert.Equal(int32(2), con.lifetimeOps.Load())
 }
 
 func TestConnector_TickerTimeout(t *testing.T) {
@@ -208,7 +208,7 @@ func TestConnector_TickerLifetimeCancellation(t *testing.T) {
 
 	<-start
 	t0 := time.Now()
-	con.ctxCancel() // Cancel the lifetime context
+	con.lifetimeCancel() // Cancel the lifetime context
 	<-end
 	dur := time.Since(t0)
 	assert.True(dur < interval)
@@ -295,26 +295,26 @@ func TestConnector_TickerStopDoesNotLeakGoroutine(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	// Each running ticker goroutine holds one pending op, so pendingOps observes their exit
+	// Each running ticker goroutine holds one pending op, so lifetimeOps observes their exit
 	n := int32(100)
-	before := con.pendingOps.Load()
+	before := con.lifetimeOps.Load()
 	for i := range n {
 		err = con.StartTicker(fmt.Sprintf("ticker-%d", i), time.Hour, func(ctx context.Context) error {
 			return nil
 		})
 		assert.NoError(err)
 	}
-	assert.Equal(before+n, con.pendingOps.Load())
+	assert.Equal(before+n, con.lifetimeOps.Load())
 	for i := range n {
 		err = con.StopTicker(fmt.Sprintf("ticker-%d", i))
 		assert.NoError(err)
 	}
 	// The ticker goroutines should exit promptly
 	deadline := time.Now().Add(4 * time.Second)
-	for con.pendingOps.Load() > before && time.Now().Before(deadline) {
+	for con.lifetimeOps.Load() > before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	assert.Equal(before, con.pendingOps.Load())
+	assert.Equal(before, con.lifetimeOps.Load())
 }
 
 func TestConnector_Sleep(t *testing.T) {
@@ -344,13 +344,13 @@ func TestConnector_Sleep(t *testing.T) {
 	cancel()
 
 	// Context cancellation
-	ctxCancel, cancel := context.WithCancel(t.Context())
+	lifetimeCancel, cancel := context.WithCancel(t.Context())
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		cancel()
 	}()
 	t0 = time.Now()
-	err = con.Sleep(ctxCancel, time.Millisecond*1000)
+	err = con.Sleep(lifetimeCancel, time.Millisecond*1000)
 	dur = time.Since(t0)
 	assert.True(dur > time.Millisecond*100 && dur < time.Millisecond*900)
 	assert.True(errors.Is(err, context.Canceled))

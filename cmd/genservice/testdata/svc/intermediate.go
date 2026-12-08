@@ -102,7 +102,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Greet
-		"Greet", svc.doGreet,
+		svcapi.Greet.Name, svc.doGreet,
 		sub.At(svcapi.Greet.Method, svcapi.Greet.Route),
 		sub.Description(`Greet returns a greeting for a name.`),
 		sub.RequiredClaims(`roles.user`),
@@ -110,71 +110,71 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Function(svcapi.GreetIn{}, svcapi.GreetOut{}),
 	)
 	svc.Subscribe( // MARKER: Adopt
-		"Adopt", svc.doAdopt,
+		svcapi.Adopt.Name, svc.doAdopt,
 		sub.At(svcapi.Adopt.Method, svcapi.Adopt.Route),
 		sub.Description(`Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
 (Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.`),
 		sub.Function(svcapi.AdoptIn{}, svcapi.AdoptOut{}),
 	)
 	svc.Subscribe( // MARKER: Ping
-		"Ping", svc.doPing,
+		svcapi.Ping.Name, svc.doPing,
 		sub.At(svcapi.Ping.Method, svcapi.Ping.Route),
 		sub.Description(`Ping checks liveness; it takes and returns nothing.`),
 		sub.NoQueue(),
 		sub.Function(svcapi.PingIn{}, svcapi.PingOut{}),
 	)
 	svc.Subscribe( // MARKER: CreatePet
-		"CreatePet", svc.doCreatePet,
+		svcapi.CreatePet.Name, svc.doCreatePet,
 		sub.At(svcapi.CreatePet.Method, svcapi.CreatePet.Route),
 		sub.Description(`CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).`),
 		sub.Function(svcapi.CreatePetIn{}, svcapi.CreatePetOut{}),
 	)
 	svc.Subscribe( // MARKER: LoadPet
-		"LoadPet", svc.doLoadPet,
+		svcapi.LoadPet.Name, svc.doLoadPet,
 		sub.At(svcapi.LoadPet.Method, svcapi.LoadPet.Route),
 		sub.Description(`LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).`),
 		sub.Function(svcapi.LoadPetIn{}, svcapi.LoadPetOut{}),
 	)
 	svc.Subscribe( // MARKER: AltHost
-		"AltHost", svc.doAltHost,
+		svcapi.AltHost.Name, svc.doAltHost,
 		sub.At(svcapi.AltHost.Method, svcapi.AltHost.Route),
 		sub.Description(`AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
 package's type.`),
 		sub.Function(svcapi.AltHostIn{}, svcapi.AltHostOut{}),
 	)
 	svc.Subscribe( // MARKER: Dashboard
-		"Dashboard", svc.Dashboard,
+		svcapi.Dashboard.Name, svc.Dashboard,
 		sub.At(svcapi.Dashboard.Method, svcapi.Dashboard.Route),
 		sub.Description(`Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Status
-		"Status", svc.Status,
+		svcapi.Status.Name, svc.Status,
 		sub.At(svcapi.Status.Method, svcapi.Status.Route),
 		sub.Description(`Status serves a plain status page (GET -> 2-arg web client, no body).`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Upload
-		"Upload", svc.Upload,
+		svcapi.Upload.Name, svc.Upload,
 		sub.At(svcapi.Upload.Method, svcapi.Upload.Route),
 		sub.Description(`Upload accepts a file upload (POST -> 3-arg web client, with body).`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ProcessStep
-		"ProcessStep", svc.doProcessStep,
+		svcapi.ProcessStep.Name, svc.doProcessStep,
 		sub.At(svcapi.ProcessStep.Method, svcapi.ProcessStep.Route),
 		sub.Description(`ProcessStep is a workflow task that processes an item.`),
 		sub.Task(svcapi.ProcessStepIn{}, svcapi.ProcessStepOut{}),
 	)
 	svc.Subscribe( // MARKER: ReviewStep
-		"ReviewStep", svc.doReviewStep,
+		svcapi.ReviewStep.Name, svc.doReviewStep,
 		sub.At(svcapi.ReviewStep.Method, svcapi.ReviewStep.Route),
 		sub.Description(`ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.`),
 		sub.TimeBudget(time.Second),
 		sub.Task(svcapi.ReviewStepIn{}, svcapi.ReviewStepOut{}),
 	)
 	svc.Subscribe( // MARKER: MainFlow
-		"MainFlow", svc.doMainFlow,
+		svcapi.MainFlow.Name, svc.doMainFlow,
 		sub.At(svcapi.MainFlow.Method, svcapi.MainFlow.Route),
 		sub.Description(`MainFlow is the top-level workflow graph.`),
 		sub.Workflow(svcapi.MainFlowIn{}, svcapi.MainFlowOut{}),
@@ -183,20 +183,20 @@ package's type.`),
 	svc.DescribeCounter("svc_requests_total", `RequestsTotal counts requests handled, labelled by status.`)                            // MARKER: RequestsTotal
 	svc.DescribeGauge("svc_queue_depth", `QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.`) // MARKER: QueueDepth
 	svc.DescribeHistogram("svc_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.1, 0.5, 1, 5})      // MARKER: LatencySeconds
-	svc.StartTicker("Reconcile", 30*time.Second, svc.Reconcile)                                                                        // MARKER: Reconcile
+	svc.StartTicker(svcapi.Reconcile.Name, 30*time.Second, svc.Reconcile)                                                              // MARKER: Reconcile
 	svc.DefineConfig(                                                                                                                  // MARKER: APIKey
-		"APIKey",
+		svcapi.APIKey.Name,
 		cfg.Description(`APIKey is a stored credential; never logged.`),
 		cfg.Secret(),
 	)
 	svc.DefineConfig( // MARKER: MaxItems
-		"MaxItems",
+		svcapi.MaxItems.Name,
 		cfg.Description(`MaxItems caps the number of items processed per run; changes fire OnChangedMaxItems.`),
 		cfg.DefaultValue(`100`),
 		cfg.Validation(`int [1,1000]`),
 	)
 	svc.DefineConfig( // MARKER: DenyList
-		"DenyList",
+		svcapi.DenyList.Name,
 		cfg.Description(`DenyList is a newline-separated denylist; exercises a multi-line config default round-tripping
 through a backtick raw string (real newlines, not a literal \n) into the manifest and getter.`),
 		cfg.DefaultValue(`/admin
@@ -204,7 +204,7 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 *.env`),
 	)
 	svc.DefineConfig( // MARKER: Mascot
-		"Mascot",
+		svcapi.Mascot.Name,
 		cfg.Description(`Mascot is the pet representing the microservice; exercises a struct-valued config.`),
 		cfg.DefaultValue(`{"name":"Rex","age":3}`),
 		cfg.Validation(`json`),
@@ -218,7 +218,7 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 		}),
 	)
 	svc.DefineConfig( // MARKER: RefreshInterval
-		"RefreshInterval",
+		svcapi.RefreshInterval.Name,
 		cfg.Description(`RefreshInterval controls how often state is refreshed.`),
 		cfg.DefaultValue(`1m`),
 		cfg.Validation(`dur (0s,24h]`),
@@ -236,7 +236,7 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed("MaxItems") {
+	if changed(svcapi.MaxItems.Name) {
 		err = svc.OnChangedMaxItems(ctx)
 		if err != nil {
 			return errors.Trace(err)
@@ -437,40 +437,40 @@ func (svc *Intermediate) RecordLatencySeconds(ctx context.Context, value float64
 
 // APIKey is a stored credential; never logged.
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
-	return svc.Config("APIKey")
+	return svc.Config(svcapi.APIKey.Name)
 }
 
 // SetAPIKey sets the value of the configuration property.
 func (svc *Intermediate) SetAPIKey(value string) (err error) { // MARKER: APIKey
-	return svc.SetConfig("APIKey", value)
+	return svc.SetConfig(svcapi.APIKey.Name, value)
 }
 
 // MaxItems caps the number of items processed per run; changes fire OnChangedMaxItems.
 func (svc *Intermediate) MaxItems() (value int) { // MARKER: MaxItems
-	_val := svc.Config("MaxItems")
+	_val := svc.Config(svcapi.MaxItems.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetMaxItems sets the value of the configuration property.
 func (svc *Intermediate) SetMaxItems(value int) (err error) { // MARKER: MaxItems
-	return svc.SetConfig("MaxItems", strconv.Itoa(value))
+	return svc.SetConfig(svcapi.MaxItems.Name, strconv.Itoa(value))
 }
 
 // DenyList is a newline-separated denylist; exercises a multi-line config default round-tripping
 // through a backtick raw string (real newlines, not a literal \n) into the manifest and getter.
 func (svc *Intermediate) DenyList() (value string) { // MARKER: DenyList
-	return svc.Config("DenyList")
+	return svc.Config(svcapi.DenyList.Name)
 }
 
 // SetDenyList sets the value of the configuration property.
 func (svc *Intermediate) SetDenyList(value string) (err error) { // MARKER: DenyList
-	return svc.SetConfig("DenyList", value)
+	return svc.SetConfig(svcapi.DenyList.Name, value)
 }
 
 // Mascot is the pet representing the microservice; exercises a struct-valued config.
 func (svc *Intermediate) Mascot() (value svcapi.Pet) { // MARKER: Mascot
-	_val := svc.Config("Mascot")
+	_val := svc.Config(svcapi.Mascot.Name)
 	_ = json.Unmarshal([]byte(_val), &value)
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
@@ -482,17 +482,17 @@ func (svc *Intermediate) SetMascot(value svcapi.Pet) (err error) { // MARKER: Ma
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return svc.SetConfig("Mascot", string(_data))
+	return svc.SetConfig(svcapi.Mascot.Name, string(_data))
 }
 
 // RefreshInterval controls how often state is refreshed.
 func (svc *Intermediate) RefreshInterval() (value time.Duration) { // MARKER: RefreshInterval
-	_val := svc.Config("RefreshInterval")
+	_val := svc.Config(svcapi.RefreshInterval.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetRefreshInterval sets the value of the configuration property.
 func (svc *Intermediate) SetRefreshInterval(value time.Duration) (err error) { // MARKER: RefreshInterval
-	return svc.SetConfig("RefreshInterval", value.String())
+	return svc.SetConfig(svcapi.RefreshInterval.Name, value.String())
 }

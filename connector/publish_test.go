@@ -1991,7 +1991,7 @@ func TestConnector_LateResponderEvictsKnownResponders(t *testing.T) {
 	// Drive the two races in the response handler directly. NATS dispatches callbacks for the response
 	// subscription serially, so holding beta's callback would also block the delivery of alpha's reply.
 	betaSub, ok := beta.subs.Load("Cast")
-	if !assert.True(ok) || !assert.NoError(beta.DeactivateSubscription("Cast")) {
+	if !assert.True(ok) || !assert.NoError(beta.DeactivateSubscription(ctx, "Cast")) {
 		return
 	}
 	defer alpha.seams.Resume(checkpointBeforeResponseSend)
@@ -2239,7 +2239,7 @@ func TestConnector_LifetimeCancellation(t *testing.T) {
 		step <- true
 	}()
 	<-step
-	con.ctxCancel()
+	con.lifetimeCancel()
 	<-step
 	assert.True(done)
 	dur := time.Since(t0)

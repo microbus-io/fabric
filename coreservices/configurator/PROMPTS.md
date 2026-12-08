@@ -4,7 +4,7 @@ Create a core microservice at hostname `configurator.core` that centralizes conf
 
 The service maintains an in-memory `repository` (a map of `hostname -> property name -> value`) protected by a `sync.RWMutex`. A separate `sync.Mutex` (`refreshLock`) coalesces concurrent `Refresh` calls: callers arriving while a refresh is in flight wait for a subsequent round (guaranteed to start after they arrived) rather than piggybacking on the in-flight one, so a change is never dropped, and every waiter on a round observes that round's result.
 
-On startup, walk from the current working directory up to the filesystem root looking for `config.yaml` and `config.local.yaml` at each level. Load all found files in order (later files override earlier values). After loading, broadcast the repository to replica peers via `SyncRepo`, then call `Refresh` to push configs to all microservices.
+On startup, walk from the current working directory up to the filesystem root looking for `config.yaml` and `config.local.yaml` at each level. Load all found files in order (later files override earlier values). After loading, go live with `svc.ActivateAutomaticSubscriptions()` so that `Values` and `SyncRepo` can answer, then broadcast the repository to replica peers via `SyncRepo`, then call `Refresh` to push configs to all microservices.
 
 The repository YAML format is:
 

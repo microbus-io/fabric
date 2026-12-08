@@ -339,7 +339,7 @@ func (c Hook) OnMyEvent(handler func(ctx context.Context, note string) (ok bool,
 			return err
 		}) // No trace
 	}
-	const name = "OnMyEvent"
+	name := OnMyEvent.Name
 	path := httpx.JoinHostAndPath(c.host, OnMyEvent.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnMyEvent.Method, path),

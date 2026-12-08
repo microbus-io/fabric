@@ -31,12 +31,13 @@ const Hostname = "helloworld.example"
 const Name = "HelloWorld"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 82
+const Version = 83
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HelloWorld microservice demonstrates the classic minimalist example.`
 
 // HelloWorld prints the classic greeting.
 var HelloWorld = define.Web{ // MARKER: HelloWorld
+	Name: "HelloWorld",
 	Host: Hostname, Method: "GET", Route: "/hello-world",
 }

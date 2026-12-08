@@ -31,7 +31,7 @@ const Hostname = "metrics.core"
 const Name = "Metrics"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 216
+const Version = 217
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Metrics service is a core microservice that aggregates metrics from other microservices and makes them available for collection.`
@@ -42,6 +42,7 @@ or in a "secretKey" query argument.
 This key is required except in local development and tests.
 */
 var SecretKey = define.Config{ // MARKER: SecretKey
+	Name:   "SecretKey",
 	Value:  string(""),
 	Secret: true,
 }
@@ -52,5 +53,6 @@ across replicas. A replica that fails to respond, or whose metrics cannot be rea
 The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
 */
 var Collect = define.Web{ // MARKER: Collect
+	Name: "Collect",
 	Host: Hostname, Method: "GET", Route: "/collect",
 }

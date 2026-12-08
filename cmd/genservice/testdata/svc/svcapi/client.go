@@ -725,7 +725,7 @@ func (c Hook) OnPeerSeen(handler func(ctx context.Context, peer netip.Addr) (ack
 			return err
 		}) // No trace
 	}
-	const name = "OnPeerSeen"
+	name := OnPeerSeen.Name
 	path := httpx.JoinHostAndPath(c.host, OnPeerSeen.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnPeerSeen.Method, path),

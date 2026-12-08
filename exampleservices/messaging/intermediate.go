@@ -82,13 +82,13 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: Home
-		"Home", svc.Home,
+		messagingapi.Home.Name, svc.Home,
 		sub.At(messagingapi.Home.Method, messagingapi.Home.Route),
 		sub.Description(`Home demonstrates making requests using multicast and unicast request/response patterns.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: NoQueue
-		"NoQueue", svc.NoQueue,
+		messagingapi.NoQueue.Name, svc.NoQueue,
 		sub.At(messagingapi.NoQueue.Method, messagingapi.NoQueue.Route),
 		sub.Description(`NoQueue demonstrates how the NoQueue subscription option is used to create
 a multicast request/response communication pattern.
@@ -97,7 +97,7 @@ All instances of this microservice will respond to each request.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: DefaultQueue
-		"DefaultQueue", svc.DefaultQueue,
+		messagingapi.DefaultQueue.Name, svc.DefaultQueue,
 		sub.At(messagingapi.DefaultQueue.Method, messagingapi.DefaultQueue.Route),
 		sub.Description(`DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
 a unicast request/response communication pattern.
@@ -105,13 +105,13 @@ Only one of the instances of this microservice will respond to each request.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: CacheLoad
-		"CacheLoad", svc.CacheLoad,
+		messagingapi.CacheLoad.Name, svc.CacheLoad,
 		sub.At(messagingapi.CacheLoad.Method, messagingapi.CacheLoad.Route),
 		sub.Description(`CacheLoad looks up an element in the distributed cache of the microservice.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: CacheStore
-		"CacheStore", svc.CacheStore,
+		messagingapi.CacheStore.Name, svc.CacheStore,
 		sub.At(messagingapi.CacheStore.Method, messagingapi.CacheStore.Route),
 		sub.Description(`CacheStore stores an element in the distributed cache of the microservice.`),
 		sub.Web(),

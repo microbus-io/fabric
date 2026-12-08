@@ -97,6 +97,7 @@ Append the `define.Function` var and its In/Out structs to `myserviceapi/definit
 MyFunction does X.
 */
 var MyFunction = define.Function{ // MARKER: MyFunction
+	Name: "MyFunction",
 	Host: Hostname, Method: "ANY", Route: "/my-function",
 	In: MyFunctionIn{}, Out: MyFunctionOut{},
 }

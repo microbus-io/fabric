@@ -41,6 +41,7 @@ const Description = `The svc microservice is a fixture exercising every feature 
 
 // Greet returns a greeting for a name.
 var Greet = define.Function{
+	Name: "Greet",
 	Host: Hostname, Method: "POST", Route: ":443/greet",
 	RequiredClaims: "roles.user",
 	TimeBudget:     "5s",
@@ -60,6 +61,7 @@ type GreetOut struct {
 // Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
 // (Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.
 var Adopt = define.Function{
+	Name: "Adopt",
 	Host: Hostname, Method: "POST", Route: ":443/adopt",
 	In: AdoptIn{}, Out: AdoptOut{},
 }
@@ -82,6 +84,7 @@ type Pet struct {
 
 // Ping checks liveness; it takes and returns nothing.
 var Ping = define.Function{
+	Name: "Ping",
 	Host: Hostname, Method: "POST", Route: ":443/ping",
 	LoadBalancing: define.None,
 	In:            PingIn{}, Out: PingOut{},
@@ -95,6 +98,7 @@ type PingOut struct{}
 
 // CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
 var CreatePet = define.Function{
+	Name: "CreatePet",
 	Host: Hostname, Method: "POST", Route: ":443/pets",
 	In: CreatePetIn{}, Out: CreatePetOut{},
 }
@@ -112,6 +116,7 @@ type CreatePetOut struct {
 
 // LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
 var LoadPet = define.Function{
+	Name: "LoadPet",
 	Host: Hostname, Method: "GET", Route: ":443/pets/{petID}",
 	In: LoadPetIn{}, Out: LoadPetOut{},
 }
@@ -130,6 +135,7 @@ type LoadPetOut struct {
 // AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
 // package's type.
 var AltHost = define.Function{
+	Name: "AltHost",
 	Host: Hostname, Method: "GET", Route: "//alt.example:0/alt",
 	In: AltHostIn{}, Out: AltHostOut{},
 }
@@ -144,21 +150,25 @@ type AltHostOut struct {
 
 // Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
 var Dashboard = define.Web{
+	Name: "Dashboard",
 	Host: Hostname, Method: "ANY", Route: "/dashboard",
 }
 
 // Status serves a plain status page (GET -> 2-arg web client, no body).
 var Status = define.Web{
+	Name: "Status",
 	Host: Hostname, Method: "GET", Route: "/status",
 }
 
 // Upload accepts a file upload (POST -> 3-arg web client, with body).
 var Upload = define.Web{
+	Name: "Upload",
 	Host: Hostname, Method: "POST", Route: "/upload",
 }
 
 // ProcessStep is a workflow task that processes an item.
 var ProcessStep = define.Task{
+	Name: "ProcessStep",
 	Host: Hostname, Method: "POST", Route: ":428/process-step",
 	In: ProcessStepIn{}, Out: ProcessStepOut{},
 }
@@ -175,6 +185,7 @@ type ProcessStepOut struct {
 
 // ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.
 var ReviewStep = define.Task{
+	Name: "ReviewStep",
 	Host: Hostname, Method: "POST", Route: ":428/review-step",
 	TimeBudget: "1s",
 	In:         ReviewStepIn{}, Out: ReviewStepOut{},
@@ -192,6 +203,7 @@ type ReviewStepOut struct {
 
 // MainFlow is the top-level workflow graph.
 var MainFlow = define.Workflow{
+	Name: "MainFlow",
 	Host: Hostname, Method: "GET", Route: ":428/main-flow",
 	In: MainFlowIn{}, Out: MainFlowOut{},
 }
@@ -210,6 +222,7 @@ type MainFlowOut struct {
 
 // OnSrcEvent handles the upstream srcapi.OnSrcEvent event.
 var OnSrcEvent = define.InboundEvent{
+	Name:   "OnSrcEvent",
 	Source: srcapi.OnSrcEvent,
 }
 
@@ -217,6 +230,7 @@ var OnSrcEvent = define.InboundEvent{
 // imported by no other feature, pinning that an outbound event's field types reach client.go (its
 // Trigger) but never intermediate.go, which generates no handler for an outbound event.
 var OnPeerSeen = define.OutboundEvent{
+	Name: "OnPeerSeen",
 	Host: Hostname, Method: "POST", Route: ":417/on-peer-seen",
 	In: OnPeerSeenIn{}, Out: OnPeerSeenOut{},
 }
@@ -233,18 +247,21 @@ type OnPeerSeenOut struct {
 
 // RequestsTotal counts requests handled, labelled by status.
 var RequestsTotal = define.Metric{
+	Name: "RequestsTotal",
 	Kind: define.Counter, Value: int(0), Labels: []string{"status"},
 	OTelName: "svc_requests_total",
 }
 
 // QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.
 var QueueDepth = define.Metric{
+	Name: "QueueDepth",
 	Kind: define.Gauge, Value: int(0),
 	OTelName: "svc_queue_depth", Observable: true,
 }
 
 // LatencySeconds records request latency in seconds.
 var LatencySeconds = define.Metric{
+	Name: "LatencySeconds",
 	Kind: define.Histogram, Value: float64(0),
 	Buckets:  []float64{0.1, 0.5, 1, 5},
 	OTelName: "svc_latency_seconds",
@@ -252,12 +269,14 @@ var LatencySeconds = define.Metric{
 
 // APIKey is a stored credential; never logged.
 var APIKey = define.Config{
+	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
 // MaxItems caps the number of items processed per run; changes fire OnChangedMaxItems.
 var MaxItems = define.Config{
+	Name:       "MaxItems",
 	Value:      int(0),
 	Default:    "100",
 	Validation: "int [1,1000]",
@@ -267,6 +286,7 @@ var MaxItems = define.Config{
 // DenyList is a newline-separated denylist; exercises a multi-line config default round-tripping
 // through a backtick raw string (real newlines, not a literal \n) into the manifest and getter.
 var DenyList = define.Config{
+	Name:  "DenyList",
 	Value: string(""),
 	Default: `/admin
 /.git
@@ -275,6 +295,7 @@ var DenyList = define.Config{
 
 // Mascot is the pet representing the microservice; exercises a struct-valued config.
 var Mascot = define.Config{
+	Name:       "Mascot",
 	Value:      Pet{},
 	Default:    `{"name":"Rex","age":3}`,
 	Validation: "json",
@@ -282,6 +303,7 @@ var Mascot = define.Config{
 
 // RefreshInterval controls how often state is refreshed.
 var RefreshInterval = define.Config{
+	Name:       "RefreshInterval",
 	Value:      time.Duration(0),
 	Default:    "1m",
 	Validation: "dur (0s,24h]",
@@ -289,5 +311,6 @@ var RefreshInterval = define.Config{
 
 // Reconcile runs a periodic reconciliation.
 var Reconcile = define.Ticker{
+	Name:     "Reconcile",
 	Interval: "30s",
 }

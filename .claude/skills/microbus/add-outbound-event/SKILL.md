@@ -86,6 +86,7 @@ Append the `define.OutboundEvent` var and its In/Out structs to `myserviceapi/de
 OnMyEvent is triggered when X.
 */
 var OnMyEvent = define.OutboundEvent{ // MARKER: OnMyEvent
+	Name: "OnMyEvent",
 	Host: Hostname, Method: "POST", Route: ":417/on-my-event",
 	In: OnMyEventIn{}, Out: OnMyEventOut{},
 }

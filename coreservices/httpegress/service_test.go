@@ -801,7 +801,7 @@ func TestHttpegress_RetiresTransportOnShutdown(t *testing.T) { // MARKER: MakeRe
 			case <-release:
 			case <-r.Context().Done():
 			}
-			// The redirect makes the egress begin a new upstream request after the shutdown hook
+			// The redirect makes the egress begin a new upstream request while the shutdown drains it
 			http.Redirect(w, r, "/ok", http.StatusFound)
 			return
 		}
@@ -853,15 +853,19 @@ func TestHttpegress_RetiresTransportOnShutdown(t *testing.T) { // MARKER: MakeRe
 	go func() {
 		shutDown <- svc.Shutdown(ctx)
 	}()
-	assert.True(waitUntil(5*time.Second, retiring.isRetired), "client not retired")
 
-	// The request completes after the shutdown hook, and its connections are closed rather than left idle
+	// The shutdown waits for the request in flight before the shutdown hook retires the client
+	time.Sleep(200 * time.Millisecond)
+	assert.False(retiring.isRetired())
 	releaseHold()
 	res := <-responded
 	if assert.NoError(res.err) {
 		assert.Equal("ok", res.body)
 	}
+
+	// The connections are closed rather than left idle
 	assert.NoError(<-shutDown)
+	assert.True(retiring.isRetired())
 	assert.True(waitUntil(5*time.Second, func() bool { return ts.openConns() == 0 }), "connection left open")
 	assert.Zero(retiring.openConns())
 }

@@ -136,6 +136,10 @@ func parseService(dir string) (*service, error) {
 			}
 			return nil, fmt.Errorf("declare %s as %s: the name of a feature must be an exported identifier; the rename also renames its handler and its MARKER, and must be carried to references by name such as svc.StopTicker(%q)", ft.name, exported, ft.name)
 		}
+		// Code names the feature at run time by its Name, and the generated code registers it under it
+		if !isStringLit(ft.attrs["Name"]) || attrString(ft.attrs, "Name") != ft.name {
+			return nil, fmt.Errorf("set the Name field of %s to %q, the name of its var, as the first field of its literal: code names the feature at run time by it, such as svc.ActivateSubscription(%s.%s.Name)", ft.name, ft.name, svc.apiPkg, ft.name)
+		}
 		// Before resolveAll, which would fail on such a Value without saying why
 		err := validateConversion(svc, ft.name, ft.attrs["Value"])
 		if err != nil {

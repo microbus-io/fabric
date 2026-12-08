@@ -131,14 +131,16 @@ func (c *Connector) runTicker(job *tickerCallback) {
 	job.Done = make(chan bool)
 	ticker := job.Ticker
 	done := job.Done
-	lifetime := c.Lifetime()
-	c.pendingOps.Add(1)
+	runtimeCtx := c.runtime()
+	c.lifetimeOps.Add(1)
+	c.runtimeOps.Add(1)
 	go func() {
-		defer c.pendingOps.Add(-1)
-		c.LogDebug(lifetime, "Ticker started",
+		defer c.lifetimeOps.Add(-1)
+		defer c.runtimeOps.Add(-1)
+		c.LogDebug(runtimeCtx, "Ticker started",
 			"name", job.Name,
 		)
-		defer c.LogDebug(lifetime, "Ticker stopped",
+		defer c.LogDebug(runtimeCtx, "Ticker stopped",
 			"name", job.Name,
 		)
 		for {
@@ -146,7 +148,7 @@ func (c *Connector) runTicker(job *tickerCallback) {
 			case <-ticker.C:
 			case <-done:
 				return
-			case <-lifetime.Done():
+			case <-runtimeCtx.Done():
 				return
 			}
 			if !c.isPhase(startedUp) {
@@ -155,9 +157,10 @@ func (c *Connector) runTicker(job *tickerCallback) {
 
 			// OpenTelemetry: create a span for the callback
 			handlerName := utils.ToKebabCase(job.Name)
-			ctx, span := c.StartSpan(lifetime, handlerName, trc.Internal())
+			ctx, span := c.StartSpan(runtimeCtx, handlerName, trc.Internal())
 
-			c.pendingOps.Add(1)
+			c.lifetimeOps.Add(1)
+			c.runtimeOps.Add(1)
 			startTime := time.Now()
 			err := errors.CatchPanic(func() error {
 				return job.Handler(ctx)
@@ -174,7 +177,8 @@ func (c *Connector) runTicker(job *tickerCallback) {
 				span.SetOK(http.StatusOK)
 			}
 			dur := time.Since(startTime)
-			c.pendingOps.Add(-1)
+			c.runtimeOps.Add(-1)
+			c.lifetimeOps.Add(-1)
 			_ = c.RecordHistogram(
 				ctx,
 				"microbus_callback_duration_seconds",
@@ -202,14 +206,14 @@ func (c *Connector) runTicker(job *tickerCallback) {
 				}
 			}
 			if skipped > 0 {
-				c.LogWarn(lifetime, "Ticker skipped",
+				c.LogWarn(runtimeCtx, "Ticker skipped",
 					"name", job.Name,
 					"beats", skipped,
 					"runtime", dur,
 				)
 			}
 			if c.seams.Enabled() {
-				c.seams.Checkpoint(lifetime, checkpointAfterTick(job.Name))
+				c.seams.Checkpoint(runtimeCtx, checkpointAfterTick(job.Name))
 			}
 		}
 	}()

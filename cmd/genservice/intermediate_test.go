@@ -35,7 +35,7 @@ func TestEmitIntermediateInboundTimeBudget(t *testing.T) {
 	err := os.WriteFile(filepath.Join(srcDir, "definition.go"), []byte("package srcapi\n\n"+
 		"import \"github.com/microbus-io/fabric/define\"\n\n"+
 		"const Hostname = \"src.example\"\n\n"+
-		"var OnThing = define.OutboundEvent{Host: Hostname, Method: \"POST\", Route: \":417/on-thing\", In: OnThingIn{}, Out: OnThingOut{}}\n\n"+
+		"var OnThing = define.OutboundEvent{Name: \"OnThing\", Host: Hostname, Method: \"POST\", Route: \":417/on-thing\", In: OnThingIn{}, Out: OnThingOut{}}\n\n"+
 		"type OnThingIn struct{}\n\n"+
 		"type OnThingOut struct{}\n"), 0o644)
 	if !assert.NoError(err) {
@@ -45,7 +45,7 @@ func TestEmitIntermediateInboundTimeBudget(t *testing.T) {
 	err = os.WriteFile(filepath.Join(sinkDir, "definition.go"), []byte("package sinkapi\n\n"+
 		"import (\n\t\"time\"\n\n\t\"example.com/src/srcapi\"\n\t\"github.com/microbus-io/fabric/define\"\n)\n\n"+
 		"const (\n\tHostname = \"sink.example\"\n\tVersion = 1\n\tDescription = `Sink.`\n)\n\n"+
-		"var OnThing = define.InboundEvent{Source: srcapi.OnThing, TimeBudget: \"5s\"}\n"), 0o644)
+		"var OnThing = define.InboundEvent{Name: \"OnThing\", Source: srcapi.OnThing, TimeBudget: \"5s\"}\n"), 0o644)
 	if !assert.NoError(err) {
 		return
 	}

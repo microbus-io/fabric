@@ -43,32 +43,34 @@ func (svc *Service) StartPyVenv(ctx context.Context) error {
 // activatePythonSubs brings every "python"-tagged subscription onto the bus. Called from the
 // pyvenv.LivenessCallback when the venv reaches StateReady.
 func (svc *Service) activatePythonSubs() error {
-	for _, s := range svc.Subscriptions() {
-		if !slices.Contains(s.Tags, "python") {
-			continue
-		}
-		err := svc.ActivateSubscription(s.Name)
-		if err != nil {
-			return errors.Trace(err)
-		}
+	err := svc.ActivateSubscription(svc.pythonSubs()...)
+	if err != nil {
+		return errors.Trace(err)
 	}
 	return nil
 }
 
-// deactivatePythonSubs takes every "python"-tagged subscription off the bus. Called from the
-// pyvenv.LivenessCallback on StateDied so non-Python endpoints (e.g. /demo) keep serving
-// while the venv is unhealthy.
-func (svc *Service) deactivatePythonSubs() error {
-	for _, s := range svc.Subscriptions() {
-		if !slices.Contains(s.Tags, "python") {
-			continue
-		}
-		err := svc.DeactivateSubscription(s.Name)
-		if err != nil {
-			return errors.Trace(err)
-		}
+// deactivatePythonSubs takes every "python"-tagged subscription off the bus, and waits for the calls in flight
+// to complete for as long as ctx allows. Called from the pyvenv.LivenessCallback on StateDied so non-Python
+// endpoints (e.g. /demo) keep serving while the venv is unhealthy.
+func (svc *Service) deactivatePythonSubs(ctx context.Context) error {
+	err := svc.DeactivateSubscription(ctx, svc.pythonSubs()...)
+	if err != nil {
+		return errors.Trace(err)
 	}
 	return nil
+}
+
+// pythonSubs returns the names of the "python"-tagged subscriptions. Matching the tag keeps Python endpoints
+// separate from any other manual subscriptions the microservice may own.
+func (svc *Service) pythonSubs() []string {
+	var names []string
+	for _, s := range svc.Subscriptions() {
+		if slices.Contains(s.Tags, "python") {
+			names = append(names, s.Name)
+		}
+	}
+	return names
 }
 
 // parseRequirements splits requirements.txt into a list of pip packages, skipping blank lines

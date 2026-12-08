@@ -105,6 +105,7 @@ Append the `define.Task` var and its In/Out structs to `myserviceapi/definition.
 MyTask does X.
 */
 var MyTask = define.Task{ // MARKER: MyTask
+	Name: "MyTask",
 	Host: Hostname, Method: "POST", Route: ":428/my-task",
 	In: MyTaskIn{}, Out: MyTaskOut{},
 }

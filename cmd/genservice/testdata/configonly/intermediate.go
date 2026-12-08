@@ -68,19 +68,19 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DescribeHistogram("configonly_reconcile_duration", `ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
 is the only thing in this fixture that requires the time import in the generated recorder.`, []float64{0.1, 0.5, 1, 5}) // MARKER: ReconcileDuration
 	svc.DefineConfig( // MARKER: Threshold
-		"Threshold",
+		configonlyapi.Threshold.Name,
 		cfg.Description(`Threshold is a plain integer config.`),
 		cfg.DefaultValue(`10`),
 		cfg.Validation(`int [0,100]`),
 	)
 	svc.DefineConfig( // MARKER: DenyList
-		"DenyList",
+		configonlyapi.DenyList.Name,
 		cfg.Description(`DenyList is a multi-line config default; changes fire OnChangedDenyList.`),
 		cfg.DefaultValue(`/admin
 /.git`),
 	)
 	svc.DefineConfig( // MARKER: Retry
-		"Retry",
+		configonlyapi.Retry.Name,
 		cfg.Description(`Retry is a structured (JSON) config whose value carrier is a struct, exercising the json getter/setter
 and the qualification of the value type into the service package.`),
 		cfg.DefaultValue(`{"maxRetries":3,"backoff":"1s"}`),
@@ -105,7 +105,7 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed("DenyList") {
+	if changed(configonlyapi.DenyList.Name) {
 		err = svc.OnChangedDenyList(ctx)
 		if err != nil {
 			return errors.Trace(err)
@@ -122,30 +122,30 @@ func (svc *Intermediate) RecordReconcileDuration(ctx context.Context, value time
 
 // Threshold is a plain integer config.
 func (svc *Intermediate) Threshold() (value int) { // MARKER: Threshold
-	_val := svc.Config("Threshold")
+	_val := svc.Config(configonlyapi.Threshold.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetThreshold sets the value of the configuration property.
 func (svc *Intermediate) SetThreshold(value int) (err error) { // MARKER: Threshold
-	return svc.SetConfig("Threshold", strconv.Itoa(value))
+	return svc.SetConfig(configonlyapi.Threshold.Name, strconv.Itoa(value))
 }
 
 // DenyList is a multi-line config default; changes fire OnChangedDenyList.
 func (svc *Intermediate) DenyList() (value string) { // MARKER: DenyList
-	return svc.Config("DenyList")
+	return svc.Config(configonlyapi.DenyList.Name)
 }
 
 // SetDenyList sets the value of the configuration property.
 func (svc *Intermediate) SetDenyList(value string) (err error) { // MARKER: DenyList
-	return svc.SetConfig("DenyList", value)
+	return svc.SetConfig(configonlyapi.DenyList.Name, value)
 }
 
 // Retry is a structured (JSON) config whose value carrier is a struct, exercising the json getter/setter
 // and the qualification of the value type into the service package.
 func (svc *Intermediate) Retry() (value configonlyapi.RetryPolicy) { // MARKER: Retry
-	_val := svc.Config("Retry")
+	_val := svc.Config(configonlyapi.Retry.Name)
 	_ = json.Unmarshal([]byte(_val), &value)
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
@@ -157,5 +157,5 @@ func (svc *Intermediate) SetRetry(value configonlyapi.RetryPolicy) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return svc.SetConfig("Retry", string(_data))
+	return svc.SetConfig(configonlyapi.Retry.Name, string(_data))
 }

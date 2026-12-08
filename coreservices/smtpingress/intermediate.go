@@ -83,31 +83,31 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.DefineConfig( // MARKER: Port
-		"Port",
+		smtpingressapi.Port.Name,
 		cfg.Description(`Port is the TCP port to listen to.`),
 		cfg.DefaultValue(`25`),
 		cfg.Validation(`int [1,65535]`),
 	)
 	svc.DefineConfig( // MARKER: Enabled
-		"Enabled",
+		smtpingressapi.Enabled.Name,
 		cfg.Description(`Enabled determines whether the email server is started.`),
 		cfg.DefaultValue(`true`),
 		cfg.Validation(`bool`),
 	)
 	svc.DefineConfig( // MARKER: MaxSize
-		"MaxSize",
+		smtpingressapi.MaxSize.Name,
 		cfg.Description(`MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.`),
 		cfg.DefaultValue(`10`),
 		cfg.Validation(`int [0,1024]`),
 	)
 	svc.DefineConfig( // MARKER: MaxClients
-		"MaxClients",
+		smtpingressapi.MaxClients.Name,
 		cfg.Description(`MaxClients controls how many client connections can be opened in parallel. Defaults to 128.`),
 		cfg.DefaultValue(`128`),
 		cfg.Validation(`int [1,1024]`),
 	)
 	svc.DefineConfig( // MARKER: Workers
-		"Workers",
+		smtpingressapi.Workers.Name,
 		cfg.Description(`Workers controls how many workers process incoming mail. Defaults to 8.`),
 		cfg.DefaultValue(`8`),
 		cfg.Validation(`int [1,1024]`),
@@ -123,31 +123,31 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed("Port") {
+	if changed(smtpingressapi.Port.Name) {
 		err = svc.OnChangedPort(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("Enabled") {
+	if changed(smtpingressapi.Enabled.Name) {
 		err = svc.OnChangedEnabled(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("MaxSize") {
+	if changed(smtpingressapi.MaxSize.Name) {
 		err = svc.OnChangedMaxSize(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("MaxClients") {
+	if changed(smtpingressapi.MaxClients.Name) {
 		err = svc.OnChangedMaxClients(ctx)
 		if err != nil {
 			return errors.Trace(err)
 		}
 	}
-	if changed("Workers") {
+	if changed(smtpingressapi.Workers.Name) {
 		err = svc.OnChangedWorkers(ctx)
 		if err != nil {
 			return errors.Trace(err)
@@ -158,60 +158,60 @@ func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(str
 
 // Port is the TCP port to listen to.
 func (svc *Intermediate) Port() (value int) { // MARKER: Port
-	_val := svc.Config("Port")
+	_val := svc.Config(smtpingressapi.Port.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetPort sets the value of the configuration property.
 func (svc *Intermediate) SetPort(value int) (err error) { // MARKER: Port
-	return svc.SetConfig("Port", strconv.Itoa(value))
+	return svc.SetConfig(smtpingressapi.Port.Name, strconv.Itoa(value))
 }
 
 // Enabled determines whether the email server is started.
 func (svc *Intermediate) Enabled() (value bool) { // MARKER: Enabled
-	_val := svc.Config("Enabled")
+	_val := svc.Config(smtpingressapi.Enabled.Name)
 	_b, _ := strconv.ParseBool(_val)
 	return _b
 }
 
 // SetEnabled sets the value of the configuration property.
 func (svc *Intermediate) SetEnabled(value bool) (err error) { // MARKER: Enabled
-	return svc.SetConfig("Enabled", strconv.FormatBool(value))
+	return svc.SetConfig(smtpingressapi.Enabled.Name, strconv.FormatBool(value))
 }
 
 // MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.
 func (svc *Intermediate) MaxSize() (value int) { // MARKER: MaxSize
-	_val := svc.Config("MaxSize")
+	_val := svc.Config(smtpingressapi.MaxSize.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetMaxSize sets the value of the configuration property.
 func (svc *Intermediate) SetMaxSize(value int) (err error) { // MARKER: MaxSize
-	return svc.SetConfig("MaxSize", strconv.Itoa(value))
+	return svc.SetConfig(smtpingressapi.MaxSize.Name, strconv.Itoa(value))
 }
 
 // MaxClients controls how many client connections can be opened in parallel. Defaults to 128.
 func (svc *Intermediate) MaxClients() (value int) { // MARKER: MaxClients
-	_val := svc.Config("MaxClients")
+	_val := svc.Config(smtpingressapi.MaxClients.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetMaxClients sets the value of the configuration property.
 func (svc *Intermediate) SetMaxClients(value int) (err error) { // MARKER: MaxClients
-	return svc.SetConfig("MaxClients", strconv.Itoa(value))
+	return svc.SetConfig(smtpingressapi.MaxClients.Name, strconv.Itoa(value))
 }
 
 // Workers controls how many workers process incoming mail. Defaults to 8.
 func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
-	_val := svc.Config("Workers")
+	_val := svc.Config(smtpingressapi.Workers.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetWorkers sets the value of the configuration property.
 func (svc *Intermediate) SetWorkers(value int) (err error) { // MARKER: Workers
-	return svc.SetConfig("Workers", strconv.Itoa(value))
+	return svc.SetConfig(smtpingressapi.Workers.Name, strconv.Itoa(value))
 }

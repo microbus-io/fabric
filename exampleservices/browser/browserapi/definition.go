@@ -31,12 +31,13 @@ const Hostname = "browser.example"
 const Name = "Browser"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 135
+const Version = 136
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The browser microservice implements a simple web browser that utilizes the egress proxy.`
 
 // Browse shows a simple address bar and the source code of a URL.
 var Browse = define.Web{ // MARKER: Browse
+	Name: "Browse",
 	Host: Hostname, Method: "ANY", Route: "/browse",
 }

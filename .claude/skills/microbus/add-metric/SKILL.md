@@ -69,6 +69,7 @@ Append the `define.Metric` var to `myserviceapi/definition.go`. The godoc is the
 MyMetric counts X.
 */
 var MyMetric = define.Metric{ // MARKER: MyMetric
+	Name: "MyMetric",
 	Kind: define.Counter, Value: int(0), Labels: []string{"status"},
 	OTelName: "myapplication_my_metric_units",
 }

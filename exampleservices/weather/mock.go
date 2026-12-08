@@ -122,7 +122,7 @@ func (svc *Mock) MockAskAgent(handler func(ctx context.Context, flow *workflow.F
 	mockRoute := ":428/mock-ask-agent-" + suffix
 	mockTaskURL := httpx.JoinHostAndPath(svc.Hostname(), mockRoute)
 	svc.mockAskAgentGraph = func(ctx context.Context) (graph *workflow.Graph, err error) {
-		g := workflow.NewGraph("AskAgent")
+		g := workflow.NewGraph(weatherapi.AskAgent.Name)
 		g.AddTransition(mockTaskURL, workflow.End)
 		return g, nil
 	}

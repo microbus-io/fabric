@@ -90,14 +90,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Turn
-		"Turn", svc.doTurn,
+		chatboxapi.Turn.Name, svc.doTurn,
 		sub.At(chatboxapi.Turn.Method, chatboxapi.Turn.Route),
 		sub.Description(`Turn executes a single LLM turn using the chatbox demo provider.
 It pattern-matches math questions and generates tool calls to the calculator.`),
 		sub.Function(chatboxapi.TurnIn{}, chatboxapi.TurnOut{}),
 	)
 	svc.Subscribe( // MARKER: Demo
-		"Demo", svc.Demo,
+		chatboxapi.Demo.Name, svc.Demo,
 		sub.At(chatboxapi.Demo.Method, chatboxapi.Demo.Route),
 		sub.Description(`Demo serves the interactive demo page for the chatbox.`),
 		sub.Web(),

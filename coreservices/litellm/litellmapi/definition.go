@@ -32,13 +32,14 @@ const Hostname = "lite.llm.core"
 const Name = "LiteLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 3
+const Version = 4
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LiteLLM provider microservice implements the Turn endpoint for a LiteLLM proxy using the OpenAI Responses wire format.`
 
 // ResponsesURL is the URL of the LiteLLM proxy responses endpoint.
 var ResponsesURL = define.Config{ // MARKER: ResponsesURL
+	Name:       "ResponsesURL",
 	Value:      string(""),
 	Default:    "http://localhost:4000/v1/responses",
 	Validation: "url",
@@ -46,6 +47,7 @@ var ResponsesURL = define.Config{ // MARKER: ResponsesURL
 
 // ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.
 var ModelsURL = define.Config{ // MARKER: ModelsURL
+	Name:       "ModelsURL",
 	Value:      string(""),
 	Default:    "http://localhost:4000/v1/models",
 	Validation: "url",
@@ -53,22 +55,26 @@ var ModelsURL = define.Config{ // MARKER: ModelsURL
 
 // APIKey is the virtual key for the LiteLLM proxy.
 var APIKey = define.Config{ // MARKER: APIKey
+	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
 // OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. The LiteLLM proxy fronts an operator-defined model_list, so this provider answers ok=true for any model_name the proxy exposes (fetched from its models-list API), including tiers like smart when the operator names an entry so.
 var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
+	Name:   "OnResolveProvider",
 	Source: llmapi.OnResolveProvider,
 }
 
 // RefreshModels periodically repopulates the model_name set from the LiteLLM proxy's models-list API.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
+	Name:     "RefreshModels",
 	Interval: "6h",
 }
 
 // Turn executes a single LLM turn through the LiteLLM proxy.
 var Turn = define.Function{ // MARKER: Turn
+	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
 	In: TurnIn{}, Out: TurnOut{},
 }

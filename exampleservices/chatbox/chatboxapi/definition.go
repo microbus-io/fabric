@@ -32,7 +32,7 @@ const Hostname = "chatbox.example"
 const Name = "Chatbox"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 5
+const Version = 6
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Chatbox is a demo LLM provider that pattern-matches user messages to demonstrate the tool-calling flow.`
@@ -40,6 +40,7 @@ const Description = `Chatbox is a demo LLM provider that pattern-matches user me
 // Turn executes a single LLM turn using the chatbox demo provider.
 // It pattern-matches math questions and generates tool calls to the calculator.
 var Turn = define.Function{ // MARKER: Turn
+	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
 	In: TurnIn{}, Out: TurnOut{},
 }
@@ -61,5 +62,6 @@ type TurnOut struct { // MARKER: Turn
 
 // Demo serves the interactive demo page for the chatbox.
 var Demo = define.Web{ // MARKER: Demo
+	Name: "Demo",
 	Host: Hostname, Method: "ANY", Route: "//chatbox.example/demo",
 }

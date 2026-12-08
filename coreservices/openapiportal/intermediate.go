@@ -79,13 +79,13 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: Document
-		"Document", svc.Document,
+		openapiportalapi.Document.Name, svc.Document,
 		sub.At(openapiportalapi.Document.Method, openapiportalapi.Document.Route),
 		sub.Description(`Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Explorer
-		"Explorer", svc.Explorer,
+		openapiportalapi.Explorer.Name, svc.Explorer,
 		sub.At(openapiportalapi.Explorer.Method, openapiportalapi.Explorer.Route),
 		sub.Description(`Explorer renders a human-friendly HTML browser for the OpenAPI documents on the bus. Without ?hostname=<host>, lists every service. With ?hostname=<host>, shows that service's endpoints.`),
 		sub.Web(),

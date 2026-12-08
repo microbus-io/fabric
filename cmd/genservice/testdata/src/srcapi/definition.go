@@ -38,6 +38,7 @@ const Description = `The src microservice is a fixture firing the event that the
 
 // OnSrcEvent fires when the source observes something noteworthy.
 var OnSrcEvent = define.OutboundEvent{
+	Name: "OnSrcEvent",
 	Host: Hostname, Method: "POST", Route: ":417/on-src-event",
 	In: OnSrcEventIn{}, Out: OnSrcEventOut{},
 }

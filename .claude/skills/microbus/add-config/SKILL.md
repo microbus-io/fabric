@@ -68,6 +68,7 @@ Append the `define.Config` var to `myserviceapi/definition.go`. The godoc is the
 MyConfig is X.
 */
 var MyConfig = define.Config{ // MARKER: MyConfig
+	Name:       "MyConfig",
 	Value:      int(0),
 	Default:    "1",
 	Validation: "int (1,100]",
@@ -96,6 +97,7 @@ type RetryPolicy struct {
 Retry configures how failed operations are retried.
 */
 var Retry = define.Config{ // MARKER: Retry
+	Name:       "Retry",
 	Value:      RetryPolicy{},
 	Default:    `{"maxRetries":3,"backoff":"1s"}`,
 	Validation: "json",

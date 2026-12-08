@@ -80,7 +80,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnConfigChanged(svc.doOnConfigChanged)
 
 	svc.Subscribe( // MARKER: MakeRequest
-		"MakeRequest", svc.MakeRequest,
+		httpegressapi.MakeRequest.Name, svc.MakeRequest,
 		sub.At(httpegressapi.MakeRequest.Method, httpegressapi.MakeRequest.Route),
 		sub.Description(`MakeRequest proxies a request to a URL and returns the HTTP response, respecting the timeout set in the context.
 The proxied request is expected to be posted in the body of the request in binary form (RFC7231).
@@ -93,7 +93,7 @@ connects to every other destination, and is responsible for enforcing the policy
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: ResponseMemoryLimit
-		"ResponseMemoryLimit",
+		httpegressapi.ResponseMemoryLimit.Name,
 		cfg.Description(`ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.`),
 		cfg.DefaultValue(`4096`),
 		cfg.Validation(`int [1,]`),
@@ -114,12 +114,12 @@ func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(str
 
 // ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.
 func (svc *Intermediate) ResponseMemoryLimit() (value int) { // MARKER: ResponseMemoryLimit
-	_val := svc.Config("ResponseMemoryLimit")
+	_val := svc.Config(httpegressapi.ResponseMemoryLimit.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
 	return int(_i)
 }
 
 // SetResponseMemoryLimit sets the value of the configuration property.
 func (svc *Intermediate) SetResponseMemoryLimit(value int) (err error) { // MARKER: ResponseMemoryLimit
-	return svc.SetConfig("ResponseMemoryLimit", strconv.Itoa(value))
+	return svc.SetConfig(httpegressapi.ResponseMemoryLimit.Name, strconv.Itoa(value))
 }

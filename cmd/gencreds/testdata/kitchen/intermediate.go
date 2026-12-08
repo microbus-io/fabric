@@ -98,19 +98,19 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: MyFunc
-		"MyFunc", svc.doMyFunc,
+		kitchenapi.MyFunc.Name, svc.doMyFunc,
 		sub.At(kitchenapi.MyFunc.Method, kitchenapi.MyFunc.Route),
 		sub.Description(`MyFunc handles the MyFunc endpoint and exercises every call pattern.`),
 		sub.Function(kitchenapi.MyFuncIn{}, kitchenapi.MyFuncOut{}),
 	)
 	svc.Subscribe( // MARKER: SelfPing
-		"SelfPing", svc.doSelfPing,
+		kitchenapi.SelfPing.Name, svc.doSelfPing,
 		sub.At(kitchenapi.SelfPing.Method, kitchenapi.SelfPing.Route),
 		sub.Description(`SelfPing handles peer-to-peer self-pings.`),
 		sub.Function(kitchenapi.SelfPingIn{}, kitchenapi.SelfPingOut{}),
 	)
 	svc.Subscribe( // MARKER: AltHostFn
-		"AltHostFn", svc.doAltHostFn,
+		kitchenapi.AltHostFn.Name, svc.doAltHostFn,
 		sub.At(kitchenapi.AltHostFn.Method, kitchenapi.AltHostFn.Route),
 		sub.Description(`AltHostFn registers on a non-own host via the //host form.`),
 		sub.Function(kitchenapi.AltHostFnIn{}, kitchenapi.AltHostFnOut{}),
@@ -120,11 +120,11 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DescribeGauge("kitchen_queue_depth", `QueueDepth records the current depth of the kitchen queue.`)                                        // MARKER: QueueDepth
 	svc.DescribeHistogram("kitchen_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.01, 0.05, 0.1, 0.5, 1, 5}) // MARKER: LatencySeconds
 	svc.DefineConfig(                                                                                                                             // MARKER: ApiKey
-		"ApiKey",
+		kitchenapi.ApiKey.Name,
 		cfg.Description(`ApiKey is a plain (non-secret) identifier used by the kitchen fixture.`),
 	)
 	svc.DefineConfig( // MARKER: Threshold
-		"Threshold",
+		kitchenapi.Threshold.Name,
 		cfg.Description(`Threshold caps the kitchen fixture's in-flight requests.`),
 		cfg.DefaultValue(`10`),
 		cfg.Validation(`int [1,]`),
@@ -142,7 +142,7 @@ func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
 
 // doOnConfigChanged is called when the config of the microservice changes.
 func (svc *Intermediate) doOnConfigChanged(ctx context.Context, changed func(string) bool) (err error) {
-	if changed("Threshold") {
+	if changed(kitchenapi.Threshold.Name) {
 		err = svc.OnChangedThreshold(ctx)
 		if err != nil {
 			return errors.Trace(err)
@@ -226,20 +226,20 @@ func (svc *Intermediate) RecordLatencySeconds(ctx context.Context, value float64
 
 // ApiKey is a plain (non-secret) identifier used by the kitchen fixture.
 func (svc *Intermediate) ApiKey() (value string) { // MARKER: ApiKey
-	return svc.Config("ApiKey")
+	return svc.Config(kitchenapi.ApiKey.Name)
 }
 
 // SetApiKey sets the value of the configuration property.
 func (svc *Intermediate) SetApiKey(value string) (err error) { // MARKER: ApiKey
-	return svc.SetConfig("ApiKey", value)
+	return svc.SetConfig(kitchenapi.ApiKey.Name, value)
 }
 
 // Threshold caps the kitchen fixture's in-flight requests.
 func (svc *Intermediate) Threshold() (value string) { // MARKER: Threshold
-	return svc.Config("Threshold")
+	return svc.Config(kitchenapi.Threshold.Name)
 }
 
 // SetThreshold sets the value of the configuration property.
 func (svc *Intermediate) SetThreshold(value string) (err error) { // MARKER: Threshold
-	return svc.SetConfig("Threshold", value)
+	return svc.SetConfig(kitchenapi.Threshold.Name, value)
 }

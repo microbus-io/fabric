@@ -95,14 +95,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Mint
-		"Mint", svc.doMint,
+		accesstokenapi.Mint.Name, svc.doMint,
 		sub.At(accesstokenapi.Mint.Method, accesstokenapi.Mint.Route),
 		sub.Description(`Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
 falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.`),
 		sub.Function(accesstokenapi.MintIn{}, accesstokenapi.MintOut{}),
 	)
 	svc.Subscribe( // MARKER: JWKS
-		"JWKS", svc.doJWKS,
+		accesstokenapi.JWKS.Name, svc.doJWKS,
 		sub.At(accesstokenapi.JWKS.Method, accesstokenapi.JWKS.Route),
 		sub.Description(`JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
 caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
@@ -111,33 +111,33 @@ unless a later response renews it.`),
 		sub.Function(accesstokenapi.JWKSIn{}, accesstokenapi.JWKSOut{}),
 	)
 	svc.Subscribe( // MARKER: LocalKeys
-		"LocalKeys", svc.doLocalKeys,
+		accesstokenapi.LocalKeys.Name, svc.doLocalKeys,
 		sub.At(accesstokenapi.LocalKeys.Method, accesstokenapi.LocalKeys.Route),
 		sub.Description(`LocalKeys returns this replica's current and previous public keys in JWKS format.`),
 		sub.NoQueue(),
 		sub.Function(accesstokenapi.LocalKeysIn{}, accesstokenapi.LocalKeysOut{}),
 	)
-	svc.StartTicker("RotateKey", 10*time.Minute, svc.RotateKey) // MARKER: RotateKey
-	svc.DefineConfig(                                           // MARKER: KeyRotationInterval
-		"KeyRotationInterval",
+	svc.StartTicker(accesstokenapi.RotateKey.Name, 10*time.Minute, svc.RotateKey) // MARKER: RotateKey
+	svc.DefineConfig(                                                             // MARKER: KeyRotationInterval
+		accesstokenapi.KeyRotationInterval.Name,
 		cfg.Description(`KeyRotationInterval is the duration between Ed25519 key rotations.`),
 		cfg.DefaultValue(`6h`),
 		cfg.Validation(`dur [2h,]`),
 	)
 	svc.DefineConfig( // MARKER: DefaultTokenLifetime
-		"DefaultTokenLifetime",
+		accesstokenapi.DefaultTokenLifetime.Name,
 		cfg.Description(`DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.`),
 		cfg.DefaultValue(`20s`),
 		cfg.Validation(`dur [1s,15m]`),
 	)
 	svc.DefineConfig( // MARKER: MaxTokenLifetime
-		"MaxTokenLifetime",
+		accesstokenapi.MaxTokenLifetime.Name,
 		cfg.Description(`MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.`),
 		cfg.DefaultValue(`15m`),
 		cfg.Validation(`dur [1s,15m]`),
 	)
 	svc.DefineConfig( // MARKER: JWKSMaxAge
-		"JWKSMaxAge",
+		accesstokenapi.JWKSMaxAge.Name,
 		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
 		cfg.DefaultValue(`15m`),
 		cfg.Validation(`dur [1m,24h]`),
@@ -214,48 +214,48 @@ func (svc *Intermediate) doLocalKeys(w http.ResponseWriter, r *http.Request) (er
 
 // KeyRotationInterval is the duration between Ed25519 key rotations.
 func (svc *Intermediate) KeyRotationInterval() (value time.Duration) { // MARKER: KeyRotationInterval
-	_val := svc.Config("KeyRotationInterval")
+	_val := svc.Config(accesstokenapi.KeyRotationInterval.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetKeyRotationInterval sets the value of the configuration property.
 func (svc *Intermediate) SetKeyRotationInterval(value time.Duration) (err error) { // MARKER: KeyRotationInterval
-	return svc.SetConfig("KeyRotationInterval", value.String())
+	return svc.SetConfig(accesstokenapi.KeyRotationInterval.Name, value.String())
 }
 
 // DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.
 func (svc *Intermediate) DefaultTokenLifetime() (value time.Duration) { // MARKER: DefaultTokenLifetime
-	_val := svc.Config("DefaultTokenLifetime")
+	_val := svc.Config(accesstokenapi.DefaultTokenLifetime.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetDefaultTokenLifetime sets the value of the configuration property.
 func (svc *Intermediate) SetDefaultTokenLifetime(value time.Duration) (err error) { // MARKER: DefaultTokenLifetime
-	return svc.SetConfig("DefaultTokenLifetime", value.String())
+	return svc.SetConfig(accesstokenapi.DefaultTokenLifetime.Name, value.String())
 }
 
 // MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
 func (svc *Intermediate) MaxTokenLifetime() (value time.Duration) { // MARKER: MaxTokenLifetime
-	_val := svc.Config("MaxTokenLifetime")
+	_val := svc.Config(accesstokenapi.MaxTokenLifetime.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetMaxTokenLifetime sets the value of the configuration property.
 func (svc *Intermediate) SetMaxTokenLifetime(value time.Duration) (err error) { // MARKER: MaxTokenLifetime
-	return svc.SetConfig("MaxTokenLifetime", value.String())
+	return svc.SetConfig(accesstokenapi.MaxTokenLifetime.Name, value.String())
 }
 
 // JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
 func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
-	_val := svc.Config("JWKSMaxAge")
+	_val := svc.Config(accesstokenapi.JWKSMaxAge.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetJWKSMaxAge sets the value of the configuration property.
 func (svc *Intermediate) SetJWKSMaxAge(value time.Duration) (err error) { // MARKER: JWKSMaxAge
-	return svc.SetConfig("JWKSMaxAge", value.String())
+	return svc.SetConfig(accesstokenapi.JWKSMaxAge.Name, value.String())
 }

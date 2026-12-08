@@ -369,7 +369,7 @@ func (s *stressRun) disturb(cutOff bool) {
 	if cutOff {
 		r.transport.cutOff.Store(true)
 		for _, name := range []string{"StressAll", "StressOne"} {
-			err := r.con.DeactivateSubscription(name)
+			err := r.con.DeactivateSubscription(s.ctx, name)
 			if err != nil {
 				s.t.Errorf("deactivate %s: %v", name, err)
 			}

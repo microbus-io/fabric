@@ -58,6 +58,7 @@ import (
 OnMyEvent is triggered when X.
 */
 var OnMyEvent = define.InboundEvent{ // MARKER: OnMyEvent
+	Name: "OnMyEvent",
 	Source: eventsourceapi.OnMyEvent,
 }
 ```

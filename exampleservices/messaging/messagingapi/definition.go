@@ -31,13 +31,14 @@ const Hostname = "messaging.example"
 const Name = "Messaging"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 230
+const Version = 231
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Messaging microservice demonstrates service-to-service communication patterns.`
 
 // Home demonstrates making requests using multicast and unicast request/response patterns.
 var Home = define.Web{ // MARKER: Home
+	Name: "Home",
 	Host: Hostname, Method: "GET", Route: "/home",
 }
 
@@ -45,6 +46,7 @@ var Home = define.Web{ // MARKER: Home
 // a multicast request/response communication pattern.
 // All instances of this microservice will respond to each request.
 var NoQueue = define.Web{ // MARKER: NoQueue
+	Name: "NoQueue",
 	Host: Hostname, Method: "GET", Route: "/no-queue",
 	LoadBalancing: define.None,
 }
@@ -53,15 +55,18 @@ var NoQueue = define.Web{ // MARKER: NoQueue
 // a unicast request/response communication pattern.
 // Only one of the instances of this microservice will respond to each request.
 var DefaultQueue = define.Web{ // MARKER: DefaultQueue
+	Name: "DefaultQueue",
 	Host: Hostname, Method: "GET", Route: "/default-queue",
 }
 
 // CacheLoad looks up an element in the distributed cache of the microservice.
 var CacheLoad = define.Web{ // MARKER: CacheLoad
+	Name: "CacheLoad",
 	Host: Hostname, Method: "GET", Route: "/cache-load",
 }
 
 // CacheStore stores an element in the distributed cache of the microservice.
 var CacheStore = define.Web{ // MARKER: CacheStore
+	Name: "CacheStore",
 	Host: Hostname, Method: "GET", Route: "/cache-store",
 }

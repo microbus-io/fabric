@@ -527,7 +527,7 @@ func (_res *{{.Name}}Response) Get() ({{.Returns}}err error) { // MARKER: {{.Nam
 			return err
 		}) // No trace
 	}
-	const name = "{{.Name}}"
+	name := {{.Name}}.Name
 	path := httpx.JoinHostAndPath(c.host, {{.Name}}.Route)
 	subOpts := append([]sub.Option{
 		sub.At({{.Name}}.Method, path),

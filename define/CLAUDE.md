@@ -66,6 +66,26 @@ omitting `WithOptions` entirely when none are set. `LoadBalancing: define.None` 
 every replica process the event (the cache-invalidation pattern), versus the default queue where one replica
 handles each delivery.
 
+### Name repeats the var's name
+
+Every declaration sets `Name` to the name of its var (`var Foo = define.Function{Name: "Foo", ...}`). The var's name
+is a feature's identity: it names the handler, the `MARKER`, the subscription, the ticker and the config. Code also
+has to name the feature at run time, as in `svc.ActivateSubscription(fooapi.Foo.Name)` for a manual subscription, and
+Go cannot give a var's name at run time, so without the field that code repeats the name as a string that only
+happens to match. Generated code never writes a feature's name as a string either: it registers, reads and sets
+each subscription, ticker and config through the field, so that the name code uses is the one registered by
+construction.
+
+The field states the name twice, which is what this package otherwise avoids (there is no `Handler` field, below).
+genservice therefore rejects a declaration whose `Name` is missing, is not a string literal, or differs from its var,
+so the two cannot become two sources of truth. It checks the field and does not write it: genservice derives files
+from `definition.go` and never edits it, so the agent writes `Name` when it creates the declaration, as the skills'
+templates do, and renames it with the var.
+
+An inbound event's subscription is named by the source microservice's generated hook, after the source event, not
+after the sink's var. The two names are the same when the sink names its var after the source event, as every sink
+does today.
+
 ### Descriptions live in godoc, not a field
 
 There is no `Description` field on any type. The endpoint/feature description is the godoc on the var, which

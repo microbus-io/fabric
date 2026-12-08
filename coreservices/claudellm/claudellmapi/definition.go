@@ -32,13 +32,14 @@ const Hostname = "claude.llm.core"
 const Name = "ClaudeLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 6
+const Version = 7
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Claude LLM provider microservice implements the Turn endpoint for the Anthropic Claude API.`
 
 // MessagesURL is the URL of the Claude messages endpoint.
 var MessagesURL = define.Config{ // MARKER: MessagesURL
+	Name:       "MessagesURL",
 	Value:      string(""),
 	Default:    "https://api.anthropic.com/v1/messages",
 	Validation: "url",
@@ -46,6 +47,7 @@ var MessagesURL = define.Config{ // MARKER: MessagesURL
 
 // ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.
 var ModelsURL = define.Config{ // MARKER: ModelsURL
+	Name:       "ModelsURL",
 	Value:      string(""),
 	Default:    "https://api.anthropic.com/v1/models",
 	Validation: "url",
@@ -53,22 +55,26 @@ var ModelsURL = define.Config{ // MARKER: ModelsURL
 
 // APIKey is the API key for the Claude API.
 var APIKey = define.Config{ // MARKER: APIKey
+	Name:   "APIKey",
 	Value:  string(""),
 	Secret: true,
 }
 
 // RefreshModels periodically repopulates the model alias table from the Claude models-list API.
 var RefreshModels = define.Ticker{ // MARKER: RefreshModels
+	Name:     "RefreshModels",
 	Interval: "6h",
 }
 
 // OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. This provider answers ok=true when it holds an API key and its catalog recognizes the model.
 var OnResolveProvider = define.InboundEvent{ // MARKER: OnResolveProvider
+	Name:   "OnResolveProvider",
 	Source: llmapi.OnResolveProvider,
 }
 
 // Turn executes a single LLM turn using the Claude provider.
 var Turn = define.Function{ // MARKER: Turn
+	Name: "Turn",
 	Host: Hostname, Method: "POST", Route: ":444/turn",
 	In: TurnIn{}, Out: TurnOut{},
 }

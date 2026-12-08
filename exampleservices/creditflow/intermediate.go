@@ -117,75 +117,75 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Demo
-		"Demo", svc.Demo,
+		creditflowapi.Demo.Name, svc.Demo,
 		sub.At(creditflowapi.Demo.Method, creditflowapi.Demo.Route),
 		sub.Description(`Demo serves the demo page for the credit approval workflow.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: SubmitCreditApplication
-		"SubmitCreditApplication", svc.doSubmitCreditApplication,
+		creditflowapi.SubmitCreditApplication.Name, svc.doSubmitCreditApplication,
 		sub.At(creditflowapi.SubmitCreditApplication.Method, creditflowapi.SubmitCreditApplication.Route),
 		sub.Description(`SubmitCreditApplication receives a credit application and unpacks the applicant into individual workflow
 state fields.`),
 		sub.Task(creditflowapi.SubmitCreditApplicationIn{}, creditflowapi.SubmitCreditApplicationOut{}),
 	)
 	svc.Subscribe( // MARKER: VerifyCredit
-		"VerifyCredit", svc.doVerifyCredit,
+		creditflowapi.VerifyCredit.Name, svc.doVerifyCredit,
 		sub.At(creditflowapi.VerifyCredit.Method, creditflowapi.VerifyCredit.Route),
 		sub.Description(`VerifyCredit checks the applicant's credit score.`),
 		sub.Task(creditflowapi.VerifyCreditIn{}, creditflowapi.VerifyCreditOut{}),
 	)
 	svc.Subscribe( // MARKER: VerifyEmployment
-		"VerifyEmployment", svc.doVerifyEmployment,
+		creditflowapi.VerifyEmployment.Name, svc.doVerifyEmployment,
 		sub.At(creditflowapi.VerifyEmployment.Method, creditflowapi.VerifyEmployment.Route),
 		sub.Description(`VerifyEmployment checks the applicant's employment status.`),
 		sub.Task(creditflowapi.VerifyEmploymentIn{}, creditflowapi.VerifyEmploymentOut{}),
 	)
 	svc.Subscribe( // MARKER: InitIdentityVerification
-		"InitIdentityVerification", svc.doInitIdentityVerification,
+		creditflowapi.InitIdentityVerification.Name, svc.doInitIdentityVerification,
 		sub.At(creditflowapi.InitIdentityVerification.Method, creditflowapi.InitIdentityVerification.Route),
 		sub.Description(`InitIdentityVerification is the entry point for the identity verification subgraph.`),
 		sub.Task(creditflowapi.InitIdentityVerificationIn{}, creditflowapi.InitIdentityVerificationOut{}),
 	)
 	svc.Subscribe( // MARKER: VerifySSN
-		"VerifySSN", svc.doVerifySSN,
+		creditflowapi.VerifySSN.Name, svc.doVerifySSN,
 		sub.At(creditflowapi.VerifySSN.Method, creditflowapi.VerifySSN.Route),
 		sub.Description(`VerifySSN checks the applicant's SSN.`),
 		sub.Task(creditflowapi.VerifySSNIn{}, creditflowapi.VerifySSNOut{}),
 	)
 	svc.Subscribe( // MARKER: VerifyAddress
-		"VerifyAddress", svc.doVerifyAddress,
+		creditflowapi.VerifyAddress.Name, svc.doVerifyAddress,
 		sub.At(creditflowapi.VerifyAddress.Method, creditflowapi.VerifyAddress.Route),
 		sub.Description(`VerifyAddress checks the applicant's address.`),
 		sub.Task(creditflowapi.VerifyAddressIn{}, creditflowapi.VerifyAddressOut{}),
 	)
 	svc.Subscribe( // MARKER: VerifyPhoneNumber
-		"VerifyPhoneNumber", svc.doVerifyPhoneNumber,
+		creditflowapi.VerifyPhoneNumber.Name, svc.doVerifyPhoneNumber,
 		sub.At(creditflowapi.VerifyPhoneNumber.Method, creditflowapi.VerifyPhoneNumber.Route),
 		sub.Description(`VerifyPhoneNumber checks the applicant's phone number.`),
 		sub.TimeBudget(time.Second),
 		sub.Task(creditflowapi.VerifyPhoneNumberIn{}, creditflowapi.VerifyPhoneNumberOut{}),
 	)
 	svc.Subscribe( // MARKER: IdentityDecision
-		"IdentityDecision", svc.doIdentityDecision,
+		creditflowapi.IdentityDecision.Name, svc.doIdentityDecision,
 		sub.At(creditflowapi.IdentityDecision.Method, creditflowapi.IdentityDecision.Route),
 		sub.Description(`IdentityDecision determines whether the applicant's identity is verified based on SSN, address, and phone checks.`),
 		sub.Task(creditflowapi.IdentityDecisionIn{}, creditflowapi.IdentityDecisionOut{}),
 	)
 	svc.Subscribe( // MARKER: RunIdentityVerification
-		"RunIdentityVerification", svc.doRunIdentityVerification,
+		creditflowapi.RunIdentityVerification.Name, svc.doRunIdentityVerification,
 		sub.At(creditflowapi.RunIdentityVerification.Method, creditflowapi.RunIdentityVerification.Route),
 		sub.Description(`RunIdentityVerification invokes the IdentityVerification subgraph via flow.Subgraph and adopts identityVerified.`),
 		sub.Task(creditflowapi.RunIdentityVerificationIn{}, creditflowapi.RunIdentityVerificationOut{}),
 	)
 	svc.Subscribe( // MARKER: RequestMoreInfo
-		"RequestMoreInfo", svc.doRequestMoreInfo,
+		creditflowapi.RequestMoreInfo.Name, svc.doRequestMoreInfo,
 		sub.At(creditflowapi.RequestMoreInfo.Method, creditflowapi.RequestMoreInfo.Route),
 		sub.Description(`RequestMoreInfo requests additional information for the credit review and increments the review attempt counter.`),
 		sub.Task(creditflowapi.RequestMoreInfoIn{}, creditflowapi.RequestMoreInfoOut{}),
 	)
 	svc.Subscribe( // MARKER: ReviewCredit
-		"ReviewCredit", svc.doReviewCredit,
+		creditflowapi.ReviewCredit.Name, svc.doReviewCredit,
 		sub.At(creditflowapi.ReviewCredit.Method, creditflowapi.ReviewCredit.Route),
 		sub.Description(`ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
 it requests more info up to 2 times before deciding; scores of 580+ are approved and below 550 are
@@ -193,25 +193,25 @@ rejected.`),
 		sub.Task(creditflowapi.ReviewCreditIn{}, creditflowapi.ReviewCreditOut{}),
 	)
 	svc.Subscribe( // MARKER: HandleCreditError
-		"HandleCreditError", svc.doHandleCreditError,
+		creditflowapi.HandleCreditError.Name, svc.doHandleCreditError,
 		sub.At(creditflowapi.HandleCreditError.Method, creditflowapi.HandleCreditError.Route),
 		sub.Description(`HandleCreditError handles a credit verification error by setting creditVerified to false.`),
 		sub.Task(creditflowapi.HandleCreditErrorIn{}, creditflowapi.HandleCreditErrorOut{}),
 	)
 	svc.Subscribe( // MARKER: Decision
-		"Decision", svc.doDecision,
+		creditflowapi.Decision.Name, svc.doDecision,
 		sub.At(creditflowapi.Decision.Method, creditflowapi.Decision.Route),
 		sub.Description(`Decision determines whether to approve the credit application based on verification results.`),
 		sub.Task(creditflowapi.DecisionIn{}, creditflowapi.DecisionOut{}),
 	)
 	svc.Subscribe( // MARKER: IdentityVerification
-		"IdentityVerification", svc.doIdentityVerification,
+		creditflowapi.IdentityVerification.Name, svc.doIdentityVerification,
 		sub.At(creditflowapi.IdentityVerification.Method, creditflowapi.IdentityVerification.Route),
 		sub.Description(`IdentityVerification defines the workflow graph for the identity verification process.`),
 		sub.Workflow(creditflowapi.IdentityVerificationIn{}, creditflowapi.IdentityVerificationOut{}),
 	)
 	svc.Subscribe( // MARKER: CreditApproval
-		"CreditApproval", svc.doCreditApproval,
+		creditflowapi.CreditApproval.Name, svc.doCreditApproval,
 		sub.At(creditflowapi.CreditApproval.Method, creditflowapi.CreditApproval.Route),
 		sub.Description(`CreditApproval defines the workflow graph for the full credit approval process.`),
 		sub.Workflow(creditflowapi.CreditApprovalIn{}, creditflowapi.CreditApprovalOut{}),

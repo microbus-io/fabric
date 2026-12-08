@@ -133,7 +133,7 @@ func TestParseServiceResolvesEachFile(t *testing.T) {
 	// Two files that give one name to different packages each keep their own meaning
 	dir := writeAPIFiles(t, map[string]string{
 		"definition.go": apiHeader(`w "example.net/wire"`) +
-			"var Send = define.Function{Host: Hostname, Method: \"POST\", Route: \"/send\", In: SendIn{}, Out: SendOut{}}\n\n" +
+			"var Send = define.Function{Name: \"Send\", Host: Hostname, Method: \"POST\", Route: \"/send\", In: SendIn{}, Out: SendOut{}}\n\n" +
 			"type SendIn struct {\n\tCode w.Code `json:\"code,omitzero\"`\n}\n",
 		"out.go": "package svcapi\n\nimport w \"example.net/other\"\n\n" +
 			"type SendOut struct {\n\tTick w.Tick `json:\"tick,omitzero\"`\n}\n",
@@ -150,7 +150,7 @@ func TestParseServiceResolvesEachFile(t *testing.T) {
 	// A type genservice cannot write is reported rather than copied
 	dir = writeAPIFiles(t, map[string]string{
 		"definition.go": apiHeader(`"net/url"`) +
-			"var S = define.Function{Host: Hostname, Method: \"POST\", Route: \"/s\", In: SIn{}, Out: SOut{}}\n\n" +
+			"var S = define.Function{Name: \"S\", Host: Hostname, Method: \"POST\", Route: \"/s\", In: SIn{}, Out: SOut{}}\n\n" +
 			"type SIn struct {\n\tItems []struct{ U url.URL } `json:\"items,omitzero\"`\n}\n\ntype SOut struct{}\n",
 	})
 	_, err = parseService(dir)
@@ -167,16 +167,16 @@ func TestParseServiceNamesAndDurations(t *testing.T) {
 		decl string
 		err  string
 	}{
-		{"var Tick = define.Ticker{Interval: \"30s\"}", ""},
-		{"var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"1.5s\", In: FIn{}, Out: FOut{}}\ntype FIn struct{}\ntype FOut struct{}", ""},
-		{"var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"\", In: FIn{}, Out: FOut{}}\ntype FIn struct{}\ntype FOut struct{}", ""},
-		{"var Tick = define.Ticker{}", "Interval field of Tick is required"},
-		{"var Tick = define.Ticker{Interval: \"5 sec\"}", "must be a positive duration"},
-		{"var Tick = define.Ticker{Interval: \"0s\"}", "must be a positive duration"},
-		{"var F = define.Function{Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"-1s\"}", "must be a positive duration"},
-		{"var poll = define.Ticker{Interval: \"1s\"}", `declare poll as Poll`},
-		{"var _poll = define.Ticker{Interval: \"1s\"}", `declare _poll as Poll`},
-		{"var hello = define.Config{Value: string(\"\")}", `declare hello as Hello`},
+		{"var Tick = define.Ticker{Name: \"Tick\", Interval: \"30s\"}", ""},
+		{"var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"1.5s\", In: FIn{}, Out: FOut{}}\ntype FIn struct{}\ntype FOut struct{}", ""},
+		{"var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"\", In: FIn{}, Out: FOut{}}\ntype FIn struct{}\ntype FOut struct{}", ""},
+		{"var Tick = define.Ticker{Name: \"Tick\"}", "Interval field of Tick is required"},
+		{"var Tick = define.Ticker{Name: \"Tick\", Interval: \"5 sec\"}", "must be a positive duration"},
+		{"var Tick = define.Ticker{Name: \"Tick\", Interval: \"0s\"}", "must be a positive duration"},
+		{"var F = define.Function{Name: \"F\", Host: Hostname, Method: \"GET\", Route: \"/f\", TimeBudget: \"-1s\"}", "must be a positive duration"},
+		{"var poll = define.Ticker{Name: \"poll\", Interval: \"1s\"}", `declare poll as Poll`},
+		{"var _poll = define.Ticker{Name: \"_poll\", Interval: \"1s\"}", `declare _poll as Poll`},
+		{"var hello = define.Config{Name: \"hello\", Value: string(\"\")}", `declare hello as Hello`},
 	} {
 		_, err := parseService(writeAPIFiles(t, map[string]string{"definition.go": apiHeader() + tc.decl + "\n"}))
 		if tc.err == "" {

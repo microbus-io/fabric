@@ -650,7 +650,7 @@ func TestConnector_SubPendingOps(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	assert.Zero(con.pendingOps.Load())
+	assert.Zero(con.lifetimeOps.Load())
 
 	// First call
 	go func() {
@@ -658,7 +658,7 @@ func TestConnector_SubPendingOps(t *testing.T) {
 		end <- true
 	}()
 	<-start
-	assert.Equal(int32(1), con.pendingOps.Load())
+	assert.Equal(int32(1), con.lifetimeOps.Load())
 
 	// Second call
 	go func() {
@@ -666,25 +666,25 @@ func TestConnector_SubPendingOps(t *testing.T) {
 		end <- true
 	}()
 	<-start
-	assert.Equal(int32(2), con.pendingOps.Load())
+	assert.Equal(int32(2), con.lifetimeOps.Load())
 
-	// The handler goroutine's deferred c.pendingOps.Add(-1) runs after the response is
+	// The handler goroutine's deferred c.lifetimeOps.Add(-1) runs after the response is
 	// published on the transport, so under heavy parallel test load the caller's GET can
 	// return (and unblock end) before the decrement is observed. Poll briefly.
 	waitForPending := func(want int32) {
 		deadline := time.Now().Add(2 * time.Second)
-		for con.pendingOps.Load() != want && time.Now().Before(deadline) {
+		for con.lifetimeOps.Load() != want && time.Now().Before(deadline) {
 			time.Sleep(time.Millisecond)
 		}
 	}
 	<-hold
 	<-end
 	waitForPending(1)
-	assert.Equal(int32(1), con.pendingOps.Load())
+	assert.Equal(int32(1), con.lifetimeOps.Load())
 	<-hold
 	<-end
 	waitForPending(0)
-	assert.Zero(con.pendingOps.Load())
+	assert.Zero(con.lifetimeOps.Load())
 }
 
 func TestConnector_SubscriptionMethods(t *testing.T) {
@@ -2127,6 +2127,482 @@ func TestConnector_ManualSubscription_RegisteredPostStartup(t *testing.T) {
 	assert.Equal(1, calls)
 }
 
+func TestConnector_ActivateAutomaticSubscriptionsInOnStartup(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("activate.subscriptions.on.startup.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	err := con.Subscribe("Auto",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "auto"),
+		sub.Web(),
+	)
+	assert.NoError(err)
+	err = con.Subscribe("Manual",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "manual"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	startups := 0
+	con.SetOnStartup(func(ctx context.Context) error {
+		// Not live yet
+		_, err := con.GET(ctx, "https://activate.subscriptions.on.startup.connector/auto")
+		assert.Error(err)
+
+		err = con.ActivateAutomaticSubscriptions()
+		if !assert.NoError(err) {
+			return err
+		}
+		err = con.ActivateAutomaticSubscriptions()
+		assert.NoError(err)
+
+		// Live from here on, with the control subscriptions
+		_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/auto")
+		assert.NoError(err)
+		_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector:888/ping")
+		assert.NoError(err)
+		_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/manual")
+		assert.Error(err)
+
+		// A subscription registered once live activates at once
+		startups++
+		if startups > 1 {
+			return nil
+		}
+		err = con.Subscribe("Late",
+			func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			},
+			sub.At("GET", "late"),
+			sub.Web(),
+		)
+		assert.NoError(err)
+		_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/late")
+		assert.NoError(err)
+		return nil
+	})
+
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/auto")
+	assert.NoError(err)
+	_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/late")
+	assert.NoError(err)
+	_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/manual")
+	assert.Error(err)
+
+	// Shutting down takes the microservice off, and a restart puts it back live
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/auto")
+	assert.NoError(err)
+}
+
+func TestConnector_ActivateAutomaticSubscriptions_NotStarted(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("activate.subscriptions.not.started.connector")
+	err := con.ActivateAutomaticSubscriptions()
+	assert.Error(err)
+	err = con.ActivateSubscription()
+	assert.Error(err)
+}
+
+func TestConnector_ActivateSubscription_Variadic(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+	con := New("activate.variadic.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	for _, name := range []string{"A", "B", "C"} {
+		err := con.Subscribe(name,
+			func(w http.ResponseWriter, r *http.Request) error { return nil },
+			sub.At("GET", strings.ToLower(name)),
+			sub.Web(),
+			sub.Manual(),
+		)
+		assert.NoError(err)
+	}
+	con.SetOnStartup(func(ctx context.Context) error {
+		// Activating while starting up makes the subscription reachable at once
+		err := con.ActivateSubscription("A")
+		if !assert.NoError(err) {
+			return err
+		}
+		_, err = con.GET(ctx, "https://activate.variadic.connector/a")
+		assert.NoError(err)
+		return nil
+	})
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	// No names activate nothing
+	err = con.ActivateSubscription()
+	assert.NoError(err)
+	_, err = con.GET(ctx, "https://activate.variadic.connector/b")
+	assert.Error(err)
+
+	// An unknown name activates none of the others
+	err = con.ActivateSubscription("B", "NoSuchSub")
+	assert.Error(err)
+	_, err = con.GET(ctx, "https://activate.variadic.connector/b")
+	assert.Error(err)
+
+	// Active subscriptions and repeated names are skipped
+	err = con.ActivateSubscription("A", "B", "C", "B")
+	assert.NoError(err)
+	for _, path := range []string{"a", "b", "c"} {
+		_, err = con.GET(ctx, "https://activate.variadic.connector/"+path)
+		assert.NoError(err)
+	}
+}
+
+func TestConnector_DeactivateSubscriptionDrains(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	entered := make(chan bool, 1)
+	release := make(chan bool)
+	con := New("deactivate.drains.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	err := con.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- true
+			<-release
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	err = con.ActivateSubscription("Slow")
+	assert.NoError(err)
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.GET(ctx, "https://deactivate.drains.connector/slow")
+		called <- err
+	}()
+	<-entered
+
+	// The request is still in flight when the context ends
+	shortCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	err = con.DeactivateSubscription(shortCtx)
+	assert.NoError(err)
+	err = con.DeactivateSubscription(shortCtx, "Slow")
+	cancel()
+	if assert.Error(err) {
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	}
+	_, err = con.GET(ctx, "https://deactivate.drains.connector/slow")
+	assert.Error(err)
+
+	// The drain waits for the request in flight to complete
+	drained := make(chan error, 1)
+	go func() {
+		drained <- con.DeactivateSubscription(ctx, "Slow")
+	}()
+	select {
+	case <-drained:
+		assert.True(false, "drained while the request is in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	release <- true
+	assert.NoError(<-called)
+	assert.NoError(<-drained)
+
+	// An unknown name deactivates none of the others
+	err = con.ActivateSubscription("Slow")
+	assert.NoError(err)
+	err = con.DeactivateSubscription(ctx, "Slow", "NoSuchSub")
+	assert.Error(err)
+	go func() {
+		_, err := con.GET(ctx, "https://deactivate.drains.connector/slow")
+		called <- err
+	}()
+	<-entered
+	release <- true
+	assert.NoError(<-called)
+}
+
+func TestConnector_DeliveryAfterDeactivationIsDropped(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	var calls atomic.Int32
+	con := New("delivery.after.deactivation.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	err := con.Subscribe("Late",
+		func(w http.ResponseWriter, r *http.Request) error {
+			calls.Add(1)
+			return nil
+		},
+		sub.At("GET", "late"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	err = con.ActivateSubscription("Late")
+	assert.NoError(err)
+
+	// The transport dispatches a request, which reaches the connector only after the deactivation's drain
+	con.seams.Break(checkpointBeforeRequestCounted("Late"))
+	defer con.seams.Resume(checkpointBeforeRequestCounted("Late"))
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.GET(ctx, "https://delivery.after.deactivation.connector/late")
+		called <- err
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointBeforeRequestCounted("Late"), 5*time.Second))
+	err = con.DeactivateSubscription(ctx, "Late")
+	assert.NoError(err)
+	con.seams.Resume(checkpointBeforeRequestCounted("Late"))
+
+	// The request is dropped rather than handled
+	assert.Error(<-called)
+	assert.Zero(calls.Load())
+}
+
+func TestConnector_DeliveryAcrossReactivationIsDropped(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	var calls atomic.Int32
+	con := New("delivery.across.reactivation.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	err := con.Subscribe("Late",
+		func(w http.ResponseWriter, r *http.Request) error {
+			calls.Add(1)
+			return nil
+		},
+		sub.At("GET", "late"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	err = con.ActivateSubscription("Late")
+	assert.NoError(err)
+
+	// A delivery dispatched before the deactivation reaches the connector only after the reactivation
+	con.seams.Break(checkpointBeforeRequestCounted("Late"))
+	defer con.seams.Resume(checkpointBeforeRequestCounted("Late"))
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.GET(ctx, "https://delivery.across.reactivation.connector/late")
+		called <- err
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointBeforeRequestCounted("Late"), 5*time.Second))
+	err = con.DeactivateSubscription(ctx, "Late")
+	assert.NoError(err)
+	err = con.ActivateSubscription("Late")
+	assert.NoError(err)
+	con.seams.Resume(checkpointBeforeRequestCounted("Late"))
+
+	// The stale delivery is dropped, and a new one is handled
+	assert.Error(<-called)
+	assert.Zero(calls.Load())
+	_, err = con.GET(ctx, "https://delivery.across.reactivation.connector/late")
+	assert.NoError(err)
+	assert.Equal(int32(1), calls.Load())
+}
+
+func TestConnector_NoActivationDuringShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("no.activation.during.shutdown.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	err := con.Subscribe("Manual",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "manual"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	var activateErr error
+	con.SetOnShutdown(func(ctx context.Context) error {
+		activateErr = con.ActivateSubscription("Manual")
+		return nil
+	})
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	assert.Error(activateErr)
+}
+
+func TestConnector_ConcurrentActivateAutomaticSubscriptions(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("concurrent.activate.subscriptions.connector")
+	errs := make(chan error, 2)
+	con.SetOnStartup(func(ctx context.Context) error {
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				errs <- con.ActivateAutomaticSubscriptions()
+			})
+		}
+		wg.Wait()
+		return nil
+	})
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	assert.NoError(<-errs)
+	assert.NoError(<-errs)
+	_, err = con.GET(ctx, "https://concurrent.activate.subscriptions.connector:888/ping")
+	assert.NoError(err)
+}
+
+func TestConnector_QueuedActivationDuringShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("queued.activation.during.shutdown.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	err := con.Subscribe("Manual",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "manual"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+
+	// An activation waits for the subscription lock while shutdown begins
+	con.subsLock.Lock()
+	activated := make(chan error, 1)
+	go func() {
+		activated <- con.ActivateSubscription("Manual")
+	}()
+	time.Sleep(50 * time.Millisecond)
+	shutDown := make(chan error, 1)
+	go func() {
+		shutDown <- con.Shutdown(ctx)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !con.isPhase(shuttingDown) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	con.subsLock.Unlock()
+
+	// It finds the connector shutting down and refuses
+	assert.Error(<-activated)
+	assert.NoError(<-shutDown)
+	s, _ := con.subs.Load("Manual")
+	assert.Len(s.Subs, 0)
+}
+
+func TestConnector_LeftoverManualSubscription(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("leftover.manual.subscription.connector")
+	con.SetDeployment(LOCAL) // TESTING auto-activates manual subs; opt out to exercise the gating
+	err := con.Subscribe("Manual",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "manual"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	con.SetOnStartup(func(ctx context.Context) error {
+		return con.ActivateSubscription("Manual")
+	})
+
+	// OnShutdown leaves the manual subscription active, so shutdown takes it off
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	_, err = con.GET(ctx, "https://leftover.manual.subscription.connector/manual")
+	assert.NoError(err)
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	s, _ := con.subs.Load("Manual")
+	assert.Len(s.Subs, 0)
+
+	// The distributed cache's subscriptions are left for its close
+	for _, s := range con.subs.Values() {
+		assert.False(isDistribCacheSub(s), s.Name)
+	}
+
+	// A restart brings it back
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	_, err = con.GET(ctx, "https://leftover.manual.subscription.connector/manual")
+	assert.NoError(err)
+}
+
+func TestConnector_IsDistribCacheSub(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("is.distrib.cache.sub.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	found := 0
+	for _, s := range con.subs.Values() {
+		if isDistribCacheSub(s) {
+			found++
+			assert.True(s.Manual, s.Name)
+		}
+	}
+	assert.Equal(2, found)
+}
+
 func TestConnector_ActivateSubscription_UnknownName(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -2139,7 +2615,7 @@ func TestConnector_ActivateSubscription_UnknownName(t *testing.T) {
 
 	err = con.ActivateSubscription("NoSuchSub")
 	assert.Error(err)
-	err = con.DeactivateSubscription("NoSuchSub")
+	err = con.DeactivateSubscription(ctx, "NoSuchSub")
 	assert.Error(err)
 }
 
@@ -2192,7 +2668,7 @@ func TestConnector_ActivateSubscription_IteratesByTag(t *testing.T) {
 	assert.Equal(0, callsC)
 
 	// Deactivate one by name; the other stays active.
-	assert.NoError(con.DeactivateSubscription("A"))
+	assert.NoError(con.DeactivateSubscription(ctx, "A"))
 	_, err = con.GET(ctx, "https://activate.by.tag.connector/a")
 	assert.Error(err)
 	_, err = con.GET(ctx, "https://activate.by.tag.connector/b")
@@ -2299,7 +2775,7 @@ func exerciseConcurrentSubscriptionChanges(t *testing.T, hostname string) {
 				case 0:
 					err = con.ActivateSubscription(name)
 				case 1:
-					err = con.DeactivateSubscription(name)
+					err = con.DeactivateSubscription(ctx, name)
 				case 2:
 					con.Subscriptions()
 				}

@@ -87,7 +87,7 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 	}
 	c.subsLock.Lock()
 	_, loaded := c.subs.LoadOrStore(name, newSub)
-	activate := !loaded && c.isPhase(startedUp) && !newSub.Manual
+	activate := !loaded && c.subsActivated && !newSub.Manual
 	if activate {
 		err = c.activateSub(newSub)
 		if err != nil {
@@ -142,69 +142,159 @@ func (c *Connector) Subscriptions() []SubscriptionInfo {
 	return out
 }
 
-// ActivateSubscription activates the named subscription if it is currently off-bus. The
-// subscription joins the transport and a peer notification is broadcast so other microservices
-// invalidate their cached known-responders entries. Already-active subscriptions are silently
-// skipped, so the call is idempotent. Valid while the connector is starting up, started, or
-// shutting down - this lets [sub.Manual] subscriptions come on/off bus alongside the lifecycle
-// of their backing resource (e.g. a Python venv allocated inside OnStartup, or a distributed
-// cache torn down inside OnShutdown). Returns an error if no subscription with that name is
-// registered.
-func (c *Connector) ActivateSubscription(name string) error {
-	if !c.isPhase(startingUp, startedUp, shuttingDown) {
-		return errors.New("not started")
-	}
-	c.subsLock.Lock()
-	s, ok := c.subs.Load(name)
-	if !ok {
-		c.subsLock.Unlock()
-		return errors.New("unknown subscription name '%s'", name)
-	}
-	if len(s.Subs) > 0 {
-		c.subsLock.Unlock()
-		return nil
-	}
-	err := c.activateSub(s)
-	c.subsLock.Unlock()
+// ActivateAutomaticSubscriptions puts the microservice live, activating every subscription not marked [sub.Manual]. The
+// connector does this when OnStartup returns. Call it from OnStartup to go live earlier, before code that needs the
+// microservice to be reachable, such as code that asks other microservices to call it back. Once the microservice is
+// live the call does nothing, and a subscription registered with Subscribe after that is activated at once, unless it
+// is manual. It waits for NATS to confirm the subscriptions; a failed confirmation is logged rather than returned.
+func (c *Connector) ActivateAutomaticSubscriptions() (err error) {
+	err = c.activateSubs()
 	if err != nil {
 		return errors.Trace(err)
-	}
-	if c.isPhase(startedUp) {
-		c.waitForSub()
-		c.notifyOnNewSubs(s)
 	}
 	return nil
 }
 
-// DeactivateSubscription takes the named subscription off the bus while leaving it registered
-// in the connector, so a subsequent [Connector.ActivateSubscription] brings it back online.
-// Unicast callers see a clean 404 ack-timeout while it is deactivated; load-balancing routes
-// around the cold replica. Already-deactivated subscriptions are silently skipped, so the call
-// is idempotent. Valid while the connector is starting up, started, or shutting down. Returns
-// an error if no subscription with that name is registered.
-func (c *Connector) DeactivateSubscription(name string) error {
+// ActivateSubscription puts the named subscriptions on the bus, typically [sub.Manual] ones once the resource behind
+// them is ready, and waits for NATS to confirm them; a failed confirmation is logged rather than returned. A
+// subscription generated from definition.go is named by its declaration's Name, such as myapi.MyFunction.Name. Active
+// subscriptions are skipped, and no names activate nothing. It refuses once shutdown begins. Returns an error, and
+// activates nothing, if a name is not registered.
+func (c *Connector) ActivateSubscription(names ...string) error {
+	c.subsLock.Lock()
+	// The phase is checked under the lock, which shutdown takes to take the subscriptions off
+	if !c.isPhase(startingUp, startedUp) {
+		c.subsLock.Unlock()
+		if c.isPhase(shuttingDown) {
+			return errors.New("shutting down")
+		}
+		return errors.New("not started")
+	}
+	subs := make([]*sub.Subscription, 0, len(names))
+	for _, name := range names {
+		s, ok := c.subs.Load(name)
+		if !ok {
+			c.subsLock.Unlock()
+			return errors.New("unknown subscription name '%s'", name)
+		}
+		subs = append(subs, s)
+	}
+	var lastErr error
+	var activated []*sub.Subscription
+	for _, s := range subs {
+		if len(s.Subs) > 0 {
+			continue
+		}
+		err := c.activateSub(s)
+		if err != nil {
+			lastErr = errors.Trace(err)
+			break
+		}
+		activated = append(activated, s)
+	}
+	live := c.subsActivated
+	c.subsLock.Unlock()
+	if len(activated) > 0 {
+		c.waitForSub()
+		if live {
+			c.notifyOnNewSubs(activated...)
+		}
+	}
+	return lastErr // No trace
+}
+
+// DeactivateSubscription takes the named subscriptions off the bus, leaving them registered so that
+// [Connector.ActivateSubscription] can bring them back. It returns once the requests in flight on them complete, so
+// that the resource behind them can be released safely, or once ctx ends, in which case it returns an error with the
+// subscriptions off the bus nonetheless. Callers see a 404 ack timeout while a subscription is off, and load balancing
+// routes around the replica. In OnShutdown, take the manual subscriptions off this way before releasing what they use.
+// A request on one of the subscriptions must not deactivate it, since it would wait for itself. Returns an error, and
+// deactivates nothing, if a name is not registered.
+func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string) (err error) {
 	if !c.isPhase(startingUp, startedUp, shuttingDown) {
 		return errors.New("not started")
 	}
 	c.subsLock.Lock()
-	s, ok := c.subs.Load(name)
-	if !ok {
-		c.subsLock.Unlock()
-		return errors.New("unknown subscription name '%s'", name)
+	subs := make([]*sub.Subscription, 0, len(names))
+	for _, name := range names {
+		s, ok := c.subs.Load(name)
+		if !ok {
+			c.subsLock.Unlock()
+			return errors.New("unknown subscription name '%s'", name)
+		}
+		subs = append(subs, s)
 	}
-	if len(s.Subs) == 0 {
-		c.subsLock.Unlock()
-		return nil
+	var lastErr error
+	deactivated := false
+	for _, s := range subs {
+		if len(s.Subs) == 0 {
+			continue
+		}
+		err := c.deactivateSub(s)
+		if err != nil {
+			lastErr = errors.Trace(err)
+		}
+		deactivated = true
 	}
-	err := c.deactivateSub(s)
 	c.subsLock.Unlock()
-	if err != nil {
-		return errors.Trace(err)
+	if deactivated {
+		c.waitForSubCtx(ctx)
 	}
-	if c.isPhase(startedUp) {
-		c.waitForSub()
+	undrained := drainOps(ctx, time.Time{}, func() (n int32) {
+		for _, s := range subs {
+			n += s.InFlight.Load()
+		}
+		return n
+	})
+	if lastErr != nil {
+		return lastErr // No trace
+	}
+	if undrained > 0 {
+		return errors.New("requests still in flight",
+			"inFlight", int(undrained),
+			http.StatusServiceUnavailable,
+			ctx.Err(),
+		)
 	}
 	return nil
+}
+
+// isManual reports whether the microservice, rather than the connector, activates the subscription and takes it off.
+// In TESTING deployment the [sub.Manual] flag is ignored, and every subscription is automatic.
+func (c *Connector) isManual(s *sub.Subscription) bool {
+	return s.Manual && c.deployment != TESTING
+}
+
+// deactivateLeftoverSubs takes off the subscriptions still active after OnShutdown returns, other than the
+// distributed cache's, which its close takes off, and logs their names. The automatic subscriptions are off by then,
+// so these are manual subscriptions that the microservice left active. Their requests in flight are not drained.
+func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
+	var lastErr error
+	var leftovers []string
+	c.subsLock.Lock()
+	for _, s := range c.subs.Values() {
+		if len(s.Subs) == 0 || isDistribCacheSub(s) {
+			continue
+		}
+		err := c.deactivateSub(s)
+		if err != nil {
+			lastErr = errors.Trace(err)
+		}
+		leftovers = append(leftovers, s.Name)
+	}
+	c.subsLock.Unlock()
+	if len(leftovers) > 0 {
+		c.waitForSubCtx(ctx)
+		c.LogWarn(ctx, "Subscriptions left active after OnShutdown",
+			"subs", strings.Join(leftovers, ","),
+		)
+	}
+	return lastErr // No trace
+}
+
+// isDistribCacheSub reports whether the subscription is one of the distributed cache's.
+func isDistribCacheSub(s *sub.Subscription) bool {
+	return s.Port == distribCachePort && strings.HasPrefix(s.Path, distribCachePath+"/")
 }
 
 // Unsubscribe removes the subscription registered with [Connector.Subscribe] under the given name.
@@ -229,13 +319,32 @@ func (c *Connector) Unsubscribe(name string) error {
 	return nil
 }
 
-// onRequest handles an incoming request. It acks it, then calls the handler to process it and responds to the caller.
-func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
+// onRequest handles an incoming request delivered by an activation of the subscription. It acks it, then calls the
+// handler to process it and responds to the caller.
+func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activation uint64) {
+	if c.seams.Enabled() {
+		c.seams.Checkpoint(c.Lifetime(), checkpointBeforeRequestCounted(s.Name))
+	}
 	dd := int32(-1)
-	c.pendingOps.Add(1)
+	runtime := !c.isManual(s)
+	c.lifetimeOps.Add(1)
+	s.InFlight.Add(1)
+	if runtime {
+		c.runtimeOps.Add(1)
+	}
 	defer func() {
-		c.pendingOps.Add(dd)
+		c.lifetimeOps.Add(dd)
+		s.InFlight.Add(dd)
+		if runtime {
+			c.runtimeOps.Add(dd)
+		}
 	}()
+
+	// A delivery the transport dispatched before the subscription was taken off is dropped, also when the subscription
+	// was activated again since. It is counted first, so that a drain either waits for it or it finds the activation over.
+	if s.Activation.Load() != activation {
+		return
+	}
 
 	if msg.Request == nil {
 		// Parse the request
@@ -285,7 +394,11 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
 	c.seams.Checkpoint(c.Lifetime(), checkpointAfterAck)
 	dd = 0 // Take over the pending op
 	go func() {
-		defer c.pendingOps.Add(-1)
+		defer c.lifetimeOps.Add(-1)
+		defer s.InFlight.Add(-1)
+		if runtime {
+			defer c.runtimeOps.Add(-1)
+		}
 		err := c.handleRequest(msg, s)
 		if err != nil {
 			err = errors.Trace(err)
@@ -294,12 +407,11 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
 	}()
 }
 
-// activateSubs subscribes all non-[sub.Manual] subscriptions with the transport.
-// It is called during startup after the user's OnStartup callback returns. Manual
-// subscriptions stay off-bus and are brought online by user code (or by a framework
-// activate-by-tag pass) once their backing resource is ready.
+// activateSubs subscribes all non-[sub.Manual] subscriptions with the transport, and marks the microservice live. It
+// does nothing once the microservice is live. Manual subscriptions stay off-bus and are brought online by user code
+// once their backing resource is ready.
 //
-// It then announces every active subscription, including the manual ones activated earlier in the startup.
+// It announces every active subscription, including the manual ones activated earlier in the startup.
 //
 // In TESTING deployment the [sub.Manual] flag is ignored and every registered
 // subscription is activated. Tests typically replace the backing resource with a
@@ -309,8 +421,17 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription) {
 func (c *Connector) activateSubs() (err error) {
 	var active []*sub.Subscription
 	c.subsLock.Lock()
+	// The phase is checked under the lock, which shutdown takes to take the subscriptions off
+	if !c.isPhase(startingUp, startedUp) {
+		c.subsLock.Unlock()
+		return errors.New("not starting up or started")
+	}
+	if c.subsActivated {
+		c.subsLock.Unlock()
+		return nil
+	}
 	for _, s := range c.subs.Values() {
-		if !s.Manual || c.deployment == TESTING {
+		if len(s.Subs) == 0 && !c.isManual(s) {
 			err = c.activateSub(s)
 			if err != nil {
 				c.subsLock.Unlock()
@@ -321,9 +442,10 @@ func (c *Connector) activateSubs() (err error) {
 			active = append(active, s)
 		}
 	}
+	c.subsActivated = true
 	c.subsLock.Unlock()
 	c.waitForSub()
-	if c.isPhase(startingUp) && len(active) > 0 {
+	if len(active) > 0 {
 		c.notifyOnNewSubs(active...)
 	}
 	return nil
@@ -339,9 +461,11 @@ func (c *Connector) activateSub(s *sub.Subscription) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	// Create the subscriptions
+	// Create the subscriptions, whose deliveries carry the number of this activation
+	activation := c.activations.Add(1)
+	s.Activation.Store(activation)
 	handler := func(msg *transport.Msg) {
-		c.onRequest(msg, s)
+		c.onRequest(msg, s, activation)
 	}
 	prefixes := []string{
 		"", // bare - encoded as the `_` placeholder
@@ -415,8 +539,9 @@ func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 	var lastErr error
 	deactivated := false
 	c.subsLock.Lock()
+	c.subsActivated = false
 	for _, s := range c.subs.Values() {
-		if s.Manual && c.deployment != TESTING {
+		if c.isManual(s) {
 			continue
 		}
 		err := c.deactivateSub(s)
@@ -434,6 +559,7 @@ func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 
 // deactivateSub unsubscribes a single subscription with the transport. The caller must hold subsLock.
 func (c *Connector) deactivateSub(s *sub.Subscription) error {
+	s.Activation.Store(0)
 	var lastErr error
 	for _, sub := range s.Subs {
 		err := sub.Unsubscribe()
@@ -560,7 +686,12 @@ func (c *Connector) rejectRequest(msg *transport.Msg, s *sub.Subscription, rejec
 // handleRequest is called when an incoming HTTP request is received.
 // The message is dispatched to the appropriate web handler and the response is serialized and sent back to the response channel of the sender.
 func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err error) {
-	ctx := c.Lifetime()
+	// Requests on manual subscriptions can arrive during OnShutdown, after the runtime context is cancelled
+	root := c.runtime()
+	if c.isManual(s) {
+		root = c.Lifetime()
+	}
+	ctx := root
 	handlerStartTime := time.Now()
 
 	httpReq := msg.Request
@@ -682,8 +813,13 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	cancel()
 
 	if handlerErr != nil {
+		shutDown := root.Err() != nil && errors.Is(handlerErr, context.Canceled)
 		convertedErr := errors.Convert(handlerErr)
 		handlerErr = convertedErr
+		if shutDown && convertedErr.StatusCode == http.StatusInternalServerError {
+			// The microservice is shutting down
+			convertedErr.StatusCode = http.StatusServiceUnavailable
+		}
 		if convertedErr.Error() == "http: request body too large" || // https://go.dev/src/net/http/request.go#L1150
 			convertedErr.Error() == "http: POST too large" { // https://go.dev/src/net/http/request.go#L1240
 			convertedErr.StatusCode = http.StatusRequestEntityTooLarge
@@ -819,7 +955,8 @@ func (c *Connector) waitForSub() {
 	c.waitForSubCtx(context.Background())
 }
 
-// waitForSubCtx waits for the transport to confirm the subscription changes made so far, for no longer than ctx allows.
+// waitForSubCtx waits for the transport to confirm the subscription changes made so far, for no longer than ctx allows,
+// logging a failure.
 func (c *Connector) waitForSubCtx(ctx context.Context) {
 	err := c.transportConn.WaitForSub(ctx)
 	if err != nil && ctx.Err() == nil {

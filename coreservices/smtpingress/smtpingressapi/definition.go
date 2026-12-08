@@ -31,13 +31,14 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 184
+const Version = 185
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
 
 // Port is the TCP port to listen to.
 var Port = define.Config{ // MARKER: Port
+	Name:       "Port",
 	Value:      int(0),
 	Default:    "25",
 	Validation: "int [1,65535]",
@@ -46,6 +47,7 @@ var Port = define.Config{ // MARKER: Port
 
 // Enabled determines whether the email server is started.
 var Enabled = define.Config{ // MARKER: Enabled
+	Name:       "Enabled",
 	Value:      bool(false),
 	Default:    "true",
 	Validation: "bool",
@@ -54,6 +56,7 @@ var Enabled = define.Config{ // MARKER: Enabled
 
 // MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.
 var MaxSize = define.Config{ // MARKER: MaxSize
+	Name:       "MaxSize",
 	Value:      int(0),
 	Default:    "10",
 	Validation: "int [0,1024]",
@@ -62,6 +65,7 @@ var MaxSize = define.Config{ // MARKER: MaxSize
 
 // MaxClients controls how many client connections can be opened in parallel. Defaults to 128.
 var MaxClients = define.Config{ // MARKER: MaxClients
+	Name:       "MaxClients",
 	Value:      int(0),
 	Default:    "128",
 	Validation: "int [1,1024]",
@@ -70,6 +74,7 @@ var MaxClients = define.Config{ // MARKER: MaxClients
 
 // Workers controls how many workers process incoming mail. Defaults to 8.
 var Workers = define.Config{ // MARKER: Workers
+	Name:       "Workers",
 	Value:      int(0),
 	Default:    "8",
 	Validation: "int [1,1024]",
@@ -78,6 +83,7 @@ var Workers = define.Config{ // MARKER: Workers
 
 // OnIncomingEmail is triggered when a new email message is received.
 var OnIncomingEmail = define.OutboundEvent{ // MARKER: OnIncomingEmail
+	Name: "OnIncomingEmail",
 	Host: Hostname, Method: "POST", Route: ":417/on-incoming-email",
 	In: OnIncomingEmailIn{}, Out: OnIncomingEmailOut{},
 }

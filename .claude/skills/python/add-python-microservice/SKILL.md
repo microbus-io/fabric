@@ -114,11 +114,15 @@ if svc.Deployment() != connector.TESTING {
 }
 ```
 
-In `OnShutdown`, add this block (conventionally at the start, so the venv is released before any downstream resources the service shuts down later):
+In `OnShutdown`, add this block (conventionally at the start, so the venv is released before any downstream resources the service shuts down later). It takes the Python endpoints off the bus first, waiting for their calls in flight to complete, so that the venv does not close under them:
 
 ```go
 if svc.venv != nil {
-    err := svc.venv.Close(ctx)
+    err := svc.deactivatePythonSubs(ctx)
+    if err != nil {
+        svc.LogError(ctx, "Deactivating python subs", "error", err)
+    }
+    err = svc.venv.Close(ctx)
     if err != nil {
         svc.LogError(ctx, "Closing python venv failed", "error", err)
     }

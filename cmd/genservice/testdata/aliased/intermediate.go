@@ -86,14 +86,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: Wait
-		"Wait", svc.doWait,
+		aliasedapi.Wait.Name, svc.doWait,
 		sub.At(aliasedapi.Wait.Method, aliasedapi.Wait.Route),
 		sub.Description(`Wait waits within a fractional time budget.`),
 		sub.TimeBudget(1500*time.Millisecond),
 		sub.Function(aliasedapi.WaitIn{}, aliasedapi.WaitOut{}),
 	)
 	svc.Subscribe( // MARKER: Flow
-		"Flow", svc.doFlow,
+		aliasedapi.Flow.Name, svc.doFlow,
 		sub.At(aliasedapi.Flow.Method, aliasedapi.Flow.Route),
 		sub.Description(`Flow is a workflow whose input names a package that no other feature uses, which intermediate.go, referring to
 the workflow's In and Out only as api types, must not import.`),
@@ -101,14 +101,14 @@ the workflow's In and Out only as api types, must not import.`),
 	)
 	src.NewHook(svc).WithOptions(sub.TimeBudget(2 * time.Second)).OnTock(svc.OnTock) // MARKER: OnTock
 	svc.DescribeGauge("", `Lag is a gauge whose value is a duration.`)               // MARKER: Lag
-	svc.StartTicker("Tick", 90*time.Second, svc.Tick)                                // MARKER: Tick
+	svc.StartTicker(aliasedapi.Tick.Name, 90*time.Second, svc.Tick)                  // MARKER: Tick
 	svc.DefineConfig(                                                                // MARKER: Timeout
-		"Timeout",
+		aliasedapi.Timeout.Name,
 		cfg.Description(`Timeout is a duration config.`),
 		cfg.DefaultValue(`1s`),
 	)
 	svc.DefineConfig( // MARKER: Endpoint
-		"Endpoint",
+		aliasedapi.Endpoint.Name,
 		cfg.Description(`Endpoint is a struct config of a standard library type.`),
 		cfg.DefaultValue(`{}`),
 		cfg.Validator(func(ctx context.Context, value string) error {
@@ -195,19 +195,19 @@ func (svc *Intermediate) RecordLag(ctx context.Context, value time.Duration) (er
 
 // Timeout is a duration config.
 func (svc *Intermediate) Timeout() (value time.Duration) { // MARKER: Timeout
-	_val := svc.Config("Timeout")
+	_val := svc.Config(aliasedapi.Timeout.Name)
 	_dur, _ := time.ParseDuration(_val)
 	return _dur
 }
 
 // SetTimeout sets the value of the configuration property.
 func (svc *Intermediate) SetTimeout(value time.Duration) (err error) { // MARKER: Timeout
-	return svc.SetConfig("Timeout", value.String())
+	return svc.SetConfig(aliasedapi.Timeout.Name, value.String())
 }
 
 // Endpoint is a struct config of a standard library type.
 func (svc *Intermediate) Endpoint() (value url.URL) { // MARKER: Endpoint
-	_val := svc.Config("Endpoint")
+	_val := svc.Config(aliasedapi.Endpoint.Name)
 	_ = json.Unmarshal([]byte(_val), &value)
 	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
 	return value
@@ -219,5 +219,5 @@ func (svc *Intermediate) SetEndpoint(value url.URL) (err error) { // MARKER: End
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return svc.SetConfig("Endpoint", string(_data))
+	return svc.SetConfig(aliasedapi.Endpoint.Name, string(_data))
 }

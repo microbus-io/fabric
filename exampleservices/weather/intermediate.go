@@ -81,19 +81,19 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: LatLng
-		"LatLng", svc.doLatLng,
+		weatherapi.LatLng.Name, svc.doLatLng,
 		sub.At(weatherapi.LatLng.Method, weatherapi.LatLng.Route),
 		sub.Description(`LatLng geocodes a location name into its latitude and longitude coordinates.`),
 		sub.Function(weatherapi.LatLngIn{}, weatherapi.LatLngOut{}),
 	)
 	svc.Subscribe( // MARKER: Forecast
-		"Forecast", svc.doForecast,
+		weatherapi.Forecast.Name, svc.doForecast,
 		sub.At(weatherapi.Forecast.Method, weatherapi.Forecast.Route),
 		sub.Description(`Forecast returns the current weather forecast for a latitude/longitude coordinate.`),
 		sub.Function(weatherapi.ForecastIn{}, weatherapi.ForecastOut{}),
 	)
 	svc.Subscribe( // MARKER: Ask
-		"Ask", svc.doAsk,
+		weatherapi.Ask.Name, svc.doAsk,
 		sub.At(weatherapi.Ask.Method, weatherapi.Ask.Route),
 		sub.Description(`Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
 the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
@@ -101,13 +101,13 @@ than as a durable workflow, giving the tour one browser-clickable endpoint.`),
 		sub.Function(weatherapi.AskIn{}, weatherapi.AskOut{}),
 	)
 	svc.Subscribe( // MARKER: Answer
-		"Answer", svc.doAnswer,
+		weatherapi.Answer.Name, svc.doAnswer,
 		sub.At(weatherapi.Answer.Method, weatherapi.Answer.Route),
 		sub.Description(`Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.`),
 		sub.Task(weatherapi.AnswerIn{}, weatherapi.AnswerOut{}),
 	)
 	svc.Subscribe( // MARKER: AskAgent
-		"AskAgent", svc.doAskAgent,
+		weatherapi.AskAgent.Name, svc.doAskAgent,
 		sub.At(weatherapi.AskAgent.Method, weatherapi.AskAgent.Route),
 		sub.Description(`AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.`),
 		sub.Workflow(weatherapi.AskAgentIn{}, weatherapi.AskAgentOut{}),

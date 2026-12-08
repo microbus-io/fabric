@@ -38,6 +38,7 @@ const Description = `Weird is a gencreds fixture exercising every route shape.`
 
 // OnSomething is fired when something happens.
 var OnSomething = define.OutboundEvent{ // MARKER: OnSomething
+	Name: "OnSomething",
 	Host: Hostname, Method: "POST", Route: ":417/on-something",
 	In: OnSomethingIn{}, Out: OnSomethingOut{},
 }
@@ -54,6 +55,7 @@ type OnSomethingOut struct {
 
 // Plain is a baseline function on the safe trust segment.
 var Plain = define.Function{ // MARKER: Plain
+	Name: "Plain",
 	Host: Hostname, Method: "GET", Route: ":443/plain",
 	TimeBudget: "30s",
 	In:         PlainIn{}, Out: PlainOut{},
@@ -69,6 +71,7 @@ type PlainOut struct {
 
 // PathArg accepts a path argument.
 var PathArg = define.Function{ // MARKER: PathArg
+	Name: "PathArg",
 	Host: Hostname, Method: "GET", Route: ":443/path-arg/{id}",
 	In: PathArgIn{}, Out: PathArgOut{},
 }
@@ -83,6 +86,7 @@ type PathArgOut struct{}
 
 // GreedyArg accepts a greedy tail path argument.
 var GreedyArg = define.Function{ // MARKER: GreedyArg
+	Name: "GreedyArg",
 	Host: Hostname, Method: "GET", Route: ":443/greedy/{tail...}",
 	In: GreedyArgIn{}, Out: GreedyArgOut{},
 }
@@ -97,6 +101,7 @@ type GreedyArgOut struct{}
 
 // PeriodInPath has a period inside its path segment.
 var PeriodInPath = define.Function{ // MARKER: PeriodInPath
+	Name: "PeriodInPath",
 	Host: Hostname, Method: "GET", Route: ":888/openapi.json",
 	In: PeriodInPathIn{}, Out: PeriodInPathOut{},
 }
@@ -109,6 +114,7 @@ type PeriodInPathOut struct{}
 
 // AnyMethod accepts any HTTP method.
 var AnyMethod = define.Function{ // MARKER: AnyMethod
+	Name: "AnyMethod",
 	Host: Hostname, Method: "ANY", Route: ":443/any-method",
 	In: AnyMethodIn{}, Out: AnyMethodOut{},
 }
@@ -121,6 +127,7 @@ type AnyMethodOut struct{}
 
 // InternalPort is on the :444 internal port.
 var InternalPort = define.Function{ // MARKER: InternalPort
+	Name: "InternalPort",
 	Host: Hostname, Method: "POST", Route: ":444/internal",
 	In: InternalPortIn{}, Out: InternalPortOut{},
 }
@@ -133,6 +140,7 @@ type InternalPortOut struct{}
 
 // TrustRoot is the trust-root :666 endpoint.
 var TrustRoot = define.Function{ // MARKER: TrustRoot
+	Name: "TrustRoot",
 	Host: Hostname, Method: "POST", Route: ":666/dangerous",
 	In: TrustRootIn{}, Out: TrustRootOut{},
 }
@@ -147,6 +155,7 @@ type TrustRootOut struct{}
 
 // SlashHostRoot has route "//root".
 var SlashHostRoot = define.Function{ // MARKER: SlashHostRoot
+	Name: "SlashHostRoot",
 	Host: Hostname, Method: "ANY", Route: "//root",
 	In: SlashHostRootIn{}, Out: SlashHostRootOut{},
 }
@@ -159,6 +168,7 @@ type SlashHostRootOut struct{}
 
 // SlashHostPort has route "//alt.host:0/alt-path".
 var SlashHostPort = define.Function{ // MARKER: SlashHostPort
+	Name: "SlashHostPort",
 	Host: Hostname, Method: "GET", Route: "//alt.host:0/alt-path",
 	In: SlashHostPortIn{}, Out: SlashHostPortOut{},
 }
@@ -171,6 +181,7 @@ type SlashHostPortOut struct{}
 
 // SlashHostPathArg has route "//alt.host/items/{id}".
 var SlashHostPathArg = define.Function{ // MARKER: SlashHostPathArg
+	Name: "SlashHostPathArg",
 	Host: Hostname, Method: "GET", Route: "//alt.host/items/{id}",
 	In: SlashHostPathArgIn{}, Out: SlashHostPathArgOut{},
 }
@@ -185,6 +196,7 @@ type SlashHostPathArgOut struct{}
 
 // SpecialHostRoute has route "//my$.xml/lookup" - URL-special character in the hostname segment.
 var SpecialHostRoute = define.Function{ // MARKER: SpecialHostRoute
+	Name: "SpecialHostRoute",
 	Host: Hostname, Method: "GET", Route: "//my$.xml/lookup",
 	In: SpecialHostRouteIn{}, Out: SpecialHostRouteOut{},
 }
@@ -197,6 +209,7 @@ type SpecialHostRouteOut struct{}
 
 // UpperCasePath has route ":443/UPPERCASE.xml" - uppercase path segment with a period.
 var UpperCasePath = define.Function{ // MARKER: UpperCasePath
+	Name: "UpperCasePath",
 	Host: Hostname, Method: "GET", Route: ":443/UPPERCASE.xml",
 	In: UpperCasePathIn{}, Out: UpperCasePathOut{},
 }

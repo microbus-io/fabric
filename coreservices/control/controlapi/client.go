@@ -425,7 +425,7 @@ func (c Hook) OnNewSubs(handler func(ctx context.Context) (err error)) (unsub fu
 			return err
 		}) // No trace
 	}
-	const name = "OnNewSubs"
+	name := OnNewSubs.Name
 	path := httpx.JoinHostAndPath(c.host, OnNewSubs.Route)
 	subOpts := append([]sub.Option{
 		sub.At(OnNewSubs.Method, path),

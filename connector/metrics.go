@@ -267,7 +267,7 @@ func (c *Connector) observeMetricsJustInTime(ctx context.Context) error {
 		return nil
 	}
 
-	c.pendingOps.Add(1)
+	c.lifetimeOps.Add(1)
 	startTime := time.Now()
 
 	// Call the callback function
@@ -284,7 +284,7 @@ func (c *Connector) observeMetricsJustInTime(ctx context.Context) error {
 		}
 	}
 	dur := time.Since(startTime)
-	c.pendingOps.Add(-1)
+	c.lifetimeOps.Add(-1)
 	_ = c.RecordHistogram(
 		ctx,
 		"microbus_callback_duration_seconds",

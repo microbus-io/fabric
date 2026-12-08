@@ -76,31 +76,31 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	})
 
 	svc.Subscribe( // MARKER: AddPet
-		"AddPet", svc.doAddPet,
+		petstoreapi.AddPet.Name, svc.doAddPet,
 		sub.At(petstoreapi.AddPet.Method, petstoreapi.AddPet.Route),
 		sub.Description(`AddPet adds a new pet to the store.`),
 		sub.Function(petstoreapi.AddPetIn{}, petstoreapi.AddPetOut{}),
 	)
 	svc.Subscribe( // MARKER: GetPetById
-		"GetPetById", svc.doGetPetById,
+		petstoreapi.GetPetById.Name, svc.doGetPetById,
 		sub.At(petstoreapi.GetPetById.Method, petstoreapi.GetPetById.Route),
 		sub.Description(`GetPetById returns a single pet.`),
 		sub.Function(petstoreapi.GetPetByIdIn{}, petstoreapi.GetPetByIdOut{}),
 	)
 	svc.Subscribe( // MARKER: UploadFile
-		"UploadFile", svc.UploadFile,
+		petstoreapi.UploadFile.Name, svc.UploadFile,
 		sub.At(petstoreapi.UploadFile.Method, petstoreapi.UploadFile.Route),
 		sub.Description(`UploadFile uploads an image of the pet.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: RemoteBaseURL
-		"RemoteBaseURL",
+		petstoreapi.RemoteBaseURL.Name,
 		cfg.Description(`RemoteBaseURL is the base URL of the remote Swagger Petstore API.`),
 		cfg.DefaultValue(`https://petstore3.swagger.io/api/v3`),
 		cfg.Validation(`url`),
 	)
 	svc.DefineConfig( // MARKER: BearerToken
-		"BearerToken",
+		petstoreapi.BearerToken.Name,
 		cfg.Description(`BearerToken is the OAuth2 bearer token presented to the remote Swagger Petstore API.`),
 		cfg.Secret(),
 	)
@@ -165,20 +165,20 @@ func (svc *Intermediate) doGetPetById(w http.ResponseWriter, r *http.Request) (e
 
 // RemoteBaseURL is the base URL of the remote Swagger Petstore API.
 func (svc *Intermediate) RemoteBaseURL() (value string) { // MARKER: RemoteBaseURL
-	return svc.Config("RemoteBaseURL")
+	return svc.Config(petstoreapi.RemoteBaseURL.Name)
 }
 
 // SetRemoteBaseURL sets the value of the configuration property.
 func (svc *Intermediate) SetRemoteBaseURL(value string) (err error) { // MARKER: RemoteBaseURL
-	return svc.SetConfig("RemoteBaseURL", value)
+	return svc.SetConfig(petstoreapi.RemoteBaseURL.Name, value)
 }
 
 // BearerToken is the OAuth2 bearer token presented to the remote Swagger Petstore API.
 func (svc *Intermediate) BearerToken() (value string) { // MARKER: BearerToken
-	return svc.Config("BearerToken")
+	return svc.Config(petstoreapi.BearerToken.Name)
 }
 
 // SetBearerToken sets the value of the configuration property.
 func (svc *Intermediate) SetBearerToken(value string) (err error) { // MARKER: BearerToken
-	return svc.SetConfig("BearerToken", value)
+	return svc.SetConfig(petstoreapi.BearerToken.Name, value)
 }

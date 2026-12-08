@@ -43,6 +43,7 @@ Run the `add-function` skill, with these overrides applied as you reach each of 
 
   ```go
   var MyFunction = define.Function{ // MARKER: MyFunction
+      Name: "MyFunction",
       Host: Hostname, Method: "ANY", Route: "/my-function",
       Manual: true, Tags: []string{"python"},
       In: MyFunctionIn{}, Out: MyFunctionOut{},
