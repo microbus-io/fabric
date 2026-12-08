@@ -43,6 +43,7 @@ import (
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/keystore"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 
@@ -1654,7 +1655,8 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 }
 
 // TestHTTPIngress_DownstreamTimeoutIs504 verifies that a time budget that runs out behind the ingress is answered with
-// a 504, whether the ingress's own budget ran out or a microservice returned a 408.
+// a 504, whether the ingress's own budget ran out or a microservice returned one that ran out further down, and that a
+// 408 a microservice returns as its own answer passes through.
 func TestHTTPIngress_DownstreamTimeoutIs504(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -1682,16 +1684,27 @@ func TestHTTPIngress_DownstreamTimeoutIs504(t *testing.T) {
 			c.Subscribe("Timeout", func(w http.ResponseWriter, r *http.Request) error {
 				return errors.New("timeout", http.StatusRequestTimeout)
 			}, sub.At("GET", "/timeout"), sub.Web())
+			c.Subscribe("Relay", func(w http.ResponseWriter, r *http.Request) error {
+				_, err := c.Request(r.Context(),
+					pub.GET("https://timeout.example/slow"),
+					pub.Timeout(100*time.Millisecond),
+				)
+				return errors.Trace(err)
+			}, sub.At("GET", "/relay"), sub.Web())
 			return nil
 		}),
 	)
 	app.RunInTest(t)
 
-	for _, path := range []string{"/slow", "/timeout"} {
+	for path, statusCode := range map[string]int{
+		"/slow":    http.StatusGatewayTimeout,
+		"/relay":   http.StatusGatewayTimeout,
+		"/timeout": http.StatusRequestTimeout,
+	} {
 		res, err := http.Get("http://127.0.0.1:" + port + "/timeout.example" + path)
 		if assert.NoError(err) {
 			res.Body.Close()
-			assert.Equal(http.StatusGatewayTimeout, res.StatusCode, path)
+			assert.Equal(statusCode, res.StatusCode, path)
 		}
 	}
 }

@@ -52,8 +52,8 @@ type stressFaults struct {
 // errAckTimeout and errAnswerTimeout are the errors a sender sees when a request is not acked in time, and when it is
 // acked but not answered in time.
 var (
-	errAckTimeout    = errors.New("ack timeout", http.StatusNotFound)
-	errAnswerTimeout = errors.New("timeout", http.StatusRequestTimeout)
+	errAckTimeout    = errors.New("ack timeout", http.StatusNotFound, "[ack_timeout]")
+	errAnswerTimeout = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]")
 )
 
 // stressTransport is the dlru.Service of a stress replica. It injects faults into the cache's traffic and can cut

@@ -78,7 +78,7 @@ func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.R
 func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq[*pub.Response] {
 	// Check if there's enough time budget
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.networkRoundtrip {
-		err := errors.New("timeout", http.StatusRequestTimeout, c.Span(ctx).TraceID())
+		err := errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
 	}
 
@@ -86,7 +86,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	inboundFrame := frame.Of(ctx)
 	depth := inboundFrame.CallDepth()
 	if depth >= c.maxCallDepth {
-		err := errors.New("call depth overflow", http.StatusLoopDetected, c.Span(ctx).TraceID())
+		err := errors.New("call depth overflow", http.StatusLoopDetected, "[loop_detected]", c.Span(ctx).TraceID())
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
 	}
 
@@ -172,7 +172,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 			return rr
 		}
 		res, err := firstResponse(queue).Get()
-		if lastKnownLocality != "" && isAckTimeout(err) {
+		if lastKnownLocality != "" && errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
 			// No responder at the localized URL so retry at the original URL
 			c.localResponder.Delete(localityCacheKey)
 			lastKnownLocality = ""
@@ -201,11 +201,6 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 
 	// Return the iterator
 	return queue
-}
-
-// isAckTimeout reports whether err is the 404 that a unicast request raises when no responder acks it.
-func isAckTimeout(err error) bool {
-	return errors.StatusCode(err) == http.StatusNotFound && strings.Contains(err.Error(), "ack timeout")
 }
 
 // makeRequest makes an HTTP request over NATS, then awaits and pushes the responses to the output channel.
@@ -247,7 +242,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	if deadlineOK {
 		timeout = time.Until(deadline)
 		if timeout <= c.networkRoundtrip {
-			err = errors.New("timeout", http.StatusRequestTimeout, c.Span(ctx).TraceID())
+			err = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
 			return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
 		}
 	}
@@ -546,6 +541,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				err = errors.New(
 					"timeout: %s", req.Canonical(),
 					http.StatusRequestTimeout,
+					"[time_budget]",
 					c.Span(ctx).TraceID(),
 				)
 				soloResponse = pub.NewErrorResponse(err)
@@ -605,6 +601,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 						err = errors.New(
 							"ack timeout: %s", req.Canonical(),
 							http.StatusNotFound,
+							"[ack_timeout]",
 							c.Span(ctx).TraceID(),
 						)
 						soloResponse = pub.NewErrorResponse(err)
@@ -657,6 +654,7 @@ func decodeResponseError(body io.Reader, canonical string, traceID string) error
 		return errors.New("unparsable error response: %s", canonical, http.StatusInternalServerError, traceID)
 	}
 	envelope.Err.Trace = traceID
+	envelope.Err.Hop++
 	if envelope.Err.StatusCode == 0 {
 		envelope.Err.StatusCode = http.StatusInternalServerError
 	}

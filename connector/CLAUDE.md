@@ -194,7 +194,7 @@ Call depth is propagated similarly, incremented by `Publish` on each outbound ho
 
 `makeRequest` waits up to `ackTimeout` (defaulting to the transport's measured latency) for any responder to ack. If no ack arrives:
 
-- For unicast: synthesize a `404 Not Found` "ack timeout" error.
+- For unicast: synthesize a `404 Not Found` "ack timeout" error, with the fault code `ack_timeout`.
 - For multicast: assume zero responders matched, drop the known-responders cache entry, return cleanly with no responses.
 
 When the ack timer fires, the messages already in the request's channel are handled before the timer is acted on.
@@ -207,6 +207,45 @@ before the timer starts, and losing that draw failed an acked unicast with a 404
 no responses. The 10ms short-circuit ack timeout made it likely under `-race` with the suite's parallel tests.
 
 In LOCAL deployment only, if the ack timer fires after `8 * ackTimeout` of wall time the timer is reset once and a debug log is emitted. This is a safety net for long pauses that aren't reflective of a missing responder - most obviously a developer paused in a debugger. The threshold is not exposed; LOCAL is the gating signal.
+
+### Fault codes and hops mark the errors the connector raises
+
+A status code cannot say why an error was raised, or where: a `404` is a missing record or a request that no
+responder acked, and a `408` is a time budget that ran out or a handler's own answer. So the connector marks the
+errors it raises with a fault code (`errors.FaultCode`):
+
+- `ack_timeout`, the `404` of a unicast that no responder acked, raised by `makeRequest`.
+- `time_budget`, the `408` of a time budget that ran out: one too small to send a request (`Publish`,
+  `makeRequest`) or to serve it (`handleRequest`), and one that ran out while awaiting the response. The key stores
+  raise it too, when the context is done while a request waits for keys.
+- `loop_detected`, the `508` of a call depth overflow.
+- `transfer_expired`, the `408` of a fragment that finds no transfer to join, of a request or of a response.
+
+The fault code survives wrapping and the bus, so it says what failed wherever the error arrives, but not where. The
+hop says where (`errors.Hop`). It counts the replies that carried the error back to a caller: `decodeResponseError`
+increments it on every error it decodes from a reply, so hop 0 is an error raised in this process, hop 1 one raised by
+the responder of the request, its handler or its connector, and more is one passed up from further down. An error
+carried any other way keeps its hop, such as a subgraph's error that a task reads from the flow state in its request:
+the task did not call the process the error came from, so its hop is never checked there. A caller that acts on a
+failure of its own request checks both: the locality
+fallback, `refreshConfig`, the distributed cache's load from an owner and the foreman's dispatch retry take
+`ack_timeout` only at hop 0, while the HTTP ingress answers a `408` marked `time_budget` or `transfer_expired` with a
+`504` at any hop.
+
+The codes are written out as strings where they are raised and where they are checked, with no constants. They are
+values on the wire, which code that does not import the connector, such as Dwarf's, matches as strings too, and a
+raise site has to write the code in brackets anyway. Each check is a single expression,
+`errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0`, so it is not wrapped in a helper either.
+
+The hop is counted where the error is decoded, not where it is sent, so the receiver does not depend on the sender
+having counted: a responder that sends no hop, such as one on an older release, still decodes at hop 1. Counting where
+the error is sent would also need a copy of it, since a handler may return a shared error, such as a package-level
+variable, that an increment in place would change for every request that returns it. A decoded hop is not checked: a
+responder that sent a negative one could make its error read as raised in this process, and responders are trusted
+not to, as they are trusted with the rest of the error.
+
+The configurator's `503` in `refreshConfig` wraps the ack timeout and inherits its fault code: the status says that
+the microservice cannot start, and the fault code why.
 
 ### Multicast known-responders cache
 
@@ -330,11 +369,11 @@ A connector with `locality = "us-west-b-1"` subscribes its handlers to *several*
 
 NATS itself does not pick the "most specific" slot - it only queue-group-dispatches within whichever slot the publisher addresses. The narrowing happens publisher-side, driven by a response header. Every responder stamps its own locality on the response (`frame.Of(res).Locality()` carries the hyphen-form). `Publish` reads that header, walks segment-by-segment to find the longest common prefix between the caller's locality and the responder's, and caches that prefix in a `localResponder` LRU keyed by canonical URL (sans query). Subsequent unicasts wrap the cached prefix in slot form and inject it as a single hostname segment before publishing (e.g. `https://example.com/foo` becomes `https://loc-us-west.example.com/foo`). If a locality-prefixed request times out waiting for an ack (the slot has no responders), `Publish` falls back to the original URL once and clears the cache entry. Over a few requests the publisher converges on the most specific slot whose subscribers actually answer.
 
-Only an ack timeout triggers the fallback. A `404` returned by a handler is the handler's answer, and retrying it
-would run the handler a second time, repeating whatever it did. `isAckTimeout` recognizes the ack timeout by its
-`404` status and its `ack timeout` text, as the foreman does. The test is not exact: an ack timeout that the handler
-itself ran into on a downstream call, and returned, arrives with the same status and text, so it also triggers the
-fallback, though the handler ran.
+Only an ack timeout of the request itself triggers the fallback. A `404` returned by a handler is the handler's
+answer, and retrying it would run the handler a second time, repeating whatever it did. `Publish` recognizes the ack
+timeout by its `ack_timeout` fault code at hop 0, as the foreman does. An ack timeout that the handler ran into on a
+downstream call of its own, and returned, arrives at hop 1 or more, and is returned as it is
+(`TestConnector_LocalityNoRetryOnHandlerAckTimeout`).
 
 A request whose host already carries a slot skips locality optimization: an instance ID (`https://id-<id>.host/...`)
 pins a specific replica, and an explicit locality is the caller's choice. An `id-` segment takes precedence over a

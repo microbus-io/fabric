@@ -609,7 +609,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	// Fail fast if the budget is too small
 	budgetExhausted := budget <= c.networkRoundtrip
 	if budgetExhausted {
-		handlerErr = errors.New("timeout", http.StatusRequestTimeout)
+		handlerErr = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]")
 	}
 
 	// Integrate fragments together

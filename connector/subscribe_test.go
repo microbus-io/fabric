@@ -1067,6 +1067,8 @@ func TestConnector_SubscriptionTimeBudgetReject(t *testing.T) {
 
 	assert.Error(err)
 	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(1, errors.Hop(err))
 	assert.True(elapsed < 2*time.Second,
 		"caller must fail fast on a rejected budget, not block until pub.Timeout (%v); took %v",
 		callerTimeout, elapsed)

@@ -112,6 +112,7 @@ func TestForemanIntegration(t *testing.T) {
 	const host = "inttest.flows"
 
 	var retryAttempts atomic.Int32
+	var relayAttempts atomic.Int32
 	gateEntered := make(chan struct{}, 1)
 	gateRelease := make(chan struct{})
 
@@ -267,6 +268,27 @@ func TestForemanIntegration(t *testing.T) {
 			g.AddTransition("Gone", workflow.End)
 			return g
 		})
+
+		// Downstream ack timeout: Rl -> END, where Rl runs and returns the ack timeout of a call of its own to a host no
+		// microservice serves. The task ran, so the foreman must fail the step rather than retry it.
+		subscribeGraph(c, "RelayGraph", ":428/relay", func() *workflow.Graph {
+			g := workflow.NewGraph("Relay")
+			g.SetURL("Rl", host+":428/rl")
+			g.AddTransition("Rl", workflow.End)
+			return g
+		})
+		subscribeTask(c, "Rl", ":428/rl", func(f *workflow.Flow) error {
+			relayAttempts.Add(1)
+			_, err := c.Request(context.Background(), pub.GET("https://absent.host/relay"))
+			return errors.Trace(err)
+		})
+
+		// Graph dependency: the graph endpoint fails with the ack timeout of a call of its own, which is a missing
+		// dependency rather than a missing graph
+		c.Subscribe("DependentGraph", func(w http.ResponseWriter, r *http.Request) error {
+			_, err := c.Request(r.Context(), pub.GET("https://absent.host/graph"))
+			return errors.Trace(err)
+		}, sub.At("GET", ":428/dependent-graph"), sub.Workflow(struct{}{}, struct{}{}))
 
 		// Spawn failure: SF subgraphs a workflow on a host no microservice serves, so the child cannot start and
 		// flow.Subgraph hands the error back to the task, which records its status code.
@@ -562,6 +584,24 @@ func TestForemanIntegration(t *testing.T) {
 			}
 		}
 		assert.True(maxAttempt >= 1, "expected at least one ack-timeout retry, got max attempt %d", maxAttempt)
+	})
+
+	t.Run("downstream_ack_timeout_is_not_retried", func(t *testing.T) {
+		assert := testarossa.For(t)
+		out, err := client.Run(ctx, host+":428/relay", nil, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		// The task ran and returned the ack timeout of its own downstream call, at hop 1, which the foreman does not
+		// take for an ack timeout of its dispatch
+		assert.Equal(workflow.StatusFailed, out.Status)
+		assert.Equal(int32(1), relayAttempts.Load())
+	})
+
+	t.Run("graph_dependency_ack_timeout_is_unavailable", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, err := client.Create(ctx, host+":428/dependent-graph", nil, nil)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
 	})
 
 	t.Run("continue_builds_on_the_given_flow", func(t *testing.T) {

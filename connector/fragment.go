@@ -51,7 +51,7 @@ func (c *Connector) defragRequest(r *http.Request) (integrated *http.Request, er
 	d, ok := c.requestDefrags.defragger(key)
 	if !ok {
 		// Reject if no live entry (never admitted, or already swept)
-		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout)
+		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
 	}
 	integrated, err = c.addRequestFragment(key, d, r)
 	return integrated, errors.Trace(err)
@@ -94,7 +94,7 @@ func (c *Connector) defragResponse(r *http.Response) (integrated *http.Response,
 
 	d, ok := c.responseDefrags.defragger(key)
 	if !ok {
-		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout)
+		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
 	}
 	integrated, err = c.addResponseFragment(key, d, r)
 	return integrated, errors.Trace(err)

@@ -265,7 +265,7 @@ func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error
 			pub.POST("https://configurator.core:888/values"),
 			pub.Body(req),
 		)
-		if isAckTimeout(err) {
+		if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
 			return errors.New("no response from configurator", err, http.StatusServiceUnavailable)
 		}
 		if err != nil {

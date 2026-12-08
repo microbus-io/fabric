@@ -539,7 +539,7 @@ func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (va
 func (c *Cache) loadFrom(ctx context.Context, owner string, q url.Values) (value []byte, ok bool, err error) {
 	res, err := c.svc.Request(ctx, pub.GET(c.ownerURL(owner)+"/one?"+q.Encode()))
 	if err != nil {
-		if errors.StatusCode(err) == http.StatusNotFound {
+		if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
 			c.triggerDiscover()
 			return nil, false, nil
 		}

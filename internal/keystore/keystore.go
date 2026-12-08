@@ -154,7 +154,7 @@ func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519
 		}
 		// Both may be ready at once, and the context takes precedence
 		if ctx.Err() != nil {
-			return nil, errors.Trace(ctx.Err(), http.StatusRequestTimeout)
+			return nil, errors.Trace(ctx.Err(), http.StatusRequestTimeout, "[time_budget]")
 		}
 	}
 

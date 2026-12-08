@@ -406,7 +406,7 @@ if count == 0 {
 }
 ```
 
-`errors.New` supports `fmt`-style formatting, `slog` name=value properties, HTTP status codes as unpaired arguments, and error wrapping (unpaired error argument, equivalent to `%w`). All can be combined:
+`errors.New` supports `fmt`-style formatting, `slog` name=value properties, HTTP status codes as unpaired arguments, a fault code as an unpaired string in square brackets, and error wrapping (unpaired error argument, equivalent to `%w`). All can be combined:
 
 ```go
 file, err := os.Open(fileName)
@@ -414,10 +414,16 @@ if err != nil {
 	return errors.New("failed to open file '%s'", fileName,
 		"fileName", fileName,
 		http.StatusBadRequest,
+		"[file_not_opened]",
 		err,
 	)
 }
 ```
+
+A fault code names the cause of an error independent of its status code, so that a caller can act on the cause
+without parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
+external clients outside `LOCAL` and `TESTING`. The framework marks the errors it raises with fault codes of its own:
+`ack_timeout`, `time_budget`, `loop_detected` and `transfer_expired`.
 
 ### Caching
 

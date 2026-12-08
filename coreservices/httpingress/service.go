@@ -791,9 +791,14 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 	return errors.Trace(err)
 }
 
-// gatewayTimeout returns a 408, a time budget that ran out behind the ingress, as a 504, and any other error as is.
+// gatewayTimeout returns a 408 that the framework raised when a time budget or a transfer ran out behind the ingress as
+// a 504, and any other error as is.
 func gatewayTimeout(err error) error {
-	if errors.StatusCode(err) == http.StatusRequestTimeout {
+	if errors.StatusCode(err) != http.StatusRequestTimeout {
+		return err
+	}
+	switch errors.FaultCode(err) {
+	case "time_budget", "transfer_expired":
 		return errors.Trace(err, http.StatusGatewayTimeout)
 	}
 	return err

@@ -29,8 +29,8 @@ import (
 const ackTimeoutRetryProbes = 8
 
 // LoadGraph fetches a workflow graph by issuing a GET to its URL over the bus and decoding the
-// {"graph": ...} wrapper the workflow endpoint serves. An ack-timeout (no microservice answers the URL) is a 503,
-// and a 404 returned by the endpoint means no such graph. Implements engine.Host.
+// {"graph": ...} wrapper the workflow endpoint serves. An ack-timeout, of the URL or of a call the endpoint made, is a
+// 503, and any other 404 returned by the endpoint means no such graph. Implements engine.Host.
 func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflow.Graph, error) {
 	u := workflowURL
 	if !strings.Contains(u, "://") {
@@ -38,7 +38,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	}
 	httpRes, err := svc.Request(ctx, pub.Method("GET"), pub.URL(u))
 	if err != nil {
-		if isAckTimeout(err) {
+		if errors.FaultCode(err) == "ack_timeout" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)
 		}
 		if errors.StatusCode(err) == http.StatusNotFound {
@@ -105,7 +105,7 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 		// with a 503 after N probes instead of looping. The ack-timeout is recorded either way: "retry" while
 		// re-probing, "giveup" when the horizon is spent (the alertable "a microservice is missing" signal). The
 		// engine cannot emit this - it never sees the ack-timeout.
-		if isAckTimeout(err) {
+		if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
 			if retryHorizon > 0 {
 				yield, err := flow.Retry(retryHorizon/ackTimeoutRetryProbes, 1.0, 0, retryHorizon)
 				if err != nil {
@@ -130,13 +130,6 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 		return errors.Trace(err)
 	}
 	return nil
-}
-
-// isAckTimeout reports whether err is a unicast ack-timeout: the 404 the connector raises when no
-// microservice acks the task dispatch (no responder), as distinct from a 404 returned by a task that
-// did run. The connector phrases the ack-timeout error as "ack timeout: <canonical>".
-func isAckTimeout(err error) bool {
-	return errors.StatusCode(err) == http.StatusNotFound && strings.Contains(err.Error(), "ack timeout")
 }
 
 // mintActorToken mints a fresh access token from the actor claims carried in the flow's baggage (captured

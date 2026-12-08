@@ -522,5 +522,7 @@ func TestConnector_DefragExpiredTransferReachesCaller(t *testing.T) {
 	if assert.Error(err) {
 		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
 		assert.Contains(err.Error(), "unknown or expired transfer")
+		assert.Equal("transfer_expired", errors.FaultCode(err))
+		assert.Equal(1, errors.Hop(err))
 	}
 }

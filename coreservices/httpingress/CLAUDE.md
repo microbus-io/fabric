@@ -333,17 +333,20 @@ failed, and `ERROR` marks a failure of the ingress itself.
 
 ### A time budget that runs out behind the ingress is a `504`
 
-On the bus, a `408` means that a time budget ran out: the ingress's own `TimeBudget`, or a microservice's further in.
-To an external client, a `408` means that the server did not receive the complete request in time, which is the
-client's doing, and RFC 9110 lets the client send the request again. So the ingress answers a `408` from the bus, or
-from the token exchange's wait for keys, with a `504`, as a gateway whose upstream did not answer in time
+On the bus, the framework raises a `408` when a time budget runs out, the ingress's own `TimeBudget` or a
+microservice's further in, and when a fragmented transfer expires between two microservices. To an external client,
+a `408` means that the server did not receive the complete request in time, which is the client's doing, and RFC 9110
+lets the client send the request again. So the ingress answers a `408` that carries the framework's fault code
+`time_budget` or `transfer_expired` with a `504`, as a gateway whose upstream did not answer in time
 (`gatewayTimeout`, `TestHTTPIngress_DownstreamTimeoutIs504`), and leaves the `408` for a request the client was slow
-to send. As a 5xx, the `504` forces the trace, which covers the one timeout that no microservice forces: a
-microservice that ignores its context and answers after the ingress has given up.
+to send. That covers the token exchange's wait for keys too. As a 5xx, the `504` forces the trace, which covers the one
+timeout that no microservice forces: a microservice that ignores its context and answers after the ingress has given
+up.
 
-Only an error is translated. A `408` that a handler writes and returns `nil` reaches the ingress as a response, and
-passes through as the handler's own answer to the client. A `408` that a handler returns as an error cannot be told
-from a time budget that ran out, so it becomes a `504` too.
+The fault code is what tells the two apart, at any hop: it survives wrapping, so a handler that passes on a time
+budget that ran out further down passes on its fault code too, and its `408` becomes a `504`. A `408` that a handler
+returns as its own answer, whether as an error without either fault code or as a response it writes, passes through to
+the client.
 
 ### The body is read before the time budget starts
 

@@ -46,15 +46,18 @@ func TestConnector_DecodeResponseError(t *testing.T) {
 	for _, test := range []struct {
 		body io.Reader
 		code int
+		hop  int
 	}{
-		{body: nil, code: http.StatusInternalServerError},
-		{body: strings.NewReader("{}"), code: http.StatusInternalServerError},
-		{body: strings.NewReader(`{"err":{"error":"failure"}}`), code: http.StatusInternalServerError},
-		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":409}}`), code: http.StatusConflict},
+		{body: nil, code: http.StatusInternalServerError, hop: 0},
+		{body: strings.NewReader("{}"), code: http.StatusInternalServerError, hop: 0},
+		{body: strings.NewReader(`{"err":{"error":"failure"}}`), code: http.StatusInternalServerError, hop: 1},
+		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":409}}`), code: http.StatusConflict, hop: 1},
+		{body: strings.NewReader(`{"err":{"error":"failure","hop":2}}`), code: http.StatusInternalServerError, hop: 3},
 	} {
 		err := errors.Convert(decodeResponseError(test.body, "GET /example", traceID))
 		assert.Equal(test.code, err.StatusCode)
 		assert.Equal(traceID, err.Trace)
+		assert.Equal(test.hop, err.Hop)
 	}
 }
 
@@ -975,6 +978,8 @@ func TestConnector_CallDepth(t *testing.T) {
 			_, err := con.GET(r.Context(), "https://call.depth.connector/next?step="+strconv.Itoa(step+1))
 			assert.Error(err)
 			assert.Contains(err.Error(), "call depth overflow")
+			assert.Equal("loop_detected", errors.FaultCode(err))
+			assert.Equal(con.maxCallDepth-step, errors.Hop(err))
 			return errors.Trace(err)
 		},
 		sub.At("GET", "next"),
@@ -989,6 +994,8 @@ func TestConnector_CallDepth(t *testing.T) {
 	_, err = con.GET(ctx, "https://call.depth.connector/next?step=1")
 	assert.Error(err)
 	assert.Contains(err.Error(), "call depth overflow")
+	assert.Equal("loop_detected", errors.FaultCode(err))
+	assert.Equal(con.maxCallDepth, errors.Hop(err))
 	assert.Equal(con.maxCallDepth, depth)
 }
 
@@ -1028,6 +1035,7 @@ func TestConnector_TimeoutDrawdown(t *testing.T) {
 	)
 	assert.Error(err)
 	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("time_budget", errors.FaultCode(err))
 	d := int(depth.Load())
 	assert.True(d >= 7 && d <= 8, "%d", d)
 }
@@ -1101,6 +1109,8 @@ func TestConnector_TimeoutNotFound(t *testing.T) {
 	dur = time.Since(t0)
 	assert.Error(err)
 	assert.Equal(http.StatusNotFound, errors.Convert(err).StatusCode)
+	assert.Equal("ack_timeout", errors.FaultCode(err))
+	assert.Equal(0, errors.Hop(err))
 	assert.True(dur >= con.ackTimeout && dur < con.ackTimeout+time.Second)
 }
 
@@ -1406,6 +1416,8 @@ func TestConnector_MulticastPartialTimeout(t *testing.T) {
 			respondedOK++
 		} else {
 			assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
+			assert.Equal("time_budget", errors.FaultCode(err))
+			assert.Equal(0, errors.Hop(err))
 			respondedErr++
 		}
 	}
@@ -2722,6 +2734,61 @@ func TestConnector_LocalityNoRetryOnHandlerNotFound(t *testing.T) {
 	assert.Equal("us-west-dc2-az1", locality)
 }
 
+func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	// Create the microservices
+	alpha := New("alpha.locality.no.retry.ack.timeout.connector")
+	alpha.SetLocality("az1.dc2.west.us")
+
+	betaHost := "beta.locality.no.retry.ack.timeout.connector"
+	beta := New(betaHost)
+	beta.SetLocality("az1.dc2.west.us")
+
+	var mux sync.Mutex
+	var hosts []string
+	beta.Subscribe("Relay",
+		func(w http.ResponseWriter, r *http.Request) error {
+			mux.Lock()
+			hosts = append(hosts, r.Host)
+			mux.Unlock()
+			_, err := beta.GET(r.Context(), "https://nowhere.locality.no.retry.ack.timeout.connector/x")
+			assert.Equal("ack_timeout", errors.FaultCode(err))
+			assert.Equal(0, errors.Hop(err))
+			return errors.Trace(err)
+		},
+		sub.At("GET", "relay"),
+		sub.Web(),
+	)
+
+	// Startup the microservices
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+
+	// Prime the locality cache so the first attempt is addressed to the locality slot
+	cacheKey := "https://" + betaHost + "/relay"
+	alpha.localResponder.Store(cacheKey, "us-west-dc2-az1")
+
+	// The ack timeout of the handler's own downstream call is its answer, so it is returned without a retry
+	_, err = alpha.GET(ctx, "https://"+betaHost+"/relay")
+	assert.Error(err)
+	assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+	assert.Equal("ack_timeout", errors.FaultCode(err))
+	assert.Equal(1, errors.Hop(err))
+	mux.Lock()
+	if assert.Equal(1, len(hosts)) {
+		assert.True(strings.HasPrefix(hosts[0], "loc-us-west-dc2-az1."), "%s", hosts[0])
+	}
+	mux.Unlock()
+}
+
 func TestConnector_LocalityRetryIndependentBody(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -2900,5 +2967,6 @@ func TestConnector_MakeRequestExpiredDeadline(t *testing.T) {
 		cancel()
 		assert.Nil(res)
 		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err), "remaining %v", remaining)
+		assert.Equal("time_budget", errors.FaultCode(err), "remaining %v", remaining)
 	}
 }
