@@ -51,6 +51,18 @@ var (
 	_ configuratorapi.Client
 )
 
+// awaitConfig waits a few seconds at most until the config of the connector has the value.
+func awaitConfig(con *connector.Connector, name string, value string) bool {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if con.Config(name) == value {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return con.Config(name) == value
+}
+
 // MARKER: Values
 
 // MARKER: Refresh
@@ -289,72 +301,132 @@ callback.configurator:
 	assert.Equal("baz", con.Config("foo"))
 }
 
-func TestConfigurator_CoalesceRefresh(t *testing.T) {
+func TestConfigurator_SoleConfiguratorRestart(t *testing.T) {
 	t.Parallel()
+	ctx := t.Context()
 	assert := testarossa.For(t)
 
-	configSvc := NewService()
+	plane := utils.RandomIdentifier(12)
 
-	// Each round signals it has started and blocks until the test sends its result on release.
-	started := make(chan struct{})
-	release := make(chan error)
-	var rounds int32
-	configSvc.refreshWork = func(ctx context.Context) error {
-		atomic.AddInt32(&rounds, 1)
-		started <- struct{}{}
-		return <-release
+	config1 := NewService()
+	config1.SetDeployment(connector.LAB)
+	config1.SetPlane(plane)
+	config1.loadYAML(`
+sole.restart.configurator:
+  Foo: Bar
+`)
+	err := config1.Startup(ctx)
+	assert.NoError(err)
+
+	con := connector.New("sole.restart.configurator")
+	con.SetDeployment(connector.LAB)
+	con.SetPlane(plane)
+	con.DefineConfig("Foo")
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	assert.Equal("Bar", con.Config("Foo"))
+
+	// The only configurator restarts with a new value while the microservice keeps running
+	err = config1.Shutdown(ctx)
+	assert.NoError(err)
+
+	config2 := NewService()
+	config2.SetDeployment(connector.LAB)
+	config2.SetPlane(plane)
+	config2.loadYAML(`
+sole.restart.configurator:
+  Foo: Baz
+`)
+	err = config2.Startup(ctx)
+	if assert.NoError(err) {
+		defer config2.Shutdown(ctx)
 	}
+	assert.True(awaitConfig(con, "Foo", "Baz"), "the startup refresh did not reach the microservice")
+}
 
-	// Caller A starts round 1 and becomes the runner.
-	aErr := make(chan error, 1)
-	go func() { aErr <- configSvc.Refresh(context.Background()) }()
-	<-started // Round 1 is running and blocked
+func TestConfigurator_MicroserviceErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
 
-	// Callers B and C arrive while round 1 is in flight. Their change may postdate round 1, so
-	// coalescing must not let them piggyback on it - a later round must run and carry their result.
-	bErr := make(chan error, 1)
-	cErr := make(chan error, 1)
-	go func() { bErr <- configSvc.Refresh(context.Background()) }()
-	go func() { cErr <- configSvc.Refresh(context.Background()) }()
+	plane := utils.RandomIdentifier(12)
 
-	// Wait until at least one of B/C has registered as a waiter on a subsequent round, so releasing
-	// round 1 is guaranteed to trigger round 2 rather than the callers starting from scratch.
-	for {
-		configSvc.refreshLock.Lock()
-		registered := configSvc.refreshNext != nil
-		configSvc.refreshLock.Unlock()
-		if registered {
-			break
+	config1 := NewService()
+	config1.SetDeployment(connector.LAB)
+	config1.SetPlane(plane)
+	config1.loadYAML(`
+failing.callback.configurator:
+  Foo: v1
+blocking.callback.configurator:
+  Foo: v1
+`)
+	err := config1.Startup(ctx)
+	assert.NoError(err)
+
+	// A microservice whose callback fails with a 404
+	failing := connector.New("failing.callback.configurator")
+	failing.SetDeployment(connector.LAB)
+	failing.SetPlane(plane)
+	failing.DefineConfig("Foo")
+	failing.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
+		return errors.New("downstream not found", http.StatusNotFound)
+	})
+	err = failing.Startup(ctx)
+	assert.NoError(err)
+	defer failing.Shutdown(ctx)
+
+	// A microservice whose callback blocks until released
+	unblock := make(chan struct{})
+	var unblockOnce sync.Once
+	release := func() { unblockOnce.Do(func() { close(unblock) }) }
+	defer release()
+	blocking := connector.New("blocking.callback.configurator")
+	blocking.SetDeployment(connector.LAB)
+	blocking.SetPlane(plane)
+	blocking.DefineConfig("Foo")
+	blocking.SetOnConfigChanged(func(ctx context.Context, changed func(string) bool) error {
+		select {
+		case <-unblock:
+		case <-ctx.Done():
 		}
-		time.Sleep(time.Millisecond)
+		return nil
+	})
+	err = blocking.Startup(ctx)
+	assert.NoError(err)
+	defer blocking.Shutdown(ctx)
+
+	// A configurator that starts with new values neither fails nor waits for the microservices' answers
+	err = config1.Shutdown(ctx)
+	assert.NoError(err)
+	config2 := NewService()
+	config2.SetDeployment(connector.LAB)
+	config2.SetPlane(plane)
+	config2.loadYAML(`
+failing.callback.configurator:
+  Foo: v2
+blocking.callback.configurator:
+  Foo: v2
+`)
+	t0 := time.Now()
+	err = config2.Startup(ctx)
+	if assert.NoError(err) {
+		defer config2.Shutdown(ctx)
 	}
+	assert.True(time.Since(t0) < 5*time.Second)
+	assert.True(awaitConfig(failing, "Foo", "v2"))
+	release()
 
-	// Every round after the first fails validation; feed that error to each subsequent round so
-	// whichever round B and C land on, they observe the same failure.
-	valErr := errors.New("validation failed")
-	feederDone := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-started:
-				release <- valErr
-			case <-feederDone:
-				return
-			}
-		}
-	}()
-
-	// Round 1 succeeds; A's own change propagated in it, so A must see nil.
-	release <- nil
-
-	assert.NoError(<-aErr)
-	// B and C waited for a round that started after they arrived, and both see that round's error -
-	// never a false nil, and identical across the two callers.
-	assert.Equal(valErr, <-bErr)
-	assert.Equal(valErr, <-cErr)
-	// At least a second round ran: the concurrent requests were not coalesced away.
-	assert.True(atomic.LoadInt32(&rounds) >= 2)
-	close(feederDone)
+	// A caller of Refresh learns of the failed callback, with its status, though it is 404
+	config2.loadYAML(`
+failing.callback.configurator:
+  Foo: v3
+`)
+	err = configuratorapi.NewClient(config2).Refresh(ctx)
+	if assert.Error(err) {
+		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+		assert.Contains(err.Error(), "downstream not found")
+	}
 }
 
 func TestConfigurator_PeerSync(t *testing.T) {
@@ -412,7 +484,7 @@ www.example.com:
 	assert.True(ok)
 	assert.Equal("Baz", val, "First peer should have been updated")
 
-	assert.Equal("Baz", con.Config("Foo"), "Microservice should have been updated")
+	assert.True(awaitConfig(con, "Foo", "Baz"), "Microservice should have been updated")
 }
 
 func TestConfigurator_Values(t *testing.T) { // MARKER: Values

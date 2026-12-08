@@ -46,17 +46,45 @@ an edit to `config.yaml` on disk takes effect only when the configurator is rest
 on the periodic refresh below. The `PeriodicRefresh` ticker (20 minutes) is the only autonomous propagation path, so a
 config change made without a configurator restart can take up to that interval to reach every microservice.
 
-### Refresh coalescing must not drop a change, and every waiter shares a result
+### The configurator serves values before it asks for a refresh
 
-`Refresh` coalesces concurrent calls, but a caller's change may *postdate* an already-running refresh, so a caller
-arriving mid-round does not piggyback on it - that round may predate the change and would not propagate it. It waits
-for a *subsequent* round (`refreshNext`) that the runner starts after the current one finishes precisely because a
-waiter registered. The invariant is "at least one full round starts after the last request arrived"; the runner
-loops until no one is waiting, so a burst collapses to at most one extra round, not one per caller.
+Every microservice that hears the startup broadcast fetches its values from `:888/values` at once, so `Values` must
+answer by then. A microservice's subscriptions go on the bus when `OnStartup` returns, unless `OnStartup` goes live
+itself, so `OnStartup` calls `ActivateAutomaticSubscriptions` once the files are loaded, before it syncs its peers and
+broadcasts. Without it, a configurator that restarts as the only replica would ask every running microservice to fetch
+from a `Values` that is not there yet, and each fetch would fail with a `503`.
 
-Each round carries its own `err`, closed under the lock, so every waiter on a round observes the same result - never
-the false `nil` a piggybacking caller used to get when the round it waited on failed validation. The runner returns
-its own first round's result; later waiters get the round they waited on.
+`ActivateAutomaticSubscriptions` waits for the NATS server to confirm the subscriptions, and logs a confirmation that
+fails rather than returning it: the connection is down then, which the peer sync right after reports. As with every
+activation, the confirmation covers the NATS server the configurator is attached to; in a cluster, interest can reach
+the other servers later. `TestConfigurator_SoleConfiguratorRestart` restarts the only configurator while a
+microservice runs, and the microservice gets the new value from the startup refresh.
+
+A replica that loaded a stale file serves it from this point rather than from the end of its startup. How replicas
+agree on their files is a separate concern ("Replicas reconcile by timestamp").
+
+### A microservice's failure is reported, never fatal to the configurator
+
+`OnStartup` launches its refresh with `Go` and does not wait for it, so the startup neither fails on a microservice's
+error nor waits for every microservice's answer, which a callback that is slow to apply a value would otherwise
+hold up. The failures are logged one by one in `PeriodicRefresh` ("Updating config"), and returned to a caller of
+`Refresh`, who asked to learn whether the change applied everywhere.
+
+`PeriodicRefresh` keeps every error a responder returns, `404` included. A multicast that finds no responders
+yields no responses, so every error in its loop comes from a microservice that answered, and a callback's `404`, such
+as one from a call to a microservice that is not running, is a failure to apply its values like any other, which
+`Refresh` must not report as success.
+
+### `Refresh` does not coalesce its callers
+
+Each call to `Refresh` runs its own multicast on its caller's context, so it starts after the caller's change, ends
+with the caller's cancellation, carries the caller's actor, and returns its own result. An earlier version coalesced
+concurrent calls into shared rounds. It protected nothing: the only callers are the configurator's own startup and an
+operator's occasional call, the ticker calls `PeriodicRefresh` directly, and the microservices get overlapping
+refreshes anyway, since every replica runs its own ticker and its own startup refresh. Sharing one multicast among
+callers needed a context that belonged to none of them, and each attempt to provide one brought a bug: the first
+caller's cancellation or actor reaching the callers after it, and a round that outlived its lifetime holding up the
+next startup's refresh. Do not bring coalescing back without a caller that calls `Refresh` in bursts.
 
 ### Replicas reconcile by timestamp
 

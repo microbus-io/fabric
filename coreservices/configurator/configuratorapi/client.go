@@ -188,7 +188,7 @@ func (_c MulticastClient) Values(ctx context.Context, names []string) iter.Seq[*
 }
 
 // Refresh tells all microservices to contact the configurator and refresh their configs.
-// An error is returned if any of the values sent to the microservices fails validation.
+// An error is returned if any of the microservices fails to refresh its configs.
 func (_c Client) Refresh(ctx context.Context) (err error) { // MARKER: Refresh
 	_in := RefreshIn{}
 	_out := RefreshOut{}
@@ -205,7 +205,7 @@ func (_res *RefreshResponse) Get() (err error) { // MARKER: Refresh
 }
 
 // Refresh tells all microservices to contact the configurator and refresh their configs.
-// An error is returned if any of the values sent to the microservices fails validation.
+// An error is returned if any of the microservices fails to refresh its configs.
 func (_c MulticastClient) Refresh(ctx context.Context) iter.Seq[*RefreshResponse] { // MARKER: Refresh
 	_in := RefreshIn{}
 	_out := RefreshOut{}

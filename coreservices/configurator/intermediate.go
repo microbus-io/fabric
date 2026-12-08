@@ -103,7 +103,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		configuratorapi.Refresh.Name, svc.doRefresh,
 		sub.At(configuratorapi.Refresh.Method, configuratorapi.Refresh.Route),
 		sub.Description(`Refresh tells all microservices to contact the configurator and refresh their configs.
-An error is returned if any of the values sent to the microservices fails validation.`),
+An error is returned if any of the microservices fails to refresh its configs.`),
 		sub.Function(configuratorapi.RefreshIn{}, configuratorapi.RefreshOut{}),
 	)
 	svc.Subscribe( // MARKER: SyncRepo

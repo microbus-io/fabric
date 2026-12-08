@@ -38,12 +38,6 @@ var (
 	_ http.Request
 )
 
-// refreshRound tracks one execution of the config refresh fan-out.
-type refreshRound struct {
-	done chan struct{}
-	err  error
-}
-
 /*
 Service implements the configurator.core microservice.
 
@@ -52,13 +46,9 @@ The Configurator is a core microservice that centralizes the dissemination of co
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
-	repo           *repository
-	repoTimestamp  time.Time
-	lock           sync.RWMutex
-	refreshLock    sync.Mutex
-	refreshCurrent *refreshRound
-	refreshNext    *refreshRound
-	refreshWork    func(ctx context.Context) error // Defaults to PeriodicRefresh; overridable in tests
+	repo          *repository
+	repoTimestamp time.Time
+	lock          sync.RWMutex
 }
 
 // OnStartup is called when the microservice is started up.
@@ -120,8 +110,16 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 
-	// Tell all microservices to refresh their config
-	err = svc.Refresh(ctx)
+	// Tell all microservices to refresh their config, without waiting for their answers
+	err = svc.Go(ctx, func(ctx context.Context) (err error) {
+		err = svc.Refresh(ctx)
+		if err != nil {
+			svc.LogWarn(ctx, "Refreshing configs at startup",
+				"error", err,
+			)
+		}
+		return nil
+	})
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -153,53 +151,14 @@ func (svc *Service) Values(ctx context.Context, names []string) (values map[stri
 
 /*
 Refresh tells all microservices to contact the configurator and refresh their configs.
-An error is returned if any of the values sent to the microservices fails validation.
+An error is returned if any of the microservices fails to refresh its configs.
 */
 func (svc *Service) Refresh(ctx context.Context) (err error) {
-	// Coalesce concurrent calls, but never silently drop one: a caller arriving while a refresh is
-	// already running waits for a *subsequent* round guaranteed to start after this call, so its
-	// change is propagated rather than piggybacking on a round that may predate it.
-	svc.refreshLock.Lock()
-	if svc.refreshCurrent != nil {
-		if svc.refreshNext == nil {
-			svc.refreshNext = &refreshRound{done: make(chan struct{})}
-		}
-		round := svc.refreshNext
-		svc.refreshLock.Unlock()
-		<-round.done
-		return round.err
+	err = svc.PeriodicRefresh(ctx)
+	if err != nil {
+		return errors.Trace(err)
 	}
-	// No refresh is running; this caller becomes the runner of its own round.
-	mine := &refreshRound{done: make(chan struct{})}
-	svc.refreshCurrent = mine
-	svc.refreshLock.Unlock()
-
-	work := svc.refreshWork // For injection during test
-	if work == nil {
-		work = svc.PeriodicRefresh
-	}
-
-	round := mine
-	for {
-		roundErr := errors.CatchPanic(func() error {
-			return work(ctx)
-		})
-
-		svc.refreshLock.Lock()
-		round.err = roundErr
-		close(round.done)
-		next := svc.refreshNext
-		svc.refreshNext = nil
-		svc.refreshCurrent = next
-		svc.refreshLock.Unlock()
-
-		if next == nil {
-			// Return this runner's own round result - the first round, which started after this call.
-			return mine.err
-		}
-		// Callers arrived while this round ran; drive one more round so their change propagates.
-		round = next
-	}
+	return nil
 }
 
 /*
@@ -248,14 +207,14 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 
 /*
 PeriodicRefresh tells all microservices to contact the configurator and refresh their configs. An error
-is returned if any of the values sent to the microservices fails validation.
+is returned if any of the microservices fails to refresh its configs.
 */
 func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 	var lastErr error
 	ch := controlapi.NewMulticastClient(svc).ForHost("all").ConfigRefresh(ctx)
 	for i := range ch {
 		err := i.Get()
-		if err != nil && errors.StatusCode(err) != http.StatusNotFound {
+		if err != nil {
 			lastErr = errors.Trace(err)
 			svc.LogError(ctx, "Updating config", "error", lastErr)
 		}
