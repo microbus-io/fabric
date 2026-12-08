@@ -34,62 +34,77 @@ import (
 func TestChatgptllm_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client chatgptllmapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := chatgptllmapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = chatgptllmapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("turn", func(t *testing.T) { // MARKER: Turn
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     chatgptllmapi.TurnIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+		_local.mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		var _in chatgptllmapi.TurnIn
-		_, _, _, err := _client.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
+		_, _, _, err := _local.client.Turn(ctx, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.Tools, _sublocal.in.Options)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _mock.Turn(ctx, _in.Model, _in.Items, _in.Tools, _in.Options)
-		_assert.NoError(err)
+		_, _, _, err = _local.mock.Turn(ctx, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.Tools, _sublocal.in.Options)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_resolve_provider", func(t *testing.T) { // MARKER: OnResolveProvider
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     llmapi.OnResolveProviderIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnResolveProvider(func(ctx context.Context, model string) (ok bool, err error) {
+		_local.mock.MockOnResolveProvider(func(ctx context.Context, model string) (ok bool, err error) {
 			return
 		})
-		var _in llmapi.OnResolveProviderIn
 		_count := 0
-		for _r := range llmapi.NewMulticastTrigger(_tester).OnResolveProvider(ctx, _in.Model) {
+		for _r := range llmapi.NewMulticastTrigger(_local.tester).OnResolveProvider(ctx, _sublocal.in.Model) {
 			_, err := _r.Get()
 			if err != nil {
-				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 			}
 			_count++
 		}
-		_assert.Equal(1, _count)
+		_sublocal.assert.Equal(1, _count)
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err := _mock.OnResolveProvider(ctx, _in.Model)
-		_assert.NoError(err)
+		_, err := _local.mock.OnResolveProvider(ctx, _sublocal.in.Model)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("refresh_models", func(t *testing.T) { // MARKER: RefreshModels
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockRefreshModels(func(ctx context.Context) (err error) {
+		_local.mock.MockRefreshModels(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.RefreshModels(ctx)
-		_assert.NoError(err)
+		err := _local.mock.RefreshModels(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

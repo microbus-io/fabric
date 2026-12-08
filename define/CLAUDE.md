@@ -54,8 +54,27 @@ drift.
 `InboundEvent.Source` is typed `OutboundEvent` (not `any`), so a removed or renamed event in the source
 microservice is a compile error in every consumer. The Service method that handles the event is named after
 the `InboundEvent` var, consistent with how every other feature's handler name derives from its var name; there
-is no separate `Handler` field. If a consumer sinks two same-named events from different sources, the
-package-level vars must already have distinct names, which yields distinct handler methods for free.
+is no separate `Handler` field.
+
+The var must be named after the source event, and genservice rejects one that is not. The subscription is
+registered by the source microservice's generated hook, which names it after the event, so the parity is what lets
+the var's `Name` name the subscription, as every other declaration's does: `svc.ActivateSubscription(x.Name)` finds
+a manual inbound event. A consequence is that the name of a sink's var must be free in its api package. A sink of
+same-named events of two sources would need two vars of one name, which Go refuses, and so would a microservice that
+sinks `OnUpdated` and fires an `OnUpdated` of its own. The workaround is a second microservice that sinks the event
+and fires it again under another name. Sources are asked to name events after their subject (`OnUserUpdated`, not
+`OnUpdated`), which makes such clashes rare.
+
+No feature may be named `OnStartup` or `OnShutdown`, which name the lifecycle callbacks in the generated `ToDo`
+interface and `Mock`. For most kinds the handler would collide with the callback. An outbound event has no handler
+in its own microservice, but its sinks would be named after it, so genservice rejects the name at the source, and
+tells a sink of such an event to have the source rename it.
+
+The alternative, letting the sink name its var freely and pass that name to the hook, needs the hook to take a
+name per registration. A `WithName` on the `Hook`, like `ForHost` and `WithOptions`, applies to every registration
+made through that hook value, which suits a host or options but not a name that must be unique, and a name
+argument on each hook method breaks every hook written by hand. Parity costs nothing until a clash is real, and
+relaxing the check later breaks nothing.
 
 `InboundEvent` also carries `RequiredClaims`, `TimeBudget`, and `LoadBalancing` - the consumer-side subscription
 options the previous hand-written `NewHook(svc).WithOptions(...)` binding supported. It has no `Host`/`Method`/
@@ -82,9 +101,8 @@ so the two cannot become two sources of truth. It checks the field and does not 
 from `definition.go` and never edits it, so the agent writes `Name` when it creates the declaration, as the skills'
 templates do, and renames it with the var.
 
-An inbound event's subscription is named by the source microservice's generated hook, after the source event, not
-after the sink's var. The two names are the same when the sink names its var after the source event, as every sink
-does today.
+An inbound event's subscription is named by the source microservice's generated hook, after the source event. The
+sink's var is named after the source event too (above), so its `Name` names the subscription.
 
 ### Descriptions live in godoc, not a field
 

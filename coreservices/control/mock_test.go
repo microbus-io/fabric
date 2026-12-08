@@ -34,92 +34,113 @@ import (
 func TestControl_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client controlapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := controlapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = controlapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("ping", func(t *testing.T) { // MARKER: Ping
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockPing(func(ctx context.Context) (pong int, err error) {
+		_local.mock.MockPing(func(ctx context.Context) (pong int, err error) {
 			return
 		})
-		_, err := _client.Ping(ctx)
+		_, err := _local.client.Ping(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Ping(ctx)
-		_assert.NoError(err)
+		_, err = _local.mock.Ping(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("config_refresh", func(t *testing.T) { // MARKER: ConfigRefresh
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockConfigRefresh(func(ctx context.Context) (err error) {
+		_local.mock.MockConfigRefresh(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _client.ConfigRefresh(ctx)
+		err := _local.client.ConfigRefresh(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.ConfigRefresh(ctx)
-		_assert.NoError(err)
+		err = _local.mock.ConfigRefresh(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("trace", func(t *testing.T) { // MARKER: Trace
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     controlapi.TraceIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockTrace(func(ctx context.Context, id string) (err error) {
+		_local.mock.MockTrace(func(ctx context.Context, id string) (err error) {
 			return
 		})
-		var _in controlapi.TraceIn
-		err := _client.Trace(ctx, _in.ID)
+		err := _local.client.Trace(ctx, _sublocal.in.ID)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.Trace(ctx, _in.ID)
-		_assert.NoError(err)
+		err = _local.mock.Trace(ctx, _sublocal.in.ID)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("open_a_p_i", func(t *testing.T) { // MARKER: OpenAPI
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOpenAPI(func(ctx context.Context) (httpResponseBody *controlapi.Document, httpStatusCode int, err error) {
+		_local.mock.MockOpenAPI(func(ctx context.Context) (httpResponseBody *controlapi.Document, httpStatusCode int, err error) {
 			return
 		})
-		_, _, err := _client.OpenAPI(ctx)
+		_, _, err := _local.client.OpenAPI(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.OpenAPI(ctx)
-		_assert.NoError(err)
+		_, _, err = _local.mock.OpenAPI(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("metrics", func(t *testing.T) { // MARKER: Metrics
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockMetrics(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockMetrics(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Metrics(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Metrics(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Metrics(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Metrics(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 }

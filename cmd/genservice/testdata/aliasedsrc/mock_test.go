@@ -11,12 +11,17 @@ import (
 
 func TestAliasedsrc_Mock(t *testing.T) {
 	t.Parallel()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 }

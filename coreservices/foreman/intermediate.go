@@ -265,9 +265,9 @@ file shard.`),
 		cfg.DefaultValue(`[]`),
 		cfg.Validation(`json`),
 		cfg.Secret(),
-		cfg.Validator(func(ctx context.Context, value string) error {
+		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v []foremanapi.ShardSpec
-			err := json.Unmarshal([]byte(value), &v)
+			err := json.Unmarshal([]byte(_value), &v)
 			if err != nil {
 				return errors.Trace(err)
 			}

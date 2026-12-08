@@ -4,8 +4,11 @@ package kitchen
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen/kitchenapi"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/connector"
@@ -15,82 +18,128 @@ import (
 func TestKitchen_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client kitchenapi.Client
+		app    *application.Application
+	}{}
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = kitchenapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("my_func", func(t *testing.T) { // MARKER: MyFunc
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     kitchenapi.MyFuncIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockMyFunc(func(ctx context.Context, input string) (output string, err error) {
+		_local.mock.MockMyFunc(func(ctx context.Context, input string) (output string, err error) {
 			return
 		})
-		var in kitchenapi.MyFuncIn
-		_, err := mock.MyFunc(ctx, in.Input)
-		assert.NoError(err)
+		_, err := _local.client.MyFunc(ctx, _sublocal.in.Input)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _local.mock.MyFunc(ctx, _sublocal.in.Input)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("self_ping", func(t *testing.T) { // MARKER: SelfPing
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockSelfPing(func(ctx context.Context) (err error) {
+		_local.mock.MockSelfPing(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.SelfPing(ctx)
-		assert.NoError(err)
+		err := _local.client.SelfPing(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.SelfPing(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("alt_host_fn", func(t *testing.T) { // MARKER: AltHostFn
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockAltHostFn(func(ctx context.Context) (err error) {
+		_local.mock.MockAltHostFn(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.AltHostFn(ctx)
-		assert.NoError(err)
+		err := _local.client.AltHostFn(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.AltHostFn(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_something", func(t *testing.T) { // MARKER: OnSomething
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weirdapi.OnSomethingIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockOnSomething(func(ctx context.Context, detail string) (ok bool, err error) {
+		_local.mock.MockOnSomething(func(ctx context.Context, detail string) (ok bool, err error) {
 			return
 		})
-		var in weirdapi.OnSomethingIn
-		_, err := mock.OnSomething(ctx, in.Detail)
-		assert.NoError(err)
+		_count := 0
+		for _r := range weirdapi.NewMulticastTrigger(_local.tester).OnSomething(ctx, _sublocal.in.Detail) {
+			_, err := _r.Get()
+			if err != nil {
+				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			}
+			_count++
+		}
+		_sublocal.assert.Equal(1, _count)
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err := _local.mock.OnSomething(ctx, _sublocal.in.Detail)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_observe_queue_depth", func(t *testing.T) { // MARKER: QueueDepth
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockOnObserveQueueDepth(func(ctx context.Context) (err error) {
+		_local.mock.MockOnObserveQueueDepth(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnObserveQueueDepth(ctx)
-		assert.NoError(err)
+		err := _local.mock.OnObserveQueueDepth(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_threshold", func(t *testing.T) { // MARKER: Threshold
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockOnChangedThreshold(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedThreshold(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.OnChangedThreshold(ctx)
-		assert.NoError(err)
+		err := _local.mock.OnChangedThreshold(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

@@ -34,197 +34,236 @@ import (
 func TestYellowpages_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client yellowpagesapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := yellowpagesapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = yellowpagesapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("create", func(t *testing.T) { // MARKER: Create
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.CreateIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockCreate(func(ctx context.Context, person *yellowpagesapi.Person) (key int, err error) {
+		_local.mock.MockCreate(func(ctx context.Context, person *yellowpagesapi.Person) (key int, err error) {
 			return
 		})
-		var _in yellowpagesapi.CreateIn
-		_, err := _client.Create(ctx, _in.Person)
+		_, err := _local.client.Create(ctx, _sublocal.in.Person)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Create(ctx, _in.Person)
-		_assert.NoError(err)
+		_, err = _local.mock.Create(ctx, _sublocal.in.Person)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("load", func(t *testing.T) { // MARKER: Load
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.LoadIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockLoad(func(ctx context.Context, key int) (person *yellowpagesapi.Person, found bool, err error) {
+		_local.mock.MockLoad(func(ctx context.Context, key int) (person *yellowpagesapi.Person, found bool, err error) {
 			return
 		})
-		var _in yellowpagesapi.LoadIn
-		_, _, err := _client.Load(ctx, _in.Key)
+		_, _, err := _local.client.Load(ctx, _sublocal.in.Key)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.Load(ctx, _in.Key)
-		_assert.NoError(err)
+		_, _, err = _local.mock.Load(ctx, _sublocal.in.Key)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("store", func(t *testing.T) { // MARKER: Store
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.StoreIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockStore(func(ctx context.Context, person *yellowpagesapi.Person) (stored bool, err error) {
+		_local.mock.MockStore(func(ctx context.Context, person *yellowpagesapi.Person) (stored bool, err error) {
 			return
 		})
-		var _in yellowpagesapi.StoreIn
-		_, err := _client.Store(ctx, _in.Person)
+		_, err := _local.client.Store(ctx, _sublocal.in.Person)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Store(ctx, _in.Person)
-		_assert.NoError(err)
+		_, err = _local.mock.Store(ctx, _sublocal.in.Person)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("delete", func(t *testing.T) { // MARKER: Delete
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.DeleteIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDelete(func(ctx context.Context, key int) (deleted bool, err error) {
+		_local.mock.MockDelete(func(ctx context.Context, key int) (deleted bool, err error) {
 			return
 		})
-		var _in yellowpagesapi.DeleteIn
-		_, err := _client.Delete(ctx, _in.Key)
+		_, err := _local.client.Delete(ctx, _sublocal.in.Key)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Delete(ctx, _in.Key)
-		_assert.NoError(err)
+		_, err = _local.mock.Delete(ctx, _sublocal.in.Key)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("list", func(t *testing.T) { // MARKER: List
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.ListIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockList(func(ctx context.Context, query yellowpagesapi.Query) (persons []*yellowpagesapi.Person, err error) {
+		_local.mock.MockList(func(ctx context.Context, query yellowpagesapi.Query) (persons []*yellowpagesapi.Person, err error) {
 			return
 		})
-		var _in yellowpagesapi.ListIn
-		_, err := _client.List(ctx, _in.Query)
+		_, err := _local.client.List(ctx, _sublocal.in.Query)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.List(ctx, _in.Query)
-		_assert.NoError(err)
+		_, err = _local.mock.List(ctx, _sublocal.in.Query)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("create_r_e_s_t", func(t *testing.T) { // MARKER: CreateREST
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.CreateRESTIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockCreateREST(func(ctx context.Context, httpRequestBody *yellowpagesapi.Person) (key int, httpStatusCode int, err error) {
+		_local.mock.MockCreateREST(func(ctx context.Context, httpRequestBody *yellowpagesapi.Person) (key int, httpStatusCode int, err error) {
 			return
 		})
-		var _in yellowpagesapi.CreateRESTIn
-		_, _, err := _client.CreateREST(ctx, _in.HTTPRequestBody)
+		_, _, err := _local.client.CreateREST(ctx, _sublocal.in.HTTPRequestBody)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.CreateREST(ctx, _in.HTTPRequestBody)
-		_assert.NoError(err)
+		_, _, err = _local.mock.CreateREST(ctx, _sublocal.in.HTTPRequestBody)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("load_r_e_s_t", func(t *testing.T) { // MARKER: LoadREST
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.LoadRESTIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockLoadREST(func(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) {
+		_local.mock.MockLoadREST(func(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) {
 			return
 		})
-		var _in yellowpagesapi.LoadRESTIn
-		_, _, err := _client.LoadREST(ctx, _in.Key)
+		_, _, err := _local.client.LoadREST(ctx, _sublocal.in.Key)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.LoadREST(ctx, _in.Key)
-		_assert.NoError(err)
+		_, _, err = _local.mock.LoadREST(ctx, _sublocal.in.Key)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("store_r_e_s_t", func(t *testing.T) { // MARKER: StoreREST
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.StoreRESTIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockStoreREST(func(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) {
+		_local.mock.MockStoreREST(func(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) {
 			return
 		})
-		var _in yellowpagesapi.StoreRESTIn
-		_, err := _client.StoreREST(ctx, _in.Key, _in.HTTPRequestBody)
+		_, err := _local.client.StoreREST(ctx, _sublocal.in.Key, _sublocal.in.HTTPRequestBody)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.StoreREST(ctx, _in.Key, _in.HTTPRequestBody)
-		_assert.NoError(err)
+		_, err = _local.mock.StoreREST(ctx, _sublocal.in.Key, _sublocal.in.HTTPRequestBody)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("delete_r_e_s_t", func(t *testing.T) { // MARKER: DeleteREST
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.DeleteRESTIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDeleteREST(func(ctx context.Context, key int) (httpStatusCode int, err error) {
+		_local.mock.MockDeleteREST(func(ctx context.Context, key int) (httpStatusCode int, err error) {
 			return
 		})
-		var _in yellowpagesapi.DeleteRESTIn
-		_, err := _client.DeleteREST(ctx, _in.Key)
+		_, err := _local.client.DeleteREST(ctx, _sublocal.in.Key)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.DeleteREST(ctx, _in.Key)
-		_assert.NoError(err)
+		_, err = _local.mock.DeleteREST(ctx, _sublocal.in.Key)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("list_r_e_s_t", func(t *testing.T) { // MARKER: ListREST
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     yellowpagesapi.ListRESTIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockListREST(func(ctx context.Context, q yellowpagesapi.Query) (httpResponseBody []*yellowpagesapi.Person, httpStatusCode int, err error) {
+		_local.mock.MockListREST(func(ctx context.Context, q yellowpagesapi.Query) (httpResponseBody []*yellowpagesapi.Person, httpStatusCode int, err error) {
 			return
 		})
-		var _in yellowpagesapi.ListRESTIn
-		_, _, err := _client.ListREST(ctx, _in.Q)
+		_, _, err := _local.client.ListREST(ctx, _sublocal.in.Q)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.ListREST(ctx, _in.Q)
-		_assert.NoError(err)
+		_, _, err = _local.mock.ListREST(ctx, _sublocal.in.Q)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Demo(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Demo(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 }

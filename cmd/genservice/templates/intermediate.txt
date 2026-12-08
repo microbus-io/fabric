@@ -108,9 +108,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 {{if .Default}}		cfg.DefaultValue(`{{.Default}}`),
 {{end}}{{if .Validation}}		cfg.Validation(`{{.Validation}}`),
 {{end}}{{if .Secret}}		cfg.Secret(),
-{{end}}{{if not .Scalar}}		cfg.Validator(func(ctx context.Context, value string) error {
+{{end}}{{if not .Scalar}}		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v {{.GoType}}
-			err := json.Unmarshal([]byte(value), &v)
+			err := json.Unmarshal([]byte(_value), &v)
 			if err != nil {
 				return errors.Trace(err)
 			}

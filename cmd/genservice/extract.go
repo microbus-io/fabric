@@ -136,9 +136,20 @@ func parseService(dir string) (*service, error) {
 			}
 			return nil, fmt.Errorf("declare %s as %s: the name of a feature must be an exported identifier; the rename also renames its handler and its MARKER, and must be carried to references by name such as svc.StopTicker(%q)", ft.name, exported, ft.name)
 		}
+		// The names of the lifecycle callbacks of the microservice
+		if ft.kind == "InboundEvent" && lifecycleNames[ft.srcEvent] {
+			return nil, fmt.Errorf("rename the source event %s.%s in its microservice, and inbound event %s after it: an inbound event is named after its source event, and %s is a lifecycle callback of a microservice", ft.srcPkg, ft.srcEvent, ft.name, ft.srcEvent)
+		}
+		if lifecycleNames[ft.name] {
+			return nil, fmt.Errorf("rename %s: it is a lifecycle callback of a microservice, which no feature may be named after, including an outbound event, whose sinks are named after it; renaming an outbound event but not its Route leaves the wire unchanged", ft.name)
+		}
 		// Code names the feature at run time by its Name, and the generated code registers it under it
 		if !isStringLit(ft.attrs["Name"]) || attrString(ft.attrs, "Name") != ft.name {
 			return nil, fmt.Errorf("set the Name field of %s to %q, the name of its var, as the first field of its literal: code names the feature at run time by it, such as svc.ActivateSubscription(%s.%s.Name)", ft.name, ft.name, svc.apiPkg, ft.name)
+		}
+		// The source's hook names the subscription after the event
+		if ft.kind == "InboundEvent" && ft.srcEvent != "" && ft.srcEvent != ft.name {
+			return nil, fmt.Errorf("rename inbound event %s to %s, the name of its source event %s.%s, together with its Name, its MARKER and its handler: an inbound event is named after its source event, which names its subscription; to sink same-named events of two sources, sink the second in another microservice that fires it again under another name", ft.name, ft.srcEvent, ft.srcPkg, ft.srcEvent)
 		}
 		// Before resolveAll, which would fail on such a Value without saying why
 		err := validateConversion(svc, ft.name, ft.attrs["Value"])
@@ -187,6 +198,12 @@ func parseService(dir string) (*service, error) {
 		}
 	}
 	return svc, nil
+}
+
+// lifecycleNames are the names of the lifecycle callbacks of a microservice, which no feature may take.
+var lifecycleNames = map[string]bool{
+	"OnStartup":  true,
+	"OnShutdown": true,
 }
 
 // reservedParams maps a feature kind to the names its generated code declares beside the parameters and results

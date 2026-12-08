@@ -33,66 +33,84 @@ import (
 func TestBearertoken_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client bearertokenapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := bearertokenapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = bearertokenapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("mint", func(t *testing.T) { // MARKER: Mint
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     bearertokenapi.MintIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+		_local.mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
 			return
 		})
-		var _in bearertokenapi.MintIn
-		_, err := _client.Mint(ctx, _in.Claims)
+		_, err := _local.client.Mint(ctx, _sublocal.in.Claims)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Mint(ctx, _in.Claims)
-		_assert.NoError(err)
+		_, err = _local.mock.Mint(ctx, _sublocal.in.Claims)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("j_w_k_s", func(t *testing.T) { // MARKER: JWKS
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
+		_local.mock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
 			return
 		})
-		_, _, err := _client.JWKS(ctx)
+		_, _, err := _local.client.JWKS(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.JWKS(ctx)
-		_assert.NoError(err)
+		_, _, err = _local.mock.JWKS(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_private_key", func(t *testing.T) { // MARKER: PrivateKey
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedPrivateKey(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedPrivateKey(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedPrivateKey(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedPrivateKey(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_alt_private_key", func(t *testing.T) { // MARKER: AltPrivateKey
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedAltPrivateKey(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedAltPrivateKey(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedAltPrivateKey(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedAltPrivateKey(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

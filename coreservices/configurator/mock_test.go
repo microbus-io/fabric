@@ -34,73 +34,91 @@ import (
 func TestConfigurator_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client configuratorapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := configuratorapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = configuratorapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("values", func(t *testing.T) { // MARKER: Values
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     configuratorapi.ValuesIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
+		_local.mock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
 			return
 		})
-		var _in configuratorapi.ValuesIn
-		_, err := _client.Values(ctx, _in.Names)
+		_, err := _local.client.Values(ctx, _sublocal.in.Names)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Values(ctx, _in.Names)
-		_assert.NoError(err)
+		_, err = _local.mock.Values(ctx, _sublocal.in.Names)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("refresh", func(t *testing.T) { // MARKER: Refresh
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockRefresh(func(ctx context.Context) (err error) {
+		_local.mock.MockRefresh(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _client.Refresh(ctx)
+		err := _local.client.Refresh(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.Refresh(ctx)
-		_assert.NoError(err)
+		err = _local.mock.Refresh(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("sync_repo", func(t *testing.T) { // MARKER: SyncRepo
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     configuratorapi.SyncRepoIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockSyncRepo(func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
+		_local.mock.MockSyncRepo(func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
 			return
 		})
-		var _in configuratorapi.SyncRepoIn
-		err := _client.SyncRepo(ctx, _in.Timestamp, _in.Values)
+		err := _local.client.SyncRepo(ctx, _sublocal.in.Timestamp, _sublocal.in.Values)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.SyncRepo(ctx, _in.Timestamp, _in.Values)
-		_assert.NoError(err)
+		err = _local.mock.SyncRepo(ctx, _sublocal.in.Timestamp, _sublocal.in.Values)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("periodic_refresh", func(t *testing.T) { // MARKER: PeriodicRefresh
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockPeriodicRefresh(func(ctx context.Context) (err error) {
+		_local.mock.MockPeriodicRefresh(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.PeriodicRefresh(ctx)
-		_assert.NoError(err)
+		err := _local.mock.PeriodicRefresh(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

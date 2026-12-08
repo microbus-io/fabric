@@ -32,27 +32,36 @@ import (
 func TestHttpegress_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client httpegressapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := httpegressapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = httpegressapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("make_request", func(t *testing.T) { // MARKER: MakeRequest
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.MakeRequest(ctx, "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.MakeRequest(ctx, "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.MakeRequest(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.MakeRequest(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 }

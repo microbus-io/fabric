@@ -34,99 +34,123 @@ import (
 func TestEmbedder_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client embedderapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := embedderapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = embedderapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("embed", func(t *testing.T) { // MARKER: Embed
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     embedderapi.EmbedIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockEmbed(func(ctx context.Context, text string) (vector []float64, err error) {
+		_local.mock.MockEmbed(func(ctx context.Context, text string) (vector []float64, err error) {
 			return
 		})
-		var _in embedderapi.EmbedIn
-		_, err := _client.Embed(ctx, _in.Text)
+		_, err := _local.client.Embed(ctx, _sublocal.in.Text)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Embed(ctx, _in.Text)
-		_assert.NoError(err)
+		_, err = _local.mock.Embed(ctx, _sublocal.in.Text)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("similarity", func(t *testing.T) { // MARKER: Similarity
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     embedderapi.SimilarityIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockSimilarity(func(ctx context.Context, a string, b string) (score float64, err error) {
+		_local.mock.MockSimilarity(func(ctx context.Context, a string, b string) (score float64, err error) {
 			return
 		})
-		var _in embedderapi.SimilarityIn
-		_, err := _client.Similarity(ctx, _in.A, _in.B)
+		_, err := _local.client.Similarity(ctx, _sublocal.in.A, _sublocal.in.B)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Similarity(ctx, _in.A, _in.B)
-		_assert.NoError(err)
+		_, err = _local.mock.Similarity(ctx, _sublocal.in.A, _sublocal.in.B)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Demo(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Demo(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("demo_init", func(t *testing.T) { // MARKER: DemoInit
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDemoInit(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockDemoInit(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.DemoInit(ctx, "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.DemoInit(ctx, "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.DemoInit(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.DemoInit(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("demo_status", func(t *testing.T) { // MARKER: DemoStatus
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDemoStatus(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockDemoStatus(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.DemoStatus(ctx, "")
-		_assert.NoError(err)
+		_, err := _local.client.DemoStatus(ctx, "")
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.DemoStatus(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.DemoStatus(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_shutdown", func(t *testing.T) {
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
 		// The mock takes its manual subscriptions off, before the connector would take them off and log them
-		err := _mock.OnShutdown(ctx)
-		_assert.NoError(err)
-		for _, _s := range _mock.Subscriptions() {
-			_assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+		for _, _s := range _local.mock.Subscriptions() {
+			_sublocal.assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
 		}
 	})
 }

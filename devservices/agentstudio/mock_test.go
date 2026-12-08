@@ -16,195 +16,240 @@ import (
 func TestAgentstudio_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client agentstudioapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := agentstudioapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = agentstudioapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("list_flows", func(t *testing.T) { // MARKER: ListFlows
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockListFlows(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockListFlows(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.ListFlows(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.ListFlows(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.ListFlows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.ListFlows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("flow_detail", func(t *testing.T) { // MARKER: FlowDetail
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockFlowDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockFlowDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.FlowDetail(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.FlowDetail(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.FlowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.FlowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("step_detail", func(t *testing.T) { // MARKER: StepDetail
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockStepDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockStepDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.StepDetail(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.StepDetail(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.StepDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.StepDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("list_workflows", func(t *testing.T) { // MARKER: ListWorkflows
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockListWorkflows(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockListWorkflows(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.ListWorkflows(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.ListWorkflows(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.ListWorkflows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.ListWorkflows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("workflow_detail", func(t *testing.T) { // MARKER: WorkflowDetail
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockWorkflowDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockWorkflowDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.WorkflowDetail(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.WorkflowDetail(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.WorkflowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.WorkflowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("run_workflow", func(t *testing.T) { // MARKER: RunWorkflow
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockRunWorkflow(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockRunWorkflow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.RunWorkflow(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.RunWorkflow(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.RunWorkflow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.RunWorkflow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("continue_flow", func(t *testing.T) { // MARKER: ContinueFlow
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockContinueFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockContinueFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.ContinueFlow(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.ContinueFlow(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.ContinueFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.ContinueFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("resume_flow", func(t *testing.T) { // MARKER: ResumeFlow
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockResumeFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockResumeFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.ResumeFlow(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.ResumeFlow(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.ResumeFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.ResumeFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("fork_from_step", func(t *testing.T) { // MARKER: ForkFromStep
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockForkFromStep(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockForkFromStep(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.ForkFromStep(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.ForkFromStep(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.ForkFromStep(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.ForkFromStep(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("poll_flow", func(t *testing.T) { // MARKER: PollFlow
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockPollFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockPollFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.PollFlow(ctx, "")
-		_assert.NoError(err)
+		_, err := _local.client.PollFlow(ctx, "")
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.PollFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.PollFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("task_detail", func(t *testing.T) { // MARKER: TaskDetail
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockTaskDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockTaskDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.TaskDetail(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.TaskDetail(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.TaskDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.TaskDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("dashboard", func(t *testing.T) { // MARKER: Dashboard
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDashboard(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockDashboard(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Dashboard(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Dashboard(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Dashboard(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Dashboard(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("assets", func(t *testing.T) { // MARKER: Assets
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockAssets(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockAssets(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Assets(ctx, "")
-		_assert.NoError(err)
+		_, err := _local.client.Assets(ctx, "")
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Assets(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Assets(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 }

@@ -21,135 +21,166 @@ import (
 func TestBanksupport_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client banksupportapi.Client
+		exec   banksupportapi.Executor
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := banksupportapi.NewClient(_tester)
-	_exec := banksupportapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
-	_app := application.New()
-	_app.Add(_mock, foreman.NewService(), _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = banksupportapi.NewClient(_local.tester)
+	_local.exec = banksupportapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
+	_local.app = application.New()
+	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("balance", func(t *testing.T) { // MARKER: Balance
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockBalance(func(ctx context.Context) (balanceCents int, holder string, err error) {
+		_local.mock.MockBalance(func(ctx context.Context) (balanceCents int, holder string, err error) {
 			return
 		})
-		_, _, err := _client.Balance(ctx)
-		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_, _, err := _local.client.Balance(ctx)
+		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.Balance(ctx)
-		_assert.NoError(err)
+		_, _, err = _local.mock.Balance(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("transactions", func(t *testing.T) { // MARKER: Transactions
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     banksupportapi.TransactionsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockTransactions(func(ctx context.Context, fromDate string, toDate string) (transactions []banksupportapi.TxnView, err error) {
+		_local.mock.MockTransactions(func(ctx context.Context, fromDate string, toDate string) (transactions []banksupportapi.TxnView, err error) {
 			return
 		})
-		var _in banksupportapi.TransactionsIn
-		_, err := _client.Transactions(ctx, _in.FromDate, _in.ToDate)
-		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_, err := _local.client.Transactions(ctx, _sublocal.in.FromDate, _sublocal.in.ToDate)
+		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Transactions(ctx, _in.FromDate, _in.ToDate)
-		_assert.NoError(err)
+		_, err = _local.mock.Transactions(ctx, _sublocal.in.FromDate, _sublocal.in.ToDate)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("demo_status", func(t *testing.T) { // MARKER: DemoStatus
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     banksupportapi.DemoStatusIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDemoStatus(func(ctx context.Context, flowKey string) (status string, advice string, blockCard bool, risk int, errorMsg string, err error) {
+		_local.mock.MockDemoStatus(func(ctx context.Context, flowKey string) (status string, advice string, blockCard bool, risk int, errorMsg string, err error) {
 			return
 		})
-		var _in banksupportapi.DemoStatusIn
-		_, _, _, _, _, err := _client.DemoStatus(ctx, _in.FlowKey)
-		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_, _, _, _, _, err := _local.client.DemoStatus(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, _, _, err = _mock.DemoStatus(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		_, _, _, _, _, err = _local.mock.DemoStatus(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("login", func(t *testing.T) { // MARKER: Login
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockLogin(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockLogin(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Login(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Login(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Login(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Login(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("logout", func(t *testing.T) { // MARKER: Logout
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockLogout(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockLogout(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Logout(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Logout(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Logout(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Logout(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Demo(ctx, "GET", "", nil)
-		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_, err := _local.client.Demo(ctx, "GET", "", nil)
+		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code
-		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("run_support", func(t *testing.T) { // MARKER: RunSupport
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     banksupportapi.RunSupportIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockRunSupport(func(ctx context.Context, flow *workflow.Flow, query string) (advice string, blockCard bool, risk int, err error) {
+		_local.mock.MockRunSupport(func(ctx context.Context, flow *workflow.Flow, query string) (advice string, blockCard bool, risk int, err error) {
 			return
 		})
-		var _in banksupportapi.RunSupportIn
-		_, _, _, err := _exec.RunSupport(ctx, _in.Query)
+		_, _, _, err := _local.exec.RunSupport(ctx, _sublocal.in.Query)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _mock.RunSupport(ctx, nil, _in.Query)
-		_assert.NoError(err)
+		_, _, _, err = _local.mock.RunSupport(ctx, nil, _sublocal.in.Query)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("support", func(t *testing.T) { // MARKER: Support
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     banksupportapi.SupportIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockSupport(func(ctx context.Context, flow *workflow.Flow, query string) (advice string, blockCard bool, risk int, err error) {
+		_local.mock.MockSupport(func(ctx context.Context, flow *workflow.Flow, query string) (advice string, blockCard bool, risk int, err error) {
 			return
 		})
-		var _in banksupportapi.SupportIn
-		_, _, _, _status, err := _exec.Support(ctx, _in.Query)
-		if _assert.NoError(err) {
-			_assert.Equal(workflow.StatusCompleted, _status)
+		_, _, _, _status, err := _local.exec.Support(ctx, _sublocal.in.Query)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
 		}
 
 		// A direct call runs the mock's code
-		_graph, err := _mock.Support(ctx)
-		if _assert.NoError(err) {
-			_assert.NotNil(_graph)
+		_graph, err := _local.mock.Support(ctx)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.NotNil(_graph)
 		}
 	})
 

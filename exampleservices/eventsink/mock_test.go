@@ -34,73 +34,88 @@ import (
 func TestEventsink_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client eventsinkapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := eventsinkapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = eventsinkapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("registered", func(t *testing.T) { // MARKER: Registered
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockRegistered(func(ctx context.Context) (emails []string, err error) {
+		_local.mock.MockRegistered(func(ctx context.Context) (emails []string, err error) {
 			return
 		})
-		_, err := _client.Registered(ctx)
+		_, err := _local.client.Registered(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Registered(ctx)
-		_assert.NoError(err)
+		_, err = _local.mock.Registered(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_allow_register", func(t *testing.T) { // MARKER: OnAllowRegister
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     eventsourceapi.OnAllowRegisterIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnAllowRegister(func(ctx context.Context, email string) (allow bool, err error) {
+		_local.mock.MockOnAllowRegister(func(ctx context.Context, email string) (allow bool, err error) {
 			return
 		})
-		var _in eventsourceapi.OnAllowRegisterIn
 		_count := 0
-		for _r := range eventsourceapi.NewMulticastTrigger(_tester).OnAllowRegister(ctx, _in.Email) {
+		for _r := range eventsourceapi.NewMulticastTrigger(_local.tester).OnAllowRegister(ctx, _sublocal.in.Email) {
 			_, err := _r.Get()
 			if err != nil {
-				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 			}
 			_count++
 		}
-		_assert.Equal(1, _count)
+		_sublocal.assert.Equal(1, _count)
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err := _mock.OnAllowRegister(ctx, _in.Email)
-		_assert.NoError(err)
+		_, err := _local.mock.OnAllowRegister(ctx, _sublocal.in.Email)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_registered", func(t *testing.T) { // MARKER: OnRegistered
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     eventsourceapi.OnRegisteredIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnRegistered(func(ctx context.Context, email string) (err error) {
+		_local.mock.MockOnRegistered(func(ctx context.Context, email string) (err error) {
 			return
 		})
-		var _in eventsourceapi.OnRegisteredIn
 		_count := 0
-		for _r := range eventsourceapi.NewMulticastTrigger(_tester).OnRegistered(ctx, _in.Email) {
+		for _r := range eventsourceapi.NewMulticastTrigger(_local.tester).OnRegistered(ctx, _sublocal.in.Email) {
 			err := _r.Get()
 			if err != nil {
-				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 			}
 			_count++
 		}
-		_assert.Equal(1, _count)
+		_sublocal.assert.Equal(1, _count)
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err := _mock.OnRegistered(ctx, _in.Email)
-		_assert.NoError(err)
+		err := _local.mock.OnRegistered(ctx, _sublocal.in.Email)
+		_sublocal.assert.NoError(err)
 	})
 
 }

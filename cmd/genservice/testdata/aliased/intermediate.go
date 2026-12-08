@@ -5,6 +5,7 @@ package aliased
 import (
 	"context"
 	"encoding/json"
+	value "image"
 	"net/http"
 	"net/url"
 	u "net/url"
@@ -111,9 +112,22 @@ the workflow's In and Out only as api types, must not import.`),
 		aliasedapi.Endpoint.Name,
 		cfg.Description(`Endpoint is a struct config of a standard library type.`),
 		cfg.DefaultValue(`{}`),
-		cfg.Validator(func(ctx context.Context, value string) error {
+		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v url.URL
-			err := json.Unmarshal([]byte(value), &v)
+			err := json.Unmarshal([]byte(_value), &v)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
+	)
+	svc.DefineConfig( // MARKER: Origin
+		aliasedapi.Origin.Name,
+		cfg.Description(`Origin is a struct config of a package imported under the name of a parameter of the generated code.`),
+		cfg.DefaultValue(`{}`),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			var v value.Point
+			err := json.Unmarshal([]byte(_value), &v)
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -220,4 +234,21 @@ func (svc *Intermediate) SetEndpoint(value url.URL) (err error) { // MARKER: End
 		return errors.Trace(err)
 	}
 	return svc.SetConfig(aliasedapi.Endpoint.Name, string(_data))
+}
+
+// Origin is a struct config of a package imported under the name of a parameter of the generated code.
+func (svc *Intermediate) Origin() (value value.Point) { // MARKER: Origin
+	_val := svc.Config(aliasedapi.Origin.Name)
+	_ = json.Unmarshal([]byte(_val), &value)
+	_ = dv8.Validate(svc.Lifetime(), &value) // Apply normalizing directives
+	return value
+}
+
+// SetOrigin sets the value of the configuration property.
+func (svc *Intermediate) SetOrigin(value value.Point) (err error) { // MARKER: Origin
+	_data, err := json.Marshal(value)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return svc.SetConfig(aliasedapi.Origin.Name, string(_data))
 }

@@ -33,30 +33,39 @@ import (
 func TestEventsource_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client eventsourceapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := eventsourceapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = eventsourceapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("register", func(t *testing.T) { // MARKER: Register
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     eventsourceapi.RegisterIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockRegister(func(ctx context.Context, email string) (allowed bool, err error) {
+		_local.mock.MockRegister(func(ctx context.Context, email string) (allowed bool, err error) {
 			return
 		})
-		var _in eventsourceapi.RegisterIn
-		_, err := _client.Register(ctx, _in.Email)
+		_, err := _local.client.Register(ctx, _sublocal.in.Email)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Register(ctx, _in.Email)
-		_assert.NoError(err)
+		_, err = _local.mock.Register(ctx, _sublocal.in.Email)
+		_sublocal.assert.NoError(err)
 	})
 
 }

@@ -30,62 +30,82 @@ import (
 func TestSmtpingress_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("on_changed_port", func(t *testing.T) { // MARKER: Port
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedPort(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedPort(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedPort(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedPort(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_enabled", func(t *testing.T) { // MARKER: Enabled
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedEnabled(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedEnabled(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedEnabled(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedEnabled(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_max_size", func(t *testing.T) { // MARKER: MaxSize
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedMaxSize(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedMaxSize(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedMaxSize(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedMaxSize(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_max_clients", func(t *testing.T) { // MARKER: MaxClients
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedMaxClients(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedMaxClients(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedMaxClients(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedMaxClients(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_workers", func(t *testing.T) { // MARKER: Workers
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedWorkers(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedWorkers(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedWorkers(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedWorkers(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

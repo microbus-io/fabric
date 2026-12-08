@@ -331,6 +331,24 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
 - **"declare poll as Poll"**: a feature declared with an unexported name. Every `var X = define.<Kind>` must be
   exported. The rename also renames its handler on `*Service` and its `MARKER` comments, and must be carried to
   references by name, such as `svc.StopTicker("poll")`.
+- **"rename OnStartup: it is a lifecycle callback of a microservice"**: a feature named `OnStartup` or `OnShutdown`,
+  the names of the lifecycle callbacks. Rename it, with its `Name`, its `MARKER` comments and its handler, and update
+  the code that names it. Name an outbound event after its subject, such as `OnEngineStarted`, and keep its `Route`,
+  so that nothing changes on the wire. Its sinks then report the next message. Tell the user, since the rename changes
+  the microservice's API.
+- **"rename the source event srcapi.OnStartup in its microservice"**: an inbound event whose source event is named
+  `OnStartup` or `OnShutdown`. Rename the source event as the previous message says, then rename the inbound event as
+  the next message says.
+- **"rename inbound event OnX1 to OnX"**: a `define.InboundEvent` named differently from its source event, the name
+  after the dot in its `Source`. The source's hook names the subscription after the event, so the sink's `Name` did
+  not name it. First look for a declaration named `OnX` anywhere in the microservice's api package, not only among
+  its inbound events. If there is none, rename the var and its `Name` to `OnX`, together with its `MARKER` comments
+  and its handler on `*Service`, and update the code that names the old name, such as a test's `MockOnX1`, which
+  Phase 1's `go vet` lists. Nothing changes on the wire. If there is one, such as an outbound event `OnX` of the
+  microservice's own, or an inbound event `OnX` of another source, the rename would declare `OnX` twice: stop and ask
+  the user. The choices are to rename the other declaration, which changes the microservice's API for its callers or
+  sinks if it is not an inbound event, or to move this sink to another microservice that fires the event again under
+  another name.
 - **"must be a positive duration"** or **"must be a duration string literal"**: a `TimeBudget` or `Interval` that
   step 7 missed, or that does not parse. Write it as a duration string.
 - **"Interval field of ... is required"**: a ticker without an `Interval`, which failed with an opaque gofmt error

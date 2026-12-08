@@ -30,132 +30,173 @@ import (
 func TestHttpingress_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("on_changed_ports", func(t *testing.T) { // MARKER: Ports
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedPorts(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedPorts(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedPorts(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedPorts(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_origins", func(t *testing.T) { // MARKER: AllowedOrigins
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedAllowedOrigins(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedAllowedOrigins(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedAllowedOrigins(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedAllowedOrigins(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_credentialed_origins", func(t *testing.T) { // MARKER: AllowedCredentialedOrigins
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedAllowedCredentialedOrigins(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedAllowedCredentialedOrigins(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedAllowedCredentialedOrigins(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedAllowedCredentialedOrigins(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_uncredentialed_origins", func(t *testing.T) { // MARKER: AllowedUncredentialedOrigins
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedAllowedUncredentialedOrigins(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedAllowedUncredentialedOrigins(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedAllowedUncredentialedOrigins(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedAllowedUncredentialedOrigins(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_hosts", func(t *testing.T) { // MARKER: AllowedHosts
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedAllowedHosts(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedAllowedHosts(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedAllowedHosts(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedAllowedHosts(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_trusted_proxies", func(t *testing.T) { // MARKER: TrustedProxies
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedTrustedProxies(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedTrustedProxies(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedTrustedProxies(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedTrustedProxies(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_port_mappings", func(t *testing.T) { // MARKER: PortMappings
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedPortMappings(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedPortMappings(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedPortMappings(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedPortMappings(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_allowed_internal_ports", func(t *testing.T) { // MARKER: AllowedInternalPorts
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedAllowedInternalPorts(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedAllowedInternalPorts(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedAllowedInternalPorts(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedAllowedInternalPorts(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_read_timeout", func(t *testing.T) { // MARKER: ReadTimeout
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedReadTimeout(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedReadTimeout(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedReadTimeout(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedReadTimeout(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_write_timeout", func(t *testing.T) { // MARKER: WriteTimeout
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedWriteTimeout(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedWriteTimeout(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedWriteTimeout(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedWriteTimeout(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_read_header_timeout", func(t *testing.T) { // MARKER: ReadHeaderTimeout
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedReadHeaderTimeout(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedReadHeaderTimeout(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedReadHeaderTimeout(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedReadHeaderTimeout(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_changed_blocked_paths", func(t *testing.T) { // MARKER: BlockedPaths
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnChangedBlockedPaths(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedBlockedPaths(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnChangedBlockedPaths(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnChangedBlockedPaths(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

@@ -5,7 +5,7 @@ general:
   hostname: aliased.example
   description: The aliased microservice is a fixture exercising aliased imports.
   package: github.com/microbus-io/fabric/cmd/genservice/testdata/aliased
-  modifiedAt: "2026-12-06T17:27:36Z"
+  modifiedAt: "2026-12-08T22:27:22Z"
 
 configs:
   Timeout:
@@ -15,6 +15,10 @@ configs:
   Endpoint:
     signature: Endpoint() (value url.URL)
     description: Endpoint is a struct config of a standard library type.
+    default: "{}"
+  Origin:
+    signature: Origin() (value value.Point)
+    description: Origin is a struct config of a package imported under the name of a parameter of the generated code.
     default: "{}"
 
 metrics:

@@ -20,383 +20,455 @@ import (
 func TestForeman_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client foremanapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := foremanapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = foremanapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("create", func(t *testing.T) { // MARKER: Create
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.CreateIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockCreate(func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) {
+		_local.mock.MockCreate(func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) {
 			return
 		})
-		var _in foremanapi.CreateIn
-		_, err := _client.Create(ctx, _in.WorkflowURL, _in.InitialState, _in.Opts)
+		_, err := _local.client.Create(ctx, _sublocal.in.WorkflowURL, _sublocal.in.InitialState, _sublocal.in.Opts)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Create(ctx, _in.WorkflowURL, _in.InitialState, _in.Opts)
-		_assert.NoError(err)
+		_, err = _local.mock.Create(ctx, _sublocal.in.WorkflowURL, _sublocal.in.InitialState, _sublocal.in.Opts)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("snapshot", func(t *testing.T) { // MARKER: Snapshot
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.SnapshotIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockSnapshot(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
+		_local.mock.MockSnapshot(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var _in foremanapi.SnapshotIn
-		_, err := _client.Snapshot(ctx, _in.FlowKey)
+		_, err := _local.client.Snapshot(ctx, _sublocal.in.FlowKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Snapshot(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		_, err = _local.mock.Snapshot(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("fingerprint", func(t *testing.T) { // MARKER: Fingerprint
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.FingerprintIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockFingerprint(func(ctx context.Context, flowKey string) (fingerprint string, status string, err error) {
+		_local.mock.MockFingerprint(func(ctx context.Context, flowKey string) (fingerprint string, status string, err error) {
 			return
 		})
-		var _in foremanapi.FingerprintIn
-		_, _, err := _client.Fingerprint(ctx, _in.FlowKey)
+		_, _, err := _local.client.Fingerprint(ctx, _sublocal.in.FlowKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.Fingerprint(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		_, _, err = _local.mock.Fingerprint(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("resume", func(t *testing.T) { // MARKER: Resume
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.ResumeIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockResume(func(ctx context.Context, flowKey string, resumeData any) (err error) {
+		_local.mock.MockResume(func(ctx context.Context, flowKey string, resumeData any) (err error) {
 			return
 		})
-		var _in foremanapi.ResumeIn
-		err := _client.Resume(ctx, _in.FlowKey, _in.ResumeData)
+		err := _local.client.Resume(ctx, _sublocal.in.FlowKey, _sublocal.in.ResumeData)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.Resume(ctx, _in.FlowKey, _in.ResumeData)
-		_assert.NoError(err)
+		err = _local.mock.Resume(ctx, _sublocal.in.FlowKey, _sublocal.in.ResumeData)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("cancel", func(t *testing.T) { // MARKER: Cancel
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.CancelIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockCancel(func(ctx context.Context, flowKey string, reason string) (err error) {
+		_local.mock.MockCancel(func(ctx context.Context, flowKey string, reason string) (err error) {
 			return
 		})
-		var _in foremanapi.CancelIn
-		err := _client.Cancel(ctx, _in.FlowKey, _in.Reason)
+		err := _local.client.Cancel(ctx, _sublocal.in.FlowKey, _sublocal.in.Reason)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.Cancel(ctx, _in.FlowKey, _in.Reason)
-		_assert.NoError(err)
+		err = _local.mock.Cancel(ctx, _sublocal.in.FlowKey, _sublocal.in.Reason)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("terminate", func(t *testing.T) { // MARKER: Terminate
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.TerminateIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockTerminate(func(ctx context.Context, flowKey string, reason string) (err error) {
+		_local.mock.MockTerminate(func(ctx context.Context, flowKey string, reason string) (err error) {
 			return
 		})
-		var _in foremanapi.TerminateIn
-		err := _client.Terminate(ctx, _in.FlowKey, _in.Reason)
+		err := _local.client.Terminate(ctx, _sublocal.in.FlowKey, _sublocal.in.Reason)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.Terminate(ctx, _in.FlowKey, _in.Reason)
-		_assert.NoError(err)
+		err = _local.mock.Terminate(ctx, _sublocal.in.FlowKey, _sublocal.in.Reason)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("fork", func(t *testing.T) { // MARKER: Fork
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.ForkIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockFork(func(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) {
+		_local.mock.MockFork(func(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) {
 			return
 		})
-		var _in foremanapi.ForkIn
-		_, err := _client.Fork(ctx, _in.StepKey, _in.StateOverrides)
+		_, err := _local.client.Fork(ctx, _sublocal.in.StepKey, _sublocal.in.StateOverrides)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Fork(ctx, _in.StepKey, _in.StateOverrides)
-		_assert.NoError(err)
+		_, err = _local.mock.Fork(ctx, _sublocal.in.StepKey, _sublocal.in.StateOverrides)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("history", func(t *testing.T) { // MARKER: History
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.HistoryIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockHistory(func(ctx context.Context, flowKey string) (steps []foremanapi.FlowStep, err error) {
+		_local.mock.MockHistory(func(ctx context.Context, flowKey string) (steps []foremanapi.FlowStep, err error) {
 			return
 		})
-		var _in foremanapi.HistoryIn
-		_, err := _client.History(ctx, _in.FlowKey)
+		_, err := _local.client.History(ctx, _sublocal.in.FlowKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.History(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		_, err = _local.mock.History(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("step", func(t *testing.T) { // MARKER: Step
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.StepIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockStep(func(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error) {
+		_local.mock.MockStep(func(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error) {
 			return
 		})
-		var _in foremanapi.StepIn
-		_, err := _client.Step(ctx, _in.StepKey)
+		_, err := _local.client.Step(ctx, _sublocal.in.StepKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Step(ctx, _in.StepKey)
-		_assert.NoError(err)
+		_, err = _local.mock.Step(ctx, _sublocal.in.StepKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("list_open", func(t *testing.T) { // MARKER: ListOpen
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.ListOpenIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockListOpen(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
+		_local.mock.MockListOpen(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
 			return
 		})
-		var _in foremanapi.ListOpenIn
-		_, err := _client.ListOpen(ctx, _in.Query)
+		_, err := _local.client.ListOpen(ctx, _sublocal.in.Query)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.ListOpen(ctx, _in.Query)
-		_assert.NoError(err)
+		_, err = _local.mock.ListOpen(ctx, _sublocal.in.Query)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("list_closed", func(t *testing.T) { // MARKER: ListClosed
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.ListClosedIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockListClosed(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
+		_local.mock.MockListClosed(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
 			return
 		})
-		var _in foremanapi.ListClosedIn
-		_, err := _client.ListClosed(ctx, _in.Query)
+		_, err := _local.client.ListClosed(ctx, _sublocal.in.Query)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.ListClosed(ctx, _in.Query)
-		_assert.NoError(err)
+		_, err = _local.mock.ListClosed(ctx, _sublocal.in.Query)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("list_recently_closed", func(t *testing.T) { // MARKER: ListRecentlyClosed
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.ListRecentlyClosedIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockListRecentlyClosed(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
+		_local.mock.MockListRecentlyClosed(func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) {
 			return
 		})
-		var _in foremanapi.ListRecentlyClosedIn
-		_, err := _client.ListRecentlyClosed(ctx, _in.Query)
+		_, err := _local.client.ListRecentlyClosed(ctx, _sublocal.in.Query)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.ListRecentlyClosed(ctx, _in.Query)
-		_assert.NoError(err)
+		_, err = _local.mock.ListRecentlyClosed(ctx, _sublocal.in.Query)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("summary", func(t *testing.T) { // MARKER: Summary
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.SummaryIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockSummary(func(ctx context.Context, flowKey string) (summary *foremanapi.FlowSummary, err error) {
+		_local.mock.MockSummary(func(ctx context.Context, flowKey string) (summary *foremanapi.FlowSummary, err error) {
 			return
 		})
-		var _in foremanapi.SummaryIn
-		_, err := _client.Summary(ctx, _in.FlowKey)
+		_, err := _local.client.Summary(ctx, _sublocal.in.FlowKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Summary(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		_, err = _local.mock.Summary(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("delete", func(t *testing.T) { // MARKER: Delete
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.DeleteIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDelete(func(ctx context.Context, flowKey string) (err error) {
+		_local.mock.MockDelete(func(ctx context.Context, flowKey string) (err error) {
 			return
 		})
-		var _in foremanapi.DeleteIn
-		err := _client.Delete(ctx, _in.FlowKey)
+		err := _local.client.Delete(ctx, _sublocal.in.FlowKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.Delete(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		err = _local.mock.Delete(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("purge", func(t *testing.T) { // MARKER: Purge
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.PurgeIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockPurge(func(ctx context.Context, query foremanapi.Query) (removed int, done bool, err error) {
+		_local.mock.MockPurge(func(ctx context.Context, query foremanapi.Query) (removed int, done bool, err error) {
 			return
 		})
-		var _in foremanapi.PurgeIn
-		_, _, err := _client.Purge(ctx, _in.Query)
+		_, _, err := _local.client.Purge(ctx, _sublocal.in.Query)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.Purge(ctx, _in.Query)
-		_assert.NoError(err)
+		_, _, err = _local.mock.Purge(ctx, _sublocal.in.Query)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("purge_before", func(t *testing.T) { // MARKER: PurgeBefore
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.PurgeBeforeIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockPurgeBefore(func(ctx context.Context, before time.Time) (err error) {
+		_local.mock.MockPurgeBefore(func(ctx context.Context, before time.Time) (err error) {
 			return
 		})
-		var _in foremanapi.PurgeBeforeIn
-		err := _client.PurgeBefore(ctx, _in.Before)
+		err := _local.client.PurgeBefore(ctx, _sublocal.in.Before)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _mock.PurgeBefore(ctx, _in.Before)
-		_assert.NoError(err)
+		err = _local.mock.PurgeBefore(ctx, _sublocal.in.Before)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("shard_info", func(t *testing.T) { // MARKER: ShardInfo
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockShardInfo(func(ctx context.Context) (shards []foremanapi.ShardSummary, err error) {
+		_local.mock.MockShardInfo(func(ctx context.Context) (shards []foremanapi.ShardSummary, err error) {
 			return
 		})
-		_, err := _client.ShardInfo(ctx)
+		_, err := _local.client.ShardInfo(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.ShardInfo(ctx)
-		_assert.NoError(err)
+		_, err = _local.mock.ShardInfo(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("await", func(t *testing.T) { // MARKER: Await
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.AwaitIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockAwait(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
+		_local.mock.MockAwait(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var _in foremanapi.AwaitIn
-		_, err := _client.Await(ctx, _in.FlowKey)
+		_, err := _local.client.Await(ctx, _sublocal.in.FlowKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Await(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		_, err = _local.mock.Await(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("poll", func(t *testing.T) { // MARKER: Poll
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.PollIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockPoll(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
+		_local.mock.MockPoll(func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var _in foremanapi.PollIn
-		_, err := _client.Poll(ctx, _in.FlowKey)
+		_, err := _local.client.Poll(ctx, _sublocal.in.FlowKey)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Poll(ctx, _in.FlowKey)
-		_assert.NoError(err)
+		_, err = _local.mock.Poll(ctx, _sublocal.in.FlowKey)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("run", func(t *testing.T) { // MARKER: Run
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.RunIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockRun(func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) {
+		_local.mock.MockRun(func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) {
 			return
 		})
-		var _in foremanapi.RunIn
-		_, err := _client.Run(ctx, _in.WorkflowURL, _in.InitialState, _in.Opts)
+		_, err := _local.client.Run(ctx, _sublocal.in.WorkflowURL, _sublocal.in.InitialState, _sublocal.in.Opts)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Run(ctx, _in.WorkflowURL, _in.InitialState, _in.Opts)
-		_assert.NoError(err)
+		_, err = _local.mock.Run(ctx, _sublocal.in.WorkflowURL, _sublocal.in.InitialState, _sublocal.in.Opts)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("continue", func(t *testing.T) { // MARKER: Continue
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     foremanapi.ContinueIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockContinue(func(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) {
+		_local.mock.MockContinue(func(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) {
 			return
 		})
-		var _in foremanapi.ContinueIn
-		_, err := _client.Continue(ctx, _in.FlowKey, _in.AdditionalState)
+		_, err := _local.client.Continue(ctx, _sublocal.in.FlowKey, _sublocal.in.AdditionalState)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Continue(ctx, _in.FlowKey, _in.AdditionalState)
-		_assert.NoError(err)
+		_, err = _local.mock.Continue(ctx, _sublocal.in.FlowKey, _sublocal.in.AdditionalState)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("history_mermaid", func(t *testing.T) { // MARKER: HistoryMermaid
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockHistoryMermaid(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockHistoryMermaid(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.HistoryMermaid(ctx, "")
-		_assert.NoError(err)
+		_, err := _local.client.HistoryMermaid(ctx, "")
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.HistoryMermaid(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.HistoryMermaid(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 }

@@ -73,11 +73,11 @@ type mockView struct {
 	StateWrites []stateWrite // the handler's outputs, written to the flow's state
 
 	// Test-only.
-	TestVarDecls []paramDecl // locals to declare before a subtest call: the zero In struct, if any
-	TestArgs     string      // direct call args, e.g. "ctx, nil, in.Item"
+	TestVarDecls []paramDecl // fields of the subtest's _sublocal struct: the zero In struct, if any
+	TestArgs     string      // direct call args, e.g. "ctx, nil, _sublocal.in.Item"
 	TestLHS      string      // call assignment LHS, e.g. "_, err"
 	Call         string      // how the subtest calls the feature: client | web | exec | flow | trigger | direct
-	BusArgs      string      // args of the call over the bus, e.g. "ctx, in.Item"
+	BusArgs      string      // args of the call over the bus, e.g. "ctx, _sublocal.in.Item"
 	Gated        bool        // the endpoint requires claims, so a call without an actor is refused with a 401
 	WebShape     string      // web only: the client method's shape, any | body | bare
 	SrcPkg       string      // trigger only: the source's package alias, e.g. "srcapi"
@@ -85,7 +85,7 @@ type mockView struct {
 	srcRef       importRef   // trigger only: the source's package
 }
 
-// paramDecl is a name/type pair for a local variable declaration in a subtest body.
+// paramDecl is a name/type pair for a field of the _sublocal struct of a subtest.
 type paramDecl struct {
 	Name string
 	Type string
@@ -191,19 +191,15 @@ func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource fun
 			}
 		}
 	}
-	// The mock activates its manual subscriptions itself, having no resource to wait for. A hook names its
-	// subscription after the source event.
+	// The mock activates its manual subscriptions itself, having no resource to wait for
 	for _, f := range svc.features {
 		if !attrBool(f.attrs, "Manual") {
 			continue
 		}
 		switch f.kind {
-		case "Function", "Web", "Task", "Workflow":
+		case "Function", "Web", "Task", "Workflow", "InboundEvent":
 			m.Manual = append(m.Manual, svc.apiPkg+"."+f.name+".Name")
 			m.manualRefs = append(m.manualRefs, apiRef)
-		case "InboundEvent":
-			m.Manual = append(m.Manual, f.srcPkg+"."+f.srcEvent+".Name")
-			m.manualRefs = append(m.manualRefs, f.srcRef)
 		}
 	}
 	m.Methods = append(m.Methods, funcs...)
@@ -233,18 +229,17 @@ func standardMock(method, marker, apiPkg, inType string, hasFlow bool, in, out [
 		execArgs = append(execArgs, "flow")
 		testArgs = append(testArgs, "nil")
 	}
-	// The subtest reads its arguments off one zero In struct, so no local is named after a field and none can
-	// shadow a package or a name the test template declares
+	// The subtest reads its arguments off one zero In struct in its _sublocal, so no local is named after a field
 	var varDecls []paramDecl
 	if len(in) > 0 {
-		varDecls = []paramDecl{{Name: "_in", Type: inType}}
+		varDecls = []paramDecl{{Name: "in", Type: inType}}
 	}
 	for _, x := range in {
 		n := lowerFirst(x.goName)
 		t := qualifyTypes(x.typ, apiPkg)
 		sigParts = append(sigParts, n+" "+t)
 		execArgs = append(execArgs, n)
-		testArgs = append(testArgs, "_in."+x.goName)
+		testArgs = append(testArgs, "_sublocal.in."+x.goName)
 	}
 	var resParts, outNames []string
 	for _, x := range out {
@@ -317,10 +312,10 @@ func graphMock(name, apiPkg, inName, outName string, in, out []fieldDef) *mockVi
 	// The test runs the workflow through the Executor, which returns its outputs, its status and an error
 	busArgs := []string{"ctx"}
 	if len(in) > 0 {
-		mv.TestVarDecls = []paramDecl{{Name: "_in", Type: mv.InType}}
+		mv.TestVarDecls = []paramDecl{{Name: "in", Type: mv.InType}}
 	}
 	for _, x := range in {
-		busArgs = append(busArgs, "_in."+x.goName)
+		busArgs = append(busArgs, "_sublocal.in."+x.goName)
 	}
 	mv.BusArgs = strings.Join(busArgs, ", ")
 	lhs := make([]string, 0, len(out)+2)

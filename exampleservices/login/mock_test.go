@@ -33,83 +33,104 @@ import (
 func TestLogin_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client loginapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := loginapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = loginapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("login", func(t *testing.T) { // MARKER: Login
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockLogin(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockLogin(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Login(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Login(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Login(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Login(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("logout", func(t *testing.T) { // MARKER: Logout
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockLogout(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockLogout(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Logout(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Logout(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Logout(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Logout(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("welcome", func(t *testing.T) { // MARKER: Welcome
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockWelcome(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockWelcome(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Welcome(ctx, "GET", "", nil)
-		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_, err := _local.client.Welcome(ctx, "GET", "", nil)
+		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code
-		err = _mock.Welcome(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Welcome(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("admin_only", func(t *testing.T) { // MARKER: AdminOnly
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockAdminOnly(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockAdminOnly(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.AdminOnly(ctx, "")
-		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_, err := _local.client.AdminOnly(ctx, "")
+		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code
-		err = _mock.AdminOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.AdminOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("manager_only", func(t *testing.T) { // MARKER: ManagerOnly
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockManagerOnly(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockManagerOnly(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.ManagerOnly(ctx, "")
-		_assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+		_, err := _local.client.ManagerOnly(ctx, "")
+		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code
-		err = _mock.ManagerOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.ManagerOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 }

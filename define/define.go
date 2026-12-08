@@ -134,7 +134,7 @@ func (e OutboundEvent) URL() string { return joinHostAndPath(e.Host, e.Route) }
 
 // InboundEvent subscribes this microservice to an event fired by another. Source references the
 // source microservice's OutboundEvent var, so a removed or renamed event is a compile error here.
-// The Service method that handles the event is named after the InboundEvent var.
+// The InboundEvent var is named after the source event, and names the Service method that handles it.
 type InboundEvent struct {
 	Name           string        // the name of the var that declares the feature, e.g. "MyFeature"
 	Source         OutboundEvent // the source microservice's OutboundEvent var

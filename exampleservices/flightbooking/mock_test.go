@@ -21,183 +21,220 @@ import (
 func TestFlightbooking_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client flightbookingapi.Client
+		exec   flightbookingapi.Executor
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := flightbookingapi.NewClient(_tester)
-	_exec := flightbookingapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
-	_app := application.New()
-	_app.Add(_mock, foreman.NewService(), _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = flightbookingapi.NewClient(_local.tester)
+	_local.exec = flightbookingapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
+	_local.app = application.New()
+	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _client.Demo(ctx, "GET", "", nil)
-		_assert.NoError(err)
+		_, err := _local.client.Demo(ctx, "GET", "", nil)
+		_sublocal.assert.NoError(err)
 
 		// A direct call runs the mock's code
-		err = _mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
-		_assert.NoError(err)
+		err = _local.mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("search_flights", func(t *testing.T) { // MARKER: SearchFlights
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.SearchFlightsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockSearchFlights(func(ctx context.Context, flow *workflow.Flow, origin string, destination string) (candidates []flightbookingapi.Flight, flightIndex int, err error) {
+		_local.mock.MockSearchFlights(func(ctx context.Context, flow *workflow.Flow, origin string, destination string) (candidates []flightbookingapi.Flight, flightIndex int, err error) {
 			return
 		})
-		var _in flightbookingapi.SearchFlightsIn
-		_, _, err := _exec.SearchFlights(ctx, _in.Origin, _in.Destination)
+		_, _, err := _local.exec.SearchFlights(ctx, _sublocal.in.Origin, _sublocal.in.Destination)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.SearchFlights(ctx, nil, _in.Origin, _in.Destination)
-		_assert.NoError(err)
+		_, _, err = _local.mock.SearchFlights(ctx, nil, _sublocal.in.Origin, _sublocal.in.Destination)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("propose_flight", func(t *testing.T) { // MARKER: ProposeFlight
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.ProposeFlightIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockProposeFlight(func(ctx context.Context, flow *workflow.Flow, candidates []flightbookingapi.Flight, flightIndex int) (currentFlight flightbookingapi.Flight, exhausted bool, err error) {
+		_local.mock.MockProposeFlight(func(ctx context.Context, flow *workflow.Flow, candidates []flightbookingapi.Flight, flightIndex int) (currentFlight flightbookingapi.Flight, exhausted bool, err error) {
 			return
 		})
-		var _in flightbookingapi.ProposeFlightIn
-		_, _, err := _exec.ProposeFlight(ctx, _in.Candidates, _in.FlightIndex)
+		_, _, err := _local.exec.ProposeFlight(ctx, _sublocal.in.Candidates, _sublocal.in.FlightIndex)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.ProposeFlight(ctx, nil, _in.Candidates, _in.FlightIndex)
-		_assert.NoError(err)
+		_, _, err = _local.mock.ProposeFlight(ctx, nil, _sublocal.in.Candidates, _sublocal.in.FlightIndex)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("await_decision", func(t *testing.T) { // MARKER: AwaitDecision
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.AwaitDecisionIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockAwaitDecision(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) {
+		_local.mock.MockAwaitDecision(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, flightIndex int) (accepted bool, flightIndexOut int, err error) {
 			return
 		})
-		var _in flightbookingapi.AwaitDecisionIn
-		_, _, err := _exec.AwaitDecision(ctx, _in.CurrentFlight, _in.FlightIndex)
+		_, _, err := _local.exec.AwaitDecision(ctx, _sublocal.in.CurrentFlight, _sublocal.in.FlightIndex)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.AwaitDecision(ctx, nil, _in.CurrentFlight, _in.FlightIndex)
-		_assert.NoError(err)
+		_, _, err = _local.mock.AwaitDecision(ctx, nil, _sublocal.in.CurrentFlight, _sublocal.in.FlightIndex)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("choose_seat", func(t *testing.T) { // MARKER: ChooseSeat
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.ChooseSeatIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockChooseSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, currentFlight flightbookingapi.Flight) (seat string, err error) {
+		_local.mock.MockChooseSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, currentFlight flightbookingapi.Flight) (seat string, err error) {
 			return
 		})
-		var _in flightbookingapi.ChooseSeatIn
-		_, err := _exec.ChooseSeat(ctx, _in.SeatPreference, _in.CurrentFlight)
+		_, err := _local.exec.ChooseSeat(ctx, _sublocal.in.SeatPreference, _sublocal.in.CurrentFlight)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.ChooseSeat(ctx, nil, _in.SeatPreference, _in.CurrentFlight)
-		_assert.NoError(err)
+		_, err = _local.mock.ChooseSeat(ctx, nil, _sublocal.in.SeatPreference, _sublocal.in.CurrentFlight)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("confirm_booking", func(t *testing.T) { // MARKER: ConfirmBooking
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.ConfirmBookingIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockConfirmBooking(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, seat string) (confirmation string, airline string, flightNo string, err error) {
+		_local.mock.MockConfirmBooking(func(ctx context.Context, flow *workflow.Flow, currentFlight flightbookingapi.Flight, seat string) (confirmation string, airline string, flightNo string, err error) {
 			return
 		})
-		var _in flightbookingapi.ConfirmBookingIn
-		_, _, _, err := _exec.ConfirmBooking(ctx, _in.CurrentFlight, _in.Seat)
+		_, _, _, err := _local.exec.ConfirmBooking(ctx, _sublocal.in.CurrentFlight, _sublocal.in.Seat)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _mock.ConfirmBooking(ctx, nil, _in.CurrentFlight, _in.Seat)
-		_assert.NoError(err)
+		_, _, _, err = _local.mock.ConfirmBooking(ctx, nil, _sublocal.in.CurrentFlight, _sublocal.in.Seat)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("no_flights", func(t *testing.T) { // MARKER: NoFlights
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockNoFlights(func(ctx context.Context, flow *workflow.Flow) (confirmation string, err error) {
+		_local.mock.MockNoFlights(func(ctx context.Context, flow *workflow.Flow) (confirmation string, err error) {
 			return
 		})
-		_, err := _exec.NoFlights(ctx)
+		_, err := _local.exec.NoFlights(ctx)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.NoFlights(ctx, nil)
-		_assert.NoError(err)
+		_, err = _local.mock.NoFlights(ctx, nil)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("pick_seat", func(t *testing.T) { // MARKER: PickSeat
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.PickSeatIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockPickSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
+		_local.mock.MockPickSeat(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
 			return
 		})
-		var _in flightbookingapi.PickSeatIn
-		_, err := _exec.PickSeat(ctx, _in.SeatPreference, _in.AvailableSeats)
+		_, err := _local.exec.PickSeat(ctx, _sublocal.in.SeatPreference, _sublocal.in.AvailableSeats)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.PickSeat(ctx, nil, _in.SeatPreference, _in.AvailableSeats)
-		_assert.NoError(err)
+		_, err = _local.mock.PickSeat(ctx, nil, _sublocal.in.SeatPreference, _sublocal.in.AvailableSeats)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("book_flight", func(t *testing.T) { // MARKER: BookFlight
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.BookFlightIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockBookFlight(func(ctx context.Context, flow *workflow.Flow, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, err error) {
+		_local.mock.MockBookFlight(func(ctx context.Context, flow *workflow.Flow, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, err error) {
 			return
 		})
-		var _in flightbookingapi.BookFlightIn
-		_, _, _, _, _status, err := _exec.BookFlight(ctx, _in.Origin, _in.Destination, _in.SeatPreference)
-		if _assert.NoError(err) {
-			_assert.Equal(workflow.StatusCompleted, _status)
+		_, _, _, _, _status, err := _local.exec.BookFlight(ctx, _sublocal.in.Origin, _sublocal.in.Destination, _sublocal.in.SeatPreference)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
 		}
 
 		// A direct call runs the mock's code
-		_graph, err := _mock.BookFlight(ctx)
-		if _assert.NoError(err) {
-			_assert.NotNil(_graph)
+		_graph, err := _local.mock.BookFlight(ctx)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.NotNil(_graph)
 		}
 	})
 
 	t.Run("choose_seat_agent", func(t *testing.T) { // MARKER: ChooseSeatAgent
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     flightbookingapi.ChooseSeatAgentIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockChooseSeatAgent(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
+		_local.mock.MockChooseSeatAgent(func(ctx context.Context, flow *workflow.Flow, seatPreference string, availableSeats []string) (seat string, err error) {
 			return
 		})
-		var _in flightbookingapi.ChooseSeatAgentIn
-		_, _status, err := _exec.ChooseSeatAgent(ctx, _in.SeatPreference, _in.AvailableSeats)
-		if _assert.NoError(err) {
-			_assert.Equal(workflow.StatusCompleted, _status)
+		_, _status, err := _local.exec.ChooseSeatAgent(ctx, _sublocal.in.SeatPreference, _sublocal.in.AvailableSeats)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
 		}
 
 		// A direct call runs the mock's code
-		_graph, err := _mock.ChooseSeatAgent(ctx)
-		if _assert.NoError(err) {
-			_assert.NotNil(_graph)
+		_graph, err := _local.mock.ChooseSeatAgent(ctx)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.NotNil(_graph)
 		}
 	})
 

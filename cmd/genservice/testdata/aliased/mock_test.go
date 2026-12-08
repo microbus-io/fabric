@@ -27,92 +27,114 @@ import (
 func TestAliased_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client aliasedapi.Client
+		exec   aliasedapi.Executor
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := aliasedapi.NewClient(_tester)
-	_exec := aliasedapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
-	_app := application.New()
-	_app.Add(_mock, foreman.NewService(), _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = aliasedapi.NewClient(_local.tester)
+	_local.exec = aliasedapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
+	_local.app = application.New()
+	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("wait", func(t *testing.T) { // MARKER: Wait
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     aliasedapi.WaitIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockWait(func(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) (at time.Time, span *trace.Span, err error) {
+		_local.mock.MockWait(func(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) (at time.Time, span *trace.Span, err error) {
 			return
 		})
-		var _in aliasedapi.WaitIn
-		_, _, err := _client.Wait(ctx, _in.Delay, _in.Claims, _in.Doc)
+		_, _, err := _local.client.Wait(ctx, _sublocal.in.Delay, _sublocal.in.Claims, _sublocal.in.Doc)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.Wait(ctx, _in.Delay, _in.Claims, _in.Doc)
-		_assert.NoError(err)
+		_, _, err = _local.mock.Wait(ctx, _sublocal.in.Delay, _sublocal.in.Claims, _sublocal.in.Doc)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("flow", func(t *testing.T) { // MARKER: Flow
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     aliasedapi.FlowIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockFlow(func(ctx context.Context, flow *workflow.Flow, addr netip.Addr) (err error) {
+		_local.mock.MockFlow(func(ctx context.Context, flow *workflow.Flow, addr netip.Addr) (err error) {
 			return
 		})
-		var _in aliasedapi.FlowIn
-		_status, err := _exec.Flow(ctx, _in.Addr)
-		if _assert.NoError(err) {
-			_assert.Equal(workflow.StatusCompleted, _status)
+		_status, err := _local.exec.Flow(ctx, _sublocal.in.Addr)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
 		}
 
 		// A direct call runs the mock's code
-		_graph, err := _mock.Flow(ctx)
-		if _assert.NoError(err) {
-			_assert.NotNil(_graph)
+		_graph, err := _local.mock.Flow(ctx)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.NotNil(_graph)
 		}
 	})
 
 	t.Run("on_tock", func(t *testing.T) { // MARKER: OnTock
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     client.OnTockIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnTock(func(ctx context.Context, origin u.URL) (delay time.Duration, err error) {
+		_local.mock.MockOnTock(func(ctx context.Context, origin u.URL) (delay time.Duration, err error) {
 			return
 		})
-		var _in client.OnTockIn
 		_count := 0
-		for _r := range client.NewMulticastTrigger(_tester).OnTock(ctx, _in.Origin) {
+		for _r := range client.NewMulticastTrigger(_local.tester).OnTock(ctx, _sublocal.in.Origin) {
 			_, err := _r.Get()
 			if err != nil {
-				_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 			}
 			_count++
 		}
-		_assert.Equal(1, _count)
+		_sublocal.assert.Equal(1, _count)
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err := _mock.OnTock(ctx, _in.Origin)
-		_assert.NoError(err)
+		_, err := _local.mock.OnTock(ctx, _sublocal.in.Origin)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("tick", func(t *testing.T) { // MARKER: Tick
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockTick(func(ctx context.Context) (err error) {
+		_local.mock.MockTick(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.Tick(ctx)
-		_assert.NoError(err)
+		err := _local.mock.Tick(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_shutdown", func(t *testing.T) {
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
 		// The mock takes its manual subscriptions off, before the connector would take them off and log them
-		err := _mock.OnShutdown(ctx)
-		_assert.NoError(err)
-		for _, _s := range _mock.Subscriptions() {
-			_assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+		for _, _s := range _local.mock.Subscriptions() {
+			_sublocal.assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
 		}
 	})
 }

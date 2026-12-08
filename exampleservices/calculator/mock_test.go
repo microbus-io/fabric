@@ -33,74 +33,92 @@ import (
 func TestCalculator_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client calculatorapi.Client
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := calculatorapi.NewClient(_tester)
-	_app := application.New()
-	_app.Add(_mock, _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = calculatorapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("arithmetic", func(t *testing.T) { // MARKER: Arithmetic
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     calculatorapi.ArithmeticIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockArithmetic(func(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) {
+		_local.mock.MockArithmetic(func(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) {
 			return
 		})
-		var _in calculatorapi.ArithmeticIn
-		_, _, _, _, err := _client.Arithmetic(ctx, _in.X, _in.Op, _in.Y)
+		_, _, _, _, err := _local.client.Arithmetic(ctx, _sublocal.in.X, _sublocal.in.Op, _sublocal.in.Y)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, _, err = _mock.Arithmetic(ctx, _in.X, _in.Op, _in.Y)
-		_assert.NoError(err)
+		_, _, _, _, err = _local.mock.Arithmetic(ctx, _sublocal.in.X, _sublocal.in.Op, _sublocal.in.Y)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("square", func(t *testing.T) { // MARKER: Square
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     calculatorapi.SquareIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockSquare(func(ctx context.Context, x int) (xEcho int, result int, err error) {
+		_local.mock.MockSquare(func(ctx context.Context, x int) (xEcho int, result int, err error) {
 			return
 		})
-		var _in calculatorapi.SquareIn
-		_, _, err := _client.Square(ctx, _in.X)
+		_, _, err := _local.client.Square(ctx, _sublocal.in.X)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.Square(ctx, _in.X)
-		_assert.NoError(err)
+		_, _, err = _local.mock.Square(ctx, _sublocal.in.X)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("distance", func(t *testing.T) { // MARKER: Distance
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     calculatorapi.DistanceIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockDistance(func(ctx context.Context, p1 calculatorapi.Point, p2 calculatorapi.Point) (d float64, err error) {
+		_local.mock.MockDistance(func(ctx context.Context, p1 calculatorapi.Point, p2 calculatorapi.Point) (d float64, err error) {
 			return
 		})
-		var _in calculatorapi.DistanceIn
-		_, err := _client.Distance(ctx, _in.P1, _in.P2)
+		_, err := _local.client.Distance(ctx, _sublocal.in.P1, _sublocal.in.P2)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Distance(ctx, _in.P1, _in.P2)
-		_assert.NoError(err)
+		_, err = _local.mock.Distance(ctx, _sublocal.in.P1, _sublocal.in.P2)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("on_observe_sum_operations", func(t *testing.T) { // MARKER: SumOperations
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockOnObserveSumOperations(func(ctx context.Context) (err error) {
+		_local.mock.MockOnObserveSumOperations(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _mock.OnObserveSumOperations(ctx)
-		_assert.NoError(err)
+		err := _local.mock.OnObserveSumOperations(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

@@ -20,100 +20,122 @@ import (
 func TestWeather_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client weatherapi.Client
+		exec   weatherapi.Executor
+		app    *application.Application
+	}{}
 
 	// Run the mock in an app, and call it as its callers do
-	_mock := NewMock()
-	_tester := connector.New("tester.client")
-	_client := weatherapi.NewClient(_tester)
-	_exec := weatherapi.NewExecutor(_tester).WithWorkflowRunner(foremanapi.NewClient(_tester))
-	_app := application.New()
-	_app.Add(_mock, foreman.NewService(), _tester)
-	_app.RunInTest(t)
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = weatherapi.NewClient(_local.tester)
+	_local.exec = weatherapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
+	_local.app = application.New()
+	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("lat_lng", func(t *testing.T) { // MARKER: LatLng
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weatherapi.LatLngIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockLatLng(func(ctx context.Context, location string) (lat float64, lng float64, err error) {
+		_local.mock.MockLatLng(func(ctx context.Context, location string) (lat float64, lng float64, err error) {
 			return
 		})
-		var _in weatherapi.LatLngIn
-		_, _, err := _client.LatLng(ctx, _in.Location)
+		_, _, err := _local.client.LatLng(ctx, _sublocal.in.Location)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _mock.LatLng(ctx, _in.Location)
-		_assert.NoError(err)
+		_, _, err = _local.mock.LatLng(ctx, _sublocal.in.Location)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("forecast", func(t *testing.T) { // MARKER: Forecast
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weatherapi.ForecastIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockForecast(func(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) {
+		_local.mock.MockForecast(func(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) {
 			return
 		})
-		var _in weatherapi.ForecastIn
-		_, _, _, err := _client.Forecast(ctx, _in.Lat, _in.Lng)
+		_, _, _, err := _local.client.Forecast(ctx, _sublocal.in.Lat, _sublocal.in.Lng)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _mock.Forecast(ctx, _in.Lat, _in.Lng)
-		_assert.NoError(err)
+		_, _, _, err = _local.mock.Forecast(ctx, _sublocal.in.Lat, _sublocal.in.Lng)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("ask", func(t *testing.T) { // MARKER: Ask
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weatherapi.AskIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockAsk(func(ctx context.Context, q string) (answer string, err error) {
+		_local.mock.MockAsk(func(ctx context.Context, q string) (answer string, err error) {
 			return
 		})
-		var _in weatherapi.AskIn
-		_, err := _client.Ask(ctx, _in.Q)
+		_, err := _local.client.Ask(ctx, _sublocal.in.Q)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Ask(ctx, _in.Q)
-		_assert.NoError(err)
+		_, err = _local.mock.Ask(ctx, _sublocal.in.Q)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("answer", func(t *testing.T) { // MARKER: Answer
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weatherapi.AnswerIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockAnswer(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
+		_local.mock.MockAnswer(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
 			return
 		})
-		var _in weatherapi.AnswerIn
-		_, err := _exec.Answer(ctx, _in.Question)
+		_, err := _local.exec.Answer(ctx, _sublocal.in.Question)
 		if err != nil {
-			_assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
 		}
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _mock.Answer(ctx, nil, _in.Question)
-		_assert.NoError(err)
+		_, err = _local.mock.Answer(ctx, nil, _sublocal.in.Question)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("ask_agent", func(t *testing.T) { // MARKER: AskAgent
-		_assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weatherapi.AskAgentIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		_mock.MockAskAgent(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
+		_local.mock.MockAskAgent(func(ctx context.Context, flow *workflow.Flow, question string) (answer string, err error) {
 			return
 		})
-		var _in weatherapi.AskAgentIn
-		_, _status, err := _exec.AskAgent(ctx, _in.Question)
-		if _assert.NoError(err) {
-			_assert.Equal(workflow.StatusCompleted, _status)
+		_, _status, err := _local.exec.AskAgent(ctx, _sublocal.in.Question)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
 		}
 
 		// A direct call runs the mock's code
-		_graph, err := _mock.AskAgent(ctx)
-		if _assert.NoError(err) {
-			_assert.NotNil(_graph)
+		_graph, err := _local.mock.AskAgent(ctx)
+		if _sublocal.assert.NoError(err) {
+			_sublocal.assert.NotNil(_graph)
 		}
 	})
 

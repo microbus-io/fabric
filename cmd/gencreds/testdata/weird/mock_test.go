@@ -4,8 +4,11 @@ package weird
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
@@ -14,144 +17,251 @@ import (
 func TestWeird_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	_local := struct {
+		mock   *Mock
+		tester *connector.Connector
+		client weirdapi.Client
+		app    *application.Application
+	}{}
 
-	mock := NewMock()
-	mock.SetDeployment(connector.TESTING)
-
-	t.Run("on_startup", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnStartup(ctx)
-		assert.NoError(err)
-	})
-
-	t.Run("on_shutdown", func(t *testing.T) {
-		assert := testarossa.For(t)
-		err := mock.OnShutdown(ctx)
-		assert.NoError(err)
-	})
+	// Run the mock in an app, and call it as its callers do
+	_local.mock = NewMock()
+	_local.tester = connector.New("tester.client")
+	_local.client = weirdapi.NewClient(_local.tester)
+	_local.app = application.New()
+	_local.app.Add(_local.mock, _local.tester)
+	_local.app.RunInTest(t)
 
 	t.Run("plain", func(t *testing.T) { // MARKER: Plain
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockPlain(func(ctx context.Context) (result string, err error) {
+		_local.mock.MockPlain(func(ctx context.Context) (result string, err error) {
 			return
 		})
-		_, err := mock.Plain(ctx)
-		assert.NoError(err)
+		_, err := _local.client.Plain(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		_, err = _local.mock.Plain(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("path_arg", func(t *testing.T) { // MARKER: PathArg
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weirdapi.PathArgIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockPathArg(func(ctx context.Context, id string) (err error) {
+		_local.mock.MockPathArg(func(ctx context.Context, id string) (err error) {
 			return
 		})
-		var in weirdapi.PathArgIn
-		err := mock.PathArg(ctx, in.ID)
-		assert.NoError(err)
+		err := _local.client.PathArg(ctx, _sublocal.in.ID)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.PathArg(ctx, _sublocal.in.ID)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("greedy_arg", func(t *testing.T) { // MARKER: GreedyArg
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weirdapi.GreedyArgIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockGreedyArg(func(ctx context.Context, tail string) (err error) {
+		_local.mock.MockGreedyArg(func(ctx context.Context, tail string) (err error) {
 			return
 		})
-		var in weirdapi.GreedyArgIn
-		err := mock.GreedyArg(ctx, in.Tail)
-		assert.NoError(err)
+		err := _local.client.GreedyArg(ctx, _sublocal.in.Tail)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.GreedyArg(ctx, _sublocal.in.Tail)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("period_in_path", func(t *testing.T) { // MARKER: PeriodInPath
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockPeriodInPath(func(ctx context.Context) (err error) {
+		_local.mock.MockPeriodInPath(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.PeriodInPath(ctx)
-		assert.NoError(err)
+		err := _local.client.PeriodInPath(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.PeriodInPath(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("any_method", func(t *testing.T) { // MARKER: AnyMethod
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockAnyMethod(func(ctx context.Context) (err error) {
+		_local.mock.MockAnyMethod(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.AnyMethod(ctx)
-		assert.NoError(err)
+		err := _local.client.AnyMethod(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.AnyMethod(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("internal_port", func(t *testing.T) { // MARKER: InternalPort
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockInternalPort(func(ctx context.Context) (err error) {
+		_local.mock.MockInternalPort(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.InternalPort(ctx)
-		assert.NoError(err)
+		err := _local.client.InternalPort(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.InternalPort(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("trust_root", func(t *testing.T) { // MARKER: TrustRoot
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weirdapi.TrustRootIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockTrustRoot(func(ctx context.Context, cmd string) (err error) {
+		_local.mock.MockTrustRoot(func(ctx context.Context, cmd string) (err error) {
 			return
 		})
-		var in weirdapi.TrustRootIn
-		err := mock.TrustRoot(ctx, in.Cmd)
-		assert.NoError(err)
+		err := _local.client.TrustRoot(ctx, _sublocal.in.Cmd)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.TrustRoot(ctx, _sublocal.in.Cmd)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("slash_host_root", func(t *testing.T) { // MARKER: SlashHostRoot
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockSlashHostRoot(func(ctx context.Context) (err error) {
+		_local.mock.MockSlashHostRoot(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.SlashHostRoot(ctx)
-		assert.NoError(err)
+		err := _local.client.SlashHostRoot(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.SlashHostRoot(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("slash_host_port", func(t *testing.T) { // MARKER: SlashHostPort
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockSlashHostPort(func(ctx context.Context) (err error) {
+		_local.mock.MockSlashHostPort(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.SlashHostPort(ctx)
-		assert.NoError(err)
+		err := _local.client.SlashHostPort(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.SlashHostPort(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("slash_host_path_arg", func(t *testing.T) { // MARKER: SlashHostPathArg
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     weirdapi.SlashHostPathArgIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockSlashHostPathArg(func(ctx context.Context, id string) (err error) {
+		_local.mock.MockSlashHostPathArg(func(ctx context.Context, id string) (err error) {
 			return
 		})
-		var in weirdapi.SlashHostPathArgIn
-		err := mock.SlashHostPathArg(ctx, in.ID)
-		assert.NoError(err)
+		err := _local.client.SlashHostPathArg(ctx, _sublocal.in.ID)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.SlashHostPathArg(ctx, _sublocal.in.ID)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("special_host_route", func(t *testing.T) { // MARKER: SpecialHostRoute
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockSpecialHostRoute(func(ctx context.Context) (err error) {
+		_local.mock.MockSpecialHostRoute(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.SpecialHostRoute(ctx)
-		assert.NoError(err)
+		err := _local.client.SpecialHostRoute(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.SpecialHostRoute(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("upper_case_path", func(t *testing.T) { // MARKER: UpperCasePath
-		assert := testarossa.For(t)
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
 
-		mock.MockUpperCasePath(func(ctx context.Context) (err error) {
+		_local.mock.MockUpperCasePath(func(ctx context.Context) (err error) {
 			return
 		})
-		err := mock.UpperCasePath(ctx)
-		assert.NoError(err)
+		err := _local.client.UpperCasePath(ctx)
+		if err != nil {
+			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
+		}
+
+		// A direct call runs the mock's code, whatever the validation of the zero input
+		err = _local.mock.UpperCasePath(ctx)
+		_sublocal.assert.NoError(err)
 	})
 
 }

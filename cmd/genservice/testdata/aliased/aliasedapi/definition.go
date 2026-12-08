@@ -16,13 +16,15 @@ limitations under the License.
 
 // Package aliasedapi is a fixture whose definition names packages under aliases and by their paths: a redundant
 // alias time "time", a redundant alias of a versioned path (jwt), an alias that a package declaring another name
-// requires (trace for a package that declares v1), a versioned path left bare (yaml), and an aliased source package
-// of an inbound event whose own fields use an alias. Generated code copies field and config types as written, so
+// requires (trace for a package that declares v1), a versioned path left bare (yaml), a package imported under the
+// name of a parameter of the generated code (value), and an aliased source package of an inbound event whose own
+// fields use an alias. Generated code copies field and config types as written, so
 // each generated file imports these packages under the same names. Its durations are strings, one of them
 // fractional.
 package aliasedapi
 
 import (
+	value "image"
 	"net/netip"
 	"net/url"
 	time "time"
@@ -58,6 +60,13 @@ var Timeout = define.Config{
 var Endpoint = define.Config{
 	Name:    "Endpoint",
 	Value:   url.URL{},
+	Default: "{}",
+}
+
+// Origin is a struct config of a package imported under the name of a parameter of the generated code.
+var Origin = define.Config{
+	Name:    "Origin",
+	Value:   value.Point{},
 	Default: "{}",
 }
 

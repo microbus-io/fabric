@@ -211,9 +211,9 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 		cfg.Description(`Mascot is the pet representing the microservice; exercises a struct-valued config.`),
 		cfg.DefaultValue(`{"name":"Rex","age":3}`),
 		cfg.Validation(`json`),
-		cfg.Validator(func(ctx context.Context, value string) error {
+		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v svcapi.Pet
-			err := json.Unmarshal([]byte(value), &v)
+			err := json.Unmarshal([]byte(_value), &v)
 			if err != nil {
 				return errors.Trace(err)
 			}

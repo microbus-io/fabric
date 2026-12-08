@@ -49,7 +49,8 @@ Constraints:
 - All input or output arguments must be serializable into JSON, including complex types
 - Arguments must not be named `t` or `svc`
 - Argument names must start with a lowercase letter
-- The event name must start with `On` followed by an uppercase letter
+- The event name must start with `On` followed by an uppercase letter, and must not be `OnStartup` or `OnShutdown`, the names of the lifecycle callbacks
+- Name the event after its subject, e.g. `OnUserUpdated` rather than `OnUpdated`. A sink names its inbound event after the source event, so one microservice cannot sink two same-named events of different sources
 
 #### Step 3: Determine the Method and Route
 

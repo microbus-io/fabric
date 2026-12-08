@@ -97,7 +97,12 @@ explains the field). genservice only checks it, and never writes it into `defini
 writes a feature's name as a string: it names each feature by `svcapi.X.Name` wherever it registers, reads or sets
 it (`Subscribe`, `StartTicker`, `DefineConfig`, the config getters and setters, the `changed` checks of the config
 callbacks, and the graph of a workflow's mock and its scaffold in `service.go`), and the generated hook names its
-subscription `X.Name` after the source event.
+subscription `X.Name` after the source event. An inbound event must therefore be named after its source event,
+which `parseService` checks right after the `Name` field, so that the sink's `Name` is the name of its subscription
+(the `define` package's `CLAUDE.md` explains the parity). No feature may be named `OnStartup` or `OnShutdown`
+(`lifecycleNames`), the methods of the `ToDo` interface and the `Mock` that the lifecycle callbacks take. That
+includes an outbound event, whose sinks are named after it, and a sink of an event of that name is told to have the
+source rename it, rather than to rename itself after a callback.
 
 ### Durations are strings
 
@@ -433,11 +438,15 @@ are also served by every connector on its hostname, so the call can be answered 
 A mock with manual subscriptions gets a last subtest that calls its `OnShutdown` and checks they are off, before the
 connector's teardown would take them off and log them.
 
-Every local the test declares starts with an underscore (`_mock`, `_client`, `_in`, ...), like the locals of the other
-templates, so none can hide a package the file imports, such as an inbound event's source imported as `client`
-(`testdata/aliased` pins it). The inputs are the fields of one zero In struct (`var _in svcapi.FooIn`, then
-`_client.Foo(ctx, _in.Name, _in.Count)`), the source event's for an inbound event, rather than a local per field,
-which could shadow what the subtest needs: a field `Time` declared `var time time.Time` would hide the `time` package.
+The test keeps the objects it works with in the fields of a struct named `_local`, so that none of them can hide a
+package the file imports, such as an inbound event's source imported as `client` (`testdata/aliased` pins it). A field
+hides nothing, and no package is imported as `_local`. The test declares `_local` empty below its `ctx` and sets its
+fields one by one: the mock, the tester, the client, the executor and the app. Each subtest captures it, and declares
+a `_sublocal` for what is its own: its `assert` and the zero In struct `in`. The inputs are the fields of that struct
+(`_local.client.Foo(ctx, _sublocal.in.Name, _sublocal.in.Count)`), the source event's for an inbound event, rather
+than a local per field, which could shadow what the subtest needs: a field `Time` declared `var time time.Time` would
+hide the `time` package. The short-lived results and the loop variables (`_status`, `_graph`, `_count`, `_r`, `_s`)
+stay locals that start with an underscore: most are declared by `:=` or `range`, which cannot declare a field.
 
 ## A field's parameter name is its own
 
@@ -468,10 +477,10 @@ It also rejects two fields of one feature that lower to the same name, such as a
 A `Mock` registers its subscriptions through the same `NewIntermediate` as the `Service`, so a feature declared
 `Manual` is manual on the mock too, and the connector keeps it off the bus until something activates it. The
 `Service` activates it when its resource is ready, and the mock has no resource to wait for, so the generated `Mock`'s
-`OnStartup` activates every manual subscription itself, by name: `svcapi.X.Name` for a function, web handler, task or
-workflow, and the source event's `srcapi.Y.Name` for an inbound event, since the generated hook names its subscription
-after the source event. A test of an upstream microservice then reaches the mocked endpoints over the bus, in TESTING
-and in LOCAL.
+`OnStartup` activates every manual subscription itself, by the name of its declaration, `svcapi.X.Name`. That holds
+for an inbound event too: the generated hook names its subscription after the source event, and the inbound event is
+named after it. A test of an upstream microservice then reaches the mocked endpoints over the bus, in TESTING and in
+LOCAL.
 
 Its `OnShutdown` takes them off again, as a `Service` must, or the connector would take them off after it and log them
 as left active.
@@ -551,9 +560,10 @@ that compiles but fails at startup, as one did when a duration config was classi
 - `testdata/aliased` and its inbound-event source `testdata/aliasedsrc` name packages under aliases and by their
   paths: a redundant `time "time"`, a redundant alias of a versioned path (`jwt`), the alias that a package declaring
   another name needs (`trace` for `.../trace/v1`), a versioned path left bare (`yaml`), and an aliased source package
-  whose own fields use an alias (`u "net/url"`). It also has a `url.URL` config, a duration metric, a fractional time
-  budget, and a workflow whose input type no other feature uses. Its generated files import each package under the
-  name its types use, and none imports a package it does not use.
+  whose own fields use an alias (`u "net/url"`). It also has a `url.URL` config, a struct config of a package imported
+  as `value`, which a parameter of the generated validator would hide if it were named `value`, a duration metric, a
+  fractional time budget, and a workflow whose input type no other feature uses. Its generated files import each
+  package under the name its types use, and none imports a package it does not use.
 
 ## Syncing handler godoc
 

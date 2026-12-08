@@ -63,7 +63,7 @@ var OnMyEvent = define.InboundEvent{ // MARKER: OnMyEvent
 }
 ```
 
-- The var name is the handler method name generated on this service. Name it after the source event. If this service sinks two same-named events from different sources, give the vars distinct names (e.g. `OnAUpdated`, `OnBUpdated`) so the handler methods differ
+- The var name must be the name of the source event. It names the handler method and the subscription. No other declaration of this microservice may have the name, so a microservice sinks one event of a given name and cannot fire an outbound event of the same name: to sink such an event, sink it in another microservice that fires it again as an outbound event of another name
 - `Source` is the typed reference to the source's `OutboundEvent` var, so a renamed or removed source event becomes a compile error here
 - Add the gating and routing fields only when needed:
   - `LoadBalancing: define.None` to process the event on every replica of this service (broadcast, e.g. cache invalidation), or `LoadBalancing: "my-queue"` for a named queue; omit for the default queue (one replica processes each delivery)

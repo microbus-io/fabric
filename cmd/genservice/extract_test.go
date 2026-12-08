@@ -54,6 +54,51 @@ func TestParseServiceRequiresName(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestParseServiceRequiresInboundSourceName pins that an inbound event is named after its source event.
+func TestParseServiceRequiresInboundSourceName(t *testing.T) {
+	assert := testarossa.For(t)
+	parse := func(decl string) error {
+		dir := t.TempDir()
+		src := "package sinkapi\n\nimport (\n\t\"example.com/src/srcapi\"\n\t\"github.com/microbus-io/fabric/define\"\n)\n\n" +
+			"const Hostname = \"sink.example\"\n\n" + decl + "\n"
+		err := os.WriteFile(filepath.Join(dir, "definition.go"), []byte(src), 0o644)
+		if err != nil {
+			return err
+		}
+		_, err = parseService(dir)
+		return err
+	}
+	err := parse("var OnThing1 = define.InboundEvent{Name: \"OnThing1\", Source: srcapi.OnThing}")
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "rename inbound event OnThing1 to OnThing")
+	}
+	err = parse("var OnThing = define.InboundEvent{Name: \"OnThing\", Source: srcapi.OnThing}")
+	assert.NoError(err)
+	for _, decl := range []string{
+		"var OnStartup = define.InboundEvent{Name: \"OnStartup\", Source: srcapi.OnStartup}",
+		"var OnSrcShutdown = define.InboundEvent{Name: \"OnSrcShutdown\", Source: srcapi.OnShutdown}",
+	} {
+		err = parse(decl)
+		if assert.Error(err, decl) {
+			assert.Contains(err.Error(), "rename the source event srcapi.On")
+		}
+	}
+}
+
+// TestParseServiceRejectsLifecycleNames pins that no feature is named after a lifecycle callback of a microservice.
+func TestParseServiceRejectsLifecycleNames(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, decl := range []string{
+		"var OnStartup = define.OutboundEvent{Name: \"OnStartup\", Host: Hostname, Method: \"POST\", Route: \":417/on-startup\", In: OnStartupIn{}, Out: OnStartupOut{}}\n\ntype OnStartupIn struct{}\n\ntype OnStartupOut struct{}",
+		"var OnShutdown = define.Ticker{Name: \"OnShutdown\", Interval: \"1m\"}",
+	} {
+		_, err := parseService(writeDefinition(t, decl))
+		if assert.Error(err, decl) {
+			assert.Contains(err.Error(), "it is a lifecycle callback of a microservice")
+		}
+	}
+}
+
 // TestParseServiceRejectsBacktickConfigDefault pins that a config whose Default value contains a
 // backtick is rejected, because the value is embedded into a Go raw string literal in the generated
 // code where a backtick would close the literal early and yield uncompilable Go.

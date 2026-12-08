@@ -85,9 +85,9 @@ is the only thing in this fixture that requires the time import in the generated
 and the qualification of the value type into the service package.`),
 		cfg.DefaultValue(`{"maxRetries":3,"backoff":"1s"}`),
 		cfg.Validation(`json`),
-		cfg.Validator(func(ctx context.Context, value string) error {
+		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v configonlyapi.RetryPolicy
-			err := json.Unmarshal([]byte(value), &v)
+			err := json.Unmarshal([]byte(_value), &v)
 			if err != nil {
 				return errors.Trace(err)
 			}
