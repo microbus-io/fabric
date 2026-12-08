@@ -87,8 +87,8 @@ rather than ordering every interleaving of user goroutines against the lifecycle
 
 A manual subscription still active when `OnShutdown` returns is a bug in the microservice. `deactivateLeftoverSubs`
 takes it off without draining it and logs its name, and its requests in flight end with the lifetime context. There is
-no drain because the shutdown budget is shared: the application shuts its groups down one after another on one
-context, so time spent on one microservice's forgotten subscription is time every later group loses. Before this
+no drain because the shutdown budget is shared: the application shuts its groups down one after another, each on a
+share of what remains, so time spent on one microservice's forgotten subscription is time every later group loses. Before this
 step, a forgotten subscription kept its transport handles after the transport disconnected, so a restart in place
 found it active and never subscribed it again. The distributed cache's two subscriptions are exempt
 (`isDistribCacheSub`, by their port and path): they stay until the teardown closes the cache.
@@ -124,7 +124,7 @@ which drains that input in `OnShutdown`, the only point it has, with manual subs
 2. **Drain the runtime context.** Polls until nothing runs on the runtime context (`runtimeOps`): no request on an
    automatic subscription, ticker invocation or goroutine of `Go`. `onRequest` counts a request there when it arrives,
    so a request whose subscription is removed with `Unsubscribe` while it runs is still waited for. The drain takes
-   a share of the remaining budget (`runtimeDrainBudgets`: a quarter, at most 4s). Then cancels the runtime context,
+   a share of the remaining budget (`runtimeDrainBudgets`: a half, at most 4s). Then cancels the runtime context,
    which is the hard kill: Go cannot stop a goroutine, so a kill can only be a cancellation. A short second drain (an
    eighth, at most 1s) always follows, to give what still runs a moment to observe it, and what remains is logged. A handler that returns
    because its context was cancelled answers `503`, since the replica went away, rather than the `500` an
@@ -189,7 +189,7 @@ after the shutdown anyway. The log processor needs no wrapper, because its final
 shutdown, so an expired one sends nothing.
 
 The teardown used to run on `context.WithoutCancel(ctx)` with a fixed 2 seconds of its own, so that an expired caller
-deadline could not skip a flush. That let a shutdown run past its budget. `application.Shutdown` passes one context to
+deadline could not skip a flush. That let a shutdown run past its budget. `application.Shutdown` passed one context to
 every group in turn, and each group reached after the deadline still ran its own 2-second teardown, so an application
 of six groups whose first group spent its budget could take up to about 12 seconds more than the budget, past
 Kubernetes' SIGKILL. With every step on the same context, an application whose callbacks honor their context finishes

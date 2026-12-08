@@ -392,6 +392,58 @@ func TestApplication_ShutdownContinuesPastFailures(t *testing.T) {
 	assert.False(gamma.IsStarted())
 }
 
+func TestApplication_ShutdownBudgetPerGroup(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	// Each microservice records the budget its OnShutdown is given, and the first two spend part of it
+	budgets := map[string]time.Duration{}
+	var mux sync.Mutex
+	recorder := func(name string, spend time.Duration) func(ctx context.Context) error {
+		return func(ctx context.Context) error {
+			deadline, _ := ctx.Deadline()
+			mux.Lock()
+			budgets[name] = time.Until(deadline)
+			mux.Unlock()
+			time.Sleep(spend)
+			return nil
+		}
+	}
+	alpha := connector.New("alpha.shutdown.budget.application")
+	alpha.SetOnShutdown(recorder("alpha", 0))
+	beta := connector.New("beta.shutdown.budget.application")
+	beta.SetOnShutdown(recorder("beta", 500*time.Millisecond))
+	gamma := connector.New("gamma.shutdown.budget.application")
+	gamma.SetOnShutdown(recorder("gamma", time.Second))
+	app := New()
+	app.Add(alpha)
+	app.Add(beta)
+	app.Add(gamma)
+	err := app.Startup(ctx)
+	assert.NoError(err)
+
+	shutdownCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	err = app.Shutdown(shutdownCtx)
+	assert.NoError(err)
+
+	// Gamma shuts down first with half of the 4s and spends 1s, beta gets half of the 3s that remain and spends 0.5s,
+	// and alpha, the last, gets the 2.5s that remain
+	within := func(name string, want time.Duration) {
+		got := budgets[name]
+		assert.True(got > want-300*time.Millisecond && got <= want, "%s got %v, want about %v", name, got, want)
+	}
+	within("gamma", 2*time.Second)
+	within("beta", 1500*time.Millisecond)
+	within("alpha", 2500*time.Millisecond)
+}
+
 func TestApplication_Remove(t *testing.T) {
 	// No parallel - Setting envars
 	assert := testarossa.For(t)

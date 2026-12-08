@@ -56,8 +56,8 @@ import (
 // maxRequestURILen is the length of the longest request URI the ingress forwards, in bytes.
 const maxRequestURILen = 1024
 
-// shutdownReserve is the part of the shutdown budget that draining the HTTP servers leaves to the rest of the
-// application.
+// shutdownReserve is the part of the ingress's shutdown budget that draining the HTTP servers leaves to the rest of
+// its shutdown.
 const shutdownReserve = 4 * time.Second
 
 // drainTimeoutNoDeadline bounds the drain of the HTTP servers when the shutdown context has no deadline.

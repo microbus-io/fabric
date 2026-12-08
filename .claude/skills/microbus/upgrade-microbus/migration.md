@@ -715,4 +715,7 @@ grep -rnE --include='*.go' --exclude-dir=vendor '\bsvc\.Go\(' . | grep -v '_test
   a fire-and-forget event, stays as it is.
 
 Tell the user that `OnShutdown` no longer overlaps the requests on the automatic subscriptions, so code that guarded
-against a request using a resource after `OnShutdown` closed it can be simplified.
+against a request using a resource after `OnShutdown` closed it can be simplified. Also tell the user that the
+application now gives each group of microservices half of what remains of the shutdown budget, and the last group all
+of it, so the deadline on `OnShutdown`'s `ctx` is that share rather than the whole budget: the first group to shut
+down, usually the HTTP ingress, gets half of `MICROBUS_SHUTDOWN_TIME_BUDGET`.

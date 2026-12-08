@@ -344,13 +344,13 @@ func TestConnector_Sleep(t *testing.T) {
 	cancel()
 
 	// Context cancellation
-	lifetimeCancel, cancel := context.WithCancel(t.Context())
+	ctxCancel, cancel := context.WithCancel(t.Context())
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		cancel()
 	}()
 	t0 = time.Now()
-	err = con.Sleep(lifetimeCancel, time.Millisecond*1000)
+	err = con.Sleep(ctxCancel, time.Millisecond*1000)
 	dur = time.Since(t0)
 	assert.True(dur > time.Millisecond*100 && dur < time.Millisecond*900)
 	assert.True(errors.Is(err, context.Canceled))

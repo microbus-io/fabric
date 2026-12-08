@@ -148,9 +148,22 @@ const rollbackBudget = 8 * time.Second
 func rollbackGroups(ctx context.Context, groups []group) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(rollbackBudget, shutdownBudget()))
 	defer cancel()
+	return shutdownGroups(ctx, groups)
+}
+
+// shutdownGroups shuts down the groups in reverse order. When ctx has a deadline, each group gets half of what
+// remains of it, and the last group all of it, so that the groups that shut down first get precedence and the time a
+// group does not use carries over to the next.
+func shutdownGroups(ctx context.Context, groups []group) error {
 	var errs []error
 	for i := len(groups) - 1; i >= 0; i-- {
-		errs = append(errs, groups[i].Shutdown(ctx))
+		groupCtx, cancel := ctx, context.CancelFunc(func() {})
+		deadline, ok := ctx.Deadline()
+		if ok && i > 0 && time.Until(deadline) > 0 {
+			groupCtx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(deadline)/2))
+		}
+		errs = append(errs, groups[i].Shutdown(groupCtx))
+		cancel()
 	}
 	return errors.Join(errs...)
 }
@@ -158,22 +171,15 @@ func rollbackGroups(ctx context.Context, groups []group) error {
 // Shutdown shuts down all started microservices included in this app in the reverse order of their starting up.
 // A microservice that fails to shut down does not stop the others from shutting down.
 // The returned error joins the error of each microservice that failed, naming its hostname.
-// The context deadline is used to limit the time allotted to the operation, and the same context is passed to
-// every group, so a group reached after the deadline gets none of it. Shutdown waits for every OnShutdown
-// callback to return, so one that ignores its context can hold it up past the deadline.
+// The context deadline limits the time allotted to the operation. Each group gets half of what remains of it, and the
+// last group all of it, so the time a group does not use carries over to the next. Shutdown waits for every
+// OnShutdown callback to return, so one that ignores its context can hold it up past the deadline.
 func (app *Application) Shutdown(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()
 
-	// Stop each of the groups sequentially in reverse order
-	var shutdownErrs []error
-	for i := len(app.groups) - 1; i >= 0; i-- {
-		err := app.groups[i].Shutdown(ctx)
-		if err != nil {
-			shutdownErrs = append(shutdownErrs, err)
-		}
-	}
-	return errors.Join(shutdownErrs...)
+	err := shutdownGroups(ctx, app.groups)
+	return errors.Trace(err)
 }
 
 // WaitForInterrupt blocks until an interrupt is received through

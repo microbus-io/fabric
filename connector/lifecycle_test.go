@@ -763,11 +763,11 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 	assert.True(drain > 0 && drain <= 50*time.Millisecond, "drain %v", drain)
 
 	// A short budget gives the runtime drains a share of it
-	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+8*time.Second)
+	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+4*time.Second)
 	soft, hard = con.runtimeDrainBudgets(ctx)
 	cancel()
 	assert.True(soft > 1900*time.Millisecond && soft <= 2*time.Second, "soft drain %v", soft)
-	assert.True(hard > 950*time.Millisecond && hard <= time.Second, "hard drain %v", hard)
+	assert.True(hard > 450*time.Millisecond && hard <= 500*time.Millisecond, "hard drain %v", hard)
 
 	// Plenty remains
 	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+20*time.Second)

@@ -140,11 +140,24 @@ transports, database connections and background workers, and a connector that re
 earlier group running, which is the resource leak shutdown exists to prevent.
 
 The returned error joins each failing microservice's error with its hostname, groups in shutdown order and members in
-group order, matching what startup reports. The walk continues even past the context deadline. Every group gets the
-same context, so a group reached after the deadline gets none of it: its connectors skip the steps that need time, such
-as the distributed cache's goodbye and the OTel flush, and still release their transports and subscriptions, so a late
-group costs little and is still released. The whole application's shutdown thus fits its budget when every callback
-honors its context.
+group order, matching what startup reports. The walk continues even past the context deadline: a group reached after
+it gets none of the budget, so its connectors skip the steps that need time, such as the distributed cache's goodbye
+and the OTel flush, and still release their transports and subscriptions, so a late group costs little and is still
+released. The whole application's shutdown thus fits its budget when every callback honors its context.
+
+### Each group gets half of what remains of the shutdown budget
+
+`shutdownGroups`, which both `Shutdown` and the rollback of a failed startup use, gives each group a context whose
+deadline is half of what remains of the budget, and the last group to shut down all of it. Passing the one context to
+every group let the first groups to shut down spend the whole budget, and left a microservice unable to tell how much
+of what remained was its own, so the connector sized its drains as small shares of it. With a share of its own, a
+microservice can use what it is granted. The first group to shut down gets precedence: it is usually the HTTP
+ingress, added last, which drains its client connections in `OnShutdown` and needs the time most. The time a group does
+not use carries over, since the next group's half is taken of what remains when it starts: with 20 seconds and four
+groups, the first gets up to 10 seconds, and if it finishes in 2, the second gets up to 9. Half rather than an equal
+share of what remains, because an equal share would give the ingress of a four-group application a quarter of the
+budget, though it needs the time most. Either share keeps a slow group from starving the groups after it, which the
+one context did not. A context with no deadline is passed to every group as it is.
 
 ### Adding microservices to a running application
 

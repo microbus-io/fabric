@@ -108,10 +108,11 @@ reserve.
 
 The budget is the application's, `MICROBUS_SHUTDOWN_TIME_BUDGET`, rather than a config of the ingress, since it bounds
 the shutdown of every microservice in the process and an application has no configs of its own. The application
-passes one context to every group in turn, and the groups after the ingress get what the drain leaves, so the reserve
-is for all of them, as well as for the ingress's own teardown. It covers their telemetry flush, but not the
-distributed cache's goodbye, which the connector skips with no more than 4 seconds left (`cacheGoodbyeMinRemaining`):
-a drain that uses its whole budget costs the ingress and every group after it the goodbye, which the connector's
+gives each group half of what remains of it, and the ingress, added last and so shut down first, gets the first half.
+The groups after it have shares of their own, so the reserve is for the ingress's own shutdown after `OnShutdown`: the
+last drain, of up to 2 seconds, and the teardown, of up to 2 seconds. It covers the ingress's telemetry flush, but
+not its distributed cache's goodbye, which the connector skips with no more than 4 seconds left
+(`cacheGoodbyeMinRemaining`): a drain that uses its whole budget costs the ingress the goodbye, which the connector's
 `CLAUDE.md` explains is cheap to lose. The drain returns once the last request completes, so it takes the budget only
 when a request outlasts it.
 
