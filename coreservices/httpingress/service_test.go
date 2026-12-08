@@ -2193,8 +2193,8 @@ func TestHTTPIngress_ShutdownCompletesRequestsInFlight(t *testing.T) {
 }
 
 // TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline verifies that shutting down the ingress closes the connections of
-// the requests still in flight when the shutdown budget, less shutdownReserve, runs out, on a running server and on
-// one retired by a config change.
+// the requests still in flight when the shutdown budget, less its reserve, runs out, on a running server and on one
+// retired by a config change.
 func TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline(t *testing.T) {
 	t.Parallel()
 
@@ -2241,8 +2241,9 @@ func TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline(t *testing.T) {
 				assert.NoError(err)
 			}
 
+			// A short budget leaves half of it to the drain
 			const drainBudget = 500 * time.Millisecond
-			ctx, cancel := context.WithTimeout(context.Background(), shutdownReserve+drainBudget)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*drainBudget)
 			defer cancel()
 			t0 := time.Now()
 			stopped := make(chan error, 1)
@@ -2288,8 +2289,9 @@ func TestHTTPIngress_StopCutsRetiredDrainsShort(t *testing.T) {
 		}
 	})
 
+	// A short budget leaves half of it to the drain
 	const drainBudget = 200 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownReserve+drainBudget)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*drainBudget)
 	defer cancel()
 	t0 := time.Now()
 	err := svc.stopHTTPServers(ctx)
@@ -2313,6 +2315,18 @@ func TestHTTPIngress_DrainContext(t *testing.T) {
 	got, ok := drainCtx.Deadline()
 	if assert.True(ok, "the drain has no deadline") {
 		assert.True(got.Equal(deadline.Add(-shutdownReserve)), "the drain ends at %v", got)
+	}
+
+	// A short budget leaves half of it to the drain, rather than none
+	deadline = time.Now().Add(4 * time.Second)
+	ctx, cancel = context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	drainCtx, drainCancel = drainContext(ctx)
+	defer drainCancel()
+	got, ok = drainCtx.Deadline()
+	if assert.True(ok, "the drain has no deadline") {
+		reserve := deadline.Sub(got)
+		assert.True(reserve > 1900*time.Millisecond && reserve <= 2*time.Second, "the reserve is %v", reserve)
 	}
 
 	t0 := time.Now()

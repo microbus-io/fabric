@@ -148,7 +148,10 @@ released. The whole application's shutdown thus fits its budget when every callb
 ### Each group gets half of what remains of the shutdown budget
 
 `shutdownGroups`, which both `Shutdown` and the rollback of a failed startup use, gives each group a context whose
-deadline is half of what remains of the budget, and the last group to shut down all of it. Passing the one context to
+deadline is half of what remains of the budget, and the last group to shut down all of it. The last group is the last
+one that has a started microservice, not the last in the list: `Remove` can empty a group, and a rollback passes a
+group for each group it walked, empty when the call started nothing in it, and an empty last group would leave the
+group before it with half of the budget and nothing to give the rest to. Passing the one context to
 every group let the first groups to shut down spend the whole budget, and left a microservice unable to tell how much
 of what remained was its own, so the connector sized its drains as small shares of it. With a share of its own, a
 microservice can use what it is granted. The first group to shut down gets precedence: it is usually the HTTP

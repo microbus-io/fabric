@@ -56,8 +56,8 @@ import (
 // maxRequestURILen is the length of the longest request URI the ingress forwards, in bytes.
 const maxRequestURILen = 1024
 
-// shutdownReserve is the part of the ingress's shutdown budget that draining the HTTP servers leaves to the rest of
-// its shutdown.
+// shutdownReserve is the most of the ingress's shutdown budget that draining the HTTP servers leaves to the rest of its
+// shutdown. It is capped at half of what remains, so that a short budget still leaves the drain half of it.
 const shutdownReserve = 4 * time.Second
 
 // drainTimeoutNoDeadline bounds the drain of the HTTP servers when the shutdown context has no deadline.
@@ -464,14 +464,15 @@ func (svc *Service) stopHTTPServers(ctx context.Context) (err error) {
 	return lastErr
 }
 
-// drainContext returns a context that ends shutdownReserve before the deadline of the shutdown context, or after
-// drainTimeoutNoDeadline when the shutdown context has no deadline.
+// drainContext returns a context that ends shutdownReserve, or half of what remains if that is less, before the
+// deadline of the shutdown context, or after drainTimeoutNoDeadline when the shutdown context has no deadline.
 func drainContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return context.WithTimeout(ctx, drainTimeoutNoDeadline)
 	}
-	return context.WithDeadline(ctx, deadline.Add(-shutdownReserve))
+	reserve := min(shutdownReserve, time.Until(deadline)/2)
+	return context.WithDeadline(ctx, deadline.Add(-reserve))
 }
 
 // drainHTTPServer shuts down a server gracefully, and closes it if any of its connections is still open when ctx is

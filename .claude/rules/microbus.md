@@ -319,10 +319,12 @@ in-flight work finishes cleanly before the lifetime ctx is cancelled. Don't capt
 `ctx` argument for this — it's bounded by the startup time budget and will be cancelled out from
 under long-running goroutines.
 
-Shutdown takes the microservice off the bus, lets the requests in flight on its subscriptions complete, and cancels
-those that do not, together with its tickers and the goroutines launched with `svc.Go`, before it calls
-`OnShutdown`. So `OnShutdown` can release what the handlers use, such as a database, without racing them. The
-exceptions are manual subscriptions, which take requests through `OnShutdown` until the microservice takes them off.
+Shutdown takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions to
+complete, and cancels those that do not, together with its tickers and the goroutines launched with `svc.Go`, before
+it calls `OnShutdown`. The wait is bounded, so a handler that does not return once its context is cancelled, such as
+one waiting on a call to another microservice, can still be running when `OnShutdown` releases what it uses; release
+resources in a way that a late request fails on cleanly. Manual subscriptions take requests through `OnShutdown` until
+the microservice takes them off.
 
 Return from `OnStartup` and `OnShutdown` by the deadline on their `ctx`. The framework waits for
 both to return, so a callback that ignores its `ctx` holds up the whole application's startup or

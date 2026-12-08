@@ -623,9 +623,9 @@ compile as they are. What breaks is a type that implements `service.Subscriber`,
 a wrapper or a fake in a test, and code that takes the method as a value. Find them:
 
 ```bash
-grep -rlE --include='*.go' --exclude-dir=vendor 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription[^(s]' . \
+grep -rlE --include='*.go' --exclude-dir=vendor 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription([^(]|$)' . \
   | xargs -r grep -L 'Code generated .* DO NOT EDIT' \
-  | xargs -r grep -nE 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription[^(s]'
+  | xargs -r grep -nE 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription([^(]|$)'
 ```
 
 Change each such method to take `names ...string`, and give the type an `ActivateAutomaticSubscriptions() error` method
@@ -674,7 +674,7 @@ allows, so that the caller can release the resource behind them when it returns.
 first. Find the calls and the implementations:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor 'DeactivateSubscription\(' . \
+grep -rn --include='*.go' --exclude-dir=vendor 'DeactivateSubscription' . \
   | grep -v 'Code generated'
 ```
 
@@ -685,7 +685,8 @@ from a request on one of the subscriptions it deactivates would wait for itself 
 restructure it.
 
 A type that implements `service.Subscriber`, or a wrapper or fake of the connector, changes its method to the new
-signature, as in step 19.
+signature, as in step 19. Code that held the method as a `func(string) error` holds it as a
+`func(context.Context, ...string) error`. A match in a comment needs no edit.
 
 Manual subscriptions that `OnShutdown` leaves active are now taken off when it returns, and their names logged as a
 warning. Tell the user that a microservice should take its manual subscriptions off in `OnShutdown` with
@@ -695,8 +696,9 @@ warning. Tell the user that a microservice should take its manual subscriptions 
 
 Shutdown now takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions, its
 ticker invocations and the goroutines launched with `svc.Go` to complete, and cancels those that do not, before it
-calls `OnShutdown`. `OnShutdown` can therefore release what the handlers use, such as a database, without racing them.
-A handler cancelled this way answers `503`. Requests on manual subscriptions are the exception: they keep running
+calls `OnShutdown`. The wait is bounded: a handler that does not return once its context is cancelled, such as one
+waiting on a call to another microservice, which does not observe cancellation, can still be running when `OnShutdown`
+begins, and the connector logs it. A handler cancelled this way answers `503`. Requests on manual subscriptions are the exception: they keep running
 through `OnShutdown` until the microservice takes the subscriptions off. `svc.Go` refuses to launch once shutdown
 begins, including from `OnShutdown`.
 
@@ -714,8 +716,9 @@ grep -rnE --include='*.go' --exclude-dir=vendor '\bsvc\.Go\(' . | grep -v '_test
   "Goroutines" section of the rules describes. A `svc.Go` call whose work finishes on its own, such as a refresh or
   a fire-and-forget event, stays as it is.
 
-Tell the user that `OnShutdown` no longer overlaps the requests on the automatic subscriptions, so code that guarded
-against a request using a resource after `OnShutdown` closed it can be simplified. Also tell the user that the
+Tell the user that `OnShutdown` normally no longer overlaps the requests on the automatic subscriptions, within the
+bound above, and that guards against a request using a resource after `OnShutdown` closed it should stay. Also tell
+the user that the
 application now gives each group of microservices half of what remains of the shutdown budget, and the last group all
 of it, so the deadline on `OnShutdown`'s `ctx` is that share rather than the whole budget: the first group to shut
 down, usually the HTTP ingress, gets half of `MICROBUS_SHUTDOWN_TIME_BUDGET`.

@@ -221,3 +221,29 @@ func TestRun_ScopeAndAllOrNothing(t *testing.T) {
 		t.Fatal("wrote a file although another failed")
 	}
 }
+
+func TestRun_SkipsSymbolicLinks(t *testing.T) {
+	valid := "package myapi\n\nimport \"github.com/microbus-io/fabric/define\"\n\nvar Tick = define.Ticker{Interval: \"1m\"}\n"
+	outside := filepath.Join(t.TempDir(), "definition.go")
+	err := os.WriteFile(outside, []byte(valid), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	err = os.MkdirAll(filepath.Join(root, "my", "myapi"), 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.Symlink(outside, filepath.Join(root, "my", "myapi", "definition.go"))
+	if err != nil {
+		t.Skip("symbolic links not supported:", err)
+	}
+	written, err := run([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(outside)
+	if len(written) != 0 || string(b) != valid {
+		t.Fatal("converted a file through a symbolic link")
+	}
+}

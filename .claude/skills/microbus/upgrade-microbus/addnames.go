@@ -2,7 +2,7 @@
 Command addnames adds a Name field, set to the name of its var, to every define.* declaration in the definition.go
 file of each api package, <x>api/definition.go, under the directories it is given, or under the current directory. A
 declaration that already has a Name is left as it is, so a second run changes nothing. It skips vendor directories and
-directories whose name starts with a dot. It writes nothing unless every file converts.
+directories whose name starts with a dot, and symbolic links. It writes nothing unless every file converts.
 
 	go run ./.claude/skills/microbus/upgrade-microbus/addnames.go .
 */
@@ -68,6 +68,10 @@ func run(roots []string) (written []string, err error) {
 				return nil
 			}
 			if d.Name() != "definition.go" || !strings.HasSuffix(filepath.Base(filepath.Dir(path)), "api") {
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				// A symbolic link can lead outside the project
 				return nil
 			}
 			src, err := os.ReadFile(path)

@@ -20,6 +20,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
@@ -152,14 +153,21 @@ func rollbackGroups(ctx context.Context, groups []group) error {
 }
 
 // shutdownGroups shuts down the groups in reverse order. When ctx has a deadline, each group gets half of what
-// remains of it, and the last group all of it, so that the groups that shut down first get precedence and the time a
-// group does not use carries over to the next.
+// remains of it, and the last group that has a started microservice all of it, so that the groups that shut down
+// first get precedence and the time a group does not use carries over to the next.
 func shutdownGroups(ctx context.Context, groups []group) error {
+	last := 0
+	for i := range groups {
+		if slices.ContainsFunc(groups[i], service.Service.IsStarted) {
+			last = i
+			break
+		}
+	}
 	var errs []error
 	for i := len(groups) - 1; i >= 0; i-- {
 		groupCtx, cancel := ctx, context.CancelFunc(func() {})
 		deadline, ok := ctx.Deadline()
-		if ok && i > 0 && time.Until(deadline) > 0 {
+		if ok && i > last && time.Until(deadline) > 0 {
 			groupCtx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(deadline)/2))
 		}
 		errs = append(errs, groups[i].Shutdown(groupCtx))
@@ -172,7 +180,7 @@ func shutdownGroups(ctx context.Context, groups []group) error {
 // A microservice that fails to shut down does not stop the others from shutting down.
 // The returned error joins the error of each microservice that failed, naming its hostname.
 // The context deadline limits the time allotted to the operation. Each group gets half of what remains of it, and the
-// last group all of it, so the time a group does not use carries over to the next. Shutdown waits for every
+// last group with a started microservice all of it, so the time a group does not use carries over to the next. Shutdown waits for every
 // OnShutdown callback to return, so one that ignores its context can hold it up past the deadline.
 func (app *Application) Shutdown(ctx context.Context) error {
 	app.mux.Lock()

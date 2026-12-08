@@ -444,6 +444,40 @@ func TestApplication_ShutdownBudgetPerGroup(t *testing.T) {
 	within("alpha", 2500*time.Millisecond)
 }
 
+func TestApplication_ShutdownBudgetOfLastStartedGroup(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	// The first group is emptied, so the second is the last group with anything to shut down
+	var budget time.Duration
+	alpha := connector.New("alpha.shutdown.budget.last.application")
+	beta := connector.New("beta.shutdown.budget.last.application")
+	beta.SetOnShutdown(func(ctx context.Context) error {
+		deadline, _ := ctx.Deadline()
+		budget = time.Until(deadline)
+		return nil
+	})
+	app := New()
+	app.Add(alpha)
+	app.Add(beta)
+	err := app.Startup(ctx)
+	assert.NoError(err)
+	app.Remove(alpha)
+	defer alpha.Shutdown(ctx)
+
+	shutdownCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	err = app.Shutdown(shutdownCtx)
+	assert.NoError(err)
+	assert.True(budget > 3700*time.Millisecond && budget <= 4*time.Second, "budget %v", budget)
+}
+
 func TestApplication_Remove(t *testing.T) {
 	// No parallel - Setting envars
 	assert := testarossa.For(t)

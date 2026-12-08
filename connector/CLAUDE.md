@@ -115,7 +115,10 @@ launches on their behalf (`goLifetime`), and is the root for the long-lived goro
 `OnStartup` and stops in `OnShutdown`. The runtime context is a child of the lifetime context, created with it.
 
 `Shutdown` stops the input, drains the work, and only then calls `OnShutdown`, so that `OnShutdown` can release what
-the handlers use, such as a database, without racing requests still running. `OnShutdown` is for cleanup, not for
+the handlers use, such as a database, without racing requests still running. The guarantee is bounded by the drain's
+budget: a handler that does not return once its context is cancelled can still be running when `OnShutdown` begins,
+and is logged. A handler waiting on a request to another microservice is the common case, since `Publish` does not
+observe cancellation once a peer has acked. `OnShutdown` is for cleanup, not for
 taking input: the exception is a microservice whose input is not the bus, such as the HTTP ingress's connections,
 which drains that input in `OnShutdown`, the only point it has, with manual subscriptions that stay live for it.
 

@@ -94,9 +94,9 @@ does not redirect to a `:443` that failed to bind.
 
 `OnShutdown` closes every listener at once, so nothing new is accepted, and then shuts down every server gracefully,
 the retired ones included, in parallel (`stopHTTPServers`). A server that still has requests in flight when the
-shutdown budget, less `shutdownReserve` (4 seconds), runs out is closed, which cuts them off
-(`TestHTTPIngress_ShutdownCompletesRequestsInFlight`, `TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline`). Closing
-the servers outright would reset the connection of every request in flight, though nothing keeps them from
+shutdown budget, less its reserve (`shutdownReserve`, 4 seconds, or half of what remains if that is less), runs out
+is closed, which cuts them off (`TestHTTPIngress_ShutdownCompletesRequestsInFlight`,
+`TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline`). Closing the servers outright would reset the connection of every request in flight, though nothing keeps them from
 completing: during `OnShutdown` the transport is still connected and outbound calls work, and the ingress is added to
 the application last, so it shuts down first, while the microservices it forwards to still run.
 
@@ -110,7 +110,9 @@ The budget is the application's, `MICROBUS_SHUTDOWN_TIME_BUDGET`, rather than a 
 the shutdown of every microservice in the process and an application has no configs of its own. The application
 gives each group half of what remains of it, and the ingress, added last and so shut down first, gets the first half.
 The groups after it have shares of their own, so the reserve is for the ingress's own shutdown after `OnShutdown`: the
-last drain, of up to 2 seconds, and the teardown, of up to 2 seconds. It covers the ingress's telemetry flush, but
+last drain, of up to 2 seconds, and the teardown, of up to 2 seconds. It is capped at half of what remains, because
+the ingress's share can be short, such as 4 seconds of an 8-second budget, and a fixed 4 seconds would then leave the
+drain nothing, cutting off every request in flight. It covers the ingress's telemetry flush, but
 not its distributed cache's goodbye, which the connector skips with no more than 4 seconds left
 (`cacheGoodbyeMinRemaining`): a drain that uses its whole budget costs the ingress the goodbye, which the connector's
 `CLAUDE.md` explains is cheap to lose. The drain returns once the last request completes, so it takes the budget only
