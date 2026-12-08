@@ -11,7 +11,7 @@ the microservice owns directly, two typed Go endpoints (`Embed`, `Similarity`) t
 via `pyvenv.Venv.Call`, and a demo HTML page that exercises both endpoints from a browser.
 
 It exists primarily as documentation and as a smoke test that the manual-subscription pattern
-works in practice. It is intentionally NOT bundled in `main/main.go` by default — the guided
+works in practice. It is intentionally NOT bundled in `main/main.go` by default. The guided
 tour adds it explicitly so dev environments without Python remain unaffected.
 
 ### Why sentence-transformers
@@ -27,7 +27,7 @@ requiring a GPU or any external API key.
 
 The microservice owns its Python subprocess the same way it owns its SQL connection (compare
 `microbus-io/sequel`). Local pipe, no bus round-trip per call, no envID/callID indirection,
-no idle eviction or keep-alive heartbeats — `pyvenv.Venv.Call` returns synchronously and the
+no idle eviction or keep-alive heartbeats: `pyvenv.Venv.Call` returns synchronously and the
 operational surface is "a library import." This is the right shape because the relationship
 is 1:1 in practice: one upstream replica owns one venv, identical seeding across replicas,
 load balancing distributes requests. Bus-level multi-tenancy buys nothing the canonical
@@ -39,7 +39,7 @@ The flow is:
 
 1. `OnStartup` reads embedded `*.py` sources and `requirements.txt`, constructs a
    `pyvenv.Venv` with `MaxWorkers` and a `LivenessCallback`, and returns. The venv is
-   **not** started yet — the demo page surfaces an "Initialize Python VM" button that
+   **not** started yet. The demo page surfaces an "Initialize Python VM" button that
    triggers the actual start. This is intentional: it makes the multi-second cost of
    `pip install sentence-transformers` and the model download obvious, and surfaces the
    pip output in the UI's tailed-log pane.
@@ -51,14 +51,15 @@ The flow is:
 5. The page polls `GET /demo/status` (long-polled, ETag-driven). Each response includes the
    current status plus the most recent stdout+stderr from the venv (via
    `svc.venv.TailStdOut()` / `TailStdErr()`).
-6. When `pyvenv.Venv.Start` finishes successfully — bootstrap, pip install (skipped on
-   repeat starts via the requirements marker), Define the embedded sources, worker ready
-   — the `LivenessCallback` fires `StateReady`. That handler activates the python-tagged
-   subscriptions via `svc.ActivateSubscription` and flips `initStatus` to `"ready"`.
+6. When `pyvenv.Venv.Start` finishes successfully, having bootstrapped, run pip install
+   (skipped on repeat starts via the requirements marker), defined the embedded sources and
+   seen the worker ready, the `LivenessCallback` fires `StateReady`. That handler activates
+   the python-tagged subscriptions via `svc.ActivateSubscription` and flips `initStatus` to
+   `"ready"`.
 7. On failure (pip install fails, model import fails, ctx expires before ready) `Start`
    returns an error to the goroutine in `DemoInit`, which flips `initStatus` to `"error"`
-   with the message. The `LivenessCallback` does **not** fire `StateDied` in this case
-   — pyvenv's contract is that StateDied only follows StateReady.
+   with the message. The `LivenessCallback` does **not** fire `StateDied` in this case,
+   since pyvenv's contract is that StateDied only follows StateReady.
 8. If the worker dies post-Ready (subprocess crash), the `LivenessCallback` fires
    `StateDied`. The handler deactivates the python-tagged subscriptions and flips
    `initStatus` to `"error"` so the demo page surfaces the failure.
@@ -93,7 +94,7 @@ navigation.
 returned by the Python function. So `Embed` passes `&embedderapi.EmbedOut{}`, lets pyvenv
 unmarshal directly, and returns `out.Vector`. No double-marshal through `map[string]any`
 like the previous core-service version. The Python functions still return dicts (`{"vector":
-[...]}`, `{"score": float}`) — those map to the `json:"vector"` / `json:"score"` tags on
+[...]}`, `{"score": float}`), which map to the `json:"vector"` / `json:"score"` tags on
 `EmbedOut` / `SimilarityOut`.
 
 ### Testing
@@ -109,5 +110,5 @@ If you are writing a non-AI Python microservice (data-frame transforms, pandas p
 scientific computing), copy the structure of this example but write your own `service.py` and
 `requirements.txt`. The pyvenv module is generic; only the Python side is domain-specific.
 
-If you need sub-millisecond latency, pyvenv is not the right primitive — local pipe + JSON
+If you need sub-millisecond latency, pyvenv is not the right primitive: a local pipe and JSON
 round-trip costs hundreds of microseconds even on the fastest workloads.

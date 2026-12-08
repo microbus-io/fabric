@@ -99,7 +99,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 // onVenvLiveness reacts to async venv lifecycle transitions. StateReady activates the
 // python-tagged subscriptions and flips initStatus to "ready"; StateDied deactivates them
 // and flips initStatus to "error" so the demo page surfaces the failure. Start failures
-// (no StateReady → no StateDied) are handled by the goroutine in DemoInit.
+// (no StateReady, so no StateDied) are handled by the goroutine in DemoInit.
 func (svc *Service) onVenvLiveness(state pyvenv.State, err error) {
 	ctx := svc.Lifetime()
 	switch state {

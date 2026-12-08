@@ -12,7 +12,7 @@ A Python-backed microservice owns its own in-process Python virtual environment 
 
 Python sees no `ctx`, no span, no client stubs, and no config object. Only plain serializable data crosses the bridge.
 
-The relationship is 1:1 — one microservice replica owns one venv. If multiple microservices need Python, each owns its own subprocess.
+The relationship is 1:1: one microservice replica owns one venv. If multiple microservices need Python, each owns its own subprocess.
 
 ## Key Concepts
 
@@ -27,22 +27,23 @@ The canonical wiring is:
 - `pyvenv.Venv.Start(ctx)` runs the sequence: create the on-disk venv via `python3 -m venv`, run `pip install -r requirements.txt` (skipped if the requirements marker is unchanged from a prior successful install), spawn `worker.py`, load the embedded `*.py` sources via one `define` frame, wait for the worker's initial `ready` frame. Returns when ready or on error.
 - On success, `pyvenv` fires `LivenessCallback(StateReady, nil)` from its own goroutine. The microservice's `onVenvLiveness` handler calls `svc.activatePythonSubs()` to bring every `"python"`-tagged subscription onto the bus.
 - If the subprocess later dies unexpectedly (segfault, OOM-kill, etc.), `pyvenv` fires `LivenessCallback(StateDied, err)`. The microservice's handler deactivates the python-tagged subs, which waits for the calls in flight to fail with the venv, and schedules `svc.venv.Start(ctx)` again in the background. Recovery is fast: the on-disk venv is reused and pip install is skipped, so only the worker spawn + define run.
+- `pyvenv` invokes each callback on a goroutine of its own, so a callback can arrive after `OnShutdown`. The connector refuses activation once shutdown begins and `svc.Go` refuses to launch, so such a callback is harmless. The callbacks are deliberately not fenced against a restart in place (`Shutdown` then `Startup` of the same `Service` in one process), which the framework never does: a fence would have to serialize the callback with `OnShutdown`, and holding a lock across the callback's drain can block shutdown past its deadline.
 - `OnShutdown` takes the python-tagged subscriptions off with `svc.deactivatePythonSubs(ctx)`, which waits for their calls in flight to complete, and then calls `svc.venv.Close(ctx)`. Close kills the subprocess, drains pending calls with `ErrClosed`, and removes the on-disk venv directory. Closing the venv first would fail the calls in flight, and leave the subscriptions active for the connector to report after `OnShutdown`.
 
 Operators can move the `svc.venv.Start(ctx)` call from the background goroutine to a synchronous slot in `OnStartup` (eager allocation, but startup blocks for the full pip install + model download), or to a control endpoint (manual allocation, useful when the venv shouldn't come up until a human triggers it; this is what `exampleservices/embedder` does with its "Initialize Python VM" button). The default of background launch gives fast startup; honest crash-loop semantics come from the goroutine surfacing a failure via the connector's normal error path.
 
-The auto-start in `OnStartup` is gated on `svc.Deployment() != connector.TESTING`. This parallels the framework's existing rule that tickers don't fire in TESTING: anything that touches a long-lived backing resource stays dormant under tests unless the test author opts in. The opt-in is one line — `svc.StartPyVenv(ctx)` — exposed as an exported method so cross-package upstream tests can drive it too.
+The auto-start in `OnStartup` is gated on `svc.Deployment() != connector.TESTING`. This parallels the framework's existing rule that tickers don't fire in TESTING: anything that touches a long-lived backing resource stays dormant under tests unless the test author opts in. The opt-in is one line, `svc.StartPyVenv(ctx)`, exposed as an exported method so cross-package upstream tests can drive it too.
 
 ### Call / Await / Poll / Result
 
 The library exposes four primitives:
 
-- `Call(ctx, funcName, args) (callID string, err error)` — enqueues the Python invocation and returns immediately with a callID. The Python work runs in the worker until completion regardless of the caller's ctx lifetime.
-- `Await(ctx, callID, &result) error` — blocks until the call identified by callID completes or ctx expires. Unmarshals the result into `*result` on success. On ctx expiry, returns `ctx.Err()` without consuming the entry, so a later Await on the same callID re-enters the wait. A successful Await consumes the entry; subsequent Awaits return `ErrUnknown`.
-- `Poll(ctx, callID, &result) (done bool, err error)` — waits for 4/5 of the time left until ctx's deadline, then reports. Returns `done=true` with the result populated (or the Python error) when the call completed, and `done=false, nil` without consuming the entry when it is still running, leaving the caller time to act before its own deadline. A ctx with no deadline is waited on in full.
-- `Result(ctx, callID, &result) (ready bool, err error)` — the non-blocking peek. Returns `ready=false, nil` while the call is in flight; `ready=true, nil` (with result populated) when terminal; `ready=true, <python error>` if Python failed; `ready=false, ErrUnknown` if the callID is not known.
+- `Call(ctx, funcName, args) (callID string, err error)` enqueues the Python invocation and returns immediately with a callID. The Python work runs in the worker until completion regardless of the caller's ctx lifetime.
+- `Await(ctx, callID, &result) error` blocks until the call identified by callID completes or ctx expires. Unmarshals the result into `*result` on success. On ctx expiry, returns `ctx.Err()` without consuming the entry, so a later Await on the same callID re-enters the wait. A successful Await consumes the entry; subsequent Awaits return `ErrUnknown`.
+- `Poll(ctx, callID, &result) (done bool, err error)` waits for 4/5 of the time left until ctx's deadline, then reports. Returns `done=true` with the result populated (or the Python error) when the call completed, and `done=false, nil` without consuming the entry when it is still running, leaving the caller time to act before its own deadline. A ctx with no deadline is waited on in full.
+- `Result(ctx, callID, &result) (ready bool, err error)` is the non-blocking peek. Returns `ready=false, nil` while the call is in flight; `ready=true, nil` (with result populated) when terminal; `ready=true, <python error>` if Python failed; `ready=false, ErrUnknown` if the callID is not known.
 
-For the synchronous shape — Call + Await on the same goroutine — `CallAndAwait(ctx, funcName, args, &result)` is the convenience helper. `add-python-function` uses it directly.
+For the synchronous shape, Call and Await on the same goroutine, `CallAndAwait(ctx, funcName, args, &result)` is the convenience helper. `add-python-function` uses it directly.
 
 The Call/Await split is what lets a Python computation outlive the caller's ctx. A workflow task `Poll`s the call, which returns `done=false` shortly before the task's time budget (at most 15 minutes) ends; the task arms `flow.Retry`, and the retry rejoins the same in-flight Python work by polling the persisted callID. This is the pattern `add-python-task` generates.
 
@@ -93,11 +94,11 @@ if svc.venv == nil || !svc.venv.Ready() {
 }
 ```
 
-In normal operation the manual subscription is off the bus until the venv reaches Ready, so callers see a clean 404 ack-timeout rather than a 503. The 503 guard is defense-in-depth — if a caller somehow reaches the handler while the venv is starting or recovering, the explicit error is friendlier than a `Call`/`CallAndAwait` returning `ErrNotReady` deeper down.
+In normal operation the manual subscription is off the bus until the venv reaches Ready, so callers see a clean 404 ack-timeout rather than a 503. The 503 guard is defense-in-depth: if a caller somehow reaches the handler while the venv is starting or recovering, the explicit error is friendlier than a `Call`/`CallAndAwait` returning `ErrNotReady` deeper down.
 
 ### Testing scenarios
 
-Tests do not spin up the Python venv by default — the auto-start in `OnStartup` is gated on `svc.Deployment() != connector.TESTING`. Tests opt in by calling `svc.StartPyVenv(ctx)` explicitly. Six scenarios cover what the test author actually has in mind:
+Tests do not spin up the Python venv by default. The auto-start in `OnStartup` is gated on `svc.Deployment() != connector.TESTING`. Tests opt in by calling `svc.StartPyVenv(ctx)` explicitly. Six scenarios cover what the test author actually has in mind:
 
 | # | Scenario | How to enable | Cost |
 |---|---|---|---|
@@ -118,7 +119,7 @@ End-to-end coverage of the pyvenv runtime itself (subprocess lifecycle, pip inst
 - **`define` failures** often leave the Python namespace partially mutated because `exec` aborts mid-script. `pyvenv.Venv.Start` kills the worker on a define failure, so a subsequent `Start` spawns a fresh process with a clean namespace. The on-disk venv is reused but the worker is fresh.
 - **`Call` / `Await` / `Poll` errors** surface as normal Go errors. An `Await` whose context ends returns that context's error while the in-flight Python work keeps running, so a workflow task uses `Poll` instead: it waits for 4/5 of the remaining budget and reports a still-running call as `done=false` with no error. The task persists the callID in flow state and, on `done=false`, rejoins the same call with `flow.Retry(0, 1.0, 0, 0)` (`giveUpAfter` 0 is unlimited); any error is surfaced, including the one `Retry` returns when the flow was cancelled.
 - **Python exceptions** propagate as Go errors with the Python exception type and message embedded in the error string (e.g. `python call my_func failed: ValueError: expected positive integer`). Programmatic discrimination via `strings.Contains(err.Error(), "ValueError")` is the honest tool; Python exception types don't map cleanly to Go types.
-- **`ErrUnknown`** from Await/Result means the callID is not known to the Venv — the result was already consumed, the cache TTL evicted it, or it was never issued. Workflow tasks treat this as a hard error and let the workflow's OnError transition take over (since the in-flight Python work, if any, is unrecoverable from this replica's perspective).
+- **`ErrUnknown`** from Await/Result means the callID is not known to the Venv: the result was already consumed, the cache TTL evicted it, or it was never issued. Workflow tasks treat this as a hard error and let the workflow's OnError transition take over (since the in-flight Python work, if any, is unrecoverable from this replica's perspective).
 - **Subprocess death (`pyvenv.ErrDied`)** indicates the worker exited unexpectedly. The `LivenessCallback` fires `StateDied`, the microservice deactivates Python subs, and recovery via `svc.venv.Start(ctx)` is scheduled in the background. Awaits parked on in-flight calls at the moment of death wake with `ErrDied`; the workflow task / caller is expected to surface the error or retry.
 
 ## When not to use this
@@ -131,11 +132,11 @@ End-to-end coverage of the pyvenv runtime itself (subprocess lifecycle, pip inst
 Each upstream microservice replica owns its own venv:
 
 - Replica A starts, `OnStartup` constructs the venv, `Start` runs in the background, endpoints activate when the LivenessCallback fires Ready, traffic flows.
-- Replica B starts → same, with its own subprocess.
+- Replica B starts and does the same, with its own subprocess.
 - Requests load-balance freely across A and B. Each replica routes its own request to its own subprocess. No stickiness between an inbound request and a specific replica.
 - This works because the affinity that matters is between a replica and its subprocess, not between an inbound request and a specific Python interpreter. Identical seeding (same `requirements.txt`, same `*.py` files) means any replica can serve any request.
 
-When a replica crashes, its subprocess dies with it (the kernel cleans up the pipes and the child process). No external state to reclaim — there's no shared venv pool. The orchestrator restarts the replica, which provisions a fresh subprocess on next `OnStartup`.
+When a replica crashes, its subprocess dies with it (the kernel cleans up the pipes and the child process). No external state to reclaim, since there's no shared venv pool. The orchestrator restarts the replica, which provisions a fresh subprocess on next `OnStartup`.
 
 ## GPU coordination
 
