@@ -211,6 +211,18 @@ These need no edit, but can change what a project sees at runtime:
   error, or with the `400` of the zero input refused by validation, and with a `401` for an endpoint with
   `requiredClaims`. It fails for a declaration no caller could reach, such as a workflow whose `Method` is not `GET`,
   which the foreman cannot fetch. Fix the declaration in `definition.go` and regenerate.
+- **A response without a body keeps its `Content-Length`.** A handler that sets `Content-Length` and writes no body,
+  as a handler of `HEAD` does, now sends the length it set, where it used to send 0, over both transports, and one
+  that sets none sends none, where it used to send `Content-Length: 0`. The response's `ContentLength` field is still
+  the length of the body it carries, 0. A 1xx, 204 or 304 response no longer carries the body its handler wrote, such
+  as the `{}` a functional endpoint writes with a 204, which only callers in the same process received. The HTTP
+  ingress passes a declared length on to a `HEAD` request only, and leaves it out when it would compress the `GET`. The
+  egress no longer asks for a compressed response to `HEAD`, and its client's `Do` reports the declared length of a
+  response to `HEAD` in `ContentLength`, or -1 when it declares none, as `http.Client` does. A response whose body
+  does not match the length it declares is now refused by the connector that receives it over NATS, and its caller
+  times out; the framework never sends one. A microservice on an earlier release cannot read a response to `HEAD`
+  from a microservice on this one, so rebuild every microservice and redeploy them together, rather than rolling the
+  release out across mixed versions.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 

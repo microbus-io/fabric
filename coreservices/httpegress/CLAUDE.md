@@ -50,6 +50,13 @@ deflate otherwise, which many servers send instead. A response with any other co
 header line or several, is passed on as it arrived, with its `Content-Encoding`. A body that fails to decode is the
 upstream's error, a `502`.
 
+A `HEAD` request is sent without adding `Accept-Encoding`, as `http.Client` sends it, so that an upstream that
+compresses only when asked declares the length of the uncompressed body, which is what a caller asking for a file's
+size usually wants. A response without a body, to `HEAD` or with a `204` or `304`, is not decoded and keeps its
+`Content-Encoding` and `Content-Length`, which describe a body that is not there; decoding removed both. The length is
+therefore that of the representation the upstream selected, which is compressed when the caller set `Accept-Encoding`
+itself, or when the upstream compresses unasked, as RFC 9110 lets it.
+
 ### Responses share a memory limit
 
 The egress holds every response it relays in memory, since the connector buffers a handler's response to publish it,
@@ -70,9 +77,8 @@ not design choices.
 
 The body is decoded straight into the response, with no buffer of its own between them. A decoding error, or a refusal,
 part way through leaves a partial response behind, but the connector discards whatever a handler wrote when it returns
-an error. The decoder is created once a byte of the body has arrived, so an empty body, such as that of a `HEAD`
-response, reads as empty whatever its `Content-Encoding`: the deflate and brotli decoders take an empty stream for a
-truncated one.
+an error. The decoder is created once a byte of the body has arrived, so an empty body reads as empty whatever its
+`Content-Encoding`: the deflate and brotli decoders take an empty stream for a truncated one.
 
 ### Destinations are checked where the connection is made, or by the proxy
 

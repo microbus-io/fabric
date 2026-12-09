@@ -102,7 +102,9 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		return errors.Trace(err)
 	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
-	req.Header.Set("Accept-Encoding", "br;q=1.0,gzip;q=0.8,deflate;q=0.6")
+	if req.Method != http.MethodHead {
+		req.Header.Set("Accept-Encoding", "br;q=1.0,gzip;q=0.8,deflate;q=0.6")
+	}
 	req = req.WithContext(ctx) // Attach the caller's context
 
 	// OpenTelemetry: create a child span
@@ -150,7 +152,7 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response) (e
 	}
 	var body io.Reader = resp.Body
 	coding := ""
-	if codings := resp.Header.Values("Content-Encoding"); len(codings) == 1 {
+	if codings := resp.Header.Values("Content-Encoding"); len(codings) == 1 && !bodiless {
 		coding = strings.ToLower(strings.TrimSpace(codings[0])) // A list of codings is passed on as it arrived
 	}
 	switch coding {

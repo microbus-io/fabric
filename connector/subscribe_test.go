@@ -3094,3 +3094,90 @@ func BenchmarkConnector_VerifyToken(b *testing.B) {
 	// BenchmarkConnector_VerifyToken/roles-10     	   26259	     45487 ns/op	    2631 B/op	      51 allocs/op
 	// BenchmarkConnector_VerifyToken/regexp-10    	   24844	     47882 ns/op	    5023 B/op	      76 allocs/op
 }
+
+// TestConnector_DeclaredContentLength checks that a response without a body keeps the Content-Length its handler
+// declares across the bus, and that a response with a body declares the length of its body. It runs on the transport
+// that the environment selects.
+func TestConnector_DeclaredContentLength(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+	hostname := "declared.content.length.connector"
+
+	server := New(hostname)
+	server.Subscribe("File",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Set("Content-Length", "1234")
+			if r.Method != http.MethodHead {
+				w.Write([]byte("hello"))
+			}
+			return nil
+		},
+		sub.At("ANY", "file"), sub.Web(),
+	)
+	server.Subscribe("Unsized",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("HEAD", "unsized"), sub.Web(),
+	)
+	server.Subscribe("NoContent",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.WriteHeader(http.StatusNoContent)
+			w.Write([]byte("{}\n"))
+			return nil
+		},
+		sub.At("GET", "no-content"), sub.Web(),
+	)
+	client := New("client." + hostname)
+	err := server.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer server.Shutdown(ctx)
+	err = client.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer client.Shutdown(ctx)
+
+	res, err := client.Request(ctx, pub.HEAD("https://"+hostname+"/file"))
+	if assert.NoError(err) {
+		body, _ := io.ReadAll(res.Body)
+		assert.Expect(
+			res.Header.Get("Content-Length"), "1234",
+			res.ContentLength, int64(0),
+			len(body), 0,
+		)
+	}
+
+	res, err = client.Request(ctx, pub.GET("https://"+hostname+"/file"))
+	if assert.NoError(err) {
+		body, _ := io.ReadAll(res.Body)
+		assert.Expect(
+			res.Header.Get("Content-Length"), "5",
+			res.ContentLength, int64(5),
+			string(body), "hello",
+		)
+	}
+
+	// A response without a body that declares no length has no Content-Length
+	res, err = client.Request(ctx, pub.HEAD("https://"+hostname+"/unsized"))
+	if assert.NoError(err) {
+		assert.Expect(
+			res.Header.Values("Content-Length"), []string(nil),
+			res.ContentLength, int64(0),
+		)
+	}
+
+	// A status that has no body has none, whatever its handler wrote
+	res, err = client.Request(ctx, pub.GET("https://"+hostname+"/no-content"))
+	if assert.NoError(err) {
+		body, _ := io.ReadAll(res.Body)
+		assert.Expect(
+			res.StatusCode, http.StatusNoContent,
+			len(body), 0,
+			res.Header.Values("Content-Length"), []string(nil),
+		)
+	}
+}

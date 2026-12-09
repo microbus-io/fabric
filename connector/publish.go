@@ -17,8 +17,6 @@ limitations under the License.
 package connector
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -824,7 +822,7 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 	response := msg.Response
 	if response == nil {
 		// Parse the response
-		response, err = http.ReadResponse(bufio.NewReaderSize(bytes.NewReader(msg.Data), 64), nil)
+		response, err = httpx.ReadResponse(msg.Data)
 		if err != nil {
 			return errors.Trace(err)
 		}

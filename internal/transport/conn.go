@@ -31,6 +31,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/nats-io/nats.go"
 )
@@ -451,7 +452,7 @@ func (c *Conn) Response(subject string, httpRes *http.Response) (err error) {
 		block := mem.Alloc(sz)
 		defer mem.Free(block)
 		buf := bytes.NewBuffer(*block)
-		err = httpRes.Write(buf)
+		err = httpx.WriteResponse(buf, httpRes)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -490,7 +491,7 @@ func (c *Conn) deliverWithShortCircuit(subject string, msg *Msg) (delivered bool
 	} else if msg.Response != nil {
 		sz := 1<<10 + 1 + int(msg.Response.ContentLength)
 		buf := bytes.NewBuffer(make([]byte, 0, sz))
-		err := msg.Response.Write(buf)
+		err := httpx.WriteResponse(buf, msg.Response)
 		if err != nil {
 			return false, errors.Trace(err)
 		}

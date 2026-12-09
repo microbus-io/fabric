@@ -2780,3 +2780,101 @@ func TestHTTPIngress_EnterMiddlewareSetsBaggage(t *testing.T) {
 		assert.Equal("Clothes", string(b))
 	}
 }
+
+// TestHTTPIngress_DeclaredContentLength checks that a response to HEAD keeps the length its handler declares, and that
+// a response to another method that has no body is sent with a length of 0, so that the client does not wait for it.
+func TestHTTPIngress_DeclaredContentLength(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(port)
+	file := connector.New("declared.length.example")
+	file.Subscribe("File",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Set("Content-Length", "1234")
+			return nil
+		},
+		sub.At("ANY", "file"), sub.Web(),
+	)
+	file.Subscribe("Text",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set("Content-Length", "4352")
+			if r.Method != http.MethodHead {
+				w.Write(bytes.Repeat([]byte("a"), 4352))
+			}
+			return nil
+		},
+		sub.At("ANY", "text"), sub.Web(),
+	)
+	app := application.New()
+	app.Add(svc, file)
+	app.RunInTest(t)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	res, err := client.Head("http://127.0.0.1:" + port + "/declared.length.example/file")
+	if assert.NoError(err) {
+		res.Body.Close()
+		assert.Expect(
+			res.StatusCode, http.StatusOK,
+			res.ContentLength, int64(1234),
+		)
+	}
+	res, err = client.Get("http://127.0.0.1:" + port + "/declared.length.example/file")
+	if assert.NoError(err) {
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		assert.Expect(
+			err, nil,
+			res.StatusCode, http.StatusOK,
+			res.ContentLength, int64(0),
+			len(body), 0,
+		)
+	}
+
+	// A HEAD that the GET would answer compressed gets its headers, without the length that only the body can tell
+	textURL := "http://127.0.0.1:" + port + "/declared.length.example/text"
+	req, _ := http.NewRequest(http.MethodHead, textURL, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	res, err = client.Do(req)
+	if assert.NoError(err) {
+		res.Body.Close()
+		assert.Expect(
+			res.Header.Get("Content-Encoding"), "gzip",
+			res.Header.Values("Content-Length"), []string(nil),
+			res.ContentLength, int64(-1),
+		)
+		assert.Contains(res.Header.Values("Vary"), "Accept-Encoding")
+	}
+	req, _ = http.NewRequest(http.MethodGet, textURL, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	res, err = client.Do(req)
+	if assert.NoError(err) {
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		assert.Expect(
+			err, nil,
+			res.Header.Get("Content-Encoding"), "gzip",
+			res.ContentLength, int64(len(body)),
+		)
+		assert.True(len(body) < 4352)
+	}
+	req, _ = http.NewRequest(http.MethodHead, textURL, nil)
+	req.Header.Set("Accept-Encoding", "identity")
+	res, err = client.Do(req)
+	if assert.NoError(err) {
+		res.Body.Close()
+		assert.Expect(
+			res.Header.Get("Content-Encoding"), "",
+			res.ContentLength, int64(4352),
+		)
+	}
+}

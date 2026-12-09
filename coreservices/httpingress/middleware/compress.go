@@ -44,7 +44,12 @@ func Compress() Middleware {
 			}
 			res := ww.Result()
 
-			if res.Body == nil || res.ContentLength < (1<<10) {
+			size := res.ContentLength
+			if r.Method == http.MethodHead {
+				// The size of the body that a GET would have
+				size, _ = strconv.ParseInt(res.Header.Get("Content-Length"), 10, 64)
+			}
+			if res.Body == nil || size < (1<<10) {
 				// Don't bother with less than 1KB
 				err = httpx.Copy(w, res)
 				return errors.Trace(err)
@@ -66,16 +71,8 @@ func Compress() Middleware {
 
 			// The response is compressible, so its representation depends on Accept-Encoding
 			res.Header.Add("Vary", "Accept-Encoding")
-			var compressor io.WriteCloser
 			encoding := acceptedEncoding(strings.Join(r.Header.Values("Accept-Encoding"), ","))
-			switch encoding {
-			case "br":
-				compressor = brotli.NewWriterLevel(w, brotli.BestSpeed)
-			case "gzip":
-				compressor = gzip.NewWriter(w)
-			case "deflate":
-				compressor = zlib.NewWriter(w)
-			default:
+			if encoding == "" {
 				// No compression
 				err = httpx.Copy(w, res)
 				return errors.Trace(err)
@@ -90,6 +87,19 @@ func Compress() Middleware {
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Encoding", encoding)
 			w.WriteHeader(res.StatusCode)
+			if r.Method == http.MethodHead {
+				// The headers of the compressed GET, whose length is not known without its body
+				return nil
+			}
+			var compressor io.WriteCloser
+			switch encoding {
+			case "br":
+				compressor = brotli.NewWriterLevel(w, brotli.BestSpeed)
+			case "gzip":
+				compressor = gzip.NewWriter(w)
+			case "deflate":
+				compressor = zlib.NewWriter(w)
+			}
 			_, err = io.Copy(compressor, res.Body)
 			compressor.Close()
 			return errors.Trace(err)

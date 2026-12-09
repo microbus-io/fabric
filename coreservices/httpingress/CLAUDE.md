@@ -415,6 +415,19 @@ Three other designs were tried and dropped:
   `Mint` got the connector's default budget of 20s, and the token expired during an upload of more than a few seconds,
   or during the request after it.
 
+### A declared length goes out only in response to `HEAD`
+
+`ResponseRecorder.Result` keeps a `Content-Length` that a handler set without writing a body, so a microservice's
+response to `HEAD` reaches the client with the length a `GET` would return. `ServeHTTP` removes it from a response
+without a body to any other method, and `net/http` then sends the length of the empty body it writes, or none where
+the status has no body. Sent as declared, the length would make `net/http` end the response without a body and close
+the connection, and the client would get an unexpected end of the response (`TestHTTPIngress_DeclaredContentLength`).
+`net/http` also leaves out the `Content-Length` of a `304`, whatever the handler set.
+
+The length must be what the `GET` would send, which RFC 9110 requires of a response to `HEAD`, so `Compress` removes it
+when it would compress the `GET`, whose compressed length only the body can tell, and the response goes out without
+one.
+
 ### Spans and metrics are named from what the client cannot choose
 
 `ServeHTTP` names the root span and labels the request metrics itself, before and after the middleware chain, so a

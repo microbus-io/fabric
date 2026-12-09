@@ -31,7 +31,7 @@ const Hostname = "http.egress.core"
 const Name = "HTTPEgress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 163
+const Version = 164
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP egress microservice relays HTTP requests to the internet.`

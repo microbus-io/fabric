@@ -97,6 +97,47 @@ earlier releases sent an empty body that way, as a lone `0\r\n\r\n`, so decoding
 framing keeps their requests readable. Request trailers are rejected: nothing in the framework can publish them, and
 normalizing the framing to Content-Length would drop them when the request is forwarded.
 
+### `Result` keeps a length declared without a body, and the absence of one
+
+A handler of `HEAD` sets `Content-Length` to the length a `GET` would return and writes no body, so `Result` keeps the
+`Content-Length` a handler set when it wrote no body, and sets it to the length of the body otherwise. A response
+without a body that declares no length, or one that is not a valid number, gets none, rather than 0: a length can be
+unknown without a body, such as that of a `GET` that the ingress's `Compress` would compress, and 0 would claim an
+empty one. The `ContentLength` field is always the length of the body, so code that sizes a buffer from it cannot be
+made to allocate for a body that is not there, and `http.Response.Write` does not fail on a length the body does not
+have. `Result` does not know the request's method: the HTTP ingress, which does, removes a declared length from a
+bodiless response to any other method, since `net/http` would otherwise end the response without its body, and the
+client would get an unexpected end of the response.
+
+A status that has no body (1xx, 204 and 304) gets none from `Result`, whatever the handler wrote. A functional endpoint
+that returns 204 writes the JSON of its other outputs, and before `Result` dropped it, the short-circuit transport
+handed that body to the caller while NATS, read as `net/http` reads it, did not. A 1xx or 204 also loses its
+`Content-Length`, which RFC 9110 forbids there, and a 304 keeps a declared one, the length of the resource.
+
+### `WriteResponse` and `ReadResponse` carry a declared length across NATS
+
+`http.Response.Write` leaves out the `Content-Length` header and frames the message by the `ContentLength` field. For
+a bodiless response, it writes `Content-Length: 0` where the status allows a body and none where it does not, so
+neither a declared length nor its absence would survive. `WriteResponse` therefore writes the head of a bodiless
+response itself: the status line, the headers, and `Content-Length` exactly as declared, or none. A response with a
+body is written by `http.Response.Write`. Writing a bodiless response through `http.Response.Write` as a response to
+`HEAD` was tried first: it took a made-up request to carry a declared length, an unknown length to leave it out, which
+added `Connection: close`, and it still could not write a declared 0 on a 304.
+
+`ReadResponse` parses like `ReadRequest`: the body is the rest of the buffer, in a `BodyReader`. A body must match its
+declared length, which `http.ReadResponse` did not check until the body was read. A buffer that ends at the header is a
+response without a body that keeps its declared length, or its absence, so the parser does not need the request's
+method, which it does not know. A response without a `Content-Length` is framed by the end of the buffer, which
+`http.ReadResponse` takes for a closing connection, so `ReadResponse` clears the `Close` it sets: it describes the
+framing, not the response. A response whose status has no body is read without
+one, as `net/http` reads it, should a sender other than `Result` write one.
+
+A receiver on a release before v1.52.0 parses with `http.ReadResponse`, which expects the declared number of bytes of
+body and fails to read it, so it cannot read a newer microservice's response to `HEAD`, and an older ingress answers
+one with a `500`. Carrying the length in a header of its own, which older receivers would ignore, was considered and
+declined: the release is deployed as one, every microservice rebuilt and redeployed together, rather than rolled out
+across mixed versions.
+
 ### `Copy` transfers byte ownership when possible
 
 When both the source `*http.Response.Body` is a `BodyReader` and the destination `http.ResponseWriter` is a `*ResponseRecorder` (and the recorder is empty), `Copy` constructs the recorder's buffer *directly over the BodyReader's unread bytes* - `bytes.NewBuffer(br.take())` - instead of copying. The comment in code calls this "somewhat risky: bytes are now owned by the buffer." After this transfer, mutating either side affects the other.

@@ -651,7 +651,12 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if refusal == nil && (err != nil || ww.StatusCode() >= 500) {
 		svc.ForceTrace(ctx)
 	}
-	_ = httpx.Copy(w, ww.Result())
+	res := ww.Result()
+	if res.ContentLength == 0 && r.Method != http.MethodHead {
+		// A length declared without a body would break the response, which net/http would end without the body
+		res.Header.Del("Content-Length")
+	}
+	_ = httpx.Copy(w, res)
 
 	// Meter
 	_ = svc.RecordHistogram(

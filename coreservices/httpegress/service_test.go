@@ -306,14 +306,17 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 	t.Run("empty_compressed", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// A response without a body reads as empty, whatever its Content-Encoding
-		for _, algo := range []string{"br", "gzip", "deflate", "zlib-deflate"} {
+		// A response to HEAD has no body to decode, and keeps its Content-Encoding, as with http.Client
+		codings := map[string]string{"br": "br", "gzip": "gzip", "deflate": "deflate", "zlib-deflate": "deflate"}
+		for algo, coding := range codings {
 			req, err := http.NewRequest(http.MethodHead, ts.URL+"/"+algo+"-compressed", nil)
 			assert.NoError(err)
 			resp, err := client.Do(ctx, req)
 			if assert.NoError(err, algo) {
+				raw, _ := io.ReadAll(resp.Body)
 				assert.Equal(http.StatusOK, resp.StatusCode, algo)
-				assert.Equal("", resp.Header.Get("Content-Encoding"), algo)
+				assert.Equal(coding, resp.Header.Get("Content-Encoding"), algo)
+				assert.Len(raw, 0, algo)
 			}
 		}
 		for _, coding := range []string{"br", "gzip", "deflate"} {
@@ -1088,4 +1091,90 @@ func TestHTTPEgress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 			}
 		})
 	*/
+}
+
+// TestHttpegress_HeadContentLength checks that a response to HEAD reports the length that its Content-Length header
+// declares, as it does with http.Client.
+func TestHttpegress_HeadContentLength(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/unsized" {
+			// A response to HEAD that declares no length
+			return
+		}
+		if r.URL.Path == "/compressing" && r.Header.Get("Accept-Encoding") != "" {
+			// A server that compresses when asked declares the length of the compressed body
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Length", "47")
+			return
+		}
+		w.Header().Set("Content-Length", "1234")
+		if r.Method != http.MethodHead {
+			w.Write(make([]byte, 1234))
+		}
+	}))
+	defer server.Close()
+
+	// A response to HEAD that declares no length reports -1, as with http.Client
+	req, _ := http.NewRequest(http.MethodHead, server.URL+"/unsized", nil)
+	res, err := client.Do(ctx, req)
+	if assert.NoError(err) {
+		assert.Expect(
+			res.ContentLength, int64(-1),
+			res.Header.Values("Content-Length"), []string(nil),
+		)
+	}
+
+	// The egress does not ask for compression for HEAD, as http.Client does not
+	req, _ = http.NewRequest(http.MethodHead, server.URL+"/compressing", nil)
+	res, err = client.Do(ctx, req)
+	if assert.NoError(err) {
+		assert.Expect(
+			res.ContentLength, int64(1234),
+			res.Header.Get("Content-Encoding"), "",
+		)
+	}
+
+	// A response to HEAD that is compressed keeps its headers, since there is no body to decode
+	req, _ = http.NewRequest(http.MethodHead, server.URL+"/compressing", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	res, err = client.Do(ctx, req)
+	if assert.NoError(err) {
+		assert.Expect(
+			res.ContentLength, int64(47),
+			res.Header.Get("Content-Encoding"), "gzip",
+		)
+	}
+
+	req, _ = http.NewRequest(http.MethodHead, server.URL+"/file", nil)
+	res, err = client.Do(ctx, req)
+	if assert.NoError(err) {
+		body, _ := io.ReadAll(res.Body)
+		assert.Expect(
+			res.StatusCode, http.StatusOK,
+			res.ContentLength, int64(1234),
+			res.Header.Get("Content-Length"), "1234",
+			len(body), 0,
+		)
+	}
+
+	req, _ = http.NewRequest(http.MethodGet, server.URL+"/file", nil)
+	res, err = client.Do(ctx, req)
+	if assert.NoError(err) {
+		body, _ := io.ReadAll(res.Body)
+		assert.Expect(
+			res.ContentLength, int64(1234),
+			len(body), 1234,
+		)
+	}
 }

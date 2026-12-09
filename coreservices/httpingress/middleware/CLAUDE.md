@@ -91,3 +91,8 @@ what `deflate` is, though RFC 9110 defines it as the zlib format, which is what 
 the request accepted a coding, so a shared cache does not serve one variant to a client that asked for the other.
 `Compress` sets the response's headers before its status code, so it works with a `ResponseWriter` that sends them with
 the status, and not only behind `ErrorPrinter`'s recorder.
+
+A response to `HEAD` has no body, so `Compress` decides by the `Content-Length` it declares, and gives it the headers
+of the `GET` it would compress: `Content-Encoding` and `Vary`, and no `Content-Length`, since the compressed length is
+known only once the body is compressed, and RFC 9110 lets a response to `HEAD` leave out what it cannot match. It
+writes no body: a compressor writes its header and trailer even for an empty input.
