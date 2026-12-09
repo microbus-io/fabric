@@ -46,6 +46,17 @@ an edit to `config.yaml` on disk takes effect only when the configurator is rest
 on the periodic refresh below. The `PeriodicRefresh` ticker is the only autonomous propagation path, so a config change
 made without a configurator restart can take up to 20 minutes to reach every microservice.
 
+### The microservice validates its values, not the configurator
+
+The configurator serves values without checking them; each microservice validates the values it fetches, and rejects a
+revision that holds an invalid one (`connector/CLAUDE.md`). Checking in the configurator would need the validation rules
+of every microservice, brought from the microservices or from their manifests, and matching the version of the code that
+consumes each value, which can differ from replica to replica during a rollout. It would also act worse: a value the
+configurator withholds is absent to the microservice, which then takes the default, while a microservice that rejects a
+value keeps its current values, or refuses to start. At best it would report an invalid value a little sooner than the
+refresh's errors, which name each microservice that rejects it. Do not add validation here without settling both
+problems.
+
 ### The periodic refresh retries the microservices that failed
 
 `PeriodicRefresh` ticks every 5 minutes. Every 20 minutes since the last refresh of every microservice, it refreshes
