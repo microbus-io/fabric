@@ -77,7 +77,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	// Check if there's enough time budget
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.networkRoundtrip {
 		err := errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
 	// Limit number of hops
@@ -85,14 +85,14 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	depth := inboundFrame.CallDepth()
 	if depth >= c.maxCallDepth {
 		err := errors.New("call depth overflow", http.StatusLoopDetected, "[loop_detected]", c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
 	// Build the request
 	req, err := pub.NewRequest()
 	if err != nil {
 		err = errors.Trace(err, c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	outboundFrame := frame.Of(req.Header)
 
@@ -112,7 +112,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	err = req.Apply(options...)
 	if err != nil {
 		err = errors.Trace(err, c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
 	// Set depth
@@ -212,7 +212,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	httpReq, err := http.NewRequest(req.Method, req.URL, body)
 	if err != nil {
 		err = errors.Trace(err, c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	if req.Body == nil {
 		req.Body = http.NoBody
@@ -241,7 +241,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		timeout = time.Until(deadline)
 		if timeout <= c.networkRoundtrip {
 			err = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
-			return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+			return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 		}
 	}
 	if req.Timeout > 0 && (timeout == 0 || req.Timeout < timeout) {
@@ -257,12 +257,12 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	fragger, err := httpx.NewFragRequest(httpReq, c.maxFragmentSize)
 	if err != nil {
 		err = errors.Trace(err, c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	httpReq, err = fragger.Fragment(1)
 	if err != nil {
 		err = errors.Trace(err, c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
 	// Create a channel to await on
@@ -294,7 +294,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	if len(subject) > maxSubjectLength {
 		releaseAwaitCh()
 		err := errors.New("subject too long", http.StatusRequestURITooLong, c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
 	frame.Of(httpReq).SetMessageID(msgID)
@@ -346,7 +346,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	if err != nil {
 		releaseAwaitCh()
 		err = errors.Trace(err, c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	// Release the sender's hold on the body rather than pin it for the duration of the call.
 	// Only this connector's own references are dropped: httpReq is left alone because the
@@ -493,7 +493,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			// Error
 			if opCode == frame.OpCodeError {
 				err = decodeResponseError(response.Body, req.Canonical(), c.Span(ctx).TraceID())
-				soloResponse = pub.NewErrorResponse(err)
+				soloResponse = pub.NewErrorResponse(response, err)
 				if output != nil {
 					output.Push(soloResponse)
 				}
@@ -542,7 +542,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					"[time_budget]",
 					c.Span(ctx).TraceID(),
 				)
-				soloResponse = pub.NewErrorResponse(err)
+				soloResponse = pub.NewErrorResponse(nil, err)
 				if output != nil {
 					output.Push(soloResponse)
 				}
@@ -602,7 +602,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 							"[ack_timeout]",
 							c.Span(ctx).TraceID(),
 						)
-						soloResponse = pub.NewErrorResponse(err)
+						soloResponse = pub.NewErrorResponse(nil, err)
 						if output != nil {
 							output.Push(soloResponse)
 						}

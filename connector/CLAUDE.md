@@ -381,6 +381,15 @@ not to, as they are trusted with the rest of the error.
 The configurator's `503` in `refreshConfig` wraps the ack timeout and inherits its fault code: the status says that
 the microservice cannot start, and the fault code why.
 
+### An error reply keeps its response
+
+`makeRequest` decodes an error reply into the caller's error (`decodeResponseError`), and keeps the reply with it
+(`pub.NewErrorResponse`, given the reply), so `frame.Of(res)` of an error names the responder that returned it, as it does for a
+response. A multicast caller needs it to know which responder failed: the configurator retries the hostnames whose
+refresh returned an error. `FromHost` and `FromID` are the verified sender, since `handleResponse` overwrites them from
+the subject. An error raised without a reply, such as an ack timeout or a request the connector refused to send, has
+none.
+
 ### Multicast known-responders cache
 
 Multicasts can finish before the full timeout when the connector recognizes "I've seen everyone I expected." `knownResponders` is keyed by NATS subject and stores the set of responder queues seen on the previous successful call. Each subsequent call compares `seenQueues == expectedResponders` and short-circuits when the set matches.
@@ -869,11 +878,10 @@ in the order of their names, each inside `CatchPanic` and with a sample of its o
 `microbus_callback_duration_seconds`, named `OnChanged<Name>`. A failure stops no other callback. A config whose
 callback failed stays dirty, and its callback is called again at every refresh, with the committed value, until it
 succeeds, also when the refresh's revision is rejected. The refresh reports each rejection, each failed callback and
-each skipped one in a single error with status `500` that names the hostname and instance ID: the multicast's error path
-rebuilds the error from the response's body and drops its headers, the dirty set is per replica, and a callback's own
-`404` must not pass for an ack timeout. `microbus_config_rejections` counts the rejections by config, and
-`microbus_config_pending_callbacks` is the dirty set's size. `Startup` clears the dirty set, since `OnStartup` applies
-every value.
+each skipped one in a single error with status `500` that names the hostname and instance ID in its message, since the
+dirty set is per replica and the message is what reaches the logs, and a callback's own `404` must not pass for an ack
+timeout. `microbus_config_rejections` counts the rejections by config, and `microbus_config_pending_callbacks` is the
+dirty set's size. `Startup` clears the dirty set, since `OnStartup` applies every value.
 
 One refresh runs at a time, behind `refreshLock`, a channel of capacity one held from the fetch through the callbacks,
 so the commits and callbacks of two refreshes do not interleave and a callback never runs twice at once. A refresh
@@ -895,6 +903,15 @@ would see the next lifetime's phase, while its own runtime context is cancelled,
 touch the dirty set of the next lifetime.
 
 `SetConfig`, which only TESTING allows once started, calls the config's own callback when the value changes.
+
+### Metric observers run per metric
+
+An observable metric registers its observer with its description (`mtr.OnObserve`), and the connector runs the observers
+of all its metrics in parallel just before the metrics are collected (`observeMetricsJustInTime`), each inside
+`CatchPanic`. A failure stops no other observer, and is logged with the name of its metric. Each observer's duration is
+a sample of `microbus_callback_duration_seconds` named after its metric, with the type `metric`. An observer that failed
+is simply called again at the next collection: unlike a config callback, it applies nothing, so there is no state to
+keep between collections.
 
 ### Configurator is disabled in TESTING
 

@@ -81,7 +81,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
@@ -112,14 +111,9 @@ An error is returned if any of the microservices fails to refresh its configs.`)
 		sub.NoQueue(),
 		sub.Function(configuratorapi.SyncRepoIn{}, configuratorapi.SyncRepoOut{}),
 	)
-	svc.StartTicker(configuratorapi.PeriodicRefresh.Name, 20*time.Minute, svc.PeriodicRefresh) // MARKER: PeriodicRefresh
+	svc.StartTicker(configuratorapi.PeriodicRefresh.Name, 5*time.Minute, svc.PeriodicRefresh) // MARKER: PeriodicRefresh
 
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx)
 }
 
 // marshalFunction handles marshaling for functional endpoints.

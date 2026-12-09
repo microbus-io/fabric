@@ -19,9 +19,11 @@ package configurator
 import (
 	"bytes"
 	"context"
+	"maps"
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -49,7 +51,18 @@ type Service struct {
 	repo          *repository
 	repoTimestamp time.Time
 	lock          sync.RWMutex
+
+	lastRefreshTime time.Time       // When the recorded refresh of every microservice began
+	failedHostnames map[string]bool // The microservices that failed to refresh their configs since
+	unnamedFailure  bool            // A failure since then did not name its microservice
+	refreshGen      uint64          // The number of the last refresh of every microservice that began
+	recordedGen     uint64          // The number of the refresh of every microservice whose outcome is recorded
+	fullRefreshes   int             // The refreshes of every microservice in flight
+	lastRefreshLock sync.Mutex
 }
+
+// fullRefreshInterval is how often the periodic refresh refreshes every microservice.
+const fullRefreshInterval = 20 * time.Minute
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
@@ -154,7 +167,7 @@ Refresh tells all microservices to contact the configurator and refresh their co
 An error is returned if any of the microservices fails to refresh its configs.
 */
 func (svc *Service) Refresh(ctx context.Context) (err error) {
-	err = svc.PeriodicRefresh(ctx)
+	err = svc.refreshAll(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -206,20 +219,104 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 }
 
 /*
-PeriodicRefresh tells all microservices to contact the configurator and refresh their configs. An error
-is returned if any of the microservices fails to refresh its configs.
+PeriodicRefresh tells all microservices to contact the configurator and refresh their configs every 20 minutes, and in
+between, tells those that failed to refresh their configs to try again. An error is returned if any of the
+microservices fails to refresh its configs.
 */
 func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
+	svc.lastRefreshLock.Lock()
+	full := svc.unnamedFailure || time.Since(svc.lastRefreshTime) >= fullRefreshInterval
+	hostnames := slices.Sorted(maps.Keys(svc.failedHostnames))
+	gen := svc.refreshGen
+	inFlight := svc.fullRefreshes > 0
+	svc.lastRefreshLock.Unlock()
+	if full {
+		err = svc.refreshAll(ctx)
+		return errors.Trace(err)
+	}
+	if inFlight {
+		return nil // The refresh of every microservice in flight decides what to retry
+	}
 	var lastErr error
-	ch := controlapi.NewMulticastClient(svc).ForHost("all").ConfigRefresh(ctx)
-	for i := range ch {
-		err := i.Get()
+	for _, hostname := range hostnames {
+		failed, unnamed, replied, err := svc.refreshHost(ctx, hostname)
 		if err != nil {
 			lastErr = errors.Trace(err)
-			svc.LogError(ctx, "Updating config", "error", lastErr)
 		}
+		svc.recordHostRefresh(gen, hostname, failed, unnamed, replied)
 	}
 	return lastErr
+}
+
+// refreshAll tells all microservices to contact the configurator and refresh their configs, and records those that
+// failed to.
+func (svc *Service) refreshAll(ctx context.Context) (err error) {
+	svc.lastRefreshLock.Lock()
+	svc.refreshGen++
+	gen := svc.refreshGen
+	svc.fullRefreshes++
+	svc.lastRefreshLock.Unlock()
+	startTime := time.Now()
+	failed, unnamed, _, err := svc.refreshHost(ctx, "all")
+	svc.recordFullRefresh(gen, startTime, failed, unnamed)
+	svc.lastRefreshLock.Lock()
+	svc.fullRefreshes--
+	svc.lastRefreshLock.Unlock()
+	return errors.Trace(err)
+}
+
+// recordFullRefresh records the outcome of the refresh of every microservice numbered gen, unless that of a later one
+// is already recorded.
+func (svc *Service) recordFullRefresh(gen uint64, startTime time.Time, failed map[string]bool, unnamed bool) {
+	svc.lastRefreshLock.Lock()
+	defer svc.lastRefreshLock.Unlock()
+	if gen <= svc.recordedGen {
+		return
+	}
+	svc.recordedGen = gen
+	svc.lastRefreshTime = startTime
+	svc.failedHostnames = failed
+	svc.unnamedFailure = unnamed
+}
+
+// recordHostRefresh records the outcome of a retry of the hostname that began while gen was the number of the last
+// refresh of every microservice, unless another such refresh began since. The hostname stays queued unless a
+// microservice at it replied and none failed.
+func (svc *Service) recordHostRefresh(gen uint64, hostname string, failed map[string]bool, unnamed bool, replied bool) {
+	svc.lastRefreshLock.Lock()
+	defer svc.lastRefreshLock.Unlock()
+	if gen != svc.refreshGen {
+		return
+	}
+	if replied && !failed[hostname] {
+		delete(svc.failedHostnames, hostname)
+	}
+	maps.Copy(svc.failedHostnames, failed)
+	svc.unnamedFailure = svc.unnamedFailure || unnamed
+}
+
+// refreshHost tells the microservices at the hostname, or all of them for "all", to contact the configurator and refresh
+// their configs. It returns the hostnames of those that failed to, whether a failure did not name its microservice, and
+// whether any microservice replied that it did.
+func (svc *Service) refreshHost(ctx context.Context, hostname string) (failed map[string]bool, unnamed bool, replied bool, err error) {
+	failed = map[string]bool{}
+	ch := controlapi.NewMulticastClient(svc).ForHost(hostname).ConfigRefresh(ctx)
+	for i := range ch {
+		refreshErr := i.Get()
+		if refreshErr == nil {
+			replied = true
+			continue
+		}
+		err = errors.Trace(refreshErr)
+		svc.LogError(ctx, "Updating config", "error", err)
+		failedHostname := frame.Of(i.HTTPResponse).FromHost()
+		if failedHostname != "" {
+			failed[failedHostname] = true
+		} else {
+			unnamed = true
+		}
+	}
+	return failed, unnamed, replied, err
 }
 
 // publishSync syncs the current repo with peers.

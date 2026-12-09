@@ -86,7 +86,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 	svc.DefineConfig( // MARKER: TimeBudget
 		httpingressapi.TimeBudget.Name,
@@ -275,11 +274,6 @@ Extensions are specified with "*.ext" and are matched against the extension of t
 	)
 
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx)
 }
 
 // TimeBudget specifies the timeout for handling a request, after it has been read.

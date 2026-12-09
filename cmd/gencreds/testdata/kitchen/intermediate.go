@@ -30,6 +30,7 @@ import (
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -84,7 +85,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
@@ -114,11 +114,11 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Description(`AltHostFn registers on a non-own host via the //host form.`),
 		sub.Function(kitchenapi.AltHostFnIn{}, kitchenapi.AltHostFnOut{}),
 	)
-	weirdapi.NewHook(svc).OnSomething(svc.OnSomething)                                                                                            // MARKER: OnSomething
-	svc.DescribeCounter("kitchen_requests_total", `RequestsTotal counts requests handled by the kitchen fixture, labelled by status.`)            // MARKER: RequestsTotal
-	svc.DescribeGauge("kitchen_queue_depth", `QueueDepth records the current depth of the kitchen queue.`)                                        // MARKER: QueueDepth
-	svc.DescribeHistogram("kitchen_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.01, 0.05, 0.1, 0.5, 1, 5}) // MARKER: LatencySeconds
-	svc.DefineConfig(                                                                                                                             // MARKER: ApiKey
+	weirdapi.NewHook(svc).OnSomething(svc.OnSomething)                                                                                             // MARKER: OnSomething
+	svc.DescribeCounter("kitchen_requests_total", `RequestsTotal counts requests handled by the kitchen fixture, labelled by status.`)             // MARKER: RequestsTotal
+	svc.DescribeGauge("kitchen_queue_depth", `QueueDepth records the current depth of the kitchen queue.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
+	svc.DescribeHistogram("kitchen_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.01, 0.05, 0.1, 0.5, 1, 5})  // MARKER: LatencySeconds
+	svc.DefineConfig(                                                                                                                              // MARKER: ApiKey
 		kitchenapi.ApiKey.Name,
 		cfg.Description(`ApiKey is a plain (non-secret) identifier used by the kitchen fixture.`),
 	)
@@ -131,13 +131,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	)
 
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx,
-		func(_ context.Context) error { return svc.OnObserveQueueDepth(ctx) },
-	)
 }
 
 // marshalFunction handles marshaling for functional endpoints.

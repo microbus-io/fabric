@@ -142,6 +142,7 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 				err = httpx.ReadOutputPayload(httpResp, out)
 			}
 			if err != nil {
+				reflect.ValueOf(out).Elem().SetZero() // No outputs of an earlier response, nor of a partial decode
 				if !yield(&multicastResponse{err: err, HTTPResponse: httpResp}) {
 					return
 				}

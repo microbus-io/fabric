@@ -42,6 +42,7 @@ const (
 	impErrors      = "github.com/microbus-io/errors"
 	impTestarossa  = "github.com/microbus-io/testarossa"
 	impCfg         = "github.com/microbus-io/fabric/cfg"
+	impMtr         = "github.com/microbus-io/fabric/mtr"
 	impConnector   = "github.com/microbus-io/fabric/connector"
 	impHTTPX       = "github.com/microbus-io/fabric/httpx"
 	impPub         = "github.com/microbus-io/fabric/pub"

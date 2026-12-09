@@ -62,7 +62,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 	svc.DescribeHistogram("configonly_reconcile_duration", `ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
 is the only thing in this fixture that requires the time import in the generated recorder.`, []float64{0.1, 0.5, 1, 5}) // MARKER: ReconcileDuration
@@ -96,11 +95,6 @@ and the qualification of the value type into the service package.`),
 	)
 
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx)
 }
 
 // ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type

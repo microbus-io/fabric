@@ -21,20 +21,23 @@ import (
 )
 
 // Response is a union of an http.Response and an error.
-// Only one or the other is valid
+// An error that a responder returned comes with the http.Response it was decoded from, whose frame identifies the
+// responder, such as by frame.Of(res).FromHost().
 type Response struct {
 	res *http.Response
 	err error
 }
 
-// Get returns the http.Response or error stored in the composite Response
+// Get returns the http.Response and the error stored in the composite Response.
+// The http.Response of an error is that of the reply it was decoded from, or nil if no responder returned it.
 func (r *Response) Get() (*http.Response, error) {
 	return r.res, r.err
 }
 
-// NewErrorResponse creates a new response containing an error
-func NewErrorResponse(err error) *Response {
-	return &Response{err: err}
+// NewErrorResponse creates a new response containing the http.Response of the reply an error was decoded from, or nil if
+// no responder returned it, and the error.
+func NewErrorResponse(res *http.Response, err error) *Response {
+	return &Response{res: res, err: err}
 }
 
 // NewResponse creates a new response containing an http.Response

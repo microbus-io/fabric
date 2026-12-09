@@ -19,6 +19,7 @@ import (
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -83,7 +84,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
@@ -181,12 +181,12 @@ package's type.`),
 		sub.Description(`MainFlow is the top-level workflow graph.`),
 		sub.Workflow(svcapi.MainFlowIn{}, svcapi.MainFlowOut{}),
 	)
-	srcapi.NewHook(svc).OnSrcEvent(svc.OnSrcEvent)                                                                                     // MARKER: OnSrcEvent
-	svc.DescribeCounter("svc_requests_total", `RequestsTotal counts requests handled, labelled by status.`)                            // MARKER: RequestsTotal
-	svc.DescribeGauge("svc_queue_depth", `QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.`) // MARKER: QueueDepth
-	svc.DescribeHistogram("svc_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.1, 0.5, 1, 5})      // MARKER: LatencySeconds
-	svc.StartTicker(svcapi.Reconcile.Name, 30*time.Second, svc.Reconcile)                                                              // MARKER: Reconcile
-	svc.DefineConfig(                                                                                                                  // MARKER: APIKey
+	srcapi.NewHook(svc).OnSrcEvent(svc.OnSrcEvent)                                                                                                                             // MARKER: OnSrcEvent
+	svc.DescribeCounter("svc_requests_total", `RequestsTotal counts requests handled, labelled by status.`)                                                                    // MARKER: RequestsTotal
+	svc.DescribeGauge("svc_queue_depth", `QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
+	svc.DescribeHistogram("svc_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.1, 0.5, 1, 5})                                              // MARKER: LatencySeconds
+	svc.StartTicker(svcapi.Reconcile.Name, 30*time.Second, svc.Reconcile)                                                                                                      // MARKER: Reconcile
+	svc.DefineConfig(                                                                                                                                                          // MARKER: APIKey
 		svcapi.APIKey.Name,
 		cfg.Description(`APIKey is a stored credential; never logged.`),
 		cfg.Secret(),
@@ -228,13 +228,6 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 	)
 
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx,
-		func(_ context.Context) error { return svc.OnObserveQueueDepth(ctx) },
-	)
 }
 
 // marshalFunction handles marshaling for functional endpoints.

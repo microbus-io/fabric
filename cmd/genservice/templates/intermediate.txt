@@ -63,7 +63,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 {{if .HasCompileInputs}}	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
@@ -99,7 +98,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 {{end}}{{template "subopts" .}}		sub.Workflow({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
 	)
 {{end}}{{range .InboundEvents}}	{{.SrcPkg}}.NewHook(svc){{if .HookOptions}}.WithOptions({{.HookOptions}}){{end}}.{{.SrcEvent}}(svc.{{.Name}}) // MARKER: {{.Name}}
-{{end}}{{range .Metrics}}	svc.{{if eq .Kind "counter"}}DescribeCounter{{else if eq .Kind "gauge"}}DescribeGauge{{else}}DescribeHistogram{{end}}("{{.OTelName}}", `{{.Doc}}`{{if eq .Kind "histogram"}}, {{.Buckets}}{{end}}) // MARKER: {{.Name}}
+{{end}}{{range .Metrics}}	svc.{{if eq .Kind "counter"}}DescribeCounter{{else if eq .Kind "gauge"}}DescribeGauge{{else}}DescribeHistogram{{end}}("{{.OTelName}}", `{{.Doc}}`{{if eq .Kind "histogram"}}, {{.Buckets}}{{end}}{{if .Observable}}, mtr.OnObserve(svc.OnObserve{{.Name}}){{end}}) // MARKER: {{.Name}}
 {{end}}{{range .Tickers}}	svc.StartTicker({{$.APIPkg}}.{{.Name}}.Name, {{.Interval}}, svc.{{.Name}}) // MARKER: {{.Name}}
 {{end}}{{range .Configs}}	svc.DefineConfig( // MARKER: {{.Name}}
 		{{$.APIPkg}}.{{.Name}}.Name,
@@ -119,13 +118,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 {{end}}	)
 {{end}}
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx,
-{{range .ObservableMetrics}}		func(_ context.Context) error { return svc.OnObserve{{.Name}}(ctx) },
-{{end}}	)
 }
 
 {{if .Funcs}}// marshalFunction handles marshaling for functional endpoints.

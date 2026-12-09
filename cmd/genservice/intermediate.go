@@ -195,6 +195,9 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 	if len(m.Configs) > 0 {
 		imports.addPaths(impCfg)
 	}
+	if len(m.ObservableMetrics()) > 0 {
+		imports.addPaths(impMtr)
+	}
 	// A struct-valued config's getter/setter marshal JSON and its validator runs dv8;
 	// the validation rule on the raw string, if declared, can only be "json".
 	for _, c := range m.Configs {

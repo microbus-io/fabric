@@ -29,7 +29,7 @@ func TestPub_Response(t *testing.T) {
 	assert := testarossa.For(t)
 
 	myErr := errors.New("my error")
-	r := NewErrorResponse(myErr)
+	r := NewErrorResponse(nil, myErr)
 	res, err := r.Get()
 	assert.Nil(res)
 	assert.Equal(&myErr, &err)

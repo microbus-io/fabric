@@ -43,8 +43,29 @@ The configurator loads the config files once at its `OnStartup`, then multicasts
 microservice to pull its values from `:888/values`. It calls `ActivateAutomaticSubscriptions` first, so that `Values` is
 live when the microservices pull, and `SyncRepo` is live when its peers answer its sync. There is no file-system watch:
 an edit to `config.yaml` on disk takes effect only when the configurator is restarted (which re-triggers the refresh) or
-on the periodic refresh below. The `PeriodicRefresh` ticker (20 minutes) is the only autonomous propagation path, so a
-config change made without a configurator restart can take up to that interval to reach every microservice.
+on the periodic refresh below. The `PeriodicRefresh` ticker is the only autonomous propagation path, so a config change
+made without a configurator restart can take up to 20 minutes to reach every microservice.
+
+### The periodic refresh retries the microservices that failed
+
+`PeriodicRefresh` ticks every 5 minutes. Every 20 minutes since the last refresh of every microservice, it refreshes
+every microservice again, and records the hostnames of those that reported an error: a value that failed validation or
+a callback that failed to apply one. In between, it refreshes each of those hostnames on its own, and drops a hostname
+once it succeeds. The connector calls a failed callback again at every refresh, so a failure is retried within 5
+minutes, while the microservices that applied their values are asked once every 20 minutes, as before. Every call of
+`Refresh`, the startup's and an operator's, refreshes every microservice and records the hostnames that failed too.
+
+A failed microservice is known by the frame of the reply its error came with, `frame.Of(res.HTTPResponse).FromHost()`,
+which the connector keeps with an error it decodes. A failure that came with no reply, such as one raised before the
+multicast was sent, names no hostname, and makes the next tick refresh every microservice. A hostname reaches all of its
+replicas, those that succeeded included, which find nothing to apply. The 20 minutes are a constant rather than a
+config, since the configurator must not define configs of its own. A hostname leaves the queue only when a retry gets a
+reply and no failure from it, so a microservice that is briefly unreachable is retried at the next tick, and one that is
+gone stays queued until the next refresh of every microservice. Refreshes can overlap, such as a tick and an operator's
+`Refresh`, so their outcomes are recorded in order: each refresh of every microservice takes a number when it begins,
+and its outcome is not recorded over that of a later one, nor is the outcome of a retry that began before the last one.
+A tick retries no hostname while a refresh of every microservice is in flight, since that refresh's outcome, recorded
+whole, would replace the retry's.
 
 ### The configurator serves values before it asks for a refresh
 

@@ -78,7 +78,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 	svc.DefineConfig( // MARKER: Port
 		smtpingressapi.Port.Name,
@@ -117,11 +116,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	)
 
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx)
 }
 
 // Port is the TCP port to listen to.

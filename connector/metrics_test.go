@@ -17,13 +17,16 @@ limitations under the License.
 package connector
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
+	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -165,6 +168,45 @@ func TestConnector_ObserveMetrics(t *testing.T) {
 	assert.Error(err)
 	err = con.RecordGauge(ctx, "my_counter", 2.5, "a", "1")
 	assert.Error(err)
+}
+
+func TestConnector_ObserversRunIndependently(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+
+	assert := testarossa.For(t)
+
+	con := New("observers.run.independently.connector")
+	var failing, panicking, recording atomic.Int32
+	con.DescribeGauge("failing_gauge", "Fails to observe", mtr.OnObserve(func(ctx context.Context) error {
+		failing.Add(1)
+		return errors.New("cannot observe")
+	}))
+	con.DescribeGauge("panicking_gauge", "Panics", mtr.OnObserve(func(ctx context.Context) error {
+		panicking.Add(1)
+		panic("observer panicked")
+	}))
+	con.DescribeGauge("recording_gauge", "Records", mtr.OnObserve(func(ctx context.Context) error {
+		recording.Add(1)
+		return con.RecordGauge(ctx, "recording_gauge", 1)
+	}))
+	con.DescribeCounter("plain_counter", "Not observed")
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(ctx)
+
+	// Every observer runs, though others fail
+	err = con.observeMetricsJustInTime(ctx)
+	assert.NoError(err)
+	assert.Expect(
+		failing.Load(), int32(1),
+		panicking.Load(), int32(1),
+		recording.Load(), int32(1),
+	)
 }
 
 func TestConnector_StandardMetrics(t *testing.T) {

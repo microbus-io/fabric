@@ -1467,11 +1467,15 @@ func TestConnector_MulticastError(t *testing.T) {
 	t0 := time.Now()
 	ch := bad.Publish(ctx, pub.GET("https://multicast.error.connector/cast"), pub.Multicast())
 	for i := range ch {
-		_, err := i.Get()
+		res, err := i.Get()
 		if err != nil {
 			countErrs++
+			// The error comes with the response it was decoded from, which names its responder
+			assert.Equal(bad.ID(), frame.Of(res).FromID())
+			assert.Equal(bad.Hostname(), frame.Of(res).FromHost())
 		} else {
 			countOKs++
+			assert.Equal(good.ID(), frame.Of(res).FromID())
 		}
 	}
 	dur := time.Since(t0)

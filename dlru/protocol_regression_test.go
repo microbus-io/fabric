@@ -59,7 +59,7 @@ func (s *protocolTestTransport) Deployment() string {
 func (s *protocolTestTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
 	u, err := protocolRequestURL(opts)
 	if err != nil {
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	isAnnounce := u.Path == "/testcache/all" && u.Query().Get("do") == "announce"
 	if s.announceTo == "" || !isAnnounce || s.omittedOnJoin.Swap(true) {
@@ -68,14 +68,14 @@ func (s *protocolTestTransport) Publish(ctx context.Context, opts ...pub.Option)
 	if s.beforeAnnounce != nil {
 		err = s.beforeAnnounce(ctx)
 		if err != nil {
-			return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+			return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 		}
 	}
 	u.Host = s.announceTo + "." + u.Host
 	u.Path = "/testcache/one"
 	res, err := s.Connector.Request(ctx, pub.POST(u.String()))
 	if err != nil {
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	return pub.NewSoloResponseQueue(pub.NewHTTPResponse(res))
 }
@@ -312,10 +312,10 @@ type fallbackFailureTransport struct {
 func (s *fallbackFailureTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
 	u, err := protocolRequestURL(opts)
 	if err != nil {
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	if s.failInvalidation.Load() && u.Query().Get("do") == "invalidate" {
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(errors.New("injected missed invalidation")))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, errors.New("injected missed invalidation")))
 	}
 	return s.protocolTestTransport.Publish(ctx, opts...)
 }
@@ -1116,7 +1116,7 @@ func (s *loseClearTransport) Publish(ctx context.Context, opts ...pub.Option) it
 	u.Path = "/testcache/one"
 	res, err := s.Connector.Request(ctx, pub.DELETE(u.String()))
 	if err != nil {
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(err))
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	return pub.NewSoloResponseQueue(pub.NewHTTPResponse(res))
 }
@@ -1314,7 +1314,7 @@ func (s *incumbentsOnlyTransport) Publish(ctx context.Context, opts ...pub.Optio
 			target.Path = "/testcache/one"
 			res, err := s.Connector.Request(ctx, pub.POST(target.String()))
 			if err != nil {
-				if !yield(pub.NewErrorResponse(err)) {
+				if !yield(pub.NewErrorResponse(nil, err)) {
 					return
 				}
 			} else if !yield(pub.NewHTTPResponse(res)) {

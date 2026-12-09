@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/microbus-io/fabric/cfg"
+	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/fabric/trc"
@@ -59,16 +60,11 @@ type Logger interface {
 	LogError(ctx context.Context, msg string, args ...any)
 }
 
-// ObserveMetricsHandler handles the OnObserveMetrics callback.
-type ObserveMetricsHandler func(ctx context.Context) error
-
 // MeterDescriber are the actions used to describe metrics.
 type MeterDescriber interface {
-	DescribeCounter(name string, desc string) (err error)
-	DescribeGauge(name string, desc string) (err error)
-	DescribeHistogram(name string, desc string, buckets []float64) (err error)
-
-	SetOnObserveMetrics(handler ObserveMetricsHandler) error
+	DescribeCounter(name string, desc string, options ...mtr.Option) (err error)
+	DescribeGauge(name string, desc string, options ...mtr.Option) (err error)
+	DescribeHistogram(name string, desc string, buckets []float64, options ...mtr.Option) (err error)
 }
 
 // Meter are the actions used to record metrics.

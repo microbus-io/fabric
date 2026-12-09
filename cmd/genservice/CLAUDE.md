@@ -242,13 +242,15 @@ package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json
 `intermediate.go`'s imports only when a non-scalar config is present. `mock.go` is unaffected (a config surfaces
 there only as its `OnChanged` callback, which carries no value type).
 
-## Config callbacks are registered per config
+## Config callbacks and metric observers are registered with their feature
 
 A config declared with `Callback: true` passes its `OnChanged<Name>` method to its own `DefineConfig` with
-`cfg.OnChanged`. The connector then calls each callback on its own, in the order of the configs' names, knows which one
-failed, and calls that one again at the next refresh (the connector's `CLAUDE.md` explains the refresh). A generated
-dispatcher that called the callbacks of the changed configs in turn would stop at the first failure and leave the
-connector unable to tell which config's value was not applied.
+`cfg.OnChanged`, and a metric declared with `Observable: true` passes its `OnObserve<Name>` method to its own describe
+call with `mtr.OnObserve`. The connector then calls each one on its own and knows which one failed: it calls a failed
+config callback again at the next refresh (the connector's `CLAUDE.md` explains the refresh), and logs a failed
+observer with its metric's name. A generated dispatcher that called the callbacks of the changed configs in turn would
+stop at the first failure and leave the connector unable to tell which config's value was not applied, and one that
+ran every observer would report one error and one duration for all of them.
 
 ## Input validation via dv8
 
@@ -324,6 +326,14 @@ options) and declares its `in`, `out` and `err` inside, returning `marshalFuncti
 registration's named `err` return must not be assigned from inside the callback: when it was, concurrent deliveries
 raced on it and could return each other's errors. `TestEventsource_OnAllowRegister` fires concurrent deliveries with
 distinct errors and checks each response's own, which catches a regression under `-race`.
+
+## Each multicast response gets outputs of its own
+
+`marshalPublish` decodes the replies of a multicast one after another into one output struct, and the generated method
+gives each response a copy of it. The struct is zeroed before each reply is decoded, since a field the reply omits
+(`omitzero`) would otherwise keep the value of the reply before it, and again before an error is passed on, so that an
+error's response returns zero outputs rather than those of the previous reply or of a partial decode. An error that a
+responder returned also carries its reply as `HTTPResponse`, whose frame names the responder.
 
 ## Derived proxies share no option list
 

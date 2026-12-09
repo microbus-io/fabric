@@ -45,6 +45,9 @@ The HTTP ingress refuses compressed request bodies (23).
 The connector no longer creates a distributed cache: a microservice that uses one creates it with `NewDistribCache` (24).
 A config's callback is registered with the config, `SetOnConfigChanged` is removed, and an invalid config value is
 rejected rather than replaced by the default (25).
+A metric's observer is registered with the metric, and `SetOnObserveMetrics` is removed (26).
+An error that a responder returned keeps the responder's frame, and `pub.NewErrorResponse` takes the reply as its
+first argument (27).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -861,3 +864,57 @@ Tell the user about the changes in behavior, which need no edit:
   `OnChanged<Name>` rather than `OnConfigChanged`. Two metrics are new: `microbus_config_rejections`, the values that
   failed validation by config, and `microbus_config_pending_callbacks`, the configs whose callback has not yet applied
   their value.
+
+### 26. Register Metric Observers Per Metric (Grep-Guided)
+
+A metric's observer is now registered with the metric, with the `mtr.OnObserve` option that `DescribeCounter`,
+`DescribeGauge` and `DescribeHistogram` take, and `SetOnObserveMetrics` is removed from the connector and from the
+`service` interfaces, with `service.ObserveMetricsHandler`. Phase 1's `genservice` rewrites the generated registration,
+so only hand-written code needs an edit. Find it:
+
+```bash
+grep -rn --include='*.go' --exclude-dir=vendor \
+  -e 'SetOnObserveMetrics' -e 'ObserveMetricsHandler' \
+  -e 'DescribeCounter' -e 'DescribeGauge' -e 'DescribeHistogram' . \
+  | grep -v '/intermediate.go:'
+```
+
+Rewrite each `SetOnObserveMetrics` call as an `mtr.OnObserve(fn)` option, importing
+`github.com/microbus-io/fabric/mtr`, on the describe call of the metric its handler records, where `fn` is
+`func(ctx context.Context) error`. The connector calls each metric's function at every collection, so a handler that
+records several metrics must not be passed to each of them, where it would run once per metric and record each value
+that many times. Split it into one function per metric, or, when its metrics share work that should run once per
+collection, pass it to the describe call of one of them only.
+
+A call of `DescribeCounter`, `DescribeGauge` or `DescribeHistogram` compiles as it is, since the options are variadic,
+but their signatures changed: a method value assigned to a function type with the old signature, and an interface that
+declares the old methods, such as a type that implemented `service.MeterDescriber`, take the `...mtr.Option` parameter.
+A type that implemented `service.MeterDescriber` also drops its `SetOnObserveMetrics` method. If nothing but calls
+matches, there is nothing to edit.
+
+Tell the user that each observer is now measured on its own: its samples of `microbus_callback_duration_seconds` are
+named after its metric, rather than `OnObserveMetrics` for all of them, and a failed observer is logged with the name
+of its metric.
+
+### 27. Pass the Reply to `pub.NewErrorResponse` (Grep-Guided)
+
+`pub.NewErrorResponse` now takes the `*http.Response` of the reply an error was decoded from as its first argument,
+before the error, as `Get` returns them, so that the error keeps the responder's frame. Find the calls:
+
+```bash
+grep -rn --include='*.go' --exclude-dir=vendor 'NewErrorResponse' .
+```
+
+Add `nil` as the first argument of each call, as in `pub.NewErrorResponse(nil, err)`, or the `*http.Response` when the
+error was decoded from one. Where the function is passed as a value of type `func(error) *pub.Response`, wrap it, as in
+`func(err error) *pub.Response { return pub.NewErrorResponse(nil, err) }`. If nothing matches, there is nothing to
+edit.
+
+Tell the user about two changes in what a multicast returns, which need no edit:
+
+- **An error that a responder returned carries the responder's frame**, so `frame.Of(res).FromHost()` and `FromID()`
+  name it, and the `HTTPResponse` of a generated client's multicast response is set for an error too. A test that
+  picks one responder's responses with `frame.Of(e.HTTPResponse).FromHost()` used to skip that responder's errors, and
+  now checks them, which can bring a hidden failure to light.
+- **The outputs of an error response are zero.** A generated client's multicast response that held an error returned
+  the outputs of the previous response of the same multicast from `Get`.

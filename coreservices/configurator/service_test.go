@@ -689,6 +689,145 @@ func TestConfigurator_SyncRepo(t *testing.T) { // MARKER: SyncRepo
 	})
 }
 
+func TestConfigurator_PeriodicRefreshTargetsFailures(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+
+	configSvc := NewService()
+	configSvc.SetDeployment(connector.LAB)
+	configSvc.SetPlane(plane)
+	configSvc.loadYAML(`
+failing.periodic.configurator:
+  Foo: v1
+working.periodic.configurator:
+  Foo: v1
+`)
+	err := configSvc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer configSvc.Shutdown(ctx)
+
+	// A microservice whose callback fails until told otherwise, and one whose callback works
+	var failingCalls atomic.Int32
+	var fails atomic.Bool
+	failing := connector.New("failing.periodic.configurator")
+	failing.SetDeployment(connector.LAB)
+	failing.SetPlane(plane)
+	failing.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
+		failingCalls.Add(1)
+		if fails.Load() {
+			return errors.New("cannot apply")
+		}
+		return nil
+	}))
+	working := connector.New("working.periodic.configurator")
+	working.SetDeployment(connector.LAB)
+	working.SetPlane(plane)
+	working.DefineConfig("Foo")
+	for _, con := range []*connector.Connector{failing, working} {
+		err = con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	// A refresh that every microservice applied makes the next tick skip
+	err = configSvc.Refresh(ctx)
+	assert.NoError(err)
+	configSvc.loadYAML(`
+failing.periodic.configurator:
+  Foo: v2
+working.periodic.configurator:
+  Foo: v2
+`)
+	err = configSvc.PeriodicRefresh(ctx)
+	assert.NoError(err)
+	assert.Expect(
+		failing.Config("Foo"), "v1",
+		working.Config("Foo"), "v1",
+	)
+
+	// Once 20 minutes passed, the tick refreshes every microservice, and records the one that failed
+	fails.Store(true)
+	configSvc.lastRefreshLock.Lock()
+	configSvc.lastRefreshTime = configSvc.lastRefreshTime.Add(-fullRefreshInterval)
+	configSvc.lastRefreshLock.Unlock()
+	err = configSvc.PeriodicRefresh(ctx)
+	assert.Error(err)
+	assert.Expect(
+		failing.Config("Foo"), "v2",
+		working.Config("Foo"), "v2",
+		failingCalls.Load(), int32(1),
+	)
+	configSvc.lastRefreshLock.Lock()
+	assert.True(configSvc.failedHostnames["failing.periodic.configurator"])
+	assert.False(configSvc.failedHostnames["working.periodic.configurator"])
+	configSvc.lastRefreshLock.Unlock()
+
+	// The next ticks refresh only the microservice that failed, until it succeeds
+	configSvc.loadYAML(`
+failing.periodic.configurator:
+  Foo: v3
+working.periodic.configurator:
+  Foo: v3
+`)
+	err = configSvc.PeriodicRefresh(ctx)
+	assert.Error(err)
+	assert.Expect(
+		failing.Config("Foo"), "v3",
+		working.Config("Foo"), "v2",
+		failingCalls.Load(), int32(2),
+	)
+	fails.Store(false)
+	err = configSvc.PeriodicRefresh(ctx)
+	assert.NoError(err)
+	assert.Equal(int32(3), failingCalls.Load())
+	err = configSvc.PeriodicRefresh(ctx)
+	assert.NoError(err)
+	assert.Expect(
+		failingCalls.Load(), int32(3),
+		working.Config("Foo"), "v2",
+	)
+}
+
+func TestConfigurator_RefreshOutcomesInOrder(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	svc.refreshGen = 2
+
+	// The outcome of an earlier refresh of every microservice does not replace that of a later one
+	svc.recordFullRefresh(2, time.Now(), map[string]bool{"a.example": true}, false)
+	svc.recordFullRefresh(1, time.Now(), map[string]bool{}, false)
+	assert.True(svc.failedHostnames["a.example"])
+
+	// A retry that began before the last refresh of every microservice does not erase what that refresh recorded
+	svc.recordHostRefresh(1, "a.example", map[string]bool{}, false, true)
+	assert.True(svc.failedHostnames["a.example"])
+
+	// A retry that got no reply keeps the hostname queued
+	svc.recordHostRefresh(2, "a.example", map[string]bool{}, false, false)
+	assert.True(svc.failedHostnames["a.example"])
+
+	// A retry that got a reply and no failure drops it
+	svc.recordHostRefresh(2, "a.example", map[string]bool{}, false, true)
+	assert.False(svc.failedHostnames["a.example"])
+
+	// No retry begins while a refresh of every microservice is in flight
+	svc.failedHostnames["a.example"] = true
+	svc.lastRefreshTime = time.Now()
+	svc.fullRefreshes = 1
+	err := svc.PeriodicRefresh(t.Context()) // Would fail to publish, since the microservice is not started
+	assert.NoError(err)
+	assert.True(svc.failedHostnames["a.example"])
+}
+
 func TestConfigurator_PeriodicRefresh(t *testing.T) { // MARKER: PeriodicRefresh
 	t.Parallel()
 	ctx := t.Context()

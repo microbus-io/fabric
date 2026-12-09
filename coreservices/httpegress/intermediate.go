@@ -76,7 +76,6 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnStartup(svc.OnStartup)
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
-	svc.SetOnObserveMetrics(svc.doOnObserveMetrics)
 
 	svc.Subscribe( // MARKER: MakeRequest
 		httpegressapi.MakeRequest.Name, svc.MakeRequest,
@@ -99,11 +98,6 @@ connects to every other destination, and is responsible for enforcing the policy
 	)
 
 	return svc
-}
-
-// doOnObserveMetrics is called when metrics are produced.
-func (svc *Intermediate) doOnObserveMetrics(ctx context.Context) (err error) {
-	return svc.Parallel(ctx)
 }
 
 // ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.

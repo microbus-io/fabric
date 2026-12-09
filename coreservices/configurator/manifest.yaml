@@ -19,7 +19,7 @@ general:
   hostname: configurator.core
   description: The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.
   package: github.com/microbus-io/fabric/coreservices/configurator
-  modifiedAt: "2026-12-07T05:38:14Z"
+  modifiedAt: "2026-12-08T23:30:34Z"
 
 functions:
   Values:
@@ -45,6 +45,7 @@ tickers:
   PeriodicRefresh:
     signature: PeriodicRefresh()
     description: |-
-      PeriodicRefresh tells all microservices to contact the configurator and refresh their configs. An error
-      is returned if any of the microservices fails to refresh its configs.
-    interval: 20m
+      PeriodicRefresh tells all microservices to contact the configurator and refresh their configs every 20 minutes, and in
+      between, tells those that failed to refresh their configs to try again. An error is returned if any of the
+      microservices fails to refresh its configs.
+    interval: 5m

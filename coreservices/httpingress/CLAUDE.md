@@ -80,13 +80,13 @@ itself before it shuts its server down. `http.Server` closes only the listeners 
 runs on a goroutine of its own, so a server stopped right after it started would otherwise keep its port bound until
 that goroutine ran, and an immediate restart would fail to bind it (`TestHTTPIngress_StopReleasesPorts`).
 
-The connector commits a new value before it invokes the change callback, and calls a callback that failed again only
-at the next refresh, which can be 20 minutes later, so a port that fails because it is still in use would stay down that
-long after it frees up. `retryHTTPServers` applies the configs again in the background, every second and backing off
-to every 30 seconds, until every port listens or the microservice shuts down; the connector's retry is a backstop. Each
-attempt reads the current configs, so a newer change replaces the target. Startup still fails when a port cannot be
-bound (`TestHTTPIngress_PortInUse`): there are no working listeners to protect yet, and the platform's restart is the
-retry.
+The connector commits a new value before it invokes the change callback, and calls a callback that failed again only at
+the next refresh, which the configurator sends within 5 minutes of a failed one, so a port that fails because it is
+still in use would stay down that long after it frees up. `retryHTTPServers` applies the configs again in the
+background, every second and backing off to every 30 seconds, until every port listens or the microservice shuts down;
+the connector's retry is a backstop. Each attempt reads the current configs, so a newer change replaces the target.
+Startup still fails when a port cannot be bound (`TestHTTPIngress_PortInUse`): there are no working listeners to protect
+yet, and the platform's restart is the retry.
 
 `SecureRedirect` reads whether `:443` is actually listening with TLS, not whether the config asks for it, so `:80`
 does not redirect to a `:443` that failed to bind.

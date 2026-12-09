@@ -82,7 +82,6 @@ type Connector struct {
 	meterProvider     *sdkmetric.MeterProvider
 	meter             metric.Meter
 	metricInstruments map[string]*metricInstrument
-	onObserveMetrics  service.ObserveMetricsHandler
 	meterOTLPKey      string
 
 	traceProvider  *sdktrace.TracerProvider

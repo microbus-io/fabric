@@ -28,7 +28,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
-	"github.com/microbus-io/fabric/service"
+	"github.com/microbus-io/fabric/mtr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel/attribute"
@@ -54,6 +54,7 @@ type metricInstrument struct {
 
 	// Just-in-time instantiation
 	Kind        string // counter, gauge, histogram
+	OnObserve   func(ctx context.Context) error
 	Unit        string
 	Description string
 	Buckets     []float64
@@ -235,15 +236,6 @@ func (c *Connector) decoratedMeterProvider() metric.MeterProvider {
 	}
 }
 
-// SetOnObserveMetrics adds a function to be called just before metrics are produced to allow observing them just in time.
-func (c *Connector) SetOnObserveMetrics(handler service.ObserveMetricsHandler) error {
-	if !c.isPhase(shutDown) {
-		return c.captureInitErr(errors.New("already started"))
-	}
-	c.onObserveMetrics = handler
-	return nil
-}
-
 // jitProducer is used to inject a callback before metrics are pushed to the collector.
 type jitProducer struct {
 	c *Connector
@@ -273,46 +265,48 @@ func (c *Connector) observeMetricsJustInTime(ctx context.Context) error {
 	c.configLock.Unlock()
 	_ = c.RecordGauge(ctx, "microbus_config_pending_callbacks", float64(pending))
 
-	if c.onObserveMetrics == nil {
-		return nil
-	}
-
-	c.lifetimeOps.Add(1)
-	startTime := time.Now()
-
-	// Call the callback function
-	var err error
-	{
-		callbackErr := errors.CatchPanic(func() error {
-			return c.onObserveMetrics(ctx)
-		})
-		if callbackErr != nil {
-			c.LogError(ctx, "Producing metrics",
-				"error", callbackErr,
-			)
-			err = callbackErr // Remember the last error
+	// Call the observers of the metrics, in parallel
+	var jobs []func(ctx context.Context) error
+	c.metricLock.RLock()
+	for name, m := range c.metricInstruments {
+		if m.OnObserve == nil {
+			continue
 		}
-	}
-	dur := time.Since(startTime)
-	c.lifetimeOps.Add(-1)
-	_ = c.RecordHistogram(
-		ctx,
-		"microbus_callback_duration_seconds",
-		dur.Seconds(),
-		"name", "OnObserveMetrics",
-		"type", "metric",
-		"error", func() string {
+		observe := m.OnObserve
+		jobs = append(jobs, func(ctx context.Context) error {
+			startTime := time.Now()
+			err := errors.CatchPanic(func() error {
+				return observe(ctx)
+			})
 			if err != nil {
-				return "ERROR"
+				c.LogError(ctx, "Observing metric",
+					"metric", name,
+					"error", err,
+				)
 			}
-			return "OK"
-		}(),
-	)
+			_ = c.RecordHistogram(
+				ctx,
+				"microbus_callback_duration_seconds",
+				time.Since(startTime).Seconds(),
+				"name", name,
+				"type", "metric",
+				"error", func() string {
+					if err != nil {
+						return "ERROR"
+					}
+					return "OK"
+				}(),
+			)
+			return nil
+		})
+	}
+	c.metricLock.RUnlock()
+	_ = c.Parallel(ctx, jobs...)
 	return nil
 }
 
 // DescribeHistogram defines a new histogram metric.
-func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []float64) (err error) {
+func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []float64, options ...mtr.Option) (err error) {
 	if len(bucketBounds) < 1 {
 		return c.captureInitErr(errors.New("empty buckets"))
 	}
@@ -322,6 +316,11 @@ func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []f
 			return c.captureInitErr(errors.New("buckets must be defined in ascending order"))
 		}
 	}
+	var opts mtr.Metric
+	err = opts.Apply(options...)
+	if err != nil {
+		return c.captureInitErr(errors.Trace(err))
+	}
 	c.metricLock.Lock()
 	defer c.metricLock.Unlock()
 	if _, ok := c.metricInstruments[name]; ok {
@@ -329,6 +328,7 @@ func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []f
 	}
 	c.metricInstruments[name] = &metricInstrument{
 		Kind:        "histogram",
+		OnObserve:   opts.OnObserve,
 		Unit:        c.inferMetricUnit(name, desc),
 		Description: desc,
 		Buckets:     bucketBounds,
@@ -337,7 +337,12 @@ func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []f
 }
 
 // DescribeCounter defines a new counter metric.
-func (c *Connector) DescribeCounter(name string, desc string) (err error) {
+func (c *Connector) DescribeCounter(name string, desc string, options ...mtr.Option) (err error) {
+	var opts mtr.Metric
+	err = opts.Apply(options...)
+	if err != nil {
+		return c.captureInitErr(errors.Trace(err))
+	}
 	c.metricLock.Lock()
 	defer c.metricLock.Unlock()
 	if _, ok := c.metricInstruments[name]; ok {
@@ -345,6 +350,7 @@ func (c *Connector) DescribeCounter(name string, desc string) (err error) {
 	}
 	c.metricInstruments[name] = &metricInstrument{
 		Kind:        "counter",
+		OnObserve:   opts.OnObserve,
 		Unit:        c.inferMetricUnit(name, desc),
 		Description: desc,
 	}
@@ -352,7 +358,12 @@ func (c *Connector) DescribeCounter(name string, desc string) (err error) {
 }
 
 // DescribeGauge defines a new gauge metric.
-func (c *Connector) DescribeGauge(name string, desc string) (err error) {
+func (c *Connector) DescribeGauge(name string, desc string, options ...mtr.Option) (err error) {
+	var opts mtr.Metric
+	err = opts.Apply(options...)
+	if err != nil {
+		return c.captureInitErr(errors.Trace(err))
+	}
 	c.metricLock.Lock()
 	defer c.metricLock.Unlock()
 	if _, ok := c.metricInstruments[name]; ok {
@@ -360,6 +371,7 @@ func (c *Connector) DescribeGauge(name string, desc string) (err error) {
 	}
 	c.metricInstruments[name] = &metricInstrument{
 		Kind:        "gauge",
+		OnObserve:   opts.OnObserve,
 		Unit:        c.inferMetricUnit(name, desc),
 		Description: desc,
 	}
