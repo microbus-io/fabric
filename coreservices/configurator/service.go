@@ -64,12 +64,11 @@ type Service struct {
 // fullRefreshInterval is how often the periodic refresh refreshes every microservice.
 const fullRefreshInterval = 20 * time.Minute
 
+// fullRefreshSlack is how much earlier than fullRefreshInterval a tick may come and still refresh every microservice.
+const fullRefreshSlack = time.Minute
+
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	if svc.repo == nil {
-		svc.repo = &repository{}
-	}
-
 	// Load values from config.yaml or config.local.yaml, in the working directory or an ancestor directory
 	wd, err := os.Getwd()
 	if err != nil {
@@ -80,9 +79,14 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	svc.lock.Lock()
-	if !svc.repoPreloaded && len(store.Values()) > 0 {
+	switch {
+	case svc.repoPreloaded:
+	case store != nil:
 		svc.repo = &repository{store: store}
 		svc.repoTimestamp = time.Now()
+	default:
+		svc.repo = &repository{}
+		svc.repoTimestamp = time.Time{}
 	}
 	svc.lock.Unlock()
 
@@ -200,7 +204,7 @@ microservices fails to refresh its configs.
 */
 func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 	svc.lastRefreshLock.Lock()
-	full := svc.unnamedFailure || time.Since(svc.lastRefreshTime) >= fullRefreshInterval
+	full := svc.unnamedFailure || time.Since(svc.lastRefreshTime) >= fullRefreshInterval-fullRefreshSlack
 	hostnames := slices.Sorted(maps.Keys(svc.failedHostnames))
 	gen := svc.refreshGen
 	inFlight := svc.fullRefreshes > 0

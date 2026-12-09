@@ -22,3 +22,10 @@ refuses startup anyway, so a bad file is refused the same way. A file that write
 spaces, is bad too: both normalize to one key, and which value wins would depend on the order in which Go iterates a
 map, so the same file could resolve differently from one load to the next. A later file overriding an earlier one is
 deterministic, since the files load in order.
+
+`ReadConfigStore` returns nil when no config file applies to the directory, and an empty store when files apply but set
+no value. The configurator needs the difference: an emptied file is a newer load that its peers must adopt, while no
+file at all is no load. A nil store answers `Value` and `Values` as an empty one, so the connector need not tell them
+apart. A config file holds one YAML document; a second one is an error, rather than being ignored, since its values
+would otherwise be silently lost, unless it is empty, as in a file that ends in `---`. A null, written as nothing, `~`
+or `null`, is an empty value, as the connector read it before the store; the text `null` is quoted.

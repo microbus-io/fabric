@@ -200,6 +200,10 @@ func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error
 	}
 
 	// Run one refresh at a time
+	err = ctx.Err()
+	if err != nil {
+		return errors.Trace(err)
+	}
 	select {
 	case c.refreshLock <- struct{}{}:
 	case <-ctx.Done():
@@ -368,10 +372,6 @@ func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]st
 		return values, nil
 	}
 
-	values, err = c.readConfigFile(ctx)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
 	c.configLock.Lock()
 	var req struct {
 		Names []string `json:"names"`
@@ -382,6 +382,10 @@ func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]st
 	c.configLock.Unlock()
 	if len(req.Names) == 0 {
 		return nil, nil
+	}
+	values, err = c.readConfigFile(ctx)
+	if err != nil {
+		return nil, errors.Trace(err)
 	}
 	c.LogDebug(ctx, "Requesting config values",
 		"names", strings.Join(req.Names, " "),

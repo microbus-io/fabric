@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"math/rand/v2"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -304,6 +306,93 @@ callback.configurator:
 	wg.Wait()
 
 	assert.Equal("baz", con.Config("foo"))
+}
+
+func TestConfigurator_RestartReloadsFiles(t *testing.T) {
+	// No parallel
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	fileName := filepath.Join(dir, "config.yaml")
+	write := func(content string) {
+		err := os.WriteFile(fileName, []byte(content), 0o600)
+		assert.NoError(err)
+	}
+	valueOf := func(svc *Service) (string, bool) {
+		svc.lock.RLock()
+		defer svc.lock.RUnlock()
+		return svc.repo.Value("restart.reloads.files.configurator", "Foo")
+	}
+	loaded := func(svc *Service) bool {
+		svc.lock.RLock()
+		defer svc.lock.RUnlock()
+		return !svc.repoTimestamp.IsZero()
+	}
+
+	svc := NewService()
+	svc.SetDeployment(connector.LAB)
+	svc.SetPlane(utils.RandomIdentifier(12))
+
+	// The file sets a value
+	write(`
+restart.reloads.files.configurator:
+  Foo: Bar
+`)
+	err := svc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	value, ok := valueOf(svc)
+	assert.Expect(value, "Bar", ok, true)
+
+	// An emptied file clears it, and is newer than the values its peers hold
+	err = svc.Shutdown(ctx)
+	assert.NoError(err)
+	write("")
+	err = svc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	_, ok = valueOf(svc)
+	assert.False(ok)
+	assert.True(loaded(svc))
+
+	// So does a removed file, leaving nothing loaded
+	write(`
+restart.reloads.files.configurator:
+  Foo: Bar
+`)
+	err = svc.Shutdown(ctx)
+	assert.NoError(err)
+	err = svc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	value, ok = valueOf(svc)
+	assert.Expect(value, "Bar", ok, true)
+	err = svc.Shutdown(ctx)
+	assert.NoError(err)
+	err = os.Remove(fileName)
+	assert.NoError(err)
+	err = svc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	_, ok = valueOf(svc)
+	assert.False(ok)
+	assert.False(loaded(svc))
+
+	// A file that does not parse fails the startup, naming the file
+	err = svc.Shutdown(ctx)
+	assert.NoError(err)
+	write("not: [valid")
+	err = svc.Startup(ctx)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), fileName)
+		svc.Shutdown(ctx)
+	}
 }
 
 func TestConfigurator_SoleConfiguratorRestart(t *testing.T) {
@@ -752,10 +841,11 @@ working.periodic.configurator:
 		working.Config("Foo"), "v1",
 	)
 
-	// Once 20 minutes passed, the tick refreshes every microservice, and records the one that failed
+	// The tick 20 minutes after the refresh, which comes a little short of 20 minutes after it began, refreshes every
+	// microservice, and records the one that failed
 	fails.Store(true)
 	configSvc.lastRefreshLock.Lock()
-	configSvc.lastRefreshTime = configSvc.lastRefreshTime.Add(-fullRefreshInterval)
+	configSvc.lastRefreshTime = configSvc.lastRefreshTime.Add(-fullRefreshInterval + 10*time.Second)
 	configSvc.lastRefreshLock.Unlock()
 	err = configSvc.PeriodicRefresh(ctx)
 	assert.Error(err)

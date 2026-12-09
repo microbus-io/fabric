@@ -49,11 +49,13 @@ made without a configurator restart can take up to 20 minutes to reach every mic
 ### The periodic refresh retries the microservices that failed
 
 `PeriodicRefresh` ticks every 5 minutes. Every 20 minutes since the last refresh of every microservice, it refreshes
-every microservice again, and records the hostnames of those that reported an error: a value that failed validation or
-a callback that failed to apply one. In between, it refreshes each of those hostnames on its own, and drops a hostname
-once it succeeds. The connector calls a failed callback again at every refresh, so a failure is retried within 5
-minutes, while the microservices that applied their values are asked once every 20 minutes, as before. Every call of
-`Refresh`, the startup's and an operator's, refreshes every microservice and records the hostnames that failed too.
+every microservice again, counting a tick up to a minute short of them (`fullRefreshSlack`), since a refresh records the
+time it began, a little after the tick that ran it, and the tick 20 minutes later would otherwise skip it until the
+next, and records the hostnames of those that reported an error: a value that failed validation or a callback that
+failed to apply one. In between, it refreshes each of those hostnames on its own, and drops a hostname once it succeeds.
+The connector calls a failed callback again at every refresh, so a failure is retried within 5 minutes, while the
+microservices that applied their values are asked once every 20 minutes, as before. Every call of `Refresh`, the
+startup's and an operator's, refreshes every microservice and records the hostnames that failed too.
 
 A failed microservice is known by the frame of the reply its error came with, `frame.Of(res.HTTPResponse).FromHost()`,
 which the connector keeps with an error it decodes. A failure that came with no reply, such as one raised before the
@@ -66,6 +68,13 @@ gone stays queued until the next refresh of every microservice. Refreshes can ov
 and its outcome is not recorded over that of a later one, nor is the outcome of a retry that began before the last one.
 A tick retries no hostname while a refresh of every microservice is in flight, since that refresh's outcome, recorded
 whole, would replace the retry's.
+
+Failures are tracked by hostname, not by replica. A retry multicasts to the hostname and reaches every replica, and the
+replicas of a hostname run the same code on the same values, so a failure is rarely confined to one of them. Tracking
+replica IDs would keep a hostname queued while a replica that failed has not answered, at the cost of matching replicas
+across refreshes. Without it, a replica that fails and then does not answer a retry, while another replica of its
+hostname succeeds, waits for the next refresh of every microservice, at most 20 minutes later. Do not add per-replica
+tracking unless that wait proves too long.
 
 ### The configurator serves values before it asks for a refresh
 
@@ -115,11 +124,13 @@ syncing between replicas needs: a peer's values are installed with `cfg.NewConfi
 compared by their `Values()`, by `Equals` and by its digest. A store is not modified once built, so a change of values,
 from the files or from a peer, installs a new store.
 
-`OnStartup` replaces the repository with the store of its config files, when it finds any, and fails when a file cannot
-be read or does not parse. Replacing rather than merging keeps an emptied value from leaving the previous value in place
-on a restart in place, where the repository of the previous lifetime is still there. A repository that a test set with
-`loadYAML`, which is refused in PROD, is marked preloaded and kept, since the tests run below directories that have
-config files of their own.
+`OnStartup` replaces the repository with the store of its config files, even an empty one, and fails when a file cannot
+be read or does not parse. With no config file, it resets the repository to an empty one with a zero timestamp, as at a
+first startup. Replacing rather than merging makes a restart in place, where the repository of the previous lifetime is
+still there, start from the files alone, so an emptied value or file does not leave the previous value in place. An
+emptied file takes a fresh timestamp, so its peers adopt it, while no file at all loses to any peer that loaded one. A
+repository that a test set with `loadYAML`, which is refused in PROD, is marked preloaded and kept, since the tests run
+below directories that have config files of their own.
 
 ### Replicas reconcile by timestamp
 

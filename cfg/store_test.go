@@ -179,10 +179,82 @@ all:
 	value, ok = s.Value("MY.SERVICE", "List")
 	assert.Expect(value, "[1,2]", ok, true)
 
-	// A directory without files yields an empty store
-	s, err = ReadConfigStore(t.TempDir())
+	// A directory without files yields no store, and one with an empty file an empty store
+	empty := t.TempDir()
+	s, err = ReadConfigStore(empty)
 	assert.NoError(err)
-	assert.Zero(len(s.Values()))
+	assert.Nil(s)
+	_, ok = s.Value("my.service", "Kept")
+	assert.False(ok)
+	write(filepath.Join(empty, "config.yaml"), "")
+	s, err = ReadConfigStore(empty)
+	if assert.NoError(err) && assert.NotNil(s) {
+		assert.Zero(len(s.Values()))
+	}
+}
+
+func TestConfigStore_LoadOneDocument(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	_, err := LoadConfigStore([]byte(`
+all:
+  A: 1
+---
+not: [valid
+`))
+	assert.Error(err)
+	_, err = LoadConfigStore([]byte(`
+all:
+  A: 1
+---
+all:
+  A: 2
+`))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "one YAML document")
+	}
+	s, err := LoadConfigStore([]byte("---\nall:\n  A: 1\n"))
+	if assert.NoError(err) {
+		value, _ := s.Value("x.example", "A")
+		assert.Equal("1", value)
+	}
+
+	// An empty trailing document loses nothing
+	s, err = LoadConfigStore([]byte("all:\n  A: 1\n---\n"))
+	if assert.NoError(err) {
+		value, _ := s.Value("x.example", "A")
+		assert.Equal("1", value)
+	}
+	_, err = LoadConfigStore([]byte("all:\n  A: 1\n---\n~\n---\n"))
+	assert.NoError(err)
+}
+
+func TestConfigStore_NullIsEmpty(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	s, err := LoadConfigStore([]byte(`
+all:
+  Nothing: all
+  Tilde: all
+  Word: all
+  QuotedWord: all
+x.example:
+  Nothing:
+  Tilde: ~
+  Word: null
+  QuotedWord: "null"
+`))
+	if !assert.NoError(err) {
+		return
+	}
+	for _, name := range []string{"Nothing", "Tilde", "Word"} {
+		value, ok := s.Value("x.example", name)
+		assert.Expect(value, "all", ok, true)
+	}
+	value, ok := s.Value("x.example", "QuotedWord")
+	assert.Expect(value, "null", ok, true)
 }
 
 func TestConfigStore_LoadRejectsKeysWrittenTwoWays(t *testing.T) {

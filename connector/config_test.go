@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -613,6 +614,42 @@ func TestConnector_ReadFromFile(t *testing.T) {
 		con.Config("Capitals"), "Domain", // A domain key in capitals is lowercased
 		con.Config("Emptied"), "Default", // An empty value falls back to the default
 	)
+}
+
+func TestConnector_BadConfigFile(t *testing.T) {
+	// No parallel
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+
+	dir := t.TempDir()
+	err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("not: [valid"), 0o600)
+	if !assert.NoError(err) {
+		return
+	}
+	t.Chdir(dir)
+
+	// A microservice without configs reads no config file
+	con := New("without.configs.bad.config.file.connector")
+	con.SetDeployment(LAB) // Configs are disabled in TESTING
+	con.SetPlane(plane)
+	err = con.Startup(ctx)
+	if assert.NoError(err) {
+		con.Shutdown(ctx)
+	}
+
+	// A microservice with configs fails to start, naming the file
+	con = New("with.configs.bad.config.file.connector")
+	con.SetDeployment(LAB)
+	con.SetPlane(plane)
+	err = con.DefineConfig("Foo")
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), filepath.Join(dir, "config.yaml"))
+		con.Shutdown(ctx)
+	}
 }
 
 // TestConnector_RefuseInsecureSecrets pins the fail-closed policy: a connector holding secret

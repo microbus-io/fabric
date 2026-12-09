@@ -17,7 +17,9 @@ limitations under the License.
 package cfg
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -61,7 +63,8 @@ func NewConfigStore(values map[string]map[string]string) *ConfigStore {
 }
 
 // LoadConfigStore creates a store from the YAML of a config file. A value that is not a string, such as a list or a
-// mapping, is stored as JSON text, and an empty value is left out, so that a broader domain or the default applies.
+// mapping, is stored as JSON text, and an empty value, written as nothing, ~ or null, is left out, so that a broader
+// domain or the default applies.
 // Domains are trimmed and lowercased, and property names trimmed; a domain written two ways, such as example.com and
 // EXAMPLE.COM, or a property name written two ways within a domain, is an error.
 func LoadConfigStore(data []byte) (*ConfigStore, error) {
@@ -75,7 +78,8 @@ func LoadConfigStore(data []byte) (*ConfigStore, error) {
 
 // ReadConfigStore creates a store from the config files that apply to a directory: config.yaml and then
 // config.local.yaml, in each directory from the root down to dir, a later file overriding the values of an earlier
-// one, and an empty value removing one. It returns an error naming every file that cannot be read or does not parse.
+// one, and an empty value removing one. It returns nil if no config file applies to the directory, and an error naming
+// every file that cannot be read or does not parse.
 func ReadConfigStore(dir string) (*ConfigStore, error) {
 	s := &ConfigStore{values: map[string]map[string]string{}}
 	dir, err := filepath.Abs(dir)
@@ -92,6 +96,7 @@ func ReadConfigStore(dir string) (*ConfigStore, error) {
 		dir = parent
 	}
 	var errs []error
+	found := false
 	for i := len(dirs) - 1; i >= 0; i-- {
 		for _, name := range []string{"config.yaml", "config.local.yaml"} {
 			fileName := filepath.Join(dirs[i], name)
@@ -99,6 +104,7 @@ func ReadConfigStore(dir string) (*ConfigStore, error) {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
+			found = true
 			if err == nil {
 				err = s.load(data)
 			}
@@ -110,15 +116,30 @@ func ReadConfigStore(dir string) (*ConfigStore, error) {
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
+	if !found {
+		return nil, nil
+	}
 	return s, nil
 }
 
-// load merges the values of a config file's YAML into the store, overriding those already set.
+// load merges the values of a config file's YAML into the store, overriding those already set. The file holds one YAML
+// document.
 func (s *ConfigStore) load(data []byte) error {
 	var values map[string]map[string]yaml.Node
-	err := yaml.Unmarshal(data, &values)
-	if err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	err := decoder.Decode(&values)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return errors.Trace(err)
+	}
+	for err == nil {
+		var next yaml.Node
+		err = decoder.Decode(&next)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return errors.Trace(err)
+		}
+		if err == nil && !emptyDocument(&next) {
+			return errors.New("a config file must hold one YAML document")
+		}
 	}
 	loaded := map[string]map[string]string{}
 	domainsAsWritten := map[string]string{}
@@ -158,6 +179,9 @@ func (s *ConfigStore) load(data []byte) error {
 // a sequence is canonicalized to JSON text.
 func stringifyNode(node yaml.Node) (string, error) {
 	if node.Kind == yaml.ScalarNode {
+		if node.ShortTag() == "!!null" {
+			return "", nil
+		}
 		return node.Value, nil
 	}
 	var v any
@@ -178,9 +202,20 @@ func stringifyNode(node yaml.Node) (string, error) {
 	return string(b), nil
 }
 
+// emptyDocument returns whether a YAML document holds nothing, or only a null.
+func emptyDocument(doc *yaml.Node) bool {
+	if len(doc.Content) == 0 {
+		return true
+	}
+	return len(doc.Content) == 1 && doc.Content[0].Kind == yaml.ScalarNode && doc.Content[0].ShortTag() == "!!null"
+}
+
 // Value returns the value of the property that is most specific to the host: that set for the host itself, then for
-// each of its domains, from the longest to the shortest, then for "all".
+// each of its domains, from the longest to the shortest, then for "all". A nil store holds no value.
 func (s *ConfigStore) Value(host string, name string) (value string, ok bool) {
+	if s == nil {
+		return "", false
+	}
 	host = strings.TrimSpace(strings.ToLower(host))
 	name = strings.TrimSpace(name)
 	value, ok = s.values["all"][name]
@@ -193,8 +228,11 @@ func (s *ConfigStore) Value(host string, name string) (value string, ok bool) {
 	return value, ok
 }
 
-// Values returns a copy of the values, by domain and then by property name.
+// Values returns a copy of the values, by domain and then by property name. A nil store holds no value.
 func (s *ConfigStore) Values() map[string]map[string]string {
+	if s == nil {
+		return map[string]map[string]string{}
+	}
 	values := make(map[string]map[string]string, len(s.values))
 	for domain, names := range s.values {
 		values[domain] = maps.Clone(names)

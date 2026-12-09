@@ -843,7 +843,8 @@ removed from the connector and from the `service` interfaces, with `service.Conf
 `genservice` rewrites the generated registration, so only hand-written code needs an edit. Find it:
 
 ```bash
-grep -rn --include='*.go' --exclude-dir=vendor -e 'SetOnConfigChanged' -e 'ConfigChangedHandler' . \
+grep -rn --include='*.go' --exclude-dir=vendor \
+  -e 'SetOnConfigChanged' -e 'ConfigChangedHandler' -e 'doOnConfigChanged' . \
   | grep -v '/intermediate.go:'
 ```
 
@@ -853,7 +854,9 @@ callback. A handler for several configs is registered with each of them: it then
 changed, in the order of their names, so it must tolerate running more than once for one refresh, and it reads the
 values it needs with the getters rather than asking which configs changed. A handler that acted only when two configs
 changed together has no direct equivalent: stop and ask the user how it should behave. A type that implemented the
-`service.Configurable` interface drops its `SetOnConfigChanged` method. If nothing matches, there is nothing to edit.
+`service.Configurable` interface drops its `SetOnConfigChanged` method. A call of the generated `doOnConfigChanged`,
+which is removed, such as one in a test, calls the callback of each config it meant, `svc.OnChanged<Name>(ctx)`,
+instead. If nothing matches, there is nothing to edit.
 
 Tell the user about the changes in behavior, which need no edit:
 
@@ -877,7 +880,7 @@ so only hand-written code needs an edit. Find it:
 
 ```bash
 grep -rn --include='*.go' --exclude-dir=vendor \
-  -e 'SetOnObserveMetrics' -e 'ObserveMetricsHandler' \
+  -e 'SetOnObserveMetrics' -e 'ObserveMetricsHandler' -e 'doOnObserveMetrics' \
   -e 'DescribeCounter' -e 'DescribeGauge' -e 'DescribeHistogram' . \
   | grep -v '/intermediate.go:'
 ```
@@ -892,8 +895,9 @@ collection, pass it to the describe call of one of them only.
 A call of `DescribeCounter`, `DescribeGauge` or `DescribeHistogram` compiles as it is, since the options are variadic,
 but their signatures changed: a method value assigned to a function type with the old signature, and an interface that
 declares the old methods, such as a type that implemented `service.MeterDescriber`, take the `...mtr.Option` parameter.
-A type that implemented `service.MeterDescriber` also drops its `SetOnObserveMetrics` method. If nothing but calls
-matches, there is nothing to edit.
+A type that implemented `service.MeterDescriber` also drops its `SetOnObserveMetrics` method. A call of the generated
+`doOnObserveMetrics`, which is removed, such as one in a test, calls the observer of each metric it meant,
+`svc.OnObserve<Name>(ctx)`, instead. If nothing but calls of the describe methods matches, there is nothing to edit.
 
 Tell the user that each observer is now measured on its own: its samples of `microbus_callback_duration_seconds` are
 named after its metric, rather than `OnObserveMetrics` for all of them, and a failed observer is logged with the name
@@ -921,6 +925,10 @@ Tell the user about two changes in what a multicast returns, which need no edit:
   now checks them, which can bring a hidden failure to light.
 - **The outputs of an error response are zero.** A generated client's multicast response that held an error returned
   the outputs of the previous response of the same multicast from `Get`.
+- **A unicast request returns the reply with its error.** `Request`, and the generated client methods of web handlers
+  that return its `*http.Response`, such as `httpegressapi.Client.Do`, return the reply of an error that a responder
+  returned, not nil. Code that checks the error first, as is usual, is unaffected; code that checks the response
+  before the error now finds the error's reply there.
 
 ### 28. Pass the Typed Values of the Ingress and Bearer Token Configs (Grep-Guided)
 
@@ -948,7 +956,9 @@ callbacks and their mocks. `go vet` reports what the search misses. If nothing m
 
 Tell the user that the values deployed are read as before, and that an invalid value of these configs, which already
 refused startup, is now also rejected by a refresh, which keeps the current values, rather than committed and then
-refused by a callback.
+refused by a callback. A config of the project's own whose value is a named string type of its api package, as in
+`type X string`, is now read and written as plain text rather than as JSON, so a value deployed as a quoted JSON
+string would keep its quotes; this is unlikely, since such a config would have needed its value quoted.
 
 ### 29. Tell the User How Microservices Read Config Files
 
@@ -958,10 +968,11 @@ both. Tell the user what changes for a value that a microservice reads from such
 
 - **A list or a mapping value** is read as JSON text, as the configurator serves it. It used to make the microservice
   skip the whole file.
-- **An empty value** lets a value set for a broader domain, or the config's default, apply. It used to set the config
-  to the empty string.
+- **An empty value**, written as nothing, `~` or `null`, lets a value set for a broader domain, or the config's
+  default, apply. It used to set the config to the empty string.
 - **A domain key** is matched regardless of its case and surrounding spaces, as the configurator matches it. A file
   that writes one domain two ways, such as `example.com` and `EXAMPLE.COM`, or one property name two ways within a
   domain, is now an error.
-- **A file that cannot be read or does not parse** fails the startup of a microservice that reads it, and of the
-  configurator, naming the file. Both used to log it and go on without it.
+- **A file that cannot be read, does not parse, or holds a second YAML document that is not empty** fails the startup of
+  a microservice that defines configs, and of the configurator, naming the file. Both used to log it and go on without
+  it, and a second YAML document was ignored. A microservice that defines no configs no longer reads config files.

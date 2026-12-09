@@ -384,11 +384,11 @@ the microservice cannot start, and the fault code why.
 ### An error reply keeps its response
 
 `makeRequest` decodes an error reply into the caller's error (`decodeResponseError`), and keeps the reply with it
-(`pub.NewErrorResponse`, given the reply), so `frame.Of(res)` of an error names the responder that returned it, as it does for a
-response. A multicast caller needs it to know which responder failed: the configurator retries the hostnames whose
-refresh returned an error. `FromHost` and `FromID` are the verified sender, since `handleResponse` overwrites them from
-the subject. An error raised without a reply, such as an ack timeout or a request the connector refused to send, has
-none.
+(`pub.NewErrorResponse`, given the reply), so `frame.Of(res)` of an error names the responder that returned it, as it
+does for a response. A multicast caller needs it to know which responder failed: the configurator retries the hostnames
+whose refresh returned an error. `FromHost` is the verified sender, since `handleResponse` overwrites it from the
+subject, while `FromID` is what the responder claims: the reply subject carries the caller's ID, not the responder's. An
+error raised without a reply, such as an ack timeout or a request the connector refused to send, has none.
 
 ### Multicast known-responders cache
 
@@ -553,13 +553,13 @@ segments cannot enter the system at either registration point. A reserved prefix
 
 Hostname encoding (`escapeHostname` / `unescapeHostname`):
 
-- `.` becomes `_` (the legacy flattening - keeps typical service identities readable: `payments.core` → `payments_core`).
+- `.` becomes `_` (the legacy flattening - keeps typical service identities readable: `payments.core` becomes `payments_core`).
 - URL-special characters that the route validator allows (e.g. `$`, `!`, `~`) are percent-encoded as `%xx` (2-digit lowercase hex per byte). So a route hostname `my$.xml` flattens to `my%24_xml`.
 - `[A-Za-z0-9_-]` pass through unchanged.
 
 The asymmetry between `.` (legacy `_`) and other specials (`%xx`) is intentional: the readable flat form is preserved for the common case, and route hostnames with URL specials remain representable. Note that `_` in input is preserved, so a route hostname containing a literal underscore can collide with one whose dot maps to underscore. The framework forbids `_` in service identities to avoid this collision; route hostnames inherit the legacy ambiguity for compatibility.
 
-`unescapeHostname` first reverses `_` → `.` and then percent-decodes `%xx` sequences, recovering the canonical hostname form.
+`unescapeHostname` first reverses `_` to `.` and then percent-decodes `%xx` sequences, recovering the canonical hostname form.
 
 Path encoding rules:
 
@@ -774,13 +774,13 @@ Telemetry export is best-effort sideband - its failure must never affect service
 
 2. **No `WithBlock`, no `WithTimeout` option set explicitly.** The SDK's default constructor connects lazily (first export, not at `New(...)`), so `Startup` is never blocked on the dial. The per-export timeout is governed by `OTEL_EXPORTER_OTLP_TIMEOUT` (or the signal-specific `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT` / `OTEL_EXPORTER_OTLP_METRICS_TIMEOUT`) per the OTel spec, in milliseconds. The SDK auto-reads it from `os.Getenv`; values set in `env.yaml` or via `env.Push` (in tests) reach the SDK because the env package writes through to the OS env. The SDK's spec-default 10s applies when unset.
 
-The combined effect: a service with a configured-but-unreachable collector starts up immediately, makes one bounded export attempt per flush (giving up after the configured timeout), and shuts down within `timeout × N` worst case (one final flush per exporter type). Without these settings, the same misconfiguration would hang both startup and shutdown indefinitely - observed pre-fix as orchestrator-killed pods on rolling deploys.
+The combined effect: a service with a configured-but-unreachable collector starts up immediately, makes one bounded export attempt per flush (giving up after the configured timeout), and shuts down within `timeout * N` worst case (one final flush per exporter type). Without these settings, the same misconfiguration would hang both startup and shutdown indefinitely - observed pre-fix as orchestrator-killed pods on rolling deploys.
 
 Regression tests in `metrics_test.go` and `logger_test.go` cover the fast connection-refused path, the slow-timeout path that exercises the spec-defined timeout, and the logs signal.
 
 ### Shared OTLP connection
 
-OTLP exporters in one executable targeting the same endpoint/protocol/TLS-material share one reference-counted connection (`otel.go`, `acquireOTLPConn`/`releaseOTLPConn`), collapsing up to 3N connections (N microservices × three signals) to one per distinct target. Per-signal teardown flushes its provider *then* releases, so the final batch still exports. Two invariants keep sharing safe:
+OTLP exporters in one executable targeting the same endpoint/protocol/TLS-material share one reference-counted connection (`otel.go`, `acquireOTLPConn`/`releaseOTLPConn`), collapsing up to 3N connections (N microservices times three signals) to one per distinct target. Per-signal teardown flushes its provider *then* releases, so the final batch still exports. Two invariants keep sharing safe:
 
 - **The connector owns the connection, not the SDK.** Exporters get it via `WithGRPCConn`/`WithHTTPClient`, and the SDK never closes a caller-provided connection, so one connector's shutdown cannot pull it from under another still holding a reference.
 - **Dialing is lazy** (connect on first export, not construction), preserving the non-blocking `Startup`.
@@ -801,7 +801,7 @@ On shutdown the final "Shutdown" log is recorded while the meter and tracer are 
 
 ### `MeterProvider()` injects identity attributes
 
-An OTEL **resource** attribute (`service.name`, …) is *not* a label on each metric series - the OTLP/Prometheus pipeline splits it into a separate `target_info` series reachable only by a join. So identity that must be filterable per series (`service`, `deployment`, `plane`, `ver`, `id`) has to be a per-measurement attribute. `MeterProvider()` returns `attributedMeterProvider` (`metricsdecor.go`), a decorator that injects those attributes into every measurement, so third-party libraries handed the meter (sequel's `sequel_*`, dwarf's `dwarf_*`) filter uniformly with the connector's own `microbus_*` under a plain selector, no `target_info` join.
+An OTEL **resource** attribute (`service.name`, ...) is *not* a label on each metric series - the OTLP/Prometheus pipeline splits it into a separate `target_info` series reachable only by a join. So identity that must be filterable per series (`service`, `deployment`, `plane`, `ver`, `id`) has to be a per-measurement attribute. `MeterProvider()` returns `attributedMeterProvider` (`metricsdecor.go`), a decorator that injects those attributes into every measurement, so third-party libraries handed the meter (sequel's `sequel_*`, dwarf's `dwarf_*`) filter uniformly with the connector's own `microbus_*` under a plain selector, no `target_info` join.
 
 The decorator is the **single** injection site - `c.meter` is built from it too - so do not stamp identity by hand in the recording path or it doubles. It wraps synchronous instruments and the `Observer` passed to `RegisterCallback`; a callback registered via the `WithInt64Callback`/`WithFloat64Callback` construction option is *not* intercepted and would emit without identity (neither library uses that form).
 
@@ -920,7 +920,8 @@ for the microservice (`readConfigFile`), and the values the configurator serves 
 `cfg.ConfigStore`, the code the configurator builds its repository with, so a file means the same to both: a list or a
 mapping value is JSON text, an empty value lets a broader domain or the default apply, and domain keys are lowercased. A
 file that cannot be read or does not parse fails the startup, or the refresh, naming the file, rather than leaving the
-microservice on the values of the other files.
+microservice on the values of the other files. A microservice that defines no configs reads no config file, so a bad
+file fails only the microservices that would read values from it.
 
 ### Configurator is disabled in TESTING
 

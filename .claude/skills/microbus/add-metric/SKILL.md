@@ -105,7 +105,7 @@ svc.IncrementMyMetric(ctx, 1, "ok")
 
 #### Step 8: Generate the Boilerplate
 
-From the microservice's directory, run the generator. It regenerates `intermediate.go` (the recorder, the `Describe*` registration, and the observe dispatcher), `mock.go`, `mock_test.go`, and `manifest.yaml` from the updated `definition.go`. It also scaffolds a placeholder handler in `service.go` and a placeholder test in `service_test.go` for any new feature that lacks one, each ready for you to fill in.
+From the microservice's directory, run the generator. It regenerates `intermediate.go` (the recorder, and the `Describe*` registration, which registers an observable metric's observer), `mock.go`, `mock_test.go`, and `manifest.yaml` from the updated `definition.go`. It also scaffolds a placeholder handler in `service.go` and a placeholder test in `service_test.go` for any new feature that lacks one, each ready for you to fill in.
 
 ```shell
 go run github.com/microbus-io/fabric/cmd/genservice .
