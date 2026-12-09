@@ -142,7 +142,7 @@ func TestHttpingress_ParsePortsLegacyCert(t *testing.T) {
 		assert.Equal([]portSpec{{8444, false}}, specs)
 	}
 
-	// A pair that cannot be checked is an error, rather than a plaintext port. Root reads past permissions
+	// A pair that cannot be checked counts as present, rather than a plaintext port. Root reads past permissions
 	if os.Geteuid() != 0 {
 		locked := filepath.Join(tmp, "locked")
 		err = os.Mkdir(locked, 0o700)
@@ -153,13 +153,19 @@ func TestHttpingress_ParsePortsLegacyCert(t *testing.T) {
 		if err != nil {
 			t.Fatalf("symlink: %v", err)
 		}
+		err = os.Symlink(filepath.Join(locked, "key.pem"), filepath.Join(tmp, "9443-key.pem"))
+		if err != nil {
+			t.Fatalf("symlink: %v", err)
+		}
 		err = os.Chmod(locked, 0)
 		if err != nil {
 			t.Fatalf("chmod: %v", err)
 		}
 		defer os.Chmod(locked, 0o700)
-		_, err = parsePorts("9443")
-		assert.Error(err)
+		specs, err = parsePorts("9443")
+		if assert.NoError(err) {
+			assert.Equal([]portSpec{{9443, true}}, specs)
+		}
 	}
 }
 

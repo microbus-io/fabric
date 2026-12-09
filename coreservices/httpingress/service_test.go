@@ -2914,9 +2914,31 @@ func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 	app.RunInTest(t)
 
 	// Write a pair for the port after the store loaded, then change the config so the port becomes TLS
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	roots := x509.NewCertPool()
+	roots.AddCert(writeTestCert(t, port))
+	err = svc.SetPorts(httpingressapi.PortsStr(port + ", " + otherPort))
 	if !assert.NoError(err) {
 		return
+	}
+
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{ServerName: "localhost", RootCAs: roots},
+		},
+	}
+	res, err := client.Get("https://127.0.0.1:" + port + "/anything.example/")
+	if assert.NoError(err) {
+		res.Body.Close()
+	}
+}
+
+// writeTestCert writes a self-signed certificate for localhost and its key, named for the port, to the working
+// directory.
+func writeTestCert(t *testing.T, port string) *x509.Certificate {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
@@ -2928,36 +2950,79 @@ func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
-	if !assert.NoError(err) {
-		return
+	if err != nil {
+		t.Fatal(err)
 	}
 	keyDER, err := x509.MarshalECPrivateKey(priv)
-	if !assert.NoError(err) {
-		return
+	if err != nil {
+		t.Fatal(err)
 	}
 	err = os.WriteFile(port+"-cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
-	assert.NoError(err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = os.WriteFile(port+"-key.pem", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600)
-	assert.NoError(err)
-	err = svc.SetPorts(httpingressapi.PortsStr(port + ", " + otherPort))
-	if !assert.NoError(err) {
-		return
+	if err != nil {
+		t.Fatal(err)
 	}
-
 	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+// TestHTTPIngress_TLSPortStartedByRetry checks that a port the background retry starts serves the pair that arrived
+// since the config change, rather than once the certificate store next polls the directory.
+func TestHTTPIngress_TLSPortStartedByRetry(t *testing.T) {
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if !assert.NoError(err) {
 		return
 	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port))
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// The config change adds a port that is in use, so the retry takes it over
+	occupied, err := net.Listen("tcp", ":0")
+	if !assert.NoError(err) {
+		return
+	}
+	retryPort := strconv.Itoa(occupied.Addr().(*net.TCPAddr).Port)
+	err = svc.SetPorts(httpingressapi.PortsStr(port + ", " + retryPort))
+	assert.Error(err)
+
+	// The pair arrives and the port frees up before the retry
 	roots := x509.NewCertPool()
-	roots.AddCert(cert)
+	roots.AddCert(writeTestCert(t, retryPort))
+	occupied.Close()
+
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{ServerName: "localhost", RootCAs: roots},
 		},
 	}
-	res, err := client.Get("https://127.0.0.1:" + port + "/anything.example/")
-	if assert.NoError(err) {
-		res.Body.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		res, err := client.Get("https://127.0.0.1:" + retryPort + "/anything.example/")
+		if err == nil {
+			res.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			assert.NoError(err)
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
 }

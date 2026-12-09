@@ -49,20 +49,25 @@ whose sessions call back into the `Service` that created them. Nothing is regist
 in one process, or two tests, keep their mail apart, and the package's tests run in parallel
 (`TestSMTPIngress_TwoIngressesInOneProcess`).
 
-### Stopping waits for messages in progress, not for idle clients
+### Stopping closes every connection at once
 
 `stopServer` closes the listener that the microservice owns, so nothing new is accepted even when `Serve` has not yet
-registered it, which it does only once its goroutine runs. It then waits for the messages being received or processed,
-which the backend counts from the `DATA` command on and refuses once stopping begins, for no longer than `connTimeout`
-or half of what remains of the context, and closes every connection with `Server.Close`. A client that is connected but
-idle, or sending other commands, is cut off rather than waited for (`TestSMTPIngress_IdleClientDoesNotHoldStop`,
-`TestSMTPIngress_ShutdownClosesIdleConnection`): any client can hold a connection open indefinitely by sending a
-command now and then, and a wait for it would spend the shutdown budget of every microservice shut down after the
-ingress. Half of what remains is left for the drains, the teardown and the telemetry flush after `OnShutdown`.
+registered it, which it does only once its goroutine runs, and then closes every connection with `Server.Close`
+(`TestSMTPIngress_IdleClientDoesNotHoldStop`, `TestSMTPIngress_ShutdownClosesIdleConnection`). go-smtp registers a
+connection on the goroutine that serves it, after `Accept` returns it, so `Server.Close` can miss one it accepted just
+before. The listener therefore keeps the connections it returned that are still open, and `stopServer` closes them too,
+including any that an `Accept` in progress returns after. Reads and writes of a
+connection are bounded by the same 30 seconds that go-guerrilla used.
 
-`Server.Shutdown` is not used: it waits for every connection to end, idle ones included, and once it has begun,
-`Server.Close` returns without closing any connection, so the connections still open at the deadline would outlive
-the microservice. Reads and writes of a connection are bounded by the same 30 seconds that go-guerrilla used.
+The tradeoff is a message in progress at a stop, on shutdown or on a config change. Its connection is closed before
+its reply, so the sender retries it, and if the handlers had already received it, they receive it again. They must
+tolerate that anyway, since a handler that fails has the sender retry the message to every handler. A stop that waited
+for messages in progress was built and removed: it took a count of the messages from `DATA` until go-smtp called the
+session's `Reset` after the reply, a flag that refused new messages while stopping, and a grace period carved out of
+the shutdown budget, and each review of it found another window, for a duplicate that the handlers tolerate. Waiting
+for every connection, as `Server.Shutdown` does, is not an option either: any client can hold a connection open
+indefinitely by sending a command now and then, and the wait would spend the shutdown budget of every microservice
+shut down after the ingress. Once `Server.Shutdown` has begun, `Server.Close` does not close connections either.
 
 ### `MaxSize` is the limit, including 0
 
@@ -71,7 +76,8 @@ accepted, and a larger one is refused with go-smtp's `552 5.3.4` as it streams i
 exactly its `MaxMessageBytes`: once the allowance is used up, its next read fails before it looks for the end of the
 data. The server is therefore given one byte more than `MaxSize`, so `SIZE` is advertised one byte high. That also
 keeps a `MaxSize` of 0 from reaching go-smtp as 0, which it reads as no limit; the session enforces 0 itself, by
-refusing `MAIL FROM` with the same `552`, before any data is read.
+refusing `MAIL FROM` with the same `552`, before any data is read. go-smtp checks a `BDAT` transfer against its own
+limit only, the one byte higher, so the session also refuses data longer than `MaxSize` with the same `552`.
 
 ### The message gets the headers of its delivery
 
@@ -83,8 +89,19 @@ handlers see much the same headers. `Delivered-To` is the user of the first reci
 `HELO`, which go-guerrilla wrote as `SMTP`, since go-smtp does not tell the session which greeting it got. The log and
 span record neither header, nor any other.
 
-go-smtp advertises `CHUNKING` and accepts `BDAT`, which go-guerrilla did not. The session sees the same data either
-way, and the size limit applies to both.
+go-smtp advertises `CHUNKING` and accepts `BDAT`, which go-guerrilla did not, and it cannot be turned off. The session
+sees the same data either way, and the size limit applies to both. go-smtp does not check that a chunk arrived whole:
+when the client goes away within the last chunk, the session sees the data end as if it were complete. The listener
+therefore wraps each connection in a `trackedConn`, which records that a read failed, and the session refuses data that
+ended after its connection failed with the transient `451` rather than deliver a truncated message
+(`TestSMTPIngress_Chunking`). The plain `DATA` transfer needs no such check, since its reader reports a missing
+terminator as an error.
+
+The check sees the raw connection, so it misses a client that ends its TLS session in order, with a `close_notify`,
+within the last chunk: the TLS stream ends without a failed read underneath. That gap is accepted. Only the client
+chooses to close its own session in order, it can shorten only its own message, which it could have sent short anyway,
+and a network failure or a crashed client still fails the raw read. Closing it would take go-smtp checking that a
+chunk arrived whole, which is a fix for go-smtp itself.
 
 ### Certificates come from `httpx.CertStore`
 
@@ -94,18 +111,24 @@ reload within a minute of a change to the files, so a renewed certificate is ser
 (`TestSMTPIngress_StartTLS`). The store is created in `OnStartup` and outlives the restarts of the server on a config
 change. Its `Watch` runs on a goroutine of its own, which `OnShutdown` cancels and waits for, for as long as its context
 allows: a scan observes the cancellation only once it completes, and a read of a stalled network filesystem would
-otherwise hold up the shutdown.
+otherwise hold up the shutdown. The watch closes a channel of its own when it returns, rather than signal a
+`WaitGroup` that the next startup reuses: a wait that timed out may still be waiting when the microservice restarts in
+place, and adding to a `WaitGroup` that is being waited on can panic.
 
 Whether `STARTTLS` is offered at all is decided when the server starts, since go-smtp advertises it whenever the
 server has a TLS config. It is offered when a pair named for the port is present, `{port}-cert.pem` and
 `{port}-key.pem`, or the legacy `smtpingress-{port}-cert.pem` and `smtpingress-{port}-key.pem`, whose token the store
 reads as the port, as the HTTP ingress decides for a bare port. A server-wide `cert.pem` alone does not turn it on, so a
 deployment whose only certificate is for the HTTP ingress does not start offering `STARTTLS` on mail. A pair added
-later takes effect at the next restart of the server, which refreshes the store before it serves, so that the pair it
-found on disk is in the store's index rather than waiting for the next poll. Only a missing file counts as no pair: an
-error checking one, such as a permission denied, fails the start, since treating it as absence would quietly serve
-mail without `STARTTLS`. A pair that is present but does not load is skipped by the store with a warning, and the
-handshakes it would have served fail, rather than the startup.
+later takes effect at the next restart of the server, which refreshes the store before it takes `mux`, so that the
+pair is in the store's index rather than waiting for the next poll.
+
+Only a missing file counts as no pair. A file that cannot be checked, such as for a permission denied, counts as
+present, so `STARTTLS` is offered and its handshakes fail, with the store's warning naming the file. The tradeoff is
+that the problem shows only in those failed handshakes and the log, not in the startup: failing the start was built and
+removed, since it added an error path to every restart for a misconfiguration that the store already reports, and
+treating the file as absent would quietly serve mail without `STARTTLS`. A pair that is present but does not load is
+likewise skipped by the store with a warning.
 
 ### Replies say whether to retry, never why
 

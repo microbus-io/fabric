@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-smtp"
@@ -49,15 +50,14 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	server   *smtp.Server
-	listener net.Listener
-	backend  *backend
+	listener *trackingListener
 	serving  sync.WaitGroup
 	stopped  bool
 	mux      sync.Mutex
 
 	certs       *httpx.CertStore
 	certsCancel context.CancelFunc
-	certsWG     sync.WaitGroup
+	certsDone   chan struct{}
 }
 
 // OnStartup is called when the microservice is started up.
@@ -66,9 +66,12 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.certs.Load(ctx)
 	var certsCtx context.Context
 	certsCtx, svc.certsCancel = context.WithCancel(svc.Lifetime())
-	svc.certsWG.Go(func() {
+	certsDone := make(chan struct{})
+	svc.certsDone = certsDone
+	go func() {
+		defer close(certsDone)
 		_ = svc.certs.Watch(certsCtx) // Returns only once cancelled
-	})
+	}()
 
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
@@ -88,29 +91,24 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		svc.certsCancel()
 		svc.certsCancel = nil
 	}
-	// A scan in progress observes the cancellation only once it completes
-	watched := make(chan struct{})
-	go func() {
-		svc.certsWG.Wait()
-		close(watched)
-	}()
-	select {
-	case <-watched:
-	case <-ctx.Done():
+	if svc.certsDone != nil {
+		// A scan in progress observes the cancellation only once it completes
+		select {
+		case <-svc.certsDone:
+		case <-ctx.Done():
+		}
+		svc.certsDone = nil
 	}
 	return nil
 }
 
-// startServer listens on the port and starts serving SMTP on it, unless the server is disabled.
-func (svc *Service) startServer(ctx context.Context) (err error) {
+// startServer listens on the port and starts serving SMTP on it, unless the server is disabled. svc.mux must be held.
+func (svc *Service) startServer(_ context.Context) (err error) {
 	if !svc.Enabled() {
 		return nil
 	}
-	tlsConfig, err := svc.tlsConfig(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	listener, err := net.Listen("tcp", ":"+strconv.Itoa(svc.Port()))
+	port := svc.Port()
+	listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -122,22 +120,25 @@ func (svc *Service) startServer(ctx context.Context) (err error) {
 	be := &backend{
 		svc:     svc,
 		domain:  domain,
-		port:    strconv.Itoa(svc.Port()),
+		port:    strconv.Itoa(port),
 		maxSize: maxSize,
 		workers: make(chan struct{}, svc.Workers()),
 	}
 	server := smtp.NewServer(be)
 	server.Domain = domain
-	// go-smtp refuses a message of exactly its limit, and takes 0 for no limit, so it gets one byte more
+	// go-smtp refuses a DATA message of exactly its limit, and takes 0 for no limit, so it gets one byte more, and
+	// the session enforces the limit itself
 	server.MaxMessageBytes = maxSize + 1
 	server.MaxRecipients = maxRecipients
 	server.ReadTimeout = connTimeout
 	server.WriteTimeout = connTimeout
-	server.TLSConfig = tlsConfig
+	server.TLSConfig = svc.tlsConfig(port)
 	server.ErrorLog = errorLog{svc: svc}
 	svc.server = server
-	svc.listener = netutil.LimitListener(listener, svc.MaxClients())
-	svc.backend = be
+	svc.listener = &trackingListener{
+		Listener: netutil.LimitListener(listener, svc.MaxClients()),
+		conns:    map[*trackedConn]bool{},
+	}
 	svc.serving.Add(1)
 	go func() {
 		defer svc.serving.Done()
@@ -149,31 +150,24 @@ func (svc *Service) startServer(ctx context.Context) (err error) {
 	return nil
 }
 
-// stopServer stops accepting connections, waits for the messages being received or processed, for no longer than
-// connTimeout or half of what remains of ctx, and then closes every connection.
-func (svc *Service) stopServer(ctx context.Context) {
+// stopServer stops accepting connections and closes every connection, including those of messages in progress,
+// whose senders retry them. svc.mux must be held.
+func (svc *Service) stopServer(_ context.Context) {
 	if svc.server == nil {
 		return
 	}
 	svc.listener.Close()
-	grace := connTimeout
-	deadline, ok := ctx.Deadline()
-	if ok {
-		grace = min(grace, time.Until(deadline)/2)
-	}
-	drainCtx, cancel := context.WithTimeout(ctx, grace)
-	svc.backend.drain(drainCtx)
-	cancel()
 	svc.server.Close()
+	svc.listener.closeConns() // go-smtp misses a connection it accepted but had yet to register
 	svc.serving.Wait()
 	svc.server = nil
 	svc.listener = nil
-	svc.backend = nil
 }
 
 // restartServer stops the server and starts it again with the current configs, unless the microservice has shut it
-// down.
+// down. It refreshes the certificate store first, so that a pair added since the store's last check is served at once.
 func (svc *Service) restartServer(ctx context.Context) (err error) {
+	svc.certs.ReloadIfChanged(ctx)
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
 	if svc.stopped {
@@ -185,30 +179,82 @@ func (svc *Service) restartServer(ctx context.Context) (err error) {
 }
 
 // tlsConfig returns the TLS config that enables STARTTLS, with certificates from the certificate store, when a
-// certificate and key pair named for the port is in the working directory, or nil when there is none. It refreshes the
-// store, so that a pair added since its last check is served at once, and returns an error when it cannot tell whether
-// a pair is present.
-func (svc *Service) tlsConfig(ctx context.Context) (*tls.Config, error) {
-	port := strconv.Itoa(svc.Port())
+// certificate and key pair named for the port is in the working directory, or nil when there is none. A file that
+// cannot be checked counts as present, so that STARTTLS is not dropped quietly.
+func (svc *Service) tlsConfig(port int) *tls.Config {
+	p := strconv.Itoa(port)
 	for _, prefix := range []string{"", "smtpingress-"} {
-		present := true
-		for _, name := range []string{prefix + port + "-cert.pem", prefix + port + "-key.pem"} {
-			_, err := os.Stat(name)
-			if errors.Is(err, os.ErrNotExist) {
-				present = false
-			} else if err != nil {
-				return nil, errors.Trace(err)
+		_, certErr := os.Stat(prefix + p + "-cert.pem")
+		_, keyErr := os.Stat(prefix + p + "-key.pem")
+		if !errors.Is(certErr, os.ErrNotExist) && !errors.Is(keyErr, os.ErrNotExist) {
+			return &tls.Config{
+				GetCertificate: svc.certs.GetCertificate(port),
+				MinVersion:     tls.VersionTLS12,
 			}
 		}
-		if present {
-			svc.certs.ReloadIfChanged(ctx)
-			return &tls.Config{
-				GetCertificate: svc.certs.GetCertificate(svc.Port()),
-				MinVersion:     tls.VersionTLS12,
-			}, nil
-		}
 	}
-	return nil, nil
+	return nil
+}
+
+// trackingListener wraps each connection it accepts in a trackedConn, and keeps those that are open.
+type trackingListener struct {
+	net.Listener
+	mux    sync.Mutex
+	conns  map[*trackedConn]bool
+	closed bool
+}
+
+// Accept implements net.Listener.
+func (l *trackingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	tracked := &trackedConn{Conn: conn, listener: l}
+	l.mux.Lock()
+	defer l.mux.Unlock()
+	if l.closed {
+		conn.Close()
+		return nil, net.ErrClosed
+	}
+	l.conns[tracked] = true
+	return tracked, nil
+}
+
+// closeConns closes the connections that are still open, and any that Accept returns after.
+func (l *trackingListener) closeConns() {
+	l.mux.Lock()
+	l.closed = true
+	conns := l.conns
+	l.conns = map[*trackedConn]bool{}
+	l.mux.Unlock()
+	for c := range conns {
+		c.Close()
+	}
+}
+
+// trackedConn records that a read from the connection failed, such as when the client went away or timed out.
+type trackedConn struct {
+	net.Conn
+	listener *trackingListener
+	failed   atomic.Bool
+}
+
+// Read implements net.Conn.
+func (c *trackedConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if err != nil {
+		c.failed.Store(true)
+	}
+	return n, err
+}
+
+// Close implements net.Conn.
+func (c *trackedConn) Close() error {
+	c.listener.mux.Lock()
+	delete(c.listener.conns, c)
+	c.listener.mux.Unlock()
+	return c.Conn.Close()
 }
 
 // errorLog diverts the errors that the SMTP server reports to the microservice's log.

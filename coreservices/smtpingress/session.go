@@ -22,7 +22,6 @@ import (
 	"io"
 	"net"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/emersion/go-smtp"
@@ -54,37 +53,6 @@ type backend struct {
 	port    string
 	maxSize int64
 	workers chan struct{}
-
-	mux      sync.Mutex
-	draining bool
-	inFlight sync.WaitGroup
-}
-
-// enter counts a message being received or processed, and reports false once the server is stopping.
-func (b *backend) enter() bool {
-	b.mux.Lock()
-	defer b.mux.Unlock()
-	if b.draining {
-		return false
-	}
-	b.inFlight.Add(1)
-	return true
-}
-
-// drain refuses new messages and waits for those being received or processed, for as long as ctx allows.
-func (b *backend) drain(ctx context.Context) {
-	b.mux.Lock()
-	b.draining = true
-	b.mux.Unlock()
-	done := make(chan struct{})
-	go func() {
-		b.inFlight.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
 }
 
 // NewSession implements smtp.Backend.
@@ -94,8 +62,14 @@ func (b *backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 		remoteIP = addr.IP.String()
 	}
 	_, tls := c.TLSConnectionState()
+	conn := c.Conn()
+	if tlsConn, ok := conn.(interface{ NetConn() net.Conn }); ok {
+		conn = tlsConn.NetConn()
+	}
+	tracked, _ := conn.(*trackedConn)
 	return &session{
 		backend:  b,
+		conn:     tracked,
 		remoteIP: remoteIP,
 		tls:      tls,
 	}, nil
@@ -104,6 +78,7 @@ func (b *backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 // session collects a message's sender and recipients, and processes its data.
 type session struct {
 	backend  *backend
+	conn     *trackedConn
 	remoteIP string
 	tls      bool
 	from     string
@@ -139,10 +114,6 @@ func (s *session) Rcpt(to string, opts *smtp.RcptOptions) error {
 // Data implements smtp.Session. It returns an [smtp.SMTPError], or nil to accept the message.
 func (s *session) Data(r io.Reader) error {
 	svc := s.backend.svc
-	if !s.backend.enter() {
-		return replyTemporaryFailure
-	}
-	defer s.backend.inFlight.Done()
 	data, err := io.ReadAll(r)
 	if err != nil {
 		var smtpErr *smtp.SMTPError
@@ -150,6 +121,13 @@ func (s *session) Data(r io.Reader) error {
 			return smtpErr
 		}
 		return replyTemporaryFailure
+	}
+	if s.conn != nil && s.conn.failed.Load() {
+		// The data ended because the client went away, such as within the last chunk of a BDAT transfer
+		return replyTemporaryFailure
+	}
+	if int64(len(data)) > s.backend.maxSize {
+		return smtp.ErrDataTooLarge
 	}
 
 	// Limit the messages processed at once

@@ -481,18 +481,29 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 		}
 	}
 
-	// A pair that cannot be checked fails the restart, rather than turning STARTTLS off. Root reads past permissions
+	// A pair that cannot be checked counts as present, so STARTTLS is not dropped quietly. Root reads past permissions
 	lockedPort := freePort(t)
 	locked := "locked"
 	err = os.Mkdir(locked, 0700)
 	if os.Geteuid() != 0 && assert.NoError(err) {
 		err = os.Symlink(filepath.Join(locked, "cert.pem"), strconv.Itoa(lockedPort)+"-cert.pem")
 		assert.NoError(err)
+		err = os.Symlink(filepath.Join(locked, "key.pem"), strconv.Itoa(lockedPort)+"-key.pem")
+		assert.NoError(err)
 		err = os.Chmod(locked, 0)
 		assert.NoError(err)
 		defer os.Chmod(locked, 0700)
 		err = svc.SetPort(lockedPort)
-		assert.Error(err)
+		if assert.NoError(err) {
+			client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(lockedPort))
+			if assert.NoError(err) {
+				err = client.Hello("localhost")
+				assert.NoError(err)
+				ok, _ := client.Extension("STARTTLS")
+				assert.True(ok)
+				client.Close()
+			}
+		}
 	}
 
 	// A port without a certificate of its own offers no STARTTLS
@@ -508,6 +519,100 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 			assert.False(ok)
 		}
 	}
+}
+
+// openTransaction connects to the SMTP server on the port and opens a transaction with one recipient.
+func openTransaction(t *testing.T, port int) *textproto.Conn {
+	conn, err := textproto.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		cmd  string
+		code int
+	}{{"", 220}, {"EHLO localhost", 250}, {"MAIL FROM:<sender@example.com>", 250}, {"RCPT TO:<rcpt@example.com>", 250}} {
+		if step.cmd != "" {
+			_, err = conn.Cmd("%s", step.cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, _, err = conn.ReadResponse(step.code)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return conn
+}
+
+func TestSMTPIngress_Chunking(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	svc.SetMaxSize(1)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	var mux sync.Mutex
+	subjects := map[string]bool{}
+	unsub, err := smtpingressapi.NewHook(tester).WithOptions(sub.Queue("Chunking")).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			mux.Lock()
+			subjects[email.Headers.Subject] = true
+			mux.Unlock()
+			return nil
+		},
+	)
+	if assert.NoError(err) {
+		defer unsub()
+	}
+
+	// A message that BDAT transfers whole is accepted
+	conn := openTransaction(t, port)
+	msg := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Chunked\r\n\r\nHello\r\n"
+	conn.PrintfLine("BDAT %d LAST", len(msg))
+	conn.W.WriteString(msg)
+	conn.W.Flush()
+	_, _, err = conn.ReadResponse(250)
+	assert.NoError(err)
+	conn.Close()
+
+	// A message over MaxSize is refused, though go-smtp's own limit is one byte higher
+	conn = openTransaction(t, port)
+	const size = 1<<20 + 1
+	large := strings.Repeat("0123456789\r\n", (size-2)/12)
+	large += strings.Repeat("x", size-2-len(large)) + "\r\n"
+	conn.PrintfLine("BDAT %d LAST", len(large))
+	conn.W.WriteString(large)
+	conn.W.Flush()
+	_, _, err = conn.ReadResponse(250)
+	var reply *textproto.Error
+	if assert.True(errors.As(err, &reply), err) {
+		assert.Equal(552, reply.Code, reply.Msg)
+	}
+	conn.Close()
+
+	// A chunk that the client cuts short is not delivered
+	conn = openTransaction(t, port)
+	truncated := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Truncated\r\n\r\nHello\r\n"
+	conn.PrintfLine("BDAT %d LAST", len(truncated)+100)
+	conn.W.WriteString(truncated)
+	conn.W.Flush()
+	conn.Close()
+
+	// A message sent after it is delivered, and the truncated one is not
+	assert.NoError(sendMail(port, "After truncated"))
+	time.Sleep(200 * time.Millisecond)
+	mux.Lock()
+	defer mux.Unlock()
+	assert.True(subjects["Chunked"])
+	assert.True(subjects["After truncated"])
+	assert.False(subjects["Truncated"])
 }
 
 func TestSMTPIngress_TwoIngressesInOneProcess(t *testing.T) {

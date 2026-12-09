@@ -78,10 +78,10 @@ type Service struct {
 	retrying              bool
 	retryCtx              context.Context
 	retryCancel           context.CancelFunc
-	retryWG               sync.WaitGroup
+	retryDone             chan struct{}
 	certs                 *httpx.CertStore
 	certsCancel           context.CancelFunc
-	certsWG               sync.WaitGroup
+	certsDone             chan struct{}
 	mux                   sync.Mutex
 	credentialedOrigins   atomic.Pointer[map[string]bool]
 	uncredentialedOrigins atomic.Pointer[map[string]bool]
@@ -140,6 +140,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.mux.Lock()
 	svc.retryCtx, svc.retryCancel = context.WithCancel(svc.Lifetime())
 	svc.retrying = false
+	svc.retryDone = nil
 	svc.listeners = map[int]*httpListener{}
 	svc.retiring = map[*http.Server]context.CancelFunc{}
 	err = svc.applyHTTPServers(ctx)
@@ -149,9 +150,12 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	}
 	var certsCtx context.Context
 	certsCtx, svc.certsCancel = context.WithCancel(svc.Lifetime())
-	svc.certsWG.Go(func() {
+	certsDone := make(chan struct{})
+	svc.certsDone = certsDone
+	go func() {
+		defer close(certsDone)
 		_ = svc.certs.Watch(certsCtx) // Returns only once cancelled
-	})
+	}()
 
 	// ASCII art fun
 	if svc.Deployment() == connector.LOCAL {
@@ -175,22 +179,23 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	if svc.retryCancel != nil {
 		svc.retryCancel()
 	}
+	retryDone := svc.retryDone
 	svc.mux.Unlock()
-	svc.retryWG.Wait()
 	if svc.certsCancel != nil {
 		svc.certsCancel()
 	}
-	// A scan in progress observes the cancellation only once it completes
-	watched := make(chan struct{})
-	go func() {
-		svc.certsWG.Wait()
-		close(watched)
-	}()
-	select {
-	case <-watched:
-	case <-ctx.Done():
-	}
 	err = svc.stopHTTPServers(ctx)
+	// The retries and the certificate store's watch observe the cancellation once a step in progress completes
+	for _, done := range []chan struct{}{retryDone, svc.certsDone} {
+		if done == nil {
+			continue
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+	}
+	svc.certsDone = nil
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -238,6 +243,8 @@ type httpListener struct {
 // updateHTTPServers applies a change to the configs of the HTTP servers. The ports that can be listened on are
 // activated even when others cannot, and those that failed are retried in the background until they succeed.
 func (svc *Service) updateHTTPServers(ctx context.Context) (err error) {
+	// Index a pair added since the certificate store's last check, before the next poll would
+	svc.certs.ReloadIfChanged(ctx)
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
 	if svc.listeners == nil {
@@ -260,13 +267,6 @@ func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	desired := make(map[int]listenerSpec, len(specs))
-	for _, s := range specs {
-		if s.tls {
-			// Index a pair that parsePorts found on disk before the next poll would
-			svc.certs.ReloadIfChanged(ctx)
-			break
-		}
-	}
 	for _, s := range specs {
 		desired[s.port] = listenerSpec{
 			port:              s.port,
@@ -391,9 +391,10 @@ func (svc *Service) retryHTTPServers() {
 	}
 	svc.retrying = true
 	ctx := svc.retryCtx
-	svc.retryWG.Add(1)
+	done := make(chan struct{})
+	svc.retryDone = done
 	go func() {
-		defer svc.retryWG.Done()
+		defer close(done)
 		delay := time.Second
 		for {
 			timer := time.NewTimer(delay)
@@ -403,6 +404,7 @@ func (svc *Service) retryHTTPServers() {
 				return
 			case <-timer.C:
 			}
+			svc.certs.ReloadIfChanged(ctx) // A pair may have arrived since the last attempt
 			svc.mux.Lock()
 			if svc.listeners == nil {
 				svc.retrying = false
@@ -504,24 +506,21 @@ type portSpec struct {
 	tls  bool
 }
 
-// portCertExists reports whether {prefix}{port}-cert.pem and -key.pem both exist in the working directory, and
-// returns an error when it cannot tell. It backs the bare-port TLS auto-detection in parsePorts.
-func portCertExists(port, prefix string) (bool, error) {
+// portCertExists reports whether {prefix}{port}-cert.pem and -key.pem both exist in the working directory. A file
+// that cannot be checked counts as present, so that TLS is not dropped quietly. It backs the bare-port TLS
+// auto-detection in parsePorts.
+func portCertExists(port, prefix string) bool {
 	for _, name := range []string{prefix + port + "-cert.pem", prefix + port + "-key.pem"} {
 		_, err := os.Stat(name)
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		if err != nil {
-			return false, errors.Trace(err)
+			return false
 		}
 	}
-	return true, nil
+	return true
 }
 
 // parsePorts parses the Ports config, and decides which ports terminate TLS: a port marked "tls", or a bare port
-// whose port-named cert and key pair is present. Port 80 is always plaintext. It returns an error when it cannot tell
-// whether a pair is present.
+// whose port-named cert and key pair is present. Port 80 is always plaintext.
 func parsePorts(value httpingressapi.PortsStr) (specs []portSpec, err error) {
 	entries, err := value.Entries()
 	if err != nil {
@@ -534,13 +533,7 @@ func parsePorts(value httpingressapi.PortsStr) (specs []portSpec, err error) {
 			// the httpx.CertStore convention and accepts both the new "{port}-..." form and the legacy
 			// "httpingress-{port}-..." form for backward compatibility.
 			for _, port := range entry.Written {
-				for _, prefix := range []string{"", "httpingress-"} {
-					exists, err := portCertExists(port, prefix)
-					if err != nil {
-						return nil, errors.Trace(err)
-					}
-					secure = secure || exists
-				}
+				secure = secure || portCertExists(port, "") || portCertExists(port, "httpingress-")
 			}
 		}
 		specs = append(specs, portSpec{port: entry.Port, tls: secure})

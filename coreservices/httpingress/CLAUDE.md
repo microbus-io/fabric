@@ -51,14 +51,22 @@ Cert loading, SNI matching, resolution order, and the periodic reload all live i
 
 The bare-port TLS auto-detection in `parsePorts` checks for both the new `{port}-cert.pem` / `-key.pem` form and the legacy `httpingress-{port}-cert.pem` / `-key.pem` form via an `os.Stat`, so existing single-cert-on-443 deployments need no file or config change to keep terminating TLS on 443.
 
-Only a missing file counts as no pair. An error checking one, such as a permission denied, makes `parsePorts` fail, and
-with it the startup or the config change, since treating it as absence would quietly serve the port in plain HTTP. When
-a config change makes a port TLS because its pair is on disk, the store may not have indexed the pair yet: it polls
-once a minute. `applyHTTPServers` therefore refreshes the store before it starts the servers when any of them is TLS,
-so the pair that made the port TLS is served at once rather than failing handshakes until the next poll
-(`TestHTTPIngress_TLSPortAddedByConfigChange`). `OnShutdown` waits for the store's `Watch` for as long as its context
-allows: a scan observes the cancellation only once it completes, and a read of a stalled network filesystem would
-otherwise hold up the shutdown.
+Only a missing file counts as no pair. A file that cannot be checked, such as for a permission denied, counts as
+present, so the port terminates TLS and its handshakes fail, with the store's warning naming the file. The tradeoff is
+that the problem shows only in those failed handshakes and the log, not in the config change: failing the change for
+it was built and removed, since it needed every caller to tell the ports it could check from those it could not, and
+to apply the rest, for a misconfiguration that the store already reports, and treating the file as absent would
+quietly serve the port in plain HTTP.
+
+When a config change makes a port TLS because its pair is on disk, the store may not have indexed the pair yet: it
+polls once a minute. `updateHTTPServers` therefore refreshes the store before it takes `mux`, and so does each attempt
+of the background retry, so the pair that made the port TLS is served at once rather than failing handshakes until the
+next poll (`TestHTTPIngress_TLSPortAddedByConfigChange`, `TestHTTPIngress_TLSPortStartedByRetry`). `OnShutdown` cancels the retries and the store's `Watch`, stops the
+servers, and only then waits for those goroutines, for as long as its context allows, since a scan observes the
+cancellation only once it completes and a stalled read of a network filesystem would otherwise keep a listener
+accepting connections. Each closes a channel of its own when it returns, rather than signal a `WaitGroup` that the next
+startup reuses: a wait that timed out may still be waiting when the microservice restarts in place, and adding to a
+`WaitGroup` that is being waited on can panic.
 
 ### Two port states, with redirect derived rather than declared
 
