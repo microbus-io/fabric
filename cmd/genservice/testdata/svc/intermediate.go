@@ -50,6 +50,7 @@ type ToDo interface {
 	Reconcile(ctx context.Context) (err error)                                                              // MARKER: Reconcile
 	OnObserveQueueDepth(ctx context.Context) (err error)                                                    // MARKER: QueueDepth
 	OnChangedMaxItems(ctx context.Context) (err error)                                                      // MARKER: MaxItems
+	OnChangedRegion(ctx context.Context) (err error)                                                        // MARKER: Region
 }
 
 // NewService creates a new instance of the microservice.
@@ -205,6 +206,16 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 		cfg.DefaultValue(`/admin
 /.git
 *.env`),
+	)
+	svc.DefineConfig( // MARKER: Region
+		svcapi.Region.Name,
+		cfg.Description(`Region is the region the microservice serves; exercises a named string config validated by its type's method.`),
+		cfg.DefaultValue(`us`),
+		cfg.OnChanged(svc.OnChangedRegion),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := svcapi.RegionCode(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: Mascot
 		svcapi.Mascot.Name,
@@ -451,6 +462,16 @@ func (svc *Intermediate) DenyList() (value string) { // MARKER: DenyList
 // SetDenyList sets the value of the configuration property.
 func (svc *Intermediate) SetDenyList(value string) (err error) { // MARKER: DenyList
 	return svc.SetConfig(svcapi.DenyList.Name, value)
+}
+
+// Region is the region the microservice serves; exercises a named string config validated by its type's method.
+func (svc *Intermediate) Region() (value svcapi.RegionCode) { // MARKER: Region
+	return svcapi.RegionCode(svc.Config(svcapi.Region.Name))
+}
+
+// SetRegion sets the value of the configuration property.
+func (svc *Intermediate) SetRegion(value svcapi.RegionCode) (err error) { // MARKER: Region
+	return svc.SetConfig(svcapi.Region.Name, string(value))
 }
 
 // Mascot is the pet representing the microservice; exercises a struct-valued config.

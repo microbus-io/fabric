@@ -635,3 +635,31 @@ func TestSvc_AltHost(t *testing.T) { // MARKER: AltHost
 		})
 	*/
 }
+
+func TestSvc_OnChangedRegion(t *testing.T) { // MARKER: Region
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := svc.SetRegion(value)
+			assert.NoError(err)
+		})
+	*/
+}

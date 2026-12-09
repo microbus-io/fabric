@@ -145,19 +145,22 @@ listener of an ingress that also serves TLS on `:443`, and keeps a `Host` withou
 and the browser loops; Cloudflare's "Flexible" SSL mode is the well-known case. The deployment guide says to forward
 to `:443` (Cloudflare's "Full (strict)" mode), or not to serve TLS on the ingress.
 
-### `Ports` is validated by a rule that mirrors the parser
+### Configs that need parsing are validated by their own parser
 
-The `Ports` config has a `str` validation rule that accepts exactly the values `parsePorts` accepts, so a value that
-passes validation never fails in the change callback. `TestHttpingress_PortsValidation` compares the two on edge
-cases and on random strings, so a change to either one must be made in both. A value that fails validation is
-handled by the connector's uniform rule: a refresh that holds it is rejected whole, and startup refuses to start. A port
-listed more than once is a single listener, with TLS if any of its entries asks
-for it, because a duplicate is redundant rather than contradictory.
+`Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedOrigins` and `PortMappings` carry named string
+types of the api package (`PortsStr` and so on), whose `Validate` method the connector calls on every value before it
+commits it. A value that fails is handled by the connector's uniform rule: a refresh that holds it is rejected whole,
+and startup refuses to start. The parsing is a method of the type, `PortsStr.Entries` and
+`AllowedInternalPortsStr.Ports`, and `Validate` calls the same method, so the check that admits a value and the code
+that applies it parse alike. The values stay plain strings, because of the compatibility commitment above: every
+deployed value is a plain list, and a JSON value (`[]PortSpec`) would invalidate all of them. `Ports` was once checked
+by a regular expression that mirrored its parser and drifted from it unless a test pinned the two together; the method
+makes that impossible.
 
-The rule is a regular expression rather than a structured config value (`[]PortSpec`) because of the compatibility
-commitment above: every deployed value is a plain list, and a JSON value would invalidate all of them. The parser
-splits fields on the same ASCII whitespace as `\s` and compares the marker with `strings.EqualFold`, which folds case
-the way the rule's `(?i)` does, so the two agree on every input rather than only on typical ones.
+`PortsStr.Entries` checks only the syntax, since a validation runs on any replica and must not read files: a port in
+range, and no `tls` marker on port 80. Whether a bare port terminates TLS, which depends on certificate files, is
+decided by `parsePorts` in the service package. A port listed more than once is a single listener, with TLS if any of
+its entries asks for it, because a duplicate is redundant rather than contradictory.
 
 ### Internal-port firewall is default-deny with a tunable allowlist
 
@@ -171,7 +174,11 @@ The ingress is a generic forwarder whose source-derived NATS ACL collapses to a 
 
 ### `PortMappings` is removed; setting it refuses startup
 
-The previous `x:y->z` port-rewrite mechanism is gone. The `PortMappings` config name is still defined, but `OnChangedPortMappings` returns an error if it has any non-empty value, which makes the ingress refuse to start. Failing closed is deliberately stricter than "warn and ignore": a prod operator who set `PortMappings` to enforce a posture should see their configuration take effect or see a hard failure that points them at `AllowedInternalPorts`, never silent erosion of the posture they thought they were running.
+The previous `x:y->z` port-rewrite mechanism is gone. The `PortMappings` config name is still defined, but the
+validation of its type, `PortMappingsStr`, rejects any non-empty value, which makes the ingress refuse to start, and a
+refresh that sets it be rejected. Failing closed is deliberately stricter than "warn and ignore": a prod operator who
+set `PortMappings` to enforce a posture should see their configuration take effect or see a hard failure that points
+them at `AllowedInternalPorts`, never silent erosion of the posture they thought they were running.
 
 ### CORS splits origins by credential trust
 
@@ -184,8 +191,9 @@ literal `Access-Control-Allow-Origin: *`. Naming an origin in the credentialed l
 greppable in config as the credentialed attack surface. The credentialed list is checked first, so
 `AllowedCredentialedOrigins: https://app.example` plus `AllowedUncredentialedOrigins: *` gives the app credentialed
 access and everyone else public uncredentialed access. The predecessor config `AllowedOrigins` conflated the two
-postures (any allowed origin was reflected with credentials); like `PortMappings`, setting it now refuses startup
-rather than silently ignoring an operator's intended posture.
+postures (any allowed origin was reflected with credentials); like `PortMappings`, its type's validation refuses any
+value, which refuses startup rather than silently ignoring an operator's intended posture. The wildcard origin in
+`AllowedCredentialedOrigins` is refused by its type's validation too.
 
 Origins are compared as a browser writes them in the `Origin` header: the scheme and host in lowercase, with the
 scheme's default port omitted (`browserOrigin`). Configured origins are stored in that form, so

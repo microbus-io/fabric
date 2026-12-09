@@ -48,6 +48,8 @@ rejected rather than replaced by the default (25).
 A metric's observer is registered with the metric, and `SetOnObserveMetrics` is removed (26).
 An error that a responder returned keeps the responder's frame, and `pub.NewErrorResponse` takes the reply as its
 first argument (27).
+Seven configs of the HTTP ingress and the bearer token carry named string types, which their getters return and
+their setters take (28).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -918,3 +920,31 @@ Tell the user about two changes in what a multicast returns, which need no edit:
   now checks them, which can bring a hidden failure to light.
 - **The outputs of an error response are zero.** A generated client's multicast response that held an error returned
   the outputs of the previous response of the same multicast from `Get`.
+
+### 28. Pass the Typed Values of the Ingress and Bearer Token Configs (Grep-Guided)
+
+The HTTP ingress's `Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedOrigins` and `PortMappings`,
+and the bearer token's `PrivateKey` and `AltPrivateKey`, now carry named string types of their api packages, such as
+`httpingressapi.PortsStr` and `bearertokenapi.PrivateKeyStr`, whose `Validate` method checks a value before it is
+committed. Their getters return the type and their setters take it. The ingress's `AllowedOrigins` and `PortMappings`
+also lost their callbacks, `OnChangedAllowedOrigins` and `OnChangedPortMappings`, and the mocks of them. Find code
+that uses them:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor \
+  -e '\.(Set)?(Ports|AllowedInternalPorts|AllowedCredentialedOrigins|AllowedOrigins|PortMappings)\b' \
+  -e '\.(Set)?(Alt)?PrivateKey\b' -e 'OnChanged(AllowedOrigins|PortMappings)' . \
+  | grep -v '/intermediate.go:\|/mock.go:\|/mock_test.go:'
+```
+
+The search also matches unrelated names, such as a field called `Ports`; skip those. A setter given a string variable
+converts it to the type, as in `ingress.SetPorts(httpingressapi.PortsStr(port))` or
+`tokens.SetPrivateKey(bearertokenapi.PrivateKeyStr(key))`; only an untyped string constant, such as `"8080"`, needs
+no conversion. Code that uses a getter's value as a string reads it with `.String()`, as in `svc.Ports().String()`.
+A getter or setter passed as a function value of a fixed type, such as `func(string) error`, is wrapped, as in
+`func(v string) error { return ingress.SetPorts(httpingressapi.PortsStr(v)) }`. Remove the calls of the two
+callbacks and their mocks. `go vet` reports what the search misses. If nothing matches, there is nothing to edit.
+
+Tell the user that the values deployed are read as before, and that an invalid value of these configs, which already
+refused startup, is now also rejected by a refresh, which keeps the current values, rather than committed and then
+refused by a callback.

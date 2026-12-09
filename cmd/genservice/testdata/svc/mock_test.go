@@ -334,6 +334,19 @@ func TestSvc_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("on_changed_region", func(t *testing.T) { // MARKER: Region
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockOnChangedRegion(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.OnChangedRegion(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
 	t.Run("on_shutdown", func(t *testing.T) {
 		_sublocal := struct {
 			assert *testarossa.Asserter

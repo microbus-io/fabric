@@ -21,12 +21,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -90,14 +87,16 @@ func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.issClaim = "https://" + svc.Hostname()
-	err = svc.loadKey(svc.PrivateKey(), &svc.primary)
+	primary, err := svc.PrivateKey().Key()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = svc.loadKey(svc.AltPrivateKey(), &svc.alt)
+	svc.loadKey(primary, &svc.primary)
+	alt, err := svc.AltPrivateKey().Key()
 	if err != nil {
 		return errors.Trace(err)
 	}
+	svc.loadKey(alt, &svc.alt)
 	// Auto-generate a key in LOCAL or TESTING if none is configured
 	if svc.primary == nil && (svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING) {
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -122,41 +121,14 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	return nil
 }
 
-// loadKey parses an Ed25519 private key and stores it in the target.
-// The key can be provided in full PEM format or as a raw base64-encoded DER block
-// without the PEM header and footer.
-func (svc *Service) loadKey(pemData string, target **keyEntry) (err error) {
+// loadKey stores an Ed25519 private key in the target, or clears the target if the key is nil.
+func (svc *Service) loadKey(edKey ed25519.PrivateKey, target **keyEntry) {
 	svc.mu.Lock()
 	defer svc.mu.Unlock()
-
-	if pemData == "" {
+	if edKey == nil {
 		*target = nil
-		return nil
+		return
 	}
-
-	var derBytes []byte
-	block, _ := pem.Decode([]byte(pemData))
-	if block != nil {
-		derBytes = block.Bytes
-	} else {
-		// Try to decode as raw base64 DER without PEM decorators
-		trimmed := strings.TrimSpace(pemData)
-		derBytes, err = base64.StdEncoding.DecodeString(trimmed)
-		if err != nil {
-			return errors.New("failed to decode PEM block or base64 key data")
-		}
-	}
-
-	key, err := x509.ParsePKCS8PrivateKey(derBytes)
-	if err != nil {
-		return errors.Trace(err)
-	}
-
-	edKey, ok := key.(ed25519.PrivateKey)
-	if !ok {
-		return errors.New("key is not Ed25519")
-	}
-
 	pubKey := edKey.Public().(ed25519.PublicKey)
 
 	// Derive a stable kid from the public key
@@ -168,7 +140,6 @@ func (svc *Service) loadKey(pemData string, target **keyEntry) (err error) {
 		privateKey: edKey,
 		publicKey:  pubKey,
 	}
-	return nil
 }
 
 /*
@@ -184,10 +155,11 @@ func (svc *Service) OnChangedPrivateKey(ctx context.Context) (err error) { // MA
 	}
 	svc.mu.RUnlock()
 
-	err = svc.loadKey(svc.PrivateKey(), &svc.primary)
+	key, err := svc.PrivateKey().Key()
 	if err != nil {
 		return errors.Trace(err)
 	}
+	svc.loadKey(key, &svc.primary)
 
 	// A change between two distinct keys is a rotation; mark it for the activation delay.
 	svc.mu.Lock()
@@ -204,7 +176,12 @@ OnChangedAltPrivateKey is called when the AltPrivateKey config property changes.
 AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
 */
 func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { // MARKER: AltPrivateKey
-	return errors.Trace(svc.loadKey(svc.AltPrivateKey(), &svc.alt))
+	key, err := svc.AltPrivateKey().Key()
+	if err != nil {
+		return errors.Trace(err)
+	}
+	svc.loadKey(key, &svc.alt)
+	return nil
 }
 
 /*

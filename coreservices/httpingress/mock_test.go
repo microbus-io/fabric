@@ -56,19 +56,6 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("on_changed_allowed_origins", func(t *testing.T) { // MARKER: AllowedOrigins
-		_sublocal := struct {
-			assert *testarossa.Asserter
-		}{}
-		_sublocal.assert = testarossa.For(t)
-
-		_local.mock.MockOnChangedAllowedOrigins(func(ctx context.Context) (err error) {
-			return
-		})
-		err := _local.mock.OnChangedAllowedOrigins(ctx)
-		_sublocal.assert.NoError(err)
-	})
-
 	t.Run("on_changed_allowed_credentialed_origins", func(t *testing.T) { // MARKER: AllowedCredentialedOrigins
 		_sublocal := struct {
 			assert *testarossa.Asserter
@@ -118,19 +105,6 @@ func TestHttpingress_Mock(t *testing.T) {
 			return
 		})
 		err := _local.mock.OnChangedTrustedProxies(ctx)
-		_sublocal.assert.NoError(err)
-	})
-
-	t.Run("on_changed_port_mappings", func(t *testing.T) { // MARKER: PortMappings
-		_sublocal := struct {
-			assert *testarossa.Asserter
-		}{}
-		_sublocal.assert = testarossa.For(t)
-
-		_local.mock.MockOnChangedPortMappings(func(ctx context.Context) (err error) {
-			return
-		})
-		err := _local.mock.OnChangedPortMappings(ctx)
 		_sublocal.assert.NoError(err)
 	})
 

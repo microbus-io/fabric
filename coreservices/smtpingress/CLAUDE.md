@@ -41,3 +41,11 @@ callback that runs after it returns without starting a daemon that nothing would
 before `OnShutdown`, but a callback that does not return once its context is cancelled can outlast the drain. A daemon
 that fails to start is shut down at once, since go-guerrilla may have started its backend workers before a listener
 failed, and is not kept, so `stopDaemon` stops one only if there is one (`TestSMTPIngress_RestartAgainstShutdown`).
+
+### A daemon that fails to start is retried by the connector, not by a loop
+
+A config change that restarts the daemon onto a port in use leaves the SMTP ingress without a daemon, and the callback
+returns the error. The connector calls a failed callback again at the next refresh, which the configurator sends
+within 5 minutes of a failed one, and that is the retry: the ingress does not run a background retry, as the HTTP
+ingress does for its listeners. go-guerrilla's `Start` can panic on a port in use instead of returning an error
+(`_WORK.md` item 88), and a loop that retried it every second would keep provoking the panic.

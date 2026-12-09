@@ -39,6 +39,7 @@ type Mock struct {
 	mockReconcile           func(ctx context.Context) (err error)                                                                // MARKER: Reconcile
 	mockOnObserveQueueDepth func(ctx context.Context) (err error)                                                                // MARKER: QueueDepth
 	mockOnChangedMaxItems   func(ctx context.Context) (err error)                                                                // MARKER: MaxItems
+	mockOnChangedRegion     func(ctx context.Context) (err error)                                                                // MARKER: Region
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -344,6 +345,20 @@ func (svc *Mock) MockOnChangedMaxItems(handler func(ctx context.Context) (err er
 func (svc *Mock) OnChangedMaxItems(ctx context.Context) (err error) { // MARKER: MaxItems
 	if svc.mockOnChangedMaxItems != nil {
 		err = svc.mockOnChangedMaxItems(ctx)
+	}
+	return errors.Trace(err)
+}
+
+// MockOnChangedRegion sets up a mock handler for OnChangedRegion.
+func (svc *Mock) MockOnChangedRegion(handler func(ctx context.Context) (err error)) *Mock { // MARKER: Region
+	svc.mockOnChangedRegion = handler
+	return svc
+}
+
+// OnChangedRegion executes the mock handler.
+func (svc *Mock) OnChangedRegion(ctx context.Context) (err error) { // MARKER: Region
+	if svc.mockOnChangedRegion != nil {
+		err = svc.mockOnChangedRegion(ctx)
 	}
 	return errors.Trace(err)
 }

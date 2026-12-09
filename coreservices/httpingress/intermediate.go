@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/microbus-io/dv8"
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
@@ -41,12 +43,10 @@ type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
 	OnChangedPorts(ctx context.Context) (err error)                        // MARKER: Ports
-	OnChangedAllowedOrigins(ctx context.Context) (err error)               // MARKER: AllowedOrigins
 	OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error)   // MARKER: AllowedCredentialedOrigins
 	OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error) // MARKER: AllowedUncredentialedOrigins
 	OnChangedAllowedHosts(ctx context.Context) (err error)                 // MARKER: AllowedHosts
 	OnChangedTrustedProxies(ctx context.Context) (err error)               // MARKER: TrustedProxies
-	OnChangedPortMappings(ctx context.Context) (err error)                 // MARKER: PortMappings
 	OnChangedAllowedInternalPorts(ctx context.Context) (err error)         // MARKER: AllowedInternalPorts
 	OnChangedReadTimeout(ctx context.Context) (err error)                  // MARKER: ReadTimeout
 	OnChangedWriteTimeout(ctx context.Context) (err error)                 // MARKER: WriteTimeout
@@ -100,8 +100,11 @@ followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the
 certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
 files are present. Port 80 is always plaintext.`),
 		cfg.DefaultValue(`8080`),
-		cfg.Validation(`str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$`),
 		cfg.OnChanged(svc.OnChangedPorts),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := httpingressapi.PortsStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: RequestMemoryLimit
 		httpingressapi.RequestMemoryLimit.Name,
@@ -117,7 +120,10 @@ Setting this config to any non-empty value causes the microservice to refuse to 
 rather than silently ignore an operator's intended posture.
 
 Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead`),
-		cfg.OnChanged(svc.OnChangedAllowedOrigins),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := httpingressapi.AllowedOriginsStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: AllowedCredentialedOrigins
 		httpingressapi.AllowedCredentialedOrigins.Name,
@@ -133,6 +139,10 @@ host the request addressed, or, in the LOCAL deployment, an http origin naming a
 request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 need.`),
 		cfg.OnChanged(svc.OnChangedAllowedCredentialedOrigins),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := httpingressapi.AllowedCredentialedOriginsStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: AllowedUncredentialedOrigins
 		httpingressapi.AllowedUncredentialedOrigins.Name,
@@ -174,7 +184,10 @@ a warning.`),
 		cfg.Description(`PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
 (internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
 microservice to refuse to start, rather than silently ignore an operator's intended posture.`),
-		cfg.OnChanged(svc.OnChangedPortMappings),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := httpingressapi.PortMappingsStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: AllowedInternalPorts
 		httpingressapi.AllowedInternalPorts.Name,
@@ -185,6 +198,10 @@ All entries must satisfy 1024 <= port <= 65535; the microservice refuses to star
 Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
 deployment this config is ignored and every port except :666 and :888 is reachable.`),
 		cfg.OnChanged(svc.OnChangedAllowedInternalPorts),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := httpingressapi.AllowedInternalPortsStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: ReadTimeout
 		httpingressapi.ReadTimeout.Name,
@@ -292,13 +309,13 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 // followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed
 // certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
 // files are present. Port 80 is always plaintext.
-func (svc *Intermediate) Ports() (value string) { // MARKER: Ports
-	return svc.Config(httpingressapi.Ports.Name)
+func (svc *Intermediate) Ports() (value httpingressapi.PortsStr) { // MARKER: Ports
+	return httpingressapi.PortsStr(svc.Config(httpingressapi.Ports.Name))
 }
 
 // SetPorts sets the value of the configuration property.
-func (svc *Intermediate) SetPorts(value string) (err error) { // MARKER: Ports
-	return svc.SetConfig(httpingressapi.Ports.Name, value)
+func (svc *Intermediate) SetPorts(value httpingressapi.PortsStr) (err error) { // MARKER: Ports
+	return svc.SetConfig(httpingressapi.Ports.Name, string(value))
 }
 
 // RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes.
@@ -319,13 +336,13 @@ func (svc *Intermediate) SetRequestMemoryLimit(value int) (err error) { // MARKE
 // rather than silently ignore an operator's intended posture.
 //
 // Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
-func (svc *Intermediate) AllowedOrigins() (value string) { // MARKER: AllowedOrigins
-	return svc.Config(httpingressapi.AllowedOrigins.Name)
+func (svc *Intermediate) AllowedOrigins() (value httpingressapi.AllowedOriginsStr) { // MARKER: AllowedOrigins
+	return httpingressapi.AllowedOriginsStr(svc.Config(httpingressapi.AllowedOrigins.Name))
 }
 
 // SetAllowedOrigins sets the value of the configuration property.
-func (svc *Intermediate) SetAllowedOrigins(value string) (err error) { // MARKER: AllowedOrigins
-	return svc.SetConfig(httpingressapi.AllowedOrigins.Name, value)
+func (svc *Intermediate) SetAllowedOrigins(value httpingressapi.AllowedOriginsStr) (err error) { // MARKER: AllowedOrigins
+	return svc.SetConfig(httpingressapi.AllowedOrigins.Name, string(value))
 }
 
 // AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
@@ -339,13 +356,13 @@ func (svc *Intermediate) SetAllowedOrigins(value string) (err error) { // MARKER
 // host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
 // request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 // need.
-func (svc *Intermediate) AllowedCredentialedOrigins() (value string) { // MARKER: AllowedCredentialedOrigins
-	return svc.Config(httpingressapi.AllowedCredentialedOrigins.Name)
+func (svc *Intermediate) AllowedCredentialedOrigins() (value httpingressapi.AllowedCredentialedOriginsStr) { // MARKER: AllowedCredentialedOrigins
+	return httpingressapi.AllowedCredentialedOriginsStr(svc.Config(httpingressapi.AllowedCredentialedOrigins.Name))
 }
 
 // SetAllowedCredentialedOrigins sets the value of the configuration property.
-func (svc *Intermediate) SetAllowedCredentialedOrigins(value string) (err error) { // MARKER: AllowedCredentialedOrigins
-	return svc.SetConfig(httpingressapi.AllowedCredentialedOrigins.Name, value)
+func (svc *Intermediate) SetAllowedCredentialedOrigins(value httpingressapi.AllowedCredentialedOriginsStr) (err error) { // MARKER: AllowedCredentialedOrigins
+	return svc.SetConfig(httpingressapi.AllowedCredentialedOrigins.Name, string(value))
 }
 
 // AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
@@ -401,13 +418,13 @@ func (svc *Intermediate) SetTrustedProxies(value string) (err error) { // MARKER
 // PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
 // (internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
 // microservice to refuse to start, rather than silently ignore an operator's intended posture.
-func (svc *Intermediate) PortMappings() (value string) { // MARKER: PortMappings
-	return svc.Config(httpingressapi.PortMappings.Name)
+func (svc *Intermediate) PortMappings() (value httpingressapi.PortMappingsStr) { // MARKER: PortMappings
+	return httpingressapi.PortMappingsStr(svc.Config(httpingressapi.PortMappings.Name))
 }
 
 // SetPortMappings sets the value of the configuration property.
-func (svc *Intermediate) SetPortMappings(value string) (err error) { // MARKER: PortMappings
-	return svc.SetConfig(httpingressapi.PortMappings.Name, value)
+func (svc *Intermediate) SetPortMappings(value httpingressapi.PortMappingsStr) (err error) { // MARKER: PortMappings
+	return svc.SetConfig(httpingressapi.PortMappings.Name, string(value))
 }
 
 // AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
@@ -416,13 +433,13 @@ func (svc *Intermediate) SetPortMappings(value string) (err error) { // MARKER: 
 // All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
 // Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
 // deployment this config is ignored and every port except :666 and :888 is reachable.
-func (svc *Intermediate) AllowedInternalPorts() (value string) { // MARKER: AllowedInternalPorts
-	return svc.Config(httpingressapi.AllowedInternalPorts.Name)
+func (svc *Intermediate) AllowedInternalPorts() (value httpingressapi.AllowedInternalPortsStr) { // MARKER: AllowedInternalPorts
+	return httpingressapi.AllowedInternalPortsStr(svc.Config(httpingressapi.AllowedInternalPorts.Name))
 }
 
 // SetAllowedInternalPorts sets the value of the configuration property.
-func (svc *Intermediate) SetAllowedInternalPorts(value string) (err error) { // MARKER: AllowedInternalPorts
-	return svc.SetConfig(httpingressapi.AllowedInternalPorts.Name, value)
+func (svc *Intermediate) SetAllowedInternalPorts(value httpingressapi.AllowedInternalPortsStr) (err error) { // MARKER: AllowedInternalPorts
+	return svc.SetConfig(httpingressapi.AllowedInternalPorts.Name, string(value))
 }
 
 // ReadTimeout specifies the timeout for fully reading a request.

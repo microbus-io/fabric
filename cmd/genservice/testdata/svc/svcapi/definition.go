@@ -295,6 +295,14 @@ var DenyList = define.Config{
 *.env`,
 }
 
+// Region is the region the microservice serves; exercises a named string config validated by its type's method.
+var Region = define.Config{
+	Name:     "Region",
+	Value:    RegionCode(""),
+	Default:  "us",
+	Callback: true,
+}
+
 // Mascot is the pet representing the microservice; exercises a struct-valued config.
 var Mascot = define.Config{
 	Name:       "Mascot",

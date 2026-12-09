@@ -50,6 +50,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/accesstoken"
 	"github.com/microbus-io/fabric/coreservices/bearertoken"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/coreservices/metrics/metricsapi"
 )
@@ -973,14 +974,6 @@ func TestHttpingress_OnChangedPorts(t *testing.T) {
 	t.Skip() // Not tested
 }
 
-func TestHttpingress_OnChangedAllowedOrigins(t *testing.T) {
-	t.Skip() // Not tested
-}
-
-func TestHttpingress_OnChangedPortMappings(t *testing.T) {
-	t.Skip() // Not tested
-}
-
 func TestHttpingress_OnChangedReadTimeout(t *testing.T) {
 	t.Skip() // Not tested
 }
@@ -1086,7 +1079,7 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 
 		err := svc.SetPorts("40931, 99999")
 		assert.Error(err)
-		assert.Equal("40931, 40931", svc.Ports())
+		assert.Equal("40931, 40931", svc.Ports().String())
 		assert.True(serves(40931))
 	})
 
@@ -1120,58 +1113,65 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	})
 }
 
-func TestHTTPIngress_OnChangedAllowedOrigins(t *testing.T) { // MARKER: AllowedOrigins
+func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins, PortMappings
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
-	// Initialize the microservice under test
-	svc := NewService()
-	svc.SetPorts("40911") // Avoid contention on the default port with parallel tests
+	// Each config's named type rejects a value, with the message its check gave before it moved into validation
+	invalid := []struct {
+		name    string
+		set     func(svc *Service) error
+		message string
+	}{
+		{"AllowedOrigins", func(svc *Service) error { return svc.SetAllowedOrigins("https://app.example") }, "AllowedOrigins has been split"},
+		{"PortMappings", func(svc *Service) error { return svc.SetPortMappings("8080:443") }, "PortMappings has been removed"},
+		{"AllowedCredentialedOrigins", func(svc *Service) error { return svc.SetAllowedCredentialedOrigins("https://a.example, *") }, "wildcard origin cannot be credentialed"},
+		{"AllowedInternalPorts", func(svc *Service) error { return svc.SetAllowedInternalPorts("80") }, "out of range [1024,65535]"},
+		{"Ports", func(svc *Service) error { return svc.SetPorts("80 tls") }, "port 80 cannot be TLS"},
+	}
 
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-	)
-	app.RunInTest(t)
-
-	t.Run("removed_config_refuses_non_empty_value", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		err := svc.SetAllowedOrigins("https://app.example")
-		assert.Error(err, "AllowedOrigins has been split")
-	})
-}
-
-func TestHTTPIngress_OnChangedPortMappings(t *testing.T) { // MARKER: PortMappings
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-	svc.SetPorts("40915") // Avoid contention on the default port with parallel tests
-
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
+	// Set before startup, the value fails the startup
+	for _, tc := range invalid {
+		t.Run("startup_"+tc.name, func(t *testing.T) {
 			assert := testarossa.For(t)
-
-			err := svc.SetPortMappings(value)
-			assert.NoError(err)
+			svc := NewService()
+			svc.SetPorts("40925")
+			err := tc.set(svc)
+			if assert.Error(err) {
+				assert.Contains(err.Error(), tc.message)
+			}
+			err = svc.Startup(ctx)
+			if assert.Error(err) {
+				assert.Contains(err.Error(), tc.message)
+				return
+			}
+			svc.Shutdown(ctx)
 		})
-	*/
+	}
+
+	// Set while running, the value is rejected and the current one kept
+	svc := NewService()
+	svc.SetPorts("40926") // Avoid contention on the default port with parallel tests
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+	for _, tc := range invalid {
+		t.Run("running_"+tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			err := tc.set(svc)
+			if assert.Error(err) {
+				assert.Contains(err.Error(), tc.message)
+			}
+		})
+	}
+	assert := testarossa.For(t)
+	assert.Expect(
+		svc.AllowedOrigins().String(), "",
+		svc.PortMappings().String(), "",
+		svc.AllowedCredentialedOrigins().String(), "",
+		svc.AllowedInternalPorts().String(), "",
+		svc.Ports().String(), "40926",
+	)
 }
 
 func TestHTTPIngress_OnChangedAllowedInternalPorts(t *testing.T) { // MARKER: AllowedInternalPorts
@@ -1213,7 +1213,7 @@ func TestHTTPIngress_OnChangedAllowedInternalPorts(t *testing.T) { // MARKER: Al
 		var wg sync.WaitGroup
 		wg.Go(func() {
 			for i := range 200 {
-				svc.SetAllowedInternalPorts(strconv.Itoa(2000 + i%2))
+				svc.SetAllowedInternalPorts(httpingressapi.AllowedInternalPortsStr(strconv.Itoa(2000 + i%2)))
 			}
 		})
 		wg.Go(func() {
@@ -1671,7 +1671,7 @@ func TestHTTPIngress_DownstreamTimeoutIs504(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	svc := NewService()
-	svc.SetPorts(port)
+	svc.SetPorts(httpingressapi.PortsStr(port))
 	svc.SetTimeBudget(time.Second)
 	app := application.New()
 	app.Add(
@@ -1723,7 +1723,7 @@ func TestHTTPIngress_PanicAnswers500(t *testing.T) {
 	l.Close()
 
 	svc := NewService()
-	svc.SetPorts(port)
+	svc.SetPorts(httpingressapi.PortsStr(port))
 	svc.Middleware().Append("Panic", func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			panic("middleware exploded")
@@ -1758,7 +1758,7 @@ func TestHTTPIngress_EncodedBraces(t *testing.T) {
 	l.Close()
 
 	svc := NewService()
-	svc.SetPorts(port)
+	svc.SetPorts(httpingressapi.PortsStr(port))
 	echo := func(name string) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			w.Write([]byte(name + " " + r.URL.RequestURI()))
@@ -1822,7 +1822,7 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 	l.Close()
 
 	svc := NewService()
-	svc.SetPorts(port)
+	svc.SetPorts(httpingressapi.PortsStr(port))
 	var mux sync.Mutex
 	var methods []string
 	app := application.New()
@@ -1885,7 +1885,7 @@ func TestHTTPIngress_RequestBody(t *testing.T) {
 	l.Close()
 
 	svc := NewService()
-	svc.SetPorts(port)
+	svc.SetPorts(httpingressapi.PortsStr(port))
 	svc.SetTimeBudget(time.Second)
 	svc.SetReadTimeout(2 * time.Second)
 	svc.Middleware().InsertAfter(Ready, "Skip", func(next connector.HTTPHandler) connector.HTTPHandler {
@@ -2050,7 +2050,7 @@ func TestHTTPIngress_ShutdownStopsCertWatch(t *testing.T) {
 	l.Close()
 
 	svc := NewService()
-	svc.SetPorts(port)
+	svc.SetPorts(httpingressapi.PortsStr(port))
 	app := application.New()
 	app.Add(svc)
 	app.RunInTest(t)
@@ -2120,7 +2120,7 @@ func TestHTTPIngress_ShutdownCompletesRequestsInFlight(t *testing.T) {
 			assert := testarossa.For(t)
 
 			svc := NewService()
-			svc.SetPorts(tc.port) // Avoid contention on the default port with parallel tests
+			svc.SetPorts(httpingressapi.PortsStr(tc.port)) // Avoid contention on the default port with parallel tests
 			entered := make(chan bool)
 			release := make(chan bool)
 			app := application.New()
@@ -2215,7 +2215,7 @@ func TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline(t *testing.T) {
 			assert := testarossa.For(t)
 
 			svc := NewService()
-			svc.SetPorts(tc.port) // Avoid contention on the default port with parallel tests
+			svc.SetPorts(httpingressapi.PortsStr(tc.port)) // Avoid contention on the default port with parallel tests
 			entered := make(chan bool)
 			release := make(chan bool)
 			defer close(release)
@@ -2795,7 +2795,7 @@ func TestHTTPIngress_DeclaredContentLength(t *testing.T) {
 	l.Close()
 
 	svc := NewService()
-	svc.SetPorts(port)
+	svc.SetPorts(httpingressapi.PortsStr(port))
 	file := connector.New("declared.length.example")
 	file.Subscribe("File",
 		func(w http.ResponseWriter, r *http.Request) error {

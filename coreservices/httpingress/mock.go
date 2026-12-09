@@ -29,12 +29,10 @@ import (
 type Mock struct {
 	*Intermediate
 	mockOnChangedPorts                        func(ctx context.Context) (err error) // MARKER: Ports
-	mockOnChangedAllowedOrigins               func(ctx context.Context) (err error) // MARKER: AllowedOrigins
 	mockOnChangedAllowedCredentialedOrigins   func(ctx context.Context) (err error) // MARKER: AllowedCredentialedOrigins
 	mockOnChangedAllowedUncredentialedOrigins func(ctx context.Context) (err error) // MARKER: AllowedUncredentialedOrigins
 	mockOnChangedAllowedHosts                 func(ctx context.Context) (err error) // MARKER: AllowedHosts
 	mockOnChangedTrustedProxies               func(ctx context.Context) (err error) // MARKER: TrustedProxies
-	mockOnChangedPortMappings                 func(ctx context.Context) (err error) // MARKER: PortMappings
 	mockOnChangedAllowedInternalPorts         func(ctx context.Context) (err error) // MARKER: AllowedInternalPorts
 	mockOnChangedReadTimeout                  func(ctx context.Context) (err error) // MARKER: ReadTimeout
 	mockOnChangedWriteTimeout                 func(ctx context.Context) (err error) // MARKER: WriteTimeout
@@ -73,20 +71,6 @@ func (svc *Mock) MockOnChangedPorts(handler func(ctx context.Context) (err error
 func (svc *Mock) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
 	if svc.mockOnChangedPorts != nil {
 		err = svc.mockOnChangedPorts(ctx)
-	}
-	return errors.Trace(err)
-}
-
-// MockOnChangedAllowedOrigins sets up a mock handler for OnChangedAllowedOrigins.
-func (svc *Mock) MockOnChangedAllowedOrigins(handler func(ctx context.Context) (err error)) *Mock { // MARKER: AllowedOrigins
-	svc.mockOnChangedAllowedOrigins = handler
-	return svc
-}
-
-// OnChangedAllowedOrigins executes the mock handler.
-func (svc *Mock) OnChangedAllowedOrigins(ctx context.Context) (err error) { // MARKER: AllowedOrigins
-	if svc.mockOnChangedAllowedOrigins != nil {
-		err = svc.mockOnChangedAllowedOrigins(ctx)
 	}
 	return errors.Trace(err)
 }
@@ -143,20 +127,6 @@ func (svc *Mock) MockOnChangedTrustedProxies(handler func(ctx context.Context) (
 func (svc *Mock) OnChangedTrustedProxies(ctx context.Context) (err error) { // MARKER: TrustedProxies
 	if svc.mockOnChangedTrustedProxies != nil {
 		err = svc.mockOnChangedTrustedProxies(ctx)
-	}
-	return errors.Trace(err)
-}
-
-// MockOnChangedPortMappings sets up a mock handler for OnChangedPortMappings.
-func (svc *Mock) MockOnChangedPortMappings(handler func(ctx context.Context) (err error)) *Mock { // MARKER: PortMappings
-	svc.mockOnChangedPortMappings = handler
-	return svc
-}
-
-// OnChangedPortMappings executes the mock handler.
-func (svc *Mock) OnChangedPortMappings(ctx context.Context) (err error) { // MARKER: PortMappings
-	if svc.mockOnChangedPortMappings != nil {
-		err = svc.mockOnChangedPortMappings(ctx)
 	}
 	return errors.Trace(err)
 }

@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 5
+const Version = 6
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -49,7 +49,7 @@ var AuthTokenTTL = define.Config{ // MARKER: AuthTokenTTL
 // PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
 var PrivateKey = define.Config{ // MARKER: PrivateKey
 	Name:     "PrivateKey",
-	Value:    string(""),
+	Value:    PrivateKeyStr(""),
 	Secret:   true,
 	Callback: true,
 }
@@ -57,7 +57,7 @@ var PrivateKey = define.Config{ // MARKER: PrivateKey
 // AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
 var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
 	Name:     "AltPrivateKey",
-	Value:    string(""),
+	Value:    AltPrivateKeyStr(""),
 	Secret:   true,
 	Callback: true,
 }

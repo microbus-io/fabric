@@ -252,6 +252,21 @@ observer with its metric's name. A generated dispatcher that called the callback
 stop at the first failure and leave the connector unable to tell which config's value was not applied, and one that
 ran every observer would report one error and one duration for all of them.
 
+## Named string configs
+
+A config whose `Value` is a type the api package defines over `string`, such as `PortsStr("")` for
+`type PortsStr string`, is a named string config (`isNamedString`, which reads the declaration that `collectStructs`
+records in `nonStructs` as "a type defined as string"). Its value is stored as the plain string it always was, so
+values already deployed are unaffected. The registration wires a `cfg.Validator` that converts the raw string to the
+type and runs `dv8.Validate` over it, which calls the type's `Validate()` or `Validate(ctx)` method: that is how a
+check that no validation rule can express, such as parsing a list of ports, rejects a value before it is committed.
+The getter returns the type and the setter takes it. The type is recognized by its declaration rather than by the form
+of its carrier, so a struct config is still told apart by its composite literal. A named string config may declare a
+validation rule of its own beside the method, unlike a struct config, whose rule can only be `json`. The skills name
+the type after its config with a `Str` suffix (`PortsStr`), in a file of its own, with a `String()` method for the plain
+text and its parsing as a method that `Validate` calls. genservice does not enforce the name, since two configs may
+share one type. `testdata/svc`'s `Region` config, of type `RegionCode`, pins the generated code.
+
 ## Input validation via dv8
 
 The `marshalFunction` helpers (one in `intermediate.go` for functions, one in `client.go` for inbound-event

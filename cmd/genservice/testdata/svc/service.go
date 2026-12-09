@@ -146,3 +146,13 @@ func (svc *Service) AltHost(ctx context.Context) (thing svcapi.SrcThing, err err
 	// TODO: Implement AltHost
 	return
 }
+
+/*
+OnChangedRegion is called when the Region config property changes.
+
+Region is the region the microservice serves; exercises a named string config validated by its type's method.
+*/
+func (svc *Service) OnChangedRegion(ctx context.Context) (err error) { // MARKER: Region
+	// TODO: Implement OnChangedRegion
+	return
+}

@@ -19,7 +19,7 @@ general:
   hostname: bearer.token.core
   description: BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.
   package: github.com/microbus-io/fabric/coreservices/bearertoken
-  modifiedAt: "2026-11-24T05:27:55Z"
+  modifiedAt: "2026-12-09T00:21:51Z"
 
 configs:
   AuthTokenTTL:
@@ -28,12 +28,12 @@ configs:
     validation: dur [1m,]
     default: 720h
   PrivateKey:
-    signature: PrivateKey() (value string)
+    signature: PrivateKey() (value PrivateKeyStr)
     description: PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
     secret: true
     callback: true
   AltPrivateKey:
-    signature: AltPrivateKey() (value string)
+    signature: AltPrivateKey() (value AltPrivateKeyStr)
     description: AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
     secret: true
     callback: true

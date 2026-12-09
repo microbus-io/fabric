@@ -6,7 +6,9 @@ The external issuer uses PEM-configured private keys that are manually rotated, 
 for graceful rotation.
 
 Key design decisions:
-- Ed25519 private keys are configured via `PrivateKey` and `AltPrivateKey` configs (PEM or raw base64 format, secret)
+- Ed25519 private keys are configured via `PrivateKey` and `AltPrivateKey` configs (PEM or raw base64 format, secret).
+  Their types, `PrivateKeyStr` and `AltPrivateKeyStr`, decode the key in their `Validate` method, so a key that does
+  not decode refuses startup, or the refresh that brings it, before the value is committed
 - The JWKS endpoint exposes corresponding public keys for external verification
 - Token TTL is configurable (default 720h) for long-lived end-user tokens
 - Two keys can be active simultaneously during rotation: current + alternative

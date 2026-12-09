@@ -43,6 +43,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
@@ -96,10 +97,6 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	err = svc.OnChangedAllowedOrigins(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	err = svc.OnChangedAllowedCredentialedOrigins(ctx)
 	if err != nil {
 		return errors.Trace(err)
@@ -117,10 +114,6 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	err = svc.OnChangedTrustedProxies(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	err = svc.OnChangedPortMappings(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -507,54 +500,24 @@ func portCertExists(port, prefix string) bool {
 	return true
 }
 
-// isPortsSpace reports whether r separates the fields of a Ports entry, the same characters as \s in the config's
-// validation rule.
-func isPortsSpace(r rune) bool {
-	return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r'
-}
-
-// parsePorts parses the Ports config grammar: a comma-separated list where each entry is a port
-// optionally followed by a "tls" marker, e.g. "80, 443 tls, 8080". A bare port keeps legacy
-// behavior: TLS iff its legacy port-named cert/key files are present. Port 80 is always plaintext
-// and an explicit "80 tls" is an error. Any other marker is ignored. A port listed more than once
-// yields a single spec, with TLS if any of its entries enables it.
-func parsePorts(value string) (specs []portSpec, err error) {
-	index := map[int]int{}
-	for _, entry := range strings.Split(value, ",") {
-		fields := strings.FieldsFunc(entry, isPortsSpace)
-		if len(fields) == 0 {
-			continue
-		}
-		portInt, convErr := strconv.Atoi(fields[0])
-		if convErr != nil || portInt < 1 || portInt > 65535 {
-			return nil, errors.New("invalid port '%s'", fields[0])
-		}
-		marked := false
-		for _, marker := range fields[1:] {
-			if strings.EqualFold(marker, "tls") {
-				marked = true
+// parsePorts parses the Ports config, and decides which ports terminate TLS: a port marked "tls", or a bare port
+// whose port-named cert and key pair is present. Port 80 is always plaintext.
+func parsePorts(value httpingressapi.PortsStr) (specs []portSpec, err error) {
+	entries, err := value.Entries()
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	for _, entry := range entries {
+		secure := entry.TLS
+		if !secure && entry.Port != 80 {
+			// Bare port: TLS iff a port-named cert and key pair is present, named after the port as written. Mirrors
+			// the httpx.CertStore convention and accepts both the new "{port}-..." form and the legacy
+			// "httpingress-{port}-..." form for backward compatibility.
+			for _, port := range entry.Written {
+				secure = secure || portCertExists(port, "") || portCertExists(port, "httpingress-")
 			}
 		}
-		secure := false
-		switch {
-		case portInt == 80:
-			if marked {
-				return nil, errors.New("port 80 cannot be TLS")
-			}
-		case marked:
-			secure = true
-		default:
-			// Bare port: TLS iff a port-named cert and key pair is present. Mirrors the
-			// httpx.CertStore convention and accepts both the new "{port}-..." form and the
-			// legacy "httpingress-{port}-..." form for backward compatibility.
-			secure = portCertExists(fields[0], "") || portCertExists(fields[0], "httpingress-")
-		}
-		if i, ok := index[portInt]; ok {
-			specs[i].tls = specs[i].tls || secure
-			continue
-		}
-		index[portInt] = len(specs)
-		specs = append(specs, portSpec{port: portInt, tls: secure})
+		specs = append(specs, portSpec{port: entry.Port, tls: secure})
 	}
 	return specs, nil
 }
@@ -811,26 +774,6 @@ func gatewayTimeout(err error) error {
 }
 
 /*
-OnChangedAllowedOrigins is called when the AllowedOrigins config property changes.
-
-AllowedOrigins is DEPRECATED. It has been split into AllowedCredentialedOrigins and
-AllowedUncredentialedOrigins so that an origin's access to credentials is always explicit.
-Setting this config to any non-empty value causes the microservice to refuse to start,
-rather than silently ignore an operator's intended posture.
-
-Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
-*/
-func (svc *Service) OnChangedAllowedOrigins(ctx context.Context) (err error) { // MARKER: AllowedOrigins
-	if strings.TrimSpace(svc.AllowedOrigins()) != "" {
-		return errors.New(
-			"AllowedOrigins has been split into AllowedCredentialedOrigins and AllowedUncredentialedOrigins (got '%s')",
-			svc.AllowedOrigins(),
-		)
-	}
-	return nil
-}
-
-/*
 OnChangedAllowedCredentialedOrigins is called when the AllowedCredentialedOrigins config property changes.
 
 AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
@@ -847,11 +790,8 @@ need.
 */
 func (svc *Service) OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error) { // MARKER: AllowedCredentialedOrigins
 	newOrigins := map[string]bool{}
-	for origin := range strings.SplitSeq(svc.AllowedCredentialedOrigins(), ",") {
+	for origin := range strings.SplitSeq(svc.AllowedCredentialedOrigins().String(), ",") {
 		origin = strings.TrimSpace(origin)
-		if origin == "*" {
-			return errors.New("the wildcard origin cannot be credentialed; list it in AllowedUncredentialedOrigins instead")
-		}
 		if origin != "" {
 			newOrigins[browserOrigin(origin)] = true
 		}
@@ -886,23 +826,6 @@ func (svc *Service) OnChangedAllowedUncredentialedOrigins(ctx context.Context) (
 }
 
 /*
-OnChangedPortMappings is called when the PortMappings config property changes.
-
-PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
-(internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
-microservice to refuse to start, rather than silently ignore an operator's intended posture.
-*/
-func (svc *Service) OnChangedPortMappings(ctx context.Context) (err error) { // MARKER: PortMappings
-	if strings.TrimSpace(svc.PortMappings()) != "" {
-		return errors.New(
-			"PortMappings has been removed; use AllowedInternalPorts (got '%s')",
-			svc.PortMappings(),
-		)
-	}
-	return nil
-}
-
-/*
 OnChangedAllowedInternalPorts is called when the AllowedInternalPorts config property changes.
 
 AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
@@ -913,46 +836,12 @@ Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allo
 deployment this config is ignored and every port except :666 and :888 is reachable.
 */
 func (svc *Service) OnChangedAllowedInternalPorts(ctx context.Context) (err error) { // MARKER: AllowedInternalPorts
-	set, err := parseAllowedInternalPorts(svc.AllowedInternalPorts())
+	set, err := svc.AllowedInternalPorts().Ports()
 	if err != nil {
 		return errors.Trace(err)
 	}
 	svc.allowedInternalPorts.Store(&set)
 	return nil
-}
-
-// parseAllowedInternalPorts parses comma-separated ports and inclusive ranges "N-M". Every port
-// must satisfy 1024 <= port <= 65535.
-func parseAllowedInternalPorts(value string) (map[int]bool, error) {
-	set := map[int]bool{}
-	for _, entry := range strings.Split(value, ",") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		start, end, isRange := strings.Cut(entry, "-")
-		startPort, err := strconv.Atoi(strings.TrimSpace(start))
-		if err != nil {
-			return nil, errors.New("invalid port '%s' in AllowedInternalPorts", entry)
-		}
-		endPort := startPort
-		if isRange {
-			endPort, err = strconv.Atoi(strings.TrimSpace(end))
-			if err != nil {
-				return nil, errors.New("invalid port range '%s' in AllowedInternalPorts", entry)
-			}
-			if endPort < startPort {
-				return nil, errors.New("inverted port range '%s' in AllowedInternalPorts", entry)
-			}
-		}
-		if startPort < 1024 || endPort > 65535 {
-			return nil, errors.New("port '%s' out of range [1024,65535] in AllowedInternalPorts", entry)
-		}
-		for p := startPort; p <= endPort; p++ {
-			set[p] = true
-		}
-	}
-	return set, nil
 }
 
 // isInternalPortAllowed reports whether the firewall permits forwarding to port.

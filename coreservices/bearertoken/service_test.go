@@ -91,7 +91,7 @@ func TestBearerToken_Mint(t *testing.T) { // MARKER: Mint
 	// Configure a test key
 	testPEM := generateTestPEM()
 	svc.Init(func(svc *Service) (err error) {
-		return svc.SetPrivateKey(testPEM)
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(testPEM))
 	})
 
 	// Run the testing app
@@ -174,8 +174,9 @@ func TestBearerToken_Mint(t *testing.T) { // MARKER: Mint
 		rawBase64 := base64.StdEncoding.EncodeToString(block.Bytes)
 
 		// Load the raw base64 key
-		err := svc.loadKey(rawBase64, &svc.primary)
+		key, err := bearertokenapi.PrivateKeyStr(rawBase64).Key()
 		assert.NoError(err)
+		svc.loadKey(key, &svc.primary)
 
 		// Mint a token with the raw key
 		claims := map[string]any{"sub": "raw-key-user"}
@@ -196,8 +197,9 @@ func TestBearerToken_Mint(t *testing.T) { // MARKER: Mint
 		}
 
 		// Restore the original PEM key
-		err = svc.loadKey(testPEM, &svc.primary)
+		key, err = bearertokenapi.PrivateKeyStr(testPEM).Key()
 		assert.NoError(err)
+		svc.loadKey(key, &svc.primary)
 	})
 
 	t.Run("no_key_configured", func(t *testing.T) {
@@ -234,7 +236,7 @@ func TestBearerToken_DelayedKeyActivation(t *testing.T) { // MARKER: Mint
 	oldPEM := generateTestPEM()
 	newPEM := generateTestPEM()
 	svc.Init(func(svc *Service) (err error) {
-		return svc.SetPrivateKey(oldPEM)
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(oldPEM))
 	})
 
 	// Run the testing app
@@ -257,8 +259,8 @@ func TestBearerToken_DelayedKeyActivation(t *testing.T) { // MARKER: Mint
 
 	// Rotate: the outgoing key moves to the alternate slot, a new key becomes primary.
 	assert := testarossa.For(t)
-	assert.NoError(svc.SetAltPrivateKey(oldPEM))
-	assert.NoError(svc.SetPrivateKey(newPEM))
+	assert.NoError(svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(oldPEM)))
+	assert.NoError(svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(newPEM)))
 
 	svc.mu.RLock()
 	newKid := svc.primary.kid
@@ -302,7 +304,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 	testPEM := generateTestPEM()
 	altPEM := generateTestPEM()
 	svc.Init(func(svc *Service) (err error) {
-		return svc.SetPrivateKey(testPEM)
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(testPEM))
 	})
 
 	// Run the testing app
@@ -344,7 +346,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		assert := testarossa.For(t)
 
 		// Set alt key
-		err := svc.SetAltPrivateKey(altPEM)
+		err := svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(altPEM))
 		assert.NoError(err)
 		defer svc.SetAltPrivateKey("")
 
@@ -490,7 +492,6 @@ func TestBearerToken_AddClaimsTransformer(t *testing.T) {
 func TestBearerToken_OnChangedPrivateKey(t *testing.T) { // MARKER: PrivateKey
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -503,13 +504,44 @@ func TestBearerToken_OnChangedPrivateKey(t *testing.T) { // MARKER: PrivateKey
 	)
 	app.RunInTest(t)
 
+	t.Run("invalid_key_is_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The value is a secret, so the connector redacts its validator's message
+		for _, value := range []string{"not a key", "Zm9v"} {
+			err := svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(value))
+			if assert.Error(err) {
+				assert.Contains(err.Error(), "rejected by its custom validator")
+			}
+			err = svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(value))
+			assert.Error(err)
+		}
+		assert.Expect(
+			svc.PrivateKey().String(), "",
+			svc.AltPrivateKey().String(), "",
+		)
+	})
+
+	t.Run("invalid_key_fails_startup", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		other := NewService()
+		other.SetPrivateKey("not a key")
+		err := other.Startup(ctx)
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "rejected by its custom validator")
+			return
+		}
+		other.Shutdown(ctx)
+	})
+
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := svc.SetPrivateKey(value)
+			err := svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(value))
 			assert.NoError(err)
 		})
 	*/
@@ -537,7 +569,7 @@ func TestBearerToken_OnChangedAltPrivateKey(t *testing.T) { // MARKER: AltPrivat
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := svc.SetAltPrivateKey(value)
+			err := svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(value))
 			assert.NoError(err)
 		})
 	*/

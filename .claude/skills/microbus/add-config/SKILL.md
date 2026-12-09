@@ -48,6 +48,8 @@ Determine the properties of the configuration property:
 - **Secret**: whether the value is a secret that should not be logged
 - **Callback**: whether `OnChangedMyConfig` should fire when the value changes, for example to reopen a connection to an external resource
 
+A check that no validation rule can express, such as "parses as a list of ports", belongs in a named string type's `Validate` method (Step 4), not in the callback.
+
 Validation rules can be any of the following:
 - `str` followed by a regexp: `str ^[a-zA-Z0-9]+$`
 - `bool`
@@ -108,6 +110,25 @@ var Retry = define.Config{ // MARKER: Retry
 - Set `Validation: "json"` so the stored value is checked as valid JSON; when present, `Default` is the JSON text of the value (e.g. `[80,443]` for a `[]int`, `{"beta":true}` for a `map[string]bool`)
 - Define any new struct type in the **api package**, in a separate file beside `definition.go` (e.g. `myserviceapi/retrypolicy.go`), following the `add-type` skill. It must live in the api package, not the service package, so the generated getter/setter (which live in the service package) and tests can name it. The type's `dv8` validation tags and optional pure `Validate` method are enforced on every configured value: a value that does not unmarshal into the type or that fails validation is rejected before it is committed
 - The generated getter returns the typed value with normalizing `dv8` directives (`default=`, `trim`) applied; a missing or malformed stored value yields the type's zero value
+
+For a **string config whose check a validation rule cannot express**, such as one that must parse as a list of ports or decode as a key, the `Value` carrier is a named string type of the api package with a `Validate() error` (or `Validate(ctx context.Context) error`) method. Name the type after the config with a `Str` suffix, `MyConfigStr` for `MyConfig`, and declare it in a file of its own named after it. Create `myserviceapi/myconfigstr.go` with the content of the template `myconfigstr.go` located in the directory of this skill, and set `Value` to the type:
+
+```go
+/*
+MyConfig is X.
+*/
+var MyConfig = define.Config{ // MARKER: MyConfig
+	Name:    "MyConfig",
+	Value:   MyConfigStr(""),
+	Default: "x",
+}
+```
+
+- The stored value is the same plain string as a `string("")` config's, so values already deployed are unaffected
+- `Validate` is called on every value before it is committed, so a value it rejects refuses the startup, or the whole refresh that brings it. Keep it a pure check of the string: it must not read files or the environment
+- Replace the template's `Parse` with the parsing the microservice needs, named after what it returns, such as `Entries` for a list of entries, and call it from `Validate`, so the code that uses the value and the check that admits it parse alike
+- The generated getter returns the type and the setter takes it: read `svc.MyConfig().Entries()` to use the parsed value, and `svc.MyConfig().String()` for the plain text. Convert a string to the type to set it, `svc.SetMyConfig(myserviceapi.MyConfigStr(value))`; an untyped string constant needs no conversion
+- A `Validation` rule may still be declared beside the method, such as a `str` rule
 
 #### Step 5: Generate the Boilerplate
 

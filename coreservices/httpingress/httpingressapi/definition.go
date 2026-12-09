@@ -55,11 +55,10 @@ certificates; a bare port enables TLS only when its legacy httpingress-{port}-ce
 files are present. Port 80 is always plaintext.
 */
 var Ports = define.Config{ // MARKER: Ports
-	Name:       "Ports",
-	Value:      string(""),
-	Default:    "8080",
-	Validation: `str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$`,
-	Callback:   true,
+	Name:     "Ports",
+	Value:    PortsStr(""),
+	Default:  "8080",
+	Callback: true,
 }
 
 /*
@@ -81,9 +80,8 @@ rather than silently ignore an operator's intended posture.
 Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
 */
 var AllowedOrigins = define.Config{ // MARKER: AllowedOrigins
-	Name:     "AllowedOrigins",
-	Value:    string(""),
-	Callback: true,
+	Name:  "AllowedOrigins",
+	Value: AllowedOriginsStr(""),
 }
 
 /*
@@ -101,7 +99,7 @@ need.
 */
 var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOrigins
 	Name:     "AllowedCredentialedOrigins",
-	Value:    string(""),
+	Value:    AllowedCredentialedOriginsStr(""),
 	Callback: true,
 }
 
@@ -158,9 +156,8 @@ PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by Allo
 microservice to refuse to start, rather than silently ignore an operator's intended posture.
 */
 var PortMappings = define.Config{ // MARKER: PortMappings
-	Name:     "PortMappings",
-	Value:    string(""),
-	Callback: true,
+	Name:  "PortMappings",
+	Value: PortMappingsStr(""),
 }
 
 /*
@@ -173,7 +170,7 @@ deployment this config is ignored and every port except :666 and :888 is reachab
 */
 var AllowedInternalPorts = define.Config{ // MARKER: AllowedInternalPorts
 	Name:     "AllowedInternalPorts",
-	Value:    string(""),
+	Value:    AllowedInternalPortsStr(""),
 	Callback: true,
 }
 

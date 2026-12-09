@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-07T12:55:38Z"
+  modifiedAt: "2026-12-09T00:17:53Z"
 
 configs:
   TimeBudget:
@@ -28,13 +28,12 @@ configs:
     validation: dur [1s,15m]
     default: 20s
   Ports:
-    signature: Ports() (value string)
+    signature: Ports() (value PortsStr)
     description: |-
       Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be
       followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed
       certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
       files are present. Port 80 is always plaintext.
-    validation: str ^(?:\s*(?:\+?0*80(?:\s+(?:[^\s,]{1,2}|[^\s,]{4,}|(?i:[^t\s,][^\s,]{2}|t[^l\s,][^\s,]|tl[^s\s,])))*|\+?0*(?:[1-9]|[1-7][0-9]|8[1-9]|9[0-9]|[1-9][0-9]{2,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:\s+[^\s,]+)*)?\s*(?:,|$))+$
     default: 8080
     callback: true
   RequestMemoryLimit:
@@ -43,7 +42,7 @@ configs:
     validation: int [1,]
     default: 4096
   AllowedOrigins:
-    signature: AllowedOrigins() (value string)
+    signature: AllowedOrigins() (value AllowedOriginsStr)
     description: |-
       AllowedOrigins is DEPRECATED. It has been split into AllowedCredentialedOrigins and
       AllowedUncredentialedOrigins so that an origin's access to credentials is always explicit.
@@ -51,9 +50,8 @@ configs:
       rather than silently ignore an operator's intended posture.
 
       Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins instead
-    callback: true
   AllowedCredentialedOrigins:
-    signature: AllowedCredentialedOrigins() (value string)
+    signature: AllowedCredentialedOrigins() (value AllowedCredentialedOriginsStr)
     description: |-
       AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
       A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
@@ -103,14 +101,13 @@ configs:
       a warning.
     callback: true
   PortMappings:
-    signature: PortMappings() (value string)
+    signature: PortMappings() (value PortMappingsStr)
     description: |-
       PortMappings is REMOVED. The x:y->z port-rewrite model has been replaced by AllowedInternalPorts
       (internal-port allowlist, no rewrite). Setting this config to any non-empty value causes the
       microservice to refuse to start, rather than silently ignore an operator's intended posture.
-    callback: true
   AllowedInternalPorts:
-    signature: AllowedInternalPorts() (value string)
+    signature: AllowedInternalPorts() (value AllowedInternalPortsStr)
     description: |-
       AllowedInternalPorts is the operator-tunable allowlist of internal destination ports the
       ingress is willing to forward to, in addition to the implicitly-allowed :443. Entries are

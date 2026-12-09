@@ -78,16 +78,17 @@ func (m *intermediateModel) CallbackConfigs() []*configView {
 
 // configView is a configuration property's registration and typed accessors.
 type configView struct {
-	Name       string
-	Doc        string // raw description for cfg.Description
-	DocComment string
-	Type       string // raw getter type: a scalar (string|int|float64|bool|time.Duration) or an api-package struct
-	GoType     string // Type qualified for the service package (svcapi.Policy); equals Type for scalars
-	Scalar     bool   // whether Type is one of the supported scalar getter types
-	Default    string
-	Validation string
-	Secret     bool
-	Callback   bool
+	Name        string
+	Doc         string // raw description for cfg.Description
+	DocComment  string
+	Type        string // raw getter type: a scalar (string|int|float64|bool|time.Duration) or an api-package struct
+	GoType      string // Type qualified for the service package (svcapi.Policy); equals Type for scalars
+	Scalar      bool   // whether Type is one of the supported scalar getter types
+	NamedString bool   // whether Type is a string type the api package defines, validated by its Validate method
+	Default     string
+	Validation  string
+	Secret      bool
+	Callback    bool
 }
 
 // metricView is a metric's registration and recorder method.
@@ -152,6 +153,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 			srcRefs = append(srcRefs, refs...)
 		case "Config":
 			cv := buildConfig(f)
+			cv.NamedString = isNamedString(svc, cv.Type)
 			cv.GoType = qualifyTypes(cv.Type, svc.apiPkg)
 			m.Configs = append(m.Configs, cv)
 		case "Metric":
@@ -200,7 +202,13 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 	}
 	// A struct-valued config's getter/setter marshal JSON and its validator runs dv8;
 	// the validation rule on the raw string, if declared, can only be "json".
+	// A named string type's validator runs dv8 on the converted value.
 	for _, c := range m.Configs {
+		if c.NamedString {
+			imports.addPaths(impErrors)
+			imports.addPaths(impDV8)
+			continue
+		}
 		if !c.Scalar {
 			if c.Validation != "" && c.Validation != "json" {
 				return nil, fmt.Errorf("config %s: validation of a struct-valued config must be `json`, not `%s`", c.Name, c.Validation)
@@ -282,6 +290,11 @@ func buildConfig(f feature) *configView {
 		Secret:     attrBool(f.attrs, "Secret"),
 		Callback:   attrBool(f.attrs, "Callback"),
 	}
+}
+
+// isNamedString returns whether typ is a type that the api package defines over string, such as type PortSpec string.
+func isNamedString(svc *service, typ string) bool {
+	return svc.nonStructs[typ] == "a type defined as string"
 }
 
 // buildMetric builds the view for a metric.
