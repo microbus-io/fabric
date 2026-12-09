@@ -10,7 +10,7 @@ The session records the sender and recipients. `Mail` refuses every message with
 
 The `Email` type in `smtpingressapi` is a type alias for `letters.Email` (the parsed email struct from the `go-letters/letters` library).
 
-TLS is enabled with `STARTTLS` if both `smtpingress-<port>-cert.pem` and `smtpingress-<port>-key.pem` exist in the current working directory, loaded into the server's `TLSConfig` when the server starts.
+`OnStartup` creates an `httpx.CertStore` over the working directory, loads it, and runs its `Watch` on a goroutine of its own, which `OnShutdown` cancels and waits for, for no longer than its context allows. The server offers `STARTTLS`, with a `TLSConfig` whose `GetCertificate` is the store's for the port, when a pair named for the port exists in the working directory: `<port>-cert.pem` and `<port>-key.pem`, or the legacy `smtpingress-<port>-cert.pem` and `smtpingress-<port>-key.pem`. Only a missing file means no pair; any other error checking a file fails the start. When a pair is present, `startServer` calls the store's `ReloadIfChanged` first, so that the pair is served at once.
 
 Config properties (all with `callback: true`, all restart the server on change):
 

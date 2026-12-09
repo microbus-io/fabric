@@ -239,7 +239,11 @@ These need no edit, but can change what a project sees at runtime:
   `MaxSize` of 0 now refuses every message, where it meant the default of 10 MB. Stopping it, on shutdown or a config
   change, closes idle connections rather than waiting for them. The `Received` header it prepends no longer carries an
   `id`, and names the protocol `ESMTP` even for a client that greeted with `HELO`. It advertises `CHUNKING`, and
-  go-guerrilla's log lines are replaced by warnings for the errors of the SMTP server.
+  go-guerrilla's log lines are replaced by warnings for the errors of the SMTP server. Its `STARTTLS` serves
+  certificates from the same certificate store as the HTTP ingress: it reloads a renewed certificate without a
+  restart, matches a certificate to the name the client asks for, falls back to the server-wide `cert.pem`, and also
+  takes a pair named `{port}-cert.pem` and `{port}-key.pem`. A pair that does not load no longer fails the startup:
+  the store skips it with a warning, and the handshakes that need it fail.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 

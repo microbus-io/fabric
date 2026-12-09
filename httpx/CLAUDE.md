@@ -431,7 +431,6 @@ The cert store is a public package primitive rather than internal to `coreservic
 
 The store deliberately takes no service-name parameter. Co-located TLS services in the same process share the cert pool by default - SAN and per-port matching disambiguate which cert wins per handshake, so namespace fencing via a file prefix is rarely necessary. Operators who need real isolation between services point each store at a distinct directory.
 
-Caveat: this only helps consumers whose TLS termination accepts a `tls.Config.GetCertificate` callback.
-`coreservices/smtpingress` loads a single pair from files when its server starts. Its SMTP library, go-smtp, takes a
-`tls.Config`, so it could consume `CertStore`, which it does not yet.
+Caveat: this only helps consumers whose TLS termination accepts a `tls.Config.GetCertificate` callback. The HTTP
+ingress and the SMTP ingress, whose SMTP library takes a `tls.Config`, both do.
 

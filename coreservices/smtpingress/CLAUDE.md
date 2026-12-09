@@ -86,6 +86,27 @@ span record neither header, nor any other.
 go-smtp advertises `CHUNKING` and accepts `BDAT`, which go-guerrilla did not. The session sees the same data either
 way, and the size limit applies to both.
 
+### Certificates come from `httpx.CertStore`
+
+`STARTTLS` serves certificates from an `httpx.CertStore` over the working directory, as the HTTP ingress does, and the
+store's `CLAUDE.md` in `httpx` explains its rules: matching by SAN, a per-port default, the server-wide `cert.pem`, and a
+reload within a minute of a change to the files, so a renewed certificate is served without a restart
+(`TestSMTPIngress_StartTLS`). The store is created in `OnStartup` and outlives the restarts of the server on a config
+change. Its `Watch` runs on a goroutine of its own, which `OnShutdown` cancels and waits for, for as long as its context
+allows: a scan observes the cancellation only once it completes, and a read of a stalled network filesystem would
+otherwise hold up the shutdown.
+
+Whether `STARTTLS` is offered at all is decided when the server starts, since go-smtp advertises it whenever the
+server has a TLS config. It is offered when a pair named for the port is present, `{port}-cert.pem` and
+`{port}-key.pem`, or the legacy `smtpingress-{port}-cert.pem` and `smtpingress-{port}-key.pem`, whose token the store
+reads as the port, as the HTTP ingress decides for a bare port. A server-wide `cert.pem` alone does not turn it on, so a
+deployment whose only certificate is for the HTTP ingress does not start offering `STARTTLS` on mail. A pair added
+later takes effect at the next restart of the server, which refreshes the store before it serves, so that the pair it
+found on disk is in the store's index rather than waiting for the next poll. Only a missing file counts as no pair: an
+error checking one, such as a permission denied, fails the start, since treating it as absence would quietly serve
+mail without `STARTTLS`. A pair that is present but does not load is skipped by the store with a warning, and the
+handshakes it would have served fail, rather than the startup.
+
 ### Replies say whether to retry, never why
 
 The session's reply tells the sending server one thing: whether to retry. A message that cannot be parsed gets a

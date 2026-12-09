@@ -18,11 +18,21 @@ package smtpingress
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/smtp"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -354,6 +364,150 @@ func TestSMTPIngress_RestartAgainstShutdown(t *testing.T) {
 	// Stopping without a server does nothing
 	err = svc.OnShutdown(ctx)
 	assert.NoError(err)
+}
+
+// writeCert writes a self-signed certificate for the name and its key, named with the prefix, to the working directory.
+func writeCert(t *testing.T, prefix string, serial int64, name string) *x509.Certificate {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(serial),
+		Subject:      pkix.Name{CommonName: name},
+		DNSNames:     []string{name},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(prefix+"-cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(prefix+"-key.pem", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cert
+}
+
+func TestSMTPIngress_StartTLS(t *testing.T) {
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	port := freePort(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(writeCert(t, strconv.Itoa(port), 1, "localhost"))
+
+	svc := NewService()
+	svc.SetPort(port)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// deliver sends a message over STARTTLS and returns the serial number of the server's certificate
+	deliver := func(port int, serverName string) (serial int64, err error) {
+		client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(port))
+		if err != nil {
+			return 0, err
+		}
+		defer client.Close()
+		err = client.StartTLS(&tls.Config{ServerName: serverName, RootCAs: roots})
+		if err != nil {
+			return 0, err
+		}
+		state, _ := client.TLSConnectionState()
+		serial = state.PeerCertificates[0].SerialNumber.Int64()
+		err = client.Mail("sender@example.com")
+		if err != nil {
+			return 0, err
+		}
+		err = client.Rcpt("rcpt@example.com")
+		if err != nil {
+			return 0, err
+		}
+		w, err := client.Data()
+		if err != nil {
+			return 0, err
+		}
+		_, err = w.Write([]byte("From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: TLS\r\n\r\nHello\r\n"))
+		if err != nil {
+			return 0, err
+		}
+		err = w.Close()
+		if err != nil {
+			return 0, err
+		}
+		return serial, client.Quit()
+	}
+
+	serial, err := deliver(port, "localhost")
+	if assert.NoError(err) {
+		assert.Equal(int64(1), serial)
+	}
+
+	// A renewed certificate is served without a restart
+	roots.AddCert(writeCert(t, strconv.Itoa(port), 2, "localhost"))
+	assert.True(svc.certs.ReloadIfChanged(ctx))
+	serial, err = deliver(port, "localhost")
+	if assert.NoError(err) {
+		assert.Equal(int64(2), serial)
+	}
+
+	// The legacy names, prefixed with smtpingress-, enable STARTTLS too, and a restart serves a pair added since the
+	// store's last check
+	legacyPort := freePort(t)
+	roots.AddCert(writeCert(t, "smtpingress-"+strconv.Itoa(legacyPort), 3, "legacy.localhost"))
+	err = svc.SetPort(legacyPort)
+	if assert.NoError(err) {
+		serial, err = deliver(legacyPort, "legacy.localhost")
+		if assert.NoError(err) {
+			assert.Equal(int64(3), serial)
+		}
+	}
+
+	// A pair that cannot be checked fails the restart, rather than turning STARTTLS off. Root reads past permissions
+	lockedPort := freePort(t)
+	locked := "locked"
+	err = os.Mkdir(locked, 0700)
+	if os.Geteuid() != 0 && assert.NoError(err) {
+		err = os.Symlink(filepath.Join(locked, "cert.pem"), strconv.Itoa(lockedPort)+"-cert.pem")
+		assert.NoError(err)
+		err = os.Chmod(locked, 0)
+		assert.NoError(err)
+		defer os.Chmod(locked, 0700)
+		err = svc.SetPort(lockedPort)
+		assert.Error(err)
+	}
+
+	// A port without a certificate of its own offers no STARTTLS
+	plainPort := freePort(t)
+	err = svc.SetPort(plainPort)
+	if assert.NoError(err) {
+		client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(plainPort))
+		if assert.NoError(err) {
+			defer client.Close()
+			err = client.Hello("localhost")
+			assert.NoError(err)
+			ok, _ := client.Extension("STARTTLS")
+			assert.False(ok)
+		}
+	}
 }
 
 func TestSMTPIngress_TwoIngressesInOneProcess(t *testing.T) {

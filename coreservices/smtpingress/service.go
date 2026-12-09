@@ -29,6 +29,7 @@ import (
 
 	"github.com/emersion/go-smtp"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/httpx"
 	"golang.org/x/net/netutil"
 )
 
@@ -53,10 +54,22 @@ type Service struct {
 	serving  sync.WaitGroup
 	stopped  bool
 	mux      sync.Mutex
+
+	certs       *httpx.CertStore
+	certsCancel context.CancelFunc
+	certsWG     sync.WaitGroup
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	svc.certs = httpx.NewCertStore("", svc)
+	svc.certs.Load(ctx)
+	var certsCtx context.Context
+	certsCtx, svc.certsCancel = context.WithCancel(svc.Lifetime())
+	svc.certsWG.Go(func() {
+		_ = svc.certs.Watch(certsCtx) // Returns only once cancelled
+	})
+
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
 	svc.stopped = false
@@ -67,18 +80,33 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	svc.mux.Lock()
-	defer svc.mux.Unlock()
 	svc.stopped = true
 	svc.stopServer(ctx)
+	svc.mux.Unlock()
+
+	if svc.certsCancel != nil {
+		svc.certsCancel()
+		svc.certsCancel = nil
+	}
+	// A scan in progress observes the cancellation only once it completes
+	watched := make(chan struct{})
+	go func() {
+		svc.certsWG.Wait()
+		close(watched)
+	}()
+	select {
+	case <-watched:
+	case <-ctx.Done():
+	}
 	return nil
 }
 
 // startServer listens on the port and starts serving SMTP on it, unless the server is disabled.
-func (svc *Service) startServer(_ context.Context) (err error) {
+func (svc *Service) startServer(ctx context.Context) (err error) {
 	if !svc.Enabled() {
 		return nil
 	}
-	tlsConfig, err := svc.tlsConfig()
+	tlsConfig, err := svc.tlsConfig(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -156,26 +184,31 @@ func (svc *Service) restartServer(ctx context.Context) (err error) {
 	return errors.Trace(err)
 }
 
-// tlsConfig returns the TLS config that enables STARTTLS when the files smtpingress-<port>-cert.pem and
-// smtpingress-<port>-key.pem are in the working directory, or nil when either is missing.
-func (svc *Service) tlsConfig() (*tls.Config, error) {
+// tlsConfig returns the TLS config that enables STARTTLS, with certificates from the certificate store, when a
+// certificate and key pair named for the port is in the working directory, or nil when there is none. It refreshes the
+// store, so that a pair added since its last check is served at once, and returns an error when it cannot tell whether
+// a pair is present.
+func (svc *Service) tlsConfig(ctx context.Context) (*tls.Config, error) {
 	port := strconv.Itoa(svc.Port())
-	certFile := "smtpingress-" + port + "-cert.pem"
-	keyFile := "smtpingress-" + port + "-key.pem"
-	for _, f := range []string{certFile, keyFile} {
-		_, err := os.Stat(f)
-		if os.IsNotExist(err) {
-			return nil, nil
+	for _, prefix := range []string{"", "smtpingress-"} {
+		present := true
+		for _, name := range []string{prefix + port + "-cert.pem", prefix + port + "-key.pem"} {
+			_, err := os.Stat(name)
+			if errors.Is(err, os.ErrNotExist) {
+				present = false
+			} else if err != nil {
+				return nil, errors.Trace(err)
+			}
+		}
+		if present {
+			svc.certs.ReloadIfChanged(ctx)
+			return &tls.Config{
+				GetCertificate: svc.certs.GetCertificate(svc.Port()),
+				MinVersion:     tls.VersionTLS12,
+			}, nil
 		}
 	}
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-	}, nil
+	return nil, nil
 }
 
 // errorLog diverts the errors that the SMTP server reports to the microservice's log.
