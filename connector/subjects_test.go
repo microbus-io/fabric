@@ -580,3 +580,29 @@ func BenchmarkConnector_RoutingHost(b *testing.B) {
 		}
 	})
 }
+
+func TestConnector_SubjectMatches(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	subject := SubjectOfRequest("p", "443", "src.example", "dest.example", "", "GET", "/a/b")
+	testCases := []struct {
+		pattern string
+		match   bool
+	}{
+		{SubjectOfRequestSub("p", "443", "dest.example", "", "GET", "/a/b"), true},
+		{SubjectOfRequestSub("p", "0", "dest.example", "", "ANY", "/a/b"), true},
+		{SubjectOfRequestSub("p", "443", "dest.example", "", "GET", "/a/{x}"), true},
+		{SubjectOfRequestSub("p", "443", "dest.example", "", "GET", "/{rest...}"), true},
+		{SubjectOfRequestSub("p", "443", "dest.example", "", "GET", "/a/b/{rest...}"), false},
+		{SubjectOfRequestSub("p", "443", "dest.example", "", "GET", "/a"), false},
+		{SubjectOfRequestSub("p", "443", "dest.example", "", "GET", "/a/b/c"), false},
+		{SubjectOfRequestSub("p", "444", "dest.example", "", "GET", "/a/b"), false},
+		{SubjectOfRequestSub("p", "443", "other.example", "", "GET", "/a/b"), false},
+		{SubjectOfRequestSub("p", "443", "dest.example", "", "POST", "/a/b"), false},
+		{SubjectOfRequestSub("p", "443", "dest.example", "id123", "GET", "/a/b"), false},
+	}
+	for _, tc := range testCases {
+		assert.Equal(tc.match, subjectMatches(strings.Split(tc.pattern, "."), strings.Split(subject, ".")), "%s", tc.pattern)
+	}
+}

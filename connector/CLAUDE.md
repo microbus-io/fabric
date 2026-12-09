@@ -394,7 +394,16 @@ error raised without a reply, such as an ack timeout or a request the connector 
 
 Multicasts can finish before the full timeout when the connector recognizes "I've seen everyone I expected." `knownResponders` is keyed by NATS subject and stores the set of responder queues seen on the previous successful call. Each subsequent call compares `seenQueues == expectedResponders` and short-circuits when the set matches.
 
-The cache is invalidated when any peer announces new subscriptions on `:888/on-new-subs`. `notifyOnNewSubs` is broadcast on every `Subscribe` call (after Startup), telling other microservices that a new subscriber is in town so they can drop stale cache entries. On a request timeout the local cache entry for that subject is also dropped.
+A multicast completes early only once no message is waiting in its channel, and it checks after every message it
+reads. Over the short-circuit transport every responder acks inside the publish call, so the ack of a responder that
+the cached set misses is in the channel before the multicast reads anything. The responses of fast responders can be
+ahead of it, though, and completing on the last expected response would return without the newcomer, and cache the
+set without it. Checking the channel makes the cache exact in a process without NATS
+(`TestConnector_KnownRespondersBufferedAck`). Over NATS, an ack that has not arrived yet can still be missed, which
+the announcement and the late-reply eviction below cover.
+
+The cache is invalidated when any peer announces new subscriptions on `:888/on-new-subs`, and when the connector
+activates subscriptions of its own. `notifyOnNewSubs` is broadcast on every `Subscribe` call (after Startup), telling other microservices that a new subscriber is in town so they can drop stale cache entries. On a request timeout the local cache entry for that subject is also dropped.
 
 The broadcast is a deliberate O(replicas)-per-activation cost paid for multicast determinism. Without it, a client
 holding a stale known-responders set short-circuits before the new responder answers and misses it - while another
@@ -441,11 +450,19 @@ so an eviction is atomic against every store. A multicast that read the generati
 advanced; one that read it after found the evicted entries already gone. Deletes outside this path (a request
 timeout, an ack timeout with no responders) need no fence, because deleting is always conservative.
 
-The generation is per host, not connector-wide, because a connector hears its own announcements. Announcing a new
-subscription is itself a multicast to `all:888/on-new-subs`, which this connector answers too, and handling it
-invalidates the connector's own host. With one generation for the whole connector, that invalidation would always
-land before the announcement's own multicast completed, so the announcement's responders could never be cached and
-every `Subscribe` after startup would wait out the ack timeout. A clear of the whole cache, as in `Startup`, advances
+A connector invalidates its own cache for its new subscriptions before it announces them, and ignores its own
+announcement when it hears it. Announcing is itself a multicast to `all:888/on-new-subs`, which this connector answers
+too. Had it handled its own announcement as a peer's, invalidating by host, a subscription on the `all` host would
+have deleted the cached responders of that very announcement and advanced the generation that the announcement read,
+so the next announcement waited out the ack timeout. Instead, `invalidateKnownRespondersOfSubs` deletes only the
+cached subjects that the new subscriptions' transport subjects match (`subjectMatches`, with the subscription's `*`
+and `>` wildcards), and advances the generation of their hosts before the announcement reads its own. The connector
+knows its subscriptions' subjects exactly, so it can match them. Peers receive only hostnames and invalidate by host.
+Ignoring the announcement without the local invalidation would be wrong: a set the connector learned before it
+subscribed lacks itself, so a multicast on it could complete before its own reply arrived.
+
+The generation is per host, not connector-wide, so that an invalidation fences only the multicasts to its hosts, and
+a multicast to an unrelated host still caches its responders. A clear of the whole cache, as in `Startup`, advances
 a generation shared by all hosts.
 
 Hosts are keyed by their encoded destination segment (`knownRespondersHostKey`, lowercased then escaped exactly as

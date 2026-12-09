@@ -1921,6 +1921,131 @@ func TestConnector_KnownRespondersOwnAnnouncement(t *testing.T) {
 	)
 	assert.NoError(err)
 	assert.True(con.knownResponders.Exists(subject))
+
+	// Neither do subscriptions on the all host, which the announcement itself is addressed to
+	for _, route := range []string{"//all/first", "//all/second"} {
+		err = con.Subscribe("All"+route[len("//all/"):],
+			func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			},
+			sub.At("GET", route),
+			sub.Web(),
+		)
+		assert.NoError(err)
+		assert.True(con.knownResponders.Exists(subject))
+	}
+}
+
+func TestConnector_KnownRespondersOwnNewSubscription(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	peer := New("own.subscription.known.responders.connector")
+	peer.Subscribe("Cast",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "cast"),
+		sub.Web(),
+		sub.NoQueue(),
+	)
+	err := peer.Startup(ctx)
+	assert.NoError(err)
+	defer peer.Shutdown(ctx)
+
+	con := New("own.subscription.known.responders.connector")
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	cast := func() (count int) {
+		for i := range con.Publish(ctx, pub.GET("https://own.subscription.known.responders.connector/cast"), pub.Multicast()) {
+			_, err := i.Get()
+			if assert.NoError(err) {
+				count++
+			}
+		}
+		return count
+	}
+	subject := SubjectOfRequest(con.plane, "443", con.hostname, con.hostname, "", "GET", "/cast")
+	assert.Equal(1, cast())
+	assert.True(con.knownResponders.Exists(subject))
+
+	// The connector's own new subscription evicts the responders it learned without itself
+	err = con.Subscribe("Cast",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "cast"),
+		sub.Web(),
+		sub.NoQueue(),
+	)
+	assert.NoError(err)
+	assert.False(con.knownResponders.Exists(subject))
+	assert.Equal(2, cast())
+	assert.True(con.knownResponders.Exists(subject))
+	assert.Equal(2, cast())
+}
+
+func TestConnector_KnownRespondersBufferedAck(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	cast := func(w http.ResponseWriter, r *http.Request) error {
+		return nil
+	}
+	var cons []*Connector
+	for range 3 {
+		con := New("buffered.ack.known.responders.connector")
+		con.Subscribe("Cast", cast, sub.At("GET", "cast"), sub.Web(), sub.NoQueue())
+		err := con.Startup(ctx)
+		assert.NoError(err)
+		defer con.Shutdown(ctx)
+		cons = append(cons, con)
+	}
+	publisher, newcomer := cons[0], cons[2]
+	if publisher.ackTimeout != 10*time.Millisecond {
+		t.Skip("multicasts go over NATS, whose acks are not all delivered by the time the publish returns")
+	}
+
+	multicast := func() (count int) {
+		for i := range publisher.Publish(ctx, pub.GET("https://buffered.ack.known.responders.connector/cast"), pub.Multicast()) {
+			_, err := i.Get()
+			if assert.NoError(err) {
+				count++
+			}
+		}
+		return count
+	}
+	subject := SubjectOfRequest(publisher.plane, "443", publisher.hostname, publisher.hostname, "", "GET", "/cast")
+	assert.Equal(3, multicast())
+	responders, _ := publisher.knownResponders.Load(subject)
+	stale := map[string]bool{}
+	for queue := range responders {
+		if queue != newcomer.id+"."+newcomer.hostname {
+			stale[queue] = true
+		}
+	}
+	assert.Len(stale, 2)
+
+	// The publisher expects a set that misses the newcomer, whose ack is delivered after the others' responses.
+	// The multicast delivers to its responders in an order that rotates, so every order is tried.
+	for range 3 {
+		publisher.knownResponders.Store(subject, stale)
+		newcomer.seams.Break(checkpointBeforeRequestCounted("Cast"))
+		done := make(chan int, 1)
+		go func() {
+			done <- multicast()
+		}()
+		assert.True(newcomer.seams.WaitTimeout(ctx, checkpointBeforeRequestCounted("Cast"), 5*time.Second))
+		time.Sleep(50 * time.Millisecond)
+		newcomer.seams.Resume(checkpointBeforeRequestCounted("Cast"))
+		assert.Equal(3, <-done)
+	}
 }
 
 func TestConnector_LateResponderEvictsKnownResponders(t *testing.T) {

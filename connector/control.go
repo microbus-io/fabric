@@ -264,9 +264,12 @@ func (c *Connector) handleOnNewSubs(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = c.invalidateKnownRespondersCache(payload.Hosts)
-	if err != nil {
-		return errors.Trace(err)
+	// The announcer invalidated its own cache by the subjects of its subscriptions
+	if frame.Of(r).FromID() != c.id {
+		err = c.invalidateKnownRespondersCache(payload.Hosts)
+		if err != nil {
+			return errors.Trace(err)
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte("{}"))

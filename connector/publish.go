@@ -507,18 +507,20 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				}
 				seenIDs[fromID] = opCode
 				countResponses++
-				if doneWaitingForAcks && countResponses == len(seenIDs) {
-					// All responses have been received
-					// Known responders optimization
-					if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
-						c.LogDebug(ctx, "Caching responders",
-							"msg", msgID,
-							"subject", subject,
-							"responders", enumResponders(seenQueues),
-						)
-					}
-					return true
+			}
+
+			// All responses have been received, unless a message already delivered is from a responder outside the
+			// known responders
+			if req.Multicast && doneWaitingForAcks && countResponses > 0 && countResponses == len(seenIDs) && len(awaitCh.C) == 0 {
+				// Known responders optimization
+				if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
+					c.LogDebug(ctx, "Caching responders",
+						"msg", msgID,
+						"subject", subject,
+						"responders", enumResponders(seenQueues),
+					)
 				}
+				return true
 			}
 			return false
 		}

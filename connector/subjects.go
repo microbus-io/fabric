@@ -371,3 +371,17 @@ func appendHostnameEscaped(b *strings.Builder, s string) {
 		}
 	}
 }
+
+// subjectMatches reports whether the segments of a subject match those of a subscription subject, in which a `*`
+// segment matches any one segment and a trailing `>` matches one or more.
+func subjectMatches(pattern []string, subject []string) bool {
+	for i, p := range pattern {
+		if p == ">" {
+			return len(subject) > i
+		}
+		if i >= len(subject) || (p != "*" && p != subject[i]) {
+			return false
+		}
+	}
+	return len(pattern) == len(subject)
+}

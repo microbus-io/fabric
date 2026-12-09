@@ -450,18 +450,7 @@ func (c *Connector) activateSub(s *sub.Subscription) (err error) {
 	handler := func(msg *transport.Msg) {
 		c.onRequest(msg, s, activation)
 	}
-	prefixes := []string{
-		"", // bare - encoded as the `_` placeholder
-		c.id,
-	}
-	if c.locality != "" {
-		loc := strings.Split(c.locality, "-")
-		for i := 1; i <= len(loc); i++ {
-			prefixes = append(prefixes, escapeLocality(strings.Join(loc[:i], "-")))
-		}
-	}
-	for _, prefix := range prefixes {
-		subject := SubjectOfRequestSub(c.plane, s.Port, s.Host, prefix, s.Method, s.Path)
+	for _, subject := range c.subjectsOfSub(s) {
 		if len(subject) > maxSubjectLength {
 			err = errors.New("subject too long", http.StatusRequestURITooLong)
 			break
@@ -491,6 +480,26 @@ func (c *Connector) activateSub(s *sub.Subscription) (err error) {
 	// 	"method", req.Method,
 	// )
 	return nil
+}
+
+// subjectsOfSub returns the transport subjects of a subscription: the bare one, the one of this connector's instance
+// ID, and one per prefix of its locality.
+func (c *Connector) subjectsOfSub(s *sub.Subscription) []string {
+	prefixes := []string{
+		"", // bare - encoded as the `_` placeholder
+		c.id,
+	}
+	if c.locality != "" {
+		loc := strings.Split(c.locality, "-")
+		for i := 1; i <= len(loc); i++ {
+			prefixes = append(prefixes, escapeLocality(strings.Join(loc[:i], "-")))
+		}
+	}
+	subjects := make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		subjects = append(subjects, SubjectOfRequestSub(c.plane, s.Port, s.Host, prefix, s.Method, s.Path))
+	}
+	return subjects
 }
 
 // deactivateSubs unsubscribes all subscriptions with the transport.
@@ -963,6 +972,7 @@ func (c *Connector) notifyOnNewSubs(subs ...*sub.Subscription) error {
 	if len(hosts) == 0 {
 		return nil
 	}
+	c.invalidateKnownRespondersOfSubs(subs)
 	payload := struct {
 		Hosts []string `json:"hosts"`
 	}{
@@ -1104,6 +1114,38 @@ func (c *Connector) fetchActorKeys(ctx context.Context, host string) (
 		keys[jwk.KID] = ed25519.PublicKey(pubBytes)
 	}
 	return keys, jwksResp.MaxAgeSeconds, host == "bearer.token.core", nil
+}
+
+// invalidateKnownRespondersOfSubs evicts the known responders cached for the subjects that this connector's new
+// subscriptions match, and advances the generation of their hosts.
+func (c *Connector) invalidateKnownRespondersOfSubs(subs []*sub.Subscription) {
+	var patterns [][]string
+	var hostKeys []string
+	added := map[string]bool{}
+	for _, s := range subs {
+		for _, subject := range c.subjectsOfSub(s) {
+			patterns = append(patterns, strings.Split(subject, "."))
+		}
+		hostKey := knownRespondersHostKey(s.Host)
+		if !added[hostKey] {
+			hostKeys = append(hostKeys, hostKey)
+			added[hostKey] = true
+		}
+	}
+	if len(hostKeys) == 0 {
+		return
+	}
+	c.evictKnownResponders(hostKeys, func() {
+		c.knownResponders.DeletePredicate(func(key string) bool {
+			tokens := strings.Split(key, ".")
+			for _, pattern := range patterns {
+				if subjectMatches(pattern, tokens) {
+					return true
+				}
+			}
+			return false
+		})
+	})
 }
 
 // invalidateKnownRespondersCache clears known responder cache for any of the indicated hosts.
