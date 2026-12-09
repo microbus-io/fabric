@@ -4,13 +4,18 @@ user-invocable: true
 description: Performs a thorough review of a single Microbus microservice. Checks for completeness, framework compliance, code quality, security, test coverage, documentation, API design, and data access performance. Produces a structured report with findings and recommendations.
 ---
 
-**CRITICAL**: Scope this review strictly to the microservice directory you are asked to review. Do NOT explore or analyze other microservices.
+**CRITICAL**: Report findings only about the microservice you are asked to review. Read framework code, and the callers
+of its endpoints, where they decide how it behaves, but do not review other microservices: system-wide findings belong
+to `review-architecture`.
 
 **CRITICAL**: Perform this review sequentially in the current context. Do NOT launch subagents to parallelize the steps unless the user explicitly asks to run the review concurrently or asks for a faster review.
 
 **Naming convention used in this skill**: `service.go` refers collectively to all hand-written `.go` implementation files in the microservice directory (excluding `intermediate.go`, `mock.go`, and test files). `service_test.go` refers collectively to all `*_test.go` files. In most microservices these are single files, but they may be split across multiple files in rare cases. Step 1 identifies the actual files; subsequent steps use these shorthand names.
 
 ## Workflow
+
+To review a change rather than a whole microservice, use `review-changes`, which runs this skill on each microservice
+the change touches.
 
 Copy this checklist and track your progress:
 
@@ -54,14 +59,20 @@ The generated files (`intermediate.go`, `client.go`, `mock.go`, `mock_test.go`, 
 Grep the hand-written `.go` files (same set as Step 1) for violations of Microbus framework conventions:
 
 - **`http.Client`, `http.Get`, `http.Post`, `http.DefaultClient`** - outbound HTTP must go through the HTTP egress proxy (`httpegressapi`)
-- **Bare goroutines** - `go func` or `go ` followed by a function call must use `svc.Go(ctx, func)` instead
+- **Goroutine ownership** - `svc.Go(ctx, func)` is for work that finishes; the framework drains and cancels it before
+  `OnShutdown`. A loop that runs for the microservice's lifetime, such as a listener, worker or watcher, runs on a
+  goroutine of its own rooted in `svc.Lifetime()`, which `OnShutdown` stops and waits for within its deadline. Flag a
+  bare `go` that is neither, a lifetime loop launched with `svc.Go`, and a loop that nothing can stop, such as one
+  with no `ctx.Done()` arm. See the Goroutines section of `.claude/rules/microbus.md`.
 - **`fmt.Errorf`** - must use `errors.New` instead
 - **`return err`** without `errors.Trace(err)` - all non-nil error returns must be traced (allow exceptions for `nil` checks and `errors.Trace` already applied in the same line)
 - **`fmt.Print`, `log.Print`, `println`** - structured logging must use `svc.LogDebug/Info/Warn/Error`
 - **`context.Background()` or `context.TODO()`** - handlers must propagate the received context, not create a new root context
 - **`errors.Newc`, `errors.Newf`, `errors.Newcf`** - deprecated constructors; use `errors.New` instead
 - **`httpx.PathValues`** - deprecated; use `r.PathValue("name")` instead
-- **Resource lifecycle** - resources opened or subscribed in `OnStartup` (connections, file handles, hooks) should have a corresponding release or unsubscribe in `OnShutdown`. Flag asymmetric lifecycle management.
+- **Resource lifecycle** - trace each resource from acquisition to release, through startup, a failed startup, a
+  restart by a config callback, and shutdown. Check what state survives a restart, whether a late callback can use or
+  reopen a released resource, and whether cleanup fits its deadline, including waits on goroutines and I/O.
 - **Foreman call sites (`foremanapi.NewClient`)** - grep this microservice's hand-written files for `foremanapi.NewClient`. The foreman is the execution engine, not a downstream dependency, so most call sites are anti-patterns. **Flag each of these:**
   - a function or web handler that calls `foremanapi...Run` (or `Create`+`Await`) and returns the flow's result - a synchronous endpoint wrapping a workflow, running an open-ended flow on the caller's request budget and coupling an API provider to the foreman (wrong whether the workflow is this service's or another's; fix with a shared Go helper the handler and the task body both call);
   - a `define.Task` handler that calls `foremanapi` at all (`Run`, `Create`, `Await`, `Snapshot`, `Cancel`, `Resume`) - a task must never reach the foreman. To invoke another microservice's workflow as a child from inside a task body, use `flow.Subgraph(otherflowapi.OtherFlow.URL(), input)` or the downstream microservice's generated `otherapi.NewSubgraph(flow)` client (return nil while `yield=true`, adopt `out` on re-entry). The foreman call spawns a detached flow that loses re-entry, cascading cancel, single-flow audit trail, and interrupt propagation. Flag every `foremanapi` reference inside a task handler;
@@ -88,7 +99,11 @@ Grep the hand-written `.go` files (same set as Step 1) for violations of Microbu
 
 Review all `*_test.go` files in the microservice directory (commonly just `service_test.go`, but tests may be split across multiple files):
 
-- Does each integration test function (`TestXxx_FeatureName`) have at least one `assert` call? Flag empty test bodies or tests that call the endpoint but make no assertions.
+- Does each integration test check an observable result or state change? Flag a test that calls a feature but checks
+  nothing, and one that sets up by hand what the behavior under test should do, rather than driving it through its
+  entry point, such as an endpoint, an inbound event or a config change.
+- Are failure paths and boundaries tested, not only the success path? Where a probe would settle whether an untested
+  case works, write a temporary test, run it, and delete it before reporting.
 - Does each integration test initialize a proper `application.New()` + `RunInTest(t)` harness?
 - Are downstream dependencies mocked? Flag tests that would fail if a real downstream service is unavailable.
 - Is `mock_test.go` present and unmodified? It is generated by `cmd/genservice` and should not be edited by hand. Flag any service that lacks it or whose `TestXxx_Mock` lives in `service_test.go` instead.
@@ -109,7 +124,7 @@ Review all `*_test.go` files in the microservice directory (commonly just `servi
 
 #### Step 6: Code Quality
 
-- **Route conventions** - are routes in kebab-case? Routes typically follow the handler name (e.g. `MyHandler` → `/my-handler`) but deviations are acceptable when intentional (e.g. REST-style paths, versioned routes). Flag routes that appear inconsistent without obvious reason.
+- **Route conventions** - are routes in kebab-case? Routes typically follow the handler name (e.g. `MyHandler` becomes `/my-handler`) but deviations are acceptable when intentional (e.g. REST-style paths, versioned routes). Flag routes that appear inconsistent without obvious reason.
 - **Port conventions** - compare the route with the Ports table in `.claude/rules/microbus.md`. Check whether
   ingress can reach it in each supported deployment. A `:0` route can match `:443` and `:444` is reachable
   through ingress in `LOCAL`. Flag unintended exposure or a port inconsistent with the endpoint's purpose.
@@ -121,9 +136,10 @@ Review all `*_test.go` files in the microservice directory (commonly just `servi
 - **Struct tags** - do JSON struct tags on the In/Out and domain structs in `*api/definition.go` (and sibling type files) use `omitzero` (not `omitempty`)?
 - **`jsonschema` tags** - do structs used in functional endpoint signatures have `jsonschema_description:"..."` tags on their fields?
 - **Concurrent map access** - are maps that are read or written from multiple goroutines (e.g. from ticker handlers, `svc.Go` calls, or `OnStartup` vs. request handlers) protected by a mutex or replaced with `sync.Map`? Flag unprotected shared maps.
-- **Ticker concurrency** - if a ticker handler performs slow operations (DB queries, downstream calls), could overlapping ticker fires cause contention or double-processing? Flag tickers without a guard (mutex, flag, or atomic) when the body's duration might exceed the interval.
+- **Ticker concurrency** - the connector runs a ticker's handler synchronously and drops the ticks it misses, so a
+  replica never overlaps itself. Every replica runs the ticker, though: flag work that must happen once per interval but
+  runs on every replica, and work a handler launches asynchronously that can overlap the next tick.
 - **Actor context in tickers** - tickers run on a service-derived context with no inherited request frame or actor. If a ticker calls a downstream endpoint that requires `requiredClaims` or relies on `frame.Of(ctx).ParseActor`/`IfActor` for tenant scoping, it must establish its actor context explicitly. Flag tickers that call authorized endpoints without setting up an actor.
-- **Goroutine leaks in `svc.Go`** - callbacks passed to `svc.Go` that contain `for { ... }` loops or unbuffered channel reads must include a `case <-ctx.Done():` arm or another ctx check, otherwise they leak across service shutdown. Flag long-lived `svc.Go` callbacks with no ctx-cancellation path.
 - **`svc.Parallel` opportunities** - look for sequential blocks of two or more independent downstream calls (each result unused by the next call before all complete). Flag these as candidates for `svc.Parallel` to reduce latency.
 - **Context cancellation in long loops** - flag loops that iterate over large or unbounded collections without checking `ctx.Err()`. A cancelled request should not continue doing expensive work.
 - **Time budget awareness** - do long-running operations respect the context deadline? Flag downstream calls in a loop that never check `ctx.Err()`, and operations that could exceed the default 20-second time budget without declaring a `sub.TimeBudget` or using `pub.Timeout`.
@@ -157,15 +173,17 @@ Review all `*_test.go` files in the microservice directory (commonly just `servi
 Review the public interface of the microservice - its functions, web handlers, events, and configs - for design quality:
 
 - **Cohesion** - does each endpoint do exactly one clearly defined thing? Flag endpoints that combine unrelated concerns or whose names suggest they do two things (e.g. `GetAndValidate`, `CreateOrUpdate` without a clear reason).
-- **Function signatures** - are signatures clean? Flag functions with more than 4–5 parameters that should use an input struct, or functions that return an unusually large number of values.
+- **Function signatures** - are signatures clean? Flag functions with more than 4 or 5 parameters that should use an input struct, or functions that return an unusually large number of values.
 - **Separation of concerns** - does this microservice mix UI rendering (HTML templates, static assets, browser-facing pages) with data or business logic endpoints? UI concerns belong in a dedicated microservice; data and business logic belong in another. Flag services that do both.
 - **Event vs direct call** - are events used for loose coupling where appropriate (notifications, cross-domain reactions, cache invalidation) and direct calls used where a synchronous response is needed? Flag cases where a direct call is used where an event would decouple better, or where an event is used where the caller clearly needs a response.
 - **Missing operations** - given the data model and described purpose, are there obviously missing endpoints (e.g. a service that creates but never lists or deletes, without a clear reason)?
 - **Output size** - do list-style endpoints or response structs return unbounded or excessively large payloads? Flag endpoints that could return large result sets without pagination.
 - **Naming consistency** - are endpoint, event, and config names consistent in style and vocabulary across the microservice (e.g. not mixing `Get`/`Fetch`/`Load` for the same semantic)?
 - **Idempotency** - are mutating endpoints naturally idempotent or do they use optimistic concurrency (e.g. revision checks)? Clients may choose to retry on timeout; endpoints that produce irreversible side effects on every call (e.g. sending emails, charging a payment method, firing a webhook) should note this in their godoc so callers know not to retry blindly.
-- **Task idempotency under retry** - Foreman may retry failed tasks, so each task invocation must be safe to repeat. Flag tasks that perform irreversible side effects (sending emails, charging payments, firing webhooks) without an idempotency guard (a separate check followed by a write is not one), or tasks that increment counters or append to lists in a way that double-counts on retry.
-- **Backward compatibility** - if the project is in a git repository, compare `*api/definition.go` (and any sibling type files) against the `main` branch. Flag removed or renamed exported types, fields, JSON tag names, `define.*` vars, routes, and signatures - all of these break downstream services that import the package. When `definition.go` has changed on this branch, also verify the `Version` const was incremented. Skip this check if the project is not source-controlled or if the microservice was just created on this branch.
+- **Backward compatibility** - for an existing microservice in Git, compare its API and behavior with the default
+  branch, or with the base the user names. Flag removed or renamed exported types, fields, JSON tags, `define.*` vars,
+  routes and signatures, and changed config semantics, all of which break downstream microservices. When
+  `definition.go` changed, verify that `Version` advanced. Skip this check for a microservice created on this branch.
 
 #### Step 10: Performance and Data Access
 
@@ -181,21 +199,23 @@ This step applies primarily to SQL-backed microservices. Skip checks that are no
 
 #### Step 11: Run Vet and Tests
 
-Run the following and report any failures:
+Run from the repository root, with the microservice's path:
 
 ```shell
-go vet ./main/...
-go test -coverprofile=/tmp/coverage.out ./path/to/microservice/...
-go tool cover -func=/tmp/coverage.out
+go vet ./path/to/microservice/...
+go test -cover ./path/to/microservice/...
 ```
 
-Flag compilation errors, vet warnings, and test failures with their full output.
+In a project with a `main` directory, also run `go vet ./main/...` to check the application's wiring. Add `-race` to
+the tests when reviewing lifecycle or concurrency code. Report compilation errors, vet warnings and test failures with
+their output, and any check that could not run.
 
-From the coverage output, read the coverage percentage reported for the main microservice package (e.g. `github.com/.../myservice`). Ignore the `*api/` subpackage (generated client code) and the `resources/` subpackage (embed-only). Flag as a Warning if the main package coverage is below 70%.
+Read the coverage of the main microservice package, not of its `*api/` or `resources/` subpackages. Coverage below 70%
+is a cue to look for untested paths; report the behavior they leave unverified, not the percentage.
 
 #### Step 12: Produce the Report
 
-Compile findings into a structured report. For each category (Steps 2–11), list specific findings with file paths and line numbers where applicable, followed by actionable recommendations.
+Compile findings into a structured report. For each category (Steps 2 to 11), list specific findings with file paths and line numbers where applicable, followed by actionable recommendations.
 
 Use severity levels:
 - **Critical** - missing tests, security gaps, or framework violations that could cause data loss, security vulnerabilities, or silent misbehavior
