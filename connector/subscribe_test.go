@@ -44,7 +44,6 @@ import (
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
-	natsserver "github.com/nats-io/nats-server/v2/server"
 )
 
 func TestConnector_DirectorySubscription(t *testing.T) {
@@ -2701,13 +2700,15 @@ func TestConnector_ManualSubscriptionAnnouncedInStartupBatch(t *testing.T) {
 }
 
 /*
-exerciseConcurrentSubscriptionChanges activates, deactivates, adds, removes and lists subscriptions concurrently, the
-same routes included, then checks that the transport holds exactly the registrations of the subscriptions reported
-active, and that only those answer.
+TestConnector_ConcurrentSubscriptionChanges activates, deactivates, adds, removes and lists subscriptions
+concurrently, the same routes included, then checks that the transport holds exactly the registrations of the
+subscriptions reported active, and that only those answer. It runs on the transport that the environment selects.
 */
-func exerciseConcurrentSubscriptionChanges(t *testing.T, hostname string) {
+func TestConnector_ConcurrentSubscriptionChanges(t *testing.T) {
+	t.Parallel()
 	assert := testarossa.For(t)
 	ctx := t.Context()
+	hostname := "concurrent.changes.connector"
 
 	con := New(hostname)
 	handler := func(w http.ResponseWriter, r *http.Request) error {
@@ -2784,40 +2785,6 @@ func exerciseConcurrentSubscriptionChanges(t *testing.T, hostname string) {
 	}
 }
 
-func TestConnector_ConcurrentSubscriptionChanges(t *testing.T) {
-	t.Parallel()
-	exerciseConcurrentSubscriptionChanges(t, "concurrent.changes.connector")
-}
-
-func TestConnector_ConcurrentSubscriptionChangesNATS(t *testing.T) {
-	// No parallel - the transport is pointed at the test's own NATS server through the environment
-	t.Chdir(t.TempDir())
-	srv, err := natsserver.NewServer(&natsserver.Options{
-		Host:   "127.0.0.1",
-		Port:   -1,
-		NoLog:  true,
-		NoSigs: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	go srv.Start()
-	t.Cleanup(func() {
-		srv.Shutdown()
-		srv.WaitForShutdown()
-	})
-	if !srv.ReadyForConnections(5 * time.Second) {
-		t.Fatal("NATS server did not become ready")
-	}
-	t.Setenv("MICROBUS_SHORT_CIRCUIT", "0")
-	t.Setenv("MICROBUS_NATS", srv.ClientURL())
-	t.Setenv("MICROBUS_NATS_USER", "")
-	t.Setenv("MICROBUS_NATS_PASSWORD", "")
-	t.Setenv("MICROBUS_NATS_TOKEN", "")
-	t.Setenv("MICROBUS_NATS_USER_JWT", "")
-	t.Setenv("MICROBUS_NATS_NKEY_SEED", "")
-	exerciseConcurrentSubscriptionChanges(t, "nats.concurrent.changes.connector")
-}
 
 func TestConnector_Subscriptions_Snapshot(t *testing.T) {
 	t.Parallel()

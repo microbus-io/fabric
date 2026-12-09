@@ -127,6 +127,12 @@ Two invariants keep the chain intact:
 - **Keep comments brief.** Default to a single short sentence. Do not restate what well-named identifiers already convey, and do not reference the current task, caller, or recent fix.
 - **Use `//` for short, single-paragraph comments.** Switch to `/* */` block comments only when the comment spans multiple paragraphs or contains an example.
 - **No trailing period on short one-liner inline comments.** A code-block comment that is a label or fragment (e.g. `// Locality-aware routing`) ends without a period. Godoc comments on declarations, and any comment that is a complete sentence, keep their terminal punctuation.
+- **Tests run on the transport their environment selects.** A test uses the short-circuit transport by default, or
+  NATS when `nats-server` runs separately and `MICROBUS_SHORT_CIRCUIT=0` disables the short-circuit transport, as CI
+  does. Write a test to pass on both wherever it can, rather than starting a NATS server of its own. A test that needs
+  a server it controls, such as one that shuts the server down, authenticates or counts its clients, or configures
+  accounts, may start one with `natsserver.NewServer` and point the transport at it through the environment, which
+  keeps it from running in parallel.
 
 ## Writing prose
 

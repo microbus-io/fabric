@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
-	"time"
 
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
@@ -30,7 +29,6 @@ import (
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
-	natsserver "github.com/nats-io/nats-server/v2/server"
 )
 
 func TestConnector_HostAndID(t *testing.T) {
@@ -80,45 +78,14 @@ func TestConnector_NonCanonicalHeaders(t *testing.T) {
 	assert.NoError(err)
 }
 
+
+// TestConnector_DefaultPortOmitted checks the host and URL that a handler sees for a default and a non-default port. It
+// runs on the transport that the environment selects.
 func TestConnector_DefaultPortOmitted(t *testing.T) {
 	t.Parallel()
-	exerciseDefaultPortOmitted(t, "default.port.omitted.connector")
-}
-
-func TestConnector_DefaultPortOmittedNATS(t *testing.T) {
-	// No parallel - the transport is pointed at the test's own NATS server through the environment
-	t.Chdir(t.TempDir())
-	srv, err := natsserver.NewServer(&natsserver.Options{
-		Host:   "127.0.0.1",
-		Port:   -1,
-		NoLog:  true,
-		NoSigs: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	go srv.Start()
-	t.Cleanup(func() {
-		srv.Shutdown()
-		srv.WaitForShutdown()
-	})
-	if !srv.ReadyForConnections(5 * time.Second) {
-		t.Fatal("NATS server did not become ready")
-	}
-	t.Setenv("MICROBUS_SHORT_CIRCUIT", "0")
-	t.Setenv("MICROBUS_NATS", srv.ClientURL())
-	t.Setenv("MICROBUS_NATS_USER", "")
-	t.Setenv("MICROBUS_NATS_PASSWORD", "")
-	t.Setenv("MICROBUS_NATS_TOKEN", "")
-	t.Setenv("MICROBUS_NATS_USER_JWT", "")
-	t.Setenv("MICROBUS_NATS_NKEY_SEED", "")
-	exerciseDefaultPortOmitted(t, "nats.default.port.omitted.connector")
-}
-
-// exerciseDefaultPortOmitted checks the host and URL that a handler sees for a default and a non-default port.
-func exerciseDefaultPortOmitted(t *testing.T, hostSuffix string) {
 	assert := testarossa.For(t)
 	ctx := t.Context()
+	hostSuffix := "default.port.omitted.connector"
 
 	alpha := New("alpha." + hostSuffix)
 	beta := New("beta." + hostSuffix)
