@@ -22,6 +22,8 @@ import (
 	"go/format"
 	"strings"
 	"time"
+
+	"github.com/microbus-io/fabric/cfg"
 )
 
 // intermediateModel is the tree handed to intermediate.txt. Unlike client.go, intermediate.go lives in
@@ -201,7 +203,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 		imports.addPaths(impMtr)
 	}
 	// A struct-valued config's getter/setter marshal JSON and its validator runs dv8;
-	// the validation rule on the raw string, if declared, can only be "json".
+	// the validation rule on the raw string, if declared, can only be "json" or "optional json".
 	// A named string type's validator runs dv8 on the converted value.
 	for _, c := range m.Configs {
 		if c.NamedString {
@@ -210,8 +212,14 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 			continue
 		}
 		if !c.Scalar {
-			if c.Validation != "" && c.Validation != "json" {
-				return nil, fmt.Errorf("config %s: validation of a struct-valued config must be `json`, not `%s`", c.Name, c.Validation)
+			rule := strings.TrimSpace(c.Validation)
+			if cfg.IsOptional(rule) {
+				rule = strings.TrimSpace(rule[len("optional"):])
+			}
+			if rule != "" && strings.ToLower(rule) != "json" {
+				return nil, fmt.Errorf(
+					"config %s: validation of a struct-valued config must be `json` or `optional json`, not `%s`",
+					c.Name, c.Validation)
 			}
 			imports.addPaths(impJSON)
 			imports.addPaths(impErrors)

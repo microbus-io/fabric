@@ -30,7 +30,13 @@ import (
 
 // Validate validates that the value matches the rule.
 // The rule itself is assumed to be valid. Float rules reject NaN and allow infinite values only without bounds.
+// An optional rule admits the empty value too.
 func Validate(rule string, value string) (ok bool) {
+	rule, optional := cutOptional(rule)
+	if optional && value == "" {
+		return true
+	}
+
 	// Type
 	typ, _ := normalizedType(rule)
 
@@ -193,6 +199,8 @@ Valid rules are:
 	email
 	json
 
+Any of them may be prefixed with optional, as in optional url, to admit the empty value too.
+
 Whereas the following types are synonymous:
 
 	str, string, text, (empty)
@@ -203,6 +211,7 @@ Whereas the following types are synonymous:
 */
 func checkRule(rule string) (ok bool) {
 	rule = strings.TrimSpace(rule)
+	rule, _ = cutOptional(rule)
 
 	// Type
 	typ, ok := normalizedType(rule)
@@ -258,6 +267,22 @@ func checkRule(rule string) (ok bool) {
 	default:
 		return false
 	}
+}
+
+// IsOptional returns whether the validation rule is prefixed with optional, which admits the empty value in addition to
+// the values that the rest of the rule admits.
+func IsOptional(rule string) bool {
+	_, optional := cutOptional(rule)
+	return optional
+}
+
+// cutOptional returns the rule without its optional prefix, and whether it had one.
+func cutOptional(rule string) (rest string, optional bool) {
+	word, rest, _ := strings.Cut(strings.TrimSpace(rule), " ")
+	if strings.ToLower(word) != "optional" {
+		return rule, false
+	}
+	return strings.TrimSpace(rest), true
 }
 
 // parseFiniteFloat parses a finite float64 bound.

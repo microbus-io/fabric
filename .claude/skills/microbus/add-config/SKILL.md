@@ -61,6 +61,8 @@ Validation rules can be any of the following:
 - `email`
 - `json`
 
+A rule that rejects the empty value, such as `url`, `int` or `json`, makes the config required: without a value or a default, the microservice fails to start. Prefix the rule with `optional`, as in `optional url` or `optional json`, when the config may be left empty; the empty value then passes the rule and skips the config's custom validation too. The getter of an `int`, `float`, `dur` or `bool` config reads an empty value as zero, so give it a range that excludes zero, as in `optional int [1,10]`, if the code must tell an empty value from a set one. The getter of a structured config reads an empty value as `{}`, to which its `dv8` defaults apply.
+
 #### Step 4: Declare the Config in `definition.go`
 
 Append the `define.Config` var to `myserviceapi/definition.go`. The godoc is the description from Step 3.

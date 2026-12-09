@@ -68,6 +68,19 @@ func TestCfg_ValidateValue(t *testing.T) {
 		"json", `[1,2,3,4]`,
 		"json", `5`,
 		"json", `"x"`,
+
+		"optional", "",
+		"optional str [a-z]+", "",
+		"optional bool", "",
+		"optional int [1,5]", "",
+		"optional int [1,5]", "3",
+		"Optional float (0,1)", "",
+		"optional dur [1s,1h]", "",
+		"optional set x|y|z", "",
+		"optional url", "",
+		"optional url", "https://example.com",
+		"OPTIONAL email", "",
+		"  optional   json  ", "",
 	}
 
 	bad := []string{
@@ -100,6 +113,13 @@ func TestCfg_ValidateValue(t *testing.T) {
 
 		"set x|y|z", "q",
 		"set x|y|z", "",
+
+		"optional str [a-z]+", "9",
+		"optional int [1,5]", "0",
+		"optional url", "xyz",
+		"optional url", " ",
+		"optional json", "[1,",
+		"str optional", "",
 
 		"url", "",
 		"url", "https:///path",
@@ -173,9 +193,37 @@ func TestCfg_CheckRule(t *testing.T) {
 
 		"json":          true,  // No spec
 		"json anything": false, // Spec not allowed
+
+		"optional":              true, // A string
+		"optional url":          true,
+		"OPTIONAL int [1,5]":    true,
+		"  optional   json":     true,
+		"optional set x|y":      true,
+		"optional set":          false, // No set
+		"optional int [1,x]":    false, // Bad range
+		"optional bogus":        false, // Unknown type
+		"optional optional url": false, // One prefix only
 	}
 	for r, ok := range checks {
 		assert.Equal(ok, checkRule(r), "%v", r)
+	}
+}
+
+func TestCfg_IsOptional(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	checks := map[string]bool{
+		"":                false,
+		"url":             false,
+		"optional":        true,
+		"optional url":    true,
+		" Optional  json": true,
+		"str optional":    false,
+		"optionally":      false,
+	}
+	for rule, optional := range checks {
+		assert.Equal(optional, IsOptional(rule), "%v", rule)
 	}
 }
 

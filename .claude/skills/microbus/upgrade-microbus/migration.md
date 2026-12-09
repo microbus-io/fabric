@@ -51,6 +51,8 @@ first argument (27).
 Seven configs of the HTTP ingress and the bearer token carry named string types, which their getters return and
 their setters take (28).
 A microservice reads its config files as the configurator does (29).
+A config file's `Name: ""` sets an empty value rather than removing the entry, and a validation rule may be prefixed
+with `optional` (30).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -968,11 +970,25 @@ both. Tell the user what changes for a value that a microservice reads from such
 
 - **A list or a mapping value** is read as JSON text, as the configurator serves it. It used to make the microservice
   skip the whole file.
-- **An empty value**, written as nothing, `~` or `null`, lets a value set for a broader domain, or the config's
-  default, apply. It used to set the config to the empty string.
+- **A null**, written as nothing, `~` or `null`, lets a value set for a broader domain, or the config's default,
+  apply. It used to set the config to the empty string. An empty string, written as `""`, still sets the empty value.
 - **A domain key** is matched regardless of its case and surrounding spaces, as the configurator matches it. A file
   that writes one domain two ways, such as `example.com` and `EXAMPLE.COM`, or one property name two ways within a
   domain, is now an error.
 - **A file that cannot be read, does not parse, or holds a second YAML document that is not empty** fails the startup of
   a microservice that defines configs, and of the configurator, naming the file. Both used to log it and go on without
   it, and a second YAML document was ignored. A microservice that defines no configs no longer reads config files.
+
+### 30. Tell the User About Empty Config Values and Optional Rules
+
+Nothing needs editing. Tell the user:
+
+- **`Name: ""` sets an empty value.** In a config file that the configurator serves, `Name: ""` or `Name: ''` used to
+  remove the entry, so that a value set for a broader domain, or the config's default, applied. It now sets the
+  config to the empty string, which a validation rule that rejects the empty value refuses: the microservice fails to
+  start, or keeps its current values on a refresh. Write `Name:`, `Name: ~` or `Name: null` to remove an entry. Check
+  the project's config files, and the production `config.yaml`, which lives outside the repository.
+- **A validation rule may be prefixed with `optional`**, as in `optional url`, to admit the empty value beside the
+  values the rule admits; the empty value then skips the config's custom validation too. A config whose rule rejects
+  the empty value, such as `url`, `int` or `json`, is required, and fails to start without a value. The getter of an
+  `int`, `float`, `dur` or `bool` config reads the empty value as zero, and that of a structured config as `{}`.

@@ -368,6 +368,49 @@ func TestConnector_ValidatorSetConfig(t *testing.T) {
 	con.initErr = nil // Clear the captured init error
 }
 
+func TestConnector_OptionalConfig(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// An optional config starts empty, without its custom validator being asked about the empty value
+	var asked atomic.Int32
+	con := New("optional.config.connector")
+	err := con.DefineConfig("Endpoint",
+		cfg.Validation("optional url"),
+		cfg.Validator(func(ctx context.Context, value string) error {
+			asked.Add(1)
+			if strings.HasPrefix(value, "http://") {
+				return errors.New("insecure")
+			}
+			return nil
+		}),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(ctx)
+	assert.Expect(
+		con.Config("Endpoint"), "",
+		asked.Load(), int32(0),
+	)
+
+	// A value that is set must pass the rule and the validator, and can be emptied again
+	err = con.SetConfig("Endpoint", "https://example.com")
+	assert.NoError(err)
+	assert.Equal(int32(1), asked.Load())
+	err = con.SetConfig("Endpoint", "not a url")
+	assert.Error(err)
+	err = con.SetConfig("Endpoint", "http://example.com")
+	assert.Error(err)
+	con.initErr = nil // Clear the captured init error
+	err = con.SetConfig("Endpoint", "")
+	assert.NoError(err)
+	assert.Equal("", con.Config("Endpoint"))
+}
+
 func TestConnector_SetConfigRedactsSecretValidation(t *testing.T) {
 	t.Parallel()
 	const secret = "fixture-secret-value"
@@ -597,6 +640,8 @@ func TestConnector_ReadFromFile(t *testing.T) {
 	assert.NoError(err)
 	err = con.DefineConfig("Emptied", cfg.DefaultValue("Default"))
 	assert.NoError(err)
+	err = con.DefineConfig("Explicit", cfg.DefaultValue("Default"))
+	assert.NoError(err)
 
 	err = con.Startup(ctx)
 	assert.NoError(err)
@@ -612,7 +657,8 @@ func TestConnector_ReadFromFile(t *testing.T) {
 		con.Config("Undefined"), "",
 		con.Config("List"), "[1,2]", // A list is JSON text, as the configurator serves it
 		con.Config("Capitals"), "Domain", // A domain key in capitals is lowercased
-		con.Config("Emptied"), "Default", // An empty value falls back to the default
+		con.Config("Emptied"), "Default", // A null falls back to the default
+		con.Config("Explicit"), "", // An empty string is a value
 	)
 }
 

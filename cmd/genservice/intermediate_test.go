@@ -94,3 +94,40 @@ func TestGoDuration(t *testing.T) {
 		assert.Equal(expected, goDuration(s), s)
 	}
 }
+
+// TestEmitIntermediateStructConfigRule pins the validation rules that a struct config may declare.
+func TestEmitIntermediateStructConfigRule(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	rules := map[string]bool{
+		"":                   true,
+		"json":               true,
+		"JSON":               true,
+		"optional json":      true,
+		"OPTIONAL  json":     true,
+		"url":                false,
+		"optional url":       false,
+		"optional\tjson":     false, // The runtime refuses it too
+		"optional j\u017fon": false,
+		"optional":           true, // The validator decodes a value that is not empty, as with no rule
+	}
+	for rule, ok := range rules {
+		dir := writeAPIFiles(t, map[string]string{
+			"definition.go": apiHeader() +
+				"var Policy = define.Config{Name: \"Policy\", Value: PolicyValue{}, Validation: `" + rule + "`}\n\n" +
+				"type PolicyValue struct {\n\tLimit int `json:\"limit,omitzero\"`\n}\n",
+		})
+		svc, err := parseService(dir)
+		if !assert.NoError(err, rule) {
+			continue
+		}
+		_, err = emitIntermediate(svc, "svc", "my.service/svcapi", "my.service/resources", "",
+			func(string) (*service, error) { return nil, nil })
+		if ok {
+			assert.NoError(err, rule)
+		} else if assert.Error(err, rule) {
+			assert.Contains(err.Error(), "must be `json` or `optional json`", rule)
+		}
+	}
+}

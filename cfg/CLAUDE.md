@@ -28,4 +28,13 @@ no value. The configurator needs the difference: an emptied file is a newer load
 file at all is no load. A nil store answers `Value` and `Values` as an empty one, so the connector need not tell them
 apart. A config file holds one YAML document; a second one is an error, rather than being ignored, since its values
 would otherwise be silently lost, unless it is empty, as in a file that ends in `---`. A null, written as nothing, `~`
-or `null`, is an empty value, as the connector read it before the store; the text `null` is quoted.
+or `null`, removes the entry, so that a broader domain or the default applies, while an empty string, written as `""`,
+sets the empty value: YAML tells them apart by tag, so a file can both clear an override and set an empty value.
+
+### The `optional` prefix
+
+A rule prefixed with `optional` admits the empty value beside the values the rest of the rule admits, and the connector
+does not ask the config's custom validator about it, since a struct or named string config's validator would reject it.
+It is a prefix because a suffix would collide with the regular expression of `str` and the members of `set`, and it
+applies to every rule, for one form to remember. The empty value reads as zero through the getter of an `int`, `float`,
+`dur` or `bool` config, and as `{}` through that of a struct config, whose `dv8` defaults then apply.

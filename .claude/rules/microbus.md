@@ -212,7 +212,9 @@ applicable, a `signature`. The YAML is self-describing; the non-obvious decode r
   informational since state is untyped JSON.
 - **`configs`**: `secret` (never logged), `callback` (`OnChanged` fires on change), `default`, and `validation`:
   `str <regexp>`, `bool`, `int [0,60]`, `float [0.0,1.0)`, `dur (0s,24h]`, `set Red|Green|Blue`, `url`, `email`,
-  `json`. Range brackets: `[` inclusive, `(` exclusive; omit a bound for open-ended (`int [1,]`, `dur [,24h]`).
+  `json`. Range brackets: `[` inclusive, `(` exclusive; omit a bound for open-ended (`int [1,]`, `dur [,24h]`). A rule
+  prefixed with `optional` (`optional url`) also admits the empty value; without it, a rule that rejects the empty
+  value makes the config required.
 - **`metrics`**: `kind` is `counter`/`gauge`/`histogram`; `buckets` are histogram boundaries; `otelName` is the
   OpenTelemetry name; `observable` metrics are measured just-in-time. The `otelName` of a counter carries **no**
   `_total` suffix - that suffix is a Prometheus convention the scrape exporter appends at the `/metrics` boundary

@@ -257,6 +257,39 @@ x.example:
 	assert.Expect(value, "null", ok, true)
 }
 
+func TestConfigStore_EmptyStringIsAValue(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	s, err := LoadConfigStore([]byte(`
+all:
+  Double: all
+  Single: all
+x.example:
+  Double: ""
+  Single: ''
+`))
+	if !assert.NoError(err) {
+		return
+	}
+	for _, name := range []string{"Double", "Single"} {
+		value, ok := s.Value("x.example", name)
+		assert.Expect(value, "", ok, true)
+	}
+	value, ok := s.Value("y.example", "Double")
+	assert.Expect(value, "all", ok, true)
+
+	// A later file's null removes the empty value of an earlier one
+	err = s.load([]byte(`
+x.example:
+  Double:
+`))
+	if assert.NoError(err) {
+		value, ok = s.Value("x.example", "Double")
+		assert.Expect(value, "all", ok, true)
+	}
+}
+
 func TestConfigStore_LoadRejectsKeysWrittenTwoWays(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

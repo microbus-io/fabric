@@ -235,7 +235,9 @@ the scalar getters swallow parse errors), and runs `dv8.Validate` over the resul
 a `cfg.Validator` closure that unmarshals the raw string into the carrier type and runs `dv8.Validate`, so the
 connector rejects a value that is not a `RetryPolicy` (or that fails its dv8 tags or custom `Validate` method)
 before it is committed - the getter can therefore keep swallowing errors, because an invalid value never reaches
-it. A struct config's declared `Validation` may only be `json` (or empty); emitIntermediate rejects anything else.
+it. A struct config's declared `Validation` may only be `json` or `optional json` (or empty); emitIntermediate rejects
+anything else. The empty value of an `optional json` config fails to decode and leaves the zero struct, which `dv8`
+fills, so the getter reads it as `{}`.
 The struct type must live in the api package (it is named from `definition.go`, which is in the api package, so it
 cannot live in the service package without an import cycle) - which is exactly what lets a test in the service
 package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json` + `errors` + `dv8` are added to

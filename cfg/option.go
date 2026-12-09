@@ -62,6 +62,10 @@ Valid rules are:
 	email
 	json
 
+Any of them may be prefixed with optional, as in optional url, to admit the empty value too, which then skips the
+custom validator as well. Without the prefix, a rule that rejects the empty value makes the config required. The
+getter of an int, float, dur or bool config reads the empty value as zero, and that of a struct config as {}.
+
 Whereas the following types are synonymous:
 
 	str, string, text, (empty)

@@ -102,6 +102,9 @@ func (c *Connector) refuseInsecureSecrets(secure bool) error {
 // and validator function, if set. It must be called without holding configLock because
 // the validator function may execute user code.
 func (c *Connector) validateConfigValue(ctx context.Context, config *cfg.Config, value string) error {
+	if value == "" && cfg.IsOptional(config.Validation) {
+		return nil // The custom validator is not asked about the empty value of an optional config
+	}
 	if !cfg.Validate(config.Validation, value) {
 		return errors.New("value doesn't validate against rule '%s'", config.Validation)
 	}

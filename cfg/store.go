@@ -63,8 +63,8 @@ func NewConfigStore(values map[string]map[string]string) *ConfigStore {
 }
 
 // LoadConfigStore creates a store from the YAML of a config file. A value that is not a string, such as a list or a
-// mapping, is stored as JSON text, and an empty value, written as nothing, ~ or null, is left out, so that a broader
-// domain or the default applies.
+// mapping, is stored as JSON text. A null, written as nothing, ~ or null, is left out, so that a broader domain or the
+// default applies, while an empty string, written as "", sets the empty value.
 // Domains are trimmed and lowercased, and property names trimmed; a domain written two ways, such as example.com and
 // EXAMPLE.COM, or a property name written two ways within a domain, is an error.
 func LoadConfigStore(data []byte) (*ConfigStore, error) {
@@ -78,7 +78,7 @@ func LoadConfigStore(data []byte) (*ConfigStore, error) {
 
 // ReadConfigStore creates a store from the config files that apply to a directory: config.yaml and then
 // config.local.yaml, in each directory from the root down to dir, a later file overriding the values of an earlier
-// one, and an empty value removing one. It returns nil if no config file applies to the directory, and an error naming
+// one, and a null removing one. It returns nil if no config file applies to the directory, and an error naming
 // every file that cannot be read or does not parse.
 func ReadConfigStore(dir string) (*ConfigStore, error) {
 	s := &ConfigStore{values: map[string]map[string]string{}}
@@ -160,11 +160,11 @@ func (s *ConfigStore) load(data []byte) error {
 				return errors.New("property '%s' of domain '%s' is written both as '%s' and as '%s'", name, domain, other, writtenName)
 			}
 			namesAsWritten[name] = writtenName
-			value, err := stringifyNode(node)
+			value, null, err := stringifyNode(node)
 			if err != nil {
 				return errors.Trace(err, "domain", domain, "name", name)
 			}
-			if value == "" {
+			if null {
 				delete(loaded[domain], name)
 			} else {
 				loaded[domain][name] = value
@@ -176,30 +176,30 @@ func (s *ConfigStore) load(data []byte) error {
 }
 
 // stringifyNode converts a YAML value node to its string form: a scalar keeps its text as written, and a mapping or
-// a sequence is canonicalized to JSON text.
-func stringifyNode(node yaml.Node) (string, error) {
+// a sequence is canonicalized to JSON text. It reports a null rather than converting it.
+func stringifyNode(node yaml.Node) (value string, null bool, err error) {
 	if node.Kind == yaml.ScalarNode {
 		if node.ShortTag() == "!!null" {
-			return "", nil
+			return "", true, nil
 		}
-		return node.Value, nil
+		return node.Value, false, nil
 	}
 	var v any
-	err := node.Decode(&v)
+	err = node.Decode(&v)
 	if err != nil {
-		return "", errors.Trace(err)
+		return "", false, errors.Trace(err)
 	}
 	switch v := v.(type) {
 	case nil:
-		return "", nil
+		return "", true, nil
 	case string:
-		return v, nil
+		return v, false, nil
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
-		return "", errors.Trace(err)
+		return "", false, errors.Trace(err)
 	}
-	return string(b), nil
+	return string(b), false, nil
 }
 
 // emptyDocument returns whether a YAML document holds nothing, or only a null.
