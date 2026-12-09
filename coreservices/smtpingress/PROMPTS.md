@@ -2,25 +2,23 @@
 
 Create a core microservice at hostname `smtp.ingress.core` that listens for incoming SMTP email and fires an `OnIncomingEmail` outbound event for each received message.
 
-The service embeds a `go-guerrilla` SMTP daemon (`github.com/phires/go-guerrilla`) and a mutex to serialize restarts. The daemon is started in `OnStartup` and shut down in `OnShutdown`. All five config callbacks restart the daemon via a synchronized `restartDaemon` helper that calls `stopDaemon` then `startDaemon` while holding the mutex.
+The service serves SMTP with `github.com/emersion/go-smtp`, and holds the server, a `sync.WaitGroup` for its `Serve` goroutine, and a mutex that serializes starts and stops. `OnStartup` starts the server and `OnShutdown` stops it. All five config callbacks restart it via a `restartServer` helper that calls `stopServer` then `startServer` while holding the mutex.
 
-The daemon's Logrus output is diverted to the Microbus logger via a `logHook` (implementing `logrus.Hook`) that bridges all six logrus levels to the appropriate `svc.Log*` calls, mapping logrus fields to `slog` name=value pairs.
+`startServer` does nothing when `Enabled` is false. Otherwise it opens the listener itself with `net.Listen("tcp", ":"+port)`, so a port in use is returned as an error, wraps it in `netutil.LimitListener` with `MaxClients`, and runs `Server.Serve` on a goroutine of its own. The server gets a new backend each time, holding a channel of `Workers` slots that limits the messages processed at once, and the size limit. Set the server's `Domain` to the host name, `MaxMessageBytes` to `MaxSize` megabytes plus one byte (go-smtp refuses a message of exactly its limit, and reads 0 as no limit), `MaxRecipients` to 100, `ReadTimeout` and `WriteTimeout` to 30 seconds, and an `ErrorLog` that logs each error as a warning. The backend counts the messages being received or processed, from `DATA` on, and refuses new ones once it is draining. `stopServer` closes the listener the service owns, drains the backend for no longer than 30 seconds or half of what remains of its context, then calls `Server.Close` to close every connection, idle ones included, and waits for `Serve` to return. Do not use `Server.Shutdown`, which waits for idle connections and makes a later `Close` a no-op.
 
-Register a custom backend processor named `"MessageProcessor"` that intercepts each `TaskSaveMail` event. In the processor, create an OpenTelemetry root span using `svc.StartSpan(svc.Lifetime(), ":"+port, trc.Server())`. Parse the raw email with `letters.ParseEmail` (`github.com/go-letters/letters`), log the message ID and date, then multicast `OnIncomingEmail` to all subscribers. Reply with a fixed `554 5.6.0` when the message cannot be parsed and a fixed `451 4.3.0` when any subscriber returns an error or the processor panics, never with the error text; no responses at all still accepts the message. Only attach request attributes to the span in `LOCAL` deployment or on error. Force-trace on error.
+The session records the sender and recipients. `Mail` refuses every message with go-smtp's `ErrDataTooLarge` (`552 5.3.4`) when `MaxSize` is 0. `Data` reads the message, takes a worker slot, creates an OpenTelemetry root span using `svc.StartSpan(svc.Lifetime(), ":"+port, trc.Server())`, prepends `Delivered-To` (the user of the first recipient at the host name) and `Received` (the client IP, the recipient's domain, `ESMTP` or `ESMTPS`, the time) headers, parses the message with `letters.ParseEmail` (`github.com/go-letters/letters`), logs the message ID and date, and multicasts `OnIncomingEmail` to all subscribers. It records the request duration and size histograms. It replies with a fixed `554 5.6.0` `*smtp.SMTPError` when the message cannot be parsed and a fixed `451 4.3.0` when any subscriber returns an error or the processing panics, never with the error text; no responses at all still accepts the message. Only attach the subject, sender and client IP to the span in `LOCAL` deployment or on error. Force-trace on error.
 
 The `Email` type in `smtpingressapi` is a type alias for `letters.Email` (the parsed email struct from the `go-letters/letters` library).
 
-Before starting the daemon, format each of go-guerrilla's shared `response.Canned` replies once by calling `String()` on every field, guarded by a package-level `sync.Once`. The library caches a reply's text on first use without synchronization, so concurrent first replies would otherwise race.
+TLS is enabled with `STARTTLS` if both `smtpingress-<port>-cert.pem` and `smtpingress-<port>-key.pem` exist in the current working directory, loaded into the server's `TLSConfig` when the server starts.
 
-TLS is enabled automatically if both `smtpingress-<port>-cert.pem` and `smtpingress-<port>-key.pem` exist in the current working directory. The `AllowedHosts` is `["."]` (accept mail for any domain). The backend pipeline is `"HeadersParser|Header|MessageProcessor"`.
-
-Config properties (all with `callback: true`, all restart the daemon on change):
+Config properties (all with `callback: true`, all restart the server on change):
 
 - `Port` - TCP port to listen on, default `25`, range `[1, 65535]`
 - `Enabled` - whether the server starts, default `true`
-- `MaxSize` - maximum message size in megabytes, default `10`, range `[0, 1024]`
+- `MaxSize` - maximum message size in megabytes, default `10`, range `[0, 1024]`; 0 accepts no message
 - `MaxClients` - maximum concurrent client connections, default `128`, range `[1, 1024]`
-- `Workers` - number of backend save workers, default `8`, range `[1, 1024]`
+- `Workers` - number of messages processed at once, default `8`, range `[1, 1024]`
 
 Outbound event:
 

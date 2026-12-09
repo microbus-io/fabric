@@ -233,6 +233,13 @@ These need no edit, but can change what a project sees at runtime:
   times out; the framework never sends one. A microservice on an earlier release cannot read a response to `HEAD`
   from a microservice on this one, so rebuild every microservice and redeploy them together, rather than rolling the
   release out across mixed versions.
+- **The SMTP ingress runs on go-smtp.** `smtp.ingress.core` replaces go-guerrilla with `emersion/go-smtp`, with the
+  same configs, replies and `OnIncomingEmail` event. A port in use now fails its startup, or the config change, with an
+  error, where it could crash the process, and two SMTP ingresses in one process no longer share their mail. A
+  `MaxSize` of 0 now refuses every message, where it meant the default of 10 MB. Stopping it, on shutdown or a config
+  change, closes idle connections rather than waiting for them. The `Received` header it prepends no longer carries an
+  `id`, and names the protocol `ESMTP` even for a client that greeted with `HELO`. It advertises `CHUNKING`, and
+  go-guerrilla's log lines are replaced by warnings for the errors of the SMTP server.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 

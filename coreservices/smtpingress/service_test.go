@@ -19,12 +19,15 @@ package smtpingress
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/smtp"
 	"net/textproto"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
@@ -34,19 +37,171 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// Each config callback restarts the SMTP daemon on its configured port.
-// These placeholders keep the boilerplate generator from scaffolding tests for them.
+// freePort returns a TCP port that is free at the time of the call.
+func freePort(t *testing.T) int {
+	listener, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+// sendMail sends a small message to the SMTP server on the port.
+func sendMail(port int, subject string) error {
+	msg := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: " + subject + "\r\n\r\nHello\r\n"
+	return smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+		"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+}
 
 func TestSMTPIngress_OnChangedPort(t *testing.T) { // MARKER: Port
-	t.Skip("requires an SMTP daemon")
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	svc.SetPort(freePort(t))
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// A port in use is an error of the change, not a crash of the process
+	inUse, err := net.Listen("tcp", ":0")
+	if !assert.NoError(err) {
+		return
+	}
+	defer inUse.Close()
+	err = svc.SetPort(inUse.Addr().(*net.TCPAddr).Port)
+	assert.Error(err)
+
+	port := freePort(t)
+	err = svc.SetPort(port)
+	if assert.NoError(err) {
+		assert.NoError(sendMail(port, "Moved"))
+	}
+}
+
+func TestSMTPIngress_PortInUseAtStartup(t *testing.T) { // MARKER: Port
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	inUse, err := net.Listen("tcp", ":0")
+	if !assert.NoError(err) {
+		return
+	}
+	defer inUse.Close()
+	svc := NewService()
+	svc.SetPort(inUse.Addr().(*net.TCPAddr).Port)
+	app := application.New()
+	app.Add(svc)
+	// The application retries a failed startup until its context ends
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	err = app.Startup(ctx)
+	if !assert.Error(err) {
+		app.Shutdown(t.Context())
+	}
 }
 
 func TestSMTPIngress_OnChangedEnabled(t *testing.T) { // MARKER: Enabled
-	t.Skip("requires an SMTP daemon")
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	svc.SetEnabled(false)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	assert.Error(sendMail(port, "Disabled"))
+	err := svc.SetEnabled(true)
+	if assert.NoError(err) {
+		assert.NoError(sendMail(port, "Enabled"))
+	}
+}
+
+func TestSMTPIngress_ShutdownClosesIdleConnection(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
+	if !assert.NoError(err) {
+		return
+	}
+	defer conn.Close()
+	if !assert.NoError(conn.SetReadDeadline(time.Now().Add(time.Second))) {
+		return
+	}
+	client := textproto.NewConn(conn)
+	if _, _, err := client.ReadResponse(220); !assert.NoError(err) {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if !assert.NoError(svc.OnShutdown(ctx)) {
+		return
+	}
+	if !assert.NoError(conn.SetReadDeadline(time.Now().Add(time.Second))) {
+		return
+	}
+	if _, err := io.Copy(io.Discard, client.R); err != nil {
+		t.Fatalf("SMTP connection did not close after shutdown: %v", err)
+	}
 }
 
 func TestSMTPIngress_OnChangedMaxSize(t *testing.T) { // MARKER: MaxSize
-	t.Skip("requires an SMTP daemon")
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	err := svc.SetMaxSize(1)
+	if assert.NoError(err) {
+		t.Run("accepts_message_at_limit", func(t *testing.T) {
+			const headers = "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: At limit\r\n\r\n"
+			const line = "0123456789\r\n"
+			const bodySize = (1 << 20) - len(headers) - len("\r\n")
+			body := strings.Repeat(line, bodySize/len(line)) + strings.Repeat("x", bodySize%len(line)) + "\r\n"
+			err := smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+				"sender@example.com", []string{"rcpt@example.com"}, []byte(headers+body))
+			testarossa.For(t).NoError(err)
+		})
+
+		// A message over the limit is refused permanently
+		large := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Large\r\n\r\n" +
+			strings.Repeat("0123456789\r\n", 120000)
+		err = smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(large))
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(552, reply.Code)
+		}
+		assert.NoError(sendMail(port, "Small"))
+	}
+
+	// A limit of 0 refuses every message
+	err = svc.SetMaxSize(0)
+	if assert.NoError(err) {
+		err = sendMail(port, "Empty")
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(552, reply.Code)
+		}
+	}
 }
 
 func TestSMTPIngress_OnChangedMaxClients(t *testing.T) { // MARKER: MaxClients
@@ -57,38 +212,189 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 	t.Skip("requires an SMTP daemon")
 }
 
-// TestSMTPIngress_RestartAgainstShutdown pins that a config callback that runs after OnShutdown does not start the
-// daemon again, and that stopping without a daemon does not panic.
-func TestSMTPIngress_RestartAgainstShutdown(t *testing.T) {
-	// No parallel - go-guerrilla registers the processor process-wide
-	ctx := t.Context()
+func TestSMTPIngress_IdleClientDoesNotHoldStop(t *testing.T) {
+	t.Parallel()
 	assert := testarossa.For(t)
 
-	listener, err := net.Listen("tcp", ":0")
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// dialIdle connects a client that reads the greeting and then stays idle
+	dialIdle := func() *textproto.Conn {
+		conn, err := textproto.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if !assert.NoError(err) {
+			return nil
+		}
+		_, _, err = conn.ReadResponse(220)
+		assert.NoError(err)
+		return conn
+	}
+	// closedByServer reports whether the server closed the connection
+	closedByServer := func(conn *textproto.Conn) bool {
+		for range 2 {
+			_, err := conn.ReadLine()
+			if err != nil {
+				return true
+			}
+		}
+		return false
+	}
+
+	// A restart closes the idle connection rather than waiting for it
+	idle := dialIdle()
+	if idle == nil {
+		return
+	}
+	defer idle.Close()
+	start := time.Now()
+	err := svc.SetMaxSize(5)
+	assert.NoError(err)
+	assert.True(time.Since(start) < 5*time.Second, time.Since(start))
+	assert.True(closedByServer(idle))
+	assert.NoError(sendMail(port, "After restart"))
+
+	// So does a shutdown
+	idle = dialIdle()
+	if idle == nil {
+		return
+	}
+	defer idle.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	start = time.Now()
+	err = svc.Shutdown(ctx)
+	assert.NoError(err)
+	assert.True(time.Since(start) < 5*time.Second, time.Since(start))
+	assert.True(closedByServer(idle))
+}
+
+func TestSMTPIngress_StopRightAfterStart(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// Each change stops a server that may not have started serving yet
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 50 {
+			err := svc.SetMaxSize(1 + i%5)
+			assert.NoError(err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stopping a server that just started hangs")
+	}
+	assert.NoError(sendMail(port, "After restarts"))
+}
+
+func TestSMTPIngress_RecipientLimit(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(port))
 	if !assert.NoError(err) {
 		return
 	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
+	defer client.Close()
+	err = client.Mail("sender@example.com")
+	assert.NoError(err)
+	for i := range maxRecipients {
+		err = client.Rcpt(fmt.Sprintf("rcpt%d@example.com", i))
+		assert.NoError(err)
+	}
+	err = client.Rcpt("one.too.many@example.com")
+	var reply *textproto.Error
+	if assert.True(errors.As(err, &reply), err) {
+		assert.Equal(452, reply.Code)
+	}
+}
+
+// TestSMTPIngress_RestartAgainstShutdown pins that a config callback that runs after OnShutdown does not start the
+// server again, and that stopping without a server does not panic.
+func TestSMTPIngress_RestartAgainstShutdown(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
 
 	svc := NewService()
-	svc.SetPort(port)
-	err = svc.Startup(ctx)
+	svc.SetPort(freePort(t))
+	err := svc.Startup(ctx)
 	if !assert.NoError(err) {
 		return
 	}
 	err = svc.Shutdown(ctx)
 	assert.NoError(err)
-	assert.Nil(svc.daemon)
+	assert.Nil(svc.server)
 
-	// A callback after OnShutdown does not start the daemon
+	// A callback after OnShutdown does not start the server
 	err = svc.OnChangedPort(ctx)
 	assert.NoError(err)
-	assert.Nil(svc.daemon)
+	assert.Nil(svc.server)
 
-	// Stopping without a daemon does nothing
+	// Stopping without a server does nothing
 	err = svc.OnShutdown(ctx)
 	assert.NoError(err)
+}
+
+func TestSMTPIngress_TwoIngressesInOneProcess(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	// Each SMTP ingress processes its own mail, which keeps working after the other shuts down
+	portA := freePort(t)
+	portB := freePort(t)
+	svcA := NewService()
+	svcA.SetPort(portA)
+	svcB := NewService()
+	svcB.SetPort(portB)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svcA, svcB, tester)
+	app.RunInTest(t)
+
+	var mux sync.Mutex
+	subjects := map[string]bool{}
+	unsub, err := smtpingressapi.NewHook(tester).WithOptions(sub.Queue("TwoIngresses")).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			mux.Lock()
+			subjects[email.Headers.Subject] = true
+			mux.Unlock()
+			return nil
+		},
+	)
+	if assert.NoError(err) {
+		defer unsub()
+	}
+	assert.NoError(sendMail(portA, "To A"))
+	err = svcA.Shutdown(ctx)
+	assert.NoError(err)
+	assert.NoError(sendMail(portB, "To B"))
+
+	mux.Lock()
+	defer mux.Unlock()
+	assert.True(subjects["To A"])
+	assert.True(subjects["To B"])
 }
 
 func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail

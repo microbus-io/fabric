@@ -18,48 +18,26 @@ package smtpingress
 
 import (
 	"context"
-	"io"
+	"crypto/tls"
+	"fmt"
+	"net"
 	"os"
-	"reflect"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/go-letters/letters"
+	"github.com/emersion/go-smtp"
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
-	"github.com/microbus-io/fabric/trc"
-	"github.com/phires/go-guerrilla"
-	"github.com/phires/go-guerrilla/backends"
-	glog "github.com/phires/go-guerrilla/log"
-	"github.com/phires/go-guerrilla/mail"
-	"github.com/phires/go-guerrilla/response"
-	"github.com/sirupsen/logrus"
+	"golang.org/x/net/netutil"
 )
 
-const processorName = "MessageProcessor"
-
-// SMTP replies to a message that is not accepted. They carry no internal detail.
 const (
-	replyUnparseable      = "554 5.6.0 Error: message could not be parsed"
-	replyTemporaryFailure = "451 4.3.0 Error: temporary failure, try again later"
+	// connTimeout bounds each read and write of a connection.
+	connTimeout = 30 * time.Second
+	// maxRecipients is the most recipients a message may have, the limit of RFC 5321 that go-guerrilla enforced.
+	maxRecipients = 100
 )
-
-var warmRepliesOnce sync.Once
-
-// warmReplies formats each of the SMTP daemon's shared canned replies once, before any daemon serves.
-func warmReplies() {
-	warmRepliesOnce.Do(func() {
-		canned := reflect.ValueOf(&response.Canned).Elem()
-		for i := range canned.NumField() {
-			r, ok := canned.Field(i).Interface().(*response.Response)
-			if ok && r != nil {
-				_ = r.String()
-			}
-		}
-	})
-}
 
 /*
 Service implements the smtp.ingress.core microservice.
@@ -69,9 +47,12 @@ The SMTP ingress microservice listens for incoming emails and fires correspondin
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
-	daemon  *guerrilla.Daemon
-	stopped bool
-	mux     sync.Mutex
+	server   *smtp.Server
+	listener net.Listener
+	backend  *backend
+	serving  sync.WaitGroup
+	stopped  bool
+	mux      sync.Mutex
 }
 
 // OnStartup is called when the microservice is started up.
@@ -79,7 +60,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
 	svc.stopped = false
-	err = svc.startDaemon(ctx)
+	err = svc.startServer(ctx)
 	return errors.Trace(err)
 }
 
@@ -88,210 +69,128 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
 	svc.stopped = true
-	svc.stopDaemon(ctx)
+	svc.stopServer(ctx)
 	return nil
 }
 
-// configDaemon builds the config of the email daemon.
-func (svc *Service) configDaemon(_ context.Context) (*guerrilla.AppConfig, error) {
-	port := strconv.Itoa(svc.Port())
-	certFile := "smtpingress-" + port + "-cert.pem"
-	keyFile := "smtpingress-" + port + "-key.pem"
-	secure := true
-	if _, err := os.Stat(certFile); os.IsNotExist(err) {
-		secure = false
+// startServer listens on the port and starts serving SMTP on it, unless the server is disabled.
+func (svc *Service) startServer(_ context.Context) (err error) {
+	if !svc.Enabled() {
+		return nil
 	}
-	if _, err := os.Stat(keyFile); os.IsNotExist(err) {
-		secure = false
-	}
-
-	// See https://github.com/phires/go-guerrilla/wiki/API-&-Using-as-a-package
-	serverCfg := guerrilla.ServerConfig{
-		ListenInterface: ":" + port,
-		IsEnabled:       svc.Enabled(),
-		MaxSize:         int64(svc.MaxSize()) << 20,
-		MaxClients:      svc.MaxClients(),
-	}
-	if secure {
-		serverCfg.TLS = guerrilla.ServerTLSConfig{
-			PublicKeyFile:  certFile,
-			PrivateKeyFile: keyFile,
-			StartTLSOn:     true,
-		}
-	}
-	cfg := &guerrilla.AppConfig{
-		LogFile:      glog.OutputOff.String(),
-		LogLevel:     "fail",        // Hack to prevent Guerilla from creating its own logger
-		AllowedHosts: []string{"."}, // All hosts
-		Servers:      []guerrilla.ServerConfig{serverCfg},
-		BackendConfig: backends.BackendConfig{
-			"save_workers_size": svc.Workers(),
-			"save_process":      "HeadersParser|Header|" + processorName,
-		},
-	}
-	return cfg, nil
-}
-
-// startDaemon starts the email daemon.
-func (svc *Service) startDaemon(ctx context.Context) (err error) {
-	warmReplies()
-	cfg, err := svc.configDaemon(ctx)
+	tlsConfig, err := svc.tlsConfig()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	hook := logHook{svc: svc}
-	svc.daemon = &guerrilla.Daemon{
-		Config: cfg,
-		Logger: &glog.HookedLogger{
-			Logger: &logrus.Logger{
-				Out:       io.Discard,
-				Formatter: new(logrus.JSONFormatter),
-				Hooks: logrus.LevelHooks{
-					logrus.DebugLevel: []logrus.Hook{hook},
-					logrus.InfoLevel:  []logrus.Hook{hook},
-					logrus.WarnLevel:  []logrus.Hook{hook},
-					logrus.ErrorLevel: []logrus.Hook{hook},
-					logrus.FatalLevel: []logrus.Hook{hook},
-					logrus.PanicLevel: []logrus.Hook{hook},
-				},
-				Level: logrus.DebugLevel,
-			},
-		},
-	}
-
-	svc.daemon.AddProcessor(processorName, func() backends.Decorator {
-		return func(p backends.Processor) backends.Processor {
-			return backends.ProcessWith(
-				func(e *mail.Envelope, task backends.SelectTask) (res backends.Result, err error) {
-					// OpenTelemetry: create the root span
-					ctx, span := svc.StartSpan(svc.Lifetime(), ":"+strconv.Itoa(svc.Port()), trc.Server())
-					spanEnded := false
-					defer func() {
-						if !spanEnded {
-							span.End()
-						}
-					}()
-
-					err = errors.CatchPanic(func() error {
-						res, err = svc.processEnvelope(ctx, p, e, task)
-						return errors.Trace(err)
-					})
-					if err != nil || svc.Deployment() == connector.LOCAL {
-						// Record identifying attributes only in LOCAL deployment or if there's an error.
-						// Email headers are deliberately not recorded: they are attacker-influenced and
-						// occasionally credential-bearing, and must never reach the span exporter
-						span.SetAttributes(
-							"email.subject", e.Subject,
-							"email.from", e.MailFrom.String(),
-						)
-						span.SetClientIP(e.RemoteIP)
-					}
-					if err != nil {
-						// OpenTelemetry: record the error, adding the request attributes
-						span.SetError(err)
-						svc.ForceTrace(ctx)
-						span.End()
-						spanEnded = true
-						if res == nil {
-							res = backends.NewResult(replyTemporaryFailure)
-						}
-						return res, err // No trace
-					}
-					// OpenTelemetry: record the status code
-					span.SetOK(res.Code())
-					span.End()
-					spanEnded = true
-					return res, nil
-				},
-			)
-		}
-	})
-
-	err = svc.daemon.Start()
+	listener, err := net.Listen("tcp", ":"+strconv.Itoa(svc.Port()))
 	if err != nil {
-		svc.daemon.Shutdown() // Stops the backend workers it may have started
-		svc.daemon = nil
 		return errors.Trace(err)
 	}
-	return nil
-}
-
-// stopDaemon stops the email daemon, if it is running.
-func (svc *Service) stopDaemon(_ context.Context) (err error) {
-	if svc.daemon != nil {
-		svc.daemon.Shutdown()
-		svc.daemon = nil
+	maxSize := int64(svc.MaxSize()) << 20
+	domain, err := os.Hostname()
+	if err != nil || domain == "" {
+		domain = "localhost"
 	}
+	be := &backend{
+		svc:     svc,
+		domain:  domain,
+		port:    strconv.Itoa(svc.Port()),
+		maxSize: maxSize,
+		workers: make(chan struct{}, svc.Workers()),
+	}
+	server := smtp.NewServer(be)
+	server.Domain = domain
+	// go-smtp refuses a message of exactly its limit, and takes 0 for no limit, so it gets one byte more
+	server.MaxMessageBytes = maxSize + 1
+	server.MaxRecipients = maxRecipients
+	server.ReadTimeout = connTimeout
+	server.WriteTimeout = connTimeout
+	server.TLSConfig = tlsConfig
+	server.ErrorLog = errorLog{svc: svc}
+	svc.server = server
+	svc.listener = netutil.LimitListener(listener, svc.MaxClients())
+	svc.backend = be
+	svc.serving.Add(1)
+	go func() {
+		defer svc.serving.Done()
+		err := server.Serve(svc.listener)
+		if err != nil && !errors.Is(err, net.ErrClosed) {
+			svc.LogError(svc.Lifetime(), "Serving SMTP", "error", err)
+		}
+	}()
 	return nil
 }
 
-// restartDaemon refreshes the config of the email daemon, unless the microservice has shut it down.
-func (svc *Service) restartDaemon(ctx context.Context) (err error) {
+// stopServer stops accepting connections, waits for the messages being received or processed, for no longer than
+// connTimeout or half of what remains of ctx, and then closes every connection.
+func (svc *Service) stopServer(ctx context.Context) {
+	if svc.server == nil {
+		return
+	}
+	svc.listener.Close()
+	grace := connTimeout
+	deadline, ok := ctx.Deadline()
+	if ok {
+		grace = min(grace, time.Until(deadline)/2)
+	}
+	drainCtx, cancel := context.WithTimeout(ctx, grace)
+	svc.backend.drain(drainCtx)
+	cancel()
+	svc.server.Close()
+	svc.serving.Wait()
+	svc.server = nil
+	svc.listener = nil
+	svc.backend = nil
+}
+
+// restartServer stops the server and starts it again with the current configs, unless the microservice has shut it
+// down.
+func (svc *Service) restartServer(ctx context.Context) (err error) {
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
 	if svc.stopped {
 		return nil
 	}
-	svc.stopDaemon(ctx)
-	err = svc.startDaemon(ctx)
+	svc.stopServer(ctx)
+	err = svc.startServer(ctx)
 	return errors.Trace(err)
 }
 
-// processEnvelope processes an incoming email message
-func (svc *Service) processEnvelope(ctx context.Context, p backends.Processor, e *mail.Envelope, task backends.SelectTask) (backends.Result, error) {
-	if task == backends.TaskSaveMail {
-		startTime := time.Now()
-		envelopeSize := e.Data.Len()
-		var processErr error
-		reply := replyTemporaryFailure
-		parsed, err := letters.ParseEmail(e.NewReader())
-		if err != nil {
-			processErr = errors.Trace(err)
-			reply = replyUnparseable
-		} else {
-			svc.LogInfo(
-				ctx,
-				"Received email",
-				"messageID", string(parsed.Headers.MessageID),
-				"date", parsed.Headers.Date.UTC(),
-			)
-			for i := range smtpingressapi.NewMulticastTrigger(svc).OnIncomingEmail(ctx, &parsed) {
-				if dispatchErr := i.Get(); dispatchErr != nil {
-					svc.LogError(ctx, "Dispatching save mail event", "error", dispatchErr)
-					processErr = dispatchErr
-				}
-			}
-		}
-
-		// Meter the inbound message
-		errLabel := "OK"
-		if processErr != nil {
-			errLabel = "ERROR"
-		}
-		port := strconv.Itoa(svc.Port())
-		_ = svc.RecordHistogram(
-			ctx,
-			"microbus_server_request_duration_seconds",
-			time.Since(startTime).Seconds(),
-			"port", port,
-			"name", "ProcessEnvelope",
-			"type", "ingress",
-			"error", errLabel,
-		)
-		_ = svc.RecordHistogram(
-			ctx,
-			"microbus_server_response_body_bytes",
-			float64(envelopeSize),
-			"port", port,
-			"name", "ProcessEnvelope",
-			"type", "ingress",
-			"error", errLabel,
-		)
-		if processErr != nil {
-			return backends.NewResult(reply), processErr
+// tlsConfig returns the TLS config that enables STARTTLS when the files smtpingress-<port>-cert.pem and
+// smtpingress-<port>-key.pem are in the working directory, or nil when either is missing.
+func (svc *Service) tlsConfig() (*tls.Config, error) {
+	port := strconv.Itoa(svc.Port())
+	certFile := "smtpingress-" + port + "-cert.pem"
+	keyFile := "smtpingress-" + port + "-key.pem"
+	for _, f := range []string{certFile, keyFile} {
+		_, err := os.Stat(f)
+		if os.IsNotExist(err) {
+			return nil, nil
 		}
 	}
-	return p.Process(e, task)
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}, nil
+}
+
+// errorLog diverts the errors that the SMTP server reports to the microservice's log.
+type errorLog struct {
+	svc *Service
+}
+
+// Printf logs a warning.
+func (l errorLog) Printf(format string, v ...any) {
+	l.svc.LogWarn(l.svc.Lifetime(), "SMTP server", "error", fmt.Sprintf(format, v...))
+}
+
+// Println logs a warning.
+func (l errorLog) Println(v ...any) {
+	l.svc.LogWarn(l.svc.Lifetime(), "SMTP server", "error", strings.TrimSuffix(fmt.Sprintln(v...), "\n"))
 }
 
 /*
@@ -300,13 +199,7 @@ OnChangedPort is called when the Port config property changes.
 Port is the TCP port to listen to.
 */
 func (svc *Service) OnChangedPort(ctx context.Context) (err error) { // MARKER: Port
-	err = svc.restartDaemon(ctx)
-	return errors.Trace(err)
-}
-
-// OnChangedLogLevel is triggered when the value of the LogLevel config property changes.
-func (svc *Service) OnChangedLogLevel(ctx context.Context) (err error) {
-	err = svc.restartDaemon(ctx)
+	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }
 
@@ -316,7 +209,7 @@ OnChangedEnabled is called when the Enabled config property changes.
 Enabled determines whether the email server is started.
 */
 func (svc *Service) OnChangedEnabled(ctx context.Context) (err error) { // MARKER: Enabled
-	err = svc.restartDaemon(ctx)
+	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }
 
@@ -326,7 +219,7 @@ OnChangedMaxSize is called when the MaxSize config property changes.
 MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.
 */
 func (svc *Service) OnChangedMaxSize(ctx context.Context) (err error) { // MARKER: MaxSize
-	err = svc.restartDaemon(ctx)
+	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }
 
@@ -336,7 +229,7 @@ OnChangedMaxClients is called when the MaxClients config property changes.
 MaxClients controls how many client connections can be opened in parallel. Defaults to 128.
 */
 func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MARKER: MaxClients
-	err = svc.restartDaemon(ctx)
+	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }
 
@@ -346,6 +239,6 @@ OnChangedWorkers is called when the Workers config property changes.
 Workers controls how many workers process incoming mail. Defaults to 8.
 */
 func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
-	err = svc.restartDaemon(ctx)
+	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }
