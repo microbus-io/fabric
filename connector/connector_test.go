@@ -78,7 +78,6 @@ func TestConnector_NonCanonicalHeaders(t *testing.T) {
 	assert.NoError(err)
 }
 
-
 // TestConnector_DefaultPortOmitted checks the host and URL that a handler sees for a default and a non-default port. It
 // runs on the transport that the environment selects.
 func TestConnector_DefaultPortOmitted(t *testing.T) {

@@ -19,114 +19,24 @@ package configurator
 import (
 	"testing"
 
+	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/testarossa"
 )
 
-func TestRepository_LoadYAML(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	y := `
-# Comments should be ok
-www.example.com:
-  aaa: 111
-  multiline: |-
-    Line1
-    Line2
-example.com:
-  aaa: xxx
-  bbb: 222
-  override: 2
-com:
-  CCC: 333
-  override: 1
-www.another.com:
-  aaa: xxx
-empty:
-all:
-  ddd: 444
-  override: 0
-`
-
-	var r repository
-	err := r.LoadYAML([]byte(y))
-	assert.NoError(err)
-
-	cases := map[string]string{
-		"aaa":       "111",
-		"bbb":       "222",
-		"CCC":       "333",
-		"ddd":       "444",
-		"override":  "2",
-		"multiline": "Line1\nLine2",
+// loadRepository creates a repository from the YAML of a config file.
+func loadRepository(y string) (*repository, error) {
+	store, err := cfg.LoadConfigStore([]byte(y))
+	if err != nil {
+		return nil, err
 	}
-	for name, expected := range cases {
-		value, ok := r.Value("www.example.com", name)
-		assert.True(ok)
-		assert.Equal(expected, value)
-	}
-
-	cases = map[string]string{
-		"aaa":      "xxx",
-		"bbb":      "222",
-		"CCC":      "333",
-		"ddd":      "444",
-		"override": "2",
-	}
-	for name, expected := range cases {
-		value, ok := r.Value("EXAMPLE.com", name)
-		assert.True(ok)
-		assert.Equal(expected, value)
-	}
-
-	_, ok := r.Value("www.EXAMPLE.com", "foo")
-	assert.False(ok)
-	_, ok = r.Value("example.com", "multiLINE")
-	assert.False(ok)
-}
-
-func TestRepository_LoadYAMLNested(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	y := `
-my.service:
-  thresholds:
-    - 123
-    - 456
-  limits:
-    write: 4
-    read: 8
-  quoted: '[1,2]'
-  deep:
-    outer:
-      flag: true
-      name: x
-`
-
-	var r repository
-	err := r.LoadYAML([]byte(y))
-	assert.NoError(err)
-
-	cases := map[string]string{
-		"thresholds": `[123,456]`,
-		"limits":     `{"read":8,"write":4}`, // JSON canonicalization sorts keys
-		"quoted":     `[1,2]`,                // a quoted JSON string is stored verbatim
-		"deep":       `{"outer":{"flag":true,"name":"x"}}`,
-	}
-	for name, expected := range cases {
-		value, ok := r.Value("my.service", name)
-		assert.True(ok)
-		assert.Equal(expected, value)
-	}
+	return &repository{store: store}, nil
 }
 
 func TestRepository_Equals(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	var r repository
-	err := r.LoadYAML([]byte(`
+	r, err := loadRepository(`
 www.example.com:
   aaa: 111
 example.com:
@@ -136,11 +46,10 @@ com:
   ccc: 333
 all:
   ddd: 444
-`))
+`)
 	assert.NoError(err)
 
-	var rr repository
-	err = rr.LoadYAML([]byte(`
+	rr, err := loadRepository(`
 # Comment
 example.com:
   bbbb: 2222
@@ -151,14 +60,13 @@ all:
   ddd: 444
 www.example.com:
   aaa: 111
-`))
+`)
 	assert.NoError(err)
 
-	assert.True(r.Equals(&rr))
-	assert.True(rr.Equals(&r))
+	assert.True(r.Equals(rr))
+	assert.True(rr.Equals(r))
 
-	var rrr repository
-	err = rrr.LoadYAML([]byte(`
+	rrr, err := loadRepository(`
 example.com:
   b: 2
   bbb: 222
@@ -168,17 +76,17 @@ all:
   ddd: 444
 www.example.com:
   aaa: 111
-`))
+`)
 	assert.NoError(err)
 
-	assert.False(r.Equals(&rrr))
-	assert.False(rrr.Equals(&r))
+	assert.False(r.Equals(rrr))
+	assert.False(rrr.Equals(r))
 
 	// The digest agrees with Equals
 	assert.Equal(r.digest(), rr.digest())
 	assert.NotEqual(r.digest(), rrr.digest())
-	empty := repository{values: map[string]map[string]string{}}
-	emptyDomain := repository{values: map[string]map[string]string{"all": {}}}
+	empty := repository{store: cfg.NewConfigStore(map[string]map[string]string{})}
+	emptyDomain := repository{store: cfg.NewConfigStore(map[string]map[string]string{"all": {}})}
 	assert.False(empty.Equals(&emptyDomain))
 	assert.NotEqual(empty.digest(), emptyDomain.digest())
 	assert.Equal(empty.digest(), (&repository{}).digest())

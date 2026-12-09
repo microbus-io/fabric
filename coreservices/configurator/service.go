@@ -22,13 +22,12 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/configurator/configuratorapi"
 	"github.com/microbus-io/fabric/coreservices/control/controlapi"
@@ -50,6 +49,7 @@ type Service struct {
 
 	repo          *repository
 	repoTimestamp time.Time
+	repoPreloaded bool // loadYAML set the repo, which the config files do not replace
 	lock          sync.RWMutex
 
 	lastRefreshTime time.Time       // When the recorded refresh of every microservice began
@@ -70,46 +70,21 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		svc.repo = &repository{}
 	}
 
-	// Load values from config.yaml or config.local.yaml, in current working directory or ancestor directory
-	exists := func(fileName string) bool {
-		_, err := os.Stat(fileName)
-		return err == nil
-	}
+	// Load values from config.yaml or config.local.yaml, in the working directory or an ancestor directory
 	wd, err := os.Getwd()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	dir := ""
-	split := strings.Split(wd, string(os.PathSeparator))
-	for p := range split {
-		dir = string(os.PathSeparator) + path.Join(split[:p+1]...)
-		for _, fileName := range []string{
-			path.Join(dir, "config.yaml"),
-			path.Join(dir, "config.local.yaml"),
-		} {
-			if !exists(fileName) {
-				continue
-			}
-			data, err := os.ReadFile(fileName)
-			if err != nil {
-				return errors.Trace(err)
-			}
-			svc.lock.Lock()
-			err = svc.repo.LoadYAML(data)
-			svc.repoTimestamp = time.Now()
-			svc.lock.Unlock()
-			if err != nil {
-				svc.LogError(ctx, "Parsing config file",
-					"error", err,
-					"file", fileName,
-				)
-			} else {
-				svc.LogDebug(ctx, "Read config file",
-					"file", fileName,
-				)
-			}
-		}
+	store, err := cfg.ReadConfigStore(wd)
+	if err != nil {
+		return errors.Trace(err)
 	}
+	svc.lock.Lock()
+	if !svc.repoPreloaded && len(store.Values()) > 0 {
+		svc.repo = &repository{store: store}
+		svc.repoTimestamp = time.Now()
+	}
+	svc.lock.Unlock()
 
 	// Go live, so that peers can sync back and microservices can pull the new config
 	err = svc.ActivateAutomaticSubscriptions()
@@ -185,7 +160,7 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 
 	// Compare and install under one lock
 	incoming := &repository{
-		values: values,
+		store: cfg.NewConfigStore(values),
 	}
 	svc.lock.Lock()
 	if incoming.Equals(svc.repo) {
@@ -323,7 +298,7 @@ func (svc *Service) refreshHost(ctx context.Context, hostname string) (failed ma
 func (svc *Service) publishSync(ctx context.Context) error {
 	svc.lock.RLock()
 	timestamp := svc.repoTimestamp
-	values := svc.repo.values
+	values := svc.repo.values()
 	svc.lock.RUnlock()
 
 	// Broadcast to peers
@@ -339,12 +314,14 @@ func (svc *Service) loadYAML(configYAML string) error {
 	if svc.Deployment() == connector.PROD {
 		return errors.New("disallowed in %s deployment", connector.PROD)
 	}
-	svc.lock.Lock()
-	if svc.repo == nil {
-		svc.repo = &repository{}
+	store, err := cfg.LoadConfigStore([]byte(configYAML))
+	if err != nil {
+		return errors.Trace(err)
 	}
-	svc.repo.LoadYAML([]byte(configYAML))
+	svc.lock.Lock()
+	svc.repo = &repository{store: store}
 	svc.repoTimestamp = time.Now()
+	svc.repoPreloaded = true
 	svc.lock.Unlock()
 	return nil
 }

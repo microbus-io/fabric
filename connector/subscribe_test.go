@@ -2785,7 +2785,6 @@ func TestConnector_ConcurrentSubscriptionChanges(t *testing.T) {
 	}
 }
 
-
 func TestConnector_Subscriptions_Snapshot(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

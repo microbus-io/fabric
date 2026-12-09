@@ -107,6 +107,20 @@ callers needed a context that belonged to none of them, and each attempt to prov
 caller's cancellation or actor reaching the callers after it, and a round that outlived its lifetime holding up the
 next startup's refresh. Do not bring coalescing back without a caller that calls `Refresh` in bursts.
 
+### The repository is a `cfg.ConfigStore`
+
+The configurator's repository holds a `cfg.ConfigStore`, which loads the config files and resolves a value for a host
+with the same rules as the connector's own reading of its config files (`cfg/CLAUDE.md`). The repository keeps only what
+syncing between replicas needs: a peer's values are installed with `cfg.NewConfigStore`, and two repositories are
+compared by their `Values()`, by `Equals` and by its digest. A store is not modified once built, so a change of values,
+from the files or from a peer, installs a new store.
+
+`OnStartup` replaces the repository with the store of its config files, when it finds any, and fails when a file cannot
+be read or does not parse. Replacing rather than merging keeps an emptied value from leaving the previous value in place
+on a restart in place, where the repository of the previous lifetime is still there. A repository that a test set with
+`loadYAML`, which is refused in PROD, is marked preloaded and kept, since the tests run below directories that have
+config files of their own.
+
 ### Replicas reconcile by timestamp
 
 Configurator replicas gossip their loaded repositories to each other via `SyncRepo` and pick a winner by comparing

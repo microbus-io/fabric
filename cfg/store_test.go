@@ -1,0 +1,225 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package cfg
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/microbus-io/testarossa"
+)
+
+func TestConfigStore_Load(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	y := `
+# Comments should be ok
+www.example.com:
+  aaa: 111
+  multiline: |-
+    Line1
+    Line2
+example.com:
+  aaa: xxx
+  bbb: 222
+  override: 2
+com:
+  CCC: 333
+  override: 1
+www.another.com:
+  aaa: xxx
+empty:
+all:
+  ddd: 444
+  override: 0
+`
+
+	r, err := LoadConfigStore([]byte(y))
+	if !assert.NoError(err) {
+		return
+	}
+
+	cases := map[string]string{
+		"aaa":       "111",
+		"bbb":       "222",
+		"CCC":       "333",
+		"ddd":       "444",
+		"override":  "2",
+		"multiline": "Line1\nLine2",
+	}
+	for name, expected := range cases {
+		value, ok := r.Value("www.example.com", name)
+		assert.True(ok)
+		assert.Equal(expected, value)
+	}
+
+	cases = map[string]string{
+		"aaa":      "xxx",
+		"bbb":      "222",
+		"CCC":      "333",
+		"ddd":      "444",
+		"override": "2",
+	}
+	for name, expected := range cases {
+		value, ok := r.Value("EXAMPLE.com", name)
+		assert.True(ok)
+		assert.Equal(expected, value)
+	}
+
+	_, ok := r.Value("www.EXAMPLE.com", "foo")
+	assert.False(ok)
+	_, ok = r.Value("example.com", "multiLINE")
+	assert.False(ok)
+}
+
+func TestConfigStore_LoadNested(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	y := `
+my.service:
+  thresholds:
+    - 123
+    - 456
+  limits:
+    write: 4
+    read: 8
+  quoted: '[1,2]'
+  deep:
+    outer:
+      flag: true
+      name: x
+`
+
+	r, err := LoadConfigStore([]byte(y))
+	if !assert.NoError(err) {
+		return
+	}
+
+	cases := map[string]string{
+		"thresholds": `[123,456]`,
+		"limits":     `{"read":8,"write":4}`, // JSON canonicalization sorts keys
+		"quoted":     `[1,2]`,                // a quoted JSON string is stored verbatim
+		"deep":       `{"outer":{"flag":true,"name":"x"}}`,
+	}
+	for name, expected := range cases {
+		value, ok := r.Value("my.service", name)
+		assert.True(ok)
+		assert.Equal(expected, value)
+	}
+}
+
+func TestConfigStore_Read(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "a", "b")
+	err := os.MkdirAll(dir, 0o700)
+	if !assert.NoError(err) {
+		return
+	}
+	write := func(name string, content string) {
+		err := os.WriteFile(name, []byte(content), 0o600)
+		assert.NoError(err)
+	}
+	write(filepath.Join(root, "config.yaml"), `
+all:
+  Kept: root
+  Removed: root
+  Overridden: root
+My.Service:
+  List: [1, 2]
+`)
+	write(filepath.Join(root, "a", "config.yaml"), "not: [valid")
+	write(filepath.Join(dir, "config.yaml"), `
+all:
+  Removed:
+  Overridden: dir
+`)
+	write(filepath.Join(dir, "config.local.yaml"), `
+all:
+  Overridden: local
+`)
+
+	// A file that does not parse fails the read, naming the file
+	_, err = ReadConfigStore(dir)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), filepath.Join(root, "a", "config.yaml"))
+	}
+
+	// The files from the root down to the directory apply in order
+	write(filepath.Join(root, "a", "config.yaml"), "")
+	s, err := ReadConfigStore(dir)
+	if !assert.NoError(err) {
+		return
+	}
+	value, ok := s.Value("my.service", "Kept")
+	assert.Expect(value, "root", ok, true)
+	_, ok = s.Value("my.service", "Removed")
+	assert.False(ok)
+	value, ok = s.Value("my.service", "Overridden")
+	assert.Expect(value, "local", ok, true)
+	value, ok = s.Value("MY.SERVICE", "List")
+	assert.Expect(value, "[1,2]", ok, true)
+
+	// A directory without files yields an empty store
+	s, err = ReadConfigStore(t.TempDir())
+	assert.NoError(err)
+	assert.Zero(len(s.Values()))
+}
+
+func TestConfigStore_LoadRejectsKeysWrittenTwoWays(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	_, err := LoadConfigStore([]byte(`
+example.com:
+  A: 1
+EXAMPLE.COM:
+  A: 2
+`))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "domain 'example.com' is written both as")
+	}
+	_, err = LoadConfigStore([]byte(`
+example.com:
+  A: 1
+  " A": 2
+`))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "property 'A' of domain 'example.com' is written both as")
+	}
+}
+
+func TestConfigStore_Copies(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	values := map[string]map[string]string{"all": {"A": "1"}}
+	s := NewConfigStore(values)
+	values["all"]["A"] = "2"
+	value, _ := s.Value("x.example", "A")
+	assert.Equal("1", value)
+
+	copied := s.Values()
+	copied["all"]["A"] = "3"
+	value, _ = s.Value("x.example", "A")
+	assert.Equal("1", value)
+}

@@ -4,6 +4,11 @@ all:
   CASE: UPPERCASE
   Domain: All
   Provider: File
+  List: [1, 2]
+  Emptied: Parent
+
+FILE.Config.CONNECTOR:
+  Capitals: Domain
 
 config.connector:
   Domain: Subdomain

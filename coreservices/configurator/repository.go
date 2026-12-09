@@ -19,113 +19,31 @@ package configurator
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"maps"
 	"slices"
-	"strings"
 
-	"github.com/microbus-io/errors"
-	"go.yaml.in/yaml/v3"
+	"github.com/microbus-io/fabric/cfg"
 )
 
+// repository holds the config values that the configurator serves and syncs with its peers.
 type repository struct {
-	values map[string]map[string]string // hostname -> config property name -> value
+	store *cfg.ConfigStore
 }
 
-/*
-LoadYAML loads the values specified in the YAML into the repo.
-A nested mapping or sequence value is canonicalized to a JSON string.
-The expected format of the YAML is:
-
-	hello.example:
-	  greeting: Ciao
-	  repeat: 3
-	http.ingress.core:
-	  ports: 9090
-	my.service:
-	  thresholds:
-	    - 128
-	    - 256
-	all:
-	  sql: sql.host
-*/
-func (r *repository) LoadYAML(data []byte) error {
-	var values map[string]map[string]yaml.Node
-	err := yaml.Unmarshal(data, &values)
-	if err != nil {
-		return errors.Trace(err)
-	}
-
-	if r.values == nil {
-		r.values = map[string]map[string]string{}
-	}
-	for domain, valmap := range values {
-		domain = strings.TrimSpace(strings.ToLower(domain))
-		if r.values[domain] == nil {
-			r.values[domain] = map[string]string{}
-		}
-		for name, node := range valmap {
-			name = strings.TrimSpace(name)
-			val, err := stringifyNode(node)
-			if err != nil {
-				return errors.Trace(err, "domain", domain, "name", name)
-			}
-			if val == "" {
-				delete(r.values[domain], name)
-			} else {
-				r.values[domain][name] = val
-			}
-		}
-	}
-	return nil
-}
-
-// stringifyNode converts a YAML value node to its string form: scalars keep their verbatim text,
-// mappings and sequences are canonicalized to a JSON string.
-func stringifyNode(node yaml.Node) (string, error) {
-	if node.Kind == yaml.ScalarNode {
-		return node.Value, nil
-	}
-	var v any
-	err := node.Decode(&v)
-	if err != nil {
-		return "", errors.Trace(err)
-	}
-	switch v := v.(type) {
-	case nil:
-		return "", nil
-	case string:
-		return v, nil
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", errors.Trace(err)
-	}
-	return string(b), nil
-}
-
-// Value returns the value most specifically associated with the property name.
-// A value set for domain "www.example.com" is more specific than one set for domain "example.com"
-// which is more specific than one set for domain "com" which is more specific than one set for domain "all".
+// Value returns the value of the property most specific to the host.
 func (r *repository) Value(host string, name string) (value string, ok bool) {
-	if r.values == nil {
+	if r.store == nil {
 		return "", false
 	}
-	host = strings.TrimSpace(strings.ToLower(host))
-	name = strings.TrimSpace(name)
-	if r.values["all"] != nil {
-		value, ok = r.values["all"][name]
+	return r.store.Value(host, name)
+}
+
+// values returns the values of the repo, by domain and then by property name.
+func (r *repository) values() map[string]map[string]string {
+	if r.store == nil {
+		return map[string]map[string]string{}
 	}
-	segments := strings.Split(host, ".")
-	for i := len(segments) - 1; i >= 0; i-- {
-		domain := strings.Join(segments[i:], ".")
-		if r.values[domain] != nil {
-			if v, found := r.values[domain][name]; found {
-				value, ok = v, true
-			}
-		}
-	}
-	return value, ok
+	return r.store.Values()
 }
 
 // digest returns a hash of the repo's values that does not depend on map order.
@@ -141,8 +59,9 @@ func (r *repository) digest() [sha256.Size]byte {
 		writeLen(len(s))
 		h.Write([]byte(s))
 	}
-	for _, domain := range slices.Sorted(maps.Keys(r.values)) {
-		names := r.values[domain]
+	values := r.values()
+	for _, domain := range slices.Sorted(maps.Keys(values)) {
+		names := values[domain]
 		writeString(domain)
 		writeLen(len(names))
 		for _, name := range slices.Sorted(maps.Keys(names)) {
@@ -155,12 +74,13 @@ func (r *repository) digest() [sha256.Size]byte {
 
 // Equals checks for equality of two repos.
 func (r *repository) Equals(rr *repository) bool {
-	if len(r.values) != len(rr.values) {
+	values, rvalues := r.values(), rr.values()
+	if len(values) != len(rvalues) {
 		return false
 	}
 
-	for k, v := range r.values {
-		vv, ok := rr.values[k]
+	for k, v := range values {
+		vv, ok := rvalues[k]
 		if !ok {
 			return false
 		}

@@ -604,7 +604,7 @@ func TestConfigurator_SyncRepo(t *testing.T) { // MARKER: SyncRepo
 	}
 	setRepo := func(timestamp time.Time, foo string) {
 		svc.lock.Lock()
-		svc.repo = &repository{values: repoOf(foo)}
+		svc.repo = &repository{store: cfg.NewConfigStore(repoOf(foo))}
 		svc.repoTimestamp = timestamp
 		svc.lock.Unlock()
 	}

@@ -590,6 +590,12 @@ func TestConnector_ReadFromFile(t *testing.T) {
 	assert.NoError(err)
 	err = con.DefineConfig("Empty")
 	assert.NoError(err)
+	err = con.DefineConfig("List")
+	assert.NoError(err)
+	err = con.DefineConfig("Capitals")
+	assert.NoError(err)
+	err = con.DefineConfig("Emptied", cfg.DefaultValue("Default"))
+	assert.NoError(err)
 
 	err = con.Startup(ctx)
 	assert.NoError(err)
@@ -603,6 +609,9 @@ func TestConnector_ReadFromFile(t *testing.T) {
 		con.Config("Provider"), "Configurator",
 		con.Config("Empty"), "",
 		con.Config("Undefined"), "",
+		con.Config("List"), "[1,2]", // A list is JSON text, as the configurator serves it
+		con.Config("Capitals"), "Domain", // A domain key in capitals is lowercased
+		con.Config("Emptied"), "Default", // An empty value falls back to the default
 	)
 }
 

@@ -50,6 +50,7 @@ An error that a responder returned keeps the responder's frame, and `pub.NewErro
 first argument (27).
 Seven configs of the HTTP ingress and the bearer token carry named string types, which their getters return and
 their setters take (28).
+A microservice reads its config files as the configurator does (29).
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -948,3 +949,19 @@ callbacks and their mocks. `go vet` reports what the search misses. If nothing m
 Tell the user that the values deployed are read as before, and that an invalid value of these configs, which already
 refused startup, is now also rejected by a refresh, which keeps the current values, rather than committed and then
 refused by a callback.
+
+### 29. Tell the User How Microservices Read Config Files
+
+Nothing needs editing. A microservice now reads the `config.yaml` and `config.local.yaml` files of its working
+directory and its ancestors with the same code as the configurator, `cfg.ConfigStore`, so a file means the same to
+both. Tell the user what changes for a value that a microservice reads from such a file, as in local development:
+
+- **A list or a mapping value** is read as JSON text, as the configurator serves it. It used to make the microservice
+  skip the whole file.
+- **An empty value** lets a value set for a broader domain, or the config's default, apply. It used to set the config
+  to the empty string.
+- **A domain key** is matched regardless of its case and surrounding spaces, as the configurator matches it. A file
+  that writes one domain two ways, such as `example.com` and `EXAMPLE.COM`, or one property name two ways within a
+  domain, is now an error.
+- **A file that cannot be read or does not parse** fails the startup of a microservice that reads it, and of the
+  configurator, naming the file. Both used to log it and go on without it.

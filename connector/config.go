@@ -23,7 +23,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -32,7 +31,6 @@ import (
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
-	"go.yaml.in/yaml/v3"
 )
 
 // DefineConfig defines a property used to configure the microservice.
@@ -426,67 +424,23 @@ func (c *Connector) printableConfigValue(value string, secret bool) string {
 	return value
 }
 
-// readConfigFile looks for configuration properties in config.yaml and config.local.yaml in ancestor directories.
-// Properties in nested directories take precedence over ancestor directories.
-// Within each directory, config.local.yaml takes precedence over config.yaml.
+// readConfigFile reads the values of the config properties from the config files that apply to the working directory,
+// config.yaml and config.local.yaml in it and its ancestors, as the configurator reads its own.
 func (c *Connector) readConfigFile(ctx context.Context) (values map[string]string, err error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	amalgamated := map[string]map[string]string{}
-	dir := ""
-	split := strings.Split(wd, string(os.PathSeparator))
-	for p := range split {
-		dir = string(os.PathSeparator) + path.Join(split[:p+1]...) // Subdirectories take priority over ancestors
-		for _, fileName := range []string{
-			path.Join(dir, "config.yaml"),
-			path.Join(dir, "config.local.yaml"), // Local file takes priority
-		} {
-			data, err := os.ReadFile(fileName)
-			if err == nil {
-				var single map[string]map[string]string
-				err = yaml.Unmarshal(data, &single)
-				if err != nil {
-					c.LogError(ctx, "Parsing config file",
-						"error", err,
-						"file", fileName,
-					)
-				} else {
-					for d := range single {
-						if amalgamated[d] == nil {
-							amalgamated[d] = map[string]string{}
-						}
-						maps.Copy(amalgamated[d], single[d])
-					}
-					c.LogDebug(ctx, "Read config file",
-						"file", fileName,
-					)
-				}
-			}
-		}
+	store, err := cfg.ReadConfigStore(wd)
+	if err != nil {
+		return nil, errors.Trace(err)
 	}
 	values = map[string]string{}
-	hostname := strings.ToLower(c.Hostname())
 	c.configLock.Lock()
 	for _, config := range c.configs {
-		name := config.Name
-		var value string
-		var ok bool
-		if amalgamated["all"] != nil {
-			value, ok = amalgamated["all"][name]
-		}
-		segments := strings.Split(hostname, ".")
-		for i := len(segments) - 1; i >= 0; i-- {
-			domain := strings.Join(segments[i:], ".")
-			if amalgamated[domain] != nil {
-				if v, found := amalgamated[domain][name]; found {
-					value, ok = v, true
-				}
-			}
-		}
+		value, ok := store.Value(c.hostname, config.Name)
 		if ok {
-			values[name] = value
+			values[config.Name] = value
 		}
 	}
 	c.configLock.Unlock()

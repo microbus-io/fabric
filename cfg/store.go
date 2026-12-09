@@ -1,0 +1,203 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package cfg
+
+import (
+	"encoding/json"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/microbus-io/errors"
+	"go.yaml.in/yaml/v3"
+)
+
+/*
+ConfigStore holds the values of config properties by domain, and then by property name. A domain is "all", which
+applies to every host, a domain such as "example.com", which applies to its subdomains, or a hostname. A store is not
+modified once built.
+
+The YAML a store loads has the same shape:
+
+	all:
+	  SQL: sql.host
+	hello.example:
+	  Greeting: Ciao
+	  Repeat: 3
+	my.service:
+	  Thresholds:
+	    - 128
+	    - 256
+*/
+type ConfigStore struct {
+	values map[string]map[string]string
+}
+
+// NewConfigStore creates a store holding a copy of the values, by domain and then by property name.
+func NewConfigStore(values map[string]map[string]string) *ConfigStore {
+	s := &ConfigStore{values: map[string]map[string]string{}}
+	for domain, names := range values {
+		s.values[domain] = maps.Clone(names)
+		if s.values[domain] == nil {
+			s.values[domain] = map[string]string{}
+		}
+	}
+	return s
+}
+
+// LoadConfigStore creates a store from the YAML of a config file. A value that is not a string, such as a list or a
+// mapping, is stored as JSON text, and an empty value is left out, so that a broader domain or the default applies.
+// Domains are trimmed and lowercased, and property names trimmed; a domain written two ways, such as example.com and
+// EXAMPLE.COM, or a property name written two ways within a domain, is an error.
+func LoadConfigStore(data []byte) (*ConfigStore, error) {
+	s := &ConfigStore{values: map[string]map[string]string{}}
+	err := s.load(data)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	return s, nil
+}
+
+// ReadConfigStore creates a store from the config files that apply to a directory: config.yaml and then
+// config.local.yaml, in each directory from the root down to dir, a later file overriding the values of an earlier
+// one, and an empty value removing one. It returns an error naming every file that cannot be read or does not parse.
+func ReadConfigStore(dir string) (*ConfigStore, error) {
+	s := &ConfigStore{values: map[string]map[string]string{}}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	var dirs []string
+	for {
+		dirs = append(dirs, dir)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	var errs []error
+	for i := len(dirs) - 1; i >= 0; i-- {
+		for _, name := range []string{"config.yaml", "config.local.yaml"} {
+			fileName := filepath.Join(dirs[i], name)
+			data, err := os.ReadFile(fileName)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err == nil {
+				err = s.load(data)
+			}
+			if err != nil {
+				errs = append(errs, errors.New("config file '%s'", fileName, "file", fileName, err))
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return s, nil
+}
+
+// load merges the values of a config file's YAML into the store, overriding those already set.
+func (s *ConfigStore) load(data []byte) error {
+	var values map[string]map[string]yaml.Node
+	err := yaml.Unmarshal(data, &values)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	loaded := map[string]map[string]string{}
+	domainsAsWritten := map[string]string{}
+	for writtenDomain, names := range values {
+		domain := strings.TrimSpace(strings.ToLower(writtenDomain))
+		if other, ok := domainsAsWritten[domain]; ok {
+			return errors.New("domain '%s' is written both as '%s' and as '%s'", domain, other, writtenDomain)
+		}
+		domainsAsWritten[domain] = writtenDomain
+		loaded[domain] = maps.Clone(s.values[domain])
+		if loaded[domain] == nil {
+			loaded[domain] = map[string]string{}
+		}
+		namesAsWritten := map[string]string{}
+		for writtenName, node := range names {
+			name := strings.TrimSpace(writtenName)
+			if other, ok := namesAsWritten[name]; ok {
+				return errors.New("property '%s' of domain '%s' is written both as '%s' and as '%s'", name, domain, other, writtenName)
+			}
+			namesAsWritten[name] = writtenName
+			value, err := stringifyNode(node)
+			if err != nil {
+				return errors.Trace(err, "domain", domain, "name", name)
+			}
+			if value == "" {
+				delete(loaded[domain], name)
+			} else {
+				loaded[domain][name] = value
+			}
+		}
+	}
+	maps.Copy(s.values, loaded)
+	return nil
+}
+
+// stringifyNode converts a YAML value node to its string form: a scalar keeps its text as written, and a mapping or
+// a sequence is canonicalized to JSON text.
+func stringifyNode(node yaml.Node) (string, error) {
+	if node.Kind == yaml.ScalarNode {
+		return node.Value, nil
+	}
+	var v any
+	err := node.Decode(&v)
+	if err != nil {
+		return "", errors.Trace(err)
+	}
+	switch v := v.(type) {
+	case nil:
+		return "", nil
+	case string:
+		return v, nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", errors.Trace(err)
+	}
+	return string(b), nil
+}
+
+// Value returns the value of the property that is most specific to the host: that set for the host itself, then for
+// each of its domains, from the longest to the shortest, then for "all".
+func (s *ConfigStore) Value(host string, name string) (value string, ok bool) {
+	host = strings.TrimSpace(strings.ToLower(host))
+	name = strings.TrimSpace(name)
+	value, ok = s.values["all"][name]
+	segments := strings.Split(host, ".")
+	for i := len(segments) - 1; i >= 0; i-- {
+		if v, found := s.values[strings.Join(segments[i:], ".")][name]; found {
+			value, ok = v, true
+		}
+	}
+	return value, ok
+}
+
+// Values returns a copy of the values, by domain and then by property name.
+func (s *ConfigStore) Values() map[string]map[string]string {
+	values := make(map[string]map[string]string, len(s.values))
+	for domain, names := range s.values {
+		values[domain] = maps.Clone(names)
+	}
+	return values
+}

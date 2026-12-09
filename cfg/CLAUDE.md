@@ -1,0 +1,24 @@
+## Design Rationale
+
+### One store for the connector and the configurator
+
+`ConfigStore` is the one place that loads config files and resolves a property's value for a host. The connector reads
+the files of its working directory with it, and the configurator builds the repository it serves and syncs from it. The
+two read the same YAML and must agree on what it means: the connector's own reading once decoded into strings, so a list
+or a mapping value failed the whole file, which was then skipped, kept an empty value as a value rather than letting a
+broader domain or the default apply, and neither trimmed nor lowercased domain keys. Sharing the code makes those
+differences impossible.
+
+A store can be built three ways, for its three callers: `ReadConfigStore` from the files that apply to a directory,
+`LoadConfigStore` from the YAML of one file, which the configurator's tests use without writing a file, and
+`NewConfigStore` from a map, which the configurator uses to install the values a peer sends it. `Values` returns the map
+for the configurator to send its peers and to compare with theirs. The store exposes no other access to its map, and
+copies what it is given and what it returns, so that it is not modified once built.
+
+`ReadConfigStore` fails, naming every bad file, when a file cannot be read or does not parse, rather than returning the
+values of the others. Starting on part of the files would run a mix of values that nobody chose, and an invalid value
+refuses startup anyway, so a bad file is refused the same way. A file that writes one domain two ways, such as
+`example.com` and `EXAMPLE.COM`, or one property name two ways within a domain, which differ only in their surrounding
+spaces, is bad too: both normalize to one key, and which value wins would depend on the order in which Go iterates a
+map, so the same file could resolve differently from one load to the next. A later file overriding an earlier one is
+deterministic, since the files load in order.

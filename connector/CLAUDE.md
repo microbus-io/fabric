@@ -913,6 +913,15 @@ a sample of `microbus_callback_duration_seconds` named after its metric, with th
 is simply called again at the next collection: unlike a config callback, it applies nothing, so there is no state to
 keep between collections.
 
+### Config files are read as the configurator reads them
+
+Outside TESTING, `refreshConfig` starts from the values that config files in the working directory and its ancestors set
+for the microservice (`readConfigFile`), and the values the configurator serves override them. The files are read with
+`cfg.ConfigStore`, the code the configurator builds its repository with, so a file means the same to both: a list or a
+mapping value is JSON text, an empty value lets a broader domain or the default apply, and domain keys are lowercased. A
+file that cannot be read or does not parse fails the startup, or the refresh, naming the file, rather than leaving the
+microservice on the values of the other files.
+
 ### Configurator is disabled in TESTING
 
 `refreshConfig` skips the call to `configurator.core` when `deployment == TESTING` and uses YAML defaults plus values set via `SetConfig`. Tests that want to override config call `SetConfig` / `ResetConfig` directly; outside of TESTING those calls error out.
