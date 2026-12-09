@@ -180,7 +180,16 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	if svc.certsCancel != nil {
 		svc.certsCancel()
 	}
-	svc.certsWG.Wait()
+	// A scan in progress observes the cancellation only once it completes
+	watched := make(chan struct{})
+	go func() {
+		svc.certsWG.Wait()
+		close(watched)
+	}()
+	select {
+	case <-watched:
+	case <-ctx.Done():
+	}
 	err = svc.stopHTTPServers(ctx)
 	if err != nil {
 		return errors.Trace(err)
@@ -251,6 +260,13 @@ func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	desired := make(map[int]listenerSpec, len(specs))
+	for _, s := range specs {
+		if s.tls {
+			// Index a pair that parsePorts found on disk before the next poll would
+			svc.certs.ReloadIfChanged(ctx)
+			break
+		}
+	}
 	for _, s := range specs {
 		desired[s.port] = listenerSpec{
 			port:              s.port,
@@ -488,20 +504,24 @@ type portSpec struct {
 	tls  bool
 }
 
-// portCertExists reports whether {prefix}{port}-cert.pem and -key.pem both exist in the working
-// directory. It backs the bare-port TLS auto-detection in parsePorts.
-func portCertExists(port, prefix string) bool {
-	if _, err := os.Stat(prefix + port + "-cert.pem"); err != nil {
-		return false
+// portCertExists reports whether {prefix}{port}-cert.pem and -key.pem both exist in the working directory, and
+// returns an error when it cannot tell. It backs the bare-port TLS auto-detection in parsePorts.
+func portCertExists(port, prefix string) (bool, error) {
+	for _, name := range []string{prefix + port + "-cert.pem", prefix + port + "-key.pem"} {
+		_, err := os.Stat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, errors.Trace(err)
+		}
 	}
-	if _, err := os.Stat(prefix + port + "-key.pem"); err != nil {
-		return false
-	}
-	return true
+	return true, nil
 }
 
 // parsePorts parses the Ports config, and decides which ports terminate TLS: a port marked "tls", or a bare port
-// whose port-named cert and key pair is present. Port 80 is always plaintext.
+// whose port-named cert and key pair is present. Port 80 is always plaintext. It returns an error when it cannot tell
+// whether a pair is present.
 func parsePorts(value httpingressapi.PortsStr) (specs []portSpec, err error) {
 	entries, err := value.Entries()
 	if err != nil {
@@ -514,7 +534,13 @@ func parsePorts(value httpingressapi.PortsStr) (specs []portSpec, err error) {
 			// the httpx.CertStore convention and accepts both the new "{port}-..." form and the legacy
 			// "httpingress-{port}-..." form for backward compatibility.
 			for _, port := range entry.Written {
-				secure = secure || portCertExists(port, "") || portCertExists(port, "httpingress-")
+				for _, prefix := range []string{"", "httpingress-"} {
+					exists, err := portCertExists(port, prefix)
+					if err != nil {
+						return nil, errors.Trace(err)
+					}
+					secure = secure || exists
+				}
 			}
 		}
 		specs = append(specs, portSpec{port: entry.Port, tls: secure})

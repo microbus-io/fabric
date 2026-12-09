@@ -51,6 +51,15 @@ Cert loading, SNI matching, resolution order, and the periodic reload all live i
 
 The bare-port TLS auto-detection in `parsePorts` checks for both the new `{port}-cert.pem` / `-key.pem` form and the legacy `httpingress-{port}-cert.pem` / `-key.pem` form via an `os.Stat`, so existing single-cert-on-443 deployments need no file or config change to keep terminating TLS on 443.
 
+Only a missing file counts as no pair. An error checking one, such as a permission denied, makes `parsePorts` fail, and
+with it the startup or the config change, since treating it as absence would quietly serve the port in plain HTTP. When
+a config change makes a port TLS because its pair is on disk, the store may not have indexed the pair yet: it polls
+once a minute. `applyHTTPServers` therefore refreshes the store before it starts the servers when any of them is TLS,
+so the pair that made the port TLS is served at once rather than failing handshakes until the next poll
+(`TestHTTPIngress_TLSPortAddedByConfigChange`). `OnShutdown` waits for the store's `Watch` for as long as its context
+allows: a scan observes the cancellation only once it completes, and a read of a stalled network filesystem would
+otherwise hold up the shutdown.
+
 ### Two port states, with redirect derived rather than declared
 
 A port is either TLS or plaintext. There is no third "serve plaintext vs redirect" state because redirect is a function of the configuration, not a property of a port: `:80` redirects to `:443` only when `:443` is open and TLS. Modeling redirect as derived avoids a latent trap in the alternative "a plaintext port redirects when any TLS port exists" rule, which would 301 a development `:8080` to HTTPS in a prod-like config. The upstream-TLS-termination topology (something in front terminates TLS and forwards plaintext) remains expressible: a bare `443` with no marker and no cert stays plaintext and does not redirect.

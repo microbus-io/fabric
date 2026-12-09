@@ -20,16 +20,24 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -2876,5 +2884,80 @@ func TestHTTPIngress_DeclaredContentLength(t *testing.T) {
 			res.Header.Get("Content-Encoding"), "",
 			res.ContentLength, int64(4352),
 		)
+	}
+}
+
+// TestHTTPIngress_TLSPortAddedByConfigChange checks that a port that a config change makes TLS serves the pair that made
+// it TLS at once, rather than once the certificate store next polls the directory.
+func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+	l, err = net.Listen("tcp", "127.0.0.1:0")
+	if !assert.NoError(err) {
+		return
+	}
+	otherPort := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	l.Close()
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port))
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// Write a pair for the port after the store loaded, then change the config so the port becomes TLS
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if !assert.NoError(err) {
+		return
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		DNSNames:     []string{"localhost"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if !assert.NoError(err) {
+		return
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if !assert.NoError(err) {
+		return
+	}
+	err = os.WriteFile(port+"-cert.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	assert.NoError(err)
+	err = os.WriteFile(port+"-key.pem", pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600)
+	assert.NoError(err)
+	err = svc.SetPorts(httpingressapi.PortsStr(port + ", " + otherPort))
+	if !assert.NoError(err) {
+		return
+	}
+
+	cert, err := x509.ParseCertificate(der)
+	if !assert.NoError(err) {
+		return
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{ServerName: "localhost", RootCAs: roots},
+		},
+	}
+	res, err := client.Get("https://127.0.0.1:" + port + "/anything.example/")
+	if assert.NoError(err) {
+		res.Body.Close()
 	}
 }
