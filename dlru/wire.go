@@ -30,7 +30,6 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/lru"
 	"github.com/microbus-io/fabric/pub"
 )
@@ -116,44 +115,6 @@ func senderOf(r *http.Request) (id string, attempt uint64, state string) {
 // path. A peer ID already carries the "id-" prefix, so it is used as-is, after the URL scheme.
 func (c *Cache) ownerURL(owner string) string {
 	return strings.Replace(c.basePath, "https://", "https://"+owner+".", 1)
-}
-
-// subscriptionName produces a per-cache, user-friendly listen name from the path of the cache's URL, folding
-// non-alphanumeric characters at PascalCase boundaries (e.g. ":444/my-cache" yields "MyCacheAll" and "MyCacheOne",
-// and ":888/dcache/orders" yields "DcacheOrdersAll" and "DcacheOrdersOne"). It returns "" if no valid identifier can
-// be derived.
-func (c *Cache) subscriptionName(suffix string) string {
-	path := strings.TrimPrefix(c.basePath, "https://")
-	if i := strings.Index(path, "/"); i >= 0 {
-		path = path[i+1:]
-	} else {
-		path = ""
-	}
-	var b strings.Builder
-	upperNext := true
-	for _, r := range path {
-		switch {
-		case r >= 'a' && r <= 'z':
-			if upperNext {
-				r -= 'a' - 'A'
-			}
-			b.WriteRune(r)
-			upperNext = false
-		case r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
-			b.WriteRune(r)
-			upperNext = false
-		default:
-			upperNext = true
-		}
-	}
-	if b.Len() == 0 {
-		return ""
-	}
-	name := b.String() + suffix
-	if !utils.IsUpperCaseIdentifier(name) {
-		return ""
-	}
-	return name
 }
 
 // request sends an addressed membership message, such as an announce, a ping or a reset prompt, on the fallback

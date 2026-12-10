@@ -249,6 +249,12 @@ takes longer than the budget to answer it counts as failed, which is the stall "
 
 ### Subscriptions are owned by the cache
 
+A cache lives at `:888/dcache/<name>`, with subscriptions named `Dcache<Name>All` and `Dcache<Name>One`, which cannot
+collide with those of the microservice's features. The name is a letter followed by letters or digits, so that the
+route and the names derive from it directly. The port is not the caller's choice: `gencreds` grants every
+microservice `PUB` on its own `:888`, while on another port it would have to find the cache's requests to its peers in
+the microservice's code, but they are made inside `dlru`, so NATS would deny them in production.
+
 `start` registers `/all` (a no-queue broadcast) and `/one` (addressed through the `id-` prefix) with `sub.Manual()`,
 so the connector's activation passes skip them, and activates them itself, so the cache is reachable from inside
 `OnStartup` and through `OnShutdown`. Both lead to one handler, which dispatches on the `do` query argument and
@@ -259,7 +265,7 @@ subscriptions taken off, and logged, by the connector's check after `OnShutdown`
 active.
 
 The cache records the size of its local shard in the connector's `microbus_cache_elements` and
-`microbus_cache_memory_bytes` gauges, labeled `cache` with the last segment of its path, once it joins, after each
+`microbus_cache_memory_bytes` gauges, labeled `cache` with its name, once it joins, after each
 rediscovery round, and as zero when it closes. The gauges lag a write by up to the ping interval, which is enough for
 the capacity they track, and recording them at every write would touch every path that changes the shard. The samples
 are taken one at a time (`recordMux`), and a sample of a closed cache is zero, so a rediscovery round's sample that

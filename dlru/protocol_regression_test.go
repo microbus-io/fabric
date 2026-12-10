@@ -36,7 +36,7 @@ import (
 	"github.com/microbus-io/fabric/sub"
 )
 
-const protocolTestCachePath = ":444/testcache"
+const protocolTestCacheName = "testcache"
 
 // protocolTestTransport can omit replicas from a join's first multicast while leaving the addressed paths intact.
 type protocolTestTransport struct {
@@ -61,7 +61,7 @@ func (s *protocolTestTransport) Publish(ctx context.Context, opts ...pub.Option)
 	if err != nil {
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
-	isAnnounce := u.Path == "/testcache/all" && u.Query().Get("do") == "announce"
+	isAnnounce := u.Path == "/dcache/testcache/all" && u.Query().Get("do") == "announce"
 	if s.announceTo == "" || !isAnnounce || s.omittedOnJoin.Swap(true) {
 		return s.Connector.Publish(ctx, opts...)
 	}
@@ -72,7 +72,7 @@ func (s *protocolTestTransport) Publish(ctx context.Context, opts ...pub.Option)
 		}
 	}
 	u.Host = s.announceTo + "." + u.Host
-	u.Path = "/testcache/one"
+	u.Path = "/dcache/testcache/one"
 	res, err := s.Connector.Request(ctx, pub.POST(u.String()))
 	if err != nil {
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
@@ -85,7 +85,7 @@ func (s *protocolTestTransport) Request(ctx context.Context, opts ...pub.Option)
 	if err != nil {
 		return nil, err
 	}
-	if u.Path == "/testcache/one" && u.Query().Get("do") == "reset" && s.dropReset.Swap(false) {
+	if u.Path == "/dcache/testcache/one" && u.Query().Get("do") == "reset" && s.dropReset.Swap(false) {
 		return nil, errors.New("lost reset request")
 	}
 	return s.Connector.Request(ctx, opts...)
@@ -97,7 +97,7 @@ func (s *protocolTestTransport) Subscribe(name string, handler sub.HTTPHandler, 
 	}
 	return s.Connector.Subscribe(name, func(w http.ResponseWriter, r *http.Request) error {
 		err := handler(w, r)
-		if r.URL.Path == "/testcache/one" && r.URL.Query().Get("do") == "store" {
+		if r.URL.Path == "/dcache/testcache/one" && r.URL.Query().Get("do") == "store" {
 			select {
 			case s.storeHandled <- struct{}{}:
 			default:
@@ -117,7 +117,7 @@ func protocolRequestURL(opts []pub.Option) (*url.URL, error) {
 
 func newProtocolTestCache(t *testing.T, svc dlru.Service) *dlru.Cache {
 	t.Helper()
-	c, err := dlru.NewCache(t.Context(), svc, protocolTestCachePath)
+	c, err := dlru.NewCache(t.Context(), svc, protocolTestCacheName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,8 +128,8 @@ func newProtocolTestCache(t *testing.T, svc dlru.Service) *dlru.Cache {
 func sendTestAnnounce(ctx context.Context, from, to *connector.Connector, attempt uint64) error {
 	u := url.URL{
 		Scheme: "https",
-		Host:   to.ID() + "." + to.Hostname() + ":444",
-		Path:   "/testcache/one",
+		Host:   to.ID() + "." + to.Hostname() + ":888",
+		Path:   "/dcache/testcache/one",
 		RawQuery: url.Values{
 			"do":  {"announce"},
 			"st":  {"pending"},
@@ -540,7 +540,7 @@ type holdAnnounceTransport struct {
 
 func (s *holdAnnounceTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
 	u, err := protocolRequestURL(opts)
-	if err == nil && u.Path == "/testcache/all" && u.Query().Get("do") == "announce" {
+	if err == nil && u.Path == "/dcache/testcache/all" && u.Query().Get("do") == "announce" {
 		attempt, _ := strconv.ParseUint(u.Query().Get("att"), 10, 64)
 		s.ready <- attempt
 		<-s.release
@@ -577,7 +577,7 @@ func TestDLRU_RejectedAnnounceCannotConfirmOwnership(t *testing.T) {
 	}
 	result := make(chan joinResult, 1)
 	go func() {
-		b, err := dlru.NewCache(ctx, joining, protocolTestCachePath)
+		b, err := dlru.NewCache(ctx, joining, protocolTestCacheName)
 		result <- joinResult{b, err}
 	}()
 	var attempt uint64
@@ -648,7 +648,7 @@ type holdJoinReplyTransport struct {
 func (s *holdJoinReplyTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
 	seq := s.Connector.Publish(ctx, opts...)
 	u, err := protocolRequestURL(opts)
-	if err != nil || u.Path != "/testcache/all" || u.Query().Get("do") != "announce" {
+	if err != nil || u.Path != "/dcache/testcache/all" || u.Query().Get("do") != "announce" {
 		return seq
 	}
 	return func(yield func(*pub.Response) bool) {
@@ -697,7 +697,7 @@ func TestDLRU_AnnounceAnswerCannotResurrectAConfirmedLeaver(t *testing.T) {
 	}
 	result := make(chan joinResult, 1)
 	go func() {
-		b, err := dlru.NewCache(ctx, receiver, protocolTestCachePath)
+		b, err := dlru.NewCache(ctx, receiver, protocolTestCacheName)
 		result <- joinResult{cache: b, err: err}
 	}()
 	select {
@@ -789,7 +789,7 @@ func (s *cutOffTransport) setCutOff(t *testing.T, cut bool) {
 	if cut {
 		s.cut.Store(true)
 	}
-	for _, name := range []string{"TestcacheAll", "TestcacheOne"} {
+	for _, name := range []string{"DcacheTestcacheAll", "DcacheTestcacheOne"} {
 		var err error
 		if cut {
 			err = s.DeactivateSubscription(t.Context(), name)
@@ -1109,11 +1109,11 @@ type loseClearTransport struct {
 
 func (s *loseClearTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
 	u, err := protocolRequestURL(opts)
-	if err != nil || u.Path != "/testcache/all" || u.Query().Get("do") != "clear" {
+	if err != nil || u.Path != "/dcache/testcache/all" || u.Query().Get("do") != "clear" {
 		return s.Connector.Publish(ctx, opts...)
 	}
 	u.Host = s.ID() + "." + u.Host
-	u.Path = "/testcache/one"
+	u.Path = "/dcache/testcache/one"
 	res, err := s.Connector.Request(ctx, pub.DELETE(u.String()))
 	if err != nil {
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
@@ -1158,7 +1158,7 @@ func (s *loseResetTransport) Request(ctx context.Context, opts ...pub.Option) (*
 	if err != nil {
 		return nil, err
 	}
-	if u.Path == "/testcache/one" && u.Query().Get("do") == "reset" {
+	if u.Path == "/dcache/testcache/one" && u.Query().Get("do") == "reset" {
 		return nil, errors.New("reset undelivered before the sender crashed")
 	}
 	return s.Connector.Request(ctx, opts...)
@@ -1231,7 +1231,7 @@ func (s *holdAnnounceBroadcastsTransport) Deployment() string { return connector
 
 func (s *holdAnnounceBroadcastsTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
 	u, err := protocolRequestURL(opts)
-	if err == nil && u.Path == "/testcache/all" && u.Query().Get("do") == "announce" && !s.dropped.Swap(true) {
+	if err == nil && u.Path == "/dcache/testcache/all" && u.Query().Get("do") == "announce" && !s.dropped.Swap(true) {
 		return func(func(*pub.Response) bool) {}
 	}
 	return s.Connector.Publish(ctx, opts...)
@@ -1299,7 +1299,7 @@ func (s *incumbentsOnlyTransport) Deployment() string { return connector.LOCAL }
 
 func (s *incumbentsOnlyTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
 	u, err := protocolRequestURL(opts)
-	if err != nil || u.Path != "/testcache/all" || u.Query().Get("do") != "announce" {
+	if err != nil || u.Path != "/dcache/testcache/all" || u.Query().Get("do") != "announce" {
 		return s.Connector.Publish(ctx, opts...)
 	}
 	if !s.first.Swap(true) {
@@ -1311,7 +1311,7 @@ func (s *incumbentsOnlyTransport) Publish(ctx context.Context, opts ...pub.Optio
 		for _, incumbent := range s.incumbents {
 			target := *u
 			target.Host = incumbent.ID() + "." + u.Host
-			target.Path = "/testcache/one"
+			target.Path = "/dcache/testcache/one"
 			res, err := s.Connector.Request(ctx, pub.POST(target.String()))
 			if err != nil {
 				if !yield(pub.NewErrorResponse(nil, err)) {
@@ -1358,7 +1358,7 @@ func TestDLRU_ConflictingViewsKeepJoinersPending(t *testing.T) {
 		}
 		result := make(chan joinResult, 1)
 		go func() {
-			cache, err := dlru.NewCache(ctx, svc, protocolTestCachePath)
+			cache, err := dlru.NewCache(ctx, svc, protocolTestCacheName)
 			result <- joinResult{cache, err}
 		}()
 		return svc.started, result

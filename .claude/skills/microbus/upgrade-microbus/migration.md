@@ -44,7 +44,8 @@ gains `ActivateAutomaticSubscriptions` (19). Every declaration in `definition.go
 `DeactivateSubscription` takes a context and several names, and drains what it takes off (21).
 Shutdown ends the requests in flight and the goroutines of `svc.Go` before it calls `OnShutdown` (22).
 The HTTP ingress refuses compressed request bodies (23).
-The connector no longer creates a distributed cache: a microservice that uses one creates it with `NewDistribCache` (24).
+The connector no longer creates a distributed cache: a microservice that uses one creates it with `NewDistribCache`,
+and `dlru.NewCache` takes a name rather than a path (24).
 A config's callback is registered with the config, `SetOnConfigChanged` is removed, and an invalid config value is
 rejected rather than replaced by the default (25).
 A metric's observer is registered with the metric, and `SetOnObserveMetrics` is removed (26).
@@ -849,6 +850,17 @@ For each microservice with a match:
 A match in a test that uses a connector's cache directly, such as `con.DistribCache().Set(...)`, creates a cache on
 that connector after it starts, with `con.NewDistribCache(ctx, "Test", 32<<20, time.Hour)`, and closes it at the end of
 the test.
+
+`dlru.NewCache` now takes a name rather than a path, and places the cache at `:888/dcache/<name>`, since a cache on
+another port is denied by the NATS permissions that `gencreds` signs. Find the direct calls:
+
+```bash
+grep -rn --include='*.go' --exclude-dir=vendor 'dlru\.NewCache(' .
+```
+
+In a microservice, replace each with `svc.NewDistribCache`, as above, naming the cache after the last segment of its
+old path with the non-alphanumerics dropped, such as `MyCache` for `":444/my-cache"`. Elsewhere, such as in a test,
+pass that name to `dlru.NewCache` in place of the path.
 
 Tell the user that a microservice without a cache no longer subscribes to the cache's routes or joins its peers, and
 that the cache's `microbus_cache_elements` and `microbus_cache_memory_bytes` gauges now carry a `cache` label, and are

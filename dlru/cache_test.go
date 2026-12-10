@@ -64,7 +64,7 @@ func TestDLRU_StoreLoad(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
 
@@ -72,7 +72,7 @@ func TestDLRU_StoreLoad(t *testing.T) {
 	err = beta.Startup(ctx)
 	assert.NoError(err)
 	defer beta.Shutdown(ctx)
-	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
 	assert.NoError(err)
 	defer betaCache.Close(ctx)
 
@@ -127,7 +127,7 @@ func TestDLRU_Delete(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
 
@@ -139,7 +139,7 @@ func TestDLRU_Delete(t *testing.T) {
 	err = beta.Startup(ctx)
 	assert.NoError(err)
 	defer beta.Shutdown(ctx)
-	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
 	assert.NoError(err)
 	defer betaCache.Close(ctx)
 
@@ -184,7 +184,7 @@ func TestDLRU_Clear(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
 
@@ -192,7 +192,7 @@ func TestDLRU_Clear(t *testing.T) {
 	err = beta.Startup(ctx)
 	assert.NoError(err)
 	defer beta.Shutdown(ctx)
-	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
 	assert.NoError(err)
 	defer betaCache.Close(ctx)
 
@@ -232,7 +232,7 @@ func TestDLRU_DeletePredicate(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
 
@@ -240,7 +240,7 @@ func TestDLRU_DeletePredicate(t *testing.T) {
 	err = beta.Startup(ctx)
 	assert.NoError(err)
 	defer beta.Shutdown(ctx)
-	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
 	assert.NoError(err)
 	defer betaCache.Close(ctx)
 
@@ -295,7 +295,7 @@ func TestDLRU_Accessors(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
 
@@ -303,7 +303,7 @@ func TestDLRU_Accessors(t *testing.T) {
 	err = beta.Startup(ctx)
 	assert.NoError(err)
 	defer beta.Shutdown(ctx)
-	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
 	assert.NoError(err)
 	defer betaCache.Close(ctx)
 
@@ -362,7 +362,7 @@ func TestDLRU_WeightCountsKeys(t *testing.T) {
 		return
 	}
 	defer con.Shutdown(ctx)
-	c, err := dlru.NewCache(ctx, con, ":444/test")
+	c, err := dlru.NewCache(ctx, con, "test")
 	if !assert.NoError(err) {
 		return
 	}
@@ -382,7 +382,7 @@ func TestDLRU_LoadOrCompute(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
 
@@ -430,7 +430,7 @@ func TestDLRU_Options(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 	defer alphaCache.Close(ctx)
 
@@ -438,7 +438,7 @@ func TestDLRU_Options(t *testing.T) {
 	err = beta.Startup(ctx)
 	assert.NoError(err)
 	defer beta.Shutdown(ctx)
-	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
 	assert.NoError(err)
 	defer betaCache.Close(ctx)
 
@@ -517,9 +517,9 @@ func startConn(t testing.TB, ctx context.Context, host string) *connector.Connec
 	return con
 }
 
-// newCache builds a Cache on the connector at a fixed path, with short intervals suited to tests.
+// newCache builds a Cache on the connector under a fixed name, with short intervals suited to tests.
 func newCache(t testing.TB, ctx context.Context, con *connector.Connector) *dlru.Cache {
-	c, err := dlru.NewCache(ctx, con, ":444/testcache")
+	c, err := dlru.NewCache(ctx, con, "testcache")
 	if err != nil {
 		t.Fatalf("newcache: %v", err)
 	}
@@ -628,13 +628,13 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	assert.Equal("missing key", err.Error())
 
 	// An unknown action is answered with 501 rather than an error, on both subscriptions
-	u := fmt.Sprintf("https://%s.invalid.requests.cache.dlru:444/testcache/one?do=unknown", con.ID())
+	u := fmt.Sprintf("https://%s.invalid.requests.cache.dlru:888/dcache/testcache/one?do=unknown", con.ID())
 	res, err := con.Request(ctx, pub.Method("PUT"), pub.URL(u))
 	if assert.NoError(err) {
 		assert.Equal(http.StatusNotImplemented, res.StatusCode)
 	}
 	responses := 0
-	u = "https://invalid.requests.cache.dlru:444/testcache/all?do=unknown"
+	u = "https://invalid.requests.cache.dlru:888/dcache/testcache/all?do=unknown"
 	for r := range con.Publish(ctx, pub.Method("DELETE"), pub.URL(u)) {
 		res, err := r.Get()
 		if assert.NoError(err) {
@@ -647,7 +647,7 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	// A message of a later protocol version is answered with 501 and not acted on
 	err = cache.Store(ctx, "later", []byte("kept"))
 	assert.NoError(err)
-	u = fmt.Sprintf("https://%s.invalid.requests.cache.dlru:444/testcache/one?do=delete&key=later&ver=999", con.ID())
+	u = fmt.Sprintf("https://%s.invalid.requests.cache.dlru:888/dcache/testcache/one?do=delete&key=later&ver=999", con.ID())
 	res, err = con.Request(ctx, pub.Method("DELETE"), pub.URL(u))
 	if assert.NoError(err) {
 		assert.Equal(http.StatusNotImplemented, res.StatusCode)
@@ -657,30 +657,21 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	assert.True(ok)
 	assert.Equal("kept", string(value))
 
-	// Subscription names are derived from the path, folding non-alphanumerics at PascalCase boundaries
-	_, err = dlru.NewCache(ctx, con, ":444/123")
-	assert.Error(err) // an identifier cannot start with a digit
-	valid, err := dlru.NewCache(ctx, con, ":444/my-cache")
+	// A name is a letter followed by letters or digits, and the subscription names are derived from it
+	_, err = dlru.NewCache(ctx, con, "123")
+	assert.Error(err)
+	_, err = dlru.NewCache(ctx, con, "my-cache")
+	assert.Error(err)
+	valid, err := dlru.NewCache(ctx, con, "myCache")
 	assert.NoError(err)
-	found := false
+	found := 0
 	for _, s := range con.Subscriptions() {
-		if s.Name == "MyCacheAll" {
-			found = true
+		if s.Name == "DcacheMyCacheAll" || s.Name == "DcacheMyCacheOne" {
+			found++
 		}
 	}
-	assert.True(found, "expected folded subscription name 'MyCacheAll'")
+	assert.Equal(2, found)
 	err = valid.Close(ctx)
-	assert.NoError(err)
-	nested, err := dlru.NewCache(ctx, con, ":444/nested/my-cache")
-	assert.NoError(err)
-	found = false
-	for _, s := range con.Subscriptions() {
-		if s.Name == "NestedMyCacheAll" {
-			found = true
-		}
-	}
-	assert.True(found, "expected folded subscription name 'NestedMyCacheAll'")
-	err = nested.Close(ctx)
 	assert.NoError(err)
 }
 
@@ -1290,7 +1281,7 @@ func TestDLRU_ConcurrentStartupConvergence(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				caches[i], errs[i] = dlru.NewCache(ctx, cons[i], ":444/testcache")
+				caches[i], errs[i] = dlru.NewCache(ctx, cons[i], "testcache")
 			}()
 		}
 		wg.Wait()
@@ -1429,11 +1420,11 @@ func TestDLRU_ActivationFailureCleanup(t *testing.T) {
 	con := startConn(t, ctx, "activation.failure.cache.dlru")
 	defer con.Shutdown(ctx)
 
-	_, err := dlru.NewCache(ctx, &failingActivation{con}, ":444/cleanup")
+	_, err := dlru.NewCache(ctx, &failingActivation{con}, "cleanup")
 	assert.Error(err)
 
 	// The failed construction must not leak its subscriptions: the same path is usable again.
-	cache, err := dlru.NewCache(ctx, con, ":444/cleanup")
+	cache, err := dlru.NewCache(ctx, con, "cleanup")
 	assert.NoError(err)
 	err = cache.Close(ctx)
 	assert.NoError(err)
@@ -1468,14 +1459,14 @@ func TestDLRU_CloseWhenDoneSkipsDeparture(t *testing.T) {
 	err := alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 
 	beta := connector.New("closedone.cache.dlru")
 	err = beta.Startup(ctx)
 	assert.NoError(err)
 	defer beta.Shutdown(ctx)
-	betaCache, err := dlru.NewCache(ctx, beta, ":444/test")
+	betaCache, err := dlru.NewCache(ctx, beta, "test")
 	assert.NoError(err)
 	defer betaCache.Close(ctx)
 
@@ -1529,7 +1520,7 @@ func TestDLRU_CloseWaitsOnDiscoveryWithinContext(t *testing.T) {
 			}
 			return nil
 		},
-		sub.At("ANY", "https://closediscovery.cache.dlru:444/test/all"),
+		sub.At("ANY", "https://closediscovery.cache.dlru:888/dcache/test/all"),
 		sub.Web(),
 		sub.NoQueue(),
 	)
@@ -1541,7 +1532,7 @@ func TestDLRU_CloseWaitsOnDiscoveryWithinContext(t *testing.T) {
 	err = alpha.Startup(ctx)
 	assert.NoError(err)
 	defer alpha.Shutdown(ctx)
-	alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+	alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 	assert.NoError(err)
 
 	// A discovery ping is in flight, waiting for the peer's reply
@@ -1597,7 +1588,7 @@ func TestDLRU_NoDiscoveryAfterClose(t *testing.T) {
 				}
 				return nil
 			},
-			sub.At("ANY", "https://"+hostname+":444/test/all"),
+			sub.At("ANY", "https://"+hostname+":888/dcache/test/all"),
 			sub.Web(),
 			sub.NoQueue(),
 		)
@@ -1607,7 +1598,7 @@ func TestDLRU_NoDiscoveryAfterClose(t *testing.T) {
 		alpha := connector.New(hostname)
 		err = alpha.Startup(ctx)
 		assert.NoError(err)
-		alphaCache, err := dlru.NewCache(ctx, alpha, ":444/test")
+		alphaCache, err := dlru.NewCache(ctx, alpha, "test")
 		assert.NoError(err)
 
 		// One discovery is held in flight, and another is queued behind it

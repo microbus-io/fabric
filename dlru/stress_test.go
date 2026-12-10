@@ -39,7 +39,7 @@ import (
 	"github.com/microbus-io/fabric/sub"
 )
 
-const stressPath = ":444/stress"
+const stressCacheName = "stress"
 
 // stressFaults sets the faults a stress transport injects into the cache's own traffic. A connected subscriber never
 // drops a message, since the transport sets no pending limits, so a request is only ever late, never lost.
@@ -236,7 +236,7 @@ func (s *stressRun) joinAndCrash() {
 		time.Sleep(time.Duration(rand.IntN(20)) * time.Millisecond)
 		con.Shutdown(context.Background())
 	}()
-	cache, err := dlru.NewCache(s.ctx, transport, stressPath)
+	cache, err := dlru.NewCache(s.ctx, transport, stressCacheName)
 	<-crashed
 	if err == nil {
 		cache.Seams().Inject(dlru.FaultSkipGoodbye)
@@ -279,7 +279,7 @@ func (s *stressRun) join() {
 	}
 	transport := &stressTransport{Connector: con, late: &s.late}
 	transport.faults.Store(s.cfg.faults)
-	cache, err := dlru.NewCache(s.ctx, transport, stressPath)
+	cache, err := dlru.NewCache(s.ctx, transport, stressCacheName)
 	if err != nil {
 		s.t.Errorf("new cache: %v", err)
 		con.Shutdown(context.Background())
@@ -368,14 +368,14 @@ func (s *stressRun) disturb(cutOff bool) {
 	defer r.disturbed.Store(false)
 	if cutOff {
 		r.transport.cutOff.Store(true)
-		for _, name := range []string{"StressAll", "StressOne"} {
+		for _, name := range []string{"DcacheStressAll", "DcacheStressOne"} {
 			err := r.con.DeactivateSubscription(s.ctx, name)
 			if err != nil {
 				s.t.Errorf("deactivate %s: %v", name, err)
 			}
 		}
 		time.Sleep(d)
-		for _, name := range []string{"StressOne", "StressAll"} {
+		for _, name := range []string{"DcacheStressOne", "DcacheStressAll"} {
 			err := r.con.ActivateSubscription(name)
 			if err != nil {
 				s.t.Errorf("activate %s: %v", name, err)

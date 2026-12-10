@@ -343,9 +343,6 @@ func (c *Connector) Locality() string {
 	return c.locality
 }
 
-// distribCacheName is the form of the name of a distributed cache: a letter, then letters or digits.
-var distribCacheName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
-
 // NewDistribCache creates a cache that stores data among all the replicas of the microservice. Each replica holds at
 // most maxMemory bytes of it, and each element is kept for at most maxAge. A maxMemory or maxAge of zero or less
 // disables the cache, which then stores nothing, so that a config can turn it off. The name tells the microservice's
@@ -358,9 +355,6 @@ var distribCacheName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
 // Elements can be lost at any time, among others whenever a replica joins or leaves, so cache only what can be
 // computed again, and do not use the cache to share state among replicas.
 func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory int, maxAge time.Duration) (cache *dlru.Cache, err error) {
-	if !distribCacheName.MatchString(name) {
-		return nil, errors.New("invalid cache name '%s', must be a letter followed by letters or digits", name)
-	}
 	key := strings.ToLower(name)
 	c.distribCacheLock.Lock()
 	if c.distribCacheNames[key] {
@@ -373,7 +367,7 @@ func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory 
 	c.distribCacheNames[key] = true
 	c.distribCacheLock.Unlock()
 
-	cache, err = dlru.NewCache(ctx, c, ":888/dcache/"+name)
+	cache, err = dlru.NewCache(ctx, c, name)
 	if err == nil {
 		err = cache.SetMaxMemory(maxMemory)
 		if err == nil {

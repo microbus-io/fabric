@@ -127,7 +127,7 @@ func newRetirementCache() (*Cache, *retirementService) {
 		lifetime:     context.Background(),
 		seams:        seamster.New(false),
 		pingInterval: time.Minute,
-		basePath:     "https://test.cache.dlru:444/testcache",
+		basePath:     "https://test.cache.dlru:888/dcache/testcache",
 		members:      members,
 		memberIDs:    []string{"id-self"},
 		attempt:      1,

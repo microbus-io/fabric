@@ -232,7 +232,7 @@ func TestDLRU_PendingJoinerRefusesWrites(t *testing.T) {
 	var gammaCache *dlru.Cache
 	joined := make(chan struct{})
 	go func() {
-		gammaCache, _ = dlru.NewCache(ctx, gamma, ":444/testcache")
+		gammaCache, _ = dlru.NewCache(ctx, gamma, "testcache")
 		close(joined)
 	}()
 	assert.True(betaCache.Seams().WaitTimeout(ctx, dlru.CheckpointAnnounceReceived, 5*time.Second))

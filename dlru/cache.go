@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,6 +93,7 @@ A microservice creates its cache with NewDistribCache in OnStartup, and closes i
 */
 type Cache struct {
 	localCache *lru.Cache[string, []byte]
+	name       string
 	basePath   string
 	svc        Service
 	allSubName string
@@ -125,16 +127,21 @@ type Cache struct {
 	recordMux   sync.Mutex // Orders the samples of the gauges, so that a closed cache's zero is the last
 }
 
-// NewCache starts a new cache for the microservice at a given path, from which the cache's subscription names are
-// derived. A microservice creates its cache with NewDistribCache, which calls NewCache with a path on port
-// :888. On another port, the NATS permissions that gencreds signs would not let the replicas reach each other. By
-// default, the cache size limit is set to 32MB and the TTL to 1 hour.
-func NewCache(ctx context.Context, svc Service, path string) (*Cache, error) {
-	basePath := httpx.JoinHostAndPath(svc.Hostname(), path)
-	basePath = strings.TrimSuffix(basePath, "/")
+// nameRule is the form of a cache's name: a letter, then letters or digits.
+var nameRule = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
+
+// NewCache starts a new cache for the microservice under a name, a letter followed by letters or digits. The cache
+// lives at :888/dcache/<name>, and its subscriptions are named Dcache<Name>All and Dcache<Name>One. A microservice
+// creates its cache with NewDistribCache rather than NewCache. By default, the cache size limit is set to 32MB and
+// the TTL to 1 hour.
+func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
+	if !nameRule.MatchString(name) {
+		return nil, errors.New("invalid cache name '%s', must be a letter followed by letters or digits", name)
+	}
 	_, underTest := utils.Testing()
 	c := &Cache{
-		basePath:     basePath,
+		name:         name,
+		basePath:     httpx.JoinHostAndPath(svc.Hostname(), ":888/dcache/"+name),
 		svc:          svc,
 		localCache:   lru.New[string, []byte](32<<20, time.Hour),
 		pingInterval: time.Minute,
@@ -229,11 +236,8 @@ func (c *Cache) PingInterval() time.Duration {
 // activated here so the cache is reachable from inside OnStartup. It waits for the announce's first round, so a
 // replica whose members all answer is active once NewCache returns.
 func (c *Cache) start(ctx context.Context) error {
-	c.allSubName = c.subscriptionName("All")
-	c.oneSubName = c.subscriptionName("One")
-	if c.allSubName == "" || c.oneSubName == "" {
-		return errors.New("cannot derive a subscription name from path '%s'", c.basePath)
-	}
+	c.allSubName = "Dcache" + strings.ToUpper(c.name[:1]) + c.name[1:] + "All"
+	c.oneSubName = "Dcache" + strings.ToUpper(c.name[:1]) + c.name[1:] + "One"
 	c.lifetime, c.stop = context.WithCancel(context.Background())
 	c.mux.Lock()
 	attempt, _ := c.resetLocked()
@@ -285,8 +289,8 @@ func (c *Cache) start(ctx context.Context) error {
 	return nil
 }
 
-// recordShard records the size of this replica's shard of the cache, labeled with the last segment of the cache's
-// path, in the gauges the connector describes.
+// recordShard records the size of this replica's shard of the cache, labeled with the cache's name, in the gauges
+// the connector describes.
 func (c *Cache) recordShard(ctx context.Context) {
 	c.recordMux.Lock()
 	defer c.recordMux.Unlock()
@@ -298,9 +302,8 @@ func (c *Cache) recordShard(ctx context.Context) {
 		// A sample taken before the close must not outlast its zero
 		elements, weight = 0, 0
 	}
-	name := c.basePath[strings.LastIndex(c.basePath, "/")+1:]
-	_ = c.svc.RecordGauge(ctx, "microbus_cache_elements", float64(elements), "cache", name)
-	_ = c.svc.RecordGauge(ctx, "microbus_cache_memory_bytes", float64(weight), "cache", name)
+	_ = c.svc.RecordGauge(ctx, "microbus_cache_elements", float64(elements), "cache", c.name)
+	_ = c.svc.RecordGauge(ctx, "microbus_cache_memory_bytes", float64(weight), "cache", c.name)
 }
 
 // Close takes this replica off the cache. It drops its local shard and stops accepting writes, announces its
