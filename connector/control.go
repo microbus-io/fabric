@@ -265,7 +265,7 @@ func (c *Connector) handleOnNewSubs(w http.ResponseWriter, r *http.Request) erro
 		return errors.Trace(err)
 	}
 	// The announcer invalidated its own cache by the subjects of its subscriptions
-	if frame.Of(r).FromID() != c.id {
+	if frame.Of(r).FromID() != c.id || frame.Of(r).FromHost() != c.hostname {
 		err = c.invalidateKnownRespondersCache(payload.Hosts)
 		if err != nil {
 			return errors.Trace(err)

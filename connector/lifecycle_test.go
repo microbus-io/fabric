@@ -200,6 +200,8 @@ func TestConnector_InitError(t *testing.T) {
 	assert.Error(err)
 	err = con.Startup(ctx)
 	assert.Error(err)
+	err = con.Startup(ctx) // A retry fails too
+	assert.Error(err)
 
 	con = New("init.error.connector")
 	err = con.DefineConfig("Hundred", cfg.DefaultValue("1"), cfg.Validation("int [1,100]"))
@@ -207,6 +209,8 @@ func TestConnector_InitError(t *testing.T) {
 	err = con.SetConfig("Hundred", "101")
 	assert.Error(err)
 	err = con.Startup(ctx)
+	assert.Error(err)
+	err = con.Startup(ctx) // A retry fails too
 	assert.Error(err)
 
 	con = New("init.error.connector")
@@ -220,6 +224,8 @@ func TestConnector_InitError(t *testing.T) {
 	assert.Error(err)
 	err = con.Startup(ctx)
 	assert.Error(err)
+	err = con.Startup(ctx) // A retry fails too
+	assert.Error(err)
 
 	con = New("init.error.connector")
 	err = con.StartTicker("ticktock", -time.Minute, func(ctx context.Context) error {
@@ -227,6 +233,8 @@ func TestConnector_InitError(t *testing.T) {
 	})
 	assert.Error(err)
 	err = con.Startup(ctx)
+	assert.Error(err)
+	err = con.Startup(ctx) // A retry fails too
 	assert.Error(err)
 }
 
@@ -468,6 +476,67 @@ func TestConnector_GoCountedBeforeCheck(t *testing.T) {
 	assert.Error(<-launched)
 	assert.NoError(<-shutDown)
 	assert.False(ran.Load())
+}
+
+func TestConnector_NoHandlerAfterDrain(t *testing.T) {
+	// No parallel - drives a breakpoint
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	var ran atomic.Bool
+	con := New("no.handler.after.drain.connector")
+	con.Subscribe("Late",
+		func(w http.ResponseWriter, r *http.Request) error {
+			ran.Store(true)
+			return nil
+		},
+		sub.At("GET", "late"),
+		sub.Web(),
+	)
+	result := make(chan error, 1)
+	var resultInOnShutdown error
+	var handlerRanInOnShutdown bool
+	con.SetOnShutdown(func(ctx context.Context) error {
+		// Release the request held since before the drain, and wait for its answer
+		con.seams.Resume(checkpointAfterAck)
+		select {
+		case resultInOnShutdown = <-result:
+		case <-time.After(2 * time.Second):
+			resultInOnShutdown = errors.New("no answer")
+		}
+		handlerRanInOnShutdown = ran.Load()
+		return nil
+	})
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+
+	// Warmup flushes residual control traffic so the breakpoint catches only the measured request
+	_, err = con.GET(ctx, "https://no.handler.after.drain.connector/late")
+	assert.NoError(err)
+	ran.Store(false)
+
+	// The request is acked and counted, then held past the drain
+	con.seams.Break(checkpointAfterAck)
+	defer con.seams.Resume(checkpointAfterAck)
+	go func() {
+		_, err := con.GET(ctx, "https://no.handler.after.drain.connector/late")
+		result <- err
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointAfterAck, 5*time.Second))
+
+	// A budget that leaves the drains half a second, of which the runtime drain takes half
+	shutdownCtx, cancel := context.WithTimeout(ctx, teardownBudget+500*time.Millisecond)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+
+	// The handler does not run during OnShutdown, and the caller is told the microservice is shutting down
+	assert.False(handlerRanInOnShutdown)
+	if assert.Error(resultInOnShutdown) {
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(resultInOnShutdown))
+	}
 }
 
 func TestConnector_RequestsDrainBeforeOnShutdown(t *testing.T) {

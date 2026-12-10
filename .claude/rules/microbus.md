@@ -150,7 +150,8 @@ Microservices that need Python libraries (PyTorch, pandas, sentence-transformers
 The connector puts a microservice live, activating its subscriptions and announcing them, once `OnStartup` returns. Code
 in `OnStartup` that needs the microservice to be reachable, such as code that asks other microservices to call it back,
 calls `svc.ActivateAutomaticSubscriptions()` first. The microservice is live from that point, and the connector finds
-the work done when `OnStartup` returns. The call waits for NATS to confirm the subscriptions, best effort: a failure is
+the work done when `OnStartup` returns. Once live, a config refresh may also call the `OnChanged` callbacks, so
+set up what they use before the call. The call waits for NATS to confirm the subscriptions, best effort: a failure is
 logged, not returned, and the next call on the bus reports a connection that is down. The call is idempotent, and a
 subscription registered with `svc.Subscribe` after the microservice is live is activated at once, unless it is manual.
 

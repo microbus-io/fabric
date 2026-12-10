@@ -146,7 +146,8 @@ func (c *Connector) Subscriptions() []SubscriptionInfo {
 // connector does this when OnStartup returns. Call it from OnStartup to go live earlier, before code that needs the
 // microservice to be reachable, such as code that asks other microservices to call it back. Once the microservice is
 // live the call does nothing, and a subscription registered with Subscribe after that is activated at once, unless it
-// is manual. It waits for NATS to confirm the subscriptions; a failed confirmation is logged rather than returned.
+// is manual. Once live, a config refresh may also call the OnChanged callbacks, so set up what they use before the
+// call. It waits for NATS to confirm the subscriptions; a failed confirmation is logged rather than returned.
 func (c *Connector) ActivateAutomaticSubscriptions() (err error) {
 	err = c.activateSubs()
 	if err != nil {
@@ -789,6 +790,11 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 				httpReq = httpReq.WithContext(ctx)
 			}
 		}
+	}
+
+	// A request that reaches its handler after the shutdown drain ended must not run during OnShutdown
+	if handlerErr == nil && root.Err() != nil {
+		handlerErr = errors.New("shutting down", http.StatusServiceUnavailable)
 	}
 
 	// Call the handler

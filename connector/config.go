@@ -139,6 +139,11 @@ func (c *Connector) SetConfig(name string, value any) error {
 	if !ok {
 		return nil
 	}
+	// Once started, run as a refresh does, so that commits and callbacks do not interleave
+	if !c.isPhase(shutDown) {
+		c.refreshLock <- struct{}{}
+		defer func() { <-c.refreshLock }()
+	}
 	v := utils.AnyToString(value)
 	err := c.validateConfigValue(context.Background(), config, v)
 	if err != nil {
@@ -153,9 +158,16 @@ func (c *Connector) SetConfig(name string, value any) error {
 	config.Set = true
 	c.configLock.Unlock()
 
-	// Call the config's callback, if it has one
+	// Call the config's callback, if it has one, and leave it to the next refresh to call again if it fails
 	if c.isPhase(startedUp) && changed && config.OnChanged != nil {
 		err := c.callOnChanged(c.Lifetime(), config)
+		c.configLock.Lock()
+		if err != nil {
+			c.configDirty[config.Name] = true
+		} else {
+			delete(c.configDirty, config.Name)
+		}
+		c.configLock.Unlock()
 		if err != nil {
 			return errors.Trace(err)
 		}

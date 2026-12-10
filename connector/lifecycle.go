@@ -74,10 +74,10 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	if c.hostname == "" {
 		return errors.New("hostname is not set")
 	}
-	defer func() { c.initErr = nil }()
 	if c.initErr != nil {
-		return c.initErr
+		return errors.Trace(c.initErr)
 	}
+	defer func() { c.initErr = nil }()
 
 	// Identify the environment deployment
 	if c.deployment == "" {

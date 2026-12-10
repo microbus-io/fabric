@@ -527,6 +527,38 @@ func TestConnector_CallbackWhenStarted(t *testing.T) {
 	con.SetConfig("foo", "bam")
 	assert.Equal("bam", con.Config("foo"))
 	assert.Equal(1, callbackCalled)
+
+	// A callback that fails is called again by the next refresh, until it succeeds
+	var fails atomic.Bool
+	var failingCalls atomic.Int32
+	failing := New("callback.when.started.failing.connector")
+	err = failing.DefineConfig("foo",
+		cfg.DefaultValue("bar"),
+		cfg.OnChanged(func(ctx context.Context) error {
+			failingCalls.Add(1)
+			if fails.Load() {
+				return errors.New("port in use")
+			}
+			return nil
+		}),
+	)
+	assert.NoError(err)
+	err = failing.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer failing.Shutdown(ctx)
+	fails.Store(true)
+	err = failing.SetConfig("foo", "baz")
+	assert.Error(err)
+	assert.Equal(int32(1), failingCalls.Load())
+	fails.Store(false)
+	err = failing.refreshConfig(ctx, true)
+	assert.NoError(err)
+	assert.Equal(int32(2), failingCalls.Load())
+	err = failing.refreshConfig(ctx, true)
+	assert.NoError(err)
+	assert.Equal(int32(2), failingCalls.Load())
 }
 
 func TestConnector_CaseSensitiveConfig(t *testing.T) {

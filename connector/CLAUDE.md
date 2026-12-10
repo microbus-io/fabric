@@ -6,7 +6,13 @@ The connector lives in one of four phases - `shutDown`, `startingUp`, `startedUp
 
 The lifetime context is the exception. `Startup` replaces it on every restart, yet `Lifetime()` is also read on goroutines that neither the phase guard nor the shutdown drain orders against that restart, such as response handling, which `lifetimeOps` does not count. It is therefore held in an `atomic.Pointer`. The cancel function stays a plain field, because only `Startup` and `Shutdown` touch it. The runtime context, which `Startup` creates with it, is held the same way.
 
-`captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking each error; the *first* init error is stashed and re-raised by `Startup`. After `Startup` runs, `initErr` is cleared so a subsequent restart isn't poisoned.
+`captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking
+each error; the *first* init error is stashed and re-raised by `Startup`. Only calls made while shut down are captured,
+not errors raised during `Startup`. The error stays until the connector starts, so every attempt fails with it: an init
+error leaves a registration missing for good, and the application retries a failed `Startup` every second, so an error
+cleared on its first report would let the next attempt start the microservice without the registration. A `Startup`
+that gets past the check clears `initErr` when it returns, dropping what a goroutine captured after a failed startup
+shut the connector down.
 
 `Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` as a fallback so a startup that errors out before reaching `startedUp` returns the connector to a startable state. The error path also calls `Shutdown` to clean up partially-initialized state (transport, OTel providers) - the deferred CAS only fires if `Shutdown` didn't already advance the phase. That `Shutdown` gets a budget of its own, as described in "A failed startup cleans up on a budget of its own" below.
 
@@ -175,7 +181,10 @@ which drains that input in `OnShutdown`, the only point it has, with manual subs
    which is the hard kill: Go cannot stop a goroutine, so a kill can only be a cancellation. A short second drain (an
    eighth, at most 1s) always follows, to give what still runs a moment to observe it, and what remains is logged. A handler that returns
    because its context was cancelled answers `503`, since the replica went away, rather than the `500` an
-   unexplained `context.Canceled` would get. From the cancellation on, `Go` refuses to launch.
+   unexplained `context.Canceled` would get. A request acked before the subscription came off that reaches its
+   handler only after the cancellation, held up in parsing, reassembly or scheduling, is answered `503` without
+   running the handler, so that no handler starts during `OnShutdown`. From the cancellation on, `Go` refuses to
+   launch.
 3. **`OnShutdown(ctx)`.** `c.Lifetime()` is still valid, the distributed caches are still up, the transport is still
    connected, and outbound calls work. User code that owns long-lived workers drains them here (the foreman, for
    example, drains its worker pool, timer, and refiller in strict order before returning), takes its manual
@@ -919,7 +928,9 @@ because a restart in place reuses the connector: a refresh of the previous lifet
 would see the next lifetime's phase, while its own runtime context is cancelled, so it cannot commit, call a callback or
 touch the dirty set of the next lifetime.
 
-`SetConfig`, which only TESTING allows once started, calls the config's own callback when the value changes.
+`SetConfig`, which only TESTING allows once started, calls the config's own callback when the value changes. It
+holds `refreshLock` as a refresh does, and records a failed callback in the dirty set, so that the next refresh calls
+it again.
 
 ### Metric observers run per metric
 
