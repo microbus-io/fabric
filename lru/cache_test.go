@@ -350,6 +350,23 @@ func TestLRU_MaxAge(t *testing.T) {
 	assert.NoError(integrity(cache))
 }
 
+func TestLRU_MaxAgeOptionCannotExtend(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cache := New[int, string](1024, 10*time.Second)
+	cache.Store(1, "X")
+	cache.Store(2, "X")
+	cache.Store(3, "X")
+	cache.timeOffset += 20 * time.Second
+
+	// The reaper trims the two oldest elements on the load, so the third is found past the cache's max age
+	_, ok := cache.Load(3, MaxAge(time.Hour))
+	assert.False(ok)
+
+	assert.NoError(integrity(cache))
+}
+
 func TestLRU_TrimOldest(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

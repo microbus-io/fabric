@@ -44,6 +44,7 @@ func NoBump() Option {
 }
 
 // MaxAge indicates to ignore elements that have not been inserted or bumped recently.
+// It can shorten the cache's max age but not extend it.
 // This option is applicable to load operations.
 func MaxAge(maxAge time.Duration) Option {
 	return func(opts *cacheOptions) {

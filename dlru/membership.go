@@ -649,22 +649,6 @@ func (c *Cache) discoverPeers(ctx context.Context) {
 			}
 		}
 	}
-	c.sweep()
-}
-
-// sweep drops every key in the local shard that this replica does not own, which only an interrupted protocol step
-// can leave behind.
-func (c *Cache) sweep() {
-	self := c.svc.ID()
-	c.mux.RLock()
-	defer c.mux.RUnlock()
-	if c.state != stateActive {
-		return
-	}
-	ids := c.memberIDs
-	c.localCache.DeletePredicate(func(key string) bool {
-		return ownerOfIn(key, ids) != self
-	})
 }
 
 // promptReset asks a replica to reset its given attempt, and to rejoin if so asked, and reports whether it answered.

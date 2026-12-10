@@ -186,7 +186,7 @@ func detached(ctx context.Context, minimum time.Duration) (context.Context, cont
 
 // broadcast sends a cache action to every replica and collects their answers. A member of this replica's view that
 // does not answer is taken to be gone, and this replica rediscovers. It returns an error if a replica answered with
-// an error, or the broadcast could not be sent.
+// an error or did not understand the action, or the broadcast could not be sent.
 func (c *Cache) broadcast(ctx context.Context, method string, q url.Values) error {
 	c.mux.RLock()
 	maps.Copy(q, c.queryLocked(q.Get("do")))
@@ -201,6 +201,9 @@ func (c *Cache) broadcast(ctx context.Context, method string, q url.Values) erro
 			continue
 		}
 		delete(silent, frame.Of(res).FromID())
+		if res.StatusCode != http.StatusOK {
+			failed++
+		}
 	}
 	if len(silent) > 0 {
 		c.triggerDiscover()
@@ -444,7 +447,7 @@ func (c *Cache) handleWrite(w http.ResponseWriter, r *http.Request) error {
 	}
 	if reason == "" {
 		if store {
-			c.localCache.Store(key, value, lru.Weight(len(value)))
+			c.localCache.Store(key, value, lru.Weight(len(key)+len(value)))
 		} else {
 			c.localCache.Delete(key)
 		}

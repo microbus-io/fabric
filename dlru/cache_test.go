@@ -351,6 +351,28 @@ func TestDLRU_Accessors(t *testing.T) {
 	assert.True(betaCache.Misses() > 0)
 }
 
+func TestDLRU_WeightCountsKeys(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := connector.New("weight.counts.keys.cache.dlru")
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(ctx)
+	c, err := dlru.NewCache(ctx, con, ":444/test")
+	if !assert.NoError(err) {
+		return
+	}
+	defer c.Close(ctx)
+
+	err = c.Store(ctx, "key", []byte("value"))
+	assert.NoError(err)
+	assert.Equal(len("key")+len("value"), c.LocalCache().Weight())
+}
+
 func TestDLRU_LoadOrCompute(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

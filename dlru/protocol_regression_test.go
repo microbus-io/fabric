@@ -1477,3 +1477,65 @@ func TestDLRU_LeavingReplicaRefusesAnnounce(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// unknownActionTransport sends its next store under an action the owner does not know.
+type unknownActionTransport struct {
+	*connector.Connector
+	mangle atomic.Bool
+}
+
+func (s *unknownActionTransport) Request(ctx context.Context, opts ...pub.Option) (*http.Response, error) {
+	u, err := protocolRequestURL(opts)
+	if err == nil && u.Query().Get("do") == "store" && s.mangle.Swap(false) {
+		q := u.Query()
+		q.Set("do", "unknown")
+		u.RawQuery = q.Encode()
+		opts = append(opts, pub.URL(u.String()))
+	}
+	return s.Connector.Request(ctx, opts...)
+}
+
+// TestDLRU_WriteAppliedOnlyOnOK checks that a store the owner answers with a status other than 200, such as the 501 of
+// an action it does not know, counts as not applied, so that the value it was to replace is invalidated rather than
+// left to be read.
+func TestDLRU_WriteAppliedOnlyOnOK(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const host = "write-applied-only-on-ok.cache.dlru"
+	alpha := startConn(t, ctx, host)
+	t.Cleanup(func() { alpha.Shutdown(context.Background()) })
+	sender := &unknownActionTransport{Connector: alpha}
+	a := newProtocolTestCache(t, sender)
+	beta := startConn(t, ctx, host)
+	t.Cleanup(func() { beta.Shutdown(context.Background()) })
+	b := newProtocolTestCache(t, beta)
+	if !eventually(3*time.Second, func() bool {
+		return a.State() == dlru.StateActive && b.State() == dlru.StateActive && len(a.Members()) == 2
+	}) {
+		t.Fatal("the replicas did not form one cache")
+	}
+
+	// A key that the other replica owns
+	key := ""
+	for i := 0; key == ""; i++ {
+		if k := "k" + strconv.Itoa(i); a.OwnerOf(k) == beta.ID() {
+			key = k
+		}
+	}
+	err := a.Store(ctx, key, []byte("v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender.mangle.Store(true)
+	err = a.Store(ctx, key, []byte("v2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, ok, err := a.Load(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Errorf("a store that was not applied left %q to be read", value)
+	}
+}

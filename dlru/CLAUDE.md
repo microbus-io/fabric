@@ -213,9 +213,6 @@ subscription interest has not reached the pinging replica's NATS server: the rej
 middle of another replica's join, whose answers can then agree on a view that lacks the deaf member, and both own its
 keys. The stress tests reproduced this. The survivor of a two-replica cache also keeps its keys when the other crashes.
 
-The ping also sweeps the local shard of keys the replica does not own, which only an interrupted protocol step can
-leave behind.
-
 Membership messages (announces and their repeats, pings, probes and reset prompts) each run on the
 fallback budget, two seconds, rather than on the cache's lifetime, which has no deadline. `Publish` does not observe
 cancellation once a peer has acked, so a member that acks and then crashes would otherwise hold a join, or the whole

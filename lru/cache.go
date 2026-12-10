@@ -214,7 +214,7 @@ func (c *Cache[K, V]) load(key K, opts cacheOptions, now time.Time) (value V, ok
 	nd, ok := c.lookup[key]
 	maxAge := c.maxAge
 	if opts.hasMaxAge {
-		maxAge = opts.MaxAge
+		maxAge = min(opts.MaxAge, c.maxAge)
 	}
 	if ok && now.Sub(nd.inserted) > maxAge {
 		c.delete(key, now)

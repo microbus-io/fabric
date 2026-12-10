@@ -677,6 +677,21 @@ func runStress(t *testing.T, cfg stressConfig) {
 		}
 	}
 
+	// No active replica holds a key that it does not own, though every key was just stored
+	held := 0
+	for _, r := range s.live() {
+		if r.cache.State() != dlru.StateActive {
+			continue
+		}
+		held += r.cache.LocalCache().Len()
+		if stray := r.cache.StrayKeys(); len(stray) > 0 {
+			t.Errorf("after healing, %s holds keys it does not own: %v", r.con.ID(), stray)
+		}
+	}
+	if held == 0 {
+		t.Error("no replica holds a key, so the ownership check checked nothing")
+	}
+
 	violations := checkHistory(s.history, time.Time{})
 	stats := map[string]int{}
 	for _, op := range s.history {

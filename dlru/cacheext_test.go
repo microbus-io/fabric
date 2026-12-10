@@ -86,6 +86,21 @@ func (c *Cache) AttemptOf(id string) uint64 {
 	return c.members[id]
 }
 
+// StrayKeys returns the keys in this replica's local shard that it does not own in its view. Test-only.
+func (c *Cache) StrayKeys() []string {
+	c.mux.RLock()
+	defer c.mux.RUnlock()
+	self := c.svc.ID()
+	var stray []string
+	c.localCache.DeletePredicate(func(key string) bool {
+		if ownerOfIn(key, c.memberIDs) != self {
+			stray = append(stray, key)
+		}
+		return false
+	})
+	return stray
+}
+
 // OwnerOf returns the owner of a key in this replica's view. Test-only.
 func (c *Cache) OwnerOf(key string) string {
 	c.mux.RLock()

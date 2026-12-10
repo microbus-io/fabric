@@ -76,8 +76,8 @@ equivalent to reading the clock live.
 
 Capacity is a total **weight**, not an entry count; each entry carries a caller-supplied weight (default 1), and
 `SetMaxWeight`/`SetMaxMemory` (in dlru) bound the sum. `diet` evicts from the tail until the total is back under the
-limit. Billing by weight is what lets dlru account real memory honestly (it weighs each value by its byte length),
-so the eviction budget reflects bytes held rather than a proxy count.
+limit. Billing by weight is what lets dlru account real memory honestly (it weighs each entry by the bytes of its key
+and value), so the eviction budget reflects bytes held rather than a proxy count.
 
 A value whose own weight exceeds `maxWeight` can never be kept, and `store` rejects it up front rather than inserting
 it and letting `diet` reclaim it. Inserting first is not equivalent: the oversized node pushes the total over the

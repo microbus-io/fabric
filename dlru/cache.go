@@ -418,7 +418,7 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 		if applied && action == "store" {
 			// Clone so a caller mutating its slice after the store cannot corrupt the cached value, matching
 			// the value semantics the remote path gets from serialization.
-			c.localCache.Store(key, slices.Clone(value), lru.Weight(len(value)))
+			c.localCache.Store(key, slices.Clone(value), lru.Weight(len(key)+len(value)))
 		} else if applied {
 			c.localCache.Delete(key)
 		}
@@ -446,10 +446,13 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 		c.triggerDiscover()
 		return c.unanswered(ctx, key, owner, ownerAttempt)
 	}
-	if res.StatusCode == http.StatusConflict {
-		switch res.Header.Get(refusedHeader) {
-		case refusedRoute, refusedAttempt, refusedUnknown:
-			c.triggerDiscover()
+	if res.StatusCode != http.StatusOK {
+		// Refused, or not understood, so not applied
+		if res.StatusCode == http.StatusConflict {
+			switch res.Header.Get(refusedHeader) {
+			case refusedRoute, refusedAttempt, refusedUnknown:
+				c.triggerDiscover()
+			}
 		}
 		return c.invalidate(ctx, key)
 	}
