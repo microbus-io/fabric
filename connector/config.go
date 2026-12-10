@@ -29,6 +29,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
+	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 )
@@ -130,8 +131,9 @@ func (c *Connector) validateConfigValue(ctx context.Context, config *cfg.Config,
 // This action is restricted to the TESTING deployment in which the fetching of values from the configurator is disabled.
 // Config property names are case sensitive.
 func (c *Connector) SetConfig(name string, value any) error {
-	if !c.isPhase(shutDown) && c.Deployment() != TESTING {
-		return errors.New("setting value of config property '%s' is not allowed outside %s deployment", name, TESTING)
+	if !c.inTesting() {
+		return c.captureInitErr(errors.New("setting value of config property '%s' is not allowed outside %s deployment",
+			name, TESTING))
 	}
 	c.configLock.Lock()
 	config, ok := c.configs[name]
@@ -155,7 +157,6 @@ func (c *Connector) SetConfig(name string, value any) error {
 	c.configLock.Lock()
 	changed := config.Value != v
 	config.Value = v
-	config.Set = true
 	c.configLock.Unlock()
 
 	// Call the config's callback, if it has one, and leave it to the next refresh to call again if it fails
@@ -173,6 +174,18 @@ func (c *Connector) SetConfig(name string, value any) error {
 		}
 	}
 	return nil
+}
+
+// inTesting reports whether the connector runs in the TESTING deployment or, before it starts, will run in it.
+func (c *Connector) inTesting() bool {
+	deployment := c.deployment
+	if deployment == "" && c.isPhase(shutDown) {
+		deployment = strings.ToUpper(env.Get("MICROBUS_DEPLOYMENT"))
+		if deployment == "" && c.underTest {
+			deployment = TESTING
+		}
+	}
+	return deployment == TESTING
 }
 
 // ResetConfig resets the value of a previously defined configuration property to its default value.
@@ -251,7 +264,7 @@ func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error
 	}
 
 	// Validate every value before committing any. Validation runs outside the lock because the validator function
-	// may execute user code. All fields of a config except Value and Set are immutable once the connector starts.
+	// may execute user code. All fields of a config except Value are immutable once the connector starts.
 	c.configLock.Lock()
 	configs := slices.SortedFunc(maps.Values(c.configs), func(a, b *cfg.Config) int {
 		return strings.Compare(a.Name, b.Name)

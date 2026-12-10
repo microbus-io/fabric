@@ -503,22 +503,6 @@ func (c *Connector) subjectsOfSub(s *sub.Subscription) []string {
 	return subjects
 }
 
-// deactivateSubs unsubscribes all subscriptions with the transport.
-// It is called during shutdown.
-func (c *Connector) deactivateSubs() error {
-	var lastErr error
-	c.subsLock.Lock()
-	for _, sub := range c.subs.Values() {
-		err := c.deactivateSub(sub)
-		if err != nil {
-			lastErr = errors.Trace(err)
-		}
-	}
-	c.subsLock.Unlock()
-	c.waitForSub()
-	return lastErr // No trace
-}
-
 // deactivateAutoSubs unsubscribes all non-[sub.Manual] subscriptions. It is called during
 // shutdown before OnShutdown runs, so user code stops receiving routine traffic while any
 // manual subscriptions (distributed caches, Python venv handlers, etc.) remain reachable

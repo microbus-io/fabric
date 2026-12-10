@@ -493,11 +493,8 @@ func drainOps(ctx context.Context, deadline time.Time, count func() int32) (undr
 	return count()
 }
 
-// runtimeDrainBudgets returns how long shutdown waits for what runs on the runtime context to complete before it
-// cancels the context, and then for what still runs to observe the cancellation. Each is a share of the remaining
-// budget, after teardownBudget is reserved, so that OnShutdown keeps the rest: a half, capped at 4s, and an eighth,
-// capped at 1s. When ctx has no deadline they are 4s and 1s, and when no more than teardownBudget remains they are
-// zero.
+// runtimeDrainBudgets returns how long shutdown waits for the runtime context's work before and after it cancels the
+// context: a half and an eighth of what remains past teardownBudget, capped at 4s and 1s.
 func (c *Connector) runtimeDrainBudgets(ctx context.Context) (soft, hard time.Duration) {
 	const (
 		maxSoftDrain = 4 * time.Second
@@ -514,10 +511,8 @@ func (c *Connector) runtimeDrainBudgets(ctx context.Context) (soft, hard time.Du
 	return min(remaining/2, maxSoftDrain), min(remaining/8, maxHardDrain)
 }
 
-// shutdownDrainBudget returns how long shutdown waits, once it cancels the lifetime context, for what still runs to
-// observe the cancellation: a quarter of the remaining budget, after teardownBudget is reserved for the teardown that
-// follows, between 100ms and 2s but never more than what remains. When ctx has no deadline it is 2s, and when no more
-// than teardownBudget remains it is zero.
+// shutdownDrainBudget returns how long shutdown waits for what runs after it cancels the lifetime context: a quarter
+// of what remains past teardownBudget, between 100ms and 2s but no more than what remains.
 func (c *Connector) shutdownDrainBudget(ctx context.Context) time.Duration {
 	const (
 		maxDrain = 2 * time.Second

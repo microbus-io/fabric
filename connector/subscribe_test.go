@@ -519,7 +519,7 @@ func TestConnector_Unsubscribe(t *testing.T) {
 	assert.NoError(err)
 
 	// Deactivate all
-	err = con.deactivateSubs()
+	err = con.deactivateAutoSubs(ctx)
 	assert.NoError(err)
 
 	// Send requests

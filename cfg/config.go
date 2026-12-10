@@ -33,7 +33,6 @@ type Config struct {
 	Secret       bool
 	OnChanged    func(ctx context.Context) error
 
-	Set   bool
 	Value string
 }
 

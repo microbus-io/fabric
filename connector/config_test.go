@@ -69,23 +69,20 @@ func TestConnector_SetConfig(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal("default", con.Config("s"))
 
+	// Setting a value outside TESTING is refused before startup too, failing the startup
 	err = con.SetConfig("s", "changed")
-	assert.NoError(err)
-	assert.Equal("changed", con.Config("s"))
-
-	err = con.ResetConfig("s")
-	assert.NoError(err)
+	assert.Error(err)
 	assert.Equal("default", con.Config("s"))
-
-	err = con.SetConfig("s", "changed")
-	assert.NoError(err)
-	assert.Equal("changed", con.Config("s"))
+	err = con.ResetConfig("s")
+	assert.Error(err)
+	err = con.Startup(ctx)
+	assert.Error(err)
+	con.initErr = nil // Clear the captured init error
 
 	err = con.Startup(ctx)
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
-
-	assert.Equal("default", con.Config("s")) // Gets reset after fetching from configurator
+	assert.Equal("default", con.Config("s"))
 
 	err = con.SetConfig("s", "something")
 	assert.Error(err)

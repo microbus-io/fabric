@@ -928,9 +928,11 @@ because a restart in place reuses the connector: a refresh of the previous lifet
 would see the next lifetime's phase, while its own runtime context is cancelled, so it cannot commit, call a callback or
 touch the dirty set of the next lifetime.
 
-`SetConfig`, which only TESTING allows once started, calls the config's own callback when the value changes. It
-holds `refreshLock` as a refresh does, and records a failed callback in the dirty set, so that the next refresh calls
-it again.
+`SetConfig` is allowed only in TESTING, before startup as after. Outside TESTING, the startup refresh would replace a
+value set before startup with that of the files, the configurator or the default, so the call is refused, and its error
+fails the startup. Before startup the deployment may not be set yet, so `SetConfig` resolves it from the environment as
+`Startup` does. Once started, it calls the config's own callback when the value changes. It holds `refreshLock` as a
+refresh does, and records a failed callback in the dirty set, so that the next refresh calls it again.
 
 ### Metric observers run per metric
 
