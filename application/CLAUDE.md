@@ -2,7 +2,9 @@
 
 ### Groups *are* the dependency mechanism
 
-Each call to `Add(...)` creates a new group. Within a group, services start in parallel goroutines; between groups, startup is sequential. This is the entire dependency-ordering API - there is no `DependsOn` or topological sort. A service that must come up after another goes in a later `Add` call:
+Each call to `Add(...)` creates a new group. Within a group, services start in parallel goroutines; between groups,
+startup is sequential. This is the entire dependency-ordering API - there is no `DependsOn` or topological sort. A
+service that must come up after another goes in a later `Add` call:
 
 ```go
 app.Add(httpingress)            // group 0
@@ -10,19 +12,23 @@ app.Add(authn, authz)           // group 1: parallel, after group 0
 app.Add(myservice)              // group 2: after group 1
 ```
 
-Shutdown reverses this: groups shut down in reverse order, services within each group in parallel. So a service shuts down strictly before any service it depends on.
+Shutdown reverses this: groups shut down in reverse order, services within each group in parallel. So a service shuts
+down strictly before any service it depends on.
 
-### Startup retries until the deadline, not until first error
+### A failed startup is not retried
 
-`group.Startup` does *not* fail fast. If a service's `Startup` returns an error, the goroutine waits one second and retries - until the context deadline expires. The deadline is the only stopping condition.
+A group starts its microservices in parallel and waits for every one of them to return, and the application's startup
+fails if any of them failed, without starting the later groups. Neither the application nor a connector retries: a
+connector starts up once, so a process that fails to start exits, and its platform starts a new one, from scratch.
+Retrying in place would run `OnStartup` on a microservice whose goroutines and callbacks from the failed attempt may
+still be running, which every piece of state that outlives an attempt would have to be fenced against.
 
-The retry exists for the case where one service is required to be up before another can start. The classic motivator was an anti-pattern in which microservices declared SQL foreign keys against another service's tables, so service B's startup would fail until service A had created its schema. The framework's preferred design is the opposite: a service should start regardless of its peers and fail at runtime when a missing dependency is actually needed, not at startup. The retry behavior is a safety net for the older patterns and for genuine boot-order races (NATS not yet up, etc.), not a feature to lean on.
-
-`Run` allots 120 seconds for `Startup` and 24 seconds for `Shutdown` by default (overridable via `MICROBUS_STARTUP_TIME_BUDGET` / `MICROBUS_SHUTDOWN_TIME_BUDGET`). `RunInTest` allots 8 seconds for each. So an unhealthy service in tests will hold up the whole suite for 8s before failing.
-
-The loop checks the deadline again before each attempt, because a `select` with both the deadline and the retry timer
-ready picks one at random, and could otherwise start an attempt after the deadline. The group waits for every attempt
-to return, even one that runs past the deadline.
+The cost falls on dependencies that come up after the microservice: a NATS broker or a configurator that is not
+reachable yet fails the startup, and the platform restarts the process with its own backoff. A dependency between
+microservices of one application is expressed with groups instead, since a later group starts only once the earlier
+ones have. A microservice should not depend on another one to start at all, and fail at runtime instead when a missing
+dependency is needed. The group waits out the siblings of a microservice that failed rather than cancel their
+context, so that none of them is cut off in the middle of its startup.
 
 ### Startup is all or nothing
 
@@ -37,8 +43,8 @@ deadline, and the startup did not complete within its budget.
 
 The rollback shuts down only the microservices whose startup this call ran and saw succeed. `group.Startup` reports
 them, rather than the rollback taking every microservice that was not started when the call began, because code outside
-the application can start one of them at the same time by calling its `Startup` directly. A retry that finds its
-microservice already started stops, without counting it as its own.
+the application can start one of them at the same time by calling its `Startup` directly. A startup that fails because
+another caller started the microservice meanwhile is neither counted as its own nor as a failure.
 
 `Startup` and `Shutdown` hold the application's lock for their whole run, so they never overlap, and neither can
 count on a group whose startup the other might still roll back. The same lock guards the list of groups, so a
@@ -97,12 +103,17 @@ the terminal already sent therefore cannot end that shutdown midway, and the pro
 
 ### `RunInTest` overrides plane and deployment *at run time*
 
-`Add` propagates `app.plane` and `app.deployment` (read from `MICROBUS_PLANE` / `MICROBUS_DEPLOYMENT` env vars at `New()` time) onto each added service. `RunInTest` then *overwrites* these on the app and re-walks every group, calling `SetPlane` / `SetDeployment` on every already-added service. Two consequences:
+`Add` propagates `app.plane` and `app.deployment` (read from `MICROBUS_PLANE` / `MICROBUS_DEPLOYMENT` env vars at
+`New()` time) onto each added service. `RunInTest` then *overwrites* these on the app and re-walks every group, calling
+`SetPlane` / `SetDeployment` on every already-added service. Two consequences:
 
-- The plane chosen by `RunInTest` is a fresh 12-char `RandomIdentifier` per call, *not* the SHA-256-of-test-name plane that a bare connector would derive in `Startup`. Every service in one test app shares one plane (so they can talk to each other), and that plane is unique per `RunInTest` call (so concurrent test apps don't collide on shared NATS).
+- The plane chosen by `RunInTest` is a fresh 12-char `RandomIdentifier` per call, *not* the SHA-256-of-test-name plane
+  that a bare connector would derive in `Startup`. Every service in one test app shares one plane (so they can talk to
+  each other), and that plane is unique per `RunInTest` call (so concurrent test apps don't collide on shared NATS).
 - The deployment is forced to `connector.TESTING`, regardless of any prior setting.
 
-The override happens before `Startup`, so individual `s.SetPlane(...)` calls a test makes between `Add` and `RunInTest` are clobbered. If a test needs a particular plane, set it via `MICROBUS_PLANE` before `New()`.
+The override happens before `Startup`, so individual `s.SetPlane(...)` calls a test makes between `Add` and `RunInTest`
+are clobbered. If a test needs a particular plane, set it via `MICROBUS_PLANE` before `New()`.
 
 ### Cleanup is registered *before* startup in `RunInTest`
 
@@ -112,24 +123,36 @@ failed, and walks the groups in reverse, shutting down whatever is still up.
 
 ### `RunInTest`'s 8s budget vs `Run`'s 120s/24s
 
-`RunInTest` uses 8-second budgets for both startup and shutdown; `Run` defaults to 120s startup and 24s shutdown. The shorter test budget is feasible because tests run on the in-process short-circuit transport (no NATS round-trip on co-located calls) and there are no cold-start dependencies to wait for. `Run`'s 120s startup absorbs production cold-boot work (cache warm, ML model load, slow dependency wait); the 24s shutdown sits below the k8s 30s default `terminationGracePeriodSeconds` so the container exits cleanly before SIGKILL.
+`Run` allots 120 seconds for startup and 24 for shutdown by default, overridable with `MICROBUS_STARTUP_TIME_BUDGET`
+and `MICROBUS_SHUTDOWN_TIME_BUDGET`, and `RunInTest` 8 seconds for each. The shorter test budget is feasible because
+tests run on the in-process short-circuit transport, with no cold-start work. `Run`'s 120s startup absorbs production
+cold-boot work (cache warm, ML model load); the 24s shutdown sits below the k8s 30s default
+`terminationGracePeriodSeconds` so the container exits cleanly before SIGKILL.
 
 ### Plane / deployment are app-level, hostname is service-level
 
-The `Application` itself carries only `plane` and `deployment` - never hostnames. There is no notion of "the app's services" beyond bookkeeping. The plane/deployment fields exist purely to stamp the same value on every service the app manages, so the resulting microservices form a coherent isolated unit on the bus. Add a service to two apps and it sees the second app's plane/deployment writes (last write wins).
+The `Application` itself carries only `plane` and `deployment` - never hostnames. There is no notion of "the app's
+services" beyond bookkeeping. The plane/deployment fields exist purely to stamp the same value on every service the app
+manages, so the resulting microservices form a coherent isolated unit on the bus. Add a service to two apps and it sees
+the second app's plane/deployment writes (last write wins).
 
 ### Stagger on parallel start/shutdown
 
-Each goroutine in a group is launched with an additional 1ms `time.Sleep` (services 0, 1, 2 start at +0ms, +1ms, +2ms, ...). This is a startup-thunder-mitigation hack: tens of services hitting NATS in the same scheduler tick produced bursty connect failures in practice. The stagger spreads the load enough to avoid that without meaningfully delaying total startup time. Same logic in `Shutdown`.
+Each goroutine in a group is launched with an additional 1ms `time.Sleep` (services 0, 1, 2 start at +0ms, +1ms, +2ms,
+...). This is a startup-thunder-mitigation hack: tens of services hitting NATS in the same scheduler tick produced
+bursty connect failures in practice. The stagger spreads the load enough to avoid that without meaningfully delaying
+total startup time. Same logic in `Shutdown`.
 
 ### `Remove` does not shut down
 
-`Remove(svc)` detaches a service from the app's lifecycle bookkeeping but leaves it running on the same plane. Use case is almost exclusively tests that want to transfer lifecycle ownership of a service or detach it from the auto-shutdown chain. Production code rarely needs this.
+`Remove(svc)` detaches a service from the app's lifecycle bookkeeping but leaves it running on the same plane. Use case
+is almost exclusively tests that want to transfer lifecycle ownership of a service or detach it from the auto-shutdown
+chain. Production code rarely needs this.
 
-### Group startup errors retain each microservice's final failure
+### Group startup errors retain each microservice's failure
 
-An unsuccessful startup group returns every failing microservice's final error, with its hostname and in group
-order. If a microservice never attempts startup before the deadline, its cause is the context error.
+An unsuccessful startup group returns every failing microservice's error, with its hostname and in group order. If a
+microservice does not attempt startup before the deadline, its cause is the context error.
 
 ### Shutdown continues past failures
 
@@ -165,10 +188,10 @@ one context did not. A context with no deadline is passed to every group as it i
 ### Adding microservices to a running application
 
 `Add` stamps the application's plane and deployment on each microservice it adds, and puts them in a new group. A
-microservice added after the application has started is started by calling `Startup` again, which walks every group
-and starts every member that is not running, the added ones and any that was shut down on its own; a failure rolls
-back only those. A test that shut a microservice down on purpose, to simulate an outage, and then adds another, starts
-the added one with its own `Startup` instead, after `Add` has stamped it. The setters refuse once a
+microservice added after the application has started is started by calling `Startup` again, which walks every group and
+starts every member that is not running; a failure rolls back only those. A member that was shut down on its own cannot
+start again, so that call fails: a test that shut a microservice down on purpose, to simulate an outage, and then adds
+another, starts the added one with its own `Startup` instead, after `Add` has stamped it. The setters refuse once a
 microservice has started, and `Add` ignores their errors, so a microservice that is already running when it is added
 keeps its own plane. It is still shut down with the application. The standard pattern remains to declare every
 microservice up front with `Add`, then `Run` or `Startup` once; adding later is mostly for tests.

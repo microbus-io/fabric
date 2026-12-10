@@ -2149,7 +2149,6 @@ func TestConnector_ActivateAutomaticSubscriptionsInOnStartup(t *testing.T) {
 		sub.Manual(),
 	)
 	assert.NoError(err)
-	startups := 0
 	con.SetOnStartup(func(ctx context.Context) error {
 		// Not live yet
 		_, err := con.GET(ctx, "https://activate.subscriptions.on.startup.connector/auto")
@@ -2171,10 +2170,6 @@ func TestConnector_ActivateAutomaticSubscriptionsInOnStartup(t *testing.T) {
 		assert.Error(err)
 
 		// A subscription registered once live activates at once
-		startups++
-		if startups > 1 {
-			return nil
-		}
 		err = con.Subscribe("Late",
 			func(w http.ResponseWriter, r *http.Request) error {
 				return nil
@@ -2198,14 +2193,6 @@ func TestConnector_ActivateAutomaticSubscriptionsInOnStartup(t *testing.T) {
 	assert.NoError(err)
 	_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/manual")
 	assert.Error(err)
-
-	// Shutting down takes the microservice off, and a restart puts it back live
-	err = con.Shutdown(ctx)
-	assert.NoError(err)
-	err = con.Startup(ctx)
-	assert.NoError(err)
-	_, err = con.GET(ctx, "https://activate.subscriptions.on.startup.connector/auto")
-	assert.NoError(err)
 }
 
 func TestConnector_ActivateAutomaticSubscriptions_NotStarted(t *testing.T) {
@@ -2558,13 +2545,6 @@ func TestConnector_LeftoverManualSubscription(t *testing.T) {
 	assert.NoError(err)
 	s, _ := con.subs.Load("Manual")
 	assert.Len(s.Subs, 0)
-
-	// A restart brings it back
-	err = con.Startup(ctx)
-	assert.NoError(err)
-	defer con.Shutdown(ctx)
-	_, err = con.GET(ctx, "https://leftover.manual.subscription.connector/manual")
-	assert.NoError(err)
 }
 
 func TestConnector_ActivateSubscription_UnknownName(t *testing.T) {

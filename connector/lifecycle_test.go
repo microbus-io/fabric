@@ -31,8 +31,6 @@ import (
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/env"
-	"github.com/microbus-io/fabric/internal/utils"
-	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -190,6 +188,68 @@ func TestConnector_ShutdownTimeout(t *testing.T) {
 	assert.False(con.IsStarted())
 }
 
+func TestConnector_StartsOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// A connector that started and shut down cannot start again
+	con := New("starts.once.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.Error(err)
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.Error(err)
+	err = con.Shutdown(ctx)
+	assert.Error(err)
+
+	// Nor can one that failed to start
+	con = New("starts.once.connector")
+	con.SetOnStartup(func(ctx context.Context) error {
+		return errors.New("failed")
+	})
+	err = con.Startup(ctx)
+	assert.Error(err)
+	con.SetOnStartup(func(ctx context.Context) error {
+		return nil
+	})
+	err = con.Startup(ctx)
+	assert.Error(err)
+	assert.False(con.IsStarted())
+}
+
+func TestConnector_ShutdownWhileStartingUp(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	entered := make(chan bool)
+	release := make(chan bool)
+	con := New("shutdown.while.starting.up.connector")
+	con.SetOnStartup(func(ctx context.Context) error {
+		entered <- true
+		<-release
+		return nil
+	})
+	started := make(chan error, 1)
+	go func() {
+		started <- con.Startup(ctx)
+	}()
+	<-entered
+
+	// Shutdown refuses while the connector starts up, and the startup completes
+	err := con.Shutdown(ctx)
+	assert.Error(err)
+	close(release)
+	assert.NoError(<-started)
+	assert.True(con.IsStarted())
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+}
+
 func TestConnector_InitError(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -236,119 +296,6 @@ func TestConnector_InitError(t *testing.T) {
 	assert.Error(err)
 	err = con.Startup(ctx) // A retry fails too
 	assert.Error(err)
-}
-
-func TestConnector_Restart(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	assert := testarossa.For(t)
-
-	var startupCalled atomic.Int32
-	var shutdownCalled atomic.Int32
-	var endpointCalled atomic.Int32
-	var tickerCalled atomic.Int32
-
-	// Set up a configurator
-	plane := utils.RandomIdentifier(12)
-	configurator := New("configurator.core")
-	configurator.SetDeployment(LAB) // Tickers and configs are disabled in TESTING
-	configurator.SetPlane(plane)
-
-	err := configurator.Startup(ctx)
-	assert.NoError(err)
-	defer configurator.Shutdown(ctx)
-
-	// Set up the connector
-	con := New("restart.connector")
-	con.SetDeployment(LAB) // Tickers and configs are disabled in TESTING
-	con.SetPlane(plane)
-	con.SetOnStartup(func(ctx context.Context) error {
-		startupCalled.Add(1)
-		return nil
-	})
-	con.SetOnShutdown(func(ctx context.Context) error {
-		shutdownCalled.Add(1)
-		return nil
-	})
-	con.Subscribe("Endpoint",
-		func(w http.ResponseWriter, r *http.Request) error {
-			endpointCalled.Add(1)
-			return nil
-		},
-		sub.At("GET", "/endpoint"),
-		sub.Web(),
-	)
-	con.StartTicker("tick", time.Millisecond*500, func(ctx context.Context) error {
-		tickerCalled.Add(1)
-		return nil
-	})
-	con.DefineConfig("config", cfg.DefaultValue("default"))
-
-	assert.Equal("default", con.configs["config"].Value)
-
-	// Startup
-	configurator.Subscribe("ValuesOverride",
-		func(w http.ResponseWriter, r *http.Request) error {
-			w.Write([]byte(`{"values":{"config":"overridden"}}`))
-			return nil
-		},
-		sub.At("POST", ":888/values"),
-		sub.Web(),
-	)
-	unsub := func() error { return configurator.Unsubscribe("ValuesOverride") }
-
-	err = con.Startup(ctx)
-	assert.NoError(err)
-	assert.Equal(int32(1), startupCalled.Load())
-	assert.Zero(shutdownCalled.Load())
-	_, err = con.Request(ctx, pub.GET("https://restart.connector/endpoint"))
-	assert.NoError(err)
-	assert.Equal(int32(1), endpointCalled.Load())
-	time.Sleep(time.Second)
-	assert.True(tickerCalled.Load() > 0)
-	assert.Equal("overridden", con.Config("config"))
-
-	// Shutdown
-	subCount := con.subs.Len()
-	err = con.Shutdown(ctx)
-	assert.NoError(err)
-	assert.Equal(int32(1), shutdownCalled.Load())
-	assert.Equal(subCount, con.subs.Len())
-
-	startupCalled.Store(0)
-	shutdownCalled.Store(0)
-	endpointCalled.Store(0)
-	tickerCalled.Store(0)
-
-	// Restart
-	unsub()
-	configurator.Subscribe("ValuesEmpty",
-		func(w http.ResponseWriter, r *http.Request) error {
-			w.Write([]byte(`{}`))
-			return nil
-		},
-		sub.At("POST", ":888/values"),
-		sub.Web(),
-	)
-
-	err = con.Startup(ctx)
-	assert.NoError(err)
-	assert.Equal(int32(1), startupCalled.Load())
-	assert.Zero(shutdownCalled.Load())
-	assert.Equal(subCount, con.subs.Len())
-
-	_, err = con.Request(ctx, pub.GET("https://restart.connector/endpoint"))
-	assert.NoError(err)
-	assert.Equal(int32(1), endpointCalled.Load())
-	time.Sleep(time.Second)
-	assert.True(tickerCalled.Load() > 0)
-	assert.Equal("default", con.Config("config"))
-
-	// Shutdown
-	err = con.Shutdown(ctx)
-	assert.NoError(err)
-	assert.Equal(int32(1), shutdownCalled.Load())
-	assert.Equal(subCount, con.subs.Len())
 }
 
 func TestConnector_GoGracefulShutdown(t *testing.T) {

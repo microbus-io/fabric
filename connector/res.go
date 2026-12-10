@@ -39,7 +39,7 @@ import (
 
 // SetResFS initialized the connector to load resource files from an arbitrary FS.
 func (c *Connector) SetResFS(resFileSys fs.FS) error {
-	if !c.isPhase(shutDown) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
 	}
 	c.resourcesFS = resFileSys

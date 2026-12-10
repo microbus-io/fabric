@@ -2,30 +2,37 @@
 
 ### Lifecycle phases are an atomic state machine
 
-The connector lives in one of four phases - `shutDown`, `startingUp`, `startedUp`, `shuttingDown` - held in an
-`atomic.Int32`. Almost every setter (`SetHostname`, `SetPlane`, `SetDeployment`, `SetOnStartup`, `DefineConfig`, ...)
-refuses to run unless the phase is `shutDown`. This is what makes the connector effectively immutable once started -
-there is no locking around the configuration fields because the phase guard makes mutation impossible after `Startup`.
+The connector lives in one of five phases - `notStarted`, `startingUp`, `startedUp`, `shuttingDown`, `shutDown` -
+held in an `atomic.Int32`. Almost every setter (`SetHostname`, `SetPlane`, `SetDeployment`, `SetOnStartup`,
+`DefineConfig`, ...) refuses to run unless the phase is `notStarted`. This is what makes the connector effectively
+immutable once started - there is no locking around the configuration fields because the phase guard makes mutation
+impossible after `Startup`.
 
-The lifetime context is the exception. `Startup` replaces it on every restart, yet `Lifetime()` is also read on
-goroutines that neither the phase guard nor the shutdown drain orders against that restart, such as response handling,
-which `lifetimeOps` does not count. It is therefore held in an `atomic.Pointer`. The cancel function stays a plain
+A connector starts up once. `Startup` runs only from `notStarted`. A startup that succeeds ends in `startedUp`, from
+which `Shutdown` takes the connector to `shutDown`, and one that fails ends in `shutDown` itself, so a connector that
+started, or failed to, cannot start again: a process that fails to start exits, and its platform starts a new one.
+Restarting a connector in place would run `OnStartup` on a microservice whose goroutines and callbacks from the previous
+lifetime may still be running, and each piece of state that outlives a lifetime would need a fence against them. The
+application does not retry a failed startup either ("A failed startup is not retried" in the application's notes).
+
+`Shutdown` runs only from `startedUp`. While the connector is starting up, it returns an error rather than interrupt
+the startup: the caller waits for `Startup` to return, or cancels its context, which fails it. The startup's own
+cleanup after a failure moves the phase to `shuttingDown` itself and runs the same steps (`shutdown`).
+
+The lifetime context is the exception. `Startup` creates it once the transport connects, yet `Lifetime()` is also read
+on goroutines that the phase guard does not order against that, such as response handling, which `lifetimeOps` does not
+count. It is therefore held in an `atomic.Pointer`. The cancel function stays a plain
 field, because only `Startup` and `Shutdown` touch it. The runtime context, which `Startup` creates with it, is held the
 same way.
 
 `captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking
-each error; the *first* init error is stashed and re-raised by `Startup`. Only calls made while shut down are captured,
-not errors raised during `Startup`. The error stays until the connector starts, so every attempt fails with it: an init
-error leaves a registration missing for good, and the application retries a failed `Startup` every second, so an error
-cleared on its first report would let the next attempt start the microservice without the registration. A `Startup`
-that gets past the check clears `initErr` when it returns, dropping what a goroutine captured after a failed startup
-shut the connector down.
+each error; the *first* init error is stashed and re-raised by `Startup`, which fails. Only calls made while the
+connector is `notStarted` are captured, not errors raised during `Startup`.
 
-`Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` as a fallback so a startup that errors out before
-reaching `startedUp` returns the connector to a startable state. The error path also calls `Shutdown` to clean up
-partially-initialized state (transport, OTel providers) - the deferred CAS only fires if `Shutdown` didn't already
-advance the phase. That `Shutdown` gets a budget of its own, as described in "A failed startup cleans up on a budget of
-its own" below.
+`Startup` uses `defer phase.CompareAndSwap(startingUp, shutDown)` for a startup that errors out before it has set
+anything up, such as on an init error. Past that point, its error path cleans up the partially-initialized state
+(transport, OTel providers) by running the shutdown steps, which end in `shutDown`, on a budget of its own, as
+described in "A failed startup cleans up on a budget of its own" below.
 
 ### Subscription activation order during Startup
 
@@ -927,13 +934,11 @@ about 7%. A compiled form in `boolexp` would cost a rewrite of its evaluator for
 
 ### An unreachable configurator is its own startup error
 
-A microservice with configs fetches their values during `Startup`, so a configurator that is down fails every
-startup attempt, and the application retries each one a second later until its startup budget runs out. Each failed
-attempt is logged by `Startup`, so what matters is that its error says what is wrong. `refreshConfig` asks
-`configurator.core:888/values`, and an ack timeout, meaning no configurator took the request, is a `503` saying so. A
-configurator that answers with an error is a different failure and keeps its own status, and a reply that does not
-decode is a third. The log is not rate limited: one line per microservice per attempt, a second apart, is the signal
-an operator needs while the configurator is down.
+A microservice with configs fetches their values during `Startup`, so a configurator that is down fails its startup, and
+the process exits for its platform to start it again. What matters is that the error says what is wrong. `refreshConfig`
+asks `configurator.core:888/values`, and an ack timeout, meaning no configurator took the request, is a `503` saying so.
+A configurator that answers with an error is a different failure and keeps its own status, and a reply that does not
+decode is a third.
 
 ### A refresh validates its revision whole and retries failed callbacks
 

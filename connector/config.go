@@ -38,7 +38,7 @@ import (
 // Properties must be defined before the service starts.
 // Config property names are case sensitive.
 func (c *Connector) DefineConfig(name string, options ...cfg.Option) error {
-	if !c.isPhase(shutDown) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
 	}
 
@@ -142,7 +142,7 @@ func (c *Connector) SetConfig(name string, value any) error {
 		return nil
 	}
 	// Once started, run as a refresh does, so that commits and callbacks do not interleave
-	if !c.isPhase(shutDown) {
+	if !c.isPhase(notStarted) {
 		c.refreshLock <- struct{}{}
 		defer func() { <-c.refreshLock }()
 	}
@@ -179,7 +179,7 @@ func (c *Connector) SetConfig(name string, value any) error {
 // inTesting reports whether the connector runs in the TESTING deployment or, before it starts, will run in it.
 func (c *Connector) inTesting() bool {
 	deployment := c.deployment
-	if deployment == "" && c.isPhase(shutDown) {
+	if deployment == "" && c.isPhase(notStarted) {
 		deployment = strings.ToUpper(env.Get("MICROBUS_DEPLOYMENT"))
 		if deployment == "" && c.underTest {
 			deployment = TESTING

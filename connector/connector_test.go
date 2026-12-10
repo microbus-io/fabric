@@ -192,6 +192,7 @@ func TestConnector_PlaneEnv(t *testing.T) {
 	env.Push("MICROBUS_PLANE", randomPlane)
 	defer env.Pop("MICROBUS_PLANE")
 
+	con = New("plane.env.connector")
 	err = con.Startup(ctx)
 	assert.NoError(err)
 	defer con.Shutdown(ctx)

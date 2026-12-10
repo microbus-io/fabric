@@ -77,8 +77,12 @@ func TestConnector_SetConfig(t *testing.T) {
 	assert.Error(err)
 	err = con.Startup(ctx)
 	assert.Error(err)
-	con.initErr = nil // Clear the captured init error
 
+	con = New("set.config.connector")
+	con.SetDeployment(LAB) // Configs are disabled in TESTING
+	con.SetPlane(plane)
+	err = con.DefineConfig("s", cfg.DefaultValue("default"))
+	assert.NoError(err)
 	err = con.Startup(ctx)
 	assert.NoError(err)
 	defer con.Shutdown(ctx)

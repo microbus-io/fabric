@@ -1787,30 +1787,6 @@ func TestConnector_KnownRespondersInvalidatedInFlight(t *testing.T) {
 	assert.True(publisher.knownResponders.Exists(subject))
 }
 
-func TestConnector_KnownRespondersClearedOnStartup(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	ctx := t.Context()
-
-	con := New("cleared.on.startup.known.responders.connector")
-	err := con.Startup(ctx)
-	assert.NoError(err)
-	con.knownResponders.Store("subject", map[string]bool{"queue": true})
-	err = con.Shutdown(ctx)
-	assert.NoError(err)
-
-	// Restarting forgets the responders and keeps multicasts from the previous lifetime from storing theirs
-	hostKey := knownRespondersHostKey("unrelated.host")
-	gen := con.knownRespondersGeneration(hostKey)
-	err = con.Startup(ctx)
-	assert.NoError(err)
-	defer con.Shutdown(ctx)
-	assert.False(con.knownResponders.Exists("subject"))
-	assert.False(con.storeKnownResponders("stale", hostKey, map[string]bool{"queue": true}, gen, true))
-	assert.False(con.knownResponders.Exists("stale"))
-}
-
 func TestConnector_KnownRespondersGenerations(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

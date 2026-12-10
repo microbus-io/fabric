@@ -182,41 +182,45 @@ func TestApplication_DependencyStart(t *testing.T) {
 	defer env.Pop("MICROBUS_PLANE")
 	defer env.Pop("MICROBUS_DEPLOYMENT")
 
-	// Alpha is dependent on beta to start
-	failCount := 0
-	alpha := connector.New("alpha.dependency.start.application")
-	alpha.SetOnStartup(func(ctx context.Context) error {
-		_, err := alpha.Request(ctx, pub.GET("https://beta.dependency.start.application/ok"))
-		if err != nil {
-			failCount++
+	newPair := func() (alpha, beta *connector.Connector) {
+		// Alpha is dependent on beta to start
+		alpha = connector.New("alpha.dependency.start.application")
+		alpha.SetOnStartup(func(ctx context.Context) error {
+			_, err := alpha.Request(ctx, pub.GET("https://beta.dependency.start.application/ok"))
 			return errors.Trace(err)
-		}
-		return nil
-	})
-
-	// Beta takes half a second to start
-	beta := connector.New("beta.dependency.start.application")
-	beta.Subscribe("Ok",
-		func(w http.ResponseWriter, r *http.Request) error {
+		})
+		// Beta takes a moment to start
+		beta = connector.New("beta.dependency.start.application")
+		beta.Subscribe("Ok",
+			func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			},
+			sub.At("GET", "/ok"),
+			sub.Web(),
+		)
+		beta.SetOnStartup(func(ctx context.Context) error {
+			time.Sleep(time.Millisecond * 100)
 			return nil
-		},
-		sub.At("GET", "/ok"),
-		sub.Web(),
-	)
-	beta.SetOnStartup(func(ctx context.Context) error {
-		time.Sleep(time.Millisecond * 500)
-		return nil
-	})
+		})
+		return alpha, beta
+	}
 
+	// In one group, alpha fails, since a failed startup is not retried
+	alpha, beta := newPair()
 	app := New()
 	app.Add(alpha, beta)
-	t0 := time.Now()
 	err := app.Startup(ctx)
-	dur := time.Since(t0)
-	assert.NoError(err)
-	assert.NotZero(failCount)
-	assert.True(dur >= time.Millisecond*500)
+	assert.Error(err)
+	assert.False(alpha.IsStarted())
+	assert.False(beta.IsStarted())
 
+	// In a later group, alpha starts once beta has
+	alpha, beta = newPair()
+	app = New()
+	app.Add(beta)
+	app.Add(alpha)
+	err = app.Startup(ctx)
+	assert.NoError(err)
 	app.Shutdown(ctx)
 }
 
@@ -251,8 +255,8 @@ func TestApplication_FailStart(t *testing.T) {
 	cancel()
 	dur := time.Since(t0)
 	assert.Error(err)
-	assert.True(failCount > 0)
-	assert.True(dur >= startupTimeout)
+	assert.Equal(1, failCount) // Not retried
+	assert.True(dur < startupTimeout)
 	// Beta started, and was shut down again when alpha failed
 	assert.False(beta.IsStarted())
 	assert.False(alpha.IsStarted())

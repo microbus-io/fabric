@@ -29,9 +29,8 @@ import (
 // Microservices in a group are started and shutdown in parallel.
 type group []service.Service
 
-// Startup starts up a group of microservices in parallel, retrying a failed microservice every second.
+// Startup starts up a group of microservices in parallel, and waits for every one of them to return.
 // The context deadline is used to limit the time allotted to the operation.
-// It waits for every attempt to return, even past the deadline.
 // It returns the microservices that this call started, which excludes those already started by another.
 func (grp group) Startup(ctx context.Context) (started group, err error) {
 	// Start the microservices in parallel
@@ -47,31 +46,21 @@ func (grp group) Startup(ctx context.Context) (started group, err error) {
 		go func(s service.Service, delay time.Duration) {
 			defer wg.Done()
 			time.Sleep(delay)
-			var err error
-			var tryAfter time.Duration
-			for {
-				select {
-				case <-ctx.Done():
-				case <-time.After(tryAfter):
-				}
-				// Check again, since select picks at random when both are ready
-				if ctx.Err() != nil {
-					if err == nil {
-						err = ctx.Err()
-					}
-					startErrs[i] = errors.New("starting '%s'", s.Hostname(), err)
-					return
-				}
-				if s.IsStarted() {
-					return // Started by another caller
-				}
-				err = s.Startup(ctx)
-				if err == nil {
-					startedByUs[i] = true
-					return
-				}
-				tryAfter = time.Second // Try again a second later
+			if s.IsStarted() {
+				return // Started by another caller
 			}
+			err := ctx.Err()
+			if err == nil {
+				err = s.Startup(ctx)
+			}
+			if err != nil && s.IsStarted() {
+				return // Started by another caller
+			}
+			if err != nil {
+				startErrs[i] = errors.New("starting '%s'", s.Hostname(), err)
+				return
+			}
+			startedByUs[i] = true
 		}(s, delay)
 		delay += time.Millisecond
 	}

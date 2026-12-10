@@ -104,7 +104,7 @@ func TestSMTPIngress_PortInUseAtStartup(t *testing.T) { // MARKER: Port
 	svc.SetPort(inUse.Addr().(*net.TCPAddr).Port)
 	app := application.New()
 	app.Add(svc)
-	// The application retries a failed startup until its context ends
+	// A port in use fails the startup
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	err = app.Startup(ctx)

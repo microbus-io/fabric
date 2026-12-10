@@ -20,7 +20,6 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -237,36 +236,6 @@ func TestConnector_StandardMetrics(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 	assert.Len(con.metricInstruments, 12)
-}
-
-func TestConnector_MetricsAfterRestart(t *testing.T) {
-	// No parallel - Setting envars
-	ctx := t.Context()
-	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
-	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
-
-	assert := testarossa.For(t)
-
-	con := New("metrics.after.restart.connector")
-	con.DescribeCounter("restarted_counter", "Counter recorded across a restart")
-	scrape := func() string {
-		w := httptest.NewRecorder()
-		con.metricsHandler.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-		return w.Body.String()
-	}
-
-	// Record a counter before and after a restart in place
-	for range 2 {
-		err := con.Startup(ctx)
-		if !assert.NoError(err) {
-			return
-		}
-		err = con.IncrementCounter(ctx, "restarted_counter", 1)
-		assert.NoError(err)
-		assert.Contains(scrape(), "restarted_counter_total")
-		err = con.Shutdown(ctx)
-		assert.NoError(err)
-	}
 }
 
 func TestConnector_InferUnit(t *testing.T) {

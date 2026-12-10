@@ -37,16 +37,18 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// The phases of a connector's life. A connector starts up once: once it has started, or failed to, it ends shut down.
 const (
-	shutDown = iota
+	notStarted = iota
 	startingUp
 	startedUp
 	shuttingDown
+	shutDown
 )
 
 // SetOnStartup sets the function to be called during the starting up of the microservice.
 func (c *Connector) SetOnStartup(handler service.StartupHandler) error {
-	if !c.isPhase(shutDown) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
 	}
 	c.onStartup = handler
@@ -55,7 +57,7 @@ func (c *Connector) SetOnStartup(handler service.StartupHandler) error {
 
 // SetOnShutdown sets the function to be called during the shutting down of the microservice.
 func (c *Connector) SetOnShutdown(handler service.ShutdownHandler) error {
-	if !c.isPhase(shutDown) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
 	}
 	c.onShutdown = handler
@@ -66,9 +68,10 @@ func (c *Connector) SetOnShutdown(handler service.ShutdownHandler) error {
 // The deadline on ctx, if any, bounds the time allotted to the operation, OnStartup included.
 // A startup that is still running when ctx is done fails, even if OnStartup returned without an error.
 // If startup fails, the microservice is shut down with a budget of its own of 8 seconds.
+// A microservice starts up once: once it has started, or failed to, Startup returns an error.
 func (c *Connector) Startup(ctx context.Context) (err error) {
-	if !c.phase.CompareAndSwap(shutDown, startingUp) {
-		return errors.New("not shut down")
+	if !c.phase.CompareAndSwap(notStarted, startingUp) {
+		return errors.New("already started once")
 	}
 	defer func() { c.phase.CompareAndSwap(startingUp, shutDown) }()
 	if c.hostname == "" {
@@ -77,7 +80,6 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	if c.initErr != nil {
 		return errors.Trace(c.initErr)
 	}
-	defer func() { c.initErr = nil }()
 
 	// Identify the environment deployment
 	if c.deployment == "" {
@@ -166,7 +168,8 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		if err != nil {
 			// Clean up with a budget of its own, not what remains of the startup budget
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartupCleanupBudget)
-			c.Shutdown(cleanupCtx)
+			c.phase.Store(shuttingDown)
+			c.shutdown(cleanupCtx)
 			cancel()
 		}
 	}()
@@ -297,11 +300,19 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 // The deadline on ctx, if any, bounds the time allotted to the operation: the requests in flight and the goroutines
 // launched with Go are drained on a share of it, then OnShutdown and the teardown share what's left. Steps that need
 // time are skipped once ctx is done, and steps that need none, such as disconnecting, still run.
+// Shutdown returns an error while the microservice is starting up: wait for Startup to return, or cancel its context.
 func (c *Connector) Shutdown(ctx context.Context) (err error) {
-	if !c.phase.CompareAndSwap(startedUp, shuttingDown) && !c.phase.CompareAndSwap(startingUp, shuttingDown) {
+	if !c.phase.CompareAndSwap(startedUp, shuttingDown) {
+		if c.isPhase(startingUp) {
+			return errors.New("starting up")
+		}
 		return errors.New("not started")
 	}
+	return c.shutdown(ctx)
+}
 
+// shutdown shuts the microservice down, once its phase is shuttingDown.
+func (c *Connector) shutdown(ctx context.Context) (err error) {
 	// OpenTelemetry: create a span using the caller's ctx so its deadline propagates.
 	ctx, span := c.StartSpan(ctx, "shutdown", trc.Internal())
 
@@ -571,7 +582,7 @@ func (c *Connector) runtime() context.Context {
 // If such an error occurs, the connector fails to start.
 // This is useful since errors can be ignored during initialization.
 func (c *Connector) captureInitErr(err error) error {
-	if err != nil && c.initErr == nil && c.isPhase(shutDown) {
+	if err != nil && c.initErr == nil && c.isPhase(notStarted) {
 		c.initErr = err
 	}
 	return err

@@ -386,55 +386,6 @@ func TestConnector_RefreshDuringShutdown(t *testing.T) {
 	assert.Equal("2", con.Config("B"), "the revision was committed before shutdown")
 }
 
-func TestConnector_RestartWaitsForCallback(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	assert := testarossa.For(t)
-
-	plane := utils.RandomIdentifier(12)
-	mockCfg := newMockConfigurator(t, plane, map[string]string{"A": "1"})
-
-	con := newConfigured("restart.waits.for.callback.connector", plane)
-	entered := make(chan struct{}, 1)
-	release := make(chan struct{})
-	con.DefineConfig("A", cfg.OnChanged(func(ctx context.Context) error {
-		entered <- struct{}{}
-		<-release // Ignores its context
-		return errors.New("failed after its lifetime")
-	}))
-	err := con.Startup(ctx)
-	if !assert.NoError(err) {
-		return
-	}
-
-	mockCfg.set(map[string]string{"A": "2"})
-	go mockCfg.refresh(ctx, con.Hostname())
-	<-entered
-	shutdownCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	err = con.Shutdown(shutdownCtx)
-	cancel()
-	assert.NoError(err)
-
-	// A restart in place waits for the callback of the previous lifetime, and fails if it outlasts its budget
-	startupCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	err = con.Startup(startupCtx)
-	cancel()
-	if assert.Error(err) {
-		assert.Contains(err.Error(), "still running")
-	}
-
-	// Once the callback returns, the restart starts, and the callback's failure is not pending in it
-	close(release)
-	err = con.Startup(ctx)
-	if assert.NoError(err) {
-		defer con.Shutdown(ctx)
-	}
-	con.configLock.Lock()
-	pending := len(con.configDirty)
-	con.configLock.Unlock()
-	assert.Zero(pending)
-}
-
 func TestConnector_RefreshReportsCallbackErrors(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

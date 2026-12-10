@@ -109,6 +109,14 @@ These need no edit, but can change what a project sees at runtime:
   application's `Startup` (and so `Run` and `RunInTest`) shuts down the microservices it had started. A startup that
   finishes only after its deadline fails too, even if `OnStartup` returned no error. A test that expected the healthy
   microservices of a failed startup to keep running now finds them shut down.
+- **A failed startup is not retried, and a microservice starts once.** The application no longer retries a
+  microservice whose `Startup` failed: the startup fails, and `Run` returns, so the process exits and its platform,
+  such as Kubernetes, starts it again. A microservice that starts before its NATS broker or the configurator is
+  reachable therefore fails, where it used to wait for them for up to the startup budget. A microservice that needs
+  another to be up before it starts goes in a later `Add` group. A microservice that has started, or failed to start,
+  cannot start again: `Startup` after `Shutdown` returns an error, so a test that restarted a microservice in place
+  creates a new one instead. `Shutdown` while a microservice is still starting up returns an error rather than
+  interrupt the startup.
 - **Signals during startup.** `Run` now handles SIGINT and SIGTERM while starting up: the signal cancels the startup,
   the microservices that started are shut down, and `Run` returns the startup error, which the standard `main.go`
   turns into exit code 19. After the first signal, a second one ends the process at once with exit code 128 plus the

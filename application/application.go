@@ -113,8 +113,9 @@ func (app *Application) Remove(services ...service.Service) {
 // error with any shutdown error.
 // The context deadline is used to limit the time allotted to the operation, but Startup waits for every
 // OnStartup and OnShutdown callback to return, so one that ignores its context can hold it up past the deadline.
-// Calling Startup again starts every microservice that is not running, such as those added since, and leaves
-// running the ones that are.
+// A microservice that fails to start is not retried. Calling Startup again starts every microservice that has not
+// started, such as those added since, and leaves running the ones that are; a microservice that was shut down cannot
+// start again.
 func (app *Application) Startup(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()
