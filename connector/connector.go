@@ -373,7 +373,7 @@ func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory 
 	c.distribCacheNames[key] = true
 	c.distribCacheLock.Unlock()
 
-	cache, err = dlru.NewCache(ctx, c, ":888/dcache-"+name)
+	cache, err = dlru.NewCache(ctx, c, ":888/dcache/"+name)
 	if err == nil {
 		err = cache.SetMaxMemory(maxMemory)
 		if err == nil {

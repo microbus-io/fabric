@@ -657,8 +657,7 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	assert.True(ok)
 	assert.Equal("kept", string(value))
 
-	// Subscription names are derived from the last path segment, folding non-alphanumerics at
-	// PascalCase boundaries.
+	// Subscription names are derived from the path, folding non-alphanumerics at PascalCase boundaries
 	_, err = dlru.NewCache(ctx, con, ":444/123")
 	assert.Error(err) // an identifier cannot start with a digit
 	valid, err := dlru.NewCache(ctx, con, ":444/my-cache")
@@ -671,6 +670,17 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	}
 	assert.True(found, "expected folded subscription name 'MyCacheAll'")
 	err = valid.Close(ctx)
+	assert.NoError(err)
+	nested, err := dlru.NewCache(ctx, con, ":444/nested/my-cache")
+	assert.NoError(err)
+	found = false
+	for _, s := range con.Subscriptions() {
+		if s.Name == "NestedMyCacheAll" {
+			found = true
+		}
+	}
+	assert.True(found, "expected folded subscription name 'NestedMyCacheAll'")
+	err = nested.Close(ctx)
 	assert.NoError(err)
 }
 

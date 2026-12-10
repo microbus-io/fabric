@@ -125,8 +125,8 @@ type Cache struct {
 	recordMux   sync.Mutex // Orders the samples of the gauges, so that a closed cache's zero is the last
 }
 
-// NewCache starts a new cache for the microservice at a given path, from whose last segment the cache's subscription
-// names are derived. A microservice creates its cache with NewDistribCache, which calls NewCache with a path on port
+// NewCache starts a new cache for the microservice at a given path, from which the cache's subscription names are
+// derived. A microservice creates its cache with NewDistribCache, which calls NewCache with a path on port
 // :888. On another port, the NATS permissions that gencreds signs would not let the replicas reach each other. By
 // default, the cache size limit is set to 32MB and the TTL to 1 hour.
 func NewCache(ctx context.Context, svc Service, path string) (*Cache, error) {

@@ -118,17 +118,20 @@ func (c *Cache) ownerURL(owner string) string {
 	return strings.Replace(c.basePath, "https://", "https://"+owner+".", 1)
 }
 
-// subscriptionName produces a per-cache, user-friendly listen name from the last segment of the base
-// path, folding non-alphanumeric characters at PascalCase boundaries (e.g. ":444/my-cache" yields
-// "MyCacheAll" and "MyCacheOne"). It returns "" if no valid identifier can be derived.
+// subscriptionName produces a per-cache, user-friendly listen name from the path of the cache's URL, folding
+// non-alphanumeric characters at PascalCase boundaries (e.g. ":444/my-cache" yields "MyCacheAll" and "MyCacheOne",
+// and ":888/dcache/orders" yields "DcacheOrdersAll" and "DcacheOrdersOne"). It returns "" if no valid identifier can
+// be derived.
 func (c *Cache) subscriptionName(suffix string) string {
-	last := c.basePath
-	if i := strings.LastIndex(last, "/"); i >= 0 {
-		last = last[i+1:]
+	path := strings.TrimPrefix(c.basePath, "https://")
+	if i := strings.Index(path, "/"); i >= 0 {
+		path = path[i+1:]
+	} else {
+		path = ""
 	}
 	var b strings.Builder
 	upperNext := true
-	for _, r := range last {
+	for _, r := range path {
 		switch {
 		case r >= 'a' && r <= 'z':
 			if upperNext {

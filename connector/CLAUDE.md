@@ -101,7 +101,7 @@ The connector creates no cache of its own. A microservice that wants one creates
 cache pays nothing for it, neither its subscriptions nor a join of its peers. A microservice may create several, each
 with subscriptions of its own, rather than routing several caches through shared subscriptions by name.
 
-A cache lives at `:888/dcache-<name>`, with subscriptions named `Dcache<Name>All` and `Dcache<Name>One`, which cannot
+A cache lives at `:888/dcache/<name>`, with subscriptions named `Dcache<Name>All` and `Dcache<Name>One`, which cannot
 collide with those of the microservice's features. The name is a letter followed by letters or digits, so that the
 route and the subscription names derive from it cleanly, and since the subscription names capitalize its first
 letter, a name is used once per startup regardless of case. On `:888` a cache needs no ACL rule of its own, since
