@@ -175,6 +175,7 @@ func NewConnector() *Connector {
 	c.underTestName, c.underTest = utils.Testing()
 	c.seams = seamster.New(c.underTest)
 	c.actorKeys = keystore.New(c.fetchActorKeys, c.goLifetime, keystore.FetchTimeout(c.jwksFetchTimeout))
+	c.defineCommonMetrics()
 	c.SetResFSDir(".")
 	return c
 }

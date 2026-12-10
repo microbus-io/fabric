@@ -930,6 +930,12 @@ a sample of `microbus_callback_duration_seconds` named after its metric, with th
 is simply called again at the next collection: unlike a config callback, it applies nothing, so there is no state to
 keep between collections.
 
+### Metric definitions outlive a lifetime, their instruments do not
+
+Metrics are defined once, at construction, because a microservice defines its own in `NewIntermediate`, which a
+restart in place does not run again. Instruments are bound to a lifetime's meter provider, so `termMeter` clears them,
+and a record caches one only if the provider has not changed since it read the meter.
+
 ### Config files are read as the configurator reads them
 
 Outside TESTING, `refreshConfig` starts from the values that config files in the working directory and its ancestors set

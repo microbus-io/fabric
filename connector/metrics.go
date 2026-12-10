@@ -129,7 +129,11 @@ func (c *Connector) initMeter(ctx context.Context) (err error) {
 	// the common attributes through the same single mechanism as third-party (sequel/dwarf) metrics.
 	c.meter = c.decoratedMeterProvider().Meter("microbus")
 	c.metricLock.Unlock()
+	return nil
+}
 
+// defineCommonMetrics describes the metrics that the connector records for every microservice.
+func (c *Connector) defineCommonMetrics() {
 	c.DescribeHistogram(
 		"microbus_callback_duration_seconds",
 		"Handler processing duration [seconds]",
@@ -182,7 +186,6 @@ func (c *Connector) initMeter(ctx context.Context) (err error) {
 		"microbus_config_pending_callbacks",
 		"Number of configs whose committed value its callback failed to apply",
 	)
-	return nil
 }
 
 // termMeter flushes and shuts down the meter collector.
@@ -193,6 +196,11 @@ func (c *Connector) termMeter(ctx context.Context) (err error) {
 		err = c.meterProvider.Shutdown(ctx)
 		c.meterProvider = nil
 		c.meter = nil
+	}
+	for _, m := range c.metricInstruments {
+		m.Counter = nil
+		m.Gauge = nil
+		m.Histogram = nil
 	}
 	key := c.meterOTLPKey
 	c.meterOTLPKey = ""
@@ -415,6 +423,7 @@ func (c *Connector) IncrementCounter(ctx context.Context, name string, val float
 	}
 	var counter metric.Float64Counter
 	c.metricLock.RLock()
+	provider := c.meterProvider
 	meter := c.meter
 	m, ok := c.metricInstruments[name]
 	if ok {
@@ -438,7 +447,13 @@ func (c *Connector) IncrementCounter(ctx context.Context, name string, val float
 			return errors.Trace(err)
 		}
 		c.metricLock.Lock()
-		m.Counter = counter
+		if c.meterProvider == provider {
+			if m.Counter == nil {
+				m.Counter = counter
+			} else {
+				counter = m.Counter
+			}
+		}
 		c.metricLock.Unlock()
 	}
 	if counter == nil {
@@ -464,6 +479,7 @@ func (c *Connector) IncrementCounter(ctx context.Context, name string, val float
 func (c *Connector) RecordGauge(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	var gauge metric.Float64Gauge
 	c.metricLock.RLock()
+	provider := c.meterProvider
 	meter := c.meter
 	m, ok := c.metricInstruments[name]
 	if ok {
@@ -487,7 +503,13 @@ func (c *Connector) RecordGauge(ctx context.Context, name string, val float64, a
 			return errors.Trace(err)
 		}
 		c.metricLock.Lock()
-		m.Gauge = gauge
+		if c.meterProvider == provider {
+			if m.Gauge == nil {
+				m.Gauge = gauge
+			} else {
+				gauge = m.Gauge
+			}
+		}
 		c.metricLock.Unlock()
 	}
 	if gauge == nil {
@@ -506,6 +528,7 @@ func (c *Connector) RecordGauge(ctx context.Context, name string, val float64, a
 func (c *Connector) RecordHistogram(ctx context.Context, name string, val float64, attributes ...any) (err error) {
 	var histogram metric.Float64Histogram
 	c.metricLock.RLock()
+	provider := c.meterProvider
 	meter := c.meter
 	m, ok := c.metricInstruments[name]
 	if ok {
@@ -530,7 +553,13 @@ func (c *Connector) RecordHistogram(ctx context.Context, name string, val float6
 			return errors.Trace(err)
 		}
 		c.metricLock.Lock()
-		m.Histogram = histogram
+		if c.meterProvider == provider {
+			if m.Histogram == nil {
+				m.Histogram = histogram
+			} else {
+				histogram = m.Histogram
+			}
+		}
 		c.metricLock.Unlock()
 	}
 	if histogram == nil {
