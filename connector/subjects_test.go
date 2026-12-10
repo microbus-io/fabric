@@ -191,7 +191,7 @@ func TestConnector_subjectOfResponseSub(t *testing.T) {
 	assert := testarossa.For(t)
 
 	// Reply subjects use `reply._` for trust+port; the trust segment alone
-	// identifies the channel. Hostnames keep the legacy '.' → '_' flattening.
+	// identifies the channel. Hostnames keep the legacy '.' to '_' flattening.
 	assert.Equal("p0.reply._.*.example_com.id-1234", subjectOfResponseSub("p0", "example.com", "id-1234"))
 	assert.Equal("p0.reply._.*.www_example_com.id-abcd1234", subjectOfResponseSub("p0", "www.example.com", "id-abcd1234"))
 	assert.Equal("p0.reply._.*.www_example_com.id-abcd1234", subjectOfResponseSub("p0", "www.EXAMPLE.com", "ID-ABCD1234"))
@@ -290,7 +290,7 @@ func TestConnector_SplitSubject(t *testing.T) {
 	assert := testarossa.For(t)
 
 	// Request subject: 6 fixed segments + method + path. Source and destination
-	// hostnames are returned unflattened (underscores → dots).
+	// hostnames are returned unflattened (underscores to dots).
 	plane, trust, port, src, dest, position := splitSubject("microbus.safe.443.payments_core.target_core._.GET.path.to.file_html")
 	assert.Equal("microbus", plane)
 	assert.Equal("safe", trust)

@@ -186,7 +186,7 @@ func TestUtils_SyncMapConcurrent(t *testing.T) {
 
 // The connector's in-flight request registry (connector.reqs) is a SyncMap keyed by a short message id. Per
 // request it does one LoadOrStore (insert on send), one Load (lookup on the inbound response), and one Delete
-// (on completion). These benchmarks measure that op mix under the single mutex the review flagged, on a map
+// (on completion). These benchmarks measure that op mix under the map's single mutex, on a map
 // pre-populated to a realistic in-flight population. Keys are precomputed so the hot loop allocates nothing and
 // the numbers reflect the map/mutex, not string building.
 
@@ -220,7 +220,7 @@ func BenchmarkSyncMap_RequestLifecycle(b *testing.B) {
 }
 
 // BenchmarkSyncMap_RequestLifecycleParallel measures the same mix under contention: every goroutine takes the
-// one mutex, which is the ceiling the review flagged.
+// one mutex, which is the map's ceiling.
 func BenchmarkSyncMap_RequestLifecycleParallel(b *testing.B) {
 	var sm SyncMap[string, int]
 	keys := benchSyncMapKeys()

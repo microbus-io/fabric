@@ -606,7 +606,7 @@ func BenchmarkTrie_Handlers(b *testing.B) {
 }
 
 // BenchmarkTrie_HandlersParallel measures route matching under contention: every goroutine hits the same
-// process-global root mutex, which is the ceiling the review flagged. Throughput here is the aggregate the
+// process-global root mutex, which is the trie's ceiling. Throughput here is the aggregate the
 // whole bundle can sustain on the short-circuit path.
 func BenchmarkTrie_HandlersParallel(b *testing.B) {
 	tr, lookups := buildBenchTrie(50, 20)

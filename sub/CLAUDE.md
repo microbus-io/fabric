@@ -2,72 +2,130 @@
 
 ### One feature option per subscription, enforced at option-application time
 
-Exactly one of `Function`, `Web`, `InboundEvent`, `Task`, `Workflow` must be applied. Each of these options checks `if sub.Type != ""` and returns an error if a type was already set. The check happens *during option application* - not in `NewSubscription`'s post-validation - so the error surfaces at the offending call site (`sub.Function(...)` after `sub.Web()`) rather than as a generic "type already set" later.
+Exactly one of `Function`, `Web`, `InboundEvent`, `Task`, `Workflow` must be applied. Each of these options checks `if
+sub.Type != ""` and returns an error if a type was already set. The check happens *during option application* - not in
+`NewSubscription`'s post-validation - so the error surfaces at the offending call site (`sub.Function(...)` after
+`sub.Web()`) rather than as a generic "type already set" later.
 
-`NewSubscription` separately validates that `sub.Type` is non-empty after applying all options, catching the "no feature option supplied" case.
+`NewSubscription` separately validates that `sub.Type` is non-empty after applying all options, catching the "no feature
+option supplied" case.
 
 ### `specPath` and the host/port/route triple are not the same field
 
-A subscription stores the route the user supplied (`specPath`, e.g. `:888/ping` or `//all/ping`) *separately* from the parsed-out `Host`, `Port`, and `Route` fields. The reason is `RefreshHostname`: when the connector's hostname changes (e.g., testing scenarios that re-host a connector), the parsed triple can be recomputed from `specPath` against the new default host without re-running the user's options.
+A subscription stores the route the user supplied (`specPath`, e.g. `:888/ping` or `//all/ping`) *separately* from the
+parsed-out `Host`, `Port`, and `Route` fields. The reason is `RefreshHostname`: when the connector's hostname changes
+(e.g., testing scenarios that re-host a connector), the parsed triple can be recomputed from `specPath` against the new
+default host without re-running the user's options.
 
-This is also why the connector calls `RefreshHostname(c.hostname)` in `activateSub` - subs created before `SetHostname` would otherwise hold a stale `Host`. `RefreshHostname` writes `Host` only when it changes, so reactivating a subscription while the connector runs, when its hostname cannot change, does not write a field that request handlers and the OpenAPI handler read without a lock.
+This is also why the connector calls `RefreshHostname(c.hostname)` in `activateSub` - subs created before `SetHostname`
+would otherwise hold a stale `Host`. `RefreshHostname` writes `Host` only when it changes, so reactivating a
+subscription while the connector runs, when its hostname cannot change, does not write a field that request handlers and
+the OpenAPI handler read without a lock.
 
 ### Route hostnames wrap `httpx.ValidateHostname` with a translation pre-pass
 
-`httpx.ValidateHostname` is identity-strict by design (lowercase letters, digits, dots, hyphens; no underscore; no `id-`/`loc-` first segment; not `all` or `*.all`). Subscription routes need to accept a slightly looser shape - cross-host registrations like `//my_.xml/path` or `//my$.xml/path` are legal because the ingress proxy maps URL specials into the hostname segment - so `NewSubscription` and `RefreshHostname` route the parsed hostname through a private helper `validateRouteHostname` before storing it.
+`httpx.ValidateHostname` is identity-strict by design (lowercase letters, digits, dots, hyphens; no underscore; no
+`id-`/`loc-` first segment; not `all` or `*.all`). Subscription routes need to accept a slightly looser shape -
+cross-host registrations like `//my_.xml/path` or `//my$.xml/path` are legal because the ingress proxy maps URL specials
+into the hostname segment - so `NewSubscription` and `RefreshHostname` route the parsed hostname through a private
+helper `validateRouteHostname` before storing it.
 
 The helper does three things, in order:
 
-1. Lowercases the input. Routes are accepted in mixed case (`//UPPERCASE.xml/path`) so they match request URLs after equivalent normalization downstream. The path portion stays case-sensitive because it lives in `u.Path`, separate from `u.Hostname()`.
-2. Short-circuits when the canonical input is exactly `all`. The framework registers control-plane mirror subscriptions on `//all<route>` and needs them to validate; `all` is rejected by `httpx.ValidateHostname` (it's a reserved broadcast hostname for identities), so this carve-out is necessary at the route layer.
-3. Otherwise applies the **`x` translation pre-pass** and hands the result to `httpx.ValidateHostname`. The pre-pass (`translateHostnameSpecials`) replaces every byte outside `[a-zA-Z0-9.-]` with the placeholder `x`. So `my_.xml` becomes `myx.xml`, `my$.xml` becomes `myx.xml`, both pass the strict check, and the *original* hostname is what gets stored on the `Subscription`.
+1. Lowercases the input. Routes are accepted in mixed case (`//UPPERCASE.xml/path`) so they match request URLs after
+   equivalent normalization downstream. The path portion stays case-sensitive because it lives in `u.Path`, separate
+   from `u.Hostname()`.
+2. Short-circuits when the canonical input is exactly `all`. The framework registers control-plane mirror subscriptions
+   on `//all<route>` and needs them to validate; `all` is rejected by `httpx.ValidateHostname` (it's a reserved
+   broadcast hostname for identities), so this carve-out is necessary at the route layer.
+3. Otherwise applies the **`x` translation pre-pass** and hands the result to `httpx.ValidateHostname`. The pre-pass
+   (`translateHostnameSpecials`) replaces every byte outside `[a-zA-Z0-9.-]` with the placeholder `x`. So `my_.xml`
+   becomes `myx.xml`, `my$.xml` becomes `myx.xml`, both pass the strict check, and the *original* hostname is what gets
+   stored on the `Subscription`.
 
-The translation is a hack to reuse the single strict validator for two slightly different shapes. It lives privately inside the `sub` package - exporting it from `httpx` would invite ad-hoc reuse in places that should just call `ValidateHostname` directly. The strict-validator rules still apply to the substituted form, so `id-foo.bar` and `loc-us` are rejected even when registered as routes (the reserved-prefix bytes survive the translation unchanged).
+The translation is a hack to reuse the single strict validator for two slightly different shapes. It lives privately
+inside the `sub` package - exporting it from `httpx` would invite ad-hoc reuse in places that should just call
+`ValidateHostname` directly. The strict-validator rules still apply to the substituted form, so `id-foo.bar` and
+`loc-us` are rejected even when registered as routes (the reserved-prefix bytes survive the translation unchanged).
 
-The asymmetry between identity and route hostnames is intentional: identity is the wire-form name that NATS ACLs and the verified-source path pin against; route hostnames are URL patterns where the ingress proxy may need to encode URL-special characters into the hostname segment. The same `Connector` typically owns both - its identity passes the strict check directly, and any additional `//other.host/path` routes pass through the translation pre-pass.
+The asymmetry between identity and route hostnames is intentional: identity is the wire-form name that NATS ACLs and the
+verified-source path pin against; route hostnames are URL patterns where the ingress proxy may need to encode
+URL-special characters into the hostname segment. The same `Connector` typically owns both - its identity passes the
+strict check directly, and any additional `//other.host/path` routes pass through the translation pre-pass.
 
 ### `Subscription.Subs` is the connector piggybacking on this struct
 
-The `Subs` field (slice of `*transport.Subscription`) is populated by the connector during `activateSub` with one transport subscription per locality prefix. The `sub` package itself never reads or writes it. The cleaner design would be for the connector to wrap `Subscription` in its own struct and keep transport bookkeeping there, but `Subscription` is effectively framework-internal and the wrapper was skipped for convenience. Treat the field as a connector concern even though it lives on this struct.
+The `Subs` field (slice of `*transport.Subscription`) is populated by the connector during `activateSub` with one
+transport subscription per locality prefix. The `sub` package itself never reads or writes it. The cleaner design would
+be for the connector to wrap `Subscription` in its own struct and keep transport bookkeeping there, but `Subscription`
+is effectively framework-internal and the wrapper was skipped for convenience. Treat the field as a connector concern
+even though it lives on this struct.
 
 A subscription created via `NewSubscription` always has `Subs == nil`.
 
-`Activation` and `InFlight` are the connector piggybacking the same way: one holds the number of the activation that
-put the subscription on the bus, or zero, and the other counts its requests in flight, so that the connector can
-drain the subscription when it takes it off the bus and drop a delivery of an activation that is over. The `sub` package never reads or writes them either. They are atomics, so a
-`Subscription` must not be copied by value.
+`Activation` and `InFlight` are connector state too: the number of the activation that put the subscription on the
+bus, or zero, and the count of its requests in flight, with which the connector drains the subscription and drops a
+delivery of an activation that is over. They are atomics, so a `Subscription` must not be copied by value.
 
 ### `Inputs` and `Outputs` are reflection seeds, not request-handling state
 
-The `Inputs` / `Outputs` fields hold zero-value struct instances supplied via the feature options (`Function(in, out)`, `InboundEvent(in, out)`, etc.). They are *only* used by the connector's OpenAPI handler, which walks them via reflection to build per-field JSON schemas. Nothing in the request-handling path consults them.
+The `Inputs` / `Outputs` fields hold zero-value struct instances supplied via the feature options (`Function(in, out)`,
+`InboundEvent(in, out)`, etc.). They are *only* used by the connector's OpenAPI handler, which walks them via reflection
+to build per-field JSON schemas. Nothing in the request-handling path consults them.
 
-`Web()` doesn't take inputs/outputs because raw web handlers operate on `http.ResponseWriter` / `*http.Request` directly and have no typed schema to reflect.
+`Web()` doesn't take inputs/outputs because raw web handlers operate on `http.ResponseWriter` / `*http.Request` directly
+and have no typed schema to reflect.
 
 ### `sub.Type` values match `openapi.Feature*` strings by convention, not by import
 
-`TypeFunction = "function"`, `TypeWeb = "web"`, `TypeInboundEvent = "inboundevent"`, `TypeTask = "task"`, `TypeWorkflow = "workflow"` are deliberately equal to the corresponding `openapi.Feature*` constants in another package. `connector/control.go`'s `handleOpenAPI` passes `s.Type` straight through into `openapi.Endpoint.Type` without translation.
+`TypeFunction = "function"`, `TypeWeb = "web"`, `TypeInboundEvent = "inboundevent"`, `TypeTask = "task"`, `TypeWorkflow
+= "workflow"` are deliberately equal to the corresponding `openapi.Feature*` constants in another package.
+`connector/control.go`'s `handleOpenAPI` passes `s.Type` straight through into `openapi.Endpoint.Type` without
+translation.
 
-The duplication is intentional: `sub` does not import `openapi` (which would be the wrong direction), so the constants are mirrored as plain string literals. If you add a new feature type here, mirror it in `openapi/` and grep for the existing constants to find every site that pattern-matches them.
+The duplication is intentional: `sub` does not import `openapi` (which would be the wrong direction), so the constants
+are mirrored as plain string literals. If you add a new feature type here, mirror it in `openapi/` and grep for the
+existing constants to find every site that pattern-matches them.
 
 ### `Manual` / `Automatic` and `NoTrace` / `Trace` are reset pairs, not toggle pairs
 
-`Manual()` and `NoTrace()` are the meaningful options. `Automatic()` and `Trace()` reset them - they exist to undo a prior `Manual` or `NoTrace` in a programmatically composed option list. In hand-written code you almost never call `Automatic` or `Trace`; the defaults already match.
+`Manual()` and `NoTrace()` are the meaningful options. `Automatic()` and `Trace()` reset them - they exist to undo a
+prior `Manual` or `NoTrace` in a programmatically composed option list. In hand-written code you almost never call
+`Automatic` or `Trace`; the defaults already match.
 
-`Manual` opts a subscription out of the connector's automatic activation and deactivation passes. User code (or framework infrastructure) is responsible for calling `Connector.ActivateSubscription` once the backing resource is ready, and `Connector.DeactivateSubscription` when it goes away. Typical backing resources: a Python venv, the distributed cache, an ML model load, a database pool — anything not ready by the end of `OnStartup` or that may need to be rebuilt mid-lifecycle (e.g. on a `410 Gone` from an upstream allocator).
+`Manual` opts a subscription out of the connector's automatic activation and deactivation passes. User code (or
+framework infrastructure) is responsible for calling `Connector.ActivateSubscription` once the backing resource is
+ready, and `Connector.DeactivateSubscription` when it goes away. Typical backing resources: a Python venv, the
+distributed cache, an ML model load, a database pool, anything not ready by the end of `OnStartup` or that may need to
+be rebuilt mid-lifecycle (e.g. on a `410 Gone` from an upstream allocator).
 
-Pair with `Tag(...)` to group related subscriptions and operate on them as a set by iterating `Connector.Subscriptions()`. See `connector/CLAUDE.md` for the precise lifecycle window in which activation/deactivation is valid.
+Pair with `Tag(...)` to group related subscriptions and operate on them as a set by iterating
+`Connector.Subscriptions()`. See `connector/CLAUDE.md` for the precise lifecycle window in which activation/deactivation
+is valid.
 
 ### `RequiredClaims` is parsed at Subscribe-time, evaluated per-request
 
-The `RequiredClaims(boolExp)` option calls `boolexp.Eval(boolExp, nil)` at option-application time to validate the expression syntax. A malformed expression therefore fails at `Subscribe`, not at the first request. The actual evaluation against an actor's claims happens in the connector's request handler.
+The `RequiredClaims(boolExp)` option calls `boolexp.Eval(boolExp, nil)` at option-application time to validate the
+expression syntax. A malformed expression therefore fails at `Subscribe`, not at the first request. The actual
+evaluation against an actor's claims happens in the connector's request handler.
 
 ### Method validation accepts only known HTTP verbs (case-insensitive) plus `ANY`
 
-The `knownMethods` map enumerates the methods accepted on a subscription: the nine HTTP methods from RFC 9110 §9 (GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE, PATCH) plus the framework wildcard `ANY` meaning "match any method." Input is normalized to uppercase before lookup, so callers can write `Method("post")` or `Method("Get")` and the stored `Subscription.Method` is always uppercase.
+The `knownMethods` map enumerates the methods accepted on a subscription: the nine HTTP methods from RFC 9110 section 9
+(GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE, PATCH) plus the framework wildcard `ANY` meaning "match any
+method." Input is normalized to uppercase before lookup, so callers can write `Method("post")` or `Method("Get")` and
+the stored `Subscription.Method` is always uppercase.
 
-Unknown tokens (typos like `POSTT`, made-up verbs like `INFO`, or empty strings) fail at option-application time with `405 Method Not Allowed` - `Method(...)` and `At(...)` validate inside the option closure, so the error surfaces at the offending call site rather than later in `NewSubscription`. `NewSubscription` re-checks the final `Method` value as a defensive central guard.
+Unknown tokens (typos like `POSTT`, made-up verbs like `INFO`, or empty strings) fail at option-application time with
+`405 Method Not Allowed` - `Method(...)` and `At(...)` validate inside the option closure, so the error surfaces at the
+offending call site rather than later in `NewSubscription`. `NewSubscription` re-checks the final `Method` value as a
+defensive central guard.
 
-The connector enforces a stricter set on the inbound request path (see `connector/subscribe.go` - its own `validRequestMethods` map). That set excludes `ANY` because `ANY` is a subscription-side match-anything sentinel and should never appear on the wire. The two sets are deliberately separate: the sub package owns the registration-time vocabulary; the connector owns the wire-time vocabulary. Keeping them in lockstep is a manual concern - if you add a new method here, mirror it there.
+The connector enforces a stricter set on the inbound request path (see `connector/subscribe.go` - its own
+`validRequestMethods` map). That set excludes `ANY` because `ANY` is a subscription-side match-anything sentinel and
+should never appear on the wire. The two sets are deliberately separate: the sub package owns the registration-time
+vocabulary; the connector owns the wire-time vocabulary. Keeping them in lockstep is a manual concern - if you add a new
+method here, mirror it there.
 
 ### Path argument validation is strict and fail-fast
 
@@ -77,7 +135,8 @@ The connector enforces a stricter set on the inbound request path (see `connecto
 - Greedy arguments (`{name...}`) anywhere but the last segment.
 - Brace-enclosed names that are non-empty but not lowercase Go identifiers.
 
-These are enforced at `NewSubscription` time, not at request dispatch. A malformed route fails the `Subscribe` call, not a later request.
+These are enforced at `NewSubscription` time, not at request dispatch. A malformed route fails the `Subscribe` call, not
+a later request.
 
 ### `TimeBudget` is endpoint self-protection, not upstream propagation
 

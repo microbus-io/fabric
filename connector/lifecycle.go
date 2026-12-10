@@ -294,9 +294,9 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 }
 
 // Shutdown the microservice by deactivating subscriptions and disconnecting from the transport.
-// The deadline on ctx, if any, bounds the time allotted to the operation: OnShutdown receives
-// the remaining budget, then the drains and teardown share what's left. Steps that need time
-// are skipped once ctx is done, and steps that need none, such as disconnecting, still run.
+// The deadline on ctx, if any, bounds the time allotted to the operation: the requests in flight and the goroutines
+// launched with Go are drained on a share of it, then OnShutdown and the teardown share what's left. Steps that need
+// time are skipped once ctx is done, and steps that need none, such as disconnecting, still run.
 func (c *Connector) Shutdown(ctx context.Context) (err error) {
 	if !c.phase.CompareAndSwap(startedUp, shuttingDown) && !c.phase.CompareAndSwap(startingUp, shuttingDown) {
 		return errors.New("not started")
@@ -342,7 +342,7 @@ func (c *Connector) Shutdown(ctx context.Context) (err error) {
 		)
 	}
 
-	// Call OnShutdown to clean up while the lifetime context is still valid, dlru is up, the transport
+	// Call OnShutdown to clean up while the lifetime context is still valid, the transport
 	// is up and outbound calls work. The requests on the automatic subscriptions have completed, and
 	// Go refuses to launch goroutines. User code that owns input of its own, or manual subscriptions,
 	// drains them here, bounded by ctx.
@@ -580,8 +580,8 @@ func (c *Connector) captureInitErr(err error) error {
 // Go launches a goroutine that runs f on a context carrying the actor, baggage and trace span of ctx. Its errors and
 // panics are logged. The goroutine may outlive the request that launched it, but not the start of the microservice's
 // shutdown: shutdown waits briefly for it to complete, then cancels its context, before it calls OnShutdown. Go refuses
-// to launch once shutdown begins, including from OnShutdown. Use it for work that finishes; a loop that runs for the
-// microservice's lifetime belongs on a goroutine of its own, rooted in Lifetime and stopped by OnShutdown.
+// to launch once shutdown cancels its context, which includes OnShutdown. Use it for work that finishes; a loop that
+// runs for the microservice's lifetime belongs on a goroutine of its own, rooted in Lifetime and stopped by OnShutdown.
 func (c *Connector) Go(ctx context.Context, f func(ctx context.Context) (err error)) error {
 	if !c.isPhase(startedUp, startingUp, shuttingDown) {
 		return errors.New("not started")

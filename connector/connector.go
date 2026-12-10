@@ -353,15 +353,10 @@ var distribCacheName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
 // Create the cache in OnStartup and close it in OnShutdown. A cache left open when OnShutdown returns is taken off the
 // bus and reported.
 //
-// Operating on a distributed cache is slower than on a local cache because
-// it involves network communication among peers.
-// However, the memory capacity of a distributed cache scales linearly with the number of peers
-// and its content is often able to survive a restart of the microservice.
-//
-// Cache elements can get evicted for various reason and without warning.
-// Cache only that which you can afford to lose and reconstruct.
-// Do not use the cache to share state among peers.
-// The cache is subject to race conditions in rare situations.
+// A distributed cache is slower than a local cache, since its operations cross the network, but its capacity grows
+// with the number of replicas. A load never returns a value older than one that a completed store or delete left.
+// Elements can be lost at any time, among others whenever a replica joins or leaves, so cache only what can be
+// computed again, and do not use the cache to share state among replicas.
 func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory int, maxAge time.Duration) (cache *dlru.Cache, err error) {
 	if !distribCacheName.MatchString(name) {
 		return nil, errors.New("invalid cache name '%s', must be a letter followed by letters or digits", name)

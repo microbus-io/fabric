@@ -3,8 +3,7 @@
 The typed vocabulary a microservice's api package `definition.go` uses to declare every feature it exposes.
 `cmd/genservice` reads these `define.*` literals statically (via AST) and generates `intermediate.go`,
 `client.go`, `mock.go`, and `manifest.yaml` from them. `definition.go` is the single source of truth; the
-generated files never drift because they are projections of it. The broader migration plan is in the
-repo-root `_DEF.md`.
+generated files never drift because they are projections of it.
 
 ## Design Rationale
 

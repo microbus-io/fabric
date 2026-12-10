@@ -106,7 +106,7 @@ mentions use the bare hostname.
 
 ## Trust-root highlighting
 
-A service that exposes any endpoint on port `:666` (the trust-root port — token mint, privileged writes; see [`ROOT_TRUST.md`](../../ROOT_TRUST.md)) is rendered with `classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|` label. Event edges into a danger service are also labeled.
+A service that exposes any endpoint on port `:666` (the trust-root port, such as token minting) is rendered with `classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|` label. Event edges into a danger service are also labeled.
 
 Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the service if any route's port is `:666`. Outbound and inbound events are excluded — those are conventionally on `:417`, and the trust-root capability is about caller-reachable RPC/web/task/workflow endpoints, not event subscriptions.
 

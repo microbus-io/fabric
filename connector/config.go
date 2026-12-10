@@ -440,7 +440,7 @@ func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]st
 	return values, nil
 }
 
-// printableConfigValue prints up to 40 returns up to 40 characters of the value of the config.
+// printableConfigValue returns up to 40 characters of the value of the config.
 // Secret config values are replaced with asterisks.
 func (c *Connector) printableConfigValue(value string, secret bool) string {
 	if secret {

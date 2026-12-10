@@ -120,19 +120,60 @@ Two invariants keep the chain intact:
 
 ## Working on code
 
-- **Comments explain the API, not the rationale.** A comment on a function, type, or field should describe what it is and how to use it. Design rationale (the *why*) belongs in the package's `CLAUDE.md`, not in godoc or inline comments.
-- **Godoc of an exported identifier is written for its downstream user.** Address the developer or coding agent who
-  calls it from an application: what it does, when to use it, and what it guarantees. How the framework implements
-  it, and what its maintainers need to know, belongs in the package's `CLAUDE.md`.
-- **Keep comments brief.** Default to a single short sentence. Do not restate what well-named identifiers already convey, and do not reference the current task, caller, or recent fix.
-- **Use `//` for short, single-paragraph comments.** Switch to `/* */` block comments only when the comment spans multiple paragraphs or contains an example.
-- **No trailing period on short one-liner inline comments.** A code-block comment that is a label or fragment (e.g. `// Locality-aware routing`) ends without a period. Godoc comments on declarations, and any comment that is a complete sentence, keep their terminal punctuation.
 - **Tests run on the transport their environment selects.** A test uses the short-circuit transport by default, or
   NATS when `nats-server` runs separately and `MICROBUS_SHORT_CIRCUIT=0` disables the short-circuit transport, as CI
   does. Write a test to pass on both wherever it can, rather than starting a NATS server of its own. A test that needs
   a server it controls, such as one that shuts the server down, authenticates or counts its clients, or configures
   accounts, may start one with `natsserver.NewServer` and point the transport at it through the environment, which
   keeps it from running in parallel.
+
+## Documentation conventions
+
+Every piece of prose is written for one of three readers. Know which before you write.
+
+- **Downstream developers** read the godoc of exported identifiers, the READMEs, and the docs site. Write these about
+  the public API: what it does, when to use it, and what it guarantees. Do not name unexported identifiers, `internal/`
+  packages, source files or internal mechanics, which that reader cannot see.
+- **Downstream coding agents** read the same, plus `.claude/rules/` and the skills, which ship into every project,
+  and the code that `genservice` and the skill templates generate. Write these about building with the framework, at
+  the altitude of godoc.
+- **The framework's coding agent**, working on fabric, reads the package `CLAUDE.md` files and the comments on
+  unexported code. These may name internals freely, and are where design rationale and pitfalls belong.
+
+The split repeats inside `internal/`, one level down: an internal package's godoc is written for the framework code
+that uses it (what it is for, how to drive it, what is safe to call concurrently), and its `CLAUDE.md` for an agent
+working on the package.
+
+- **A package's `CLAUDE.md` is an overview of its design and the rationale the code does not show.** It orients a
+  coding agent: what the parts are, how they fit, and why a choice that is not obvious was made. It does not restate
+  what the code says plainly, such as which lock a check runs under. Be selective: a sentence earns its place by
+  telling the reader something they could not get from reading the code.
+- **Comments explain the API, not the rationale.** A comment on a function, type, or field describes what it is and
+  how to use it. Design rationale belongs in the package's `CLAUDE.md`. Default to one short sentence, do not restate
+  what well-named identifiers already convey, and do not refer to the task, caller or fix that prompted it.
+- **One explanation per invariant.** Say a thing once, in the package that owns it, and refer to it from elsewhere.
+  When a change touches an invariant explained in more than one place, fold the copies together in the same commit.
+  Copies drift until they contradict each other.
+- **Describe what is, never what changed.** Every comment and `CLAUDE.md` line states the design as it stands. Do
+  not write "X used to be Y", "this replaced Z" or "no longer". Git holds the history, and prose that retells it is
+  wrong after the next change.
+- **Record the footgun, not the change.** A rejected or removed design earns a place only when it is a trap the next
+  person would walk into, written as a standing constraint with its evidence. The test is whether a reader who never
+  saw the old code could act on the sentence.
+  - Yes: "Do not give the teardown a budget of its own: each group reached after the deadline would overrun it by 2
+    seconds, and six groups would pass Kubernetes' SIGKILL."
+  - No: "The teardown used to run on `context.WithoutCancel` with 2 seconds of its own."
+- **No prose refers to anything not checked in.** Uncommitted working documents,
+  their item numbers, review findings and conversations are invisible to every later reader. Cite the failure mode,
+  the number or the measurement itself.
+- **No unmeasured performance claims.** Do not call something fast, cheap or sub-millisecond without a measurement,
+  and give the measurement when you make the claim.
+- **A rename or removal updates the prose that names it,** in every package, since the compiler does not read prose.
+- **Use `//` for short, single-paragraph comments.** Switch to `/* */` block comments only when the comment spans
+  multiple paragraphs or contains an example.
+- **No trailing period on short one-liner inline comments.** A code-block comment that is a label or fragment (e.g.
+  `// Locality-aware routing`) ends without a period. Godoc comments on declarations, and any comment that is a
+  complete sentence, keep their terminal punctuation.
 
 ## Writing prose
 

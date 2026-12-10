@@ -705,7 +705,7 @@ func BenchmarkLRU_LoadBump(b *testing.B) {
 }
 
 // BenchmarkLRU_LoadBumpParallel measures the contended bump path: every goroutine takes the one exclusive mutex to
-// reorder the LRU list. This is the single-mutex ceiling the review flagged.
+// reorder the LRU list, which makes it the ceiling of the single mutex.
 func BenchmarkLRU_LoadBumpParallel(b *testing.B) {
 	const workingSet = 4096 // power of two for the mask below
 	cache := New[int, int](workingSet*2, time.Hour)

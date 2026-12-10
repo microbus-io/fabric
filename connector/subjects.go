@@ -67,7 +67,7 @@ func escapeHostname(hostname string) string {
 }
 
 // unescapeHostname is the inverse of escapeHostname. It first reverses the
-// '_' → '.' substitution, then percent-decodes any %xx sequences. Returns the
+// '_' to '.' substitution, then percent-decodes any %xx sequences. Returns the
 // input as-is on a malformed escape - the framework only consumes its own
 // output, so failure indicates a non-framework subject.
 func unescapeHostname(escaped string) string {

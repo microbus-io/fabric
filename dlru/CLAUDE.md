@@ -180,12 +180,11 @@ A cache broadcast (an invalidation, `Clear`, a predicate delete) is one multicas
 does not answer it is taken to be gone, and the sender rediscovers, which removes a crashed member within seconds. A
 member that answers with an error makes the operation fail. There is no retry and no addressed follow-up: the cache
 relies on a broadcast reaching, and hearing, every connected member, and where it does not, the fix belongs in the
-connector's multicast rather than in a workaround here. A connected member never drops a message, since the
-transport sets no pending limits, so a live member misses a broadcast only when it is cut off from NATS ("Where the
-guarantee ends"). The multicast can still go without a live member's answer: one whose ack is later than the ack
-timeout, or one that joined moments before the connector learned of it (`_WORK.md` items 2, 4 and 5 cover the
-known-responder and interest-propagation sides). Such a member applies the broadcast anyway, but possibly after the
-operation returned, when a load can still read the old value from it. Failing the operation on a missing answer
+connector's multicast rather than in a workaround here. A connected member never drops a message, since the transport
+sets no pending limits, so a live member misses a broadcast only when it is cut off from NATS ("Where the guarantee
+ends"). The multicast can still go without a live member's answer: one whose ack is later than the ack timeout, or one
+that joined moments before the connector learned of it. Such a member applies the broadcast anyway, but possibly after
+the operation returned, when a load can still read the old value from it. Failing the operation on a missing answer
 would make every `Clear` and invalidation fail for the seconds between a crash and the crashed member's removal.
 
 Answers carry the digest of the answerer's view, and include the view's members only when the request's digest
@@ -225,15 +224,14 @@ takes longer than the budget to answer it counts as failed, which is the stall "
 
 - **A live replica removed from a view**, after it failed two probes (a stall, or a slow answer), accepts and serves
   its keys alongside their new owner until the disagreement is found and the cache cleared.
-- **A replica cut off from NATS** serves its own process values superseded elsewhere: once its probes fail, it
-  removes its peers and owns every key. Its peers are not misled: their requests to it go unacked, so they rediscover
-  and remove it within seconds. On a disconnect the replica should stop serving and accepting, and rejoin when it
-  reconnects; that needs the connector to fan its reconnect events out to every cache (`_WORK.md` items 39 and 4),
-  which it does not do yet. Even then, it learns of a connection that died silently only when nats.go declares it
-  stale, about six minutes with the transport's defaults. Until reconnect events reach the cache, the reconnected
-  replica is found by rediscovery: its peers' lists lack it, so it rejoins and the cache is cleared. When a peer's
-  prompt to reset an unanswered write reaches it first, its join hears the peers it removed, and starts over as a
-  rejoin (Join, above), which clears the cache too. A replica cut off
+- **A replica cut off from NATS** serves its own process values superseded elsewhere: once its probes fail, it removes
+  its peers and owns every key. Its peers are not misled: their requests to it go unacked, so they rediscover and remove
+  it within seconds. On a disconnect the replica should stop serving and accepting, and rejoin when it reconnects; that
+  needs the connector to fan its reconnect events out to every cache, which it does not do yet. Even then, it learns of
+  a connection that died silently only when nats.go declares it stale, about six minutes with the transport's defaults.
+  Until reconnect events reach the cache, the reconnected replica is found by rediscovery: its peers' lists lack it, so
+  it rejoins and the cache is cleared. When a peer's prompt to reset an unanswered write reaches it first, its join
+  hears the peers it removed, and starts over as a rejoin (Join, above), which clears the cache too. A replica cut off
   only long enough to miss a broadcast, and back before its peers removed it, is not found that way, since the views
   agree: it keeps what the broadcast removed elsewhere, until reconnect handling makes it rejoin.
 - **Replicas that start together with no existing member** can each activate alone: on different NATS servers, each
@@ -253,7 +251,7 @@ takes longer than the budget to answer it counts as failed, which is the stall "
   hear every connected member ("Broadcasts", above). A member whose ack is later than the ack timeout, or one that
   joined moments before the connector learned of it, still applies an invalidation or `Clear`, but possibly after the
   operation reported success, and a load in between can read the old value from it. This part of the guarantee rests
-  on the connector's multicast, apart from reconnect handling; `_WORK.md` items 2, 4 and 5 track its known gaps.
+  on the connector's multicast, apart from reconnect handling.
 - **A split between NATS servers** is not handled: each side forms its own cache.
 
 ### Subscriptions are owned by the cache

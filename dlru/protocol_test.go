@@ -271,9 +271,8 @@ func TestDLRU_PendingJoinerRefusesWrites(t *testing.T) {
 	}
 }
 
-// TestDLRU_UnansweredWriteIsFenced pins finding 3 of the second review. A store that its owner acks but does not
-// answer may still be applied later. The reset its sender prompts makes the owner refuse it, so it cannot overwrite
-// a later store.
+// TestDLRU_UnansweredWriteIsFenced checks that a store that its owner acks but does not answer, and that may still be
+// applied later, cannot overwrite a later store: the reset its sender prompts makes the owner refuse it.
 func TestDLRU_UnansweredWriteIsFenced(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -411,8 +410,8 @@ func TestDLRU_SurvivorKeepsItsKeys(t *testing.T) {
 	assert.Equal(owned, alphaCache.LocalCache().Len())
 }
 
-// TestDLRU_StaleGoodbyeIgnored pins finding 5 of the second review. A goodbye delayed past a restart of the same
-// connector names an earlier attempt, and does not remove the cache that replaced it.
+// TestDLRU_StaleGoodbyeIgnored checks that a goodbye delayed past a restart of the same connector, which names an
+// earlier attempt, does not remove the cache that replaced it.
 func TestDLRU_StaleGoodbyeIgnored(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

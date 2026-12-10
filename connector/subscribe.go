@@ -65,7 +65,7 @@ type SubscriptionInfo struct {
 }
 
 /*
-Listen subscribes a handler under a typed name. The name must be a Go-style upper-case
+Subscribe subscribes a handler under a typed name. The name must be a Go-style upper-case
 identifier (e.g. "MyEndpoint2") and unique within the connector. Exactly one feature option
 ([sub.Function], [sub.Web], [sub.InboundEvent], [sub.Task], [sub.Workflow]) must be supplied.
 
@@ -109,7 +109,7 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 }
 
 // Subscriptions returns a read-only snapshot of every subscription registered with the connector,
-// in registration order. Callers iterate the result and act on names of interest via
+// in no particular order. Callers iterate the result and act on names of interest via
 // [Connector.ActivateSubscription] and [Connector.DeactivateSubscription]. Filter by any
 // combination of fields ([SubscriptionInfo.Tags], [SubscriptionInfo.Type], etc.) to express
 // "all Python tasks" or "all manual subs" without a custom query API.
