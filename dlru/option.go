@@ -19,11 +19,9 @@ package dlru
 import "time"
 
 type cacheOptions struct {
-	Bump             bool
-	ConsistencyCheck bool
-	Replicate        bool
-	Compress         bool
-	MaxAge           time.Duration
+	Bump     bool
+	Compress bool
+	MaxAge   time.Duration
 }
 
 // LoadOption customizes loading from the cache.
@@ -44,15 +42,6 @@ func Bump(bump bool) LoadOption {
 	}
 }
 
-// ConsistencyCheck controls whether to validate that all peers have the same value.
-// Skipping the consistency check improves performance significantly when the value is available locally.
-// The default behavior is to perform the consistency check.
-func ConsistencyCheck(check bool) LoadOption {
-	return func(opts *cacheOptions) {
-		opts.ConsistencyCheck = check
-	}
-}
-
 // MaxAge indicates to discard elements that have not been inserted or bumped recently.
 func MaxAge(ttl time.Duration) LoadOption {
 	return func(opts *cacheOptions) {
@@ -62,16 +51,6 @@ func MaxAge(ttl time.Duration) LoadOption {
 
 // StoreOption customizes storing in the cache.
 type StoreOption func(opts *cacheOptions)
-
-// Replicate controls whether to replicate the stored element to all peers.
-// Replication reduces the capacity of the cache but may increase performance
-// when used in conjunction with skipping the consistency check on load.
-// The default behavior is not to replicate.
-func Replicate(replicate bool) StoreOption {
-	return func(opts *cacheOptions) {
-		opts.Replicate = replicate
-	}
-}
 
 // Compress indicates whether to compress the stored data.
 func Compress(compress bool) StoreOption {

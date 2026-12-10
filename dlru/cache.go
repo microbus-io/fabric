@@ -76,21 +76,19 @@ const checkpointBeforeSend = "beforeSend"
 const checkpointBeforeDiscover = "beforeDiscover"
 
 /*
-Cache is a distributed LRU cache shared among the replicas of a microservice. Each key is held by a single
-owning peer chosen via rendezvous hashing, and every operation is routed to that owner rather than multicast
-to all peers. It is tied to the microservice and is typically constructed in the OnStartup callback of the
-microservice and destroyed in the OnShutdown.
+Cache is a distributed LRU cache sharded among the replicas of a microservice. Each key is held by a single owning
+replica, chosen by rendezvous hashing, and every operation on the key is routed to that owner.
 
-	con := connector.New("www.example.com")
-	var myCache *dlru.Cache
-	con.SetOnStartup(func(ctx context.Context) error {
-		var err error
-		myCache, err = dlru.NewCache(ctx, con, ":444/my-cache")
-		return err
-	})
-	con.SetOnShutdown(func(ctx context.Context) error {
-		return myCache.Close(ctx)
-	})
+A microservice creates its cache with NewDistribCache in OnStartup, and closes it in OnShutdown:
+
+	func (svc *Service) OnStartup(ctx context.Context) (err error) {
+		svc.cache, err = svc.NewDistribCache(ctx, "Orders", 64<<20, time.Hour)
+		return errors.Trace(err)
+	}
+
+	func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+		return svc.cache.Close(ctx)
+	}
 */
 type Cache struct {
 	localCache *lru.Cache[string, []byte]
@@ -127,10 +125,10 @@ type Cache struct {
 	recordMux   sync.Mutex // Orders the samples of the gauges, so that a closed cache's zero is the last
 }
 
-// NewCache starts a new cache for the service at a given path. The cache's subscription names are
-// derived from the path's last segment. For security reasons, it is advised to use a non-public port
-// for the path, such as :444/my-cache .
-// By default, the cache size limit is set to 32MB and the TTL to 1 hour.
+// NewCache starts a new cache for the microservice at a given path, from whose last segment the cache's subscription
+// names are derived. A microservice creates its cache with NewDistribCache, which calls NewCache with a path on port
+// :888. On another port, the NATS permissions that gencreds signs would not let the replicas reach each other. By
+// default, the cache size limit is set to 32MB and the TTL to 1 hour.
 func NewCache(ctx context.Context, svc Service, path string) (*Cache, error) {
 	basePath := httpx.JoinHostAndPath(svc.Hostname(), path)
 	basePath = strings.TrimSuffix(basePath, "/")
@@ -510,9 +508,8 @@ func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (va
 		return nil, false, errors.New("missing key")
 	}
 	opts := cacheOptions{
-		Bump:             true,
-		ConsistencyCheck: true,
-		MaxAge:           c.MaxAge(),
+		Bump:   true,
+		MaxAge: c.MaxAge(),
 	}
 	for _, opt := range options {
 		opt(&opts)

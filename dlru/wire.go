@@ -60,13 +60,13 @@ type peerInfo struct {
 	Version int               `json:"version,omitzero"`
 }
 
-// readPeerInfo decodes the peer info in an answer.
+// readPeerInfo decodes the peer info in an answer, unless it is of a later protocol version.
 func readPeerInfo(res *http.Response) (info peerInfo, ok bool) {
 	if res.StatusCode != http.StatusOK || res.Body == nil {
 		return info, false
 	}
 	err := json.NewDecoder(res.Body).Decode(&info)
-	return info, err == nil
+	return info, err == nil && info.Version <= protocolVersion
 }
 
 // writePeerInfo answers with this replica's peer info, echoing an announce's attempt if not zero. It includes the
@@ -100,6 +100,7 @@ func (c *Cache) queryLocked(action string) url.Values {
 	q.Set("att", strconv.FormatUint(c.attempt, 10))
 	q.Set("st", c.state)
 	q.Set("dig", c.digest)
+	q.Set("ver", strconv.Itoa(protocolVersion))
 	return q
 }
 
@@ -216,7 +217,7 @@ func (c *Cache) broadcast(ctx context.Context, method string, q url.Values) erro
 
 // handle dispatches a request to the action named by the "do" query argument. Both of the cache's subscriptions
 // lead here: the broadcast one reached by every replica, and the addressed one reached through the "id-" prefix.
-// An unknown action is logged as a warning and answered with 501.
+// An unknown action is logged as a warning and answered with 501, as is a message of a later protocol version.
 func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 	// Ignore messages from other hosts
 	if frame.Of(r).FromHost() != c.svc.Hostname() {
@@ -224,6 +225,11 @@ func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 	}
 	if c.seams.IsFault(faultMute) {
 		return errors.New("muted")
+	}
+	ver, _ := strconv.Atoi(r.URL.Query().Get("ver"))
+	if ver > protocolVersion {
+		w.WriteHeader(http.StatusNotImplemented)
+		return nil
 	}
 	switch r.URL.Query().Get("do") {
 	case "announce":

@@ -85,9 +85,9 @@ Answers from members known to have said goodbye are ignored, but not from member
 An answer echoes the joiner's attempt, so its sender was alive after the attempt began, and a failed probe, unlike a
 goodbye, does not show that the member's attempt ended. A replica that was cut off removes every peer it could not
 probe, and once their lists lack it, it rejoins. Its departure records outlive the reset, and a pending replica does
-not expire them, since only an active one rediscovers. Ignoring those peers' answers kept such a joiner from ever
-adding them, while their answers reported views that list them, so it never activated, and neither did the joiners
-waiting on its answer. The stress tests reproduced this.
+not expire them, since only an active one rediscovers. Do not ignore those peers' answers: they report views that
+list them, so a joiner that ignored them would never activate, nor would the joiners waiting on its answer, as the
+stress tests showed.
 
 Such an answer also shows that the view the joiner had before its reset left a live member out. While that view was
 active, the joiner owned that member's keys, and may have accepted writes to them, which its reset dropped; the
@@ -131,9 +131,9 @@ drops its shard. From then on its loads miss and it refuses writes and announces
 its attempt, and unsubscribes. A member that processes the goodbye removes the leaver, if its attempt matches, and the
 leaver's keys start empty at their next owners. A joiner that subscribed after the goodbye went out never hears it,
 and its announce can reach the leaver before the leaver unsubscribes, so the refusal is what keeps the leaver out of
-the joiner's view. A write that reaches the leaver after the goodbye is refused, and its sender's
-invalidation removes whatever the next owner accepted since. When the shutdown budget is spent, the leaver skips the
-goodbye, and its peers treat it as crashed.
+the joiner's view. A write that reaches the leaver after the goodbye is refused, and its sender's invalidation removes
+whatever the next owner accepted since. When the context given to `Close` is done, the leaver skips the goodbye, and
+its peers treat it as crashed.
 
 ### Writes: applied, refused, or unanswered
 
@@ -163,11 +163,8 @@ A dispatched `Store` or `Delete` that returns an unknown-outcome error may still
 successful write. Once a reset prompt reaches the recipient, the value is cleared, and the key becomes a miss; the
 later write's value is not restored. A reset prompt to a connected recipient is never lost, since the transport sets
 no pending limits: it arrives late, if the recipient is stalled, and still fences the write. It is lost only when the
-recipient is cut off, which reconnect handling will heal with a rejoin, or when the sender dies between giving up on
-the write and sending the prompt. A late write that no prompt fences, which arrived after its sender gave up and so
-counted its deadline from its late arrival, then survives until it is rewritten, evicted, or expires. If its
-recipient was removed by its peers, its own rediscovery heals it: it finds a peer whose list lacks it, and rejoins,
-which clears every shard.
+recipient is cut off, or when the sender dies between giving up on the write and sending the prompt, which "Where the
+guarantee ends" covers.
 
 Once sent, a write resolves on a budget of its own, detached from the caller's context and at least a second, and its
 fallback runs on another, so that a caller with less than a round trip left (which `Publish` refuses to send for)
@@ -246,11 +243,8 @@ takes longer than the budget to answer it counts as failed, which is the stall "
   tracking each entry's last writer and purging a crashed sender's entries when it is removed, which is not worth it
   for a coincidence of three failures. A caller that cannot tolerate it loads with `NoBump()` and a short `MaxAge`,
   which bounds how long such a value survives.
-- **A broadcast whose multicast misses a live member's answer.** The cache relies on the connector's multicast to
-  hear every connected member ("Broadcasts", above). A member whose ack is later than the ack timeout, or one that
-  joined moments before the connector learned of it, still applies an invalidation or `Clear`, but possibly after the
-  operation reported success, and a load in between can read the old value from it. This part of the guarantee rests
-  on the connector's multicast, apart from reconnect handling.
+- **A broadcast whose multicast misses a live member's answer** ("Broadcasts complete on explicit answers", above).
+  The member applies it after the operation reported success, and a load in between can read the old value from it.
 - **A split between NATS servers** is not handled: each side forms its own cache.
 
 ### Subscriptions are owned by the cache
@@ -271,13 +265,19 @@ the capacity they track, and recording them at every write would touch every pat
 are taken one at a time (`recordMux`), and a sample of a closed cache is zero, so a rediscovery round's sample that
 was in flight when `Close` gave up waiting for the loop cannot land after the close's zero.
 
-### Options that do not fit the single-owner model are no-ops
+### A later protocol version is not acted on
 
-`ConsistencyCheck` is moot with a single owner, and `Replicate` contradicts the single-owner model and its capacity
-rationale, so both are accepted and ignored. `Compress` (brotli behind a four-byte magic-word prefix, so compressed
-and uncompressed values coexist) and the load options `Bump`, `NoBump` and `MaxAge` are honored. The magic-word
-scheme has a known collision: an uncompressed value that begins with the prefix bytes is misread as compressed and
-fails to decode, at roughly 2^-32 per arbitrary binary value.
+Every message carries the version of the peer protocol (`protocolVersion`), and so does every answer with peer info.
+A replica answers a message of a later version with a 501, and ignores an answer of a later version. A replica that
+does not know a protocol cannot apply its messages correctly, and the 501 puts them on the paths that are already
+safe: a write that is not answered with a 200 is invalidated, and a broadcast that is not answered with a 200 fails. A
+release that changes the protocol increments `protocolVersion`.
+
+### Compressed values carry a magic word
+
+`Compress` stores a value brotli-compressed behind a four-byte magic-word prefix, so that compressed and uncompressed
+values coexist. The scheme has a known collision: an uncompressed value that begins with the prefix bytes is misread
+as compressed and fails to decode, at roughly 2^-32 per arbitrary binary value.
 
 ### Compute fills hand each caller its own bytes
 

@@ -18,16 +18,14 @@ limitations under the License.
 Package mem provides pooled byte buffers to reduce garbage-collector pressure on hot paths. Buffers are drawn from a
 fixed set of power-of-two size classes, from 1KB up to 4MB.
 
-Alloc returns a zero-length buffer with capacity for at least the requested size, drawn from the smallest size class
-that fits; a request larger than the largest class is served by a plain allocation of that capacity. Free returns a
-buffer to its size class for reuse, but
-recycles only a buffer whose capacity exactly matches a class - one not obtained from Alloc, grown past its class by
-append, or larger than the maximum class is discarded. Copy allocates a buffer via Alloc and copies the given bytes
-into it.
+Alloc returns a pointer to an empty buffer with capacity for at least the requested size, drawn from the smallest
+size class that fits; a request larger than the largest class is served by a plain allocation of that capacity. Free
+takes the same pointer back and returns the buffer to its size class, but recycles only a buffer whose capacity
+exactly matches a class: one larger than the largest class is left to the garbage collector.
 
-Because the size classes are fungible, a request is rounded up to the next class, so a 4.1KB request occupies an 8KB
-buffer. The pool is therefore intended for short-lived buffers that are allocated, used, and freed quickly, not for
-long-lived retention where the rounding would waste memory for the whole hold. After Free, the buffer must not be read
-or written, as a later Alloc may hand its bytes to another caller.
+Because a request is rounded up to the next class, a 4.1KB request occupies an 8KB buffer. The pool is therefore
+intended for short-lived buffers that are allocated, used, and freed quickly, not for long-lived retention where the
+rounding would waste memory for the whole hold. After Free, the buffer must not be read or written, as a later Alloc
+may hand its bytes to another caller.
 */
 package mem

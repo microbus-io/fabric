@@ -34,9 +34,9 @@ with query arguments (5). `genservice` rejects a `definition.go` field set from 
 metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and `genservice` checks a
 few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return an error with its `yield`
 (9), and needs a column added to the foreman's existing databases (10). `Application.AddAndStartup` is removed (11), and
-so are the distributed cache's `SetOffloadDuration` and `OffloadDuration` (12). A new rules file guides Codex, and the
-project's `AGENTS.md` needs a line pointing to it (13). A web client's relative URL may no longer name a scheme or host
-(14). A request's URL and `Host` no longer name the default port (15). A generated client refuses a request that leaves
+so are the distributed cache's `SetOffloadDuration` and `OffloadDuration`, and its `ConsistencyCheck` and `Replicate`
+options (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13). A web
+client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the default port (15). A generated client refuses a request that leaves
 its endpoint (16). The HTTP ingress no longer trusts or forwards the `X-Forwarded` headers, makes links relative, and
 passes the client IP in a header of its own, and a few APIs that served the forwarding headers change (17). The ingress
 requires `AllowedHosts` in LAB and PROD (18). `ActivateSubscription` takes several names, and the subscriber interface
@@ -502,19 +502,21 @@ simulates an outage, `Startup` would start that one again too. There, start the 
 `Startup` instead, after `app.Add` has given them the application's plane, e.g. `app.Add(a)` followed by
 `err := a.Startup(ctx)`; the application still shuts them down with the rest.
 
-### 12. Delete Calls to `SetOffloadDuration` and `OffloadDuration` (Grep-Guided)
+### 12. Delete the Distributed Cache's Removed Settings and Options (Grep-Guided)
 
-The distributed cache no longer moves elements between replicas when they join or leave, so `dlru.Cache` no longer
-has `SetOffloadDuration` or `OffloadDuration`. Find the calls:
+The distributed cache no longer moves elements between replicas when they join or leave, and each key has a single
+owner, so `dlru.Cache` no longer has `SetOffloadDuration` or `OffloadDuration`, and the options
+`dlru.ConsistencyCheck` and `dlru.Replicate` are gone. Find their uses:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\.(SetOffloadDuration|OffloadDuration)\(' .
+grep -rnE --include='*.go' --exclude-dir=vendor '\.(SetOffloadDuration|OffloadDuration)\(|dlru\.(ConsistencyCheck|Replicate)\(' .
 ```
 
 Delete each call to `SetOffloadDuration`, with the error check that follows it, such as
-`err = svc.DistribCache().SetOffloadDuration(time.Second)` and its `if err != nil` block. A call to `OffloadDuration`
-read a value that nothing used any more: delete the code that reads it, and tell the user if it fed anything other
-than a log line or a test assertion. A match on anything other than a distributed cache is unrelated: leave it.
+`err = cache.SetOffloadDuration(time.Second)` and its `if err != nil` block. A call to `OffloadDuration` read a value
+that nothing used any more: delete the code that reads it, and tell the user if it fed anything other than a log line
+or a test assertion. Delete each `dlru.ConsistencyCheck(...)` argument of a `Load` and each `dlru.Replicate(...)`
+argument of a `Store`, which had no effect. A match on anything other than a distributed cache is unrelated: leave it.
 
 ### 13. Point Codex to Its Guide in `AGENTS.md` (Scripted)
 

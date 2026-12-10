@@ -42,7 +42,8 @@ const (
 	stateClosed  = "closed"  // Off the bus
 )
 
-// protocolVersion is the version of the peer protocol, carried by announces and the answers to them.
+// protocolVersion is the version of the peer protocol, carried by every message and every answer with peer info. A
+// replica does not act on a message or an answer of a later version.
 const protocolVersion = 2
 
 // lastAttempt numbers the announces of every cache in the process. A connector ID is reused only when the same

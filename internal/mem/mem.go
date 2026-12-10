@@ -20,14 +20,16 @@ import (
 	"sync"
 )
 
+// numPools is the number of pools, of blocks from 1KB to 4MB, each twice the size of the one before.
+const numPools = 13
+
 var (
-	pools []*sync.Pool
+	pools [numPools]*sync.Pool
 )
 
-// init sets up the sized pools at 1KB to 4MB.
+// init sets up the sized pools.
 func init() {
-	pools = make([]*sync.Pool, 16)
-	for i := range 12 + 1 {
+	for i := range numPools {
 		sizeBytes := 1 << (i + 10)
 		pools[i] = &sync.Pool{
 			New: func() any {
@@ -49,7 +51,7 @@ Example:
 	buf := bytes.NewBuffer(*block)
 */
 func Alloc(byteSize int) *[]byte {
-	for i := range 12 + 1 {
+	for i := range numPools {
 		if byteSize <= 1<<(i+10) {
 			block := pools[i].Get().(*[]byte)
 			*block = (*block)[:0]
@@ -66,7 +68,7 @@ func Free(block *[]byte) {
 	if block == nil {
 		return
 	}
-	for i := range 12 + 1 {
+	for i := range numPools {
 		if cap(*block) == 1<<(i+10) {
 			pools[i].Put(block)
 			return

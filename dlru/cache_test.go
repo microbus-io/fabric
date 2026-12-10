@@ -644,6 +644,19 @@ func TestDLRU_InvalidRequests(t *testing.T) {
 	}
 	assert.Equal(1, responses)
 
+	// A message of a later protocol version is answered with 501 and not acted on
+	err = cache.Store(ctx, "later", []byte("kept"))
+	assert.NoError(err)
+	u = fmt.Sprintf("https://%s.invalid.requests.cache.dlru:444/testcache/one?do=delete&key=later&ver=999", con.ID())
+	res, err = con.Request(ctx, pub.Method("DELETE"), pub.URL(u))
+	if assert.NoError(err) {
+		assert.Equal(http.StatusNotImplemented, res.StatusCode)
+	}
+	value, ok, err := cache.Load(ctx, "later")
+	assert.NoError(err)
+	assert.True(ok)
+	assert.Equal("kept", string(value))
+
 	// Subscription names are derived from the last path segment, folding non-alphanumerics at
 	// PascalCase boundaries.
 	_, err = dlru.NewCache(ctx, con, ":444/123")
