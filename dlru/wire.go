@@ -256,8 +256,9 @@ func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 }
 
 // handleAnnounce adds a joiner, drops the keys that move to it, or the whole shard if the announce asks to clear it,
-// and answers. An announce of an attempt earlier than the joiner's latest known one, or of an attempt that has since
-// said goodbye or been removed, changes nothing and is refused, so that its joiner takes a new attempt. A repeated
+// and answers. A replica that is leaving refuses it, so that a joiner that missed its goodbye does not take it into its
+// view. An announce of an attempt earlier than the joiner's latest known one, or of an attempt that has since said
+// goodbye or been removed, changes nothing and is refused, so that its joiner takes a new attempt. A repeated
 // announce is only answered, and makes this replica rediscover if its view differs from the joiner's. The first
 // joiner of a replica that recently activated alone makes that replica rejoin, since both may have activated alone.
 func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
@@ -270,7 +271,12 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 	c.seams.Checkpoint(c.lifetime, checkpointAnnounceReceived)
 	if from != self {
 		c.mux.Lock()
-		added := c.state != stateClosed && attempt >= c.members[from] && !c.departedLocked(from, attempt)
+		if c.state == stateLeaving || c.state == stateClosed {
+			c.mux.Unlock()
+			c.refuse(w, refusedLeaving)
+			return nil
+		}
+		added := attempt >= c.members[from] && !c.departedLocked(from, attempt)
 		repeat := added && c.members[from] == attempt
 		split := false
 		disagree := false

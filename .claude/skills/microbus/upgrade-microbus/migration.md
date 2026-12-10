@@ -22,7 +22,9 @@ DEST   = v1.52.0
 *Phase 1 of `SKILL.md` applies this after it pins `go.mod` to `DEST`, and then regenerates the boilerplate and runs
 `go vet` itself. Confine it to source edits. When the release has no breaking change, it is empty.*
 
-v1.52.0 is mostly stability fixes, which need no edit. It moves three framework packages under `internal/`, where a
+v1.52.0 is mostly stability fixes, which need no edit. It cannot be rolled out across a mix of versions: tell the
+user to rebuild every microservice and restart them all together, since a rolling upgrade can serve inconsistent
+results until every replica runs v1.52.0 (3). It moves three framework packages under `internal/`, where a
 project can no longer import them: `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
 `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`, and
 Phase 1's `genservice` rewrites it, so only hand-written code needs an edit (1). The foreman now ignores the `Baggage`
@@ -115,15 +117,16 @@ These need no edit, but can change what a project sees at runtime:
   now cancels the startup the same way, so `Run` returns an error where it used to return `nil`. Such code should call
   `Interrupt` only once the application has started.
 - **One shutdown budget.** The steps after `OnShutdown` now come out of the shutdown budget rather than running past
-  it, so an `OnShutdown` that spends the whole budget leaves no time for the distributed cache to say goodbye to its
-  peers or for the last telemetry to be flushed, and the cache skips its goodbye once 4 seconds or less remain.
+  it, so an `OnShutdown` that spends the whole budget leaves no time for the last telemetry to be flushed, and a
+  distributed cache closed on a context that is done skips its goodbye to its peers.
   `OnStartup` and `OnShutdown` should return by the deadline on their `ctx`.
 - **The distributed cache is redesigned.** A load never returns a value older than one a completed store or delete
   left. In exchange, no values move between replicas: a replica that joins starts empty, one that leaves drops its
   keys, and every membership change costs misses, so a full rolling restart keeps none of the entries cached when it
-  began. A store or delete whose owner does not answer returns an error with an unknown outcome. During the rolling
-  upgrade to this release, replicas of v1.52.0 and of earlier releases form separate caches and log warnings for
-  each other's cache actions. A project whose performance depends on a warm cache should roll out slowly.
+  began. A store or delete whose owner does not answer returns an error with an unknown outcome. Replicas of v1.52.0
+  and of earlier releases do not share a cache, so a store or delete on one does not reach the other, and the earlier
+  replicas keep serving the values it superseded until they stop. Restart every microservice together rather than
+  rolling the release out.
 - **LOCAL inference.** Without `MICROBUS_DEPLOYMENT`, a `MICROBUS_NATS` list selects LOCAL only when every broker in
   it is on the local machine. A list that mixes a local and a remote broker now selects PROD, which enforces the
   ingress port firewall and the egress destination guard.

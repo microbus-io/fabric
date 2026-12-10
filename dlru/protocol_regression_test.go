@@ -1401,3 +1401,79 @@ func TestDLRU_ConflictingViewsKeepJoinersPending(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// holdAfterGoodbyeTransport holds a closing cache after its goodbye has been sent, before it unsubscribes.
+type holdAfterGoodbyeTransport struct {
+	*connector.Connector
+	sent    chan struct{}
+	release chan struct{}
+}
+
+func (s *holdAfterGoodbyeTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
+	u, err := protocolRequestURL(opts)
+	if err != nil || u.Query().Get("do") != "goodbye" {
+		return s.Connector.Publish(ctx, opts...)
+	}
+	var responses []*pub.Response
+	for r := range s.Connector.Publish(ctx, opts...) {
+		responses = append(responses, r)
+	}
+	close(s.sent)
+	<-s.release
+	return func(yield func(*pub.Response) bool) {
+		for _, r := range responses {
+			if !yield(r) {
+				return
+			}
+		}
+	}
+}
+
+// TestDLRU_LeavingReplicaRefusesAnnounce checks that a replica that has said goodbye, and is still subscribed, refuses
+// the announce of a joiner that subscribed too late to hear the goodbye, so that the joiner does not take the leaver
+// into its view.
+func TestDLRU_LeavingReplicaRefusesAnnounce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const host = "leaving-refuses-announce.cache.dlru"
+	alpha := startConn(t, ctx, host)
+	t.Cleanup(func() { alpha.Shutdown(context.Background()) })
+	leaver := &holdAfterGoodbyeTransport{Connector: alpha, sent: make(chan struct{}), release: make(chan struct{})}
+	a := newProtocolTestCache(t, leaver)
+	if !eventually(3*time.Second, func() bool { return a.State() == dlru.StateActive }) {
+		t.Fatal("the leaver did not activate")
+	}
+
+	// The leaver says goodbye to no one, and is held subscribed
+	closed := make(chan error, 1)
+	go func() { closed <- a.Close(ctx) }()
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(leaver.release)
+		}
+	}
+	defer release()
+	select {
+	case <-leaver.sent:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the goodbye was not sent")
+	}
+
+	// A joiner that missed the goodbye announces while the leaver is still subscribed
+	beta := startConn(t, ctx, host)
+	t.Cleanup(func() { beta.Shutdown(context.Background()) })
+	b := newProtocolTestCache(t, beta)
+	if !eventually(3*time.Second, func() bool { return b.State() == dlru.StateActive }) {
+		t.Fatal("the joiner did not activate")
+	}
+	if attempt := b.AttemptOf(alpha.ID()); attempt != 0 {
+		t.Errorf("the joiner took a leaving replica into its view, attempt=%d", attempt)
+	}
+	release()
+	err := <-closed
+	if err != nil {
+		t.Fatal(err)
+	}
+}

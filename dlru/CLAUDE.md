@@ -127,9 +127,11 @@ about that key.
 ### Leave: refuse, goodbye, unsubscribe
 
 `Close` makes the replica leaving under the membership write lock, which waits out the writes it is applying, and
-drops its shard. From then on its loads miss and it refuses writes. It then broadcasts a goodbye naming its attempt,
-and unsubscribes. A member that processes the goodbye removes the leaver, if its attempt matches, and the leaver's
-keys start empty at their next owners. A write that reaches the leaver after the goodbye is refused, and its sender's
+drops its shard. From then on its loads miss and it refuses writes and announces. It then broadcasts a goodbye naming
+its attempt, and unsubscribes. A member that processes the goodbye removes the leaver, if its attempt matches, and the
+leaver's keys start empty at their next owners. A joiner that subscribed after the goodbye went out never hears it,
+and its announce can reach the leaver before the leaver unsubscribes, so the refusal is what keeps the leaver out of
+the joiner's view. A write that reaches the leaver after the goodbye is refused, and its sender's
 invalidation removes whatever the next owner accepted since. When the shutdown budget is spent, the leaver skips the
 goodbye, and its peers treat it as crashed.
 
