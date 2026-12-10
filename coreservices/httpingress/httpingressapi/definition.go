@@ -49,10 +49,10 @@ var TimeBudget = define.Config{ // MARKER: TimeBudget
 }
 
 /*
-Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be
-followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed
-certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
-files are present. Port 80 is always plaintext.
+Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be followed by a "tls"
+marker, and no other, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed certificates; a bare port
+enables TLS only when a pair of certificate files named for it is present, {port}-cert.pem and {port}-key.pem, or the
+legacy httpingress-{port}-cert.pem and httpingress-{port}-key.pem. Port 80 is always plaintext.
 */
 var Ports = define.Config{ // MARKER: Ports
 	Name:     "Ports",
@@ -85,11 +85,12 @@ var AllowedOrigins = define.Config{ // MARKER: AllowedOrigins
 }
 
 /*
-AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
+AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
+http or https scheme and a host with an optional port, such as https://app.example.
 A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
 permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
-The wildcard origin is rejected: combining any-origin with credentials is the classic CORS vulnerability,
-and this config exists to make it inexpressible.
+The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
+sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
 When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
 browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
 page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
@@ -105,7 +106,8 @@ var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOr
 
 /*
 AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
-requests, or * to allow all origins. The browser blocks credentials for these origins, which is the
+requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
+all origins. The browser blocks credentials for these origins, which is the
 correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
 When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
 browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
@@ -116,7 +118,7 @@ need.
 */
 var AllowedUncredentialedOrigins = define.Config{ // MARKER: AllowedUncredentialedOrigins
 	Name:     "AllowedUncredentialedOrigins",
-	Value:    string(""),
+	Value:    AllowedUncredentialedOriginsStr(""),
 	Callback: true,
 }
 

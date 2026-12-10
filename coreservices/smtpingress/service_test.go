@@ -29,6 +29,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/http"
 	"net/smtp"
 	"net/textproto"
 	"os"
@@ -774,6 +775,26 @@ func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 		}
 	})
 
+	t.Run("handler_bad_request_is_transient", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		unsub, err := hook.WithOptions(sub.Queue("RefusingHandler")).OnIncomingEmail(
+			func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+				return errors.New("refused", http.StatusBadRequest)
+			},
+		)
+		if assert.NoError(err) {
+			defer unsub()
+		}
+		msg := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Refused\r\n\r\nHello\r\n"
+		err = smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(451, reply.Code)
+		}
+	})
+
 	t.Run("unparseable_message_is_permanent", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -795,5 +816,86 @@ func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 		err := smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
 			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
 		assert.NoError(err)
+	})
+}
+
+func TestSMTPIngress_OnChangedMemoryLimit(t *testing.T) { // MARKER: MemoryLimit
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	port := freePort(t)
+	svc := NewService()
+	svc.SetPort(port)
+	svc.SetMaxSize(10)
+	svc.SetMemoryLimit(1)
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := svc.SetMemoryLimit(value)
+			assert.NoError(err)
+		})
+	*/
+
+	t.Run("message_over_the_memory_is_deferred", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		large := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Large\r\n\r\n" +
+			strings.Repeat("0123456789\r\n", 120000)
+		err := smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(large))
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(452, reply.Code)
+		}
+
+		// The memory is released, so a small message fits
+		assert.NoError(sendMail(port, "Small"))
+	})
+
+	t.Run("declared_size_over_the_memory_is_deferred", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		c, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(port))
+		if !assert.NoError(err) {
+			return
+		}
+		defer c.Close()
+		err = c.Hello("localhost")
+		assert.NoError(err)
+		id, err := c.Text.Cmd("MAIL FROM:<sender@example.com> SIZE=%d", 2<<20)
+		if !assert.NoError(err) {
+			return
+		}
+		c.Text.StartResponse(id)
+		_, _, err = c.Text.ReadResponse(250)
+		c.Text.EndResponse(id)
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(452, reply.Code)
+		}
+	})
+
+	t.Run("invalid_limit_is_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetMemoryLimit(0)
+		assert.Error(err)
+		err = svc.SetMemoryLimit(64)
+		assert.NoError(err)
+		assert.Equal(64, svc.MemoryLimit())
 	})
 }

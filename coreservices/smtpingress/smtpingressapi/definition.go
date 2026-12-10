@@ -81,6 +81,18 @@ var Workers = define.Config{ // MARKER: Workers
 	Callback:   true,
 }
 
+/*
+MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
+in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
+*/
+var MemoryLimit = define.Config{ // MARKER: MemoryLimit
+	Name:       "MemoryLimit",
+	Value:      int(0),
+	Default:    "256",
+	Validation: "int [1,]",
+	Callback:   true,
+}
+
 // OnIncomingEmail is triggered when a new email message is received.
 var OnIncomingEmail = define.OutboundEvent{ // MARKER: OnIncomingEmail
 	Name: "OnIncomingEmail",

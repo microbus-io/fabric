@@ -39,11 +39,12 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	OnChangedPort(ctx context.Context) (err error)       // MARKER: Port
-	OnChangedEnabled(ctx context.Context) (err error)    // MARKER: Enabled
-	OnChangedMaxSize(ctx context.Context) (err error)    // MARKER: MaxSize
-	OnChangedMaxClients(ctx context.Context) (err error) // MARKER: MaxClients
-	OnChangedWorkers(ctx context.Context) (err error)    // MARKER: Workers
+	OnChangedPort(ctx context.Context) (err error)        // MARKER: Port
+	OnChangedEnabled(ctx context.Context) (err error)     // MARKER: Enabled
+	OnChangedMaxSize(ctx context.Context) (err error)     // MARKER: MaxSize
+	OnChangedMaxClients(ctx context.Context) (err error)  // MARKER: MaxClients
+	OnChangedWorkers(ctx context.Context) (err error)     // MARKER: Workers
+	OnChangedMemoryLimit(ctx context.Context) (err error) // MARKER: MemoryLimit
 }
 
 // NewService creates a new instance of the microservice.
@@ -114,6 +115,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		cfg.Validation(`int [1,1024]`),
 		cfg.OnChanged(svc.OnChangedWorkers),
 	)
+	svc.DefineConfig( // MARKER: MemoryLimit
+		smtpingressapi.MemoryLimit.Name,
+		cfg.Description(`MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
+in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.`),
+		cfg.DefaultValue(`256`),
+		cfg.Validation(`int [1,]`),
+		cfg.OnChanged(svc.OnChangedMemoryLimit),
+	)
 
 	return svc
 }
@@ -176,4 +185,17 @@ func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
 // SetWorkers sets the value of the configuration property.
 func (svc *Intermediate) SetWorkers(value int) (err error) { // MARKER: Workers
 	return svc.SetConfig(smtpingressapi.Workers.Name, strconv.Itoa(value))
+}
+
+// MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
+// in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
+func (svc *Intermediate) MemoryLimit() (value int) { // MARKER: MemoryLimit
+	_val := svc.Config(smtpingressapi.MemoryLimit.Name)
+	_i, _ := strconv.ParseInt(_val, 10, 64)
+	return int(_i)
+}
+
+// SetMemoryLimit sets the value of the configuration property.
+func (svc *Intermediate) SetMemoryLimit(value int) (err error) { // MARKER: MemoryLimit
+	return svc.SetConfig(smtpingressapi.MemoryLimit.Name, strconv.Itoa(value))
 }

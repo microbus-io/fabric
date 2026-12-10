@@ -27,6 +27,18 @@ holds back the parsing of more messages, not their reception. A message takes at
 (`MaxRecipients`, the minimum RFC 5321 asks a server to accept, and go-guerrilla's limit), since the session and
 go-smtp hold every recipient in memory, and the read deadline resets with each command.
 
+### The messages being received share a memory budget
+
+`Data` holds a whole message in memory until its handlers are done, and the client is not authenticated, so without a
+bound, `MaxClients` connections could hold `MaxSize` each. `MemoryLimit` bounds the bytes of all the messages being
+received together: `Data` reserves each chunk as it reads it, and refuses a message that does not fit with a transient
+`452 4.3.1`, which its sender retries later, and `Mail` refuses one whose declared `SIZE` does not fit in what remains,
+before any data is sent. An attack then delays mail rather than exhaust memory, which for SMTP is the outcome that
+matters, since senders retry for days. The budget counts the bytes received, not the capacity of the buffer that
+`io.ReadAll` grows to hold them, which can be up to twice as large. It does not stop a client from keeping the budget
+full: that takes limits at the network's edge. Limits by client IP were considered and dropped, since a distributed
+attack circumvents them.
+
 ### A restart does not outlive the shutdown
 
 The config callbacks restart the server under `mux`, and `OnShutdown` takes `mux` and marks the server stopped, so a
@@ -56,8 +68,10 @@ registered it, which it does only once its goroutine runs, and then closes every
 (`TestSMTPIngress_IdleClientDoesNotHoldStop`, `TestSMTPIngress_ShutdownClosesIdleConnection`). go-smtp registers a
 connection on the goroutine that serves it, after `Accept` returns it, so `Server.Close` can miss one it accepted just
 before. The listener therefore keeps the connections it returned that are still open, and `stopServer` closes them too,
-including any that an `Accept` in progress returns after. Reads and writes of a
-connection are bounded by the same 30 seconds that go-guerrilla used.
+including any that an `Accept` in progress returns after. It closes them before `Server.Close`, since closing a TLS
+connection sends a `close_notify` with a write deadline of 5 seconds, which a client that stopped reading would make
+`Server.Close` wait out, one connection at a time; on a closed raw connection, the write fails at once. Reads and
+writes of a connection are bounded by 30 seconds.
 
 The tradeoff is a message in progress at a stop, on shutdown or on a config change. Its connection is closed before
 its reply, so the sender retries it, and if the handlers had already received it, they receive it again. They must
@@ -106,14 +120,14 @@ chunk arrived whole, which is a fix for go-smtp itself.
 ### Certificates come from `httpx.CertStore`
 
 `STARTTLS` serves certificates from an `httpx.CertStore` over the working directory, as the HTTP ingress does, and the
-store's `CLAUDE.md` in `httpx` explains its rules: matching by SAN, a per-port default, the server-wide `cert.pem`, and a
-reload within a minute of a change to the files, so a renewed certificate is served without a restart
+store's `CLAUDE.md` in `httpx` explains its rules: matching by SAN, a per-port default, the server-wide `cert.pem`, and
+a reload within a minute of a change to the files, so a renewed certificate is served without a restart
 (`TestSMTPIngress_StartTLS`). The store is created in `OnStartup` and outlives the restarts of the server on a config
 change. Its `Watch` runs on a goroutine of its own, which `OnShutdown` cancels and waits for, for as long as its context
 allows: a scan observes the cancellation only once it completes, and a read of a stalled network filesystem would
-otherwise hold up the shutdown. The watch closes a channel of its own when it returns, rather than signal a
-`WaitGroup` that the next startup reuses: a wait that timed out may still be waiting when the microservice restarts in
-place, and adding to a `WaitGroup` that is being waited on can panic.
+otherwise hold up the shutdown. The watch closes a channel of its own when it returns, rather than signal a `WaitGroup`
+that the next startup reuses: a wait that timed out may still be waiting when the microservice restarts in place, and
+adding to a `WaitGroup` that is being waited on can panic.
 
 Whether `STARTTLS` is offered at all is decided when the server starts, since go-smtp advertises it whenever the
 server has a TLS config. It is offered when a pair named for the port is present, `{port}-cert.pem` and
@@ -135,10 +149,13 @@ likewise skipped by the store with a warning.
 The session's reply tells the sending server one thing: whether to retry. A message that cannot be parsed gets a
 permanent `554 5.6.0`, since a retry would fail the same way. Any other failure, an error from an `OnIncomingEmail`
 handler or a recovered panic, gets a transient `451 4.3.0`, so the sender keeps the message and tries again later. A
-permanent reply to a temporary failure would make the sender bounce mail that a retry could deliver, and a handler
-that failed tells nothing about whether the failure lasts. The reply texts are fixed and carry no internal detail; the
-error goes to the log and the span. `Data` returns only an `*smtp.SMTPError` or nil, because go-smtp builds a `554`
-that carries the error's text from any other error.
+permanent reply to a temporary failure would make the sender bounce mail that a retry could deliver, and a handler that
+failed tells nothing about whether the failure lasts. The reply texts are fixed and carry no internal detail; the error
+goes to the log and the span. A message that cannot be parsed is the sender's to choose, so it is only counted, with the
+`ERROR` label of the request metrics: it neither marks the span as failed nor forces the trace, a broadcast to every
+microservice that any client on the internet could otherwise set off with each message. A handler's failure does both,
+and gets the `451` whatever status the handler returned. `Data` returns only an `*smtp.SMTPError` or nil, because
+go-smtp builds a `554` that carries the error's text from any other error.
 
 No replies at all is not a failure: an event without subscribers completes with no responses, which can simply mean
 there are no consumers, so the message is accepted with `250`.

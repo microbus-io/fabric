@@ -77,7 +77,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	svc := NewService()
 	svc.SetTimeBudget(time.Second * 2)
 	svc.SetPorts("4040,40443")
-	svc.SetAllowedCredentialedOrigins("allowed.origin")
+	svc.SetAllowedCredentialedOrigins("https://allowed.origin")
 	// Internal :443 is implicit; :5555 is needed by several downstream test services below.
 	svc.SetAllowedInternalPorts("5500, 5555")
 	svc.Middleware().Append("HelloGoodbye", middleware.OnRoutePrefix("/greeting:5555/", middleware.Group(
@@ -599,7 +599,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		count = callCount
 		req, err = http.NewRequest("GET", "http://localhost:4040/cors/ok", nil)
 		assert.NoError(err)
-		req.Header.Set("Origin", "disallowed.origin")
+		req.Header.Set("Origin", "https://disallowed.origin")
 		res, err = httpClient.Do(req)
 		if assert.NoError(err) {
 			assert.Equal(http.StatusForbidden, res.StatusCode)
@@ -610,11 +610,11 @@ func TestHttpingress_Incoming(t *testing.T) {
 		count = callCount
 		req, err = http.NewRequest("GET", "http://localhost:4040/cors/ok", nil)
 		assert.NoError(err)
-		req.Header.Set("Origin", "allowed.origin")
+		req.Header.Set("Origin", "https://allowed.origin")
 		res, err = httpClient.Do(req)
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
-			assert.Equal("allowed.origin", res.Header.Get("Access-Control-Allow-Origin"))
+			assert.Equal("https://allowed.origin", res.Header.Get("Access-Control-Allow-Origin"))
 			assert.Equal(count+1, callCount)
 		}
 
@@ -622,7 +622,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		count = callCount
 		req, err = http.NewRequest("OPTIONS", "http://localhost:4040/cors/ok", nil)
 		assert.NoError(err)
-		req.Header.Set("Origin", "allowed.origin")
+		req.Header.Set("Origin", "https://allowed.origin")
 		req.Header.Set("Access-Control-Request-Method", "GET")
 		res, err = httpClient.Do(req)
 		if assert.NoError(err) {
@@ -1456,6 +1456,26 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 		assert.Error(err, "cannot be credentialed")
 	})
 
+	t.Run("null_and_malformed_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, value := range []string{
+			"null",
+			"https://app.example, NULL",
+			"app.example",
+			"https://*.example.com",
+			"https://app.example/path",
+			"https://app.example?x=1",
+			"ftp://app.example",
+			"https://user@app.example",
+			"https://",
+		} {
+			err := svc.SetAllowedCredentialedOrigins(httpingressapi.AllowedCredentialedOriginsStr(value))
+			assert.Error(err, value)
+		}
+		assert.True(loadSet(&svc.credentialedOrigins)["https://app.example"], "the last valid value stays")
+	})
+
 	t.Run("origins_kept_as_browsers_write_them", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -1491,6 +1511,22 @@ func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MA
 		assert.NoError(err)
 		assert.True(loadSet(&svc.uncredentialedOrigins)["https://reader.example"])
 		assert.True(loadSet(&svc.uncredentialedOrigins)["*"])
+	})
+
+	t.Run("malformed_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, value := range []string{
+			"reader.example",
+			"https://*.example.com",
+			"https://reader.example/path",
+			"ftp://reader.example",
+			"null",
+		} {
+			err := svc.SetAllowedUncredentialedOrigins(httpingressapi.AllowedUncredentialedOriginsStr(value))
+			assert.Error(err, value)
+		}
+		assert.True(loadSet(&svc.uncredentialedOrigins)["*"], "the last valid value stays")
 	})
 }
 

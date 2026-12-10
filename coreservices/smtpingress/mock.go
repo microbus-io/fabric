@@ -28,11 +28,12 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockOnChangedPort       func(ctx context.Context) (err error) // MARKER: Port
-	mockOnChangedEnabled    func(ctx context.Context) (err error) // MARKER: Enabled
-	mockOnChangedMaxSize    func(ctx context.Context) (err error) // MARKER: MaxSize
-	mockOnChangedMaxClients func(ctx context.Context) (err error) // MARKER: MaxClients
-	mockOnChangedWorkers    func(ctx context.Context) (err error) // MARKER: Workers
+	mockOnChangedPort        func(ctx context.Context) (err error) // MARKER: Port
+	mockOnChangedEnabled     func(ctx context.Context) (err error) // MARKER: Enabled
+	mockOnChangedMaxSize     func(ctx context.Context) (err error) // MARKER: MaxSize
+	mockOnChangedMaxClients  func(ctx context.Context) (err error) // MARKER: MaxClients
+	mockOnChangedWorkers     func(ctx context.Context) (err error) // MARKER: Workers
+	mockOnChangedMemoryLimit func(ctx context.Context) (err error) // MARKER: MemoryLimit
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -122,6 +123,20 @@ func (svc *Mock) MockOnChangedWorkers(handler func(ctx context.Context) (err err
 func (svc *Mock) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
 	if svc.mockOnChangedWorkers != nil {
 		err = svc.mockOnChangedWorkers(ctx)
+	}
+	return errors.Trace(err)
+}
+
+// MockOnChangedMemoryLimit sets up a mock handler for OnChangedMemoryLimit.
+func (svc *Mock) MockOnChangedMemoryLimit(handler func(ctx context.Context) (err error)) *Mock { // MARKER: MemoryLimit
+	svc.mockOnChangedMemoryLimit = handler
+	return svc
+}
+
+// OnChangedMemoryLimit executes the mock handler.
+func (svc *Mock) OnChangedMemoryLimit(ctx context.Context) (err error) { // MARKER: MemoryLimit
+	if svc.mockOnChangedMemoryLimit != nil {
+		err = svc.mockOnChangedMemoryLimit(ctx)
 	}
 	return errors.Trace(err)
 }

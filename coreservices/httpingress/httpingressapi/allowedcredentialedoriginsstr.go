@@ -17,13 +17,14 @@ limitations under the License.
 package httpingressapi
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/microbus-io/errors"
 )
 
 // AllowedCredentialedOriginsStr is the value of the AllowedCredentialedOrigins config: a comma-separated list of CORS
-// origins, none of them the wildcard origin.
+// origins, each an http or https scheme and a host, with an optional port, such as https://app.example.
 type AllowedCredentialedOriginsStr string
 
 // String returns the value as a plain string.
@@ -31,12 +32,35 @@ func (o AllowedCredentialedOriginsStr) String() string {
 	return string(o)
 }
 
-// Validate returns an error if an origin is the wildcard origin.
+// Validate returns an error if an entry is not an origin. The wildcard origin and the null origin are refused with
+// errors of their own.
 func (o AllowedCredentialedOriginsStr) Validate() error {
 	for origin := range strings.SplitSeq(string(o), ",") {
-		if strings.TrimSpace(origin) == "*" {
+		origin = strings.TrimSpace(origin)
+		switch {
+		case origin == "":
+			continue
+		case origin == "*":
 			return errors.New("the wildcard origin cannot be credentialed; list it in AllowedUncredentialedOrigins instead")
+		case strings.EqualFold(origin, "null"):
+			return errors.New("the null origin cannot be credentialed, since any sandboxed page sends it")
 		}
+		err := checkOrigin(origin)
+		if err != nil {
+			return err // No trace
+		}
+	}
+	return nil
+}
+
+// checkOrigin returns an error if the value is not an origin: an http or https scheme and a host, with an optional
+// port.
+func checkOrigin(origin string) error {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		strings.Contains(u.Host, "*") || u.User != nil || (u.Path != "" && u.Path != "/") ||
+		u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return errors.New("'%s' is not an origin such as https://app.example", origin)
 	}
 	return nil
 }

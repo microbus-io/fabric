@@ -74,7 +74,8 @@ A port is either TLS or plaintext. There is no third "serve plaintext vs redirec
 
 ### `Ports` keeps its name and bare-port legacy semantics
 
-The config name and the meaning of a bare port number are unchanged, and old values parse byte-identically. This is deliberate: the config lives in the production deployment (possibly via env or operator overrides outside the repo), while any migration tooling runs on a developer's checkout. A rename or a silent semantic change to an existing config would therefore be an unmigrate-able silent failure. The `tls` marker is purely additive opt-in; a bare port still enables TLS only when its legacy `httpingress-{port}-cert.pem` and `-key.pem` files are present.
+The config name and the meaning of a bare port number are unchanged, and old values parse byte-identically. This is deliberate: the config lives in the production deployment (possibly via env or operator overrides outside the repo), while any migration tooling runs on a developer's checkout. A rename or a silent semantic change to an existing config would therefore be an unmigrate-able silent failure. The `tls` marker is purely additive opt-in; a bare port still enables TLS only when a pair named for it is present,
+`{port}-cert.pem` and `-key.pem`, or the legacy `httpingress-{port}-cert.pem` and `-key.pem`.
 
 ### Live changes to the listeners move toward the config, port by port
 
@@ -164,8 +165,8 @@ to `:443` (Cloudflare's "Full (strict)" mode), or not to serve TLS on the ingres
 
 ### Configs that need parsing are validated by their own parser
 
-`Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedOrigins` and `PortMappings` carry named string
-types of the api package (`PortsStr` and so on), whose `Validate` method the connector calls on every value before it
+`Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedUncredentialedOrigins`, `AllowedOrigins` and
+`PortMappings` carry named string types of the api package (`PortsStr` and so on), whose `Validate` method the connector calls on every value before it
 commits it. A value that fails is handled by the connector's uniform rule: a refresh that holds it is rejected whole,
 and startup refuses to start. The parsing is a method of the type, `PortsStr.Entries` and
 `AllowedInternalPortsStr.Ports`, and `Validate` calls the same method, so the check that admits a value and the code
@@ -175,7 +176,8 @@ by a regular expression that mirrored its parser and drifted from it unless a te
 makes that impossible.
 
 `PortsStr.Entries` checks only the syntax, since a validation runs on any replica and must not read files: a port in
-range, and no `tls` marker on port 80. Whether a bare port terminates TLS, which depends on certificate files, is
+range, no marker other than `tls`, and no `tls` marker on port 80. A marker that is not `tls` is refused rather than
+ignored, so a typo such as `443 tsl` fails the config rather than serve the port in plain HTTP. Whether a bare port terminates TLS, which depends on certificate files, is
 decided by `parsePorts` in the service package. A port listed more than once is a single listener, with TLS if any of
 its entries asks for it, because a duplicate is redundant rather than contradictory.
 
@@ -209,8 +211,12 @@ greppable in config as the credentialed attack surface. The credentialed list is
 `AllowedCredentialedOrigins: https://app.example` plus `AllowedUncredentialedOrigins: *` gives the app credentialed
 access and everyone else public uncredentialed access. The predecessor config `AllowedOrigins` conflated the two
 postures (any allowed origin was reflected with credentials); like `PortMappings`, its type's validation refuses any
-value, which refuses startup rather than silently ignoring an operator's intended posture. The wildcard origin in
-`AllowedCredentialedOrigins` is refused by its type's validation too.
+value, which refuses startup rather than silently ignoring an operator's intended posture. The validation of
+`AllowedCredentialedOrigins` refuses the wildcard origin too, and the `null` origin, which any sandboxed iframe, `data:`
+page or cross-origin redirect sends, so trusting it with credentials is the same vulnerability. The validations of both
+lists refuse an entry that is not a scheme and a host, with an optional port, such as `https://*.example.com`, which
+would match no origin and so silently grant nothing; the uncredentialed list admits `*` besides. Both check entries
+with one function, `checkOrigin`.
 
 Origins are compared as a browser writes them in the `Origin` header: the scheme and host in lowercase, with the
 scheme's default port omitted (`browserOrigin`). Configured origins are stored in that form, so

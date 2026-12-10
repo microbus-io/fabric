@@ -45,14 +45,14 @@ func TestHttpingress_ParsePorts(t *testing.T) {
 	_, err = parsePorts("80 tls")
 	assert.Error(err)
 
-	// An unrecognized marker is ignored, so the entry is treated as a bare port.
-	specs, err = parsePorts("443 ssl")
-	if assert.NoError(err) {
-		assert.Equal([]portSpec{{443, false}}, specs)
-	}
-
-	// Extra tokens beyond "tls" are ignored; TLS still wins.
-	specs, err = parsePorts("443 tls extra")
+	// A marker other than "tls", such as a typo, is an error rather than a port served in plain HTTP
+	_, err = parsePorts("443 ssl")
+	assert.Error(err)
+	_, err = parsePorts("443 tsl")
+	assert.Error(err)
+	_, err = parsePorts("443 tls extra")
+	assert.Error(err)
+	specs, err = parsePorts("443 TLS")
 	if assert.NoError(err) {
 		assert.Equal([]portSpec{{443, true}}, specs)
 	}

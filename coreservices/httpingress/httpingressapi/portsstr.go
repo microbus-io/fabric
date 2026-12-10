@@ -35,8 +35,8 @@ type PortEntry struct {
 	Written []string // The port as each of its listings writes it, such as "08443"
 }
 
-// Entries parses the ports. Port 80 cannot be marked "tls", and any marker other than "tls" is ignored. A port listed
-// more than once is one entry, marked if any of its listings is.
+// Entries parses the ports. Port 80 cannot be marked "tls", and no other marker is allowed. A port listed more than once
+// is one entry, marked if any of its listings is.
 func (p PortsStr) Entries() (entries []PortEntry, err error) {
 	index := map[int]int{}
 	for entry := range strings.SplitSeq(string(p), ",") {
@@ -50,9 +50,10 @@ func (p PortsStr) Entries() (entries []PortEntry, err error) {
 		}
 		marked := false
 		for _, marker := range fields[1:] {
-			if strings.EqualFold(marker, "tls") {
-				marked = true
+			if !strings.EqualFold(marker, "tls") {
+				return nil, errors.New("unknown marker '%s' of port '%s'", marker, fields[0])
 			}
+			marked = true
 		}
 		if port == 80 && marked {
 			return nil, errors.New("port 80 cannot be TLS")

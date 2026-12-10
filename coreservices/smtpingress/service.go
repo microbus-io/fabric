@@ -118,11 +118,12 @@ func (svc *Service) startServer(_ context.Context) (err error) {
 		domain = "localhost"
 	}
 	be := &backend{
-		svc:     svc,
-		domain:  domain,
-		port:    strconv.Itoa(port),
-		maxSize: maxSize,
-		workers: make(chan struct{}, svc.Workers()),
+		svc:      svc,
+		domain:   domain,
+		port:     strconv.Itoa(port),
+		maxSize:  maxSize,
+		workers:  make(chan struct{}, svc.Workers()),
+		memLimit: int64(svc.MemoryLimit()) << 20,
 	}
 	server := smtp.NewServer(be)
 	server.Domain = domain
@@ -157,8 +158,10 @@ func (svc *Service) stopServer(_ context.Context) {
 		return
 	}
 	svc.listener.Close()
+	// Close the raw connections first, including those go-smtp accepted but had yet to register, so that closing a TLS
+	// connection does not wait to send its close_notify
+	svc.listener.closeConns()
 	svc.server.Close()
-	svc.listener.closeConns() // go-smtp misses a connection it accepted but had yet to register
 	svc.serving.Wait()
 	svc.server = nil
 	svc.listener = nil
@@ -318,6 +321,17 @@ OnChangedWorkers is called when the Workers config property changes.
 Workers controls how many workers process incoming mail. Defaults to 8.
 */
 func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
+	err = svc.restartServer(ctx)
+	return errors.Trace(err)
+}
+
+/*
+OnChangedMemoryLimit is called when the MemoryLimit config property changes.
+
+MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
+in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
+*/
+func (svc *Service) OnChangedMemoryLimit(ctx context.Context) (err error) { // MARKER: MemoryLimit
 	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }

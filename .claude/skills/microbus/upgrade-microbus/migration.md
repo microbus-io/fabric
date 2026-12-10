@@ -51,7 +51,7 @@ rejected rather than replaced by the default (25).
 A metric's observer is registered with the metric, and `SetOnObserveMetrics` is removed (26).
 An error that a responder returned keeps the responder's frame, and `pub.NewErrorResponse` takes the reply as its
 first argument (27).
-Seven configs of the HTTP ingress and the bearer token carry named string types, which their getters return and
+Eight configs of the HTTP ingress and the bearer token carry named string types, which their getters return and
 their setters take (28).
 A microservice reads its config files as the configurator does (29).
 A config file's `Name: ""` sets an empty value rather than removing the entry, and a validation rule may be prefixed
@@ -962,8 +962,8 @@ Tell the user about two changes in what a multicast returns, which need no edit:
 
 ### 28. Pass the Typed Values of the Ingress and Bearer Token Configs (Grep-Guided)
 
-The HTTP ingress's `Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedOrigins` and `PortMappings`,
-and the bearer token's `PrivateKey` and `AltPrivateKey`, now carry named string types of their api packages, such as
+The HTTP ingress's `Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedUncredentialedOrigins`,
+`AllowedOrigins` and `PortMappings`, and the bearer token's `PrivateKey` and `AltPrivateKey`, now carry named string types of their api packages, such as
 `httpingressapi.PortsStr` and `bearertokenapi.PrivateKeyStr`, whose `Validate` method checks a value before it is
 committed. Their getters return the type and their setters take it. The ingress's `AllowedOrigins` and `PortMappings`
 also lost their callbacks, `OnChangedAllowedOrigins` and `OnChangedPortMappings`, and the mocks of them. Find code
@@ -971,7 +971,7 @@ that uses them:
 
 ```bash
 grep -rnE --include='*.go' --exclude-dir=vendor \
-  -e '\.(Set)?(Ports|AllowedInternalPorts|AllowedCredentialedOrigins|AllowedOrigins|PortMappings)\b' \
+  -e '\.(Set)?(Ports|AllowedInternalPorts|AllowedCredentialedOrigins|AllowedUncredentialedOrigins|AllowedOrigins|PortMappings)\b' \
   -e '\.(Set)?(Alt)?PrivateKey\b' -e 'OnChanged(AllowedOrigins|PortMappings)' . \
   | grep -v '/intermediate.go:\|/mock.go:\|/mock_test.go:'
 ```
@@ -988,7 +988,11 @@ Tell the user that the values deployed are read as before, and that an invalid v
 refused startup, is now also rejected by a refresh, which keeps the current values, rather than committed and then
 refused by a callback. A config of the project's own whose value is a named string type of its api package, as in
 `type X string`, is now read and written as plain text rather than as JSON, so a value deployed as a quoted JSON
-string would keep its quotes; this is unlikely, since such a config would have needed its value quoted.
+string would keep its quotes; this is unlikely, since such a config would have needed its value quoted. Tell the user
+too that some values that used to be accepted are now refused, which refuses startup: an entry of either origin list
+that is not an http or https origin, such as `app.example` or `https://*.example.com`, which matched no browser's
+origin and so granted nothing; `null` in `AllowedCredentialedOrigins`; and a `Ports` marker other than `tls`, such as
+`443 tsl`, which served the port in plain HTTP.
 
 ### 29. Tell the User How Microservices Read Config Files
 

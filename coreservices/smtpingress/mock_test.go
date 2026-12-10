@@ -108,4 +108,17 @@ func TestSmtpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("on_changed_memory_limit", func(t *testing.T) { // MARKER: MemoryLimit
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockOnChangedMemoryLimit(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.OnChangedMemoryLimit(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
 }

@@ -95,10 +95,10 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	)
 	svc.DefineConfig( // MARKER: Ports
 		httpingressapi.Ports.Name,
-		cfg.Description(`Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be
-followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed
-certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
-files are present. Port 80 is always plaintext.`),
+		cfg.Description(`Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be followed by a "tls"
+marker, and no other, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed certificates; a bare port
+enables TLS only when a pair of certificate files named for it is present, {port}-cert.pem and {port}-key.pem, or the
+legacy httpingress-{port}-cert.pem and httpingress-{port}-key.pem. Port 80 is always plaintext.`),
 		cfg.DefaultValue(`8080`),
 		cfg.OnChanged(svc.OnChangedPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -127,11 +127,12 @@ Deprecated: Use AllowedCredentialedOrigins or AllowedUncredentialedOrigins inste
 	)
 	svc.DefineConfig( // MARKER: AllowedCredentialedOrigins
 		httpingressapi.AllowedCredentialedOrigins.Name,
-		cfg.Description(`AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
+		cfg.Description(`AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
+http or https scheme and a host with an optional port, such as https://app.example.
 A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
 permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
-The wildcard origin is rejected: combining any-origin with credentials is the classic CORS vulnerability,
-and this config exists to make it inexpressible.
+The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
+sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
 When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
 browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
 page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
@@ -147,7 +148,8 @@ need.`),
 	svc.DefineConfig( // MARKER: AllowedUncredentialedOrigins
 		httpingressapi.AllowedUncredentialedOrigins.Name,
 		cfg.Description(`AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
-requests, or * to allow all origins. The browser blocks credentials for these origins, which is the
+requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
+all origins. The browser blocks credentials for these origins, which is the
 correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
 When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
 browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
@@ -156,6 +158,10 @@ host the request addressed, or, in the LOCAL deployment, an http origin naming a
 request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 need.`),
 		cfg.OnChanged(svc.OnChangedAllowedUncredentialedOrigins),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := httpingressapi.AllowedUncredentialedOriginsStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: AllowedHosts
 		httpingressapi.AllowedHosts.Name,
@@ -305,10 +311,10 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 	return svc.SetConfig(httpingressapi.TimeBudget.Name, value.String())
 }
 
-// Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be
-// followed by a "tls" marker, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed
-// certificates; a bare port enables TLS only when its legacy httpingress-{port}-cert.pem and -key.pem
-// files are present. Port 80 is always plaintext.
+// Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be followed by a "tls"
+// marker, and no other, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed certificates; a bare port
+// enables TLS only when a pair of certificate files named for it is present, {port}-cert.pem and {port}-key.pem, or the
+// legacy httpingress-{port}-cert.pem and httpingress-{port}-key.pem. Port 80 is always plaintext.
 func (svc *Intermediate) Ports() (value httpingressapi.PortsStr) { // MARKER: Ports
 	return httpingressapi.PortsStr(svc.Config(httpingressapi.Ports.Name))
 }
@@ -345,11 +351,12 @@ func (svc *Intermediate) SetAllowedOrigins(value httpingressapi.AllowedOriginsSt
 	return svc.SetConfig(httpingressapi.AllowedOrigins.Name, string(value))
 }
 
-// AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests.
+// AllowedCredentialedOrigins is a comma-separated list of CORS origins trusted to make credentialed requests, each an
+// http or https scheme and a host with an optional port, such as https://app.example.
 // A listed origin is reflected in Access-Control-Allow-Origin along with Access-Control-Allow-Credentials: true,
 // permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
-// The wildcard origin is rejected: combining any-origin with credentials is the classic CORS vulnerability,
-// and this config exists to make it inexpressible.
+// The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
+// sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
 // When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
 // browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
 // page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
@@ -366,7 +373,8 @@ func (svc *Intermediate) SetAllowedCredentialedOrigins(value httpingressapi.Allo
 }
 
 // AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
-// requests, or * to allow all origins. The browser blocks credentials for these origins, which is the
+// requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
+// all origins. The browser blocks credentials for these origins, which is the
 // correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
 // When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
 // browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
@@ -374,13 +382,13 @@ func (svc *Intermediate) SetAllowedCredentialedOrigins(value httpingressapi.Allo
 // host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
 // request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
 // need.
-func (svc *Intermediate) AllowedUncredentialedOrigins() (value string) { // MARKER: AllowedUncredentialedOrigins
-	return svc.Config(httpingressapi.AllowedUncredentialedOrigins.Name)
+func (svc *Intermediate) AllowedUncredentialedOrigins() (value httpingressapi.AllowedUncredentialedOriginsStr) { // MARKER: AllowedUncredentialedOrigins
+	return httpingressapi.AllowedUncredentialedOriginsStr(svc.Config(httpingressapi.AllowedUncredentialedOrigins.Name))
 }
 
 // SetAllowedUncredentialedOrigins sets the value of the configuration property.
-func (svc *Intermediate) SetAllowedUncredentialedOrigins(value string) (err error) { // MARKER: AllowedUncredentialedOrigins
-	return svc.SetConfig(httpingressapi.AllowedUncredentialedOrigins.Name, value)
+func (svc *Intermediate) SetAllowedUncredentialedOrigins(value httpingressapi.AllowedUncredentialedOriginsStr) (err error) { // MARKER: AllowedUncredentialedOrigins
+	return svc.SetConfig(httpingressapi.AllowedUncredentialedOrigins.Name, string(value))
 }
 
 // AllowedHosts is a list of the hostnames the ingress serves, separated by commas or whitespace, such as

@@ -21,7 +21,9 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-smtp"
@@ -44,15 +46,55 @@ var (
 		EnhancedCode: smtp.EnhancedCode{4, 3, 0},
 		Message:      "Error: temporary failure, try again later",
 	}
+	replyInsufficientStorage = &smtp.SMTPError{
+		Code:         452,
+		EnhancedCode: smtp.EnhancedCode{4, 3, 1},
+		Message:      "Error: insufficient system storage, try again later",
+	}
 )
 
 // backend creates the sessions of one SMTP server.
 type backend struct {
-	svc     *Service
-	domain  string
-	port    string
-	maxSize int64
-	workers chan struct{}
+	svc      *Service
+	domain   string
+	port     string
+	maxSize  int64
+	workers  chan struct{}
+	memLimit int64        // The bytes of the messages being received that the server holds at most
+	memUsed  atomic.Int64 // The bytes of the messages being received that the server holds
+}
+
+// reserve takes bytes from the memory for the messages being received, and reports whether they fit.
+func (b *backend) reserve(n int64) bool {
+	for {
+		used := b.memUsed.Load()
+		if used+n > b.memLimit {
+			return false
+		}
+		if b.memUsed.CompareAndSwap(used, used+n) {
+			return true
+		}
+	}
+}
+
+// budgetReader reserves the bytes it reads from the memory for the messages being received, and fails with a 452 once
+// they do not fit.
+type budgetReader struct {
+	r        io.Reader
+	backend  *backend
+	reserved int64
+}
+
+// Read implements io.Reader.
+func (br *budgetReader) Read(p []byte) (n int, err error) {
+	n, err = br.r.Read(p)
+	if n > 0 {
+		if !br.backend.reserve(int64(n)) {
+			return 0, replyInsufficientStorage
+		}
+		br.reserved += int64(n)
+	}
+	return n, err
 }
 
 // NewSession implements smtp.Backend.
@@ -101,6 +143,10 @@ func (s *session) Mail(from string, opts *smtp.MailOptions) error {
 	if s.backend.maxSize == 0 {
 		return smtp.ErrDataTooLarge
 	}
+	if opts != nil && opts.Size > s.backend.memLimit-s.backend.memUsed.Load() {
+		// The declared size does not fit in what remains of the memory for messages being received
+		return replyInsufficientStorage
+	}
 	s.from = from
 	return nil
 }
@@ -114,7 +160,9 @@ func (s *session) Rcpt(to string, opts *smtp.RcptOptions) error {
 // Data implements smtp.Session. It returns an [smtp.SMTPError], or nil to accept the message.
 func (s *session) Data(r io.Reader) error {
 	svc := s.backend.svc
-	data, err := io.ReadAll(r)
+	br := &budgetReader{r: r, backend: s.backend}
+	defer func() { s.backend.memUsed.Add(-br.reserved) }()
+	data, err := io.ReadAll(br)
 	if err != nil {
 		var smtpErr *smtp.SMTPError
 		if errors.As(err, &smtpErr) {
@@ -143,11 +191,14 @@ func (s *session) Data(r io.Reader) error {
 	defer span.End()
 
 	var subject string
-	var reply *smtp.SMTPError
 	err = errors.CatchPanic(func() error {
-		subject, reply, err = svc.processMessage(ctx, s.backend.port, s.deliveryHeader(), data)
+		subject, err = svc.processMessage(ctx, s.backend.port, s.deliveryHeader(), data)
 		return errors.Trace(err)
 	})
+	if errors.StatusCode(err) == http.StatusBadRequest {
+		// The message is at fault, which the metrics count, so neither the span nor the trace records it
+		return replyUnparseable
+	}
 	if err != nil || svc.Deployment() == connector.LOCAL {
 		// Record identifying attributes only in LOCAL deployment or if there's an error.
 		// Email headers are deliberately not recorded: they are attacker-influenced and
@@ -162,10 +213,7 @@ func (s *session) Data(r io.Reader) error {
 		// OpenTelemetry: record the error, adding the request attributes
 		span.SetError(err)
 		svc.ForceTrace(ctx)
-		if reply == nil {
-			reply = replyTemporaryFailure
-		}
-		return reply
+		return replyTemporaryFailure
 	}
 	// OpenTelemetry: record the status code
 	span.SetOK(250)
@@ -193,15 +241,13 @@ func (s *session) deliveryHeader() string {
 	return b.String()
 }
 
-// processMessage parses the message and fires OnIncomingEmail. It returns the reply to send when the message is not
-// accepted.
-func (svc *Service) processMessage(ctx context.Context, port string, deliveryHeader string, data []byte) (subject string, reply *smtp.SMTPError, err error) {
+// processMessage parses the message and fires OnIncomingEmail. A message that cannot be parsed is an error with a 400
+// status, and a failure of a sink is an error with a 500 status, whatever the sink returned.
+func (svc *Service) processMessage(ctx context.Context, port string, deliveryHeader string, data []byte) (subject string, err error) {
 	startTime := time.Now()
-	reply = replyTemporaryFailure
 	parsed, err := letters.ParseEmail(io.MultiReader(strings.NewReader(deliveryHeader), bytes.NewReader(data)))
 	if err != nil {
-		err = errors.Trace(err)
-		reply = replyUnparseable
+		err = errors.Trace(err, http.StatusBadRequest)
 	} else {
 		subject = parsed.Headers.Subject
 		svc.LogInfo(
@@ -214,7 +260,7 @@ func (svc *Service) processMessage(ctx context.Context, port string, deliveryHea
 			dispatchErr := i.Get()
 			if dispatchErr != nil {
 				svc.LogError(ctx, "Dispatching save mail event", "error", dispatchErr)
-				err = dispatchErr
+				err = errors.New("dispatching email", dispatchErr, http.StatusInternalServerError)
 			}
 		}
 	}
@@ -243,7 +289,7 @@ func (svc *Service) processMessage(ctx context.Context, port string, deliveryHea
 		"error", errLabel,
 	)
 	if err != nil {
-		return subject, reply, err
+		return subject, err
 	}
-	return subject, nil, nil
+	return subject, nil
 }
