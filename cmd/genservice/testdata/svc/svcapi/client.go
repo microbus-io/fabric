@@ -627,7 +627,8 @@ func (_c MulticastClient) Status(ctx context.Context, relativeURL string) iter.S
 	)
 }
 
-// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.
+// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+// the end of a block comment.
 func (_c Client) Upload(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Upload
 	return _c.svc.Request(
 		ctx,
@@ -640,7 +641,8 @@ func (_c Client) Upload(ctx context.Context, relativeURL string, body any) (res 
 	)
 }
 
-// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.
+// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+// the end of a block comment.
 func (_c MulticastClient) Upload(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Upload
 	return _c.svc.Publish(
 		ctx,

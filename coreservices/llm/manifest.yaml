@@ -19,14 +19,14 @@ general:
   hostname: llm.core
   description: The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.
   package: github.com/microbus-io/fabric/coreservices/llm
-  modifiedAt: "2026-11-09T03:53:23Z"
+  modifiedAt: "2026-12-11T13:47:36Z"
 
 configs:
   MaxToolRounds:
     signature: MaxToolRounds() (value int)
     description: MaxToolRounds is the maximum number of tool call round-trips per invocation.
     validation: int [1,50]
-    default: 10
+    default: "10"
 
 metrics:
   LLMTokens:

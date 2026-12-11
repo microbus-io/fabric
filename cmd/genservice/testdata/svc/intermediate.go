@@ -159,7 +159,8 @@ package's type.`),
 	svc.Subscribe( // MARKER: Upload
 		svcapi.Upload.Name, svc.Upload,
 		sub.At(svcapi.Upload.Method, svcapi.Upload.Route),
-		sub.Description(`Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.`),
+		sub.Description(`Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+the end of a block comment.`),
 		sub.RequiredClaims(svcapi.Upload.RequiredClaims),
 		sub.Web(),
 	)

@@ -670,7 +670,10 @@ func (c *Cache) Len(ctx context.Context) (int, error) {
 // sum broadcasts an action whose answers are numbers, and adds them up.
 func (c *Cache) sum(ctx context.Context, action string) (int, error) {
 	total := 0
-	for r := range c.svc.Publish(ctx, pub.GET(c.basePath+"/all?do="+action)) {
+	q := url.Values{}
+	q.Set("do", action)
+	q.Set("ver", strconv.Itoa(protocolVersion))
+	for r := range c.svc.Publish(ctx, pub.GET(c.basePath+"/all?"+q.Encode())) {
 		res, err := r.Get()
 		if err != nil {
 			return 0, errors.Trace(err)

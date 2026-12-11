@@ -132,3 +132,23 @@ func TestSvc_Greet(t *testing.T) { // MARKER: Greet
 	assert.Equal(1, strings.Count(s, `"`+impConnector+`"`))
 	assert.Equal(1, strings.Count(s, `"`+impApplication+`"`))
 }
+
+// TestTestScaffoldClaimsWithCommentEnd pins that claims holding */ do not end the block comment of the HINT.
+func TestTestScaffoldClaimsWithCommentEnd(t *testing.T) {
+	assert := testarossa.For(t)
+	claims := map[string]ast.Expr{"RequiredClaims": &ast.BasicLit{Kind: token.STRING, Value: `"path=~\"^x*/\""`}}
+	svc := &service{
+		name:     "Svc",
+		apiPkg:   "svcapi",
+		features: []feature{{name: "Greet", kind: "Function", attrs: claims}},
+	}
+	noSource := func(string) (*service, error) { return nil, nil }
+	views, err := testScaffoldViews(svc, "example.com/svc/svcapi", noSource)
+	assert.NoError(err)
+	out, err := renderTestScaffolds(views)
+	if assert.NoError(err) {
+		_, err = parser.ParseFile(token.NewFileSet(), "", "package svc\n"+string(out), parser.AllErrors)
+		assert.NoError(err)
+		assert.Contains(string(out), `path=~"^x* /"`)
+	}
+}

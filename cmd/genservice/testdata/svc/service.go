@@ -69,7 +69,8 @@ Status serves a plain status page (GET -> 2-arg web client, no body).
 func (svc *Service) Status(w http.ResponseWriter, r *http.Request) (err error) { return nil }
 
 /*
-Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.
+Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+the end of a block comment.
 */
 func (svc *Service) Upload(w http.ResponseWriter, r *http.Request) (err error) { return nil }
 

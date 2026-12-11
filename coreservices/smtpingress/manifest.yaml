@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-11T03:27:24Z"
+  modifiedAt: "2026-12-11T13:47:36Z"
 
 configs:
   Ports:
@@ -28,7 +28,7 @@ configs:
       Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
       " tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
       one. Defaults to 25.
-    default: 25
+    default: "25"
     callback: true
   Enabled:
     signature: Enabled() (value bool)
@@ -42,7 +42,7 @@ configs:
       MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
       to 10 megabytes.
     validation: int [0,1024]
-    default: 10
+    default: "10"
     callback: true
   MaxClients:
     signature: MaxClients() (value int)
@@ -50,13 +50,13 @@ configs:
       MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
       to 128.
     validation: int [1,1024]
-    default: 128
+    default: "128"
     callback: true
   Workers:
     signature: Workers() (value int)
     description: Workers controls how many messages are processed at once, across all ports. Defaults to 8.
     validation: int [1,1024]
-    default: 8
+    default: "8"
     callback: true
   MemoryLimit:
     signature: MemoryLimit() (value int)
@@ -64,7 +64,7 @@ configs:
       MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
       in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
     validation: int [1,]
-    default: 256
+    default: "256"
     callback: true
 
 outboundEvents:

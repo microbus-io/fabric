@@ -236,7 +236,8 @@ func hintClaims(claims string) string {
 	if claims == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s// actor's claims must satisfy: %s\n", hintI3, claims)
+	// The hint is inside a block comment, which a */ in the claims would end
+	return fmt.Sprintf("%s// actor's claims must satisfy: %s\n", hintI3, strings.ReplaceAll(claims, "*/", "* /"))
 }
 
 // callInner renders a direct request/response call (function, task): invoke the caller with the input

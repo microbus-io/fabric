@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-11T03:27:42Z"
+  modifiedAt: "2026-12-11T13:47:36Z"
 
 configs:
   TimeBudget:
@@ -33,7 +33,7 @@ configs:
       Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
       followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
       not start without one; a port without it is plain HTTP. Port 80 is always plaintext.
-    default: 8080
+    default: "8080"
     callback: true
   RequestMemoryLimit:
     signature: RequestMemoryLimit() (value int)
@@ -41,7 +41,7 @@ configs:
       RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
       the requests being read, since forwarding a body copies it once more.
     validation: int [1,]
-    default: 4096
+    default: "4096"
   AllowedOrigins:
     signature: AllowedOrigins() (value AllowedOriginsStr)
     description: |-

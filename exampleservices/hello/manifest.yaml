@@ -19,7 +19,7 @@ general:
   hostname: hello.example
   description: The Hello microservice demonstrates the various capabilities of a microservice.
   package: github.com/microbus-io/fabric/exampleservices/hello
-  modifiedAt: "2026-06-30T01:49:25Z"
+  modifiedAt: "2026-12-11T13:47:36Z"
 
 configs:
   Greeting:
@@ -30,7 +30,7 @@ configs:
     signature: Repeat() (value int)
     description: Repeat indicates how many times to display the greeting.
     validation: int [0,100]
-    default: 1
+    default: "1"
 
 webs:
   Hello:

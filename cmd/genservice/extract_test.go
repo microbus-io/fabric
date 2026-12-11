@@ -19,9 +19,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
+	"go.yaml.in/yaml/v3"
 )
 
 // writeDefinition writes a minimal api-package definition.go, importing define and time, into a temp dir and
@@ -609,4 +611,35 @@ func TestParseServiceRejectsConfigCarriers(t *testing.T) {
 		_, err := parseService(writeDefinition(t, `var C = define.Config{Name: "C", Value: `+value+`}`))
 		assert.NoError(err, value)
 	}
+}
+
+// TestParseServiceRejectsCommentEndInGodoc pins that a godoc, which is copied into a block comment, holds no */.
+func TestParseServiceRejectsCommentEndInGodoc(t *testing.T) {
+	assert := testarossa.For(t)
+	body := "// C matches paths such as /a/*/b.\nvar C = define.Config{Name: \"C\", Value: string(\"\")}"
+	_, err := parseService(writeDefinition(t, body))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "must not contain */")
+	}
+}
+
+// TestManifestScalar pins that a value written to the manifest reads back as the same string.
+func TestManifestScalar(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, s := range []string{
+		"#ffffff", "- a", ",x", "true", "100", "a: b", "plain text", "x\ty", "it's", " lead", "a #b", "*.env",
+		"int [0,60]", `roles.admin || nick=="a` + "`" + `b"`, "null", "~", "@x", "{a}", "]x", "x:", `back\slash`,
+	} {
+		var sb strings.Builder
+		writeManifestKV(&sb, "", "v", s)
+		var out struct {
+			V string `yaml:"v"`
+		}
+		err := yaml.Unmarshal([]byte(sb.String()), &out)
+		if assert.NoError(err, s) {
+			assert.Equal(s, out.V, sb.String())
+		}
+	}
+	assert.Equal("plain text", manifestScalar("plain text"))
+	assert.Equal(`"#ffffff"`, manifestScalar("#ffffff"))
 }

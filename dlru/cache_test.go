@@ -1625,3 +1625,43 @@ func TestDLRU_NoDiscoveryAfterClose(t *testing.T) {
 		peer.Shutdown(ctx)
 	}
 }
+
+// TestDLRU_SumCarriesVersion pins that the broadcasts of Len and Weight carry the protocol version, as every message
+// does.
+func TestDLRU_SumCarriesVersion(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := context.Background()
+
+	// A peer of the same host that records the version of each message on the cache's broadcast route, and answers 0
+	var versions sync.Map
+	peer := connector.New("sumversion.cache.dlru")
+	peer.Subscribe("Record",
+		func(w http.ResponseWriter, r *http.Request) error {
+			versions.Store(r.URL.Query().Get("do"), r.URL.Query().Get("ver"))
+			w.Write([]byte("0"))
+			return nil
+		},
+		sub.At("GET", "https://sumversion.cache.dlru:888/dcache/testcache/all"),
+		sub.Web(),
+		sub.NoQueue(),
+	)
+	err := peer.Startup(ctx)
+	assert.NoError(err)
+	defer peer.Shutdown(ctx)
+
+	con := startConn(t, ctx, "sumversion.cache.dlru")
+	defer con.Shutdown(ctx)
+	cache := newCache(t, ctx, con)
+	defer cache.Close(ctx)
+
+	_, err = cache.Len(ctx)
+	assert.NoError(err)
+	_, err = cache.Weight(ctx)
+	assert.NoError(err)
+	for _, action := range []string{"len", "weight"} {
+		ver, ok := versions.Load(action)
+		assert.True(ok, action)
+		assert.NotEqual("", ver, action)
+	}
+}

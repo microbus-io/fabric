@@ -118,7 +118,6 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 
 	// Timeout
 	ctx := r.Context()
-	timeout := pub.Noop()
 	secs := r.Header.Get("X-Prometheus-Scrape-Timeout-Seconds")
 	if secs != "" {
 		if s, err := strconv.Atoi(secs); err == nil {
@@ -142,7 +141,6 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 		pub.GET("https://"+host+":888/metrics"),
 		pub.Header("Accept", string(accept)),
 		pub.Header("Accept-Encoding", "gzip"),
-		timeout,
 	)
 	families := map[string]*dto.MetricFamily{}
 	for i := range ch {

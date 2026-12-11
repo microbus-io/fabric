@@ -162,10 +162,13 @@ func parseService(dir string) (*service, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A feature's godoc is copied into a raw string literal in the generated code
+	// A feature's godoc is copied into a raw string literal and a block comment in the generated code
 	for _, ft := range svc.features {
 		if strings.Contains(ft.doc, "`") {
 			return nil, fmt.Errorf("godoc for %s must not contain backticks: the description is embedded into a Go raw string literal in the generated code; rephrase without backticks", ft.name)
+		}
+		if strings.Contains(ft.doc, "*/") {
+			return nil, fmt.Errorf("godoc for %s must not contain */: the description is embedded into a /* */ comment in the generated code; rephrase without it", ft.name)
 		}
 		err := validateAttrs(svc, ft)
 		if err != nil {

@@ -16,7 +16,7 @@ configs:
     signature: MaxItems() (value int)
     description: MaxItems caps the number of items processed per run; changes fire OnChangedMaxItems.
     validation: int [1,1000]
-    default: 100
+    default: "100"
     callback: true
   DenyList:
     signature: DenyList() (value string)
@@ -121,10 +121,12 @@ webs:
     method: GET
     route: /status
   Upload:
-    description: Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.
+    description: |-
+      Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+      the end of a block comment.
     method: POST
     route: /upload
-    requiredClaims: roles.admin || nick=="a`b"
+    requiredClaims: roles.admin || nick=="a`b" || path=~"^x*/"
 
 inboundEvents:
   OnSrcEvent:

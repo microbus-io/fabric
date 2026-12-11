@@ -140,8 +140,10 @@ A value may therefore hold any character, a quote or a backtick included, and th
 `definition.go`. genservice still reads each value, to decide which options to write and for the manifest.
 
 A feature's godoc is not in its var, so it is copied, into a raw string literal (`sub.Description(`...`)`,
-`cfg.Description(`...`)`, the metric describe calls). A backtick in it would close the literal early and surface only
-as an opaque `format.Source` parse error, so `parseService` rejects one with a message naming the feature.
+`cfg.Description(`...`)`, the metric describe calls) and into the `/* */` godoc of its handler in `service.go`. A
+backtick would close the literal early, and a `*/` the comment, each surfacing only as an opaque `format.Source` parse
+error, so `parseService` rejects both with a message naming the feature. The `service_test.go` scaffold quotes a
+feature's `RequiredClaims` inside a `/* */` HINT, so it writes a `*/` in them as `* /`.
 
 ## Why text/template for the Go files but a hand emitter for YAML
 
@@ -150,11 +152,15 @@ as an opaque `format.Source` parse error, so `parseService` rejects one with a m
 have to be *valid* Go, not *pretty* Go: alignment, import grouping, and spacing are all fixed by gofmt. Templates
 keep the code skeleton readable as code rather than buried in string concatenation.
 
-`manifest.yaml` is emitted by hand in `manifest.go` instead. YAML has no gofmt to lean on: quoting, key order, and
-block-scalar formatting all have to be exactly right in the emitted bytes. A blank line inside a block scalar, such as
-the break between two paragraphs of a description, is written without indentation, so no line ends in whitespace. A
-custom emitter with deterministic key order per section is more predictable than `yaml.v3`, which quotes inconsistently
-and reorders keys.
+`manifest.yaml` is emitted by hand in `manifest.go` instead. YAML has no gofmt to lean on: key order and block-scalar
+formatting have to be exactly right in the emitted bytes. A blank line inside a block scalar, such as the break between
+two paragraphs of a description, is written without indentation, so no line ends in whitespace. A value whose first
+line begins with a space, or that ends in a line break, is written quoted instead, since a literal block would lose
+them. A custom emitter with deterministic key order per section is more predictable than `yaml.v3`, which reorders keys
+and mixes single and double quotes. Quoting is left to `yaml.v3` all the same (`manifestScalar`): a value is written
+bare when `yaml.v3` writes it bare, and otherwise in its double-quoted style, so every value reads back as the string
+it is. Do not replace it with a hand-written list of the characters that need quoting: such a list misses some, such
+as a leading `#`, which YAML reads as a comment, and the escaping of control characters.
 
 Do not embed Go (or YAML) source as string constants inside the `.go` emitters. Code skeletons live in the `.txt`
 templates; the emitters build the data model and compute the small fragments (signatures, import sets) that the

@@ -21,7 +21,10 @@ import (
 	"fmt"
 	"go/ast"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // manifestMarker is the machine-generated marker stamped before the general: section.
@@ -425,7 +428,9 @@ func writeManifestKV(sb *strings.Builder, indent, key, value string) {
 	sb.WriteString(indent)
 	sb.WriteString(key)
 	sb.WriteString(": ")
-	if strings.Contains(value, "\n") {
+	// A literal block keeps the lines as written, unless the first begins with a space, which YAML would read as
+	// indentation, or the value ends in a line break, which the block's strip indicator drops
+	if strings.Contains(value, "\n") && !strings.HasPrefix(value, " ") && !strings.HasSuffix(value, "\n") {
 		sb.WriteString("|-\n")
 		for _, line := range strings.Split(value, "\n") {
 			if line != "" {
@@ -437,47 +442,20 @@ func writeManifestKV(sb *strings.Builder, indent, key, value string) {
 		}
 		return
 	}
-	if manifestNeedsQuoting(value) {
-		sb.WriteByte('"')
-		sb.WriteString(escapeManifestString(value))
-		sb.WriteByte('"')
-	} else {
-		sb.WriteString(value)
-	}
+	sb.WriteString(manifestScalar(value))
 	sb.WriteByte('\n')
 }
 
-// manifestNeedsQuoting reports whether a YAML scalar cannot be emitted bare.
-func manifestNeedsQuoting(s string) bool {
-	if s == "" {
-		return true
+// manifestScalar returns a value as a YAML scalar: bare when the yaml package writes it bare, so that YAML reads it back
+// as the same string, and otherwise double-quoted and escaped by the yaml package.
+func manifestScalar(s string) string {
+	plain, err := yaml.Marshal(s)
+	if err == nil && string(plain) == s+"\n" {
+		return s
 	}
-	if s != strings.TrimSpace(s) {
-		return true
+	quoted, err := yaml.Marshal(&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s, Style: yaml.DoubleQuotedStyle})
+	if err != nil {
+		return strconv.Quote(s)
 	}
-	switch s[0] {
-	case '!', '&', '*', '?', '|', '>', '\'', '"', '%', '@', '`', '[', '{':
-		return true
-	}
-	switch strings.ToLower(s) {
-	case "true", "false", "null", "yes", "no", "on", "off":
-		return true
-	}
-	if strings.Contains(s, ": ") {
-		return true
-	}
-	if strings.HasSuffix(s, ":") {
-		return true
-	}
-	if strings.Contains(s, " #") {
-		return true
-	}
-	return false
-}
-
-// escapeManifestString applies the minimal escaping needed inside a double-quoted YAML scalar.
-func escapeManifestString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return s
+	return strings.TrimSuffix(string(quoted), "\n")
 }

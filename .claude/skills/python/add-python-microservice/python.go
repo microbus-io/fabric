@@ -33,22 +33,22 @@ func (svc *Service) onVenvLiveness(state pyvenv.State, err error) {
 	ctx := svc.Lifetime()
 	switch state {
 	case pyvenv.StateReady:
-		actErr := svc.activatePythonSubs()
-		if actErr != nil {
-			svc.LogError(ctx, "Activating python subs", "error", actErr)
+		err = svc.activatePythonSubs()
+		if err != nil {
+			svc.LogError(ctx, "Activating python subs", "error", err)
 		}
 	case pyvenv.StateDied:
 		svc.LogWarn(ctx, "Python venv died", "error", err)
-		dErr := svc.deactivatePythonSubs(ctx)
-		if dErr != nil {
-			svc.LogError(ctx, "Deactivating python subs", "error", dErr)
+		err = svc.deactivatePythonSubs(ctx)
+		if err != nil {
+			svc.LogError(ctx, "Deactivating python subs", "error", err)
 		}
 		// Recover: restart the venv in the background. svc.venv.Start reuses the on-disk
 		// venv and skips pip install if requirements are unchanged, so recovery is fast.
 		svc.Go(ctx, func(ctx context.Context) error {
-			rErr := svc.venv.Start(ctx)
-			if rErr != nil {
-				svc.LogError(ctx, "Restarting python venv failed", "error", rErr)
+			err := svc.venv.Start(ctx)
+			if err != nil {
+				svc.LogError(ctx, "Restarting python venv failed", "error", err)
 			}
 			return nil
 		})

@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-11T04:37:37Z"
+  modifiedAt: "2026-12-11T13:47:36Z"
 
 configs:
   Shards:
@@ -26,7 +26,7 @@ configs:
     signature: Workers() (value int)
     description: Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits, and serves reads but never executes a task.
     validation: int [-1,]
-    default: -1
+    default: "-1"
   TimeBudget:
     signature: TimeBudget() (value time.Duration)
     description: TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare a shorter budget of its own via sub.TimeBudget.
@@ -36,17 +36,17 @@ configs:
     signature: MaxPriority() (value int)
     description: MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
     validation: int [1,100]
-    default: 5
+    default: "5"
   Retention:
     signature: Retention() (value int)
     description: "Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted instead. Set the same value on every replica; it takes effect on restart."
     validation: int [0,]
-    default: 30
+    default: "30"
   FlowExpiration:
     signature: FlowExpiration() (value time.Duration)
     description: FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.
     validation: dur [0s,]
-    default: 0
+    default: "0"
 
 metrics:
   AckTimeouts:

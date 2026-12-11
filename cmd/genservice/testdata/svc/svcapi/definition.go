@@ -162,11 +162,12 @@ var Status = define.Web{
 	Manual: true,
 }
 
-// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.
+// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+// the end of a block comment.
 var Upload = define.Web{
 	Name: "Upload",
 	Host: Hostname, Method: "POST", Route: "/upload",
-	RequiredClaims: "roles.admin || nick==\"a`b\"",
+	RequiredClaims: "roles.admin || nick==\"a`b\" || path=~\"^x*/\"",
 }
 
 // ProcessStep is a workflow task that processes an item.

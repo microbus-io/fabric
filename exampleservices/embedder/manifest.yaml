@@ -19,14 +19,14 @@ general:
   hostname: embedder.example
   description: Embedder is a sentence-embedding microservice backed by sentence-transformers running in an in-process Python virtual environment via github.com/microbus-io/pyvenv.
   package: github.com/microbus-io/fabric/exampleservices/embedder
-  modifiedAt: "2026-11-23T04:43:03Z"
+  modifiedAt: "2026-12-11T13:47:36Z"
 
 configs:
   MaxWorkers:
     signature: MaxWorkers() (value int)
     description: MaxWorkers caps how many calls into the Python venv may run concurrently.
     validation: int [1,]
-    default: 2
+    default: "2"
 
 functions:
   Embed:

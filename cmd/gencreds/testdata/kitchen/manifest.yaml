@@ -5,7 +5,7 @@ general:
   hostname: kitchen.fixture
   description: Kitchen is a gencreds fixture exercising every detected call pattern.
   package: github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen
-  modifiedAt: "2026-07-10T06:52:57Z"
+  modifiedAt: "2026-12-11T13:47:36Z"
 
 configs:
   ApiKey:
@@ -15,7 +15,7 @@ configs:
     signature: Threshold() (value string)
     description: Threshold caps the kitchen fixture's in-flight requests.
     validation: int [1,]
-    default: 10
+    default: "10"
     callback: true
 
 metrics:
