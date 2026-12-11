@@ -77,8 +77,8 @@ reply and no failure from it, so a microservice that is briefly unreachable is r
 gone stays queued until the next refresh of every microservice. Refreshes can overlap, such as a tick and an operator's
 `Refresh`, so their outcomes are recorded in order: each refresh of every microservice takes a number when it begins,
 and its outcome is not recorded over that of a later one, nor is the outcome of a retry that began before the last one.
-A tick retries no hostname while a refresh of every microservice is in flight, since that refresh's outcome, recorded
-whole, would replace the retry's.
+A tick starts nothing while a refresh of every microservice is in flight: a retry's outcome would be replaced by that
+refresh's, recorded whole, and a second refresh of every microservice would repeat the one in flight.
 
 Failures are tracked by hostname, not by replica. A retry multicasts to the hostname and reaches every replica, and the
 replicas of a hostname run the same code on the same values, so a failure is rarely confined to one of them. Tracking

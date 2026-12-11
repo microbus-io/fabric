@@ -209,12 +209,12 @@ func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 	gen := svc.refreshGen
 	inFlight := svc.fullRefreshes > 0
 	svc.lastRefreshLock.Unlock()
+	if inFlight {
+		return nil // The refresh of every microservice in flight decides what to retry
+	}
 	if full {
 		err = svc.refreshAll(ctx)
 		return errors.Trace(err)
-	}
-	if inFlight {
-		return nil // The refresh of every microservice in flight decides what to retry
 	}
 	var lastErr error
 	for _, hostname := range hostnames {

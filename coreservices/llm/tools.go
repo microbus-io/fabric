@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -92,8 +94,9 @@ func (svc *Service) fetchTools(ctx context.Context, toolURLs []string) ([]llmapi
 		if !ok {
 			return nil, errors.New("no openapi entry for tool URL", "url", info.raw, http.StatusBadRequest)
 		}
-		for method, op := range ops {
-			tool, err := operationToTool(info.raw, method, op, doc)
+		// Sorted, so that the tools of a path with several methods come in the same order every time
+		for _, method := range slices.Sorted(maps.Keys(ops)) {
+			tool, err := operationToTool(info.raw, method, ops[method], doc)
 			if err != nil {
 				return nil, errors.Trace(err, "url", info.raw)
 			}
