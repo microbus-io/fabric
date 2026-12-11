@@ -240,9 +240,6 @@ func decodeFamilies(r io.Reader, format expfmt.Format) (families []*dto.MetricFa
 // the same name. It returns the names of the families it skipped because their type conflicts with the merged family.
 func mergeFamilies(merged map[string]*dto.MetricFamily, families []*dto.MetricFamily) (conflicts []string) {
 	for _, mf := range families {
-		if len(mf.GetMetric()) == 0 {
-			continue
-		}
 		existing, ok := merged[mf.GetName()]
 		if !ok {
 			merged[mf.GetName()] = mf

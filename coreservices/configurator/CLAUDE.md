@@ -42,9 +42,9 @@ error. This is why a test app does not need the configurator present.
 The configurator loads the config files once at its `OnStartup`, then multicasts `config-refresh` to tell every
 microservice to pull its values from `:888/values`. It calls `ActivateAutomaticSubscriptions` first, so that `Values` is
 live when the microservices pull, and `SyncRepo` is live when its peers answer its sync. There is no file-system watch:
-an edit to `config.yaml` on disk takes effect only when the configurator is restarted (which re-triggers the refresh) or
-on the periodic refresh below. The `PeriodicRefresh` ticker is the only autonomous propagation path, so a config change
-made without a configurator restart can take up to 20 minutes to reach every microservice.
+an edit to `config.yaml` takes effect only when the configurator restarts, loads the file and refreshes every
+microservice. The periodic refresh below redistributes the values already in memory, and does not read the files, so it
+reaches a microservice that missed a refresh, such as one that could not apply its values, but never brings an edit.
 
 ### The microservice validates its values, not the configurator
 
@@ -60,25 +60,27 @@ problems.
 ### The periodic refresh retries the microservices that failed
 
 `PeriodicRefresh` ticks every 5 minutes. Every 20 minutes since the last refresh of every microservice, it refreshes
-every microservice again, counting a tick up to a minute short of them (`fullRefreshSlack`), since a refresh records the
-time it began, a little after the tick that ran it, and the tick 20 minutes later would otherwise skip it until the
-next, and records the hostnames of those that reported an error: a value that failed validation or a callback that
-failed to apply one. In between, it refreshes each of those hostnames on its own, and drops a hostname once it succeeds.
+every microservice again, and records the hostnames of those that reported an error: a value that failed validation or
+a callback that failed to apply one. In between, it refreshes each of those hostnames on its own, and drops a hostname
+once it succeeds.
+
+A tick up to a minute short of the 20 minutes counts (`fullRefreshSlack`). A refresh records the time it began, a little
+after the tick that ran it, so the tick 20 minutes later would otherwise come too early and leave it to the next.
 The connector calls a failed callback again at every refresh, so a failure is retried within 5 minutes, while the
 microservices that applied their values are asked once every 20 minutes, as before. Every call of `Refresh`, the
 startup's and an operator's, refreshes every microservice and records the hostnames that failed too.
 
 A failed microservice is known by the frame of the reply its error came with, `frame.Of(res.HTTPResponse).FromHost()`,
 which the connector keeps with an error it decodes. A failure that came with no reply, such as one raised before the
-multicast was sent, names no hostname, and makes the next tick refresh every microservice. A hostname reaches all of its
+multicast was sent, names no hostname, and clears the time of the last refresh of every microservice, so that the next
+tick runs one. A hostname reaches all of its
 replicas, those that succeeded included, which find nothing to apply. The 20 minutes are a constant rather than a
 config, since the configurator must not define configs of its own. A hostname leaves the queue only when a retry gets a
 reply and no failure from it, so a microservice that is briefly unreachable is retried at the next tick, and one that is
 gone stays queued until the next refresh of every microservice. Refreshes can overlap, such as a tick and an operator's
-`Refresh`, so their outcomes are recorded in order: each refresh of every microservice takes a number when it begins,
-and its outcome is not recorded over that of a later one, nor is the outcome of a retry that began before the last one.
-A tick starts nothing while a refresh of every microservice is in flight: a retry's outcome would be replaced by that
-refresh's, recorded whole, and a second refresh of every microservice would repeat the one in flight.
+`Refresh`, or a tick and a refresh of every microservice that is slow to complete. Each records its outcome when it
+completes, the last one winning. Ordering them would take bookkeeping, and an outcome recorded out of order costs at
+most a hostname retried once more than it needed, or one left for the next refresh of every microservice.
 
 Failures are tracked by hostname, not by replica. A retry multicasts to the hostname and reaches every replica, and the
 replicas of a hostname run the same code on the same values, so a failure is rarely confined to one of them. Tracking
@@ -107,14 +109,14 @@ agree on their files is a separate concern ("Replicas reconcile by timestamp").
 ### A microservice's failure is reported, never fatal to the configurator
 
 `OnStartup` launches its refresh with `Go` and does not wait for it, so the startup neither fails on a microservice's
-error nor waits for every microservice's answer, which a callback that is slow to apply a value would otherwise
-hold up. The failures are logged one by one in `PeriodicRefresh` ("Updating config"), and returned to a caller of
-`Refresh`, who asked to learn whether the change applied everywhere.
+error nor waits for every microservice's answer, which a callback that is slow to apply a value would otherwise hold up.
+Every refresh logs the failures one by one in `refreshHost` ("Updating config"), and `Refresh` also returns them to its
+caller, who asked to learn whether the change applied everywhere.
 
-`PeriodicRefresh` keeps every error a responder returns, `404` included. A multicast that finds no responders
-yields no responses, so every error in its loop comes from a microservice that answered, and a callback's `404`, such
-as one from a call to a microservice that is not running, is a failure to apply its values like any other, which
-`Refresh` must not report as success.
+`refreshHost` keeps every error a responder returns, `404` included. A multicast that finds no responders yields no
+responses, so every error in its loop comes from a microservice that answered, and a callback's `404`, such as one from
+a call to a microservice that is not running, is a failure to apply its values like any other, which `Refresh` must not
+report as success.
 
 ### `Refresh` does not coalesce its callers
 

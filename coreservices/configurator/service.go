@@ -52,12 +52,8 @@ type Service struct {
 	repoPreloaded bool // loadYAML set the repo, which the config files do not replace
 	lock          sync.RWMutex
 
-	lastRefreshTime time.Time       // When the recorded refresh of every microservice began
+	lastRefreshTime time.Time       // When the last refresh of every microservice began, or zero to run one at the next tick
 	failedHostnames map[string]bool // The microservices that failed to refresh their configs since
-	unnamedFailure  bool            // A failure since then did not name its microservice
-	refreshGen      uint64          // The number of the last refresh of every microservice that began
-	recordedGen     uint64          // The number of the refresh of every microservice whose outcome is recorded
-	fullRefreshes   int             // The refreshes of every microservice in flight
 	lastRefreshLock sync.Mutex
 }
 
@@ -204,14 +200,9 @@ microservices fails to refresh its configs.
 */
 func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 	svc.lastRefreshLock.Lock()
-	full := svc.unnamedFailure || time.Since(svc.lastRefreshTime) >= fullRefreshInterval-fullRefreshSlack
+	full := time.Since(svc.lastRefreshTime) >= fullRefreshInterval-fullRefreshSlack
 	hostnames := slices.Sorted(maps.Keys(svc.failedHostnames))
-	gen := svc.refreshGen
-	inFlight := svc.fullRefreshes > 0
 	svc.lastRefreshLock.Unlock()
-	if inFlight {
-		return nil // The refresh of every microservice in flight decides what to retry
-	}
 	if full {
 		err = svc.refreshAll(ctx)
 		return errors.Trace(err)
@@ -222,7 +213,7 @@ func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 		if err != nil {
 			lastErr = errors.Trace(err)
 		}
-		svc.recordHostRefresh(gen, hostname, failed, unnamed, replied)
+		svc.recordRetry(hostname, failed, unnamed, replied)
 	}
 	return lastErr
 }
@@ -230,48 +221,33 @@ func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 // refreshAll tells all microservices to contact the configurator and refresh their configs, and records those that
 // failed to.
 func (svc *Service) refreshAll(ctx context.Context) (err error) {
-	svc.lastRefreshLock.Lock()
-	svc.refreshGen++
-	gen := svc.refreshGen
-	svc.fullRefreshes++
-	svc.lastRefreshLock.Unlock()
 	startTime := time.Now()
 	failed, unnamed, _, err := svc.refreshHost(ctx, "all")
-	svc.recordFullRefresh(gen, startTime, failed, unnamed)
 	svc.lastRefreshLock.Lock()
-	svc.fullRefreshes--
+	svc.lastRefreshTime = startTime
+	if unnamed {
+		svc.lastRefreshTime = time.Time{}
+	}
+	svc.failedHostnames = failed
 	svc.lastRefreshLock.Unlock()
 	return errors.Trace(err)
 }
 
-// recordFullRefresh records the outcome of the refresh of every microservice numbered gen, unless that of a later one
-// is already recorded.
-func (svc *Service) recordFullRefresh(gen uint64, startTime time.Time, failed map[string]bool, unnamed bool) {
+// recordRetry records the outcome of a retry of the hostname. The hostname stays queued unless a microservice at it
+// replied and none failed.
+func (svc *Service) recordRetry(hostname string, failed map[string]bool, unnamed bool, replied bool) {
 	svc.lastRefreshLock.Lock()
 	defer svc.lastRefreshLock.Unlock()
-	if gen <= svc.recordedGen {
-		return
-	}
-	svc.recordedGen = gen
-	svc.lastRefreshTime = startTime
-	svc.failedHostnames = failed
-	svc.unnamedFailure = unnamed
-}
-
-// recordHostRefresh records the outcome of a retry of the hostname that began while gen was the number of the last
-// refresh of every microservice, unless another such refresh began since. The hostname stays queued unless a
-// microservice at it replied and none failed.
-func (svc *Service) recordHostRefresh(gen uint64, hostname string, failed map[string]bool, unnamed bool, replied bool) {
-	svc.lastRefreshLock.Lock()
-	defer svc.lastRefreshLock.Unlock()
-	if gen != svc.refreshGen {
-		return
+	if svc.failedHostnames == nil {
+		svc.failedHostnames = map[string]bool{}
 	}
 	if replied && !failed[hostname] {
 		delete(svc.failedHostnames, hostname)
 	}
 	maps.Copy(svc.failedHostnames, failed)
-	svc.unnamedFailure = svc.unnamedFailure || unnamed
+	if unnamed {
+		svc.lastRefreshTime = time.Time{}
+	}
 }
 
 // refreshHost tells the microservices at the hostname, or all of them for "all", to contact the configurator and refresh

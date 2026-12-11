@@ -235,7 +235,7 @@ func Render(s *Service) *Document {
 					if fieldSchema.Ref != "" {
 						// Non-primitive type
 						parameter.Schema = &jsonschema.Schema{
-							Ref: strings.Replace(fieldSchema.Ref, "#/$defs/", "#/components/schemas/"+epKey+"_IN_", 1),
+							Ref: fieldSchema.Ref,
 						}
 					} else {
 						parameter.Schema = fieldSchema

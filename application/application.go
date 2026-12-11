@@ -205,14 +205,9 @@ func (app *Application) Interrupt() {
 }
 
 // Run starts up all microservices included in this app, waits for interrupt, then shuts them down.
-// Defaults: 120 seconds for startup and 24 seconds for shutdown. The 24-second shutdown budget sits
-// under Kubernetes' 30-second default terminationGracePeriodSeconds, leaving ~6 seconds for the
-// runtime and orchestrator to finalize before SIGKILL. Kubernetes does not impose a comparable
-// hard ceiling on startup (startup probes and progressDeadlineSeconds are operator-tuned and much
-// longer), so 120 seconds gives microservices headroom to warm caches, load ML models, or wait on
-// slow dependencies. Override either via the env vars MICROBUS_STARTUP_TIME_BUDGET /
-// MICROBUS_SHUTDOWN_TIME_BUDGET. The chosen budget is applied as a deadline on the ctx passed to
-// each microservice's OnStartup / OnShutdown.
+// Startup has 120 seconds by default and shutdown 24 seconds, which the env vars MICROBUS_STARTUP_TIME_BUDGET
+// and MICROBUS_SHUTDOWN_TIME_BUDGET override. The budget is the deadline of the ctx passed to each
+// microservice's OnStartup and OnShutdown.
 //
 // A SIGINT or SIGTERM received during startup cancels it, and the microservices that started are shut
 // down again, as after any failed startup. After the first signal, a second one ends the process at once

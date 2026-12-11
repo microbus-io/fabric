@@ -26,7 +26,8 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// PrivateKeyStr is the value of the PrivateKey config: an Ed25519 private key in PEM or raw base64 format.
+// PrivateKeyStr is the value of the PrivateKey and AltPrivateKey configs: an Ed25519 private key in PEM or raw base64
+// format.
 type PrivateKeyStr string
 
 // String returns the value as a plain string.

@@ -4,10 +4,9 @@
 
 `ConfigStore` is the one place that loads config files and resolves a property's value for a host. The connector reads
 the files of its working directory with it, and the configurator builds the repository it serves and syncs from it. The
-two read the same YAML and must agree on what it means: the connector's own reading once decoded into strings, so a list
-or a mapping value failed the whole file, which was then skipped, kept an empty value as a value rather than letting a
-broader domain or the default apply, and neither trimmed nor lowercased domain keys. Sharing the code makes those
-differences impossible.
+two read the same YAML, so they must agree on what it means, down to how a list or mapping value is encoded, whether an
+empty value lets a broader domain or the default apply, and how domain keys are normalized. Reading it with one store
+makes a file mean the same to both.
 
 A store can be built three ways, for its three callers: `ReadConfigStore` from the files that apply to a directory,
 `LoadConfigStore` from the YAML of one file, which the configurator's tests use without writing a file, and

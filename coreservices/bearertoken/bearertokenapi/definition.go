@@ -57,7 +57,7 @@ var PrivateKey = define.Config{ // MARKER: PrivateKey
 // AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
 var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
 	Name:     "AltPrivateKey",
-	Value:    AltPrivateKeyStr(""),
+	Value:    PrivateKeyStr(""),
 	Secret:   true,
 	Callback: true,
 }

@@ -14,7 +14,7 @@ Every supported method is request/response. We do not stream: no `notifications/
 
 ### `tools/list` derives from the OpenAPI portal
 
-Tool definitions come from the openapi portal's aggregate document, not by walking the bus directly. This piggybacks on the portal's per-claim and per-port filtering - the caller's authorization is enforced once at the source, not duplicated here. The MCP service forwards its request port to the portal via a `pub.URL` override (otherwise the portal's `r.URL.Port()` would be the wildcard `0` from the route, which would zero-out the port filter).
+Tool definitions come from the openapi portal's aggregate document, not by walking the bus directly. This piggybacks on the portal's per-claim and per-port filtering - the caller's authorization is enforced once at the source, not duplicated here. The MCP service forwards its request port to the portal via a `pub.URL` override: the portal filters by the port its request was addressed to (`httpx.EffectivePort`), which would otherwise be the wildcard `0` of the portal's route, and keep only the paths on `:0`.
 
 ### Functions and web handlers only
 
@@ -32,7 +32,7 @@ start, `Poll` for `tasks/get`), but it needs both client and server to opt in an
 
 ### `tools/call` re-fetches the aggregate
 
-The handler re-fetches the aggregate on every call rather than caching tool→URL mappings. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when services come or go.
+The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when services come or go.
 
 ### Errors as content blocks, not JSON-RPC errors
 

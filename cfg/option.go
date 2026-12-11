@@ -22,7 +22,7 @@ import (
 	"github.com/microbus-io/errors"
 )
 
-// Option is used to construct a request in Connector.Publish
+// Option is an option of Connector.DefineConfig.
 type Option func(c *Config) error
 
 // Description sets the description of the config property.

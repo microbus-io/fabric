@@ -259,7 +259,7 @@ func TestBearerToken_DelayedKeyActivation(t *testing.T) { // MARKER: Mint
 
 	// Rotate: the outgoing key moves to the alternate slot, a new key becomes primary.
 	assert := testarossa.For(t)
-	assert.NoError(svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(oldPEM)))
+	assert.NoError(svc.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(oldPEM)))
 	assert.NoError(svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(newPEM)))
 
 	svc.mu.RLock()
@@ -346,7 +346,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		assert := testarossa.For(t)
 
 		// Set alt key
-		err := svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(altPEM))
+		err := svc.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(altPEM))
 		assert.NoError(err)
 		defer svc.SetAltPrivateKey("")
 
@@ -513,7 +513,7 @@ func TestBearerToken_OnChangedPrivateKey(t *testing.T) { // MARKER: PrivateKey
 			if assert.Error(err) {
 				assert.Contains(err.Error(), "rejected by its custom validator")
 			}
-			err = svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(value))
+			err = svc.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(value))
 			assert.Error(err)
 		}
 		assert.Expect(
@@ -569,7 +569,7 @@ func TestBearerToken_OnChangedAltPrivateKey(t *testing.T) { // MARKER: AltPrivat
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := svc.SetAltPrivateKey(bearertokenapi.AltPrivateKeyStr(value))
+			err := svc.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(value))
 			assert.NoError(err)
 		})
 	*/

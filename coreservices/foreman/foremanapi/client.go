@@ -206,7 +206,8 @@ func (_c MulticastClient) Snapshot(ctx context.Context, flowKey string) iter.Seq
 	}
 }
 
-// Fingerprint returns a short opaque hash that changes when the flow's status, step count, or any step's updated_at changes — across the flow and any nested subgraph descendants.
+// Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the updated_at of any
+// of its steps changes, across the flow and its nested subgraphs.
 func (_c Client) Fingerprint(ctx context.Context, flowKey string) (fingerprint string, status string, err error) { // MARKER: Fingerprint
 	_in := FingerprintIn{FlowKey: flowKey}
 	_out := FingerprintOut{}
@@ -223,7 +224,8 @@ func (_res *FingerprintResponse) Get() (fingerprint string, status string, err e
 	return _d.Fingerprint, _d.Status, _res.err
 }
 
-// Fingerprint returns a short opaque hash that changes when the flow's status, step count, or any step's updated_at changes — across the flow and any nested subgraph descendants.
+// Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the updated_at of any
+// of its steps changes, across the flow and its nested subgraphs.
 func (_c MulticastClient) Fingerprint(ctx context.Context, flowKey string) iter.Seq[*FingerprintResponse] { // MARKER: Fingerprint
 	_in := FingerprintIn{FlowKey: flowKey}
 	_out := FingerprintOut{}

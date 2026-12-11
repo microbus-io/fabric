@@ -271,10 +271,7 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 	}, nil
 }
 
-// fetchAggregate retrieves the OpenAPI portal's aggregate doc with a port override on the
-// URL. Without the override, the portal handler sees `r.URL.Port() == "0"` (the wildcard
-// from its route) and zeroes out the port filter; the override forces it to filter to the
-// desired port. A missing request port defaults to 443.
+// fetchAggregate retrieves the OpenAPI portal's aggregate doc for the port of the request, which defaults to 443.
 func (svc *Service) fetchAggregate(r *http.Request) (*openapi.Document, error) {
 	port := httpx.EffectivePort(r.URL)
 	overrideURL := strings.Replace(openapiportalapi.Document.URL(), ":0", ":"+port, 1)

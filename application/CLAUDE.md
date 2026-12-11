@@ -126,8 +126,9 @@ failed, and walks the groups in reverse, shutting down whatever is still up.
 `Run` allots 120 seconds for startup and 24 for shutdown by default, overridable with `MICROBUS_STARTUP_TIME_BUDGET`
 and `MICROBUS_SHUTDOWN_TIME_BUDGET`, and `RunInTest` 8 seconds for each. The shorter test budget is feasible because
 tests run on the in-process short-circuit transport, with no cold-start work. `Run`'s 120s startup absorbs production
-cold-boot work (cache warm, ML model load); the 24s shutdown sits below the k8s 30s default
-`terminationGracePeriodSeconds` so the container exits cleanly before SIGKILL.
+cold-boot work (cache warm, ML model load), since Kubernetes puts no comparable ceiling on startup: startup probes and
+`progressDeadlineSeconds` are the operator's and much longer. The 24s shutdown sits below Kubernetes' 30s default
+`terminationGracePeriodSeconds`, leaving about 6 seconds for the runtime and orchestrator to finish before SIGKILL.
 
 ### Plane / deployment are app-level, hostname is service-level
 
