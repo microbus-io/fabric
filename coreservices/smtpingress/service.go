@@ -75,7 +75,6 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
-	svc.stopped = false
 	err = svc.startServer(ctx)
 	return errors.Trace(err)
 }
@@ -89,15 +88,11 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 
 	if svc.certsCancel != nil {
 		svc.certsCancel()
-		svc.certsCancel = nil
-	}
-	if svc.certsDone != nil {
 		// A scan in progress observes the cancellation only once it completes
 		select {
 		case <-svc.certsDone:
 		case <-ctx.Done():
 		}
-		svc.certsDone = nil
 	}
 	return nil
 }

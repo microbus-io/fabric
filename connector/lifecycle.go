@@ -73,7 +73,12 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	if !c.phase.CompareAndSwap(notStarted, startingUp) {
 		return errors.New("already started once")
 	}
-	defer func() { c.phase.CompareAndSwap(startingUp, shutDown) }()
+	defer func() {
+		if c.phase.CompareAndSwap(startingUp, shutDown) {
+			c.runtimeCancel()
+			c.lifetimeCancel()
+		}
+	}()
 	if c.hostname == "" {
 		return errors.New("hostname is not set")
 	}
@@ -179,11 +184,6 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 			cancel()
 		}
 	}()
-	c.onStartupCalled = false
-	c.distribCacheLock.Lock()
-	c.distribCacheNames = nil
-	c.distribCacheLock.Unlock()
-
 	// OpenTelemetry: init
 	err = c.initMeter(ctx)
 	if err != nil {
@@ -232,19 +232,6 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-
-	// Start with no known responders
-	c.evictKnownResponders(nil, c.knownResponders.Clear)
-
-	// Prepare the connector's lifetime context before any user-visible callback runs.
-	// OnStartup and downstream code can rely on svc.Lifetime() being a real cancellable
-	// context. It is cancelled in Shutdown after OnShutdown returns.
-	lifetimeCtx, cancel := context.WithCancel(context.Background())
-	c.lifetimeCtx.Store(&lifetimeCtx)
-	c.lifetimeCancel = cancel
-	runtimeCtx, runtimeCancel := context.WithCancel(lifetimeCtx)
-	c.runtimeCtx.Store(&runtimeCtx)
-	c.runtimeCancel = runtimeCancel
 
 	// Subscribe to the response subject
 	c.responseSub, err = c.transportConn.QueueSubscribe(subjectOfResponseSub(c.plane, c.hostname, c.id), c.id, c.onResponse)
@@ -343,10 +330,7 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 	// cancellation, so that none of it overlaps OnShutdown.
 	runtimeSoftDrain, runtimeHardDrain := c.runtimeDrainBudgets(ctx)
 	drainOps(ctx, time.Now().Add(runtimeSoftDrain), c.runtimeOps.Load)
-	if c.runtimeCancel != nil {
-		c.runtimeCancel()
-		c.runtimeCancel = nil
-	}
+	c.runtimeCancel()
 	// Even when the first drain found nothing, a launch counted just before the cancellation may still be running
 	undrained := drainOps(ctx, time.Now().Add(runtimeHardDrain), c.runtimeOps.Load)
 	if undrained > 0 {
@@ -378,10 +362,7 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 
 	// Cancel the lifetime context, which ends the requests still in flight on the subscriptions
 	// left active and what the connector launched on their behalf
-	if c.lifetimeCancel != nil {
-		c.lifetimeCancel()
-		c.lifetimeCancel = nil
-	}
+	c.lifetimeCancel()
 
 	// Hard drain: short tail for cancellation-aware goroutines to exit after observing it.
 	hardDrain := c.shutdownDrainBudget(ctx)
@@ -558,26 +539,18 @@ func (c *Connector) isPhase(phase ...int) bool {
 	return false
 }
 
-// Lifetime returns a context that is valid from before OnStartup runs until OnShutdown returns, when it is cancelled.
+// Lifetime returns a context that is valid until OnShutdown returns, when it is cancelled.
 // Use it as the root context of long-lived goroutines that OnStartup launches and OnShutdown stops, such as worker
 // pools, and of outbound calls that should outlive the request that made them.
 func (c *Connector) Lifetime() context.Context {
-	lifetimeCtx := c.lifetimeCtx.Load()
-	if lifetimeCtx == nil {
-		return context.Background()
-	}
-	return *lifetimeCtx
+	return c.lifetimeCtx
 }
 
 // runtime returns the context that the requests on the automatic subscriptions, the ticker invocations and the
-// goroutines launched with Go run on. It is created with the lifetime context, as its child, and shutdown cancels it
-// before OnShutdown.
+// goroutines launched with Go run on. It is a child of the lifetime context, and shutdown cancels it before
+// OnShutdown.
 func (c *Connector) runtime() context.Context {
-	runtimeCtx := c.runtimeCtx.Load()
-	if runtimeCtx == nil {
-		return context.Background()
-	}
-	return *runtimeCtx
+	return c.runtimeCtx
 }
 
 // captureInitErr captures errors during the pre-start phase of the connector.

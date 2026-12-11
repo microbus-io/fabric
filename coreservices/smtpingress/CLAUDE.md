@@ -126,9 +126,7 @@ a reload within a minute of a change to the files, so a renewed certificate is s
 (`TestSMTPIngress_StartTLS`). The store is created in `OnStartup` and outlives the restarts of the server on a config
 change. Its `Watch` runs on a goroutine of its own, which `OnShutdown` cancels and waits for, for as long as its context
 allows: a scan observes the cancellation only once it completes, and a read of a stalled network filesystem would
-otherwise hold up the shutdown. The watch closes a channel of its own when it returns, rather than signal a `WaitGroup`
-that the next startup reuses: a wait that timed out may still be waiting when the microservice restarts in place, and
-adding to a `WaitGroup` that is being waited on can panic.
+otherwise hold up the shutdown.
 
 A port offers `STARTTLS` only when `Ports` marks it `tls`, since go-smtp advertises it whenever the server has a TLS
 config. A `tls` port that the store holds no certificate for (`CertStore.ServesPort`) does not start, rather than

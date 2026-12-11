@@ -31,12 +31,13 @@ slowly, or uses an external cache.
 ### Views, attempts and states
 
 A replica's view maps each member's ID to the member's latest known attempt. An attempt is a number from a counter
-that only increases within a process, taken anew by every announce. A connector ID is reused only when the same
-connector restarts, in the same process, so a later announce under an ID always carries a higher attempt, and a
-message about an earlier attempt (an announce, a goodbye, a probe result, a reset prompt) is recognized and ignored.
-Random attempts would not do: a replica that sees two attempts of one ID could not tell which came later. A member
-removed by a goodbye or by rediscovery leaves its attempt behind for two ping intervals, so that an announce of that
-attempt delivered late does not bring it back, nor, after a goodbye, a late answer from it to a joiner's announce.
+that only increases within a process, taken anew by every announce. A replica's ID is its connector's, which a cache
+closed and created again under the same name on the same connector shares, in the same process, so a later announce
+under an ID always carries a higher attempt, and a message about an earlier attempt (an announce, a goodbye, a probe
+result, a reset prompt) is recognized and ignored. Random attempts would not do: a replica that sees two attempts of
+one ID could not tell which came later. A member removed by a goodbye or by rediscovery leaves its attempt behind for
+two ping intervals, so that an announce of that attempt delivered late does not bring it back, nor, after a goodbye, a
+late answer from it to a joiner's announce.
 
 A replica is pending from its announce until it activates, active after that, and leaving from the start of `Close`.
 Only an active replica serves or accepts, and only the keys it owns in its own view.
@@ -259,9 +260,9 @@ the microservice's code, but they are made inside `dlru`, so NATS would deny the
 so the connector's activation passes skip them, and activates them itself, so the cache is reachable from inside
 `OnStartup` and through `OnShutdown`. Both lead to one handler, which dispatches on the `do` query argument and
 rejects messages from other hosts. The replica takes its attempt and becomes pending before it subscribes, so no
-request ever sees it without one. `Close` unsubscribes fully, rather than deactivating, so that a connector restart
-can create a fresh cache under the same subscription names. A cache that the microservice does not close has its
-subscriptions taken off, and logged, by the connector's check after `OnShutdown`, as any manual subscription left
+request ever sees it without one. `Close` unsubscribes fully, rather than deactivating, so that `NewCache` can create a
+fresh cache under the same name, and so the same subscription names. A cache that the microservice does not close has
+its subscriptions taken off, and logged, by the connector's check after `OnShutdown`, as any manual subscription left
 active.
 
 The cache records the size of its local shard in the connector's `microbus_cache_elements` and

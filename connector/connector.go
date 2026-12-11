@@ -66,9 +66,9 @@ type Connector struct {
 
 	onStartup       service.StartupHandler
 	onShutdown      service.ShutdownHandler
-	lifetimeCtx     atomic.Pointer[context.Context]
+	lifetimeCtx     context.Context
 	lifetimeCancel  context.CancelFunc
-	runtimeCtx      atomic.Pointer[context.Context]
+	runtimeCtx      context.Context
 	runtimeCancel   context.CancelFunc
 	lifetimeOps     atomic.Int32
 	runtimeOps      atomic.Int32
@@ -140,7 +140,7 @@ type Connector struct {
 
 	resourcesFS fs.FS
 
-	distribCacheNames map[string]bool // The lowercase names of the distributed caches created since startup
+	distribCacheNames map[string]bool // The lowercase names of the distributed caches created
 	distribCacheLock  sync.Mutex
 	stringBundle      map[string]map[string]string
 
@@ -174,6 +174,8 @@ func NewConnector() *Connector {
 		responseDefrags:   newDefragCache[*httpx.DefragResponse](),
 		maxFragmentSize:   1 << 20, // 1MB
 	}
+	c.lifetimeCtx, c.lifetimeCancel = context.WithCancel(context.Background())
+	c.runtimeCtx, c.runtimeCancel = context.WithCancel(c.lifetimeCtx)
 	c.underTestName, c.underTest = utils.Testing()
 	c.seams = seamster.New(c.underTest)
 	c.actorKeys = keystore.New(c.fetchActorKeys, c.goLifetime, keystore.FetchTimeout(c.jwksFetchTimeout))

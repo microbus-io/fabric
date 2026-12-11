@@ -12,18 +12,18 @@ A connector starts up once. `Startup` runs only from `notStarted`. A startup tha
 which `Shutdown` takes the connector to `shutDown`, and one that fails ends in `shutDown` itself, so a connector that
 started, or failed to, cannot start again: a process that fails to start exits, and its platform starts a new one.
 Restarting a connector in place would run `OnStartup` on a microservice whose goroutines and callbacks from the previous
-lifetime may still be running, and each piece of state that outlives a lifetime would need a fence against them. The
-application does not retry a failed startup either ("A failed startup is not retried" in the application's notes).
+lifetime may still be running, and each piece of state that outlives a lifetime would need a fence against them. No
+state is fenced that way, in the connector or in the core microservices, so relaxing the phase check would not bring a
+restart in place back. The application does not retry a failed startup either ("A failed startup is not retried" in the
+application's notes).
 
 `Shutdown` runs only from `startedUp`. While the connector is starting up, it returns an error rather than interrupt
 the startup: the caller waits for `Startup` to return, or cancels its context, which fails it. The startup's own
 cleanup after a failure moves the phase to `shuttingDown` itself and runs the same steps (`shutdown`).
 
-The lifetime context is the exception. `Startup` creates it once the transport connects, yet `Lifetime()` is also read
-on goroutines that the phase guard does not order against that, such as response handling, which `lifetimeOps` does not
-count. It is therefore held in an `atomic.Pointer`. The cancel function stays a plain
-field, because only `Startup` and `Shutdown` touch it. The runtime context, which `Startup` creates with it, is held the
-same way.
+The lifetime and runtime contexts are created with the connector rather than by `Startup`, so that they need no
+guard either: `Lifetime()` is read on goroutines that the phase guard does not order against `Startup`, such as
+response handling. A startup that fails before it sets anything up cancels them.
 
 `captureInitErr` exists to defer pre-start errors. Callers can chain `Init(...)` and similar setup without checking
 each error; the *first* init error is stashed and re-raised by `Startup`, which fails. Only calls made while the
@@ -58,12 +58,10 @@ before `OnStartup`, rather than when going live, so that two calls cannot both r
 `ActivateSubscription` takes several names so that a group of subscriptions waits once for NATS to confirm them all,
 as the startup batch does. The wait is best effort (see "Multicast known-responders cache").
 
-The lifetime context is created right after the transport connects, before `OnStartup`, so that the long-lived
-goroutines launched from `OnStartup` can be rooted in it. It stays valid through `OnShutdown`. The runtime context is
-created with it, as its child, and shutdown cancels it before `OnShutdown`. Tickers start as the connector is marked
-started, under the tickers' lock, which `Shutdown` takes to stop them. A `Shutdown` therefore either finds the connector
-still starting up, and returns its error, or finds every ticker running: marked started before the tickers started, a
-connector could be shut down while they were starting, and leave behind a ticker that fires after its teardown.
+Tickers start as the connector is marked started, under the tickers' lock, which `Shutdown` takes to stop them. A
+`Shutdown` therefore either finds the connector still starting up, and returns its error, or finds every ticker running:
+marked started before the tickers started, a connector could be shut down while they were starting, and leave behind a
+ticker that fires after its teardown.
 
 ### Manual subscriptions
 
@@ -110,7 +108,7 @@ cache pays nothing for it, neither its subscriptions nor a join of its peers. A 
 with subscriptions of its own, rather than routing several caches through shared subscriptions by name.
 
 `dlru` derives a cache's route and subscription names from its name. The subscription names capitalize the name's
-first letter, so `NewDistribCache` uses a name once per startup regardless of case, which only the connector, knowing
+first letter, so `NewDistribCache` uses a name once regardless of case, which only the connector, knowing
 the microservice's other caches, can check.
 
 `maxMemory` and `maxAge` have no default: a size is a choice about the data, which a default would hide. Zero or less
@@ -407,8 +405,7 @@ Ignoring the announcement without the local invalidation would be wrong: a set t
 subscribed lacks itself, so a multicast on it could complete before its own reply arrived.
 
 The generation is per host, not connector-wide, so that an invalidation fences only the multicasts to its hosts, and
-a multicast to an unrelated host still caches its responders. A clear of the whole cache, as in `Startup`, advances
-a generation shared by all hosts.
+a multicast to an unrelated host still caches its responders.
 
 Hosts are keyed by their encoded destination segment (`knownRespondersHostKey`, lowercased then escaped exactly as
 `subjectOf` does), both for generations and when `invalidateKnownRespondersCache` matches cached subjects, because
@@ -963,7 +960,7 @@ succeeds, also when the refresh's revision is rejected. The refresh reports each
 each skipped one in a single error with status `500` that names the hostname and instance ID in its message, since the
 dirty set is per replica and the message is what reaches the logs, and a callback's own `404` must not pass for an ack
 timeout. `microbus_config_rejections` counts the rejections by config, and `microbus_config_pending_callbacks` is the
-dirty set's size. `Startup` clears the dirty set, since `OnStartup` applies every value.
+dirty set's size.
 
 One refresh runs at a time, behind `refreshLock`, a channel of capacity one held from the fetch through the callbacks,
 so the commits and callbacks of two refreshes do not interleave and a callback never runs twice at once. A refresh
@@ -974,7 +971,7 @@ a stuck callback could not hold back later commits, was considered and dropped: 
 microservice's refresh, and a stuck callback holds back only the refreshes of its own microservice, each of which
 reports it.
 
-A refresh is live while the runtime context it began under is not done. Once it is not, the refresh commits nothing, and
+A refresh is live while the runtime context is not done. Once it is not, the refresh commits nothing, and
 the callbacks it has not called yet are skipped and reported. A refresh is a request on an automatic control
 subscription, so shutdown drains it with the other requests and cancels it before `OnShutdown`, and a config callback
 does not overlap `OnShutdown`, within the bound of that drain.
@@ -1002,11 +999,11 @@ a sample of `microbus_callback_duration_seconds` named after its metric, with th
 is simply called again at the next collection: unlike a config callback, it applies nothing, so there is no state to
 keep between collections.
 
-### Metric definitions outlive a lifetime, their instruments do not
+### The framework's metrics are defined at construction
 
-Metrics are defined once, at construction, since a microservice defines its own in `NewIntermediate`. Instruments are
-bound to the meter provider, which `termMeter` shuts down, so it clears them, and a record caches one only if the
-provider has not changed since it read the meter.
+`NewConnector` defines the framework's metrics, before a microservice defines its own in `NewIntermediate`, so a
+microservice's metric under a framework name is an init error that fails its startup, rather than replacing the
+framework's.
 
 ### Config files are read as the configurator reads them
 

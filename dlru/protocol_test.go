@@ -410,8 +410,8 @@ func TestDLRU_SurvivorKeepsItsKeys(t *testing.T) {
 	assert.Equal(owned, alphaCache.LocalCache().Len())
 }
 
-// TestDLRU_StaleGoodbyeIgnored checks that a goodbye delayed past a restart of the same connector, which names an
-// earlier attempt, does not remove the cache that replaced it.
+// TestDLRU_StaleGoodbyeIgnored checks that a goodbye delayed past the creation of a new cache under the same name on the
+// same connector, which names an earlier attempt, does not remove the cache that replaced it.
 func TestDLRU_StaleGoodbyeIgnored(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

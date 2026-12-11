@@ -133,8 +133,6 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 	svc.mux.Lock()
 	svc.retryCtx, svc.retryCancel = context.WithCancel(svc.Lifetime())
-	svc.retrying = false
-	svc.retryDone = nil
 	svc.listeners = map[int]*httpListener{}
 	svc.retiring = map[*http.Server]context.CancelFunc{}
 	err = svc.applyHTTPServers(ctx)
@@ -189,7 +187,6 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		case <-ctx.Done():
 		}
 	}
-	svc.certsDone = nil
 	if err != nil {
 		return errors.Trace(err)
 	}

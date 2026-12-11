@@ -74,9 +74,7 @@ of the background retry, so the port starts with the new certificate at once rat
 (`TestHTTPIngress_TLSPortAddedByConfigChange`, `TestHTTPIngress_TLSPortStartedByRetry`). `OnShutdown` cancels the
 retries and the store's `Watch`, stops the servers, and only then waits for those goroutines, for as long as its context
 allows, since a scan observes the cancellation only once it completes and a stalled read of a network filesystem would
-otherwise keep a listener accepting connections. Each closes a channel of its own when it returns, rather than signal a
-`WaitGroup` that the next startup reuses: a wait that timed out may still be waiting when the microservice restarts in
-place, and adding to a `WaitGroup` that is being waited on can panic.
+otherwise keep a listener accepting connections.
 
 ### Two port states, with redirect derived rather than declared
 

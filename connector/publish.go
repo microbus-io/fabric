@@ -764,8 +764,8 @@ func (c *Connector) storeKnownResponders(
 }
 
 // evictKnownResponders runs an eviction from the known-responders cache and then advances the generation of the
-// hosts, identified by their [knownRespondersHostKey], or of all hosts if none are indicated, so that no multicast
-// that may have read the evicted entries can store its responders afterwards.
+// hosts, identified by their [knownRespondersHostKey], so that no multicast that may have read the evicted entries can
+// store its responders afterwards.
 func (c *Connector) evictKnownResponders(hostKeys []string, evict func()) {
 	c.knownRespondersLock.Lock()
 	defer c.knownRespondersLock.Unlock()
@@ -789,13 +789,8 @@ func (c *Connector) evictKnownRespondersWithout(subject string, hostKey string, 
 }
 
 // advanceKnownRespondersGenerations advances the generation of the hosts, identified by their
-// [knownRespondersHostKey], or of all hosts if none are indicated. The caller must hold the known-responders lock.
+// [knownRespondersHostKey]. The caller must hold the known-responders lock.
 func (c *Connector) advanceKnownRespondersGenerations(hostKeys []string) {
-	if len(hostKeys) == 0 {
-		c.knownRespondersEpoch++
-		c.knownRespondersHostEpochs = nil
-		return
-	}
 	if c.knownRespondersHostEpochs == nil {
 		c.knownRespondersHostEpochs = map[string]uint64{}
 	}

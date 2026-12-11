@@ -13,17 +13,16 @@ closed.
 
 ### A retired client closes every connection it dialed
 
-Each lifetime builds a client of its own, on a transport cloned from Go's default, so that its pooling and timeouts are
-Go's and the transport is the egress's to extend with the dial guard and the proxy check. It sets no `Client.Timeout`:
-a request is bounded by its caller's deadline, which `MakeRequest` attaches.
+`OnStartup` builds the client, on a transport cloned from Go's default, so that its pooling and timeouts are Go's and
+the transport is the egress's to extend with the dial guard and the proxy check. It sets no `Client.Timeout`: a request
+is bounded by its caller's deadline, which `MakeRequest` attaches.
 
 The connector drains the handlers in flight, and cancels those that outlast the drain, before it calls `OnShutdown`. A
 canceled request's connection can still be busy when `OnShutdown` runs, and a handler that ignores the cancellation can
-outlive the drain, so that a restart builds a new client while the old transport still holds connections. Closing the
-idle connections when the shutdown hook runs, or when each request completes, does not bound this. Go's HTTP/2 transport
-closes only the connections that are idle at the moment of the call, and when a request is canceled `Do` returns before
-the transport resets and forgets the stream, so the connection is still busy when the caller looks and becomes idle
-later with nothing to close it.
+outlive the drain and `OnShutdown` too. Closing the idle connections when the shutdown hook runs, or when each request
+completes, does not bound this. Go's HTTP/2 transport closes only the connections that are idle at the moment of the
+call, and when a request is canceled `Do` returns before the transport resets and forgets the stream, so the connection
+is still busy when the caller looks and becomes idle later with nothing to close it.
 
 The client therefore owns its connections rather than inferring their state. It wraps the transport's dialer to
 track every connection it dials, and counts the requests in flight between `acquire` and `release`. `OnShutdown`
@@ -39,10 +38,6 @@ it would let a handler accepted before shutdown acquire the client in between an
 to be closed, failing its response part way. A request that acquires the client meanwhile waits for the close to finish,
 and finds only live connections or dials new ones. The tracked connections are the raw dialed sockets, with TLS layered
 above them, so closing them under the lock does not block on the network.
-
-The client lives in an atomic pointer, and each request acquires and releases the client it loaded. A request that is
-still running when its client is retired therefore releases the retired client, whose connections it
-closes as the last request, and leaves the new client's pool alone.
 
 ### Compressed responses are decoded
 

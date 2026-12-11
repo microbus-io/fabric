@@ -657,7 +657,7 @@ func TestHttpegress_RefusedDestinationIsForbidden(t *testing.T) { // MARKER: Mak
 	app.RunInTest(t)
 
 	// Replace the client with the one an internet-reachable deployment uses
-	svc.client.Store(newEgressClient(newEgressTransport(true, &httpproxy.Config{})))
+	svc.client = newEgressClient(newEgressTransport(true, &httpproxy.Config{}))
 
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -787,7 +787,7 @@ func TestHttpegress_ReleasesUpstreamConnections(t *testing.T) { // MARKER: MakeR
 	// Only the handler can release the upstream connection, because the context outlives the handler. A released
 	// connection is either closed or idle, and closing the idle connections then closes it upstream.
 	released := func() bool {
-		svc.client.Load().CloseIdleConnections()
+		svc.client.CloseIdleConnections()
 		return ts.openConns() == 0
 	}
 
@@ -887,7 +887,7 @@ func TestHttpegress_RetiresTransportOnShutdown(t *testing.T) { // MARKER: MakeRe
 	case <-time.After(10 * time.Second):
 		t.Fatal("request did not reach upstream")
 	}
-	retiring := svc.client.Load()
+	retiring := svc.client
 	shutDown := make(chan error, 1)
 	go func() {
 		shutDown <- svc.Shutdown(ctx)
@@ -982,7 +982,7 @@ func TestHttpegress_RetiresHTTP2Connections(t *testing.T) { // MARKER: MakeReque
 	app.RunInTest(t)
 
 	// Replace the client with one that trusts the upstream's certificate
-	svc.client.Store(newEgressClient(ts.Client().Transport.(*http.Transport).Clone()))
+	svc.client = newEgressClient(ts.Client().Transport.(*http.Transport).Clone())
 
 	// Cancel the only request after the client is retired
 	reqCtx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -997,7 +997,7 @@ func TestHttpegress_RetiresHTTP2Connections(t *testing.T) { // MARKER: MakeReque
 	case <-time.After(10 * time.Second):
 		t.Fatal("request did not reach upstream")
 	}
-	retiring := svc.client.Load()
+	retiring := svc.client
 	err := svc.Shutdown(ctx)
 	assert.NoError(err)
 	assert.Equal(1, ts.openConns())

@@ -43,14 +43,14 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	// HINT: Add member variables here
-	client         atomic.Pointer[egressClient]
+	client         *egressClient
 	respMemoryUsed atomic.Int64
 }
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	// A client shared by every request of this lifetime. PROD and LAB refuse non-public destinations; LOCAL and
-	// TESTING allow all of them.
+	// A client shared by every request. PROD and LAB refuse non-public destinations; LOCAL and TESTING allow all of
+	// them.
 	guarded := svc.Deployment() == connector.PROD || svc.Deployment() == connector.LAB
 	proxy := httpproxy.FromEnvironment()
 	if guarded {
@@ -65,15 +65,14 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 			)
 		}
 	}
-	svc.client.Store(newEgressClient(newEgressTransport(guarded, proxy)))
+	svc.client = newEgressClient(newEgressTransport(guarded, proxy))
 	return nil
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
-	client := svc.client.Load()
-	if client != nil {
-		client.retire()
+	if svc.client != nil {
+		svc.client.retire()
 	}
 	return nil
 }
@@ -114,10 +113,9 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	)
 	defer span.End()
 
-	client := svc.client.Load()
-	client.acquire()
-	defer client.release()
-	resp, err := client.Do(req)
+	svc.client.acquire()
+	defer svc.client.release()
+	resp, err := svc.client.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
 		err = svc.writeResponse(w, resp, decode)

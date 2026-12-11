@@ -46,8 +46,8 @@ const (
 // replica does not act on a message or an answer of a later version.
 const protocolVersion = 2
 
-// lastAttempt numbers the announces of every cache in the process. A connector ID is reused only when the same
-// connector restarts, in the same process, so a later announce under an ID always carries a higher attempt.
+// lastAttempt numbers the announces of every cache in the process, so that a later announce under a replica ID always
+// carries a higher attempt, including that of a cache created again under the same name on the same connector.
 var lastAttempt atomic.Uint64
 
 // nextAttempt returns a new attempt number, higher than any returned before in this process.

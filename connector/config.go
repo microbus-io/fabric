@@ -209,15 +209,14 @@ func (c *Connector) logConfigs(ctx context.Context) {
 
 // refreshConfig fetches the values of the config properties, validates every one of them before it commits any, and,
 // when callback is true, calls the callbacks of the configs that changed and of those whose callback failed before.
-// One refresh runs at a time. A refresh is live while the runtime context it began under is not done, and once it is
-// not, the refresh commits nothing and calls no further callback.
+// One refresh runs at a time. A refresh is live while the runtime context is not done, and once it is not, the
+// refresh commits nothing and calls no further callback.
 func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error) {
 	if !c.isPhase(startedUp, startingUp) {
 		return errors.New("not started")
 	}
-	runtimeCtx := c.runtime()
 	live := func() bool {
-		return runtimeCtx.Err() == nil
+		return c.runtimeCtx.Err() == nil
 	}
 
 	// Run one refresh at a time
@@ -241,13 +240,6 @@ func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error
 	if !live() {
 		return errors.New("not started")
 	}
-	if !callback {
-		// The startup applies every value, so no callback is pending
-		c.configLock.Lock()
-		clear(c.configDirty)
-		c.configLock.Unlock()
-	}
-
 	fetchedValues, err := c.fetchConfigValues(ctx)
 	if err != nil {
 		return errors.Trace(err)
