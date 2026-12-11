@@ -28,7 +28,7 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockOnChangedPort        func(ctx context.Context) (err error) // MARKER: Port
+	mockOnChangedPorts       func(ctx context.Context) (err error) // MARKER: Ports
 	mockOnChangedEnabled     func(ctx context.Context) (err error) // MARKER: Enabled
 	mockOnChangedMaxSize     func(ctx context.Context) (err error) // MARKER: MaxSize
 	mockOnChangedMaxClients  func(ctx context.Context) (err error) // MARKER: MaxClients
@@ -57,16 +57,16 @@ func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
 	return nil
 }
 
-// MockOnChangedPort sets up a mock handler for OnChangedPort.
-func (svc *Mock) MockOnChangedPort(handler func(ctx context.Context) (err error)) *Mock { // MARKER: Port
-	svc.mockOnChangedPort = handler
+// MockOnChangedPorts sets up a mock handler for OnChangedPorts.
+func (svc *Mock) MockOnChangedPorts(handler func(ctx context.Context) (err error)) *Mock { // MARKER: Ports
+	svc.mockOnChangedPorts = handler
 	return svc
 }
 
-// OnChangedPort executes the mock handler.
-func (svc *Mock) OnChangedPort(ctx context.Context) (err error) { // MARKER: Port
-	if svc.mockOnChangedPort != nil {
-		err = svc.mockOnChangedPort(ctx)
+// OnChangedPorts executes the mock handler.
+func (svc *Mock) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
+	if svc.mockOnChangedPorts != nil {
+		err = svc.mockOnChangedPorts(ctx)
 	}
 	return errors.Trace(err)
 }

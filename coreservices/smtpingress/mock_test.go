@@ -43,16 +43,16 @@ func TestSmtpingress_Mock(t *testing.T) {
 	_local.app.Add(_local.mock, _local.tester)
 	_local.app.RunInTest(t)
 
-	t.Run("on_changed_port", func(t *testing.T) { // MARKER: Port
+	t.Run("on_changed_ports", func(t *testing.T) { // MARKER: Ports
 		_sublocal := struct {
 			assert *testarossa.Asserter
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockOnChangedPort(func(ctx context.Context) (err error) {
+		_local.mock.MockOnChangedPorts(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _local.mock.OnChangedPort(ctx)
+		err := _local.mock.OnChangedPorts(ctx)
 		_sublocal.assert.NoError(err)
 	})
 

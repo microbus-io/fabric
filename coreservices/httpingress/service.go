@@ -28,7 +28,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,7 +42,6 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
-	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
@@ -215,10 +213,9 @@ func (svc *Service) Middleware() *middleware.Chain {
 /*
 OnChangedPorts is called when the Ports config property changes.
 
-Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be followed by a "tls"
-marker, and no other, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed certificates; a bare port
-enables TLS only when a pair of certificate files named for it is present, {port}-cert.pem and {port}-key.pem, or the
-legacy httpingress-{port}-cert.pem and httpingress-{port}-key.pem. Port 80 is always plaintext.
+Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
+followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
+not start without one; a port without it is plain HTTP. Port 80 is always plaintext.
 */
 func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
 	return svc.updateHTTPServers(ctx)
@@ -262,15 +259,15 @@ func (svc *Service) updateHTTPServers(ctx context.Context) (err error) {
 // unchanged keeps running, the others are retired, and the missing ones are started. A port that cannot be listened
 // on does not prevent the other ports from starting. svc.mux must be held.
 func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
-	specs, err := parsePorts(svc.Ports())
+	entries, err := svc.Ports().Entries()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	desired := make(map[int]listenerSpec, len(specs))
-	for _, s := range specs {
-		desired[s.port] = listenerSpec{
-			port:              s.port,
-			tls:               s.tls,
+	desired := make(map[int]listenerSpec, len(entries))
+	for _, e := range entries {
+		desired[e.Port] = listenerSpec{
+			port:              e.Port,
+			tls:               e.TLS,
 			readHeaderTimeout: svc.ReadHeaderTimeout(),
 			readTimeout:       svc.ReadTimeout(),
 			writeTimeout:      svc.WriteTimeout(),
@@ -318,6 +315,16 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 		ErrorLog:          newHTTPLogger(svc),
 	}
 	if spec.tls {
+		// A TLS port with no certificate to serve does not start, rather than fail every handshake
+		if !svc.certs.Serves(spec.port) {
+			err = errors.New("no TLS certificate for port %d", spec.port)
+			svc.LogError(ctx, "Starting HTTP listener",
+				"error", err,
+				"port", spec.port,
+				"secure", spec.tls,
+			)
+			return nil, err
+		}
 		httpServer.TLSConfig = &tls.Config{
 			GetCertificate: svc.certs.GetCertificate(spec.port),
 		}
@@ -498,47 +505,6 @@ func drainHTTPServer(ctx context.Context, server *http.Server) (graceful bool, e
 		return true, nil
 	}
 	return true, errors.Trace(err)
-}
-
-// portSpec is a single parsed entry of the Ports config.
-type portSpec struct {
-	port int
-	tls  bool
-}
-
-// portCertExists reports whether {prefix}{port}-cert.pem and -key.pem both exist in the working directory. A file
-// that cannot be checked counts as present, so that TLS is not dropped quietly. It backs the bare-port TLS
-// auto-detection in parsePorts.
-func portCertExists(port, prefix string) bool {
-	for _, name := range []string{prefix + port + "-cert.pem", prefix + port + "-key.pem"} {
-		_, err := os.Stat(name)
-		if errors.Is(err, os.ErrNotExist) {
-			return false
-		}
-	}
-	return true
-}
-
-// parsePorts parses the Ports config, and decides which ports terminate TLS: a port marked "tls", or a bare port
-// whose port-named cert and key pair is present. Port 80 is always plaintext.
-func parsePorts(value httpingressapi.PortsStr) (specs []portSpec, err error) {
-	entries, err := value.Entries()
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	for _, entry := range entries {
-		secure := entry.TLS
-		if !secure && entry.Port != 80 {
-			// Bare port: TLS iff a port-named cert and key pair is present, named after the port as written. Mirrors
-			// the httpx.CertStore convention and accepts both the new "{port}-..." form and the legacy
-			// "httpingress-{port}-..." form for backward compatibility.
-			for _, port := range entry.Written {
-				secure = secure || portCertExists(port, "") || portCertExists(port, "httpingress-")
-			}
-		}
-		specs = append(specs, portSpec{port: entry.Port, tls: secure})
-	}
-	return specs, nil
 }
 
 // ServeHTTP forwards incoming HTTP requests to the appropriate microservice.

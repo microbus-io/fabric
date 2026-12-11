@@ -22,6 +22,8 @@ import (
 	"context"
 	"strconv"
 
+	"github.com/microbus-io/dv8"
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/resources"
@@ -39,7 +41,7 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	OnChangedPort(ctx context.Context) (err error)        // MARKER: Port
+	OnChangedPorts(ctx context.Context) (err error)       // MARKER: Ports
 	OnChangedEnabled(ctx context.Context) (err error)     // MARKER: Enabled
 	OnChangedMaxSize(ctx context.Context) (err error)     // MARKER: MaxSize
 	OnChangedMaxClients(ctx context.Context) (err error)  // MARKER: MaxClients
@@ -80,12 +82,17 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 
-	svc.DefineConfig( // MARKER: Port
-		smtpingressapi.Port.Name,
-		cfg.Description(`Port is the TCP port to listen to.`),
+	svc.DefineConfig( // MARKER: Ports
+		smtpingressapi.Ports.Name,
+		cfg.Description(`Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
+" tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
+one. Defaults to 25.`),
 		cfg.DefaultValue(`25`),
-		cfg.Validation(`int [1,65535]`),
-		cfg.OnChanged(svc.OnChangedPort),
+		cfg.OnChanged(svc.OnChangedPorts),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := smtpingressapi.PortsStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
 	)
 	svc.DefineConfig( // MARKER: Enabled
 		smtpingressapi.Enabled.Name,
@@ -103,7 +110,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	)
 	svc.DefineConfig( // MARKER: MaxClients
 		smtpingressapi.MaxClients.Name,
-		cfg.Description(`MaxClients controls how many client connections can be opened in parallel. Defaults to 128.`),
+		cfg.Description(`MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
+to 128.`),
 		cfg.DefaultValue(`128`),
 		cfg.Validation(`int [1,1024]`),
 		cfg.OnChanged(svc.OnChangedMaxClients),
@@ -127,16 +135,16 @@ in what remains of it is refused with a transient 452, which its sender retries 
 	return svc
 }
 
-// Port is the TCP port to listen to.
-func (svc *Intermediate) Port() (value int) { // MARKER: Port
-	_val := svc.Config(smtpingressapi.Port.Name)
-	_i, _ := strconv.ParseInt(_val, 10, 64)
-	return int(_i)
+// Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
+// " tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
+// one. Defaults to 25.
+func (svc *Intermediate) Ports() (value smtpingressapi.PortsStr) { // MARKER: Ports
+	return smtpingressapi.PortsStr(svc.Config(smtpingressapi.Ports.Name))
 }
 
-// SetPort sets the value of the configuration property.
-func (svc *Intermediate) SetPort(value int) (err error) { // MARKER: Port
-	return svc.SetConfig(smtpingressapi.Port.Name, strconv.Itoa(value))
+// SetPorts sets the value of the configuration property.
+func (svc *Intermediate) SetPorts(value smtpingressapi.PortsStr) (err error) { // MARKER: Ports
+	return svc.SetConfig(smtpingressapi.Ports.Name, string(value))
 }
 
 // Enabled determines whether the email server is started.
@@ -163,7 +171,8 @@ func (svc *Intermediate) SetMaxSize(value int) (err error) { // MARKER: MaxSize
 	return svc.SetConfig(smtpingressapi.MaxSize.Name, strconv.Itoa(value))
 }
 
-// MaxClients controls how many client connections can be opened in parallel. Defaults to 128.
+// MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
+// to 128.
 func (svc *Intermediate) MaxClients() (value int) { // MARKER: MaxClients
 	_val := svc.Config(smtpingressapi.MaxClients.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

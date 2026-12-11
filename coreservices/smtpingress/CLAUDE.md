@@ -12,18 +12,21 @@ registry, so two SMTP ingresses in one process handed their mail to whichever re
 replies also raced on first use. go-smtp releases regularly and has none of these shapes: the microservice opens the
 listener, each server has its own backend, and replies are written per connection.
 
-### The microservice opens the listener
+### The microservice opens the listeners
 
-`startServer` listens on the port itself and hands the listener to `Server.Serve`, so a port in use is an error of
-`net.Listen`, returned from `OnStartup` or from the config callback that changed the port, and the process lives on
-(`TestSMTPIngress_PortInUseAtStartup`, `TestSMTPIngress_OnChangedPort`). `Serve` runs on a goroutine of its own rather
-than one launched with `svc.Go`, which shutdown drains and cancels before `OnShutdown`, while the server must accept
-mail until `OnShutdown` stops it. `stopServer` waits for that goroutine.
+`Ports` lists the ports, in the HTTP ingress's syntax, and each gets a go-smtp server of its own. `startServer` listens
+on each port itself and hands the listener to `Server.Serve`, so a port in use is an error of `net.Listen`, returned
+from `OnStartup` or from the config callback that changed the ports, and the process lives on
+(`TestSMTPIngress_PortInUseAtStartup`, `TestSMTPIngress_OnChangedPorts`). A port that cannot start does not keep the
+others from starting. `Serve` runs on a goroutine of its own rather than one launched with `svc.Go`, which shutdown
+drains and cancels before `OnShutdown`, while the server must accept mail until `OnShutdown` stops it. `stopServer`
+waits for those goroutines.
 
-`MaxClients` wraps the listener in `netutil.LimitListener`: a connection beyond the limit waits in the listen backlog
-until one closes, rather than being refused, much as go-guerrilla's client pool held it after accepting it. `Workers`
-limits the messages processed at once with a channel of that size per server, so a slow `OnIncomingEmail` handler
-holds back the parsing of more messages, not their reception. A message takes at most 100 recipients
+The limits are the microservice's, whatever the number of ports. `MaxClients` is divided evenly among the ports, each
+listener wrapped in `netutil.LimitListener` with its share: a connection beyond it waits in the listen backlog until
+one closes, rather than being refused. `Workers` limits the messages processed at once, and `MemoryLimit` the memory
+they hold, with one budget shared by every port, so a slow `OnIncomingEmail` handler holds back the parsing of more
+messages, not their reception. A message takes at most 100 recipients
 (`MaxRecipients`, the minimum RFC 5321 asks a server to accept, and go-guerrilla's limit), since the session and
 go-smtp hold every recipient in memory, and the read deadline resets with each command.
 
@@ -129,20 +132,11 @@ otherwise hold up the shutdown. The watch closes a channel of its own when it re
 that the next startup reuses: a wait that timed out may still be waiting when the microservice restarts in place, and
 adding to a `WaitGroup` that is being waited on can panic.
 
-Whether `STARTTLS` is offered at all is decided when the server starts, since go-smtp advertises it whenever the
-server has a TLS config. It is offered when a pair named for the port is present, `{port}-cert.pem` and
-`{port}-key.pem`, or the legacy `smtpingress-{port}-cert.pem` and `smtpingress-{port}-key.pem`, whose token the store
-reads as the port, as the HTTP ingress decides for a bare port. A server-wide `cert.pem` alone does not turn it on, so a
-deployment whose only certificate is for the HTTP ingress does not start offering `STARTTLS` on mail. A pair added
-later takes effect at the next restart of the server, which refreshes the store before it takes `mux`, so that the
-pair is in the store's index rather than waiting for the next poll.
-
-Only a missing file counts as no pair. A file that cannot be checked, such as for a permission denied, counts as
-present, so `STARTTLS` is offered and its handshakes fail, with the store's warning naming the file. The tradeoff is
-that the problem shows only in those failed handshakes and the log, not in the startup: failing the start was built and
-removed, since it added an error path to every restart for a misconfiguration that the store already reports, and
-treating the file as absent would quietly serve mail without `STARTTLS`. A pair that is present but does not load is
-likewise skipped by the store with a warning.
+A port offers `STARTTLS` only when `Ports` marks it `tls`, since go-smtp advertises it whenever the server has a TLS
+config. A `tls` port that the store holds no certificate for (`CertStore.Serves`) does not start, rather than
+advertise `STARTTLS` and fail every handshake (`TestSMTPIngress_TLSPortWithoutCertificate`). The ingress reads no
+certificate file names itself; the naming convention belongs to the store. A certificate added later is served by the
+next restart of the server, which refreshes the store before it takes `mux`, rather than at the next poll.
 
 ### Replies say whether to retry, never why
 

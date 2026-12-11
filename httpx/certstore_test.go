@@ -176,6 +176,24 @@ func TestHttpx_CertStorePortDefaultFallback(t *testing.T) {
 	assert.NoError(err)
 }
 
+func TestHttpx_CertStoreServes(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+
+	// A store without certificates serves no port, loaded or not
+	cs := NewCertStore(dir, nil)
+	assert.False(cs.Serves(443))
+	cs.Load(context.Background())
+	assert.False(cs.Serves(443))
+
+	// A certificate serves any port that a handshake names it on, by its SAN
+	writeTokenCert(t, dir, "443", time.Now().Add(-time.Hour), "app.example.com")
+	cs.Load(context.Background())
+	assert.True(cs.Serves(443))
+	assert.True(cs.Serves(8443))
+}
+
 func TestHttpx_CertStoreServerDefaultFallback(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

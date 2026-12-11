@@ -30,6 +30,7 @@ import (
 
 	"github.com/emersion/go-smtp"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
 	"github.com/microbus-io/fabric/httpx"
 	"golang.org/x/net/netutil"
 )
@@ -49,11 +50,10 @@ The SMTP ingress microservice listens for incoming emails and fires correspondin
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
-	server   *smtp.Server
-	listener *trackingListener
-	serving  sync.WaitGroup
-	stopped  bool
-	mux      sync.Mutex
+	servers []*smtpServer
+	serving sync.WaitGroup
+	stopped bool
+	mux     sync.Mutex
 
 	certs       *httpx.CertStore
 	certsCancel context.CancelFunc
@@ -102,28 +102,68 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	return nil
 }
 
-// startServer listens on the port and starts serving SMTP on it, unless the server is disabled. svc.mux must be held.
+// smtpServer is the SMTP server of one port.
+type smtpServer struct {
+	server   *smtp.Server
+	listener *trackingListener
+}
+
+// startServer listens on the ports and starts serving SMTP on them, unless the server is disabled. A port that cannot
+// start does not keep the others from starting. svc.mux must be held.
 func (svc *Service) startServer(_ context.Context) (err error) {
 	if !svc.Enabled() {
 		return nil
 	}
-	port := svc.Port()
-	listener, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	entries, err := svc.Ports().Entries()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	maxSize := int64(svc.MaxSize()) << 20
+	if len(entries) == 0 {
+		return nil
+	}
 	domain, err := os.Hostname()
 	if err != nil || domain == "" {
 		domain = "localhost"
 	}
-	be := &backend{
-		svc:      svc,
-		domain:   domain,
-		port:     strconv.Itoa(port),
-		maxSize:  maxSize,
+	shared := &limits{
 		workers:  make(chan struct{}, svc.Workers()),
 		memLimit: int64(svc.MemoryLimit()) << 20,
+	}
+	maxClients := max(1, svc.MaxClients()/len(entries))
+	var failures []error
+	for _, entry := range entries {
+		err := svc.startPort(entry, domain, maxClients, shared)
+		if err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// startPort listens on a port and starts serving SMTP on it, with STARTTLS if the port is marked "tls". svc.mux must
+// be held.
+func (svc *Service) startPort(entry smtpingressapi.PortEntry, domain string, maxClients int, shared *limits) error {
+	var tlsConfig *tls.Config
+	if entry.TLS {
+		if !svc.certs.Serves(entry.Port) {
+			return errors.New("no TLS certificate for port %d", entry.Port)
+		}
+		tlsConfig = &tls.Config{
+			GetCertificate: svc.certs.GetCertificate(entry.Port),
+			MinVersion:     tls.VersionTLS12,
+		}
+	}
+	listener, err := net.Listen("tcp", ":"+strconv.Itoa(entry.Port))
+	if err != nil {
+		return errors.Trace(err)
+	}
+	maxSize := int64(svc.MaxSize()) << 20
+	be := &backend{
+		svc:     svc,
+		domain:  domain,
+		port:    strconv.Itoa(entry.Port),
+		maxSize: maxSize,
+		limits:  shared,
 	}
 	server := smtp.NewServer(be)
 	server.Domain = domain
@@ -133,19 +173,19 @@ func (svc *Service) startServer(_ context.Context) (err error) {
 	server.MaxRecipients = maxRecipients
 	server.ReadTimeout = connTimeout
 	server.WriteTimeout = connTimeout
-	server.TLSConfig = svc.tlsConfig(port)
+	server.TLSConfig = tlsConfig
 	server.ErrorLog = errorLog{svc: svc}
-	svc.server = server
-	svc.listener = &trackingListener{
-		Listener: netutil.LimitListener(listener, svc.MaxClients()),
+	tracking := &trackingListener{
+		Listener: netutil.LimitListener(listener, maxClients),
 		conns:    map[*trackedConn]bool{},
 	}
+	svc.servers = append(svc.servers, &smtpServer{server: server, listener: tracking})
 	svc.serving.Add(1)
 	go func() {
 		defer svc.serving.Done()
-		err := server.Serve(svc.listener)
+		err := server.Serve(tracking)
 		if err != nil && !errors.Is(err, net.ErrClosed) {
-			svc.LogError(svc.Lifetime(), "Serving SMTP", "error", err)
+			svc.LogError(svc.Lifetime(), "Serving SMTP", "error", err, "port", entry.Port)
 		}
 	}()
 	return nil
@@ -154,21 +194,20 @@ func (svc *Service) startServer(_ context.Context) (err error) {
 // stopServer stops accepting connections and closes every connection, including those of messages in progress,
 // whose senders retry them. svc.mux must be held.
 func (svc *Service) stopServer(_ context.Context) {
-	if svc.server == nil {
-		return
+	for _, s := range svc.servers {
+		s.listener.Close()
+		// Close the raw connections first, including those go-smtp accepted but had yet to register, so that closing
+		// a TLS connection does not wait to send its close_notify
+		s.listener.closeConns()
+		s.server.Close()
 	}
-	svc.listener.Close()
-	// Close the raw connections first, including those go-smtp accepted but had yet to register, so that closing a TLS
-	// connection does not wait to send its close_notify
-	svc.listener.closeConns()
-	svc.server.Close()
 	svc.serving.Wait()
-	svc.server = nil
-	svc.listener = nil
+	svc.servers = nil
 }
 
 // restartServer stops the server and starts it again with the current configs, unless the microservice has shut it
-// down. It refreshes the certificate store first, so that a pair added since the store's last check is served at once.
+// down. It refreshes the certificate store first, so that a certificate added since the store's last check is served
+// at once.
 func (svc *Service) restartServer(ctx context.Context) (err error) {
 	svc.certs.ReloadIfChanged(ctx)
 	svc.mux.Lock()
@@ -179,24 +218,6 @@ func (svc *Service) restartServer(ctx context.Context) (err error) {
 	svc.stopServer(ctx)
 	err = svc.startServer(ctx)
 	return errors.Trace(err)
-}
-
-// tlsConfig returns the TLS config that enables STARTTLS, with certificates from the certificate store, when a
-// certificate and key pair named for the port is in the working directory, or nil when there is none. A file that
-// cannot be checked counts as present, so that STARTTLS is not dropped quietly.
-func (svc *Service) tlsConfig(port int) *tls.Config {
-	p := strconv.Itoa(port)
-	for _, prefix := range []string{"", "smtpingress-"} {
-		_, certErr := os.Stat(prefix + p + "-cert.pem")
-		_, keyErr := os.Stat(prefix + p + "-key.pem")
-		if !errors.Is(certErr, os.ErrNotExist) && !errors.Is(keyErr, os.ErrNotExist) {
-			return &tls.Config{
-				GetCertificate: svc.certs.GetCertificate(port),
-				MinVersion:     tls.VersionTLS12,
-			}
-		}
-	}
-	return nil
 }
 
 // trackingListener wraps each connection it accepts in a trackedConn, and keeps those that are open.
@@ -276,16 +297,6 @@ func (l errorLog) Println(v ...any) {
 }
 
 /*
-OnChangedPort is called when the Port config property changes.
-
-Port is the TCP port to listen to.
-*/
-func (svc *Service) OnChangedPort(ctx context.Context) (err error) { // MARKER: Port
-	err = svc.restartServer(ctx)
-	return errors.Trace(err)
-}
-
-/*
 OnChangedEnabled is called when the Enabled config property changes.
 
 Enabled determines whether the email server is started.
@@ -308,7 +319,8 @@ func (svc *Service) OnChangedMaxSize(ctx context.Context) (err error) { // MARKE
 /*
 OnChangedMaxClients is called when the MaxClients config property changes.
 
-MaxClients controls how many client connections can be opened in parallel. Defaults to 128.
+MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
+to 128.
 */
 func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MARKER: MaxClients
 	err = svc.restartServer(ctx)
@@ -332,6 +344,18 @@ MemoryLimit is the memory capacity used to hold the messages being received, in 
 in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
 */
 func (svc *Service) OnChangedMemoryLimit(ctx context.Context) (err error) { // MARKER: MemoryLimit
+	err = svc.restartServer(ctx)
+	return errors.Trace(err)
+}
+
+/*
+OnChangedPorts is called when the Ports config property changes.
+
+Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
+" tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
+one. Defaults to 25.
+*/
+func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
 	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }

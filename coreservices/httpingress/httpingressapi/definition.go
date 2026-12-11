@@ -49,10 +49,9 @@ var TimeBudget = define.Config{ // MARKER: TimeBudget
 }
 
 /*
-Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be followed by a "tls"
-marker, and no other, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed certificates; a bare port
-enables TLS only when a pair of certificate files named for it is present, {port}-cert.pem and {port}-key.pem, or the
-legacy httpingress-{port}-cert.pem and httpingress-{port}-key.pem. Port 80 is always plaintext.
+Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
+followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
+not start without one; a port without it is plain HTTP. Port 80 is always plaintext.
 */
 var Ports = define.Config{ // MARKER: Ports
 	Name:     "Ports",

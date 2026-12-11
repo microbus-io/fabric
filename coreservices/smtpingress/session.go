@@ -55,23 +55,28 @@ var (
 
 // backend creates the sessions of one SMTP server.
 type backend struct {
-	svc      *Service
-	domain   string
-	port     string
-	maxSize  int64
-	workers  chan struct{}
-	memLimit int64        // The bytes of the messages being received that the server holds at most
-	memUsed  atomic.Int64 // The bytes of the messages being received that the server holds
+	svc     *Service
+	domain  string
+	port    string
+	maxSize int64
+	limits  *limits
+}
+
+// limits are shared by the servers of every port.
+type limits struct {
+	workers  chan struct{} // A slot for each message processed at once
+	memLimit int64         // The bytes of the messages being received that the servers hold at most
+	memUsed  atomic.Int64  // The bytes of the messages being received that the servers hold
 }
 
 // reserve takes bytes from the memory for the messages being received, and reports whether they fit.
-func (b *backend) reserve(n int64) bool {
+func (l *limits) reserve(n int64) bool {
 	for {
-		used := b.memUsed.Load()
-		if used+n > b.memLimit {
+		used := l.memUsed.Load()
+		if used+n > l.memLimit {
 			return false
 		}
-		if b.memUsed.CompareAndSwap(used, used+n) {
+		if l.memUsed.CompareAndSwap(used, used+n) {
 			return true
 		}
 	}
@@ -89,7 +94,7 @@ type budgetReader struct {
 func (br *budgetReader) Read(p []byte) (n int, err error) {
 	n, err = br.r.Read(p)
 	if n > 0 {
-		if !br.backend.reserve(int64(n)) {
+		if !br.backend.limits.reserve(int64(n)) {
 			return 0, replyInsufficientStorage
 		}
 		br.reserved += int64(n)
@@ -143,7 +148,7 @@ func (s *session) Mail(from string, opts *smtp.MailOptions) error {
 	if s.backend.maxSize == 0 {
 		return smtp.ErrDataTooLarge
 	}
-	if opts != nil && opts.Size > s.backend.memLimit-s.backend.memUsed.Load() {
+	if opts != nil && opts.Size > s.backend.limits.memLimit-s.backend.limits.memUsed.Load() {
 		// The declared size does not fit in what remains of the memory for messages being received
 		return replyInsufficientStorage
 	}
@@ -161,7 +166,7 @@ func (s *session) Rcpt(to string, opts *smtp.RcptOptions) error {
 func (s *session) Data(r io.Reader) error {
 	svc := s.backend.svc
 	br := &budgetReader{r: r, backend: s.backend}
-	defer func() { s.backend.memUsed.Add(-br.reserved) }()
+	defer func() { s.backend.limits.memUsed.Add(-br.reserved) }()
 	data, err := io.ReadAll(br)
 	if err != nil {
 		var smtpErr *smtp.SMTPError
@@ -180,11 +185,11 @@ func (s *session) Data(r io.Reader) error {
 
 	// Limit the messages processed at once
 	select {
-	case s.backend.workers <- struct{}{}:
+	case s.backend.limits.workers <- struct{}{}:
 	case <-svc.Lifetime().Done():
 		return replyTemporaryFailure
 	}
-	defer func() { <-s.backend.workers }()
+	defer func() { <-s.backend.limits.workers }()
 
 	// OpenTelemetry: create the root span
 	ctx, span := svc.StartSpan(svc.Lifetime(), ":"+s.backend.port, trc.Server())

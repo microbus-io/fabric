@@ -36,13 +36,16 @@ const Version = 187
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
 
-// Port is the TCP port to listen to.
-var Port = define.Config{ // MARKER: Port
-	Name:       "Port",
-	Value:      int(0),
-	Default:    "25",
-	Validation: "int [1,65535]",
-	Callback:   true,
+/*
+Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
+" tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
+one. Defaults to 25.
+*/
+var Ports = define.Config{ // MARKER: Ports
+	Name:     "Ports",
+	Value:    PortsStr(""),
+	Default:  "25",
+	Callback: true,
 }
 
 // Enabled determines whether the email server is started.
@@ -63,7 +66,8 @@ var MaxSize = define.Config{ // MARKER: MaxSize
 	Callback:   true,
 }
 
-// MaxClients controls how many client connections can be opened in parallel. Defaults to 128.
+// MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
+// to 128.
 var MaxClients = define.Config{ // MARKER: MaxClients
 	Name:       "MaxClients",
 	Value:      int(0),

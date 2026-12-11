@@ -349,8 +349,8 @@ already exist. The cost is a read of the tracked files, a few kilobytes each, pe
 A completed rotation is picked up within the interval plus the time to read the files. Certificates are renewed
 weeks before they expire, so a minute costs nothing there. Withdrawal takes as long: a certificate whose files or
 directory are removed, because its key leaked for instance, keeps serving for up to the interval. A program that holds
-its own store can call `ReloadIfChanged` for an immediate reload. The built-in HTTP ingress keeps its store private,
-so its immediate path is a restart.
+its own store can call `ReloadIfChanged` for an immediate reload, as the HTTP and SMTP ingresses do before they apply
+a config change to their ports.
 
 While something is wrong, the next check comes sooner. Two statuses decide it, kept apart. A skipped pair belongs to the
 snapshot an index was built from, so the published index records it and never changes after publication; it lasts until

@@ -1073,22 +1073,18 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 		assert.True(serves(40932))
 	})
 
-	t.Run("duplicate_port_is_one_listener", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		err := svc.SetPorts("40931, 40931")
-		assert.NoError(err)
-		assert.True(serves(40931))
-		assert.False(serves(40932))
-	})
-
 	t.Run("invalid_value_is_rejected", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		err := svc.SetPorts("40931, 99999")
-		assert.Error(err)
-		assert.Equal("40931, 40931", svc.Ports().String())
+		err := svc.SetPorts("40931")
+		assert.NoError(err)
+		for _, value := range []httpingressapi.PortsStr{"40931, 99999", "40931, 40931", "040931"} {
+			err = svc.SetPorts(value)
+			assert.Error(err, string(value))
+		}
+		assert.Equal("40931", svc.Ports().String())
 		assert.True(serves(40931))
+		assert.False(serves(40932))
 	})
 
 	t.Run("busy_port_does_not_block_the_others", func(t *testing.T) {
@@ -1143,7 +1139,7 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 		t.Run("startup_"+tc.name, func(t *testing.T) {
 			assert := testarossa.For(t)
 			svc := NewService()
-			svc.SetPorts("40925")
+			svc.SetPorts("40964")
 			err := tc.set(svc)
 			if assert.Error(err) {
 				assert.Contains(err.Error(), tc.message)
@@ -1159,7 +1155,7 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 
 	// Set while running, the value is rejected and the current one kept
 	svc := NewService()
-	svc.SetPorts("40926") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("40965") // Avoid contention on the default port with parallel tests
 	app := application.New()
 	app.Add(svc)
 	app.RunInTest(t)
@@ -1178,7 +1174,7 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 		svc.PortMappings().String(), "",
 		svc.AllowedCredentialedOrigins().String(), "",
 		svc.AllowedInternalPorts().String(), "",
-		svc.Ports().String(), "40926",
+		svc.Ports().String(), "40965",
 	)
 }
 
@@ -2952,7 +2948,7 @@ func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 	// Write a pair for the port after the store loaded, then change the config so the port becomes TLS
 	roots := x509.NewCertPool()
 	roots.AddCert(writeTestCert(t, port))
-	err = svc.SetPorts(httpingressapi.PortsStr(port + ", " + otherPort))
+	err = svc.SetPorts(httpingressapi.PortsStr(port + " tls, " + otherPort))
 	if !assert.NoError(err) {
 		return
 	}
@@ -3034,7 +3030,7 @@ func TestHTTPIngress_TLSPortStartedByRetry(t *testing.T) {
 		return
 	}
 	retryPort := strconv.Itoa(occupied.Addr().(*net.TCPAddr).Port)
-	err = svc.SetPorts(httpingressapi.PortsStr(port + ", " + retryPort))
+	err = svc.SetPorts(httpingressapi.PortsStr(port + ", " + retryPort + " tls"))
 	assert.Error(err)
 
 	// The pair arrives and the port frees up before the retry

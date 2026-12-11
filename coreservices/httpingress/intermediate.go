@@ -95,10 +95,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	)
 	svc.DefineConfig( // MARKER: Ports
 		httpingressapi.Ports.Name,
-		cfg.Description(`Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be followed by a "tls"
-marker, and no other, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed certificates; a bare port
-enables TLS only when a pair of certificate files named for it is present, {port}-cert.pem and {port}-key.pem, or the
-legacy httpingress-{port}-cert.pem and httpingress-{port}-key.pem. Port 80 is always plaintext.`),
+		cfg.Description(`Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
+followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
+not start without one; a port without it is plain HTTP. Port 80 is always plaintext.`),
 		cfg.DefaultValue(`8080`),
 		cfg.OnChanged(svc.OnChangedPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -311,10 +310,9 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 	return svc.SetConfig(httpingressapi.TimeBudget.Name, value.String())
 }
 
-// Ports is a comma-separated list of HTTP ports on which to listen for requests. A port may be followed by a "tls"
-// marker, and no other, e.g. "80, 443 tls, 8080", to terminate TLS using the SAN-indexed certificates; a bare port
-// enables TLS only when a pair of certificate files named for it is present, {port}-cert.pem and {port}-key.pem, or the
-// legacy httpingress-{port}-cert.pem and httpingress-{port}-key.pem. Port 80 is always plaintext.
+// Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
+// followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
+// not start without one; a port without it is plain HTTP. Port 80 is always plaintext.
 func (svc *Intermediate) Ports() (value httpingressapi.PortsStr) { // MARKER: Ports
 	return httpingressapi.PortsStr(svc.Config(httpingressapi.Ports.Name))
 }

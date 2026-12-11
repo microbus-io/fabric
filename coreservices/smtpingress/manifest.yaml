@@ -19,13 +19,15 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-10T05:53:33Z"
+  modifiedAt: "2026-12-11T03:02:25Z"
 
 configs:
-  Port:
-    signature: Port() (value int)
-    description: Port is the TCP port to listen to.
-    validation: int [1,65535]
+  Ports:
+    signature: Ports() (value PortsStr)
+    description: |-
+      Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
+      " tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
+      one. Defaults to 25.
     default: 25
     callback: true
   Enabled:
@@ -42,7 +44,9 @@ configs:
     callback: true
   MaxClients:
     signature: MaxClients() (value int)
-    description: MaxClients controls how many client connections can be opened in parallel. Defaults to 128.
+    description: |-
+      MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
+      to 128.
     validation: int [1,1024]
     default: 128
     callback: true

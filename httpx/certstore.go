@@ -191,6 +191,16 @@ func (cs *CertStore) Get(port int, serverName string) (*tls.Certificate, error) 
 	return nil, errors.New("no certificate for server name '%s'", serverName)
 }
 
+// Serves reports whether the store holds a certificate that a handshake on the listener port could be served: one named
+// for the port, the server-wide default, or any certificate matched by its SAN.
+func (cs *CertStore) Serves(port int) bool {
+	idx := cs.idx.Load()
+	if idx == nil {
+		return false
+	}
+	return idx.byPort[port] != nil || idx.serverDefault != nil || len(idx.exact) > 0 || len(idx.wildcard) > 0
+}
+
 // GetCertificate returns a callback bound to a listener port, suitable for tls.Config.GetCertificate.
 // It saves the caller from writing the closure manually.
 func (cs *CertStore) GetCertificate(listenPort int) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {

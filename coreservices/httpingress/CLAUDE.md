@@ -20,9 +20,15 @@ framework enforces. The exchange is therefore not a safer mint than a direct `:6
 
 ### `resolveInternalURL` lowercases but does not validate
 
-The hostname segment of an external URL is lowercased before publishing because Microbus identities are canonical lowercase, but external URLs may arrive with uppercase characters (browsers don't always preserve case in path segments). Without normalization, requests for `/MyService/path` would fail to route despite a perfectly valid `myservice` subscription on the bus.
+The hostname segment of an external URL is lowercased before publishing because Microbus identities are canonical
+lowercase, but external URLs may arrive with uppercase characters (browsers don't always preserve case in path
+segments). Without normalization, requests for `/MyService/path` would fail to route despite a perfectly valid
+`myservice` subscription on the bus.
 
-The hostname is not otherwise validated here. A malformed or unknown hostname surfaces as a no-responder ack-timeout (404) from `Publish`, which is the same shape as any other unresolved internal target. Validating up front would shift the error to a different layer for marginal benefit - the ingress is gated by network position, not by hostname legality.
+The hostname is not otherwise validated here. A malformed or unknown hostname surfaces as a no-responder ack-timeout
+(404) from `Publish`, which is the same shape as any other unresolved internal target. Validating up front would shift
+the error to a different layer for marginal benefit - the ingress is gated by network position, not by hostname
+legality.
 
 ### Encoded braces in an external URL are filled as path arguments
 
@@ -47,35 +53,36 @@ re-encoded with its arguments sorted, so a microservice that checks a signature 
 
 ### TLS certificates come from `httpx.CertStore`
 
-Cert loading, SNI matching, resolution order, and the periodic reload all live in `httpx.CertStore`; the rationale is documented in `httpx/CLAUDE.md`. This microservice constructs the store with `httpx.NewCertStore("", svc)` and uses the package's filename convention directly: `{token}-cert.pem` / `{token}-key.pem` for paired files, `{port}-cert.pem` (numeric token) as a per-port default, and bare `cert.pem` / `key.pem` as the server-wide default. The token is the substring after the last `-` in the prefix portion, so legacy `httpingress-{port}-cert.pem` files are still picked up - their token resolves to the port number and they continue to work without renaming.
+Cert loading, SNI matching, resolution order, and the periodic reload all live in `httpx.CertStore`; the rationale is
+documented in `httpx/CLAUDE.md`. This microservice constructs the store with `httpx.NewCertStore("", svc)` and uses the
+package's filename convention directly: `{token}-cert.pem` / `{token}-key.pem` for paired files, `{port}-cert.pem`
+(numeric token) as a per-port default, and bare `cert.pem` / `key.pem` as the server-wide default. The token is the
+substring after the last `-` in the prefix portion, so legacy `httpingress-{port}-cert.pem` files are still picked up -
+their token resolves to the port number and they continue to work without renaming.
 
-The bare-port TLS auto-detection in `parsePorts` checks for both the new `{port}-cert.pem` / `-key.pem` form and the legacy `httpingress-{port}-cert.pem` / `-key.pem` form via an `os.Stat`, so existing single-cert-on-443 deployments need no file or config change to keep terminating TLS on 443.
+A port is TLS only when `Ports` marks it `tls`; a bare port is plain HTTP, whatever certificate files are on disk. A
+`tls` port that the store holds no certificate for (`CertStore.Serves`) does not start, as a port that cannot be bound
+does not: at startup the ingress fails, and on a config change the background retry starts it once a certificate
+arrives. This keeps a port from serving plain HTTP, or failing every handshake, because of a missing or unreadable
+file. The ingress reads no certificate file names itself; the naming convention belongs to the store.
 
-Only a missing file counts as no pair. A file that cannot be checked, such as for a permission denied, counts as
-present, so the port terminates TLS and its handshakes fail, with the store's warning naming the file. The tradeoff is
-that the problem shows only in those failed handshakes and the log, not in the config change: failing the change for
-it was built and removed, since it needed every caller to tell the ports it could check from those it could not, and
-to apply the rest, for a misconfiguration that the store already reports, and treating the file as absent would
-quietly serve the port in plain HTTP.
-
-When a config change makes a port TLS because its pair is on disk, the store may not have indexed the pair yet: it
+When a config change marks a port `tls` right after its certificate was added, the store may not have indexed it yet: it
 polls once a minute. `updateHTTPServers` therefore refreshes the store before it takes `mux`, and so does each attempt
-of the background retry, so the pair that made the port TLS is served at once rather than failing handshakes until the
-next poll (`TestHTTPIngress_TLSPortAddedByConfigChange`, `TestHTTPIngress_TLSPortStartedByRetry`). `OnShutdown` cancels the retries and the store's `Watch`, stops the
-servers, and only then waits for those goroutines, for as long as its context allows, since a scan observes the
-cancellation only once it completes and a stalled read of a network filesystem would otherwise keep a listener
-accepting connections. Each closes a channel of its own when it returns, rather than signal a `WaitGroup` that the next
-startup reuses: a wait that timed out may still be waiting when the microservice restarts in place, and adding to a
-`WaitGroup` that is being waited on can panic.
+of the background retry, so the port starts with the new certificate at once rather than at the next poll
+(`TestHTTPIngress_TLSPortAddedByConfigChange`, `TestHTTPIngress_TLSPortStartedByRetry`). `OnShutdown` cancels the
+retries and the store's `Watch`, stops the servers, and only then waits for those goroutines, for as long as its context
+allows, since a scan observes the cancellation only once it completes and a stalled read of a network filesystem would
+otherwise keep a listener accepting connections. Each closes a channel of its own when it returns, rather than signal a
+`WaitGroup` that the next startup reuses: a wait that timed out may still be waiting when the microservice restarts in
+place, and adding to a `WaitGroup` that is being waited on can panic.
 
 ### Two port states, with redirect derived rather than declared
 
-A port is either TLS or plaintext. There is no third "serve plaintext vs redirect" state because redirect is a function of the configuration, not a property of a port: `:80` redirects to `:443` only when `:443` is open and TLS. Modeling redirect as derived avoids a latent trap in the alternative "a plaintext port redirects when any TLS port exists" rule, which would 301 a development `:8080` to HTTPS in a prod-like config. The upstream-TLS-termination topology (something in front terminates TLS and forwards plaintext) remains expressible: a bare `443` with no marker and no cert stays plaintext and does not redirect.
-
-### `Ports` keeps its name and bare-port legacy semantics
-
-The config name and the meaning of a bare port number are unchanged, and old values parse byte-identically. This is deliberate: the config lives in the production deployment (possibly via env or operator overrides outside the repo), while any migration tooling runs on a developer's checkout. A rename or a silent semantic change to an existing config would therefore be an unmigrate-able silent failure. The `tls` marker is purely additive opt-in; a bare port still enables TLS only when a pair named for it is present,
-`{port}-cert.pem` and `-key.pem`, or the legacy `httpingress-{port}-cert.pem` and `-key.pem`.
+A port is either TLS or plaintext. There is no third "serve plaintext vs redirect" state because redirect is a function
+of the configuration, not a property of a port: `:80` redirects to `:443` only when `:443` is open and TLS. Modeling
+redirect as derived avoids a latent trap in the alternative "a plaintext port redirects when any TLS port exists" rule,
+which would 301 a development `:8080` to HTTPS in a prod-like config. The upstream-TLS-termination topology (something
+in front terminates TLS and forwards plaintext) remains expressible: a bare `443` stays plaintext and does not redirect.
 
 ### Live changes to the listeners move toward the config, port by port
 
@@ -111,13 +118,14 @@ does not redirect to a `:443` that failed to bind.
 
 ### Shutdown lets the requests in flight complete
 
-`OnShutdown` closes every listener at once, so nothing new is accepted, and then shuts down every server gracefully,
-the retired ones included, in parallel (`stopHTTPServers`). A server that still has requests in flight when the
-shutdown budget, less its reserve (`shutdownReserve`, 4 seconds, or half of what remains if that is less), runs out
-is closed, which cuts them off (`TestHTTPIngress_ShutdownCompletesRequestsInFlight`,
-`TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline`). Closing the servers outright would reset the connection of every request in flight, though nothing keeps them from
-completing: during `OnShutdown` the transport is still connected and outbound calls work, and the ingress is added to
-the application last, so it shuts down first, while the microservices it forwards to still run.
+`OnShutdown` closes every listener at once, so nothing new is accepted, and then shuts down every server gracefully, the
+retired ones included, in parallel (`stopHTTPServers`). A server that still has requests in flight when the shutdown
+budget, less its reserve (`shutdownReserve`, 4 seconds, or half of what remains if that is less), runs out is closed,
+which cuts them off (`TestHTTPIngress_ShutdownCompletesRequestsInFlight`,
+`TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline`). Closing the servers outright would reset the connection of every
+request in flight, though nothing keeps them from completing: during `OnShutdown` the transport is still connected and
+outbound calls work, and the ingress is added to the application last, so it shuts down first, while the microservices
+it forwards to still run.
 
 A retired server is already draining on its own, within its `WriteTimeout`. `stopHTTPServers` cancels that drain at
 the shutdown's deadline rather than starting a second one, so the server closes at the deadline
@@ -166,30 +174,42 @@ to `:443` (Cloudflare's "Full (strict)" mode), or not to serve TLS on the ingres
 ### Configs that need parsing are validated by their own parser
 
 `Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedUncredentialedOrigins`, `AllowedOrigins` and
-`PortMappings` carry named string types of the api package (`PortsStr` and so on), whose `Validate` method the connector calls on every value before it
-commits it. A value that fails is handled by the connector's uniform rule: a refresh that holds it is rejected whole,
-and startup refuses to start. The parsing is a method of the type, `PortsStr.Entries` and
+`PortMappings` carry named string types of the api package (`PortsStr` and so on), whose `Validate` method the connector
+calls on every value before it commits it. A value that fails is handled by the connector's uniform rule: a refresh that
+holds it is rejected whole, and startup refuses to start. The parsing is a method of the type, `PortsStr.Entries` and
 `AllowedInternalPortsStr.Ports`, and `Validate` calls the same method, so the check that admits a value and the code
-that applies it parse alike. The values stay plain strings, because of the compatibility commitment above: every
-deployed value is a plain list, and a JSON value (`[]PortSpec`) would invalidate all of them. `Ports` was once checked
-by a regular expression that mirrored its parser and drifted from it unless a test pinned the two together; the method
-makes that impossible.
+that applies it parse alike. The values stay plain strings: every deployed value is a plain list, and a JSON value
+would invalidate all of them. Do not check such a value with a regular expression that mirrors its parser: the two
+drift apart unless a test pins them together, which the method makes unnecessary.
 
-`PortsStr.Entries` checks only the syntax, since a validation runs on any replica and must not read files: a port in
-range, no marker other than `tls`, and no `tls` marker on port 80. A marker that is not `tls` is refused rather than
-ignored, so a typo such as `443 tsl` fails the config rather than serve the port in plain HTTP. Whether a bare port terminates TLS, which depends on certificate files, is
-decided by `parsePorts` in the service package. A port listed more than once is a single listener, with TLS if any of
-its entries asks for it, because a duplicate is redundant rather than contradictory.
+`PortsStr.Entries` splits the list on commas, takes an optional ` tls` suffix off each entry, and reads the rest as a
+port: a plain number from 1 to 65535 (not `08443`, `+8443` or `8443.0`), listed once, and not `80` with `tls`.
+Anything else is refused rather than read leniently, so a typo such as `443 tsl` fails the config rather than serve
+the port in plain HTTP. It checks only the syntax, since a validation runs on any replica and must not read files.
 
 ### Internal-port firewall is default-deny with a tunable allowlist
 
-The ingress is a generic forwarder whose source-derived NATS ACL collapses to a wildcard `safe.*` grant by construction, so the ACL layer cannot constrain which internal ports it reaches. That makes the ingress's own port filter the load-bearing structural control for the framework's claim-less ACL-only admin endpoints. The implementation is the `AllowedInternalPorts` config plus a hard floor for `:666` and `:888`:
+The ingress is a generic forwarder whose source-derived NATS ACL collapses to a wildcard `safe.*` grant by construction,
+so the ACL layer cannot constrain which internal ports it reaches. That makes the ingress's own port filter the
+load-bearing structural control for the framework's claim-less ACL-only admin endpoints. The implementation is the
+`AllowedInternalPorts` config plus a hard floor for `:666` and `:888`:
 
-- Hard floor: `:666` (trust-root) and `:888` (management) are blocked in every deployment mode, regardless of config. They cannot be allowlisted; operators cannot opt them in. The framework places its claim-less admin endpoints there precisely so this single structural control protects them.
+- Hard floor: `:666` (trust-root) and `:888` (management) are blocked in every deployment mode, regardless of config.
+  They cannot be allowlisted; operators cannot opt them in. The framework places its claim-less admin endpoints there
+  precisely so this single structural control protects them.
 - Implicit allow: `:443` is always reachable. It is the actor-facing surface and the framework's default endpoint port.
-- Operator allowlist: `AllowedInternalPorts` is a comma-separated list of ports or ranges (`N` or `N-M`) added to the allow set. Every entry must satisfy `1024 <= port <= 65535`; anything outside that window causes the microservice to refuse to start, rather than fail closed silently or expose a port the operator didn't actually intend. The `<1024` floor on config values is the same axis as the framework's port-as-trust-tier convention - the low-port range is reserved for the framework's internal-only and trust-root tiers and is not operator-tunable.
-- LOCAL deployment: `AllowedInternalPorts` is ignored entirely. Every port except the hard floor is reachable, for dev ergonomics. Production-grade safety only applies in non-LOCAL modes; demanding an explicit allowlist for every local-dev port would be a constant papercut and would not improve security on a developer's laptop.
-- A request for a disallowed internal port returns 404, with no rewrite. The previous `PortMappings` model silently coerced disallowed ports to `:443`, which was a footgun (a request for `:888` could quietly become a different endpoint at `:443`). Reject-don't-rewrite is more honest, and the per-endpoint `requiredClaims` enforced at the connector is the second, authoritative layer of defense regardless.
+- Operator allowlist: `AllowedInternalPorts` is a comma-separated list of ports or ranges (`N` or `N-M`) added to the
+  allow set. Every entry must satisfy `1024 <= port <= 65535`; anything outside that window causes the microservice to
+  refuse to start, rather than fail closed silently or expose a port the operator didn't actually intend. The `<1024`
+  floor on config values is the same axis as the framework's port-as-trust-tier convention - the low-port range is
+  reserved for the framework's internal-only and trust-root tiers and is not operator-tunable.
+- LOCAL deployment: `AllowedInternalPorts` is ignored entirely. Every port except the hard floor is reachable, for dev
+  ergonomics. Production-grade safety only applies in non-LOCAL modes; demanding an explicit allowlist for every
+  local-dev port would be a constant papercut and would not improve security on a developer's laptop.
+- A request for a disallowed internal port returns 404, with no rewrite. The previous `PortMappings` model silently
+  coerced disallowed ports to `:443`, which was a footgun (a request for `:888` could quietly become a different
+  endpoint at `:443`). Reject-don't-rewrite is more honest, and the per-endpoint `requiredClaims` enforced at the
+  connector is the second, authoritative layer of defense regardless.
 
 ### `PortMappings` is removed; setting it refuses startup
 
@@ -387,8 +407,9 @@ The chain reads `... -> RootPath -> RequestEncoding -> RequestBody -> Timeout ->
 `RequestBody` reads the whole body into memory before `Timeout` starts the time budget, so the budget is the time a
 request gets once it has arrived, and a slow upload takes none of it from the microservice
 (`TestHTTPIngress_RequestBody`). The upload is bounded by `ReadTimeout` instead, and a body still being read past it is
-the client's `408`. `serveHTTP` forwards `r.Body` as it finds it. Reading the body and bounding the memory it takes are `RequestBody`'s job, and a middleware after it that
-replaces the body bounds what it puts there; the middleware package's `CLAUDE.md` gives the rules of the read.
+the client's `408`. `serveHTTP` forwards `r.Body` as it finds it. Reading the body and bounding the memory it takes are
+`RequestBody`'s job, and a middleware after it that replaces the body bounds what it puts there; the middleware
+package's `CLAUDE.md` gives the rules of the read.
 
 `RequestEncoding` refuses a body with a `Content-Encoding` other than `identity` with a `415`, so no compressed body
 reaches a microservice. Nothing in the framework decodes a request body, so a compressed body reached only a handler

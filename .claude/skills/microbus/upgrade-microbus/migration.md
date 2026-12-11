@@ -109,6 +109,26 @@ These need no edit, but can change what a project sees at runtime:
   application's `Startup` (and so `Run` and `RunInTest`) shuts down the microservices it had started. A startup that
   finishes only after its deadline fails too, even if `OnStartup` returned no error. A test that expected the healthy
   microservices of a failed startup to keep running now finds them shut down.
+- **The HTTP ingress serves TLS only on ports marked `tls`.** A port in `Ports` without the marker is now plain HTTP,
+  even when certificate files named for it, such as `443-cert.pem` or `httpingress-443-cert.pem`, are present, where
+  those files used to make it TLS. A deployment that served TLS that way adds ` tls` to the port, as in `443 tls`,
+  in the `Ports` of `http.ingress.core` in its config files, or wherever the deployment sets it. A port marked `tls`
+  with no certificate to serve now fails to start, rather than start and fail every handshake. Search the project's
+  config files for the ingress's `Ports`, and tell the user which ports to check.
+- **The SMTP ingress listens on `Ports`.** Its `Port` config is replaced by `Ports`, in the HTTP ingress's syntax:
+  a comma-separated list such as `25, 587 tls`, with a server on each port. A port marked `tls` offers `STARTTLS`,
+  and does not start without a certificate; a port without the marker offers none, whatever certificate files are
+  present, where a pair named for the port used to turn `STARTTLS` on. `MaxClients` is divided among the ports, and
+  `Workers` and `MemoryLimit` are shared by them. Find the uses:
+
+  ```bash
+  grep -rnE --include='*.go' --exclude-dir=vendor '\b(Set)?Port\(' . | grep -i smtp
+  grep -rn --include='*.yaml' -A8 'smtp.ingress.core:' . | grep -E '^\S*-\s+Port:'
+  ```
+
+  Rename `Port` to `Ports` in each config file's `smtp.ingress.core` section, adding ` tls` to the port if the
+  deployment relied on certificate files for `STARTTLS`, and replace a call of `SetPort(n)` on the SMTP ingress with
+  `SetPorts(smtpingressapi.PortsStr(strconv.Itoa(n)))`, or an untyped constant such as `SetPorts("2525")`.
 - **A failed startup is not retried, and a microservice starts once.** The application no longer retries a
   microservice whose `Startup` failed: the startup fails, and `Run` returns, so the process exits and its platform,
   such as Kubernetes, starts it again. A microservice that starts before its NATS broker or the configurator is
@@ -999,8 +1019,9 @@ refused by a callback. A config of the project's own whose value is a named stri
 string would keep its quotes; this is unlikely, since such a config would have needed its value quoted. Tell the user
 too that some values that used to be accepted are now refused, which refuses startup: an entry of either origin list
 that is not an http or https origin, such as `app.example` or `https://*.example.com`, which matched no browser's
-origin and so granted nothing; `null` in `AllowedCredentialedOrigins`; and a `Ports` marker other than `tls`, such as
-`443 tsl`, which served the port in plain HTTP.
+origin and so granted nothing; `null` in `AllowedCredentialedOrigins`; a `Ports` marker other than `tls`, such as
+`443 tsl`, which served the port in plain HTTP; and a port in `Ports` that is listed twice or not written as a plain
+number, such as `08443`.
 
 ### 29. Tell the User How Microservices Read Config Files
 
