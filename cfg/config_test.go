@@ -52,6 +52,18 @@ func TestCfg_BadValidation(t *testing.T) {
 	assert.Error(err)
 }
 
+func TestCfg_NullName(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, name := range []string{"null", "Null", "NULL", "~"} {
+		_, err := NewConfig(name)
+		assert.Error(err, name)
+	}
+	_, err := NewConfig("Nullable")
+	assert.NoError(err)
+}
+
 func TestCfg_DefaultValueValidation(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

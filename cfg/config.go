@@ -36,10 +36,14 @@ type Config struct {
 	Value string
 }
 
-// NewConfig creates a new config property.
+// NewConfig creates a new config property. Its name may not be one that YAML reads as null: null, Null, NULL or ~.
 func NewConfig(name string, options ...Option) (*Config, error) {
 	if name == "" {
 		return nil, errors.New("config name is required")
+	}
+	switch name {
+	case "null", "Null", "NULL", "~":
+		return nil, errors.New("config name '%s' is reserved", name)
 	}
 	c := &Config{
 		Name:       name,

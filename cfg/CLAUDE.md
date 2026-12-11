@@ -29,6 +29,8 @@ apart. A config file holds one YAML document; a second one is an error, rather t
 would otherwise be silently lost, unless it is empty, as in a file that ends in `---`. A null, written as nothing, `~`
 or `null`, removes the entry, so that a broader domain or the default applies, while an empty string, written as `""`,
 sets the empty value: YAML tells them apart by tag, so a file can both clear an override and set an empty value.
+YAML reads a key written `null`, `Null`, `NULL` or `~` as null too, and decoding drops it without an error, so a config
+may not have such a name (`NewConfig`) and a microservice may not have the hostname `null` (`httpx.ValidateHostname`).
 
 ### The `optional` prefix
 

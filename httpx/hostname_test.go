@@ -61,6 +61,7 @@ func TestHttpx_ValidateHostname(t *testing.T) {
 		"all",                    // reserved broadcast hostname
 		"foo.all",                // reserved broadcast suffix
 		"foo.bar.all",            // reserved broadcast suffix
+		"null",                   // read as null as a key of a config file
 		strings.Repeat("x", 253), // length cap
 	}
 

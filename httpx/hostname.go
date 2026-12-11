@@ -34,6 +34,7 @@ var (
 //   - Segments are separated by single dots; no leading, trailing, or consecutive dots.
 //   - The first segment may not start with the reserved prefixes "id-", "loc-" or "ext-".
 //   - The hostname is not "all" and does not end in ".all".
+//   - The hostname is not "null", which YAML reads as null as a key of a config file.
 //
 // The caller is responsible for normalization (trim, lowercase). Non-canonical input
 // produces an error rather than being silently coerced.
@@ -50,7 +51,7 @@ func ValidateHostname(hostname string) error {
 	if strings.HasPrefix(hostname, "id-") || strings.HasPrefix(hostname, "loc-") || strings.HasPrefix(hostname, "ext-") {
 		return errors.New("invalid hostname '%s' (reserved prefix)", hostname)
 	}
-	if hostname == "all" || strings.HasSuffix(hostname, ".all") {
+	if hostname == "all" || strings.HasSuffix(hostname, ".all") || hostname == "null" {
 		return errors.New("invalid hostname '%s' (reserved)", hostname)
 	}
 	return nil
