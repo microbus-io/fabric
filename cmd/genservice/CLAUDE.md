@@ -71,7 +71,7 @@ Every string literal, the `Hostname`, `Name` and `Description` consts included, 
 (`stringLitValue`), as the compiler reads it: a raw string literally, and an interpreted one unescaped. A quote
 character inside the literal is part of the value. `definition.go` is Go, not YAML, so there are no extra quotes to
 strip, and trimming them would cut a value that ends in one and leave its escapes unprocessed. `gentopology` and
-`gencreds` read the `Hostname` const and import paths the same way.
+`gencreds` read string literals the same way.
 
 A feature that subscribes to a route (a function, web handler, task, workflow or outbound event) must set `Route`, and
 `Method` to one of the methods `sub` accepts or `ANY`. Neither is defaulted, though `sub.NewSubscription` would
@@ -125,8 +125,8 @@ framework default. The manifest shows the string as written. Generated code writ
 `1500 * time.Millisecond`), or the bare unit for a count of one (`"1s"` is `time.Second`), so the generated code of a
 microservice that wrote `time.Second` before is unchanged.
 
-They were `time.Duration` expressions before, copied verbatim into `intermediate.go`. That made the generated code
-depend on how the api package named the time package, and showing them in the manifest needed an evaluator for Go's
+Do not make them `time.Duration` expressions again: copied into `intermediate.go`, they make the generated code
+depend on how the api package names the time package, and showing them in the manifest takes an evaluator of Go's
 typed constant arithmetic, which a `go/constant` evaluator got wrong (`time.Duration(1) / 2.0 * time.Second` rendered
 `500ms`; Go computes `0s`). They are parsed at generation rather than at run time: genservice reads the literal
 anyway, so a bad value fails before the code builds, and `sub.TimeBudget` and `StartTicker` keep their
@@ -152,8 +152,9 @@ keep the code skeleton readable as code rather than buried in string concatenati
 
 `manifest.yaml` is emitted by hand in `manifest.go` instead. YAML has no gofmt to lean on: quoting, key order, and
 block-scalar formatting all have to be exactly right in the emitted bytes. A blank line inside a block scalar, such as
-the break between two paragraphs of a description, is written without indentation, so no line ends in whitespace. A custom emitter with deterministic key
-order per section is more predictable than `yaml.v3`, which quotes inconsistently and reorders keys.
+the break between two paragraphs of a description, is written without indentation, so no line ends in whitespace. A
+custom emitter with deterministic key order per section is more predictable than `yaml.v3`, which quotes inconsistently
+and reorders keys.
 
 Do not embed Go (or YAML) source as string constants inside the `.go` emitters. Code skeletons live in the `.txt`
 templates; the emitters build the data model and compute the small fragments (signatures, import sets) that the
@@ -283,15 +284,15 @@ share one type. `testdata/svc`'s `Region` config, of type `RegionCode`, pins the
 
 ## Input validation via dv8
 
-The `marshalFunction` helpers (one in `intermediate.go` for functions, one in `client.go` for inbound-event
-hooks) and the task `doXxx` handlers run `dv8.Validate` over the decoded In struct before invoking the handler,
-so dv8 tags and `Validate` methods on api types are enforced at the trust boundary. dv8 stamps the HTTP status
-on its own errors (400 for invalid input, 500 for a malformed directive - a bug in the tags, not the input), so
-the generated code propagates with a plain `errors.Trace` and never branches on the error kind. Tasks are included because a workflow's state is a cross-service contract:
-its fields are populated by the workflow's caller, by LLMs, and by tasks hosted in other microservices, so a
-task's declared inputs are a boundary, and a violated contract fails the flow at the offending step rather than
-propagating garbage. Mocks inherit the validation because `Mock` routes through `NewIntermediate`. Out types are
-deliberately not validated: dv8 mutates (`default=`, `trim`), and outputs are produced by trusted code.
+The `marshalFunction` helpers (one in `intermediate.go` for functions, one in `client.go` for inbound-event hooks) and
+the task `doXxx` handlers run `dv8.Validate` over the decoded In struct before invoking the handler, so dv8 tags and
+`Validate` methods on api types are enforced at the trust boundary. dv8 stamps the HTTP status on its own errors (400
+for invalid input, 500 for a malformed directive - a bug in the tags, not the input), so the generated code propagates
+with a plain `errors.Trace` and never branches on the error kind. Tasks are included because a workflow's state is a
+cross-service contract: its fields are populated by the workflow's caller, by LLMs, and by tasks hosted in other
+microservices, so a task's declared inputs are a boundary, and a violated contract fails the flow at the offending step
+rather than propagating garbage. Mocks inherit the validation because `Mock` routes through `NewIntermediate`. Out types
+are deliberately not validated: dv8 mutates (`default=`, `trim`), and outputs are produced by trusted code.
 
 `NewIntermediate` also wires a `Connector.Init` that calls `dv8.Compile` over every function In type, task In
 type, and inbound event's source In type (one `// MARKER: <Feature>` per line), so a malformed directive fails
@@ -442,9 +443,8 @@ behind that set:
 
 - `name`/`hostname`/`description` come from the `definition.go` consts; `package` is computed from `go.mod` +
   directory via `importPathOf`.
-- `frameworkVersion` was dropped: no Go code reads it and it is not navigational.
-- `db`/`cloud` were dropped: they never appear in a committed manifest, and `cmd/gentopology` derives them itself
-  by scanning service source code.
+- It holds nothing that is not navigational: no framework version, which no code reads, and no database or cloud,
+  which `cmd/gentopology` derives itself by scanning the microservice's source code.
 - `modifiedAt` is the only stateful field. `emitManifest` renders once with the prior timestamp, and if the bytes
   match the existing file it keeps that timestamp (content unchanged); only when other content actually changed
   does it re-render with the new timestamp. This render-twice dance is what makes regeneration idempotent and
@@ -721,8 +721,8 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
 - `service.go` handler *bodies* and `OnStartup`/`OnShutdown` - the hand-written half of the microservice. genservice
   syncs a handler's godoc and appends a stub for a missing handler, but never touches an existing handler's body
   (see Syncing handler godoc and Scaffolding handlers).
-- `service_test.go` test *bodies* - once a feature has a `// MARKER` test, it is never rewritten; genservice only
-  appends stubs for features that lack one (see Scaffolding feature tests).
+- `service_test.go` test *bodies* - once a feature has a test function of its name (`Test<Name>_<Suffix>`), it is
+  never rewritten; genservice only appends stubs for features that lack one (see Scaffolding feature tests).
 - Anything outside the api package and the service directory.
 
 ## Known limitations

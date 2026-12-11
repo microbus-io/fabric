@@ -18,10 +18,10 @@ something to slip in.
 ### In, Out, and Value are type carriers, not runtime values
 
 `In`/`Out`/`Value` exist solely so the generator can read a Go type out of the source; they are never used at
-runtime. `In: FooIn{}` carries the type `FooIn` via a composite literal; `Value: int(0)` carries `int` via an
-explicit conversion. The explicit conversion matters: it keeps the type readable from pure AST (a `CallExpr`
-whose `Fun` is the type identifier) without needing `go/types` to resolve untyped-constant defaults, which is
-why `int(0)` is required over a bare `0`. The generator rejects a `Metric.Value` whose carrier is non-numeric.
+runtime. `In: FooIn{}` carries the type `FooIn` via a composite literal; `Value: int(0)` carries `int` via a
+conversion, which keeps the type readable from pure AST (a `CallExpr` whose `Fun` is the type identifier). A bare
+literal carries the type Go gives it (`0` an `int`, `0.0` a `float64`), which its syntax shows, but the skills write
+the conversion so that the type is explicit.
 
 This is also why the types are not generic. Generic type parameters would add type machinery for zero runtime
 benefit (the params would be phantom), force an explicit `[IN, OUT]` on every literal (Go has no
@@ -75,12 +75,12 @@ made through that hook value, which suits a host or options but not a name that 
 argument on each hook method breaks every hook written by hand. Parity costs nothing until a clash is real, and
 relaxing the check later breaks nothing.
 
-`InboundEvent` also carries `RequiredClaims`, `TimeBudget`, and `LoadBalancing` - the consumer-side subscription
-options the previous hand-written `NewHook(svc).WithOptions(...)` binding supported. It has no `Host`/`Method`/
-`Route` of its own (those come from `Source`), so it is not a routable kind with a `URL()`; these three fields
-are the only consumer-tunable knobs. genservice renders them into the generated hook wiring as
-`NewHook(svc).WithOptions(sub.RequiredClaims(...), sub.TimeBudget(...), sub.NoQueue()/Queue(...)).OnX(svc.OnX)`,
-omitting `WithOptions` entirely when none are set. `LoadBalancing: define.None` is the load-bearing one: it makes
+`InboundEvent` also carries `RequiredClaims`, `TimeBudget`, `LoadBalancing`, `Manual` and `Tags`, the options of
+the sink's subscription. It has no `Host`/`Method`/`Route` of its own (those come from `Source`), so it is not a
+routable kind with a `URL()`. genservice renders the options into the generated hook wiring as
+`NewHook(svc).WithOptions(...).OnX(svc.OnX)`, omitting `WithOptions` entirely when none are set. `OutboundEvent` has
+none of them: each sink's subscription is its own, the claims are checked by the receiver, and the event takes the
+deadline of the context that fires it. `LoadBalancing: define.None` is the load-bearing one: it makes
 every replica process the event (the cache-invalidation pattern), versus the default queue where one replica
 handles each delivery.
 
@@ -117,8 +117,8 @@ that a config value may be an arbitrary JSON-unmarshalable struct, which the cfg
 
 `Validation` stays the verbatim cfg expression on the raw string. It is kept whole rather than split into a
 constraint-only form because cfg's string validators (`str`, `url`, `email`, `json`, `set`) are validator
-selectors, not "str + constraint", so they do not decompose cleanly. The generator cross-checks the leading
-validator keyword against `Value`'s type.
+selectors, not "str + constraint", so they do not decompose cleanly. The generator checks it against `Value` only
+for a struct config, whose rule can only be `json`.
 
 `Default` stays a raw string because the source of truth for a config value is always a string (from YAML or
 env); the default flows through the same validate-then-convert path as a supplied value. A `Default any` would
@@ -135,4 +135,4 @@ The recorder method's value type (`int` vs `float64`, which varies independently
 parameters live only in the hand-written recorder method in today's code. To generate that method they must be
 declared, hence `Value` (the numeric type carrier) and `Labels` (the recorder's additional parameter names).
 Labels are assumed string-typed, which holds for every current service; revisit only if a non-string label
-appears.
+appears. A label is a parameter name, so it is a Go identifier, such as `http_method` rather than `http.method`.
