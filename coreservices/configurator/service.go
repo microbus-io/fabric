@@ -251,19 +251,21 @@ func (svc *Service) recordRetry(hostname string, failed map[string]bool, unnamed
 }
 
 // refreshHost tells the microservices at the hostname, or all of them for "all", to contact the configurator and refresh
-// their configs. It returns the hostnames of those that failed to, whether a failure did not name its microservice, and
-// whether any microservice replied that it did.
+// their configs. It returns the hostnames of those that failed to, whether a failure did not name its microservice,
+// whether any microservice replied that it did, and the errors of those that failed, joined.
 func (svc *Service) refreshHost(ctx context.Context, hostname string) (failed map[string]bool, unnamed bool, replied bool, err error) {
 	failed = map[string]bool{}
+	var errs []error
 	ch := controlapi.NewMulticastClient(svc).ForHost(hostname).ConfigRefresh(ctx)
 	for i := range ch {
-		refreshErr := i.Get()
-		if refreshErr == nil {
+		err := i.Get()
+		if err == nil {
 			replied = true
 			continue
 		}
-		err = errors.Trace(refreshErr)
+		err = errors.Trace(err)
 		svc.LogError(ctx, "Updating config", "error", err)
+		errs = append(errs, err)
 		failedHostname := frame.Of(i.HTTPResponse).FromHost()
 		if failedHostname != "" {
 			failed[failedHostname] = true
@@ -271,7 +273,7 @@ func (svc *Service) refreshHost(ctx context.Context, hostname string) (failed ma
 			unnamed = true
 		}
 	}
-	return failed, unnamed, replied, err
+	return failed, unnamed, replied, errors.Join(errs...)
 }
 
 // publishSync syncs the current repo with peers.

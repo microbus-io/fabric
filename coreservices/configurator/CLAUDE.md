@@ -110,8 +110,8 @@ agree on their files is a separate concern ("Replicas reconcile by timestamp").
 
 `OnStartup` launches its refresh with `Go` and does not wait for it, so the startup neither fails on a microservice's
 error nor waits for every microservice's answer, which a callback that is slow to apply a value would otherwise hold up.
-Every refresh logs the failures one by one in `refreshHost` ("Updating config"), and `Refresh` also returns the last of
-them to its caller, who asked to learn whether the change applied everywhere.
+Every refresh logs the failures one by one in `refreshHost` ("Updating config"), and `Refresh` also returns them all,
+joined, to its caller, who asked to learn whether the change applied everywhere.
 
 `refreshHost` keeps every error a responder returns, `404` included. A multicast that finds no responders yields no
 responses, so every error in its loop comes from a microservice that answered, and a callback's `404`, such as one from

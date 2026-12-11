@@ -924,3 +924,59 @@ func TestConfigurator_PeriodicRefresh(t *testing.T) { // MARKER: PeriodicRefresh
 		})
 	*/
 }
+
+func TestConfigurator_RefreshReturnsEveryFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+
+	configSvc := NewService()
+	configSvc.SetDeployment(connector.LAB)
+	configSvc.SetPlane(plane)
+	configSvc.loadYAML(`
+first.failing.configurator:
+  Foo: v1
+second.failing.configurator:
+  Foo: v1
+`)
+	err := configSvc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer configSvc.Shutdown(ctx)
+
+	// Two microservices whose callbacks fail once started up
+	var fail atomic.Bool
+	for _, hostname := range []string{"first.failing.configurator", "second.failing.configurator"} {
+		con := connector.New(hostname)
+		con.SetDeployment(connector.LAB)
+		con.SetPlane(plane)
+		con.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
+			if fail.Load() {
+				return errors.New("cannot apply in " + hostname)
+			}
+			return nil
+		}))
+		err = con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+	fail.Store(true)
+
+	// The refresh returns the failure of each of them
+	configSvc.loadYAML(`
+first.failing.configurator:
+  Foo: v2
+second.failing.configurator:
+  Foo: v2
+`)
+	err = configSvc.Refresh(ctx)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "cannot apply in first.failing.configurator")
+		assert.Contains(err.Error(), "cannot apply in second.failing.configurator")
+	}
+}
