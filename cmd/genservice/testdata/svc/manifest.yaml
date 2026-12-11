@@ -45,7 +45,7 @@ configs:
 
 metrics:
   RequestsTotal:
-    signature: RequestsTotal(value int, status string)
+    signature: RequestsTotal(value int, status string, error string)
     description: RequestsTotal counts requests handled, labelled by status.
     kind: counter
     otelName: svc_requests_total
@@ -74,7 +74,7 @@ outboundEvents:
 
 functions:
   Greet:
-    signature: Greet(name string) (greeting string)
+    signature: Greet(name string, max int) (greeting string)
     description: Greet returns a greeting for a name.
     method: POST
     route: :443/greet

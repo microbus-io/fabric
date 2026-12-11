@@ -48,14 +48,14 @@ func TestSvc_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockGreet(func(ctx context.Context, name string) (greeting string, err error) {
+		_local.mock.MockGreet(func(ctx context.Context, name string, max int) (greeting string, err error) {
 			return
 		})
-		_, err := _local.client.Greet(ctx, _sublocal.in.Name)
+		_, err := _local.client.Greet(ctx, _sublocal.in.Name, _sublocal.in.Max)
 		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 
 		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.Greet(ctx, _sublocal.in.Name)
+		_, err = _local.mock.Greet(ctx, _sublocal.in.Name, _sublocal.in.Max)
 		_sublocal.assert.NoError(err)
 	})
 

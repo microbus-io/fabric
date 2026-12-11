@@ -365,8 +365,8 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 }
 
 // Greet returns a greeting for a name.
-func (_c Client) Greet(ctx context.Context, name string) (greeting string, err error) { // MARKER: Greet
-	_in := GreetIn{Name: name}
+func (_c Client) Greet(ctx context.Context, name string, max int) (greeting string, err error) { // MARKER: Greet
+	_in := GreetIn{Name: name, Max: max}
 	_out := GreetOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, Greet.Method, Greet.Route, &_in, &_out)
 	return _out.Greeting, err // No trace
@@ -382,8 +382,8 @@ func (_res *GreetResponse) Get() (greeting string, err error) { // MARKER: Greet
 }
 
 // Greet returns a greeting for a name.
-func (_c MulticastClient) Greet(ctx context.Context, name string) iter.Seq[*GreetResponse] { // MARKER: Greet
-	_in := GreetIn{Name: name}
+func (_c MulticastClient) Greet(ctx context.Context, name string, max int) iter.Seq[*GreetResponse] { // MARKER: Greet
+	_in := GreetIn{Name: name, Max: max}
 	_out := GreetOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, Greet.Method, Greet.Route, &_in, &_out)
 	return func(yield func(*GreetResponse) bool) {

@@ -1111,7 +1111,7 @@ Find the uses of what changed:
 grep -rnE --include='*.go' --exclude-dir=vendor '\.(Values443|Refresh443|Sync443)\(|Accept-Encoding' . \
   | grep -v '_test.go:\|/client.go:'
 grep -rlE --include='*.go' --exclude-dir=vendor '^package main$' . \
-  | xargs -r grep -nE '\.Set[A-Z][A-Za-z0-9]*\(|SetConfig\('
+  | xargs -r grep -HnE '\.Set[A-Z][A-Za-z0-9]*\(|SetConfig\('
 ```
 
 - **`Values443`, `Refresh443` and `Sync443`**, client methods of `configurator.core`, are removed. Call `Values`,
@@ -1123,9 +1123,9 @@ grep -rlE --include='*.go' --exclude-dir=vendor '^package main$' . \
   Keep it where the code decodes the body itself. A match on a request that does not go through the egress, or on a
   response, is unrelated.
 - **A config set in code before startup**, such as a `Set<Config>` setter or `SetConfig` in an `Init` callback in
-  `main.go`, now fails outside TESTING, and fails the startup. It used to be accepted and then replaced by the
-  value from the configurator, so it never took effect. Move the value to `config.yaml`, under the microservice's
-  hostname, and remove the call. A setter in a test is unaffected.
+  `main.go`, now fails the startup outside TESTING. It used to be accepted and then replaced by the value from the
+  configurator, so it never took effect. Move the value to `config.yaml`, under the microservice's hostname, and
+  remove the call. A setter in a test is unaffected.
 
 Phase 1's `go vet` reports two more, which the search does not look for:
 

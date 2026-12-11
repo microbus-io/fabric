@@ -985,11 +985,19 @@ because a restart in place reuses the connector: a refresh of the previous lifet
 would see the next lifetime's phase, while its own runtime context is cancelled, so it cannot commit, call a callback or
 touch the dirty set of the next lifetime.
 
-`SetConfig` is allowed only in TESTING, before startup as after. Outside TESTING, the startup refresh would replace a
-value set before startup with that of the files, the configurator or the default, so the call is refused, and its error
-fails the startup. Before startup the deployment may not be set yet, so `SetConfig` resolves it from the environment as
-`Startup` does. Once started, it calls the config's own callback when the value changes. It holds `refreshLock` as a
-refresh does, and records a failed callback in the dirty set, so that the next refresh calls it again.
+`SetConfig` is for TESTING, where the configurator is not consulted. Outside TESTING, the startup refresh would replace
+a value set before startup with that of the files, the configurator or the default, so such a value fails the startup.
+`SetConfig` cannot refuse it on the spot: before startup the deployment is not known yet, and `RunInTest` sets TESTING
+only after a test has set its values, so a refusal read from the environment, such as a developer's
+`MICROBUS_DEPLOYMENT=LOCAL`, would fail tests that set a config before `RunInTest`. It records that a value was set
+(`configSetEarly`), and `Startup` refuses once it has resolved the deployment. Once started, `SetConfig` calls the
+config's own callback when the value changes.
+
+A config's callback may not call `SetConfig`, which would wait for the `refreshLock` that the change running the
+callback holds. `SetConfig` refuses while any config callback runs (`configCallbacks`), since it cannot tell its own
+goroutine from another's, so a test that sets a config while another config's callback runs gets an error too. It holds
+`refreshLock` as a refresh does, and records a failed callback in the dirty set, so that the next refresh calls it
+again.
 
 ### Metric observers run per metric
 

@@ -29,7 +29,6 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/cfg"
-	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 )
@@ -129,11 +128,14 @@ func (c *Connector) validateConfigValue(ctx context.Context, config *cfg.Config,
 
 // SetConfig sets the value of a previously defined configuration property.
 // This action is restricted to the TESTING deployment in which the fetching of values from the configurator is disabled.
-// Config property names are case sensitive.
+// Before startup, when the deployment may not be known yet, the call is accepted, and Startup fails outside TESTING.
+// It may not be called from a config's callback. Config property names are case sensitive.
 func (c *Connector) SetConfig(name string, value any) error {
-	if !c.inTesting() {
-		return c.captureInitErr(errors.New("setting value of config property '%s' is not allowed outside %s deployment",
-			name, TESTING))
+	if !c.isPhase(notStarted) && c.deployment != TESTING {
+		return errors.New("setting value of config property '%s' is not allowed outside %s deployment", name, TESTING)
+	}
+	if !c.isPhase(notStarted) && c.configCallbacks.Load() > 0 {
+		return errors.New("setting value of config property '%s' is not allowed while a config callback runs", name)
 	}
 	c.configLock.Lock()
 	config, ok := c.configs[name]
@@ -157,6 +159,9 @@ func (c *Connector) SetConfig(name string, value any) error {
 	c.configLock.Lock()
 	changed := config.Value != v
 	config.Value = v
+	if c.isPhase(notStarted) {
+		c.configSetEarly = true
+	}
 	c.configLock.Unlock()
 
 	// Call the config's callback, if it has one, and leave it to the next refresh to call again if it fails
@@ -176,20 +181,8 @@ func (c *Connector) SetConfig(name string, value any) error {
 	return nil
 }
 
-// inTesting reports whether the connector runs in the TESTING deployment or, before it starts, will run in it.
-func (c *Connector) inTesting() bool {
-	deployment := c.deployment
-	if deployment == "" && c.isPhase(notStarted) {
-		deployment = strings.ToUpper(env.Get("MICROBUS_DEPLOYMENT"))
-		if deployment == "" && c.underTest {
-			deployment = TESTING
-		}
-	}
-	return deployment == TESTING
-}
-
 // ResetConfig resets the value of a previously defined configuration property to its default value.
-// This action is restricted to the TESTING deployment in which the fetching of values from the configurator is disabled.
+// It is restricted as SetConfig is.
 // Config property names are case sensitive.
 func (c *Connector) ResetConfig(name string) error {
 	c.configLock.Lock()
@@ -363,6 +356,8 @@ func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error
 
 // callOnChanged calls the callback of the config and records its duration.
 func (c *Connector) callOnChanged(ctx context.Context, config *cfg.Config) (err error) {
+	c.configCallbacks.Add(1)
+	defer c.configCallbacks.Add(-1)
 	startTime := time.Now()
 	err = errors.CatchPanic(func() error {
 		return config.OnChanged(ctx)

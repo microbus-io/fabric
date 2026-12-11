@@ -516,13 +516,15 @@ mock's own locals, since an output `F` would become `_f`.
 - `status` and `yield`, the fixed results of a workflow's `Executor` and `Subgraph`.
 
 It also rejects two fields of one feature that lower to the same name, such as an `In` field `X` beside an `Out` field
-`X`, or `OK` beside `Ok`, a field whose parameter name is a Go keyword (`Type` lowers to `type`) or a predeclared name
-(`Bool` lowers to `bool`, which then hides the type), and an unexported field, which the generated code in the service
-package cannot read or write. A field renamed for any of these rules keeps its json tag, so the wire format does not
-change.
+`X`, or `OK` beside `Ok`, a field whose parameter name is a Go keyword (`Type` lowers to `type`) or a predeclared type
+or constant (`Bool` lowers to `bool`, which then hides the type), and an unexported field, which the generated code in
+the service package cannot read or write. The name of a predeclared function, such as `min`, is allowed, since no
+generated code calls one where the parameters are in scope. A field renamed for any of these rules keeps its json tag,
+so the wire format does not change.
 
-A metric's labels become parameters of its recorder by name, so each must be a Go identifier that is not a keyword, a
-predeclared name or a parameter of the recorder (`ctx`, `value`, `err`, `svc`), listed once. A dotted label such as
+A metric's labels become parameters of its recorder by name, so each must be a Go identifier that is not a keyword or a
+name the recorder uses (`ctx`, `value`, `err`, `svc`, `float64` and the api package), listed once. Any other
+predeclared name works, so a label can be named `error`, as the connector's own metrics name one. A dotted label such as
 `http.method` is refused rather than renamed: the recorder would need a parameter name of its own beside the label
 text, and Prometheus label names cannot hold a dot anyway.
 

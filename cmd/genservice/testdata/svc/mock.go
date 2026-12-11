@@ -22,7 +22,7 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockGreet               func(ctx context.Context, name string) (greeting string, err error)                                  // MARKER: Greet
+	mockGreet               func(ctx context.Context, name string, max int) (greeting string, err error)                         // MARKER: Greet
 	mockAdopt               func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)                               // MARKER: Adopt
 	mockPing                func(ctx context.Context) (err error)                                                                // MARKER: Ping
 	mockCreatePet           func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error)   // MARKER: CreatePet
@@ -78,15 +78,15 @@ func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
 }
 
 // MockGreet sets up a mock handler for Greet.
-func (svc *Mock) MockGreet(handler func(ctx context.Context, name string) (greeting string, err error)) *Mock { // MARKER: Greet
+func (svc *Mock) MockGreet(handler func(ctx context.Context, name string, max int) (greeting string, err error)) *Mock { // MARKER: Greet
 	svc.mockGreet = handler
 	return svc
 }
 
 // Greet executes the mock handler.
-func (svc *Mock) Greet(ctx context.Context, name string) (greeting string, err error) { // MARKER: Greet
+func (svc *Mock) Greet(ctx context.Context, name string, max int) (greeting string, err error) { // MARKER: Greet
 	if svc.mockGreet != nil {
-		greeting, err = svc.mockGreet(ctx, name)
+		greeting, err = svc.mockGreet(ctx, name, max)
 	}
 	return greeting, errors.Trace(err)
 }

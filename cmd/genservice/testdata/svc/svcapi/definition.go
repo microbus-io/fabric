@@ -51,6 +51,7 @@ var Greet = define.Function{
 // GreetIn are the input arguments of Greet.
 type GreetIn struct {
 	Name string `json:"name,omitzero"`
+	Max  int    `json:"max,omitzero"` // A parameter named after a predeclared function
 }
 
 // GreetOut are the output arguments of Greet.
@@ -250,7 +251,7 @@ type OnPeerSeenOut struct {
 // RequestsTotal counts requests handled, labelled by status.
 var RequestsTotal = define.Metric{
 	Name: "RequestsTotal",
-	Kind: define.Counter, Value: int(0), Labels: []string{"status"},
+	Kind: define.Counter, Value: int(0), Labels: []string{"status", "error"},
 	OTelName: "svc_requests_total",
 }
 

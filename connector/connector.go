@@ -120,10 +120,12 @@ type Connector struct {
 	postRequestData           *lru.Cache[string, string]
 	localResponder            *lru.Cache[string, string]
 
-	configs     map[string]*cfg.Config
-	configDirty map[string]bool // Guarded by configLock
-	configLock  sync.Mutex
-	refreshLock chan struct{}
+	configs         map[string]*cfg.Config
+	configDirty     map[string]bool // Guarded by configLock
+	configSetEarly  bool            // SetConfig was called before startup, guarded by configLock
+	configLock      sync.Mutex
+	refreshLock     chan struct{}
+	configCallbacks atomic.Int32 // The config callbacks running
 
 	// logger is atomic because request handlers read it concurrently with Shutdown's termLogger, including
 	// via in-process short-circuit deliveries from a peer connector that is shutting down at the same time.

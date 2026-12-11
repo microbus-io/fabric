@@ -41,7 +41,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) { return nil }
 /*
 Greet returns a greeting for a name.
 */
-func (svc *Service) Greet(ctx context.Context, name string) (greeting string, err error) {
+func (svc *Service) Greet(ctx context.Context, name string, max int) (greeting string, err error) {
 	return "", nil
 }
 

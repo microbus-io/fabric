@@ -40,7 +40,7 @@ func TestSvc_Greet(t *testing.T) { // MARKER: Greet
 			assert := testarossa.For(t)
 
 			// actor's claims must satisfy: roles.user
-			greeting, err := client.WithOptions(pub.Actor(actor)).Greet(ctx, name)
+			greeting, err := client.WithOptions(pub.Actor(actor)).Greet(ctx, name, max)
 			assert.Expect(
 				greeting, expectedGreeting,
 				err, nil,

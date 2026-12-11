@@ -34,7 +34,7 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Greet(ctx context.Context, name string) (greeting string, err error)                                    // MARKER: Greet
+	Greet(ctx context.Context, name string, max int) (greeting string, err error)                           // MARKER: Greet
 	Adopt(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)                                 // MARKER: Adopt
 	Ping(ctx context.Context) (err error)                                                                   // MARKER: Ping
 	CreatePet(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) // MARKER: CreatePet
@@ -267,7 +267,7 @@ func (svc *Intermediate) doGreet(w http.ResponseWriter, r *http.Request) (err er
 	var in svcapi.GreetIn
 	var out svcapi.GreetOut
 	err = marshalFunction(w, r, svcapi.Greet.Route, &in, &out, func(_ any, _ any) error {
-		out.Greeting, err = svc.Greet(r.Context(), in.Name)
+		out.Greeting, err = svc.Greet(r.Context(), in.Name, in.Max)
 		return err // No trace
 	})
 	return err // No trace
@@ -413,9 +413,10 @@ func (svc *Intermediate) doMainFlow(w http.ResponseWriter, r *http.Request) (err
 }
 
 // RequestsTotal counts requests handled, labelled by status.
-func (svc *Intermediate) IncrementRequestsTotal(ctx context.Context, value int, status string) (err error) { // MARKER: RequestsTotal
+func (svc *Intermediate) IncrementRequestsTotal(ctx context.Context, value int, status string, error string) (err error) { // MARKER: RequestsTotal
 	return svc.IncrementCounter(ctx, svcapi.RequestsTotal.OTelName, float64(value),
 		"status", status,
+		"error", error,
 	)
 }
 

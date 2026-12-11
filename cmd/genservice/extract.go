@@ -215,14 +215,17 @@ var knownMethods = map[string]bool{
 	"TRACE": true, "PATCH": true, "ANY": true,
 }
 
-// goNameProblem returns why a name cannot be a parameter of the generated code, or "" if it can.
+// goNameProblem returns why a name cannot be a parameter of the generated code, or "" if it can. A predeclared
+// function, such as min, may be one, since no generated code calls one where the parameters are in scope.
 func goNameProblem(name string) string {
 	switch {
 	case token.IsKeyword(name):
 		return "it is a Go keyword"
 	case !token.IsIdentifier(name):
 		return "it is not a Go identifier"
-	case types.Universe.Lookup(name) != nil:
+	}
+	obj := types.Universe.Lookup(name)
+	if _, builtin := obj.(*types.Builtin); obj != nil && !builtin {
 		return "it is a predeclared Go name"
 	}
 	return ""
@@ -398,10 +401,10 @@ func validateAttrs(svc *service, ft feature) error {
 	}
 	if ft.kind == "Metric" {
 		seen := map[string]bool{}
+		taken := []string{"ctx", "value", "err", "svc", "float64", svc.apiPkg}
 		for _, label := range stringSlice(ft.attrs["Labels"]) {
-			problem := goNameProblem(label)
-			if problem != "" || slices.Contains([]string{"ctx", "value", "err", "svc"}, label) || seen[label] {
-				return fmt.Errorf("label %q of %s becomes a parameter of its recorder, so it must be a Go identifier that is not a keyword, a predeclared name, ctx, value, err or svc, and is listed once, such as \"http_method\"", label, ft.name)
+			if token.IsKeyword(label) || !token.IsIdentifier(label) || slices.Contains(taken, label) || seen[label] {
+				return fmt.Errorf("label %q of %s becomes a parameter of its recorder, so it must be a Go identifier that is not a keyword, is listed once, and is none of %s, such as \"http_method\"", label, ft.name, strings.Join(taken, ", "))
 			}
 			seen[label] = true
 		}

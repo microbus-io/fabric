@@ -100,6 +100,12 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 			}
 		}
 	}
+	c.configLock.Lock()
+	configSetEarly := c.configSetEarly
+	c.configLock.Unlock()
+	if configSetEarly && c.deployment != TESTING {
+		return errors.New("setting value of config property is not allowed outside %s deployment", TESTING)
+	}
 
 	// Determine the communication plane
 	if c.plane == "" {

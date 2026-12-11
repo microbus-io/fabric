@@ -69,12 +69,11 @@ func TestConnector_SetConfig(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal("default", con.Config("s"))
 
-	// Setting a value outside TESTING is refused before startup too, failing the startup
+	// Before startup, when the deployment may not be known yet, a value can be set, and the startup then fails
+	// outside TESTING
 	err = con.SetConfig("s", "changed")
-	assert.Error(err)
-	assert.Equal("default", con.Config("s"))
-	err = con.ResetConfig("s")
-	assert.Error(err)
+	assert.NoError(err)
+	assert.Equal("changed", con.Config("s"))
 	err = con.Startup(ctx)
 	assert.Error(err)
 
@@ -87,6 +86,8 @@ func TestConnector_SetConfig(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 	assert.Equal("default", con.Config("s"))
+
+	// Once started, setting a value outside TESTING is refused
 
 	err = con.SetConfig("s", "something")
 	assert.Error(err)
@@ -810,4 +811,27 @@ func TestConnector_SecretConfigTransportGate(t *testing.T) {
 			assert.Contains(err.Error(), "insecure transport")
 		}
 	}
+}
+
+func TestConnector_SetConfigFromCallback(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// A config's callback may not set a config, which would otherwise wait for the change in progress to end
+	con := New("set.config.from.callback.connector")
+	var callbackErr error
+	con.DefineConfig("A", cfg.OnChanged(func(ctx context.Context) error {
+		callbackErr = con.SetConfig("B", "x")
+		return nil
+	}))
+	con.DefineConfig("B")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	err = con.SetConfig("A", "changed")
+	assert.NoError(err)
+	assert.Error(callbackErr)
+	assert.Equal("", con.Config("B"))
 }
