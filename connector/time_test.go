@@ -366,3 +366,41 @@ func TestConnector_Sleep(t *testing.T) {
 	assert.True(dur > time.Millisecond*100 && dur < time.Millisecond*900)
 	assert.True(errors.Is(err, context.Canceled))
 }
+
+func TestConnector_ShutdownWhileTickersStart(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	con := New("shutdown.while.tickers.start.connector")
+	con.SetDeployment(LAB) // Tickers are disabled in TESTING
+	con.StartTicker("Tick", time.Hour, func(ctx context.Context) error { return nil })
+
+	// Hold the startup where it marks the connector started up and starts its tickers
+	con.seams.Break(checkpointBeforeStartedUp)
+	done := make(chan error, 1)
+	go func() {
+		done <- con.Startup(ctx)
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointBeforeStartedUp, 5*time.Second))
+	con.tickersLock.Lock()
+	con.seams.Resume(checkpointBeforeStartedUp)
+	time.Sleep(100 * time.Millisecond) // Let the startup reach the tickers' lock
+
+	// Until its tickers run, the connector is starting up, and a shutdown is refused
+	assert.False(con.IsStarted())
+	err := con.Shutdown(ctx)
+	assert.Error(err)
+	con.tickersLock.Unlock()
+	assert.NoError(<-done)
+
+	// Once started up, the connector's tickers run, and a shutdown stops them
+	con.tickersLock.Lock()
+	assert.NotNil(con.tickers["Tick"].Ticker)
+	con.tickersLock.Unlock()
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	con.tickersLock.Lock()
+	assert.Nil(con.tickers["Tick"].Ticker)
+	con.tickersLock.Unlock()
+}

@@ -104,9 +104,10 @@ func (c *Connector) stopTickers() error {
 	return nil
 }
 
-// runTickers starts goroutines to run all tickers.
-func (c *Connector) runTickers() {
+// markStartedUp marks the connector started up and starts its tickers, under the tickers' lock.
+func (c *Connector) markStartedUp() {
 	c.tickersLock.Lock()
+	c.phase.Store(startedUp)
 	for _, job := range c.tickers {
 		c.runTicker(job)
 	}

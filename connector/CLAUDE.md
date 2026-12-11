@@ -60,8 +60,10 @@ as the startup batch does. The wait is best effort (see "Multicast known-respond
 
 The lifetime context is created right after the transport connects, before `OnStartup`, so that the long-lived
 goroutines launched from `OnStartup` can be rooted in it. It stays valid through `OnShutdown`. The runtime context is
-created with it, as its child, and shutdown cancels it before `OnShutdown`. Tickers start once the connector is
-started.
+created with it, as its child, and shutdown cancels it before `OnShutdown`. Tickers start as the connector is marked
+started, under the tickers' lock, which `Shutdown` takes to stop them. A `Shutdown` therefore either finds the connector
+still starting up, and returns its error, or finds every ticker running: marked started before the tickers started, a
+connector could be shut down while they were starting, and leave behind a ticker that fires after its teardown.
 
 ### Manual subscriptions
 

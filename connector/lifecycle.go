@@ -288,11 +288,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	}
 
 	c.startupTime = time.Now().UTC()
-	c.phase.Store(startedUp)
-
-	// Run all tickers after startup is complete
-	c.runTickers()
-
+	c.markStartedUp()
 	return nil
 }
 

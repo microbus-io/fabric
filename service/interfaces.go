@@ -92,6 +92,8 @@ type ShutdownHandler func(ctx context.Context) error
 
 // StarterStopper are the lifecycle actions of the microservice.
 type StarterStopper interface {
+	// Startup starts the microservice. A microservice starts once: a call after it started, or failed to start,
+	// returns an error.
 	Startup(ctx context.Context) (err error)
 	Shutdown(ctx context.Context) error
 	IsStarted() bool
