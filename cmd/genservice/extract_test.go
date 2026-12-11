@@ -598,3 +598,48 @@ func TestParseServiceRejectsUnusableMetricLabels(t *testing.T) {
 	_, err := parseService(writeDefinition(t, `var M = define.Metric{Name: "M", Kind: define.Counter, Value: int(0), Labels: []string{"http_method", "status"}}`))
 	assert.NoError(err)
 }
+
+// TestParseServiceRejectsOutboundEventSettings pins that an outbound event takes no claims, time budget or load
+// balancing, which each sink sets on its inbound event.
+func TestParseServiceRejectsOutboundEventSettings(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, field := range []string{`RequiredClaims: "roles.admin"`, `TimeBudget: "5s"`, `LoadBalancing: define.None`} {
+		body := `var OnX = define.OutboundEvent{Name: "OnX", Host: Hostname, Method: "POST", Route: ":417/on-x", ` + field + `, In: OnXIn{}, Out: OnXOut{}}` + "\n" +
+			"type OnXIn struct{}\ntype OnXOut struct{}\n"
+		_, err := parseService(writeDefinition(t, body))
+		if assert.Error(err, field) {
+			assert.Contains(err.Error(), "does not apply to an outbound event", field)
+		}
+	}
+}
+
+// TestParseServiceRejectsConfigCarriers pins that a config carries one of the scalar types it supports, or a type of
+// the api package, and no other predeclared type.
+func TestParseServiceRejectsConfigCarriers(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, value := range []string{"int64(0)", "uint(0)", "float32(0)", "byte(0)", "rune(0)"} {
+		_, err := parseService(writeDefinition(t, `var C = define.Config{Name: "C", Value: `+value+`}`))
+		if assert.Error(err, value) {
+			assert.Contains(err.Error(), "which a config does not carry", value)
+		}
+	}
+	for _, value := range []string{"int(0)", "float64(0)", "string(\"\")", "bool(false)", "time.Duration(0)", "[]string{}"} {
+		_, err := parseService(writeDefinition(t, `var C = define.Config{Name: "C", Value: `+value+`}`))
+		assert.NoError(err, value)
+	}
+}
+
+// TestParseServiceRejectsBackticks pins that a string projected into a raw string literal holds no backtick.
+func TestParseServiceRejectsBackticks(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, decl := range []string{
+		"var C = define.Config{Name: \"C\", Value: string(\"\"), Validation: \"str ^a`b$\"}",
+		"var C = define.Config{Name: \"C\", Value: string(\"\"), Default: \"a`b\"}",
+		"var W = define.Web{Name: \"W\", Host: Hostname, Method: \"GET\", Route: \"/w\", RequiredClaims: \"x=~\\\"a`b\\\"\"}",
+	} {
+		_, err := parseService(writeDefinition(t, decl))
+		if assert.Error(err, decl) {
+			assert.Contains(err.Error(), "must not contain backticks", decl)
+		}
+	}
+}

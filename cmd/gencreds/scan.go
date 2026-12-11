@@ -41,6 +41,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
@@ -509,12 +510,13 @@ func parseFile(path string) (*ast.File, error) {
 	return parser.ParseFile(fset, path, nil, parser.ParseComments)
 }
 
-// unquote strips surrounding quotes from a Go string literal token.
+// unquote returns the value of a Go string literal token, as the compiler reads it.
 func unquote(s string) string {
-	if len(s) >= 2 && (s[0] == '"' || s[0] == '`') && s[len(s)-1] == s[0] {
-		return s[1 : len(s)-1]
+	v, err := strconv.Unquote(s)
+	if err != nil {
+		return s
 	}
-	return s
+	return v
 }
 
 // lastSegment returns the final "/"-separated component of a package path.

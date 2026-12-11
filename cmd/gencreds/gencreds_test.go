@@ -327,3 +327,11 @@ func equalStringSets(a, b []string) bool {
 	}
 	return true
 }
+
+func TestUnquote(t *testing.T) {
+	assert := testarossa.For(t)
+	assert.Equal("/caf\u00e9", unquote(`"/caf\u00e9"`))
+	assert.Equal(`/a\b`, unquote("`/a\\b`"))
+	assert.Equal("/plain", unquote(`"/plain"`))
+	assert.Equal("bare", unquote("bare"))
+}

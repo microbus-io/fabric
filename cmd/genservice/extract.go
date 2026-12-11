@@ -171,8 +171,10 @@ func parseService(dir string) (*service, error) {
 		if strings.Contains(ft.doc, "`") {
 			return nil, fmt.Errorf("godoc for %s must not contain backticks: the description is embedded into a Go raw string literal in the generated code; rephrase without backticks", ft.name)
 		}
-		if ft.kind == "Config" && strings.Contains(attrString(ft.attrs, "Default"), "`") {
-			return nil, fmt.Errorf("default value for config %s must not contain backticks: it is embedded into a Go raw string literal in the generated code; rephrase without backticks", ft.name)
+		for _, field := range []string{"Default", "Validation", "RequiredClaims"} {
+			if strings.Contains(attrString(ft.attrs, field), "`") {
+				return nil, fmt.Errorf("%s field of %s must not contain backticks: it is embedded into a Go raw string literal in the generated code; rephrase without backticks", field, ft.name)
+			}
 		}
 		err := validateAttrs(svc, ft)
 		if err != nil {
@@ -381,6 +383,18 @@ func validateAttrs(svc *service, ft feature) error {
 		if want != "" {
 			return fmt.Errorf("%s field of %s must be %s, not %q: genservice reads definition.go by AST walking and cannot resolve a const, variable, or expression here, so the setting would be lost; inline the literal value", field, ft.name, want, exprSource(svc.fset, e))
 		}
+	}
+	if ft.kind == "OutboundEvent" {
+		for _, field := range []string{"RequiredClaims", "TimeBudget", "LoadBalancing"} {
+			if _, ok := ft.attrs[field]; ok {
+				return fmt.Errorf("%s field of %s does not apply to an outbound event: each sink sets its own on its inbound event, and the event takes the deadline of the context that fires it; remove it", field, ft.name)
+			}
+		}
+	}
+	carrier := carrierTypeName(ft.attrs["Value"])
+	_, predeclared := types.Universe.Lookup(carrier).(*types.TypeName)
+	if ft.kind == "Config" && predeclared && carrier != "string" && carrier != "int" && carrier != "float64" && carrier != "bool" {
+		return fmt.Errorf("Value field of %s is %s, which a config does not carry: use string, int, float64, bool or time.Duration, or a type of this api package", ft.name, carrier)
 	}
 	if routableKinds[ft.kind] {
 		route := attrString(ft.attrs, "Route")

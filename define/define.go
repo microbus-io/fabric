@@ -116,17 +116,15 @@ type Workflow struct {
 // URL is the full URL of the endpoint, joined with its Host.
 func (g Workflow) URL() string { return joinHostAndPath(g.Host, g.Route) }
 
-// OutboundEvent is an event this microservice fires for subscribers to consume.
+// OutboundEvent is an event this microservice fires for subscribers to consume. Each sink sets its own required
+// claims, time budget and load balancing on its InboundEvent.
 type OutboundEvent struct {
-	Name           string // the name of the var that declares the feature, e.g. "MyFeature"
-	Host           string // the api package's Hostname const
-	Method         string // GET, POST, ..., or ANY
-	Route          string // e.g. ":417/on-my-event"
-	RequiredClaims string // boolean expression over JWT claims; empty means open
-	TimeBudget     string // per-endpoint max duration, e.g. "5s"; empty means the framework default
-	LoadBalancing  string // "" (default), define.None, or a custom queue name
-	In             any    // the FooIn{} struct, as a type carrier
-	Out            any    // the FooOut{} struct, as a type carrier
+	Name   string // the name of the var that declares the feature, e.g. "MyFeature"
+	Host   string // the api package's Hostname const
+	Method string // GET, POST, ..., or ANY
+	Route  string // e.g. ":417/on-my-event"
+	In     any    // the FooIn{} struct, as a type carrier
+	Out    any    // the FooOut{} struct, as a type carrier
 }
 
 // URL is the full URL of the endpoint, joined with its Host.

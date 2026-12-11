@@ -59,7 +59,9 @@ unmarked, so its value is logged and a deployed connector no longer refuses an u
   describe it without one;
 - a type carrier for `Value`, or a bare literal, which has the type Go gives it (`0` an `int`, `0.0` a `float64`, `""` a
   `string`, `false` a `bool`), since its kind is in the syntax. A config without a `Value` is a string and a metric
-  without one an `int`, and a metric's value must be numeric. The skills still set `Value` every time, so that the
+  without one an `int`, and a metric's value must be numeric. A config carries no predeclared type other than
+  `string`, `int`, `float64` and `bool`: `buildConfig` takes any type outside the scalars for a JSON config, so an
+  `int64(0)` would generate a config that no value passes. The skills still set `Value` every time, so that the
   type is explicit. A carrier written as a call must convert to a type (`validateConversion`, run before imports are
   resolved): to a predeclared type or a type the api package declares, when the name is bare, and never to a pointer.
   `carrierTypeName` takes the called name as the type, so `new(int)` or a function of the package would otherwise
@@ -76,6 +78,10 @@ A feature that subscribes to a route (a function, web handler, task, workflow or
 default them, because `definition.go` has more readers than the subscription: the `URL` methods of `define`, the
 generated client and manifest, `gencreds` and `gentopology` each take the route as written, and a default would have to
 be repeated, and kept in step, in every one of them.
+
+An outbound event takes no `RequiredClaims`, `TimeBudget` or `LoadBalancing`, which `define.OutboundEvent` does not
+have: each sink sets its own on its inbound event, and the event takes the deadline of the context that fires it.
+`validateAttrs` names the field, since genservice reads `definition.go` before the compiler would.
 
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
 `Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.
@@ -128,13 +134,13 @@ anyway, so a bad value fails before the code builds, and `sub.TimeBudget` and `S
 
 ## Verbatim-embedded strings must not contain a backtick
 
-Two author-supplied strings are projected into the generated `intermediate.go` inside a Go raw string literal: a
-feature's godoc (`sub.Description(`...`)`, `cfg.Description(`...`)`, the metric describe calls) and a config's
-`Default` value (`cfg.DefaultValue(`...`)`). A backtick in either closes the raw string early and yields
+Several author-supplied strings are projected into the generated `intermediate.go` inside a Go raw string literal: a
+feature's godoc (`sub.Description(`...`)`, `cfg.Description(`...`)`, the metric describe calls), a config's `Default`
+and `Validation`, and an endpoint's `RequiredClaims`. A backtick in any of them closes the raw string early and yields
 uncompilable Go, which surfaces only as an opaque `format.Source` parse error far from the cause. `parseService`
-therefore rejects both up front with a message naming the offending feature. A config default can smuggle in a
-backtick because it may be written as a double-quoted literal (``Default: "a`b"``), which `attrString` unquotes to a
-value the emitter then drops into the raw string. The godoc case cannot itself hold a backtick in a raw-string
+therefore rejects them up front with a message naming the offending feature. A field can smuggle in a backtick because
+it may be written as a double-quoted literal (``Default: "a`b"``), which `attrString` unquotes to a value the emitter
+then drops into the raw string. The godoc case cannot itself hold a backtick in a raw-string
 comment, but a `//`-line godoc can, so both are checked.
 
 ## Why text/template for the Go files but a hand emitter for YAML

@@ -360,7 +360,7 @@ default with a warning.
 
 ### 7. Write `TimeBudget` and `Interval` as Duration Strings (Grep-Guided)
 
-The `TimeBudget` field of `define.Function`, `Web`, `Task`, `Workflow`, `OutboundEvent` and `InboundEvent`, and the
+The `TimeBudget` field of `define.Function`, `Web`, `Task`, `Workflow` and `InboundEvent`, and the
 `Interval` field of `define.Ticker`, are now duration strings such as `"5s"`, so a `definition.go` that sets them to a
 `time.Duration` no longer compiles. `genservice` parses the string and writes the same duration into the generated
 code, so nothing changes at run time, and the manifest shows the string as written. List the candidates:
@@ -418,10 +418,19 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   step 7 missed, or that does not parse. Write it as a duration string.
 - **"Interval field of ... is required"**: a ticker without an `Interval`, which failed with an opaque gofmt error
   before. Set it.
+- **"Value field of ... which a config does not carry"**: a config whose `Value` is a predeclared type other than
+  `string`, `int`, `float64`, `bool` or `time.Duration`, such as `int64(0)`, which the earlier `genservice` took for a
+  JSON config that failed every startup. Use the nearest supported type, such as `int(0)`, and convert where the
+  getter's value is used.
 - **"Route field of ... is required"** or **"Method field of ... must be an HTTP method"**: a function, web handler,
   task, workflow or outbound event that leaves out its `Route` or `Method`, or misspells the method. Set the route it
   serves, which the subscription used to default to `:443/<kebab-name>` (`:417` for an outbound event, `:428` for a task
   or workflow), so that nothing changes on the wire, and the method, `ANY` if it was left out.
+- **"does not apply to an outbound event"**: a `define.OutboundEvent` that sets `RequiredClaims`, `TimeBudget` or
+  `LoadBalancing`. The fields are gone, since nothing ever applied them: each sink sets its own on its
+  `define.InboundEvent`, and an event takes the deadline of the context that fires it. Remove the field. If it was
+  `RequiredClaims`, tell the user that the event was never gated by it, and that a sink that must refuse unverified
+  callers sets `RequiredClaims` on its inbound event.
 - **"is unexported"** or **"... but it is a Go keyword"** or **"... a predeclared Go name"**: an In or Out field that
   the generated code cannot use as a parameter. Export or rename the Go field, keeping its json tag so that the wire
   name does not change, and update the handler on `*Service` and the code that calls it.
