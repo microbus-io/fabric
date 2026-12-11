@@ -418,6 +418,16 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   step 7 missed, or that does not parse. Write it as a duration string.
 - **"Interval field of ... is required"**: a ticker without an `Interval`, which failed with an opaque gofmt error
   before. Set it.
+- **"Route field of ... is required"** or **"Method field of ... must be an HTTP method"**: a function, web handler,
+  task, workflow or outbound event that leaves out its `Route` or `Method`, or misspells the method. Set the route it
+  serves, which the subscription used to default to `:443/<kebab-name>` (`:417` for an outbound event, `:428` for a task
+  or workflow), so that nothing changes on the wire, and the method, `ANY` if it was left out.
+- **"is unexported"** or **"... but it is a Go keyword"** or **"... a predeclared Go name"**: an In or Out field that
+  the generated code cannot use as a parameter. Export or rename the Go field, keeping its json tag so that the wire
+  name does not change, and update the handler on `*Service` and the code that calls it.
+- **"becomes a parameter of its recorder"**: a metric label that is not a usable Go identifier, such as `http.method`
+  or `type`. Rename it, such as to `http_method`, in `definition.go` and in the code that records the metric, and tell
+  the user, since the label's name changes in the metrics exported.
 - **"import the time package without an alias"** or **"under an alias other than time"**: the name `time` in an api
   file must mean the standard `time` package. Import `"time"` without an alias, and give any other package another
   name, including one whose path ends in `time`. If the message names an api package's generated `client.go` rather

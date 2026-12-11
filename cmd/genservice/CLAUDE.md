@@ -71,6 +71,12 @@ character inside the literal is part of the value. `definition.go` is Go, not YA
 strip, and trimming them would cut a value that ends in one and leave its escapes unprocessed. `gentopology` and
 `gencreds` read the `Hostname` const and import paths the same way.
 
+A feature that subscribes to a route (a function, web handler, task, workflow or outbound event) must set `Route`, and
+`Method` to one of the methods `sub` accepts or `ANY`. Neither is defaulted, though `sub.NewSubscription` would
+default them, because `definition.go` has more readers than the subscription: the `URL` methods of `define`, the
+generated client and manifest, `gencreds` and `gentopology` each take the route as written, and a default would have to
+be repeated, and kept in step, in every one of them.
+
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
 `Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.
 
@@ -504,7 +510,15 @@ mock's own locals, since an output `F` would become `_f`.
 - `status` and `yield`, the fixed results of a workflow's `Executor` and `Subgraph`.
 
 It also rejects two fields of one feature that lower to the same name, such as an `In` field `X` beside an `Out` field
-`X`, or `OK` beside `Ok`. A field renamed for either rule keeps its json tag, so the wire format does not change.
+`X`, or `OK` beside `Ok`, a field whose parameter name is a Go keyword (`Type` lowers to `type`) or a predeclared name
+(`Bool` lowers to `bool`, which then hides the type), and an unexported field, which the generated code in the service
+package cannot read or write. A field renamed for any of these rules keeps its json tag, so the wire format does not
+change.
+
+A metric's labels become parameters of its recorder by name, so each must be a Go identifier that is not a keyword, a
+predeclared name or a parameter of the recorder (`ctx`, `value`, `err`, `svc`), listed once. A dotted label such as
+`http.method` is refused rather than renamed: the recorder would need a parameter name of its own beside the label
+text, and Prometheus label names cannot hold a dot anyway.
 
 ## The mock activates its manual subscriptions
 

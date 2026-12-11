@@ -22,6 +22,7 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"go/types"
 	"maps"
 	"os"
 	"path/filepath"
@@ -185,16 +186,16 @@ func parseService(dir string) (*service, error) {
 		if err != nil {
 			return nil, err
 		}
-		err = validateParamNames(svc, ft)
-		if err != nil {
-			return nil, err
-		}
 		// Each field of a task's or workflow's In and Out structs is a state field
 		if ft.kind == "Task" || ft.kind == "Workflow" {
 			err := validateStateFields(svc, ft)
 			if err != nil {
 				return nil, err
 			}
+		}
+		err = validateParamNames(svc, ft)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return svc, nil
@@ -204,6 +205,34 @@ func parseService(dir string) (*service, error) {
 var lifecycleNames = map[string]bool{
 	"OnStartup":  true,
 	"OnShutdown": true,
+}
+
+// routableKinds are the kinds of feature that subscribe to a route.
+var routableKinds = map[string]bool{
+	"Function":      true,
+	"Web":           true,
+	"Task":          true,
+	"Workflow":      true,
+	"OutboundEvent": true,
+}
+
+// knownMethods are the methods that a subscription accepts.
+var knownMethods = map[string]bool{
+	"GET": true, "HEAD": true, "POST": true, "PUT": true, "DELETE": true, "CONNECT": true, "OPTIONS": true,
+	"TRACE": true, "PATCH": true, "ANY": true,
+}
+
+// goNameProblem returns why a name cannot be a parameter of the generated code, or "" if it can.
+func goNameProblem(name string) string {
+	switch {
+	case token.IsKeyword(name):
+		return "it is a Go keyword"
+	case !token.IsIdentifier(name):
+		return "it is not a Go identifier"
+	case types.Universe.Lookup(name) != nil:
+		return "it is a predeclared Go name"
+	}
+	return ""
 }
 
 // reservedParams maps a feature kind to the names its generated code declares beside the parameters and results
@@ -228,6 +257,13 @@ func validateParamNames(svc *service, ft feature) error {
 		for _, x := range svc.fieldsOf(side.typ) {
 			name := lowerFirst(x.goName)
 			field := side.kind + " field " + x.goName
+			if !token.IsExported(x.goName) {
+				return fmt.Errorf("%s of %s is unexported, which the generated code cannot read or write: export it, giving it a json tag if the wire name must not change", field, ft.name)
+			}
+			problem := goNameProblem(name)
+			if problem != "" {
+				return fmt.Errorf("%s of %s becomes the parameter %s, but %s: rename the Go field, keeping its json tag so the wire name does not change", field, ft.name, name, problem)
+			}
 			if slices.Contains(reserved, name) {
 				return fmt.Errorf("%s of %s becomes the parameter %s, a name the generated code of %s already declares: rename the Go field, keeping its json tag so the wire name does not change", field, ft.name, name, ft.name)
 			}
@@ -344,6 +380,26 @@ func validateAttrs(svc *service, ft feature) error {
 		}
 		if want != "" {
 			return fmt.Errorf("%s field of %s must be %s, not %q: genservice reads definition.go by AST walking and cannot resolve a const, variable, or expression here, so the setting would be lost; inline the literal value", field, ft.name, want, exprSource(svc.fset, e))
+		}
+	}
+	if routableKinds[ft.kind] {
+		route := attrString(ft.attrs, "Route")
+		if route == "" {
+			return fmt.Errorf("Route field of %s is required: set it to the path it serves, such as \":443/%s\"", ft.name, kebabCase(ft.name))
+		}
+		method := attrString(ft.attrs, "Method")
+		if !knownMethods[strings.ToUpper(method)] {
+			return fmt.Errorf("Method field of %s must be an HTTP method, such as \"GET\" or \"POST\", or \"ANY\", not %q", ft.name, method)
+		}
+	}
+	if ft.kind == "Metric" {
+		seen := map[string]bool{}
+		for _, label := range stringSlice(ft.attrs["Labels"]) {
+			problem := goNameProblem(label)
+			if problem != "" || slices.Contains([]string{"ctx", "value", "err", "svc"}, label) || seen[label] {
+				return fmt.Errorf("label %q of %s becomes a parameter of its recorder, so it must be a Go identifier that is not a keyword, a predeclared name, ctx, value, err or svc, and is listed once, such as \"http_method\"", label, ft.name)
+			}
+			seen[label] = true
 		}
 	}
 	if _, ok := ft.attrs["Kind"]; ft.kind == "Metric" && !ok {

@@ -542,3 +542,59 @@ func TestParseServiceRejectsUnmarshaledArguments(t *testing.T) {
 		}
 	}
 }
+
+// TestParseServiceRequiresRouteAndMethod pins that a feature that subscribes to a route declares its route and an HTTP
+// method, which every reader of definition.go takes as written rather than defaulting them.
+func TestParseServiceRequiresRouteAndMethod(t *testing.T) {
+	assert := testarossa.For(t)
+	body := "type FIn struct{}\ntype FOut struct{}\n"
+	for decl, want := range map[string]string{
+		`var F = define.Function{Name: "F", Host: Hostname, Method: "POST", In: FIn{}, Out: FOut{}}`:               "Route field of F is required",
+		`var F = define.Function{Name: "F", Host: Hostname, Route: "/f", In: FIn{}, Out: FOut{}}`:                  "Method field of F must be an HTTP method",
+		`var F = define.Function{Name: "F", Host: Hostname, Method: "POSTT", Route: "/f", In: FIn{}, Out: FOut{}}`: "Method field of F must be an HTTP method",
+		`var F = define.Task{Name: "F", Host: Hostname, Route: ":428/f", In: FIn{}, Out: FOut{}}`:                  "Method field of F must be an HTTP method",
+		`var F = define.Web{Name: "F", Host: Hostname, Method: "GET"}`:                                             "Route field of F is required",
+	} {
+		_, err := parseService(writeDefinition(t, decl+"\n"+body))
+		if assert.Error(err, decl) {
+			assert.Contains(err.Error(), want, decl)
+		}
+	}
+	_, err := parseService(writeDefinition(t, `var F = define.Function{Name: "F", Host: Hostname, Method: "any", Route: "/f", In: FIn{}, Out: FOut{}}`+"\n"+body))
+	assert.NoError(err)
+}
+
+// TestParseServiceRejectsUnusableFieldNames pins that a field may not become a parameter named after a Go keyword or
+// a predeclared name, and may not be unexported.
+func TestParseServiceRejectsUnusableFieldNames(t *testing.T) {
+	assert := testarossa.For(t)
+	for in, want := range map[string]string{
+		"\tType string `json:\"type,omitzero\"`\n":     "it is a Go keyword",
+		"\tRange int `json:\"range,omitzero\"`\n":      "it is a Go keyword",
+		"\tBool bool `json:\"bool,omitzero\"`\n":       "it is a predeclared Go name",
+		"\tNil string `json:\"nil,omitzero\"`\n":       "it is a predeclared Go name",
+		"\thidden string `json:\"hidden,omitzero\"`\n": "is unexported",
+	} {
+		body := `var F = define.Function{Name: "F", Host: Hostname, Method: "GET", Route: "/f", In: FIn{}, Out: FOut{}}` + "\n" +
+			"type FIn struct {\n" + in + "}\ntype FOut struct{}\n"
+		_, err := parseService(writeDefinition(t, body))
+		if assert.Error(err, in) {
+			assert.Contains(err.Error(), want, in)
+		}
+	}
+}
+
+// TestParseServiceRejectsUnusableMetricLabels pins that a metric's label becomes a parameter of its recorder, so it is
+// an identifier that is not a keyword, a predeclared name or a parameter of the recorder, listed once.
+func TestParseServiceRejectsUnusableMetricLabels(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, labels := range []string{`"type"`, `"http.method"`, `"value"`, `"ctx"`, `"string"`, `"a", "a"`} {
+		body := `var M = define.Metric{Name: "M", Kind: define.Counter, Value: int(0), Labels: []string{` + labels + `}}`
+		_, err := parseService(writeDefinition(t, body))
+		if assert.Error(err, labels) {
+			assert.Contains(err.Error(), "becomes a parameter of its recorder", labels)
+		}
+	}
+	_, err := parseService(writeDefinition(t, `var M = define.Metric{Name: "M", Kind: define.Counter, Value: int(0), Labels: []string{"http_method", "status"}}`))
+	assert.NoError(err)
+}
