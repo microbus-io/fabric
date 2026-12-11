@@ -414,9 +414,9 @@ Resolution is exact SAN, then wildcard, then the listener's port-named default (
 listener's port), then the server-wide default (`cert.pem` + `key.pem`, no token at all). With no match the handshake
 fails closed - a wrong certificate is worse than a clean handshake failure. The numeric-token convention preserves the
 legacy "one cert per port" deployment style; the no-token convention exists for a single solution-wide cert (for example
-a SAN cert covering all public hostnames) that doesn't want to be named after a port. A pair named for no port whose certificate holds
-no DNS name, such as one issued to an IP address only, is matched by nothing and never served, so the store loads it
-with a warning naming the file rather than silently.
+a SAN cert covering all public hostnames) that doesn't want to be named after a port. A pair named for no port whose
+certificate holds no DNS name, such as one issued to an IP address only, is matched by nothing and never served, so the
+store loads it with a warning naming the file rather than silently.
 
 ### `CertStore` checks its directory periodically
 
