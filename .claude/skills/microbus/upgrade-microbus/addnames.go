@@ -47,7 +47,6 @@ func main() {
 // change is the new content of a file.
 type change struct {
 	path string
-	perm fs.FileMode
 	out  []byte
 }
 
@@ -84,7 +83,7 @@ func run(roots []string) (written []string, err error) {
 				return nil
 			}
 			if !bytes.Equal(out, src) {
-				changes = append(changes, change{path: path, perm: d.Type().Perm() | 0o644, out: out})
+				changes = append(changes, change{path: path, out: out})
 			}
 			return nil
 		})
@@ -96,7 +95,7 @@ func run(roots []string) (written []string, err error) {
 		return nil, fmt.Errorf("nothing written; fix these files and run again:\n%s", strings.Join(failures, "\n"))
 	}
 	for _, c := range changes {
-		err := os.WriteFile(c.path, c.out, c.perm)
+		err := os.WriteFile(c.path, c.out, 0o644)
 		if err != nil {
 			return written, err
 		}

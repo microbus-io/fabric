@@ -114,7 +114,7 @@ if svc.Deployment() != connector.TESTING {
 }
 ```
 
-In `OnShutdown`, add this block (conventionally at the start, so the venv is released before any downstream resources the service shuts down later). It takes the Python endpoints off the bus first, waiting for their calls in flight to complete, so that the venv does not close under them:
+In `OnShutdown`, add this block (conventionally at the start, so the venv is released before any downstream resources the microservice shuts down later). It takes the Python endpoints off the bus first, waiting for their calls in flight to complete, so that the venv does not close under them:
 
 ```go
 if svc.venv != nil {

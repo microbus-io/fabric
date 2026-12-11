@@ -1,16 +1,11 @@
 # Release Migration
 
-*This release's part of the `upgrade-microbus` skill, read by `SKILL.md` next to it. A release author replaces this
-file when cutting a release, and leaves `SKILL.md` alone (see "Authoring framework upgrade skills" in the repo-root
-`CLAUDE.md`).*
+*This release's part of the `upgrade-microbus` skill, read by `SKILL.md` next to it.*
 
 ## Release Constants
 
 - **`SOURCE`** = the version this release upgrades **from** (the previous release), e.g. `v1.44.0`.
 - **`DEST`** = this release's own version, e.g. `v1.45.0`.
-
-Keep the block below in this form: the previous release's `SKILL.md` reads `DEST` from it to check that it
-downloaded the right release.
 
 ```
 SOURCE = v1.51.0
@@ -20,12 +15,13 @@ DEST   = v1.52.0
 ## Migration (v1.51.0 -> v1.52.0)
 
 *Phase 1 of `SKILL.md` applies this after it pins `go.mod` to `DEST`, and then regenerates the boilerplate and runs
-`go vet` itself. Confine it to source edits. When the release has no breaking change, it is empty.*
+`go vet` itself.*
 
-v1.52.0 is mostly stability fixes, which need no edit. It cannot be rolled out across a mix of versions: tell the
-user to rebuild every microservice and restart them all together, since a rolling upgrade can serve inconsistent
-results until every replica runs v1.52.0 (3). It moves three framework packages under `internal/`, where a
-project can no longer import them: `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
+v1.52.0 is mostly stability fixes, which need no edit. It cannot be rolled out across a mix of versions. Tell the user
+to deploy it in this order: add the column that the foreman's existing databases need (10), then rebuild every
+microservice and restart them all together, since a rolling upgrade can serve inconsistent results until every replica
+runs v1.52.0 (3). It moves three framework packages under `internal/`, where a project can no longer import them:
+`github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
 `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`, and
 Phase 1's `genservice` rewrites it, so only hand-written code needs an edit (1). The foreman now ignores the `Baggage`
 of the flow options passed to `Create` and `Run` (2). A few other changes can alter what a project sees at runtime (3).
@@ -36,26 +32,38 @@ few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow
 (9), and needs a column added to the foreman's existing databases (10). `Application.AddAndStartup` is removed (11), and
 so are the distributed cache's `SetOffloadDuration` and `OffloadDuration`, and its `ConsistencyCheck` and `Replicate`
 options (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13). A web
-client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the default port (15). A generated client refuses a request that leaves
-its endpoint (16). The HTTP ingress no longer trusts or forwards the `X-Forwarded` headers, makes links relative, and
-passes the client IP in a header of its own, and a few APIs that served the forwarding headers change (17). The ingress
-requires `AllowedHosts` in LAB and PROD (18). `ActivateSubscription` takes several names, and the subscriber interface
-gains `ActivateAutomaticSubscriptions` (19). Every declaration in `definition.go` sets a `Name` field (20).
-`DeactivateSubscription` takes a context and several names, and drains what it takes off (21).
-Shutdown ends the requests in flight and the goroutines of `svc.Go` before it calls `OnShutdown` (22).
-The HTTP ingress refuses compressed request bodies (23).
-The connector no longer creates a distributed cache: a microservice that uses one creates it with `NewDistribCache`,
-and `dlru.NewCache` takes a name rather than a path (24).
-A config's callback is registered with the config, `SetOnConfigChanged` is removed, and an invalid config value is
-rejected rather than replaced by the default (25).
-A metric's observer is registered with the metric, and `SetOnObserveMetrics` is removed (26).
-An error that a responder returned keeps the responder's frame, and `pub.NewErrorResponse` takes the reply as its
-first argument (27).
-Eight configs of the HTTP ingress and the bearer token carry named string types, which their getters return and
-their setters take (28).
-A microservice reads its config files as the configurator does (29).
-A config file's `Name: ""` sets an empty value rather than removing the entry, and a validation rule may be prefixed
-with `optional` (30).
+client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the default
+port (15). A generated client refuses a request that leaves its endpoint (16). The HTTP ingress no longer trusts or
+forwards the `X-Forwarded` headers, makes links relative, and passes the client IP in a header of its own, and a few
+APIs that served the forwarding headers change (17). The ingress requires `AllowedHosts` in LAB and PROD (18).
+`ActivateSubscription` takes several names, and the subscriber interface gains `ActivateAutomaticSubscriptions` (19).
+Every declaration in `definition.go` sets a `Name` field (20). `DeactivateSubscription` takes a context and several
+names, and drains what it takes off (21). Shutdown ends the requests in flight and the goroutines of `svc.Go` before it
+calls `OnShutdown` (22). The HTTP ingress refuses compressed request bodies (23). The connector no longer creates a
+distributed cache: a microservice that uses one creates it with `NewDistribCache`, and `dlru.NewCache` takes a name
+rather than a path (24). A config's callback is registered with the config, `SetOnConfigChanged` is removed, and an
+invalid config value is rejected rather than replaced by the default (25). A metric's observer is registered with the
+metric, and `SetOnObserveMetrics` is removed (26). An error that a responder returned keeps the responder's frame, and
+`pub.NewErrorResponse` takes the reply as its first argument (27). Eight configs of the HTTP ingress and the bearer
+token carry named string types, which their getters return and their setters take (28). A microservice reads its config
+files as the configurator does (29). A config file's `Name: ""` sets an empty value rather than removing the entry, and
+a validation rule may be prefixed with `optional` (30). A few smaller changes to the API need an edit where a project
+uses them (31), and an api package without a microservice beside it is no longer generated on its own (32).
+
+### Before Step 1: Check for Uncommitted Changes
+
+A project upgraded from v1.51.0 reaches this migration without the check for a clean working tree that `SKILL.md`
+starts with, since v1.51.0's copy of the skill did not have it. Run it here, leaving out what the upgrade has changed so
+far:
+
+```bash
+git status --porcelain -- . ':!.claude' ':!go.mod' ':!go.sum'
+```
+
+If it prints nothing, or the project is not a git repository, go on to step 1. Otherwise show the output to the user,
+and ask whether the changes are their own, or those of an earlier hop of this upgrade, which a project upgraded from a
+release before v1.51.0 has. Go on if they are the upgrade's. If they are the user's own, stop: ask them to restore
+`.claude`, `go.mod` and `go.sum` with git, commit or stash their changes, and start the upgrade again.
 
 ### 1. Replace the Imports of the Moved Packages (Grep-Guided)
 
@@ -162,11 +170,10 @@ These need no edit, but can change what a project sees at runtime:
 - **The LOCAL plane.** In LOCAL, a microservice without `MICROBUS_PLANE` now runs on a plane named after the project,
   the directory that contains `go.mod`, rather than on `microbus`. A process that joins the local bus from outside
   the project, such as the NATS CLI, needs `MICROBUS_PLANE` set to match.
-- **The configurator's deprecated routes are gone.** `configurator.core` no longer serves `:443/values`,
-  `:443/refresh` and `:443/sync`, and connectors no longer fall back to them, so a microservice built with a release
-  before v1.9 cannot fetch its config from it. Code that called the `Values443`, `Refresh443` or `Sync443` client
-  methods calls `Values`, `Refresh` or `SyncRepo` instead. A microservice that finds no configurator now fails its
-  startup with a `503`, `no response from configurator`.
+- **The configurator's deprecated routes are gone.** `configurator.core` no longer serves `:443/values`, `:443/refresh`
+  and `:443/sync`, and connectors no longer fall back to them, so a microservice built with a release before v1.9 cannot
+  fetch its config from it (step 31 fixes the calls of its removed client methods). A microservice that finds no
+  configurator now fails its startup with a `503`, `no response from configurator`.
 - **The egress guard** in PROD and LAB also refuses `100.64.0.0/10` (carrier-grade NAT, and Tailscale addresses),
   reserved ranges, and IPv6 addresses that embed a refused IPv4 address. With `HTTP_PROXY` or `HTTPS_PROXY` set, a
   request through the proxy is checked by the host in its URL and the proxy must enforce the rest, and the egress
@@ -355,8 +362,8 @@ A metric whose `Value` is a bare float literal, such as `Value: 0.0`, generated 
 Tell the user about each field that was a `Validation` or `Secret` setting, since the generated code was missing it
 before this release: the microservice did not validate that config, or logged its value as a non-secret. Both now
 take effect. A config now marked secret makes the microservice refuse to start in LAB or PROD over a transport
-without TLS, and a validation now enforced can reject a value already configured, which is then replaced by the
-default with a warning.
+without TLS, and a validation now enforced can reject a value already configured, which then refuses startup, or the
+refresh that brings it (step 25).
 
 ### 7. Write `TimeBudget` and `Interval` as Duration Strings (Grep-Guided)
 
@@ -422,6 +429,12 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   `string`, `int`, `float64`, `bool` or `time.Duration`, such as `int64(0)`, which the earlier `genservice` took for a
   JSON config that failed every startup. Use the nearest supported type, such as `int(0)`, and convert where the
   getter's value is used.
+- **"Buckets field of ... is required for a histogram"**: a histogram metric without `Buckets`, which the connector
+  refuses to describe. Set its upper bounds, such as `[]float64{0.1, 1, 10}`, choosing them for what it measures.
+- **"Value field of ... must be numeric"**, **"... a pointer"** or **"... without the parentheses around its type"**:
+  a metric whose `Value` is not a number, or a `Value` written as a pointer, such as `(*T)(nil)`, or as a conversion
+  with its type in parentheses. Write a zero value of a numeric type for a metric, and a plain conversion or composite
+  literal, such as `int(0)` or `T{}`, otherwise.
 - **"Route field of ... is required"** or **"Method field of ... must be an HTTP method"**: a function, web handler,
   task, workflow or outbound event that leaves out its `Route` or `Method`, or misspells the method. Set the route it
   serves, which the subscription used to default to `:443/<kebab-name>` (`:417` for an outbound event, `:428` for a task
@@ -616,8 +629,7 @@ from input, such as a request or a config, that may hold a full URL, and rewrite
 A request's URL and `Host` no longer name the scheme's default port, as with any HTTP server: a handler of
 `https://my.host/x` sees `r.Host` as `my.host` rather than `my.host:443`, and `r.URL.Port()` as the empty string. A
 request to another port, such as `:444`, still names it. The code still compiles, so `go vet` does not catch it. Find
-the
-code that reads a port or expects a default port in a host:
+the code that reads a port or expects a default port in a host:
 
 ```bash
 grep -rnE --include='*.go' --exclude-dir=vendor '\.Port\(\)|:(443|80)\b' . | grep -v 'Route: *"'
@@ -802,6 +814,24 @@ deactivates one subscription per iteration can collect the names and make one ca
 from a request on one of the subscriptions it deactivates would wait for itself until `ctx` ends: ask the user how to
 restructure it.
 
+A microservice scaffolded with `add-python-microservice`, which has a `python.go` beside its `service.go`, also takes
+its Python endpoints off the bus before it closes the venv, so that the venv does not close under their calls in
+flight. In `python.go`, `deactivatePythonSubs` takes `ctx context.Context` and passes it to `DeactivateSubscription`.
+In `OnShutdown`, the block that closes the venv first calls it:
+
+```go
+if svc.venv != nil {
+	err := svc.deactivatePythonSubs(ctx)
+	if err != nil {
+		svc.LogError(ctx, "Deactivating python subs", "error", err)
+	}
+	err = svc.venv.Close(ctx)
+	if err != nil {
+		svc.LogError(ctx, "Closing python venv failed", "error", err)
+	}
+}
+```
+
 A type that implements `service.Subscriber`, or a wrapper or fake of the connector, changes its method to the new
 signature, as in step 19. Code that held the method as a `func(string) error` holds it as a
 `func(context.Context, ...string) error`. A match in a comment needs no edit.
@@ -816,9 +846,9 @@ Shutdown now takes the microservice off the bus, waits briefly for the requests 
 ticker invocations and the goroutines launched with `svc.Go` to complete, and cancels those that do not, before it
 calls `OnShutdown`. The wait is bounded: a handler that does not return once its context is cancelled, such as one
 waiting on a call to another microservice, which does not observe cancellation, can still be running when `OnShutdown`
-begins, and the connector logs it. A handler cancelled this way answers `503`. Requests on manual subscriptions are the exception: they keep running
-through `OnShutdown` until the microservice takes the subscriptions off. `svc.Go` refuses to launch once shutdown
-begins, including from `OnShutdown`.
+begins, and the connector logs it. A handler cancelled this way answers `503`. Requests on manual subscriptions are the
+exception: they keep running through `OnShutdown` until the microservice takes the subscriptions off. `svc.Go` refuses
+to launch once shutdown cancels its context, which includes `OnShutdown`.
 
 Two patterns need an edit. Find the calls to `svc.Go`:
 
@@ -835,11 +865,10 @@ grep -rnE --include='*.go' --exclude-dir=vendor '\bsvc\.Go\(' . | grep -v '_test
   a fire-and-forget event, stays as it is.
 
 Tell the user that `OnShutdown` normally no longer overlaps the requests on the automatic subscriptions, within the
-bound above, and that guards against a request using a resource after `OnShutdown` closed it should stay. Also tell
-the user that the
-application now gives each group of microservices half of what remains of the shutdown budget, and the last group all
-of it, so the deadline on `OnShutdown`'s `ctx` is that share rather than the whole budget: the first group to shut
-down, usually the HTTP ingress, gets half of `MICROBUS_SHUTDOWN_TIME_BUDGET`.
+bound above, and that guards against a request using a resource after `OnShutdown` closed it should stay. Also tell the
+user that the application now gives each group of microservices half of what remains of the shutdown budget, and the
+last group all of it, so the deadline on `OnShutdown`'s `ctx` is that share rather than the whole budget: the first
+group to shut down, usually the HTTP ingress, gets half of `MICROBUS_SHUTDOWN_TIME_BUDGET`.
 
 ### 23. Exempt the Routes That Take Compressed Request Bodies (Grep-Guided)
 
@@ -882,7 +911,8 @@ grep -rnw --include='*.go' --exclude-dir=vendor 'DistribCache' . | grep -v 'Code
 
 For each microservice with a match:
 
-1. Add a field to its `Service` struct, `cache *dlru.Cache`, importing `github.com/microbus-io/fabric/dlru`.
+1. Add a field to its `Service` struct, such as `cache *dlru.Cache`, importing `github.com/microbus-io/fabric/dlru`.
+   Pick another name if the struct already has a field `cache`, and use it in place of `svc.cache` below.
 2. In `OnStartup`, create the cache: `svc.cache, err = svc.NewDistribCache(ctx, "Cache", maxMemory, maxAge)`, followed
    by the usual error check. Name it after what it holds, such as `Orders`. Give it explicit sizes, taken from the
    microservice's code:
@@ -994,7 +1024,7 @@ error was decoded from one. Where the function is passed as a value of type `fun
 `func(err error) *pub.Response { return pub.NewErrorResponse(nil, err) }`. If nothing matches, there is nothing to
 edit.
 
-Tell the user about two changes in what a multicast returns, which need no edit:
+Tell the user about three changes in what a request returns, which need no edit:
 
 - **An error that a responder returned carries the responder's frame**, so `frame.Of(res).FromHost()` and `FromID()`
   name it, and the `HTTPResponse` of a generated client's multicast response is set for an error too. A test that
@@ -1010,11 +1040,11 @@ Tell the user about two changes in what a multicast returns, which need no edit:
 ### 28. Pass the Typed Values of the Ingress and Bearer Token Configs (Grep-Guided)
 
 The HTTP ingress's `Ports`, `AllowedInternalPorts`, `AllowedCredentialedOrigins`, `AllowedUncredentialedOrigins`,
-`AllowedOrigins` and `PortMappings`, and the bearer token's `PrivateKey` and `AltPrivateKey`, now carry named string types of their api packages, such as
-`httpingressapi.PortsStr` and `bearertokenapi.PrivateKeyStr`, whose `Validate` method checks a value before it is
-committed. Their getters return the type and their setters take it. The ingress's `AllowedOrigins` and `PortMappings`
-also lost their callbacks, `OnChangedAllowedOrigins` and `OnChangedPortMappings`, and the mocks of them. Find code
-that uses them:
+`AllowedOrigins` and `PortMappings`, and the bearer token's `PrivateKey` and `AltPrivateKey`, now carry named string
+types of their api packages, such as `httpingressapi.PortsStr` and `bearertokenapi.PrivateKeyStr`, whose `Validate`
+method checks a value before it is committed. Their getters return the type and their setters take it. The ingress's
+`AllowedOrigins` and `PortMappings` also lost their callbacks, `OnChangedAllowedOrigins` and `OnChangedPortMappings`,
+and the mocks of them. Find code that uses them:
 
 ```bash
 grep -rnE --include='*.go' --exclude-dir=vendor \
@@ -1072,3 +1102,54 @@ Nothing needs editing. Tell the user:
   values the rule admits; the empty value then skips the config's custom validation too. A config whose rule rejects
   the empty value, such as `url`, `int` or `json`, is required, and fails to start without a value. The getter of an
   `int`, `float`, `dur` or `bool` config reads the empty value as zero, and that of a structured config as `{}`.
+
+### 31. Fix the Smaller API Changes (Grep-Guided)
+
+Find the uses of what changed:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor '\.(Values443|Refresh443|Sync443)\(|Accept-Encoding' . \
+  | grep -v '_test.go:\|/client.go:'
+grep -rlE --include='*.go' --exclude-dir=vendor '^package main$' . \
+  | xargs -r grep -nE '\.Set[A-Z][A-Za-z0-9]*\(|SetConfig\('
+```
+
+- **`Values443`, `Refresh443` and `Sync443`**, client methods of `configurator.core`, are removed. Call `Values`,
+  `Refresh` or `SyncRepo` instead.
+- **`Accept-Encoding` on a request sent through the HTTP egress.** The egress used to replace the header and decode
+  the response. It now asks for and decodes a compressed response only when the request sets neither
+  `Accept-Encoding` nor `Range`, and otherwise returns the response as the server sent it. A request that sets
+  `Accept-Encoding: gzip` and reads the body as plain text now gets gzip: remove the header, and let the egress decode.
+  Keep it where the code decodes the body itself. A match on a request that does not go through the egress, or on a
+  response, is unrelated.
+- **A config set in code before startup**, such as a `Set<Config>` setter or `SetConfig` in an `Init` callback in
+  `main.go`, now fails outside TESTING, and fails the startup. It used to be accepted and then replaced by the
+  value from the configurator, so it never took effect. Move the value to `config.yaml`, under the microservice's
+  hostname, and remove the call. A setter in a test is unaffected.
+
+Phase 1's `go vet` reports two more, which the search does not look for:
+
+- **`cfg.Config` has no `Set` field.** Remove the code that read it.
+- **A `sub.Subscription` copied by value** is reported by `copylocks`, since the type now holds atomic counters. Keep a
+  pointer to it instead.
+
+### 32. Make a Microservice of an Api Package That Has None (Grep-Guided)
+
+`genservice` runs only on a microservice's directory, which holds the `service.go` of a microservice beside its api
+package, and no longer generates the `client.go` of an api package on its own. Find the api packages without a
+microservice beside them:
+
+```bash
+find . -path ./vendor -prune -o -name definition.go -path '*api/definition.go' -print \
+  | while read -r def; do
+      svcdir=$(dirname "$(dirname "$def")")
+      [ -e "$svcdir/service.go" ] || echo "$def"
+    done
+```
+
+If nothing prints, there is nothing to do. Phase 1's generation would otherwise write a microservice's generated files
+beside each one, which fail `go vet` without a `service.go`, or stop with an error. Make each a microservice that does
+nothing, as `control.core` is for the connector's `:888` endpoints: create its `service.go` following the
+`add-microservice` skill, keeping the api package's `definition.go`. `genservice` then scaffolds a handler for each
+feature, which returns zero values. Tell the user that the microservice is for its client, its mock and its manifest,
+and is not added to `main.go`, since a deployed instance would answer the calls meant for what implements the API.

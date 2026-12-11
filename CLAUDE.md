@@ -49,74 +49,10 @@ and what each token carries is application policy rather than a framework-enforc
 When reviewing or changing framework code, treat any new `:666` call site as a trust-root capability expansion, and
 never rework a minter to gate itself on a claim.
 
-## Authoring framework upgrade skills
+## Releases
 
-Every fabric release ships exactly one upgrade skill, [upgrade-microbus](.claude/skills/microbus/upgrade-microbus),
-and it is self-propagating: its Phase 1 pins `go.mod` to `DEST` and migrates a project by the single increment
-`SOURCE -> DEST`, and its Phase 2 installs the next release's `.claude` from git and runs that release's copy of the
-same skill - chaining one increment at a time until it reaches the target. There is no separate orchestrator and no
-numbered per-version skills.
-
-The skill is two files. `SKILL.md` holds the machinery, which is the same in every release, and `migration.md` holds
-what differs: the release constants and the migration.
-
-**Cutting a release replaces `migration.md` and nothing else:**
-
-1. The **release constants** - set `SOURCE` to the immediately-preceding published release and `DEST` to the
-   release being cut. The chain fires a hop's Phase 1 only when the project's version equals that hop's `SOURCE`,
-   and it steps through every published version in order, so `SOURCE` must be the exact release before `DEST` (the
-   latest patch included) or that hop's migration is silently skipped. Keep the form of the constants block, with
-   `DEST   = vX.Y.Z` on a line of its own: the previous release's `SKILL.md` greps it to check that it downloaded
-   the right release before it replaces anything.
-2. **The migration** - the source edits that take a project from `SOURCE` to `DEST`, chosen by the nature of
-   the change:
-   - a pure rename is `sed`/`perl` in the skill;
-   - a rewrite that needs judgment is a grep-guided manual step: grep the old shape, rewrite each site, and ask the
-     user when the correct new shape is a design choice rather than mechanical;
-   - a transform that must parse or synthesize Go ships as a small Go program **in the skill's own directory**, run
-     with `go run ./<tool>.go`. It is versioned with the skill and deleted by the next release; migration tooling is
-     per-skill, never central.
-
-   Confine the migration to source edits, with one exception: a release that stops shipping a rules file or a skill
-   folder deletes it in its migration, since the handoff only overwrites and adds what the release ships. If the
-   release has no breaking change, the migration is empty - the skill's whole job is then the verification the
-   machinery already runs: Phase 1's `go get @DEST` + `genservice` regeneration + `go vet`, and the
-   chain-terminating `go test`.
-
-Leave `SKILL.md` alone; it is identical in every release. In particular, **target propagation** (a user-supplied
-target is carried across every hop, and only an unspecified target defaults to "latest") and **self-propagation**
-(Phase 2 overwrites the skill on disk with the next release's copy and re-reads it) are machinery, not per-release
-concerns. Phase 1 runs `genservice` + `go mod tidy` + `go vet` at every increment - `go vet` is the deterministic
-compile gate the whole chain relies on - and runs no tests between versions. Phase 2's terminal branch runs
-`go test` once, at `TARGET`, as a best-effort behavior check: a project whose tests are flaky or cannot run locally
-still upgrades on the `go vet` gate. A migration never runs a generator or a verify step itself.
-
-The machinery leans on git for recovery rather than resuming. An upgrade starts from a clean working tree, so one that
-stops partway leaves the tree dirty, and the next attempt stops there instead of finding `go.mod` already at `DEST`
-and skipping the unfinished migration; the user discards the leftovers with git and starts over. Phase 2 downloads
-the next release into a temporary directory and changes nothing until the download succeeded and names the expected
-`DEST`, so a failed download leaves the installed skills in place.
-
-The handoff installs exactly what the next release ships, taken from the download rather than from a list in
-`SKILL.md`: each of its rules files is overwritten, and each of its skill folders (`.claude/skills/<group>/<skill>`)
-is replaced whole, so a file dropped from inside a skill does not linger. Nothing else under `.claude` is touched,
-so a project's own rules and skills survive, even inside `.claude/skills/microbus`. A list in `SKILL.md` would be
-the previous release's list, since the previous release runs the handoff, and would never install a rules file or
-skill group the next release adds.
-
-A change to `SKILL.md` is deliberate and takes effect from the release that ships it. Each hop runs its own release's
-copy, so the early hops of a project several releases behind still run older machinery, and the handoff must keep
-working from every older copy: an older `SKILL.md` deletes the managed rules files and skill folders, copies the next
-release's whole `.claude`, and reads its `SKILL.md`.
-
-Two invariants keep the chain intact:
-
-- **Every release ships the skill**, even a no-op one - the chain advances to "the next published version", so a
-  release missing the skill would break it.
-- **A skill runs only against its own release's world.** The previous hop installs `DEST`'s rules and skills before
-  running this one, and Phase 1 pins `go.mod` to `DEST`, so every tool and skill a migration names (`genservice`,
-  `add-microservice`, `regenerate-boilerplate`, ...) is that release's. A migration therefore needs no
-  future-proofing.
+A release ships the upgrade skill, the release notes and the updates to the documentation site, as `RELEASING.md`
+describes. Read it before working on the `upgrade-microbus` skill or the release notes.
 
 ## Working on code
 
@@ -177,7 +113,7 @@ working on the package.
 
 ## Writing prose
 
-User-facing documentation lives in the separate [`microbus-io/cloudflarepages`](https://github.com/microbus-io/cloudflarepages) repo, served at [docs.microbus.io](https://docs.microbus.io). When writing prose in this repo - READMEs, `CLAUDE.md` files, code comments - the following conventions apply:
+User-facing documentation lives on a documentation site maintained apart from this repo. When writing prose in this repo - READMEs, `CLAUDE.md` files, code comments - the following conventions apply:
 
 - **Link text is a description, not a path.** A markdown link's display text must describe what the reader will find at the destination. `[../../cmd/gencreds](../../cmd/gencreds)` is wrong because the display text is just the file path. Write `[gencreds](../../cmd/gencreds)` instead, using the tool's name or a short noun phrase. Wrapping a canonical name in code formatting (e.g. `` [`gencreds`](../../cmd/gencreds) ``) is fine when the name is the most natural descriptor.
 - **No link-stuffing.** Cross-references should be woven into sentences that genuinely advance the reader's understanding, not appear as subjects of weak announcement verbs. "For X, see [Y](z)." is the most obvious form, but "[Y](z) covers X" and "[Y](z) walks through X" and "[Y](z) has the details" are the same anti-pattern in disguise: the link title is the subject and the verb is just a filler signal that another doc exists. Either integrate the link as a noun in a substantive sentence ("...which is what makes [interservice ACL](z) work end-to-end"), or remove the cross-reference and trust the reader to follow the load-bearing link in surrounding prose. If a sentence's only function is to announce another doc, delete the sentence.
