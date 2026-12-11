@@ -47,15 +47,9 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// freePort returns a TCP port that is free at the time of the call.
-func freePort(t *testing.T) int {
-	listener, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
-}
+// Each test listens on ports of its own, from 21000 to 21099, which no other package's tests use. They are below the
+// ranges of ephemeral ports (32768 and up on Linux, 49152 and up on macOS), so that no process of the test run can be
+// given one of them while the test is not listening on it.
 
 // portsOf returns the value of the Ports config that lists the port.
 func portsOf(port int, markers ...string) smtpingressapi.PortsStr {
@@ -73,7 +67,7 @@ func TestSMTPIngress_PortInUseAtStartup(t *testing.T) { // MARKER: Port
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	inUse, err := net.Listen("tcp", ":0")
+	inUse, err := net.Listen("tcp", ":21000")
 	if !assert.NoError(err) {
 		return
 	}
@@ -95,7 +89,7 @@ func TestSMTPIngress_OnChangedEnabled(t *testing.T) { // MARKER: Enabled
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	port := freePort(t)
+	port := 21001
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	svc.SetEnabled(false)
@@ -114,7 +108,7 @@ func TestSMTPIngress_ShutdownClosesIdleConnection(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	port := freePort(t)
+	port := 21002
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	app := application.New()
@@ -151,7 +145,7 @@ func TestSMTPIngress_OnChangedMaxSize(t *testing.T) { // MARKER: MaxSize
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	port := freePort(t)
+	port := 21003
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	app := application.New()
@@ -205,7 +199,7 @@ func TestSMTPIngress_IdleClientDoesNotHoldStop(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	port := freePort(t)
+	port := 21004
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	app := application.New()
@@ -265,7 +259,7 @@ func TestSMTPIngress_StopRightAfterStart(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	port := freePort(t)
+	port := 21005
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	app := application.New()
@@ -293,7 +287,7 @@ func TestSMTPIngress_RecipientLimit(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	port := freePort(t)
+	port := 21006
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	app := application.New()
@@ -326,7 +320,7 @@ func TestSMTPIngress_RestartAgainstShutdown(t *testing.T) {
 	assert := testarossa.For(t)
 
 	svc := NewService()
-	svc.SetPorts(portsOf(freePort(t)))
+	svc.SetPorts(portsOf(21007))
 	err := svc.Startup(ctx)
 	if !assert.NoError(err) {
 		return
@@ -389,7 +383,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 	assert := testarossa.For(t)
 	ctx := t.Context()
 
-	port := freePort(t)
+	port := 21008
 	roots := x509.NewCertPool()
 	roots.AddCert(writeCert(t, strconv.Itoa(port), 1, "localhost"))
 
@@ -449,7 +443,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 	}
 
 	// A restart serves a certificate added since the store's last check
-	legacyPort := freePort(t)
+	legacyPort := 21009
 	roots.AddCert(writeCert(t, "smtpingress-"+strconv.Itoa(legacyPort), 3, "legacy.localhost"))
 	err = svc.SetPorts(portsOf(legacyPort, "tls"))
 	if assert.NoError(err) {
@@ -460,7 +454,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 	}
 
 	// A port not marked "tls" offers no STARTTLS, though certificates are present
-	plainPort := freePort(t)
+	plainPort := 21010
 	err = svc.SetPorts(portsOf(plainPort))
 	if assert.NoError(err) {
 		client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(plainPort))
@@ -502,7 +496,7 @@ func TestSMTPIngress_Chunking(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	port := freePort(t)
+	port := 21011
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	svc.SetMaxSize(1)
@@ -574,8 +568,8 @@ func TestSMTPIngress_TwoIngressesInOneProcess(t *testing.T) {
 	ctx := t.Context()
 
 	// Each SMTP ingress processes its own mail, which keeps working after the other shuts down
-	portA := freePort(t)
-	portB := freePort(t)
+	portA := 21012
+	portB := 21013
 	svcA := NewService()
 	svcA.SetPorts(portsOf(portA))
 	svcB := NewService()
@@ -614,13 +608,8 @@ func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 	ctx := t.Context()
 	_ = ctx
 
-	// Initialize the microservice under test, listening on a free port
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
+	// Initialize the microservice under test
+	port := 21014
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 
@@ -777,7 +766,7 @@ func TestSMTPIngress_OnChangedMemoryLimit(t *testing.T) { // MARKER: MemoryLimit
 	_ = ctx
 
 	// Initialize the microservice under test
-	port := freePort(t)
+	port := 21015
 	svc := NewService()
 	svc.SetPorts(portsOf(port))
 	svc.SetMaxSize(10)
@@ -857,13 +846,13 @@ func TestSMTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	assert := testarossa.For(t)
 
 	svc := NewService()
-	svc.SetPorts(portsOf(freePort(t)))
+	svc.SetPorts(portsOf(21016))
 	app := application.New()
 	app.Add(svc)
 	app.RunInTest(t)
 
 	// A port in use is an error of the change, not a crash of the process
-	inUse, err := net.Listen("tcp", ":0")
+	inUse, err := net.Listen("tcp", ":21017")
 	if !assert.NoError(err) {
 		return
 	}
@@ -871,14 +860,14 @@ func TestSMTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	err = svc.SetPorts(portsOf(inUse.Addr().(*net.TCPAddr).Port))
 	assert.Error(err)
 
-	port := freePort(t)
+	port := 21018
 	err = svc.SetPorts(portsOf(port))
 	if assert.NoError(err) {
 		assert.NoError(sendMail(port, "Moved"))
 	}
 
 	// Several ports serve at once
-	other := freePort(t)
+	other := 21019
 	err = svc.SetPorts(smtpingressapi.PortsStr(strconv.Itoa(port) + ", " + strconv.Itoa(other)))
 	if assert.NoError(err) {
 		assert.NoError(sendMail(port, "First"))
@@ -898,7 +887,7 @@ func TestSMTPIngress_TLSPortWithoutCertificate(t *testing.T) {
 	assert := testarossa.For(t)
 
 	svc := NewService()
-	svc.SetPorts(portsOf(freePort(t), "tls"))
+	svc.SetPorts(portsOf(21020, "tls"))
 	app := application.New()
 	app.Add(svc)
 	err := app.Startup(t.Context())
@@ -917,7 +906,7 @@ func TestSMTPIngress_TLSPortWithOnlySANCertificate(t *testing.T) {
 	// A certificate matched only by its SAN is not served to a sender that sends no SNI, as many do
 	writeCert(t, "mail", 1, "mail.example.com")
 	svc := NewService()
-	svc.SetPorts(portsOf(freePort(t), "tls"))
+	svc.SetPorts(portsOf(21021, "tls"))
 	app := application.New()
 	app.Add(svc)
 	err := app.Startup(t.Context())

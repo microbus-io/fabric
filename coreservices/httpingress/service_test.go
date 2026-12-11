@@ -63,6 +63,10 @@ import (
 	"github.com/microbus-io/fabric/coreservices/metrics/metricsapi"
 )
 
+// Each test listens on ports of its own, from 22000 to 22099, which no other package's tests use. They are below the
+// ranges of ephemeral ports (32768 and up on Linux, 49152 and up on macOS), so that no process of the test run can be
+// given one of them while the test is not listening on it.
+
 func TestHttpingress_Incoming(t *testing.T) {
 	// No t.Parallel: starting a web server
 	ctx := t.Context()
@@ -76,7 +80,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	// Initialize the microservice under test
 	svc := NewService()
 	svc.SetTimeBudget(time.Second * 2)
-	svc.SetPorts("4040,40443")
+	svc.SetPorts("22000,22001")
 	svc.SetAllowedCredentialedOrigins("https://allowed.origin")
 	// Internal :443 is implicit; :5555 is needed by several downstream test services below.
 	svc.SetAllowedInternalPorts("5500, 5555")
@@ -369,14 +373,14 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("ports", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res, err := httpClient.Get("http://localhost:4040/ports/ok")
+		res, err := httpClient.Get("http://localhost:22000/ports/ok")
 		if assert.NoError(err) {
 			b, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
 				assert.Equal("ok", string(b))
 			}
 		}
-		res, err = httpClient.Get("http://localhost:40443/ports/ok")
+		res, err = httpClient.Get("http://localhost:22001/ports/ok")
 		if assert.NoError(err) {
 			b, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
@@ -389,7 +393,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		assert := testarossa.For(t)
 
 		// The hostname and path map to a NATS subject, capped at 1024 by the connector
-		res, err := httpClient.Get("http://localhost:4040/ports/" + strings.Repeat("x", 1100))
+		res, err := httpClient.Get("http://localhost:22000/ports/" + strings.Repeat("x", 1100))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusRequestURITooLong, res.StatusCode)
 		}
@@ -403,7 +407,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		// Even if a service registered an endpoint on these ports, the ingress
 		// must return 404 before routing.
 		for _, blocked := range []int{666, 888} {
-			url := fmt.Sprintf("http://localhost:4040/ports:%d/ok", blocked)
+			url := fmt.Sprintf("http://localhost:22000/ports:%d/ok", blocked)
 			res, err := httpClient.Get(url)
 			if assert.NoError(err) {
 				assert.Equal(http.StatusNotFound, res.StatusCode, "port :%d should be blocked at ingress", blocked)
@@ -420,7 +424,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// Small request at 25% of capacity
 		payload := utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 4)
-		res, err := httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
+		res, err := httpClient.Post("http://localhost:22000/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			b, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
@@ -430,7 +434,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// Big request at 55% of capacity
 		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 55 / 100)
-		res, err = httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
+		res, err = httpClient.Post("http://localhost:22000/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusRequestEntityTooLarge, res.StatusCode)
 		}
@@ -439,11 +443,11 @@ func TestHttpingress_Incoming(t *testing.T) {
 		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 3)
 		returned := make(chan bool)
 		go func() {
-			res, err = httpClient.Post("http://localhost:4040/request.memory.limit/hold", "text/plain", strings.NewReader(payload))
+			res, err = httpClient.Post("http://localhost:22000/request.memory.limit/hold", "text/plain", strings.NewReader(payload))
 			returned <- true
 		}()
 		<-entered
-		res, err = httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
+		res, err = httpClient.Post("http://localhost:22000/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusRequestEntityTooLarge, res.StatusCode)
 		}
@@ -458,7 +462,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// The memory is released once the requests are done
 		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 45 / 100)
-		res, err = httpClient.Post("http://localhost:4040/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
+		res, err = httpClient.Post("http://localhost:22000/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 		}
@@ -467,7 +471,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("compression", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		req, err := http.NewRequest("GET", "http://localhost:4040/compression/ok", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22000/compression/ok", nil)
 		assert.NoError(err)
 		req.Header.Set("Accept-Encoding", "gzip")
 		res, err := httpClient.Do(req)
@@ -485,37 +489,37 @@ func TestHttpingress_Incoming(t *testing.T) {
 		assert := testarossa.For(t)
 
 		// :443 is the implicit default; the path with no port goes there.
-		res, err := httpClient.Get("http://localhost:4040/port.mapping/ok443")
+		res, err := httpClient.Get("http://localhost:22000/port.mapping/ok443")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 		}
 		// :5555 is in AllowedInternalPorts and routes without rewriting.
-		res, err = httpClient.Get("http://localhost:4040/port.mapping:5555/ok555")
+		res, err = httpClient.Get("http://localhost:22000/port.mapping:5555/ok555")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 		}
 		// :5555 is allowed but the requested handler does not exist there.
-		res, err = httpClient.Get("http://localhost:4040/port.mapping:5555/ok443")
+		res, err = httpClient.Get("http://localhost:22000/port.mapping:5555/ok443")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusNotFound, res.StatusCode)
 		}
 
 		// Same behavior via the second external listener; no port rewriting happens here either.
-		res, err = httpClient.Get("http://localhost:40443/port.mapping/ok443")
+		res, err = httpClient.Get("http://localhost:22001/port.mapping/ok443")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 		}
-		res, err = httpClient.Get("http://localhost:40443/port.mapping:5555/ok555")
+		res, err = httpClient.Get("http://localhost:22001/port.mapping:5555/ok555")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 		}
-		res, err = httpClient.Get("http://localhost:40443/port.mapping:5555/ok443")
+		res, err = httpClient.Get("http://localhost:22001/port.mapping:5555/ok443")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusNotFound, res.StatusCode)
 		}
 
 		// A port not in AllowedInternalPorts is rejected by the firewall with a 404.
-		res, err = httpClient.Get("http://localhost:4040/port.mapping:556/ok555")
+		res, err = httpClient.Get("http://localhost:22000/port.mapping:556/ok555")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusNotFound, res.StatusCode)
 		}
@@ -525,7 +529,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		assert := testarossa.For(t)
 
 		get := func(path string, headers ...string) string {
-			req, err := http.NewRequest("GET", "http://localhost:4040"+path, nil)
+			req, err := http.NewRequest("GET", "http://localhost:22000"+path, nil)
 			if !assert.NoError(err) {
 				return ""
 			}
@@ -573,7 +577,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("root", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res, err := httpClient.Get("http://localhost:4040/")
+		res, err := httpClient.Get("http://localhost:22000/")
 		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
 			body, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
@@ -587,7 +591,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// Request with no origin header
 		count := callCount
-		req, err := http.NewRequest("GET", "http://localhost:4040/cors/ok", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22000/cors/ok", nil)
 		assert.NoError(err)
 		res, err := httpClient.Do(req)
 		if assert.NoError(err) {
@@ -597,7 +601,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// Request with disallowed origin header
 		count = callCount
-		req, err = http.NewRequest("GET", "http://localhost:4040/cors/ok", nil)
+		req, err = http.NewRequest("GET", "http://localhost:22000/cors/ok", nil)
 		assert.NoError(err)
 		req.Header.Set("Origin", "https://disallowed.origin")
 		res, err = httpClient.Do(req)
@@ -608,7 +612,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// Request with allowed origin header
 		count = callCount
-		req, err = http.NewRequest("GET", "http://localhost:4040/cors/ok", nil)
+		req, err = http.NewRequest("GET", "http://localhost:22000/cors/ok", nil)
 		assert.NoError(err)
 		req.Header.Set("Origin", "https://allowed.origin")
 		res, err = httpClient.Do(req)
@@ -620,7 +624,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// Preflight request with allowed origin header
 		count = callCount
-		req, err = http.NewRequest("OPTIONS", "http://localhost:4040/cors/ok", nil)
+		req, err = http.NewRequest("OPTIONS", "http://localhost:22000/cors/ok", nil)
 		assert.NoError(err)
 		req.Header.Set("Origin", "https://allowed.origin")
 		req.Header.Set("Access-Control-Request-Method", "GET")
@@ -638,7 +642,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		var buf bytes.Buffer
 		buf.WriteString("x=")
 		buf.WriteString(utils.RandomIdentifier(9 * 1024 * 1024))
-		res, err := httpClient.Post("http://localhost:4040/parse.form/ok", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
+		res, err := httpClient.Post("http://localhost:22000/parse.form/ok", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
 		if assert.NoError(err) {
 			b, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
@@ -649,13 +653,13 @@ func TestHttpingress_Incoming(t *testing.T) {
 		// Go sets a 10MB limit on forms by default
 		// https://go.dev/src/net/http/request.go#L1258
 		buf.WriteString(utils.RandomIdentifier(2 * 1024 * 1024)) // Now 11MB
-		res, err = httpClient.Post("http://localhost:4040/parse.form/ok", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
+		res, err = httpClient.Post("http://localhost:22000/parse.form/ok", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusRequestEntityTooLarge, res.StatusCode)
 		}
 
 		// MaxBytesReader can be used to extend the limit
-		res, err = httpClient.Post("http://localhost:4040/parse.form/more", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
+		res, err = httpClient.Post("http://localhost:22000/parse.form/more", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
 		if assert.NoError(err) {
 			b, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
@@ -665,7 +669,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		// Going above the MaxBytesReader limit
 		buf.WriteString(utils.RandomIdentifier(2 * 1024 * 1024)) // Now 13MB
-		res, err = httpClient.Post("http://localhost:4040/parse.form/more", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
+		res, err = httpClient.Post("http://localhost:22000/parse.form/more", "application/x-www-form-urlencoded", bytes.NewReader(buf.Bytes()))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusRequestEntityTooLarge, res.StatusCode)
 		}
@@ -674,7 +678,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("block_internal_headers", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		req, err := http.NewRequest("GET", "http://localhost:4040/internal.headers:5555/ok", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22000/internal.headers:5555/ok", nil)
 		assert.NoError(err)
 		req.Header.Set(frame.HeaderPrefix+"In-Request", "STOP")
 		req.Header.Set(strings.ToUpper(frame.HeaderPrefix)+"In-Request-Upper", "STOP")
@@ -698,7 +702,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("on_route", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		req, err := http.NewRequest("GET", "http://localhost:4040/greeting:5555/ok", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22000/greeting:5555/ok", nil)
 		assert.NoError(err)
 		req.Header.Set("Authorization", "Bearer 123456")
 		res, err := httpClient.Do(req)
@@ -715,7 +719,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 			}
 		}
 
-		req, err = http.NewRequest("GET", "http://localhost:4040/greeting:5500/ok", nil)
+		req, err = http.NewRequest("GET", "http://localhost:22000/greeting:5500/ok", nil)
 		assert.NoError(err)
 		req.Header.Set("Authorization", "Bearer 123456")
 		res, err = httpClient.Do(req)
@@ -735,11 +739,11 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("blocked_paths", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res, err := httpClient.Get("http://localhost:4040/blocked.paths/admin.php")
+		res, err := httpClient.Get("http://localhost:22000/blocked.paths/admin.php")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusNotFound, res.StatusCode)
 		}
-		res, err = httpClient.Get("http://localhost:4040/blocked.paths/admin.ppp")
+		res, err = httpClient.Get("http://localhost:22000/blocked.paths/admin.ppp")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 		}
@@ -748,7 +752,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("default_fav_icon", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res, err := httpClient.Get("http://localhost:4040/favicon.ico")
+		res, err := httpClient.Get("http://localhost:22000/favicon.ico")
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)
 			assert.Equal("image/x-icon", res.Header.Get("Content-Type"))
@@ -762,7 +766,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("no_cache_response_headers", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		res, err := httpClient.Get("http://localhost:4040/no.cache/ok")
+		res, err := httpClient.Get("http://localhost:22000/no.cache/ok")
 		if assert.NoError(err) {
 			assert.Contains(res.Header.Get("Cache-Control"), "no-cache")
 			assert.Contains(res.Header.Get("Cache-Control"), "no-store")
@@ -775,7 +779,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 
 		now := time.Now().Truncate(time.Second)
 
-		req, err := http.NewRequest("GET", "http://localhost:4040/auth.token.entry/ok", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22000/auth.token.entry/ok", nil)
 		assert.NoError(err)
 
 		// No token
@@ -848,7 +852,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("authorization", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		req, err := http.NewRequest("GET", "http://localhost:4040/authorization/protected", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22000/authorization/protected", nil)
 		assert.NoError(err)
 
 		// Request not originating from a browser should be denied
@@ -911,7 +915,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 	t.Run("multi_value_headers", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		req, err := http.NewRequest("GET", "http://localhost:4040/multi.value.headers/ok", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22000/multi.value.headers/ok", nil)
 		assert.NoError(err)
 		req.Header["Multi-Value"] = []string{
 			"Send 1",
@@ -1009,7 +1013,7 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40914") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22014") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1052,68 +1056,68 @@ func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	t.Run("add_and_remove_ports", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		err := svc.SetPorts("40914, 40931")
+		err := svc.SetPorts("22014, 22031")
 		assert.NoError(err)
-		assert.True(serves(40914))
-		assert.True(serves(40931))
+		assert.True(serves(22014))
+		assert.True(serves(22031))
 
-		err = svc.SetPorts("40931")
+		err = svc.SetPorts("22031")
 		assert.NoError(err)
-		assert.False(serves(40914))
-		assert.True(serves(40931))
+		assert.False(serves(22014))
+		assert.True(serves(22031))
 	})
 
 	t.Run("unchanged_port_keeps_its_server", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		before := serverOn(40931)
-		err := svc.SetPorts("40931, 40932")
+		before := serverOn(22031)
+		err := svc.SetPorts("22031, 22032")
 		assert.NoError(err)
-		assert.True(before != nil && before == serverOn(40931))
-		assert.True(serves(40932))
+		assert.True(before != nil && before == serverOn(22031))
+		assert.True(serves(22032))
 	})
 
 	t.Run("invalid_value_is_rejected", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		err := svc.SetPorts("40931")
+		err := svc.SetPorts("22031")
 		assert.NoError(err)
-		for _, value := range []httpingressapi.PortsStr{"40931, 99999", "40931, 40931", "040931"} {
+		for _, value := range []httpingressapi.PortsStr{"22031, 99999", "22031, 22031", "040931"} {
 			err = svc.SetPorts(value)
 			assert.Error(err, string(value))
 		}
-		assert.Equal("40931", svc.Ports().String())
-		assert.True(serves(40931))
-		assert.False(serves(40932))
+		assert.Equal("22031", svc.Ports().String())
+		assert.True(serves(22031))
+		assert.False(serves(22032))
 	})
 
 	t.Run("busy_port_does_not_block_the_others", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		blocker, err := net.Listen("tcp", ":40933")
+		blocker, err := net.Listen("tcp", ":22033")
 		if !assert.NoError(err) {
 			return
 		}
-		err = svc.SetPorts("40932, 40933")
+		err = svc.SetPorts("22032, 22033")
 		if assert.Error(err) {
-			assert.Contains(err.Error(), "40933")
+			assert.Contains(err.Error(), "22033")
 		}
-		assert.True(serves(40932))
-		assert.False(serves(40931))
-		assert.Nil(serverOn(40933))
+		assert.True(serves(22032))
+		assert.False(serves(22031))
+		assert.Nil(serverOn(22033))
 
 		// The port is retried in the background once it is free
 		blocker.Close()
 		bound := false
 		for deadline := time.Now().Add(10 * time.Second); !bound && time.Now().Before(deadline); {
-			bound = serverOn(40933) != nil
+			bound = serverOn(22033) != nil
 			if !bound {
 				time.Sleep(50 * time.Millisecond)
 			}
 		}
 		assert.True(bound)
-		assert.True(serves(40933))
-		assert.True(serves(40932))
+		assert.True(serves(22033))
+		assert.True(serves(22032))
 	})
 }
 
@@ -1139,7 +1143,7 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 		t.Run("startup_"+tc.name, func(t *testing.T) {
 			assert := testarossa.For(t)
 			svc := NewService()
-			svc.SetPorts("40964")
+			svc.SetPorts("22064")
 			err := tc.set(svc)
 			if assert.Error(err) {
 				assert.Contains(err.Error(), tc.message)
@@ -1155,7 +1159,7 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 
 	// Set while running, the value is rejected and the current one kept
 	svc := NewService()
-	svc.SetPorts("40965") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22065") // Avoid contention on the default port with parallel tests
 	app := application.New()
 	app.Add(svc)
 	app.RunInTest(t)
@@ -1174,7 +1178,7 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 		svc.PortMappings().String(), "",
 		svc.AllowedCredentialedOrigins().String(), "",
 		svc.AllowedInternalPorts().String(), "",
-		svc.Ports().String(), "40965",
+		svc.Ports().String(), "22065",
 	)
 }
 
@@ -1185,7 +1189,7 @@ func TestHTTPIngress_OnChangedAllowedInternalPorts(t *testing.T) { // MARKER: Al
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40916") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22016") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1238,7 +1242,7 @@ func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40917") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22017") // Avoid contention on the default port with parallel tests
 
 	entered := make(chan bool)
 	release := make(chan bool)
@@ -1283,7 +1287,7 @@ func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 		}
 		done := make(chan result, 1)
 		go func() {
-			res, err := httpClient.Get("http://localhost:40917/reload.timeout/slow")
+			res, err := httpClient.Get("http://localhost:22017/reload.timeout/slow")
 			if err != nil {
 				done <- result{err: err}
 				return
@@ -1297,7 +1301,7 @@ func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 		// The new timeout replaces the server on the port while the request is in flight
 		err := svc.SetReadTimeout(2 * time.Minute)
 		assert.NoError(err)
-		res, err := httpClient.Get("http://localhost:40917/reload.timeout/ok")
+		res, err := httpClient.Get("http://localhost:22017/reload.timeout/ok")
 		if assert.NoError(err) {
 			res.Body.Close()
 			assert.Equal(http.StatusOK, res.StatusCode)
@@ -1317,7 +1321,7 @@ func TestHTTPIngress_OnChangedWriteTimeout(t *testing.T) { // MARKER: WriteTimeo
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40918") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22018") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1346,7 +1350,7 @@ func TestHTTPIngress_OnChangedReadHeaderTimeout(t *testing.T) { // MARKER: ReadH
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40919") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22019") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1375,7 +1379,7 @@ func TestHTTPIngress_OnChangedBlockedPaths(t *testing.T) { // MARKER: BlockedPat
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40920") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22020") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1426,7 +1430,7 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40912") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22012") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1490,7 +1494,7 @@ func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MA
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40913") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22013") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -1701,12 +1705,7 @@ func TestHTTPIngress_DownstreamTimeoutIs504(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22070"
 
 	release := make(chan struct{})
 	defer close(release)
@@ -1755,12 +1754,7 @@ func TestHTTPIngress_PanicAnswers500(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22071"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -1790,12 +1784,7 @@ func TestHTTPIngress_EncodedBraces(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22072"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -1854,12 +1843,7 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22073"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -1917,12 +1901,7 @@ func TestHTTPIngress_RequestBody(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22074"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -2082,12 +2061,7 @@ func TestHTTPIngress_ShutdownStopsCertWatch(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22075"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -2098,7 +2072,7 @@ func TestHTTPIngress_ShutdownStopsCertWatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	t0 := time.Now()
-	err = app.Shutdown(ctx)
+	err := app.Shutdown(ctx)
 	assert.NoError(err)
 	assert.True(time.Since(t0) < 2*time.Second, "shutdown took %v", time.Since(t0))
 }
@@ -2111,12 +2085,12 @@ func TestHTTPIngress_StopReleasesPorts(t *testing.T) {
 	ctx := t.Context()
 
 	svc := NewService()
-	svc.SetPorts("40961")
+	svc.SetPorts("22061")
 	app := application.New()
 	app.Add(svc)
 	app.RunInTest(t)
 
-	spec := listenerSpec{port: 40962}
+	spec := listenerSpec{port: 22062}
 	for range 20 {
 		// Stop right after starting, before the serving goroutine is likely to have run
 		svc.mux.Lock()
@@ -2134,7 +2108,7 @@ func TestHTTPIngress_StopReleasesPorts(t *testing.T) {
 		svc.stopHTTPServers(ctx)
 
 		// The port is free as soon as the stop returns
-		rebound, err := net.Listen("tcp", ":40962")
+		rebound, err := net.Listen("tcp", ":22062")
 		if !assert.NoError(err) {
 			return
 		}
@@ -2152,8 +2126,8 @@ func TestHTTPIngress_ShutdownCompletesRequestsInFlight(t *testing.T) {
 		port   string
 		retire bool
 	}{
-		{"running_server", "40925", false},
-		{"retired_server", "40926", true},
+		{"running_server", "22025", false},
+		{"retired_server", "22026", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2247,8 +2221,8 @@ func TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline(t *testing.T) {
 		port   string
 		retire bool
 	}{
-		{"running_server", "40927", false},
-		{"retired_server", "40928", true},
+		{"running_server", "22027", false},
+		{"retired_server", "22028", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2423,22 +2397,22 @@ func awaitHandler(t *testing.T, entered <-chan bool, done <-chan getResult) {
 }
 
 // TestHTTPIngress_PortInUse verifies that startHTTPServers reports a bind failure rather than
-// falsely reporting a healthy start. A first ingress binds :4040; a second ingress on the same
+// falsely reporting a healthy start. A first ingress binds :22000; a second ingress on the same
 // port must fail Startup because the bind (net.Listen) now surfaces synchronously.
 func TestHTTPIngress_PortInUse(t *testing.T) {
-	// No t.Parallel: binds a real OS port shared with other non-parallel ingress tests.
+	// No t.Parallel: binds a real OS port
 	assert := testarossa.For(t)
 
-	// First ingress binds :4040 and keeps serving for the test's lifetime.
+	// First ingress binds :22081 and keeps serving for the test's lifetime.
 	svc1 := NewService()
-	svc1.SetPorts("4040")
+	svc1.SetPorts("22081")
 	app := application.New()
 	app.Add(svc1)
 	app.RunInTest(t)
 
 	// Second ingress on the same port. Its startup must fail on the bind, not race a timer.
 	svc2 := NewService()
-	svc2.SetPorts("4040")
+	svc2.SetPorts("22081")
 	svc2.SetDeployment(connector.TESTING)
 	svc2.SetPlane("portinuse")
 
@@ -2459,7 +2433,7 @@ func TestHTTPIngress_OnChangedAllowedHosts(t *testing.T) { // MARKER: AllowedHos
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40921") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22021") // Avoid contention on the default port with parallel tests
 	svc.SetAllowedUncredentialedOrigins("https://other.example")
 
 	// Run the testing app
@@ -2493,7 +2467,7 @@ func TestHTTPIngress_OnChangedAllowedHosts(t *testing.T) { // MARKER: AllowedHos
 	*/
 
 	send := func(method string, host string, headers ...string) int {
-		return sendWithHost(method, "http://localhost:40921/allowed.hosts/ok", host, headers...)
+		return sendWithHost(method, "http://localhost:22021/allowed.hosts/ok", host, headers...)
 	}
 
 	t.Run("listed_hosts_served", func(t *testing.T) {
@@ -2502,11 +2476,11 @@ func TestHTTPIngress_OnChangedAllowedHosts(t *testing.T) { // MARKER: AllowedHos
 		err := svc.SetAllowedHosts("app.example, *.tenants.example")
 		assert.NoError(err)
 		assert.Equal(http.StatusOK, send("GET", "app.example"))
-		assert.Equal(http.StatusOK, send("GET", "APP.example:40921"))
+		assert.Equal(http.StatusOK, send("GET", "APP.example:22021"))
 		assert.Equal(http.StatusOK, send("GET", "a.tenants.example"))
 		assert.Equal(http.StatusMisdirectedRequest, send("GET", "tenants.example"))
 		assert.Equal(http.StatusMisdirectedRequest, send("GET", "evil.example"))
-		assert.Equal(http.StatusMisdirectedRequest, send("GET", "localhost:40921"))
+		assert.Equal(http.StatusMisdirectedRequest, send("GET", "localhost:22021"))
 	})
 
 	t.Run("ip_addresses_always_served", func(t *testing.T) {
@@ -2514,9 +2488,9 @@ func TestHTTPIngress_OnChangedAllowedHosts(t *testing.T) { // MARKER: AllowedHos
 
 		err := svc.SetAllowedHosts("app.example")
 		assert.NoError(err)
-		assert.Equal(http.StatusOK, send("GET", "10.0.0.5:40921"))
-		assert.Equal(http.StatusOK, send("GET", "127.0.0.1:40921"))
-		assert.Equal(http.StatusOK, send("GET", "[::1]:40921"))
+		assert.Equal(http.StatusOK, send("GET", "10.0.0.5:22021"))
+		assert.Equal(http.StatusOK, send("GET", "127.0.0.1:22021"))
+		assert.Equal(http.StatusOK, send("GET", "[::1]:22021"))
 	})
 
 	t.Run("forwarded_host_ignored", func(t *testing.T) {
@@ -2534,7 +2508,7 @@ func TestHTTPIngress_OnChangedAllowedHosts(t *testing.T) { // MARKER: AllowedHos
 		// An HTTP/1.0 request may come without a Host, as some health checks send it; no browser does
 		err := svc.SetAllowedHosts("app.example")
 		assert.NoError(err)
-		conn, err := net.DialTimeout("tcp", "localhost:40921", 4*time.Second)
+		conn, err := net.DialTimeout("tcp", "localhost:22021", 4*time.Second)
 		if !assert.NoError(err) {
 			return
 		}
@@ -2582,7 +2556,7 @@ func TestHTTPIngress_SameOrigin(t *testing.T) {
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40922") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22022") // Avoid contention on the default port with parallel tests
 	svc.SetAllowedUncredentialedOrigins("https://other.example")
 
 	// Run the testing app
@@ -2605,7 +2579,7 @@ func TestHTTPIngress_SameOrigin(t *testing.T) {
 
 	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	send := func(method string, host string, headers ...string) (status int, allowOrigin string) {
-		req, err := http.NewRequest(method, "http://localhost:40922/same.origin/ok", nil)
+		req, err := http.NewRequest(method, "http://localhost:22022/same.origin/ok", nil)
 		if !assert.NoError(err) {
 			return 0, ""
 		}
@@ -2688,7 +2662,7 @@ func TestHTTPIngress_OnChangedTrustedProxies(t *testing.T) { // MARKER: TrustedP
 
 	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("40923") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22023") // Avoid contention on the default port with parallel tests
 
 	// Run the testing app
 	app := application.New()
@@ -2711,7 +2685,7 @@ func TestHTTPIngress_OnChangedTrustedProxies(t *testing.T) { // MARKER: TrustedP
 
 	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	clientIP := func(xff string, headers ...string) string {
-		req, err := http.NewRequest("GET", "http://localhost:40923/trusted.proxies/client-ip", nil)
+		req, err := http.NewRequest("GET", "http://localhost:22023/trusted.proxies/client-ip", nil)
 		if err != nil {
 			return "error"
 		}
@@ -2784,7 +2758,7 @@ func TestHTTPIngress_EnterMiddlewareSetsBaggage(t *testing.T) {
 
 	// Initialize the microservice under test, with a project middleware at Enter that sets baggage
 	svc := NewService()
-	svc.SetPorts("40924") // Avoid contention on the default port with parallel tests
+	svc.SetPorts("22024") // Avoid contention on the default port with parallel tests
 	svc.Middleware().InsertAfter(Enter, "SetBaggage", func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			frame.Of(r).SetBaggage("Suitcase", "Clothes")
@@ -2812,7 +2786,7 @@ func TestHTTPIngress_EnterMiddlewareSetsBaggage(t *testing.T) {
 
 	// InternalHeaders runs before Enter, so the baggage reaches the microservice
 	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-	res, err := httpClient.Get("http://localhost:40924/enter.baggage/baggage")
+	res, err := httpClient.Get("http://localhost:22024/enter.baggage/baggage")
 	if assert.NoError(err) {
 		defer res.Body.Close()
 		b, err := io.ReadAll(res.Body)
@@ -2827,12 +2801,7 @@ func TestHTTPIngress_DeclaredContentLength(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22076"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -2926,18 +2895,8 @@ func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 	t.Chdir(t.TempDir())
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
-	l, err = net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	otherPort := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22077"
+	otherPort := "22078"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -2948,7 +2907,7 @@ func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 	// Write a pair for the port after the store loaded, then change the config so the port becomes TLS
 	roots := x509.NewCertPool()
 	roots.AddCert(writeTestCert(t, port))
-	err = svc.SetPorts(httpingressapi.PortsStr(port + " tls, " + otherPort))
+	err := svc.SetPorts(httpingressapi.PortsStr(port + " tls, " + otherPort))
 	if !assert.NoError(err) {
 		return
 	}
@@ -3011,12 +2970,7 @@ func TestHTTPIngress_TLSPortStartedByRetry(t *testing.T) {
 	t.Chdir(t.TempDir())
 	assert := testarossa.For(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.NoError(err) {
-		return
-	}
-	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-	l.Close()
+	port := "22079"
 
 	svc := NewService()
 	svc.SetPorts(httpingressapi.PortsStr(port))
@@ -3025,7 +2979,7 @@ func TestHTTPIngress_TLSPortStartedByRetry(t *testing.T) {
 	app.RunInTest(t)
 
 	// The config change adds a port that is in use, so the retry takes it over
-	occupied, err := net.Listen("tcp", ":0")
+	occupied, err := net.Listen("tcp", ":22080")
 	if !assert.NoError(err) {
 		return
 	}
