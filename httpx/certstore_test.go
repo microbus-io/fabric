@@ -47,9 +47,13 @@ func writePEMPair(t *testing.T, certPath, keyPath string, notBefore time.Time, d
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
+	commonName := ""
+	if len(dnsNames) > 0 {
+		commonName = dnsNames[0]
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(notBefore.UnixNano()),
-		Subject:               pkix.Name{CommonName: dnsNames[0]},
+		Subject:               pkix.Name{CommonName: commonName},
 		NotBefore:             notBefore,
 		NotAfter:              notBefore.Add(24 * time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
@@ -181,17 +185,25 @@ func TestHttpx_CertStoreServes(t *testing.T) {
 	assert := testarossa.For(t)
 	dir := t.TempDir()
 
-	// A store without certificates serves no port, loaded or not
+	// A store without certificates serves nothing, loaded or not
 	cs := NewCertStore(dir, nil)
-	assert.False(cs.Serves(443))
+	assert.False(cs.ServesPort(443))
+	assert.False(cs.ServesNames())
 	cs.Load(context.Background())
-	assert.False(cs.Serves(443))
+	assert.False(cs.ServesPort(443))
+	assert.False(cs.ServesNames())
 
-	// A certificate serves any port that a handshake names it on, by its SAN
+	// A certificate matched only by its SAN serves clients that name a host it covers, on no port in particular
+	writeTokenCert(t, dir, "mail", time.Now().Add(-time.Hour), "mail.example.com")
+	cs.Load(context.Background())
+	assert.False(cs.ServesPort(443))
+	assert.True(cs.ServesNames())
+
+	// A certificate named for the port serves any client of that port
 	writeTokenCert(t, dir, "443", time.Now().Add(-time.Hour), "app.example.com")
 	cs.Load(context.Background())
-	assert.True(cs.Serves(443))
-	assert.True(cs.Serves(8443))
+	assert.True(cs.ServesPort(443))
+	assert.False(cs.ServesPort(8443))
 }
 
 func TestHttpx_CertStoreServerDefaultFallback(t *testing.T) {
@@ -971,4 +983,27 @@ func TestHttpx_CertStoreGetCertificate(t *testing.T) {
 	}
 	_, err = get(&tls.ClientHelloInfo{ServerName: "missing.example.com"})
 	assert.Error(err)
+}
+
+func TestHttpx_CertStoreWarnsOnUnusedCert(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+
+	// A pair named for no port and holding no DNS name is never served
+	writeTokenCert(t, dir, "mail", time.Now().Add(-time.Hour))
+	log := &certTestLogger{}
+	cs := NewCertStore(dir, log)
+	cs.Load(context.Background())
+	assert.True(log.warned("Unused TLS certificate"))
+	assert.False(cs.ServesPort(443))
+	assert.False(cs.ServesNames())
+
+	// A pair named for a port is served to its clients whatever names it holds
+	writeTokenCert(t, dir, "443", time.Now().Add(-time.Hour))
+	log = &certTestLogger{}
+	cs = NewCertStore(dir, log)
+	cs.Load(context.Background())
+	assert.Equal(1, log.count("Unused TLS certificate"))
+	assert.True(cs.ServesPort(443))
 }

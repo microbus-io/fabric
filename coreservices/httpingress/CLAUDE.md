@@ -61,10 +61,12 @@ substring after the last `-` in the prefix portion, so legacy `httpingress-{port
 their token resolves to the port number and they continue to work without renaming.
 
 A port is TLS only when `Ports` marks it `tls`; a bare port is plain HTTP, whatever certificate files are on disk. A
-`tls` port that the store holds no certificate for (`CertStore.Serves`) does not start, as a port that cannot be bound
+`tls` port that the store holds no certificate for (`CertStore.ServesPort` or `ServesNames`) does not start, as a port that cannot be bound
 does not: at startup the ingress fails, and on a config change the background retry starts it once a certificate
 arrives. This keeps a port from serving plain HTTP, or failing every handshake, because of a missing or unreadable
-file. The ingress reads no certificate file names itself; the naming convention belongs to the store.
+file. A certificate matched only by its SAN counts: every client that addresses the ingress by name sends SNI, and only
+one that addresses it by IP address cannot be served. The ingress reads no certificate file names itself; the naming
+convention belongs to the store.
 
 When a config change marks a port `tls` right after its certificate was added, the store may not have indexed it yet: it
 polls once a minute. `updateHTTPServers` therefore refreshes the store before it takes `mux`, and so does each attempt

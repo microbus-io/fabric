@@ -191,14 +191,18 @@ func (cs *CertStore) Get(port int, serverName string) (*tls.Certificate, error) 
 	return nil, errors.New("no certificate for server name '%s'", serverName)
 }
 
-// Serves reports whether the store holds a certificate that a handshake on the listener port could be served: one named
-// for the port, the server-wide default, or any certificate matched by its SAN.
-func (cs *CertStore) Serves(port int) bool {
+// ServesPort reports whether the store holds a certificate that any client of the listener port is served, whether
+// or not it names a host: one named for the port, or the server-wide default.
+func (cs *CertStore) ServesPort(port int) bool {
 	idx := cs.idx.Load()
-	if idx == nil {
-		return false
-	}
-	return idx.byPort[port] != nil || idx.serverDefault != nil || len(idx.exact) > 0 || len(idx.wildcard) > 0
+	return idx != nil && (idx.byPort[port] != nil || idx.serverDefault != nil)
+}
+
+// ServesNames reports whether the store holds a certificate matched by its SAN, which a client that names a host it
+// covers is served, on any port.
+func (cs *CertStore) ServesNames() bool {
+	idx := cs.idx.Load()
+	return idx != nil && (len(idx.exact) > 0 || len(idx.wildcard) > 0)
 }
 
 // GetCertificate returns a callback bound to a listener port, suitable for tls.Config.GetCertificate.
@@ -440,10 +444,16 @@ func (cs *CertStore) build(files map[string]certSource, logs *[]certLog) *certIn
 			token = token[i+1:]
 		}
 		// A token that is purely a port number marks that listener's default cert.
-		if port, err := strconv.Atoi(token); err == nil && port >= 1 && port <= 65535 {
+		port, err := strconv.Atoi(token)
+		forPort := err == nil && port >= 1 && port <= 65535
+		if forPort {
 			putByPort(idx, port, lc, logs)
 		}
-		indexSANs(idx, lc, logs)
+		named := indexSANs(idx, lc, logs)
+		if !forPort && !named {
+			*logs = append(*logs, certLog{warn: true, msg: "Unused TLS certificate, named for no port and holding no DNS name",
+				args: []any{"file", certFile}})
+		}
 	}
 	// Server-wide default: cert.pem + key.pem (no token).
 	defaultCertFile := filepath.Join(cs.dir, serverDefaultCertName)
@@ -483,8 +493,9 @@ func loadPair(files map[string]certSource, certFile, keyFile string, logs *[]cer
 	return &loadedCert{cert: &pair, file: certFile}
 }
 
-// indexSANs registers lc under its parsed DNS names, splitting exact and wildcard SANs.
-func indexSANs(idx *certIndex, lc *loadedCert, logs *[]certLog) {
+// indexSANs registers lc under its parsed DNS names, splitting exact and wildcard SANs, and reports whether it
+// registered any.
+func indexSANs(idx *certIndex, lc *loadedCert, logs *[]certLog) (indexed bool) {
 	for _, name := range lc.cert.Leaf.DNSNames {
 		// SNI and SAN DNS names are ASCII A-labels; only case needs normalizing.
 		name = strings.ToLower(strings.TrimSuffix(name, "."))
@@ -496,7 +507,9 @@ func indexSANs(idx *certIndex, lc *loadedCert, logs *[]certLog) {
 		} else {
 			put(idx.exact, name, lc, logs)
 		}
+		indexed = true
 	}
+	return indexed
 }
 
 // put inserts lc under key in a SAN map, resolving a collision deterministically: the certificate

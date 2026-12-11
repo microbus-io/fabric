@@ -145,8 +145,9 @@ func (svc *Service) startServer(_ context.Context) (err error) {
 func (svc *Service) startPort(entry smtpingressapi.PortEntry, domain string, maxClients int, shared *limits) error {
 	var tlsConfig *tls.Config
 	if entry.TLS {
-		if !svc.certs.Serves(entry.Port) {
-			return errors.New("no TLS certificate for port %d", entry.Port)
+		// Many senders send no SNI, so the port needs a certificate that a client without SNI is served
+		if !svc.certs.ServesPort(entry.Port) {
+			return errors.New("no TLS certificate for port %d that a client without SNI is served", entry.Port)
 		}
 		tlsConfig = &tls.Config{
 			GetCertificate: svc.certs.GetCertificate(entry.Port),

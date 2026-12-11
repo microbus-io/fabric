@@ -132,8 +132,11 @@ that the next startup reuses: a wait that timed out may still be waiting when th
 adding to a `WaitGroup` that is being waited on can panic.
 
 A port offers `STARTTLS` only when `Ports` marks it `tls`, since go-smtp advertises it whenever the server has a TLS
-config. A `tls` port that the store holds no certificate for (`CertStore.Serves`) does not start, rather than
-advertise `STARTTLS` and fail every handshake (`TestSMTPIngress_TLSPortWithoutCertificate`). The ingress reads no
+config. A `tls` port that the store holds no certificate for (`CertStore.ServesPort`) does not start, rather than
+advertise `STARTTLS` and fail every handshake (`TestSMTPIngress_TLSPortWithoutCertificate`). The certificate must be
+one that a client without SNI is served, named for the port or the server-wide default: many senders send no SNI,
+Postfix and Exim among them, and a certificate matched only by its SAN fails their handshakes
+(`TestSMTPIngress_TLSPortWithOnlySANCertificate`). The ingress reads no
 certificate file names itself; the naming convention belongs to the store. A certificate added later is served by the
 next restart of the server, which refreshes the store before it takes `mux`, rather than at the next poll.
 

@@ -311,8 +311,9 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 		ErrorLog:          newHTTPLogger(svc),
 	}
 	if spec.tls {
-		// A TLS port with no certificate to serve does not start, rather than fail every handshake
-		if !svc.certs.Serves(spec.port) {
+		// A TLS port with no certificate to serve does not start, rather than fail every handshake. Every HTTP client
+		// that addresses the ingress by name sends SNI.
+		if !svc.certs.ServesPort(spec.port) && !svc.certs.ServesNames() {
 			err = errors.New("no TLS certificate for port %d", spec.port)
 			svc.LogError(ctx, "Starting HTTP listener",
 				"error", err,

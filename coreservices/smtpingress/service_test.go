@@ -908,3 +908,22 @@ func TestSMTPIngress_TLSPortWithoutCertificate(t *testing.T) {
 		app.Shutdown(t.Context())
 	}
 }
+
+func TestSMTPIngress_TLSPortWithOnlySANCertificate(t *testing.T) {
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+
+	// A certificate matched only by its SAN is not served to a sender that sends no SNI, as many do
+	writeCert(t, "mail", 1, "mail.example.com")
+	svc := NewService()
+	svc.SetPorts(portsOf(freePort(t), "tls"))
+	app := application.New()
+	app.Add(svc)
+	err := app.Startup(t.Context())
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "without SNI")
+	} else {
+		app.Shutdown(t.Context())
+	}
+}

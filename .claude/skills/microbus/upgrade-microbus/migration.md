@@ -123,9 +123,10 @@ These need no edit, but can change what a project sees at runtime:
   in the `Ports` of `http.ingress.core` in its config files, or wherever the deployment sets it. A port marked `tls`
   with no certificate to serve now fails to start, rather than start and fail every handshake. Search the project's
   config files for the ingress's `Ports`, and tell the user which ports to check.
-- **The SMTP ingress listens on `Ports`.** Its `Port` config is replaced by `Ports`, in the HTTP ingress's syntax:
-  a comma-separated list such as `25, 587 tls`, with a server on each port. A port marked `tls` offers `STARTTLS`,
-  and does not start without a certificate; a port without the marker offers none, whatever certificate files are
+- **The SMTP ingress listens on `Ports`.** Its `Port` config is replaced by `Ports`, in the HTTP ingress's syntax: a
+  comma-separated list such as `25, 587 tls`, with a server on each port. A port marked `tls` offers `STARTTLS`, and
+  does not start without a certificate that a sender without SNI is served, a pair named for the port or the server-wide
+  `cert.pem`, since many senders send no SNI; a port without the marker offers none, whatever certificate files are
   present, where a pair named for the port used to turn `STARTTLS` on. `MaxClients` is divided among the ports, and
   `Workers` and `MemoryLimit` are shared by them. Find the uses:
 
