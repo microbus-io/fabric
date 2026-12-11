@@ -70,7 +70,7 @@ release before v1.51.0 has. Go on if they are the upgrade's. If they are the use
 Find the code that imports them:
 
 ```bash
-grep -rlE --include='*.go' --exclude-dir=vendor '"github.com/microbus-io/fabric/(transport|utils|mem)"' . \
+grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '"github.com/microbus-io/fabric/(transport|utils|mem)"' . \
   | xargs -r grep -L 'Code generated .* DO NOT EDIT'
 ```
 
@@ -97,21 +97,25 @@ for a caller with no actor, and ignores any `Baggage` in the `workflow.FlowOptio
 as that actor. Find code that sets it:
 
 ```bash
-grep -rlE --include='*.go' --exclude-dir=vendor '\bBaggage\s*:|\.Baggage\s*=[^=]' . \
-  | xargs -r grep -L 'Code generated .* DO NOT EDIT' | xargs -r grep -nE '\bBaggage\s*:|\.Baggage\s*=[^=]'
+grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\bBaggage\s*:|\.Baggage\s*=[^=]' . \
+  | xargs -r grep -L 'Code generated .* DO NOT EDIT' | xargs -r grep -HnE '\bBaggage\s*:|\.Baggage\s*=[^=]'
 ```
 
 A match that is not a `workflow.FlowOptions` is unrelated: leave it. At each other site:
 
 - **In a test**, where the baggage stood in for the caller's actor, drop it and make the call as that actor instead,
-  e.g. `foremanapi.NewClient(tester).WithOptions(pub.Actor(claims)).Create(ctx, ...)`.
+  e.g. `foremanapi.NewClient(tester).WithOptions(pub.Actor(claims)).Create(ctx, ...)`. The foreman has the actor's
+  token minted by the issuer its claims name, so the claims carry `"iss": "access.token.core"` and an `idp`, such as
+  `"idp": "tester"`, and the test's application adds `accesstoken.NewService()`. Without them the flow fails with
+  `missing hostname in URL`.
 - **In production code**, a flow started from inside a request already runs as that request's actor, so drop the
   baggage. Code that used the baggage to run a flow as a different identity than its caller no longer can: tell the
   user, and ask how that flow should get its identity.
 
 ### 3. Tell the User About the Runtime Changes
 
-These need no edit, but can change what a project sees at runtime:
+Most need no edit, but they can change what a project sees at runtime. Two ask for an edit of the config files: the
+ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
 
 - **Startup is all or nothing.** When a microservice fails to start, or the startup budget runs out, the
   application's `Startup` (and so `Run` and `RunInTest`) shuts down the microservices it had started. A startup that
@@ -131,7 +135,7 @@ These need no edit, but can change what a project sees at runtime:
   `Workers` and `MemoryLimit` are shared by them. Find the uses:
 
   ```bash
-  grep -rnE --include='*.go' --exclude-dir=vendor '\b(Set)?Port\(' . | grep -i smtp
+  grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\b(Set)?Port\(' . | grep -i smtp
   grep -rn --include='*.yaml' -A8 'smtp.ingress.core:' . | grep -E '^\S*-\s+Port:'
   ```
 
@@ -222,7 +226,18 @@ These need no edit, but can change what a project sees at runtime:
   baggage, is no longer stripped. Middleware anchored to `Logger`, `Enter`, `SecureRedirect` or `CORS` keeps its
   place relative to them.
 - **The ingress's trace** records the connection's peer as `network.peer.address` and `network.peer.port`, and the
-  client as `client.address`, without `client.port`.
+  client as `client.address`, without `client.port`. Its `port` metric label and its span's name take the port of the
+  listener the request arrived on, rather than the port in `Host`, and outside LOCAL and TESTING the span's name holds
+  no path, which stays in `url.path`. Dashboards and trace searches by port or by span name may need adjusting.
+- **A time budget that runs out behind the ingress is a `504`.** A request whose time budget ran out in a microservice
+  behind the HTTP ingress reaches the client as `504 Gateway Timeout`, and forces its trace, where it was a `408`. The
+  `408` remains for a request the client was slow to send. A client that retried on a `408` from the app should
+  retry on the `504` too.
+- **A handler's 4xx is not a failure.** An error a handler returns is logged as an error and forces its trace only
+  with a 5xx or a `408` status. A `404` is logged as info, and any other 4xx as a warning, without forcing the trace.
+  In PROD, where only forced traces are exported, client errors leave no trace, and alerts on
+  `microbus_log_messages` with the `ERROR` severity no longer count them. A handler that counts a condition as a
+  failure of its own returns a 5xx.
 - **`SecureRedirect`** still redirects to HTTPS a `GET` that arrived without TLS and whose `Host` names port 80 or no
   port, when `:443` serves TLS. It reads no forwarding header. An ingress that serves TLS on `:443` behind a proxy that
   decrypts and forwards plain HTTP to any of its listeners, keeping the `Host`, such as Cloudflare in its "Flexible"
@@ -274,16 +289,21 @@ These need no edit, but can change what a project sees at runtime:
   from a microservice on this one, so rebuild every microservice and redeploy them together, rather than rolling the
   release out across mixed versions.
 - **The SMTP ingress runs on go-smtp.** `smtp.ingress.core` replaces go-guerrilla with `emersion/go-smtp`, with the same
-  configs, replies and `OnIncomingEmail` event. A port in use now fails its startup, or the config change, with an
-  error, where it could crash the process, and two SMTP ingresses in one process no longer share their mail. A `MaxSize`
-  of 0 now refuses every message, where it meant the default of 10 MB. Stopping it, on shutdown or a config change,
-  closes every connection at once, so the sender of a message in progress retries it. The `Received` header it prepends
-  no longer carries an `id`, and names the protocol `ESMTP` even for a client that greeted with `HELO`. It advertises
-  `CHUNKING`, and go-guerrilla's log lines are replaced by warnings for the errors of the SMTP server. Its `STARTTLS`
-  serves certificates from the same certificate store as the HTTP ingress: it reloads a renewed certificate without a
-  restart, matches a certificate to the name the client asks for, falls back to the server-wide `cert.pem`, and also
-  takes a pair named `{port}-cert.pem` and `{port}-key.pem`. A pair that does not load no longer fails the startup: the
-  store skips it with a warning, and the handshakes that need it fail.
+  `OnIncomingEmail` event. A sink of the event that returns an error now gets its sender a transient `451`, which the
+  sender retries, rather than a permanent `554`, and every sink receives the message again: tell the user that the sinks
+  must tolerate a message delivered twice, and that a sink that means to refuse a message for good logs it and returns
+  nil. A new `MemoryLimit` config (256 MB by default) bounds the memory of the messages being received, and a message
+  that does not fit, or whose declared `SIZE` does not, is deferred with a transient `452`. A port in use now fails its
+  startup, or the config change, with an error, where it could crash the process, and two SMTP ingresses in one process
+  no longer share their mail. A `MaxSize` of 0 now refuses every message, where it meant the default of 10 MB. Stopping
+  it, on shutdown or a config change, closes every connection at once, so the sender of a message in progress retries
+  it. The `Received` header it prepends no longer carries an `id`, and names the protocol `ESMTP` even for a client that
+  greeted with `HELO`. It advertises `CHUNKING`, and go-guerrilla's log lines are replaced by warnings for the errors of
+  the SMTP server. Its `STARTTLS` serves certificates from the same certificate store as the HTTP ingress: it reloads a
+  renewed certificate without a restart, matches a certificate to the name the client asks for, falls back to the
+  server-wide `cert.pem`, and also takes a pair named `{port}-cert.pem` and `{port}-key.pem`. A pair that does not load
+  is skipped with a warning, and a `tls` port left with no certificate that a sender without SNI is served does not
+  start.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 
@@ -292,7 +312,7 @@ The `JWKS` endpoint of `access.token.core` and `bearer.token.core` gains a `maxA
 returns the same three values, and a `MockJWKS` handler returns them too. Find hand-written callers:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\.JWKS\(|MockJWKS\(' . | grep -v '/mock.go:\|/mock_test.go:\|/client.go:'
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.JWKS\(|MockJWKS\(' . | grep -v '/mock.go:\|/mock_test.go:\|/client.go:'
 ```
 
 A match on a `JWKS` of anything other than the two token services is unrelated: leave it. Add the output at each
@@ -309,7 +329,7 @@ and code that looks for a tool call by name in a conversation finds none. Search
 under any name:
 
 ```bash
-grep -rlE --include='*.go' --exclude-dir=vendor '"github.com/microbus-io/fabric/coreservices/llm/llmapi"' . \
+grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '"github.com/microbus-io/fabric/coreservices/llm/llmapi"' . \
   | xargs -r grep -HnE '(^|[^A-Za-z0-9_])ToolCall\{|\.Name *(==|!=) *"|switch [^{]*\.Name *\{'
 ```
 
@@ -319,10 +339,10 @@ and a mock that copies the `Name` of a tool it received, already use the new nam
 tool's, such as a parameter's, is unrelated.
 
 In a test, take the name from the `tools` argument the mock `Turn` receives rather than writing it out: the `Name` of
-the tool whose `URL` equals the URL the test passed to `Chat` or `ChatLoop`, e.g. `calculatorapi.Arithmetic.URL()`,
-and whose `Method` equals that endpoint's method. Do not take `tools[0]`, even when the test passes one URL: a URL
-yields a tool for every method at its route, in no fixed order. Do not match on the name's prefix either:
-same-named endpoints share it, and a long name is trimmed.
+the tool whose `URL` equals the URL the test passed to `Chat` or `ChatLoop`, e.g. `calculatorapi.Arithmetic.URL()`, and
+whose `Method` equals that endpoint's method. Do not take `tools[0]`, even when the test passes one URL: a URL yields a
+tool for every method at its route, sorted by method, so the first is not necessarily the one meant. Do not match on the
+name's prefix either: same-named endpoints share it, and a long name is trimmed.
 
 Outside a test, code that reads the tool calls of a finished conversation, for example to find the call to an
 endpoint that collects the model's answer, has no tools to look the name up in. Compare the name without its last 13
@@ -342,7 +362,7 @@ set from a named constant or variable, but generated any other such field as if 
 `Validation`, `Default` or `Secret` could be silently dropped. It now fails instead. Find those fields:
 
 ```bash
-find . -path ./vendor -prune -o -name definition.go -path '*api/definition.go' -print \
+find . \( -path ./vendor -o -path ./.claude \) -prune -o -name definition.go -path '*api/definition.go' -print \
   | xargs -r grep -HnoE '\b(Default|Validation|OTelName|Secret|Callback|Manual|Observable|LoadBalancing|Kind|Tags|Labels|Buckets):\s*[A-Za-z_][A-Za-z0-9_.]*' \
   | grep -vE ': *(true|false|define\.[A-Za-z]+)$'
 ```
@@ -352,13 +372,20 @@ Replace the name at each match with its literal value, e.g. `Validation: rule` w
 `genservice` names any field it still cannot read, so inline those the same way. `TimeBudget` and `Interval` are
 left out of this grep: step 7 rewrites them as duration strings.
 
-`genservice` also requires a metric's `Kind` now. A `define.Metric` without one used to generate a gauge, so add
-`Kind: define.Gauge` to keep it one. Another kind changes the instrument and the generated method the code calls:
-a counter's is `Increment<Name>` rather than `Record<Name>`.
+`genservice` also requires a metric's `Kind` now. A `define.Metric` without one generated code that did not compile,
+so a working project has none.
 
 A metric whose `Value` is a bare float literal, such as `Value: 0.0`, generated an `int` metric, and now generates a
 `float64` one, the type Go gives the literal. A caller that passes an `int` variable to its recorder then fails Phase
-1's `go vet`: write `Value: int(0)` to keep the metric an `int`, or convert at the call.
+1's `go vet`, with a message that does not point at `definition.go`. Find them:
+
+```bash
+find . \( -path ./vendor -o -path ./.claude \) -prune -o -name definition.go -path '*api/definition.go' -print \
+  | xargs -r grep -HnE 'Value:\s*-?[0-9]+\.[0-9]*\s*[,}]'
+```
+
+At each match on a `define.Metric`, write `Value: int(0)` to keep the metric an `int`, unless the code records
+fractions, in which case write `Value: float64(0)` and convert at the calls that pass an `int`.
 
 Tell the user about each field that was a `Validation` or `Secret` setting, since the generated code was missing it
 before this release: the microservice did not validate that config, or logged its value as a non-secret. Both now
@@ -374,7 +401,7 @@ The `TimeBudget` field of `define.Function`, `Web`, `Task`, `Workflow` and `Inbo
 code, so nothing changes at run time, and the manifest shows the string as written. List the candidates:
 
 ```bash
-find . -path ./vendor -prune -o -path '*api/*.go' -name '*.go' ! -name '*_test.go' -print \
+find . \( -path ./vendor -o -path ./.claude \) -prune -o -path '*api/*.go' -name '*.go' ! -name '*_test.go' -print \
   | xargs -r grep -HnE '\b(TimeBudget|Interval):'
 ```
 
@@ -389,7 +416,7 @@ A file whose only use of `time` was a duration now imports it unused, which Phas
 `"time"` import from each api file that no longer refers to `time.`:
 
 ```bash
-find . -path ./vendor -prune -o -path '*api/*.go' -name '*.go' -print \
+find . \( -path ./vendor -o -path ./.claude \) -prune -o -path '*api/*.go' -name '*.go' -print \
   | xargs -r grep -L 'time\.' | xargs -r grep -l '"time"'
 ```
 
@@ -417,7 +444,10 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   not name it. First look for a declaration named `OnX` anywhere in the microservice's api package, not only among
   its inbound events. If there is none, rename the var and its `Name` to `OnX`, together with its `MARKER` comments
   and its handler on `*Service`, and update the code that names the old name, such as a test's `MockOnX1`, which
-  Phase 1's `go vet` lists. Nothing changes on the wire. If there is one, such as an outbound event `OnX` of the
+  Phase 1's `go vet` lists. `go vet` does not list the old name in comments and test function names, so search the
+  microservice's directory for it (`grep -rn OnX1 <dir>`) and rename those too. If the earlier `genservice`
+  scaffolded a test under the old name, such as `TestMyService_OnX1`, and one under the new name exists too, delete
+  the scaffold. Nothing changes on the wire. If there is one, such as an outbound event `OnX` of the
   microservice's own, or an inbound event `OnX` of another source, the rename would declare `OnX` twice: stop and ask
   the user. The choices are to rename the other declaration, which changes the microservice's API for its callers or
   sinks if it is not an inbound event, or to move this sink to another microservice that fires the event again under
@@ -496,8 +526,8 @@ nothing. A call whose result is read no longer compiles, and Phase 1's `go vet` 
 statement still compiles, but drops the error. Find every call:
 
 ```bash
-grep -rlE --include='*.go' --exclude-dir=vendor '\.Retry\(' . \
-  | xargs -r grep -L 'Code generated .* DO NOT EDIT' | xargs -r grep -nE '\.Retry\('
+grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Retry\(' . \
+  | xargs -r grep -L 'Code generated .* DO NOT EDIT' | xargs -r grep -HnE '\.Retry\('
 ```
 
 A match on anything other than a `*workflow.Flow`, such as a project's own retry helper, is unrelated: leave it. At
@@ -553,14 +583,15 @@ calling `Startup` again: it starts every microservice of the application that is
 ones that are. Find the calls:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\.AddAndStartup\(' .
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.AddAndStartup\(' .
 ```
 
 Rewrite each `err := app.AddAndStartup(ctx, a, b)` as `app.Add(a, b)` followed by `err := app.Startup(ctx)`, with the
 same error check. A call that ignored the error returned by `AddAndStartup` should check the one `Startup` returns.
 
 Where the code shut a microservice of the same application down on purpose before the call, for example a test that
-simulates an outage, `Startup` would start that one again too. There, start the added microservices with their own
+simulates an outage, `Startup` would try to start that one again too, and fail, since a microservice that was shut
+down cannot start again. There, start the added microservices with their own
 `Startup` instead, after `app.Add` has given them the application's plane, e.g. `app.Add(a)` followed by
 `err := a.Startup(ctx)`; the application still shuts them down with the rest.
 
@@ -571,7 +602,7 @@ owner, so `dlru.Cache` no longer has `SetOffloadDuration` or `OffloadDuration`, 
 `dlru.ConsistencyCheck` and `dlru.Replicate` are gone. Find their uses:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\.(SetOffloadDuration|OffloadDuration)\(|dlru\.(ConsistencyCheck|Replicate)\(' .
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.(SetOffloadDuration|OffloadDuration)\(|dlru\.(ConsistencyCheck|Replicate)\(' .
 ```
 
 Delete each call to `SetOffloadDuration`, with the error check that follows it, such as
@@ -609,7 +640,9 @@ such as `https://other.host/x` or `//other.host:444/x`: the call returns an erro
 `go vet` does not catch it. Find the calls that may pass one, as a literal or built in code:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\(ctx, *("[A-Z]+", *)?"(https?:)?//|pub\.RelativeURL\(' . | grep -v '/client.go:'
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
+  '\((ctx|[A-Za-z_]+\.Context\(\)), *(("[A-Z]*"|http\.Method[A-Za-z]+), *)?"(https?:)?//|pub\.RelativeURL\(' . \
+  | grep -v '/client.go:'
 ```
 
 A match on the connector's own `GET`, `POST`, `Request` or `Publish`, or on a `pub.URL`, `pub.GET` or similar option,
@@ -621,6 +654,7 @@ takes a full URL and is unrelated: leave it. For each call of a web client metho
   `client.ForHost("other.host").MyWeb(ctx, "/my-web?x=1")`.
 - **Another port:** that is another endpoint. Call it through its own client method, or with `svc.Request` and a full
   `pub.URL`.
+- **A test that passes a full URL on purpose**, to exercise it: the call now fails, so assert the error instead.
 
 The grep cannot see a URL that arrives in a variable. Ask the user whether any web client call takes its relative URL
 from input, such as a request or a config, that may hold a full URL, and rewrite those the same way.
@@ -633,12 +667,12 @@ request to another port, such as `:444`, still names it. The code still compiles
 the code that reads a port or expects a default port in a host:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\.Port\(\)|:(443|80)\b' . | grep -v 'Route: *"'
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Port\(\)|:(443|80)\b' . | grep -v 'Route: *"'
 ```
 
 Leave a match that is unrelated, such as a comment or a port of a server the code listens on. For each other match:
 
-- **Code that reads a request's port** with `r.URL.Port()` and needs a number: read
+- **Code that reads a request's port** with `r.URL.Port()` and needs it when it is the default: read
   `httpx.EffectivePort(r.URL)` instead, which returns `443` for `https` and `80` for `http` when the URL names none.
 - **Code that compares a host or URL** with `:443` or `:80` in it, such as a test asserting `r.Host` or
   `r.URL.String()`: drop the default port from the expected value.
@@ -659,13 +693,17 @@ leaves it:
 The code still compiles, so `go vet` does not catch it. Find the calls that may do it:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor 'ForHost\(.*[:/?#@]|WithOptions\(|\((ctx|[A-Za-z_]+\.Context\(\)), *("[A-Z]+", *)?"(\.\.?)?/[^/]' . | grep -v '/client.go:'
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
+  'ForHost\(.*[:/?#@]|pub\.(URL|Method|GET|HEAD|POST|PUT|PATCH|DELETE)\(|\((ctx|[A-Za-z_]+\.Context\(\)), *(("[A-Z]*"|http\.Method[A-Za-z]+), *)?"(\.\.?)?/[^/]' . \
+  | grep -v '/client.go:'
 ```
 
-Leave a match that is unrelated: a `WithOptions` whose options only set headers, an actor, a timeout or the like, or a
-call of a connector method such as `GET` or `Request` that takes a full URL. For each other match:
+The search finds the options that set a URL or a method wherever they are written, rather than every `WithOptions`.
+Leave a match that is unrelated: such an option passed to a connector method such as `Request` or `Publish`, which
+takes a full URL, rather than to a generated client's `WithOptions`. For each other match:
 
-- **`ForHost` with a port:** drop the port if the endpoint's route already names it. Otherwise the port belongs to
+- **`ForHost` with a port:** drop the port if the endpoint's route already names it. A route that names no port is on
+  `:443`, and so is a feature that sets no `Route`, which step 8 has the user set. Otherwise the port belongs to
   another endpoint: call that one through its own client method, or with `svc.Request` and a full `pub.URL`. A path
   in the host belongs to another endpoint too.
 - **`WithOptions` that sets a URL or method:** move another host to `ForHost`, e.g.
@@ -688,7 +726,7 @@ The HTTP ingress no longer trusts or forwards `X-Forwarded-*`, `Forwarded` or th
 built on them change. Some uses fail to compile, which `go vet` reports, and others change silently. Find them:
 
 ```bash
-grep -rniE --include='*.go' --include='*.yaml' --exclude-dir=vendor 'ExternalizeURL|XForwarded|IsLocalhostAddress|IsPrivateIPAddress|TrustedProxyHops|InternalHeaders|X-Forwarded|X-Real-IP|Client-IP|CF-Connecting-IP|X-AppEngine-User-IP|X-Envoy-External-Address|X-Original-Forwarded-For|X-Original-Host|X-Host|"Forwarded|middleware\.Cors\(' .
+grep -rniE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir=.claude 'ExternalizeURL|XForwarded|IsLocalhostAddress|IsPrivateIPAddress|TrustedProxyHops|InternalHeaders|X-Forwarded|X-Real-IP|Client-IP|CF-Connecting-IP|X-AppEngine-User-IP|X-Envoy-External-Address|X-Original-Forwarded-For|X-Original-Host|X-Host|"Forwarded|middleware\.Cors\(' .
 ```
 
 For each match, by what it is:
@@ -754,9 +792,9 @@ compile as they are. What breaks is a type that implements `service.Subscriber`,
 a wrapper or a fake in a test, and code that takes the method as a value. Find them:
 
 ```bash
-grep -rlE --include='*.go' --exclude-dir=vendor 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription([^(]|$)' . \
+grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription([^(]|$)' . \
   | xargs -r grep -L 'Code generated .* DO NOT EDIT' \
-  | xargs -r grep -nE 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription([^(]|$)'
+  | xargs -r grep -HnE 'func \([^)]*\) ActivateSubscription\(|\.ActivateSubscription([^(]|$)'
 ```
 
 Change each such method to take `names ...string`, and give the type an `ActivateAutomaticSubscriptions() error` method
@@ -788,7 +826,7 @@ still missing its `Name`, and says what to write.
 Then find the code that names a feature of its own microservice by a string:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor \
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
   '(ActivateSubscription|DeactivateSubscription|Unsubscribe|StopTicker)\("[A-Z]' . \
   | grep -v '/intermediate.go:\|/mock.go:'
 ```
@@ -805,7 +843,7 @@ allows, so that the caller can release the resource behind them when it returns.
 first. Find the calls and the implementations:
 
 ```bash
-grep -rn --include='*.go' --exclude-dir=vendor 'DeactivateSubscription' . \
+grep -rn --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'DeactivateSubscription' . \
   | grep -v 'Code generated'
 ```
 
@@ -854,7 +892,7 @@ to launch once shutdown cancels its context, which includes `OnShutdown`.
 Two patterns need an edit. Find the calls to `svc.Go`:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\bsvc\.Go\(' . | grep -v '_test.go:'
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\bsvc\.Go\(' . | grep -v '_test.go:'
 ```
 
 - **A call inside `OnShutdown`**, or in a function that only `OnShutdown` calls, now fails. Do the work inline, or
@@ -878,7 +916,7 @@ request whose body has a `Content-Encoding` other than `identity`, such as `gzip
 that decoded compressed bodies on its own receives them no more. Find such handlers:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '(gzip|zlib|flate|brotli|zstd)\.NewReader\(r\.Body|\.Header\.(Get|Values)\("Content-Encoding"\)' . | grep -v '_test.go:'
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '(gzip|zlib|flate|brotli|zstd)\.NewReader\(r\.Body|\.Header\.(Get|Values)\("Content-Encoding"\)' . | grep -v '_test.go:'
 ```
 
 Leave alone a match that reads the `Content-Encoding` of a response, such as one from the HTTP egress. For a handler
@@ -907,7 +945,7 @@ or digits, used once regardless of case. `maxMemory` and `maxAge` have no defaul
 cache, as it does in the setters. Find the uses:
 
 ```bash
-grep -rnw --include='*.go' --exclude-dir=vendor 'DistribCache' . | grep -v 'Code generated'
+grep -rnw --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'DistribCache' . | grep -v 'Code generated'
 ```
 
 For each microservice with a match:
@@ -918,7 +956,8 @@ For each microservice with a match:
    by the usual error check. Name it after what it holds, such as `Orders`. Give it explicit sizes, taken from the
    microservice's code:
    - A `svc.DistribCache().SetMaxMemory(n)` or `SetMaxAge(d)` in `OnStartup`: pass its value to `NewDistribCache`,
-     zero included, and delete the call. For `SetMaxMemoryMB(n)`, pass `n<<20`.
+     zero included, and delete the call. For `SetMaxMemoryMB(n)`, pass `n<<20`. Where only one of them is set, pass
+     the default for the other: `32<<20` or `time.Hour`.
    - None: pass the sizes the cache had by default, `32<<20` and `time.Hour`.
    - A call outside `OnStartup`, such as one that resizes the cache when a config changes: keep it, on `svc.cache`.
 3. In `OnShutdown`, close it: `if svc.cache != nil { err = svc.cache.Close(ctx) ... }`, with the usual error check.
@@ -933,7 +972,7 @@ the test.
 another port is denied by the NATS permissions that `gencreds` signs. Find the direct calls:
 
 ```bash
-grep -rn --include='*.go' --exclude-dir=vendor 'dlru\.NewCache(' .
+grep -rn --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'dlru\.NewCache(' .
 ```
 
 In a microservice, replace each with `svc.NewDistribCache`, as above, naming the cache after the last segment of its
@@ -951,12 +990,15 @@ removed from the connector and from the `service` interfaces, with `service.Conf
 `genservice` rewrites the generated registration, so only hand-written code needs an edit. Find it:
 
 ```bash
-grep -rn --include='*.go' --exclude-dir=vendor \
+grep -rn --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
   -e 'SetOnConfigChanged' -e 'ConfigChangedHandler' -e 'doOnConfigChanged' . \
   | grep -v '/intermediate.go:'
 ```
 
-Rewrite each call as `cfg.OnChanged(fn)` options on the `DefineConfig` calls of the configs its handler covered, where
+A config declared in `definition.go` is registered by the generated code, which cannot be edited. For such a config,
+set `Callback: true` on its declaration, regenerate, and move the handler's body into the `OnChanged<Name>` method
+that `genservice` then scaffolds on `*Service`. For a config the code defines itself with `DefineConfig`, rewrite
+each call as `cfg.OnChanged(fn)` options on the `DefineConfig` calls of the configs its handler covered, where
 `fn` is `func(ctx context.Context) error`. A handler that checked `changed("A")` for one config becomes that config's
 callback. A handler for several configs is registered with each of them: it then runs once for each of them that
 changed, in the order of their names, so it must tolerate running more than once for one refresh, and it reads the
@@ -974,6 +1016,9 @@ Tell the user about the changes in behavior, which need no edit:
   rolling out, for example by starting the new version in a staging environment first.
 - **A failed config callback is called again** at every refresh, with the value committed, until it succeeds, and the
   refresh's error names the microservice, its replica and each config whose callback failed.
+- **Generated callbacks run beside a hand-written one.** A hand-written `SetOnConfigChanged` replaced the handler of the
+  generated code, so the `OnChanged<Name>` callbacks of the configs declared with `Callback: true` never ran. They run
+  now.
 - **Each config callback is measured on its own**: its samples of `microbus_callback_duration_seconds` are named
   `OnChanged<Name>` rather than `OnConfigChanged`. Two metrics are new: `microbus_config_rejections`, the values that
   failed validation by config, and `microbus_config_pending_callbacks`, the configs whose callback has not yet applied
@@ -987,13 +1032,16 @@ A metric's observer is now registered with the metric, with the `mtr.OnObserve` 
 so only hand-written code needs an edit. Find it:
 
 ```bash
-grep -rn --include='*.go' --exclude-dir=vendor \
+grep -rn --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
   -e 'SetOnObserveMetrics' -e 'ObserveMetricsHandler' -e 'doOnObserveMetrics' \
   -e 'DescribeCounter' -e 'DescribeGauge' -e 'DescribeHistogram' . \
   | grep -v '/intermediate.go:'
 ```
 
-Rewrite each `SetOnObserveMetrics` call as an `mtr.OnObserve(fn)` option, importing
+A metric declared in `definition.go` is described by the generated code, which cannot be edited. For such a metric,
+set `Observable: true` on its declaration, regenerate, and move the handler's part for it into the `OnObserve<Name>`
+method that `genservice` then scaffolds on `*Service`. For a metric the code describes itself, rewrite each
+`SetOnObserveMetrics` call as an `mtr.OnObserve(fn)` option, importing
 `github.com/microbus-io/fabric/mtr`, on the describe call of the metric its handler records, where `fn` is
 `func(ctx context.Context) error`. The connector calls each metric's function at every collection, so a handler that
 records several metrics must not be passed to each of them, where it would run once per metric and record each value
@@ -1009,7 +1057,8 @@ A type that implemented `service.MeterDescriber` also drops its `SetOnObserveMet
 
 Tell the user that each observer is now measured on its own: its samples of `microbus_callback_duration_seconds` are
 named after its metric, rather than `OnObserveMetrics` for all of them, and a failed observer is logged with the name
-of its metric.
+of its metric. Tell the user too that a hand-written `SetOnObserveMetrics` replaced the handler of the generated code,
+so the `OnObserve<Name>` callbacks of the metrics declared with `Observable: true` never ran, and they run now.
 
 ### 27. Pass the Reply to `pub.NewErrorResponse` (Grep-Guided)
 
@@ -1017,7 +1066,7 @@ of its metric.
 before the error, as `Get` returns them, so that the error keeps the responder's frame. Find the calls:
 
 ```bash
-grep -rn --include='*.go' --exclude-dir=vendor 'NewErrorResponse' .
+grep -rn --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'NewErrorResponse' .
 ```
 
 Add `nil` as the first argument of each call, as in `pub.NewErrorResponse(nil, err)`, or the `*http.Response` when the
@@ -1048,7 +1097,7 @@ method checks a value before it is committed. Their getters return the type and 
 and the mocks of them. Find code that uses them:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor \
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
   -e '\.(Set)?(Ports|AllowedInternalPorts|AllowedCredentialedOrigins|AllowedUncredentialedOrigins|AllowedOrigins|PortMappings)\b' \
   -e '\.(Set)?(Alt)?PrivateKey\b' -e 'OnChanged(AllowedOrigins|PortMappings)' . \
   | grep -v '/intermediate.go:\|/mock.go:\|/mock_test.go:'
@@ -1109,14 +1158,20 @@ Nothing needs editing. Tell the user:
 Find the uses of what changed:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor '\.(Values443|Refresh443|Sync443)\(|Accept-Encoding' . \
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.(Values443|Refresh443|Sync443)\(|Accept-Encoding' . \
   | grep -v '_test.go:\|/client.go:'
-grep -rlE --include='*.go' --exclude-dir=vendor '^package main$' . \
+grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '^package main$' . \
   | xargs -r grep -HnE '\.Set[A-Z][A-Za-z0-9]*\(|SetConfig\('
+grep -rnE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir=.claude \
+  'Hostname *= *"ext-|"(https?:)?//ext-|ForHost\("ext-|^ext-[^ ]*:' .
 ```
 
 - **`Values443`, `Refresh443` and `Sync443`**, client methods of `configurator.core`, are removed. Call `Values`,
   `Refresh` or `SyncRepo` instead.
+- **A hostname whose first segment begins with `ext-`** is reserved, as `id-` and `loc-` were, for segments that carry
+  data past routing. A microservice whose hostname starts with `ext-`, such as `ext-stripe.api`, fails to start, and
+  a request to such a host is routed to the host after it. Ask the user for a new hostname, and change the `Hostname`
+  const and every reference to the old one, including config files, where configs are keyed by hostname.
 - **`Accept-Encoding` on a request sent through the HTTP egress.** The egress used to replace the header and decode
   the response. It now asks for and decodes a compressed response only when the request sets neither
   `Accept-Encoding` nor `Range`, and otherwise returns the response as the server sent it. A request that sets
@@ -1125,8 +1180,8 @@ grep -rlE --include='*.go' --exclude-dir=vendor '^package main$' . \
   response, is unrelated.
 - **A config set in code before startup**, such as a `Set<Config>` setter or `SetConfig` in an `Init` callback in
   `main.go`, now fails the startup outside TESTING. It used to be accepted and then replaced by the value from the
-  configurator, so it never took effect. Move the value to `config.yaml`, under the microservice's hostname, and
-  remove the call. A setter in a test is unaffected.
+  configurator, so it never took effect. Move the value to `config.yaml`, under the microservice's hostname, creating
+  the file at the root of the project if there is none, and remove the call. A setter in a test is unaffected.
 
 Phase 1's `go vet` reports two more, which the search does not look for:
 
@@ -1141,7 +1196,7 @@ package, and no longer generates the `client.go` of an api package on its own. F
 microservice beside them:
 
 ```bash
-find . -path ./vendor -prune -o -name definition.go -path '*api/definition.go' -print \
+find . \( -path ./vendor -o -path ./.claude \) -prune -o -name definition.go -path '*api/definition.go' -print \
   | while read -r def; do
       svcdir=$(dirname "$(dirname "$def")")
       [ -e "$svcdir/service.go" ] || echo "$def"
@@ -1150,7 +1205,9 @@ find . -path ./vendor -prune -o -name definition.go -path '*api/definition.go' -
 
 If nothing prints, there is nothing to do. Phase 1's generation would otherwise write a microservice's generated files
 beside each one, which fail `go vet` without a `service.go`, or stop with an error. Make each a microservice that does
-nothing, as `control.core` is for the connector's `:888` endpoints: create its `service.go` following the
-`add-microservice` skill, keeping the api package's `definition.go`. `genservice` then scaffolds a handler for each
-feature, which returns zero values. Tell the user that the microservice is for its client, its mock and its manifest,
-and is not added to `main.go`, since a deployed instance would answer the calls meant for what implements the API.
+nothing, as `control.core` is for the connector's `:888` endpoints: create its `service.go` and its
+`resources/embed.go`, which the generated code imports, following the `add-microservice` skill, keeping the api
+package's `definition.go`. Skip the rest of that skill, such as its `CLAUDE.md`. `genservice` then scaffolds a handler
+for each feature, which returns zero values. Tell the user that the microservice is for its client, its mock and its
+manifest, and is not added to `main.go`, since a deployed instance would answer the calls meant for what implements the
+API.

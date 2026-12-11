@@ -98,7 +98,11 @@ var MemoryLimit = define.Config{ // MARKER: MemoryLimit
 	Callback:   true,
 }
 
-// OnIncomingEmail is triggered when a new email message is received.
+/*
+OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
+to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
+delivered twice, and a sink that refuses a message for good logs it and returns no error.
+*/
 var OnIncomingEmail = define.OutboundEvent{ // MARKER: OnIncomingEmail
 	Name: "OnIncomingEmail",
 	Host: Hostname, Method: "POST", Route: ":417/on-incoming-email",

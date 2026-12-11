@@ -24,7 +24,8 @@ first. Only `myservice` is required; each trailing segment is optional and inclu
   companies. Omit it for microservices internal to a single company's project.
 
 Only letters `a-z`, digits `0-9`, hyphens `-`, and the dot `.` separator are allowed, and the hostname must be
-unique across the application.
+unique across the application. The first segment may not begin with `id-`, `loc-` or `ext-`, which the framework
+reserves for addressing, and the hostname may not be `all` or end in `.all`.
 
 ## Deriving the hostname in this repository
 
