@@ -102,7 +102,9 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		return errors.Trace(err)
 	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
-	if req.Method != http.MethodHead {
+	// Ask for a compressed response, and decode it, unless the caller asked for a coding or a range of its own
+	decode := req.Method != http.MethodHead && req.Header.Get("Accept-Encoding") == "" && req.Header.Get("Range") == ""
+	if decode {
 		req.Header.Set("Accept-Encoding", "br;q=1.0,gzip;q=0.8,deflate;q=0.6")
 	}
 	req = req.WithContext(ctx) // Attach the caller's context
@@ -120,7 +122,7 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	resp, err := client.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
-		err = svc.writeResponse(w, resp)
+		err = svc.writeResponse(w, resp, decode)
 	}
 	if err != nil {
 		// OpenTelemetry: record the error
@@ -132,10 +134,11 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	return errors.Trace(err)
 }
 
-// writeResponse writes the response to w, with its body decoded when it is compressed in a coding the egress asked for.
+// writeResponse writes the response to w, with its body decoded, if decode is set, when it is compressed in a coding
+// the egress asked for.
 // The bodies of the responses being written share the memory that ResponseMemoryLimit sets, and a response that does
 // not fit is refused with a 502, as is a body that fails to read or to decode.
-func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response) (err error) {
+func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, decode bool) (err error) {
 	limit := int64(svc.ResponseMemoryLimit()) * 1024 * 1024
 	limit /= 2 // Publishing the response copies it once more
 	bodiless := resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified ||
@@ -145,7 +148,7 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response) (e
 	}
 	var body io.Reader = resp.Body
 	coding := ""
-	if codings := resp.Header.Values("Content-Encoding"); len(codings) == 1 && !bodiless {
+	if codings := resp.Header.Values("Content-Encoding"); decode && len(codings) == 1 && !bodiless {
 		coding = strings.ToLower(strings.TrimSpace(codings[0])) // A list of codings is passed on as it arrived
 	}
 	switch coding {

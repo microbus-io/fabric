@@ -66,6 +66,13 @@ func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 			if err != nil {
 				return nil, errors.Trace(err)
 			}
+			// A proxy receives the Host header of an http request, which can name another host than the URL
+			if host := hostOf(req.Host); req.URL.Scheme == "http" && host != "" && host != req.URL.Hostname() {
+				err = checkProxiedHost(host)
+				if err != nil {
+					return nil, errors.Trace(err)
+				}
+			}
 		} else if proxyAddrs[dialAddr(req.URL)] {
 			return nil, errors.New("egress to the proxy itself is blocked", "address", dialAddr(req.URL), http.StatusForbidden)
 		}
@@ -174,6 +181,15 @@ func proxyHosts(proxy *httpproxy.Config) (hosts []string) {
 		}
 	}
 	return hosts
+}
+
+// hostOf returns the host of a Host header, without its port or the brackets of an IPv6 address.
+func hostOf(hostHeader string) string {
+	host := hostHeader
+	if h, _, err := net.SplitHostPort(hostHeader); err == nil {
+		host = h
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 }
 
 // checkProxiedHost refuses the host of a request sent through a proxy if it is a non-public IP address, localhost or

@@ -651,12 +651,25 @@ func TestHttpx_DeepObjectTargetedUpdates(t *testing.T) {
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	}
 
-	// null sets the zero value
+	// null works as in a JSON body: it sets a map element to its zero value, and a pointer, slice or map to nil
 	err = DecodeDeepObject(url.Values{"m.x": {"null"}, "p": {"null"}, "tags": {"null"}}, &in)
 	if assert.NoError(err) {
 		assert.Equal(map[string]int{"x": 0, "y": 1}, in.M)
 		assert.Nil(in.P)
 		assert.Nil(in.Tags)
+	}
+
+	// and leaves a field that is not nullable unchanged, so it keeps what the body set
+	var counted struct {
+		Count int    `json:"count"`
+		Name  string `json:"name"`
+	}
+	counted.Count = 9
+	counted.Name = "kept"
+	err = DecodeDeepObject(url.Values{"count": {"null"}, "name": {"null"}}, &counted)
+	if assert.NoError(err) {
+		assert.Equal(9, counted.Count)
+		assert.Equal("kept", counted.Name)
 	}
 
 	// A pointer that an interface holds is followed

@@ -516,6 +516,9 @@ func (c *Conn) deliverWithShortCircuit(subject string, msg *Msg) (delivered bool
 // The gt wildcard must come at the end of the subject and matches any number of segments, e.g.
 // e.g. america.usa.> will match america.usa.ca and america.usa.ca.sfo.
 func (c *Conn) QueueSubscribe(subject string, queue string, handler MsgHandler) (sub *Subscription, err error) {
+	// Serialized with Close
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	sub = &Subscription{
 		conn: c,
 	}
@@ -555,6 +558,9 @@ func (c *Conn) QueueSubscribe(subject string, queue string, handler MsgHandler) 
 // The gt wildcard must come at the end of the subject and matches any number of segments, e.g.
 // e.g. america.usa.> will match america.usa.ca and america.usa.ca.sfo.
 func (c *Conn) Subscribe(subject string, handler MsgHandler) (sub *Subscription, err error) {
+	// Serialized with Close
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	sub = &Subscription{
 		conn: c,
 	}

@@ -17,10 +17,12 @@ connection. If another open already installed a live connection, the later open 
 dial. A permanently closed connection can be replaced, while a connection that is reconnecting stays shared.
 The last release removes the pool entry only when it still points to that connection.
 
-Each transport serializes its open and close operations and owns at most one pool reference. A repeated open
-keeps the current transport, and a failed open can be retried. Close disables delivery and detaches the
-reference before removing subscriptions, then releases it once. Calls that already obtained the connection
-can still be in flight while Close runs.
+Each transport serializes its open, close and subscribe operations and owns at most one pool reference. A repeated
+open keeps the current transport, and a failed open can be retried. Close disables delivery and detaches the
+reference before removing subscriptions, then releases it once. A subscribe that ran alongside Close could link a
+subscription after Close had taken off the others, leaving a route in the process-wide short-circuit trie that
+delivers to a closed connector, so it takes the same lock. Publishes that already obtained the connection can still
+be in flight while Close runs.
 
 ### Per-service auth artifact lookup
 

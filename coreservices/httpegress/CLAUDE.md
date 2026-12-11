@@ -50,12 +50,16 @@ deflate otherwise, which many servers send instead. A response with any other co
 header line or several, is passed on as it arrived, with its `Content-Encoding`. A body that fails to decode is the
 upstream's error, a `502`.
 
-A `HEAD` request is sent without adding `Accept-Encoding`, as `http.Client` sends it, so that an upstream that
-compresses only when asked declares the length of the uncompressed body, which is what a caller asking for a file's
-size usually wants. A response without a body, to `HEAD` or with a `204` or `304`, is not decoded and keeps its
-`Content-Encoding` and `Content-Length`, which describe a body that is not there; decoding removed both. The length is
-therefore that of the representation the upstream selected, which is compressed when the caller set `Accept-Encoding`
-itself, or when the upstream compresses unasked, as RFC 9110 lets it.
+The egress asks for compression, and decodes, only when the caller did not set `Accept-Encoding` or `Range` itself, and
+the method is not `HEAD`, as `http.Client` does. A caller that set `Accept-Encoding` asked for the coding it gets, so
+its response is passed on encoded. A response to a `Range` request is a slice of the representation, and of a
+compressed one when the upstream compresses, which no decoder can start in the middle of, and whose `Content-Range`
+would count compressed bytes. A `HEAD` request is sent without `Accept-Encoding`, so that an upstream that compresses
+only when asked declares the length of the uncompressed body, which is what a caller asking for a file's size usually
+wants. A response without a body, to `HEAD` or with a `204` or `304`, is not decoded and keeps its `Content-Encoding`
+and `Content-Length`, which describe a body that is not there. Its length is therefore that of the representation the
+upstream selected, which is compressed when the caller set `Accept-Encoding` itself, or when the upstream compresses
+unasked, as RFC 9110 lets it.
 
 ### Responses share a memory limit
 
@@ -109,7 +113,11 @@ The check on a proxied request refuses what can be decided without resolving the
 public, `localhost` and names under it, and any host that is not a standard IP address or hostname. That last rule
 closes the alternative IPv4 spellings that a proxy or its resolver may accept, such as `2852039166`, `0177.0.0.1` or
 `0x7f.0.0.1`: a hostname whose last label is a decimal or `0x` number is read as an IPv4 address by URL parsers, and is
-refused. A hostname that resolves to an internal address passes, and is the proxy's to refuse. Resolving it here first
+refused. An `http` request also carries its `Host` header to the proxy, which a caller can set to another host than
+the URL's, and a proxy that routes by it rather than by the URL could be steered to an internal name behind a public
+URL, so a `Host` that names another host is checked the same way. An `https` request sends the proxy only its `CONNECT`
+target, and its `Host` header travels inside the tunnel. A hostname that resolves to an internal address passes, and
+is the proxy's to refuse. Resolving it here first
 was considered and rejected: the proxy resolves on its own and can get a different answer, through split DNS or a record
 changed between the two lookups, so the check would cost a lookup per request and guarantee nothing.
 

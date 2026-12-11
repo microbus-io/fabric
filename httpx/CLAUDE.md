@@ -24,7 +24,7 @@ The HTTP ingress proxy, by contrast, performs no hostname validation at all - it
 
 - **`HTTPRequestBody`** on an input struct reroutes body parsing into that field instead of the parent struct, and on the outbound side reroutes only that field into the body (other fields go into the query string).
 - **`HTTPResponseBody`** on an output struct reroutes response-body decoding into that field instead of the parent.
-- **`HTTPStatusCode`** on an output struct receives the response status code (read side) or sets the response status code (write side) via `Int` semantics, so the field type must be `int`.
+- **`HTTPStatusCode`** on an output struct receives the response status code (read side) or sets the response status code (write side) via `Int` semantics, so the field type must be a signed integer; any other type is an error on either side.
 
 The string-name convention exists because Go does not allow struct tags on *function arguments*, and the framework's typed-endpoint signatures are function arguments - there is no syntactic surface to attach a `microbus:"body"` tag to. The magic names are the only available channel for expressing this contract in pure Go signatures. Renaming any of these fields silently disables the magic; there is no compile-time check.
 
@@ -213,8 +213,9 @@ directly: a string takes the value as it is, so a zip code needs no quoting, and
 must follow JSON syntax, as it would in a body. Any other type, and a type with its own `UnmarshalJSON` or
 `UnmarshalText`, is decoded by `encoding/json` from the value alone, as a JSON literal and then as a JSON string.
 That covers `time.Time`, `[]byte`, `json.RawMessage`, an interface, and a custom ID type whose `UnmarshalJSON` takes
-only a string. `null` sets the zero value of any type, clearing the value rather than leaving a non-nullable one as
-it was.
+only a string. `null` is decoded by `encoding/json` too, so it means what it means in a body: it sets a pointer, map,
+slice or interface to nil, sets a map element to its zero value, and leaves any other value unchanged, such as one the
+body set. A query argument therefore means the same as the same field in the body.
 
 The `,string` tag option matters only to a string field. A number or bool field parses its value either way, but
 `encoding/json` writes a string field with the option as a quoted JSON string, so a generated client's GET request

@@ -289,16 +289,32 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 		for _, algo := range []string{"br", "gzip", "deflate", "x-gzip", "upper-gzip", "zlib-deflate"} {
 			req, err := http.NewRequest(http.MethodGet, ts.URL+"/"+algo+"-compressed", nil)
 			assert.NoError(err)
-			req.Header.Set("Accept-Encoding", "gzip")
 
 			resp, err := client.Do(ctx, req)
 			if assert.NoError(err) {
 				assert.Equal(http.StatusOK, resp.StatusCode)
 				raw, _ := io.ReadAll(resp.Body)
-				// Response is never encoded
+				// The egress asked for the coding, so it decodes the response
 				assert.Equal("", resp.Header.Get("Content-Encoding"))
 				assert.Equal("The quick brown fox jumps over the lazy dog", string(raw))
 				assert.Equal(strconv.Itoa(len("The quick brown fox jumps over the lazy dog")), resp.Header.Get("Content-Length"))
+			}
+		}
+
+		// A caller that asks for a coding, or for a range, gets the response as the upstream encoded it
+		for _, header := range []string{"Accept-Encoding", "Range"} {
+			req, err := http.NewRequest(http.MethodGet, ts.URL+"/gzip-compressed", nil)
+			assert.NoError(err)
+			if header == "Accept-Encoding" {
+				req.Header.Set(header, "gzip")
+			} else {
+				req.Header.Set(header, "bytes=0-")
+			}
+			resp, err := client.Do(ctx, req)
+			if assert.NoError(err, header) {
+				assert.Equal("gzip", resp.Header.Get("Content-Encoding"), header)
+				raw, _ := io.ReadAll(resp.Body)
+				assert.NotEqual("The quick brown fox jumps over the lazy dog", string(raw), header)
 			}
 		}
 	})
@@ -541,6 +557,26 @@ func TestHttpegress_GuardedTransportThroughProxy(t *testing.T) { // MARKER: Make
 	}
 	assert.Equal(int32(1), proxied.Load())
 
+	// So is an internal host in the Host header of an http request, which the proxy receives
+	for _, host := range []string{"169.254.169.254", "10.0.0.1:8080", "api.localhost", "[::1]"} {
+		req, _ := http.NewRequest(http.MethodGet, "http://public.example/path", nil)
+		req.Host = host
+		_, err := client.Do(req)
+		if assert.Error(err, "expected Host %s to be refused", host) {
+			assert.Equal(http.StatusForbidden, errors.StatusCode(err), host)
+		}
+	}
+	assert.Equal(int32(1), proxied.Load())
+
+	// A public Host header goes through
+	req, _ := http.NewRequest(http.MethodGet, "http://public.example/path", nil)
+	req.Host = "virtual.example"
+	res, err := client.Do(req)
+	if assert.NoError(err) {
+		res.Body.Close()
+	}
+	assert.Equal(int32(2), proxied.Load())
+
 	// The config never proxies loopback destinations, so they are dialed directly and the dial check refuses them,
 	// including the proxy itself
 	for _, u := range []string{upstream.URL, proxy.URL} {
@@ -549,7 +585,7 @@ func TestHttpegress_GuardedTransportThroughProxy(t *testing.T) { // MARKER: Make
 			assert.Equal(http.StatusForbidden, errors.StatusCode(err), u)
 		}
 	}
-	assert.Equal(int32(1), proxied.Load())
+	assert.Equal(int32(2), proxied.Load())
 }
 
 func TestHttpegress_DirectRequestToProxyIsRefused(t *testing.T) { // MARKER: MakeRequest

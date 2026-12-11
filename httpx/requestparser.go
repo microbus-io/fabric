@@ -142,6 +142,9 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 			_decodeTarget = f.Addr().Interface()
 		}
 		if f := v.Elem().FieldByName("HTTPStatusCode"); f.IsValid() && f.CanSet() {
+			if !f.CanInt() {
+				return errors.New("HTTPStatusCode must be a signed integer")
+			}
 			f.SetInt(int64(res.StatusCode))
 		}
 	}

@@ -188,10 +188,12 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 			if !ok {
 				return deepValueError(entries[i].key[:end], v.Type().Key())
 			}
-			// A map value is not addressable, so it is updated in a copy that is stored back
+			// A map value is not addressable, so it is updated in a copy that is stored back. A null replaces the
+			// element with its zero value, as in a JSON body.
 			elem := reflect.New(v.Type().Elem()).Elem()
 			cur := v.MapIndex(key)
-			if cur.IsValid() {
+			nulled := end == len(entries[i].key) && entries[i].val == "null"
+			if cur.IsValid() && !nulled {
 				elem.Set(cur)
 			}
 			err := setDeepChild(elem, entries[i:j], end, false)
@@ -267,7 +269,11 @@ func setDeepChild(v reflect.Value, entries []deepEntry, end int, quoted bool) er
 // option, whose string value arrives as a JSON string.
 func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
 	if e.val == "null" {
-		v.SetZero()
+		// As in a JSON body: null leaves a value unchanged, and sets a pointer, map, slice or interface to nil
+		err := json.Unmarshal([]byte("null"), v.Addr().Interface())
+		if err != nil {
+			return deepValueError(e.key, v.Type())
+		}
 		return nil
 	}
 	for v.Kind() == reflect.Pointer {

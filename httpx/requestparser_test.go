@@ -458,6 +458,21 @@ func TestHttpx_ReadOutputPayload(t *testing.T) {
 		assert.NoError(err)
 		assert.Equal(0, out.Sum)
 	})
+
+	t.Run("http_status_code_not_signed_integer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		type Out struct {
+			HTTPStatusCode string `json:"-"`
+		}
+		var out Out
+		res := &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       http.NoBody,
+		}
+		err := ReadOutputPayload(res, &out)
+		assert.Error(err)
+	})
 }
 
 func TestHttpx_RequestParserOverrideFormData(t *testing.T) {
