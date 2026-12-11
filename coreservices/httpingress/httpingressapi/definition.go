@@ -160,7 +160,8 @@ ingress is willing to forward to, in addition to the implicitly-allowed :443. En
 comma-separated and may be a single port or an inclusive range "N-M", e.g. "1234, 10000-11000".
 All entries must satisfy 1024 <= port <= 65535; the microservice refuses to start otherwise.
 Ports :666 and :888 are hard-blocked in every deployment mode and cannot be allowlisted. In LOCAL
-deployment this config is ignored and every port except :666 and :888 is reachable.
+deployment the firewall does not consult this config, though its value is still validated, and every port except :666
+and :888 is reachable.
 */
 var AllowedInternalPorts = define.Config{ // MARKER: AllowedInternalPorts
 	Name:     "AllowedInternalPorts",
@@ -203,7 +204,7 @@ var ReadHeaderTimeout = define.Config{ // MARKER: ReadHeaderTimeout
 }
 
 /*
-A newline-separated list of paths or extensions to block with a 404.
+BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
 /.git/*.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.

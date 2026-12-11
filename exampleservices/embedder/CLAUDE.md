@@ -111,4 +111,4 @@ scientific computing), copy the structure of this example but write your own `se
 `requirements.txt`. The pyvenv module is generic; only the Python side is domain-specific.
 
 If you need sub-millisecond latency, pyvenv is not the right primitive: a local pipe and JSON
-round-trip costs hundreds of microseconds even on the fastest workloads.
+round-trip adds a cost of its own to every call, however fast the workload.

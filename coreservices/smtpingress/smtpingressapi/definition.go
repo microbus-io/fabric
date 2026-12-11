@@ -67,8 +67,8 @@ var MaxSize = define.Config{ // MARKER: MaxSize
 	Callback:   true,
 }
 
-// MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
-// to 128.
+// MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
+// down and at least one per port. Defaults to 128.
 var MaxClients = define.Config{ // MARKER: MaxClients
 	Name:       "MaxClients",
 	Value:      int(0),

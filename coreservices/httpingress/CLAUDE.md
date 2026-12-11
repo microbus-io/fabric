@@ -57,16 +57,16 @@ Cert loading, SNI matching, resolution order, and the periodic reload all live i
 documented in `httpx/CLAUDE.md`. This microservice constructs the store with `httpx.NewCertStore("", svc)` and uses the
 package's filename convention directly: `{token}-cert.pem` / `{token}-key.pem` for paired files, `{port}-cert.pem`
 (numeric token) as a per-port default, and bare `cert.pem` / `key.pem` as the server-wide default. The token is the
-substring after the last `-` in the prefix portion, so legacy `httpingress-{port}-cert.pem` files are still picked up -
-their token resolves to the port number and they continue to work without renaming.
+substring after the last `-` in the prefix portion, so `httpingress-{port}-cert.pem` is a port's default as
+`{port}-cert.pem` is.
 
 A port is TLS only when `Ports` marks it `tls`; a bare port is plain HTTP, whatever certificate files are on disk. A
-`tls` port that the store holds no certificate for (`CertStore.ServesPort` or `ServesNames`) does not start, as a port that cannot be bound
-does not: at startup the ingress fails, and on a config change the background retry starts it once a certificate
-arrives. This keeps a port from serving plain HTTP, or failing every handshake, because of a missing or unreadable
-file. A certificate matched only by its SAN counts: every client that addresses the ingress by name sends SNI, and only
-one that addresses it by IP address cannot be served. The ingress reads no certificate file names itself; the naming
-convention belongs to the store.
+`tls` port that the store holds no certificate for (`CertStore.ServesPort` or `ServesNames`) does not start, as a port
+that cannot be bound does not: at startup the ingress fails, and on a config change the background retry starts it once
+a certificate arrives. This keeps a port from serving plain HTTP, or failing every handshake, because of a missing or
+unreadable file. A certificate matched only by its SAN counts: every client that addresses the ingress by name sends
+SNI, and only one that addresses it by IP address cannot be served. The ingress reads no certificate file names itself;
+the naming convention belongs to the store.
 
 When a config change marks a port `tls` right after its certificate was added, the store may not have indexed it yet: it
 polls once a minute. `updateHTTPServers` therefore refreshes the store before it takes `mux`, and so does each attempt
@@ -83,8 +83,9 @@ place, and adding to a `WaitGroup` that is being waited on can panic.
 A port is either TLS or plaintext. There is no third "serve plaintext vs redirect" state because redirect is a function
 of the configuration, not a property of a port: `:80` redirects to `:443` only when `:443` is open and TLS. Modeling
 redirect as derived avoids a latent trap in the alternative "a plaintext port redirects when any TLS port exists" rule,
-which would 301 a development `:8080` to HTTPS in a prod-like config. The upstream-TLS-termination topology (something
-in front terminates TLS and forwards plaintext) remains expressible: a bare `443` stays plaintext and does not redirect.
+which would redirect a development `:8080` to HTTPS in a prod-like config. The upstream-TLS-termination topology
+(something in front terminates TLS and forwards plaintext) remains expressible: a bare `443` stays plaintext and does
+not redirect.
 
 ### Live changes to the listeners move toward the config, port by port
 
@@ -120,17 +121,17 @@ does not redirect to a `:443` that failed to bind.
 
 ### Shutdown lets the requests in flight complete
 
-`OnShutdown` closes every listener at once, so nothing new is accepted, and then shuts down every server gracefully, the
-retired ones included, in parallel (`stopHTTPServers`). A server that still has requests in flight when the shutdown
-budget, less its reserve (`shutdownReserve`, 4 seconds, or half of what remains if that is less), runs out is closed,
-which cuts them off (`TestHTTPIngress_ShutdownCompletesRequestsInFlight`,
-`TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline`). Closing the servers outright would reset the connection of every
-request in flight, though nothing keeps them from completing: during `OnShutdown` the transport is still connected and
-outbound calls work, and the ingress is added to the application last, so it shuts down first, while the microservices
-it forwards to still run.
+`OnShutdown` closes every listener at once, so nothing new is accepted, and then shuts down every live server
+gracefully, in parallel (`stopHTTPServers`), and cuts short the drains of the retired ones at the same deadline. A
+server that still has requests in flight when the shutdown budget, less its reserve (`shutdownReserve`, 4 seconds, or
+half of what remains if that is less), runs out is closed, which cuts them off
+(`TestHTTPIngress_ShutdownCompletesRequestsInFlight`, `TestHTTPIngress_ShutdownCutsOffRequestsAtDeadline`). Closing the
+servers outright would reset the connection of every request in flight, though nothing keeps them from completing:
+during `OnShutdown` the transport is still connected and outbound calls work, and the ingress is added to the
+application last, so it shuts down first, while the microservices it forwards to still run.
 
 A retired server is already draining on its own, within its `WriteTimeout`. `stopHTTPServers` cancels that drain at
-the shutdown's deadline rather than starting a second one, so the server closes at the deadline
+the shutdown's deadline less the reserve rather than starting a second one, so the server closes then
 (`TestHTTPIngress_StopCutsRetiredDrainsShort`). A second `Shutdown` of the same server would wait for the first one's
 next check for idle connections, which `net/http` makes up to half a second apart, and that wait would come out of the
 reserve.
@@ -205,40 +206,40 @@ load-bearing structural control for the framework's claim-less ACL-only admin en
   refuse to start, rather than fail closed silently or expose a port the operator didn't actually intend. The `<1024`
   floor on config values is the same axis as the framework's port-as-trust-tier convention - the low-port range is
   reserved for the framework's internal-only and trust-root tiers and is not operator-tunable.
-- LOCAL deployment: `AllowedInternalPorts` is ignored entirely. Every port except the hard floor is reachable, for dev
+- LOCAL deployment: the firewall does not consult `AllowedInternalPorts`, though its value is still validated, so a bad
+  one refuses startup in LOCAL too. Every port except the hard floor is reachable, for dev
   ergonomics. Production-grade safety only applies in non-LOCAL modes; demanding an explicit allowlist for every
   local-dev port would be a constant papercut and would not improve security on a developer's laptop.
-- A request for a disallowed internal port returns 404, with no rewrite. The previous `PortMappings` model silently
-  coerced disallowed ports to `:443`, which was a footgun (a request for `:888` could quietly become a different
-  endpoint at `:443`). Reject-don't-rewrite is more honest, and the per-endpoint `requiredClaims` enforced at the
-  connector is the second, authoritative layer of defense regardless.
+- A request for a disallowed internal port returns 404, with no rewrite. Rewriting it to `:443` would be a footgun: a
+  request for `:888` could quietly become a different endpoint at `:443`. The per-endpoint `requiredClaims` enforced at
+  the connector is the second, authoritative layer of defense regardless.
 
-### `PortMappings` is removed; setting it refuses startup
+### `PortMappings` refuses any value
 
-The previous `x:y->z` port-rewrite mechanism is gone. The `PortMappings` config name is still defined, but the
-validation of its type, `PortMappingsStr`, rejects any non-empty value, which makes the ingress refuse to start, and a
-refresh that sets it be rejected. Failing closed is deliberately stricter than "warn and ignore": a prod operator who
+The `PortMappings` config, an `x:y->z` port rewrite, is defined but does nothing: the validation of its type,
+`PortMappingsStr`, rejects any non-empty value, which makes the ingress refuse to start, and a refresh that sets it be
+rejected. Failing closed is deliberately stricter than "warn and ignore": a prod operator who
 set `PortMappings` to enforce a posture should see their configuration take effect or see a hard failure that points
 them at `AllowedInternalPorts`, never silent erosion of the posture they thought they were running.
 
 ### CORS splits origins by credential trust
 
 CORS origins are configured in two lists rather than one: `AllowedCredentialedOrigins` (reflected origin +
-`Access-Control-Allow-Credentials: true`) and `AllowedUncredentialedOrigins` (origins, or `*`, that may read
-responses but never with credentials). The split exists to make the classic CORS vulnerability - reflecting an
-arbitrary caller's origin while granting credentials - *inexpressible*: the credentialed list rejects `*` at config
-time, and the wildcard lives only in the uncredentialed list, where the browser itself blocks credentials against a
-literal `Access-Control-Allow-Origin: *`. Naming an origin in the credentialed list is an explicit trust statement,
-greppable in config as the credentialed attack surface. The credentialed list is checked first, so
-`AllowedCredentialedOrigins: https://app.example` plus `AllowedUncredentialedOrigins: *` gives the app credentialed
-access and everyone else public uncredentialed access. The predecessor config `AllowedOrigins` conflated the two
-postures (any allowed origin was reflected with credentials); like `PortMappings`, its type's validation refuses any
-value, which refuses startup rather than silently ignoring an operator's intended posture. The validation of
+`Access-Control-Allow-Credentials: true`) and `AllowedUncredentialedOrigins` (origins, or `*`, that may read responses
+but never with credentials). The split exists to make the classic CORS vulnerability - reflecting an arbitrary caller's
+origin while granting credentials - *inexpressible*: the credentialed list rejects `*` at config time, and the wildcard
+lives only in the uncredentialed list, where the browser itself blocks credentials against a literal
+`Access-Control-Allow-Origin: *`. Naming an origin in the credentialed list is an explicit trust statement, greppable in
+config as the credentialed attack surface. The credentialed list is checked first, so `AllowedCredentialedOrigins:
+https://app.example` plus `AllowedUncredentialedOrigins: *` gives the app credentialed access and everyone else public
+uncredentialed access. The `AllowedOrigins` config, which would conflate the two postures, reflecting any allowed origin
+with credentials, is defined but does nothing; like `PortMappings`, its type's validation refuses any value, which
+refuses startup rather than silently ignoring an operator's intended posture. The validation of
 `AllowedCredentialedOrigins` refuses the wildcard origin too, and the `null` origin, which any sandboxed iframe, `data:`
 page or cross-origin redirect sends, so trusting it with credentials is the same vulnerability. The validations of both
 lists refuse an entry that is not a scheme and a host, with an optional port, such as `https://*.example.com`, which
-would match no origin and so silently grant nothing; the uncredentialed list admits `*` besides. Both check entries
-with one function, `checkOrigin`.
+would match no origin and so silently grant nothing; the uncredentialed list admits `*` besides. Both check entries with
+one function, `checkOrigin`.
 
 Origins are compared as a browser writes them in the `Origin` header: the scheme and host in lowercase, with the
 scheme's default port omitted (`browserOrigin`). Configured origins are stored in that form, so
@@ -289,7 +290,7 @@ passes no host downstream and links are relative, so no microservice builds a UR
 
 An empty `AllowedHosts` serves `localhost` and `*.localhost` in LOCAL, the plain-HTTP deployment that any page a
 developer visits can target. No one can register a name under `localhost`, so those names cannot be pointed elsewhere.
-TESTING serves any name, following the internal-port firewall, which relaxes LOCAL only, so tests that send public
+TESTING serves any name, unlike the internal-port firewall, which relaxes LOCAL only, so tests that send public
 hostnames keep working.
 
 In LAB and PROD, `AllowedHosts` is required: the ingress refuses to start unless it has a usable entry (a hostname, a
@@ -428,11 +429,11 @@ there is nothing to decode. The message is fixed rather than naming the coding, 
 message in every deployment and the coding is the client's text. The `415` sets `Accept-Encoding: identity`, as RFC
 9110 suggests for an unsupported coding.
 
-Decoding the body at the ingress instead, in a middleware before `RequestBody`, was built and removed. A few megabytes
-of gzip could decode to fill the memory shared by the requests in flight, so that every other body was refused until it
-was, or be forwarded to a microservice at nearly that size. A brotli decoder allocates a window of up to 16 MB, sized by
-the stream's header, before it decodes anything, so a client that sent a few bytes and stalled held that much,
-uncounted, until `ReadTimeout`. Decoding was not worth that risk for the few clients that compress.
+Do not decode the body at the ingress instead, in a middleware before `RequestBody`. A few megabytes of gzip can decode
+to fill the memory shared by the requests in flight, so that every other body is refused until it is, or be forwarded to
+a microservice at nearly that size. A brotli decoder allocates a window of up to 16 MB, sized by the stream's header,
+before it decodes anything, so a client that sends a few bytes and stalls holds that much, uncounted, until
+`ReadTimeout`. Decoding is not worth that risk for the few clients that compress.
 
 `Authorization` comes after `Timeout`, so the access token is minted under the deadline of the request it is
 forwarded with, and outlives it: `Mint` takes the token's lifetime from the budget left when it is called.
@@ -574,26 +575,26 @@ connector's round-trip time, and a bearer fetch is a single round trip with no m
 
 ### The ingress trusts no proxy, except to attribute the client IP
 
-The forwarding headers (`X-Forwarded-*`, `Forwarded`, and the headers in which common proxies pass the client's
-address or host, such as `X-Real-IP`, `CF-Connecting-IP` and `X-Original-Host`) are client input that the ingress
-does not use for any decision, and does not pass downstream. The list the `XForwarded` middleware deletes covers the
-common proxies, matched regardless of case and of hyphens or underscores, but no list can name every header some
-proxy uses, so a microservice should read the client IP from `Microbus-Client-Ip` and nothing else.
-Trusting the address that connected says that a request came through a proxy, not that the proxy wrote each header:
-Cloudflare, AWS ALB and Google Cloud keep `Host` and pass a client's `X-Forwarded-Host` and `Forwarded` through, a
-proxy that writes no `X-Forwarded-For` passes the client's own list through, and a proxy that strips a prefix may pass
-a client's `X-Forwarded-Prefix` through on a route where it strips none. Designs that trusted them by hop count, and
-then by proxy address with per-header opt-ins, each turned into a contract with every proxy, header by header, where
-any misconfiguration let the client choose its own address, scheme or host. Nothing needs them: `Hosts` reads `Host`,
-CORS asks the browser, `SecureRedirect` needs only TLS, links are relative (`connector.ExternalizeURL`), the OpenAPI
-server URL is relative, and links that must work outside the request, such as in emails, need an address the app
-configures, since building them from the request is how password-reset poisoning happens.
+The forwarding headers (`X-Forwarded-*`, `Forwarded`, and the headers in which common proxies pass the client's address
+or host, such as `X-Real-IP`, `CF-Connecting-IP` and `X-Original-Host`) are client input that the ingress does not use
+for any decision, and does not pass downstream. The list the `XForwarded` middleware deletes covers the common proxies,
+matched regardless of case and of hyphens or underscores, but no list can name every header some proxy uses, so a
+microservice should read the client IP from `Microbus-Client-Ip` and nothing else. Trusting the address that connected
+says that a request came through a proxy, not that the proxy wrote each header: Cloudflare, AWS ALB and Google Cloud
+keep `Host` and pass a client's `X-Forwarded-Host` and `Forwarded` through, a proxy that writes no `X-Forwarded-For`
+passes the client's own list through, and a proxy that strips a prefix may pass a client's `X-Forwarded-Prefix` through
+on a route where it strips none. Designs that trusted them by hop count, and then by proxy address with per-header
+opt-ins, each turned into a contract with every proxy, header by header, where any misconfiguration let the client
+choose its own address, scheme or host. Nothing needs them: `Hosts` reads `Host`, CORS asks the browser,
+`SecureRedirect` needs only TLS, links are relative (the connector's `ExternalizeURL`), the OpenAPI server URL is
+relative, and links that must work outside the request, such as in emails, need an address the app configures, since
+building them from the request is how password-reset poisoning happens.
 
 The chain begins `CharsetUTF8 -> ErrorPrinter -> InternalHeaders -> ClientIP -> XForwarded -> ...`:
 
-- `InternalHeaders` runs first. It strips inbound `Microbus-` headers, so the client cannot send `Microbus-Client-Ip`,
-  and runs before anything that sets one: `ClientIP`, project middleware at `Enter` setting baggage, and
-  `Authorization` setting the actor.
+- `InternalHeaders` runs right after `ErrorPrinter`. It strips inbound `Microbus-` headers, so the client cannot send
+  `Microbus-Client-Ip`, and runs before anything that sets one: `ClientIP`, project middleware at `Enter` setting
+  baggage, and `Authorization` setting the actor.
 - `ClientIP` resolves the client IP, before `BlockedPaths`, `Hosts` and CORS, so requests they refuse are attributed
   too.
 - `XForwarded` deletes the forwarding headers right after `ClientIP` has read `X-Forwarded-For`. Nothing after it,
@@ -615,6 +616,7 @@ by address alone, and the zone would be ignored, matching the same link-local ad
 both, and neither when the client is unknown. It leaves `r.RemoteAddr` alone, since other middleware and CORS rule 3
 expect the socket peer there, and `ServeHTTP` records that peer as `network.peer.address` and `network.peer.port` when
 the span starts. `client.port` is not recorded: a client's port behind a proxy is unknown, and the peer's port beside
-the visitor's address would mislead. `Publish` carries `Microbus-Client-Ip` downstream, where `frame.ClientIP` reads
-it. It is mutable mesh metadata, like baggage: a microservice can set it on the calls it makes. It suits attribution
-where the calling path is trusted; a security-sensitive IP rate limit belongs at the ingress, or at the edge proxy.
+the visitor's address would mislead. `Publish` carries `Microbus-Client-Ip` downstream, where `frame.Of(ctx).ClientIP()`
+reads it. It is mutable mesh metadata, like baggage: a microservice can set it on the calls it makes. It suits
+attribution where the calling path is trusted; a security-sensitive IP rate limit belongs at the ingress, or at the edge
+proxy.

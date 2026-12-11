@@ -19,13 +19,12 @@ in this package, for the ingress's `ServeHTTP` and `serveHTTP`, and for middlewa
 - **Each job is done once, by the middleware that owns it.** A middleware does not check that a job before it was
   done, or redo it in case it was not. A project that removes or replaces a middleware takes on its job.
 
-A design that needs to break one of these rules is the wrong design. Two such designs came up for reading the
-ingress's request bodies, and both were dropped. One read the body in a middleware and again at the end of the chain,
-in case a middleware in between had replaced it, which took a marker in the request's context to tell the two bodies
-apart. Now `RequestBody` bounds the bodies it reads, and a middleware after it that replaces the body bounds its own.
-The other ended the read when the time budget ran out, which took reading the `TimeBudget` config ahead of `Timeout`.
-Now the body is read before `Timeout` starts the budget. For the same reason, the ingress does not derive its
-`WriteTimeout` from `TimeBudget`.
+A design that needs to break one of these rules is the wrong design. Two designs for reading the ingress's request
+bodies break them. Reading the body in a middleware and again at the end of the chain, in case a middleware in between
+replaced it, takes a marker in the request's context to tell the two bodies apart; instead, `RequestBody` bounds the
+bodies it reads, and a middleware after it that replaces the body bounds its own. Ending the read when the time budget
+runs out takes reading the `TimeBudget` config ahead of `Timeout`; instead, the body is read before `Timeout` starts the
+budget. For the same reason, the ingress does not derive its `WriteTimeout` from `TimeBudget`.
 
 ### `RequestBody` reads a body to its end, and holds it until the chain returns
 

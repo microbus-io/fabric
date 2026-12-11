@@ -34,13 +34,13 @@ func (r *Response) Get() (*http.Response, error) {
 	return r.res, r.err
 }
 
-// NewErrorResponse creates a new response containing the http.Response of the reply an error was decoded from, or nil if
-// no responder returned it, and the error.
+// NewErrorResponse creates a new response containing the http.Response of the reply an error was decoded from, or nil
+// if no responder returned it, and the error.
 func NewErrorResponse(res *http.Response, err error) *Response {
 	return &Response{res: res, err: err}
 }
 
-// NewResponse creates a new response containing an http.Response
+// NewHTTPResponse creates a new response containing an http.Response.
 func NewHTTPResponse(res *http.Response) *Response {
 	return &Response{res: res}
 }

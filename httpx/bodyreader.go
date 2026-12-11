@@ -42,7 +42,7 @@ func (br *BodyReader) Read(p []byte) (n int, err error) {
 	return br.reader.Read(p)
 }
 
-// Read implements the io.Closer interface.
+// Close implements the io.Closer interface.
 func (br *BodyReader) Close() error {
 	return nil
 }

@@ -44,7 +44,7 @@ func (svc *Service) onVenvLiveness(state pyvenv.State, err error) {
 			svc.LogError(ctx, "Deactivating python subs", "error", err)
 		}
 		// Recover: restart the venv in the background. svc.venv.Start reuses the on-disk
-		// venv and skips pip install if requirements are unchanged, so recovery is fast.
+		// venv and skips pip install if requirements are unchanged.
 		svc.Go(ctx, func(ctx context.Context) error {
 			err := svc.venv.Start(ctx)
 			if err != nil {

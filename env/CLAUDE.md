@@ -4,7 +4,7 @@
 
 The package walks ancestor directories from `os.Getwd()`, merges `env.yaml` and `env.local.yaml` files in priority order (subdirectory over ancestor; `.local` over non-local), and calls `os.Setenv` for the resulting key/value pairs at package init time. This matches the convention of dotenv (Node), python-dotenv, godotenv, direnv, Foreman, Rails dotenv, and `docker compose .env`: the file's role is to populate the *real* OS environment, not to maintain a parallel sandbox.
 
-The earlier model held loaded values in an in-memory shadow store and only `env.Get` consulted them; `os.Getenv`-direct callers (third-party libraries like the OTel SDK, gRPC config readers, AWS SDK env-resolution paths) never saw yaml values. That forced framework code to write per-variable pass-through plumbing for any yaml-tunable knob a third-party library exposed. Switching to write-through eliminated that class of plumbing.
+Do not keep the loaded values in an in-memory shadow store that only `env.Get` consults: callers of `os.Getenv` directly (third-party libraries like the OTel SDK, gRPC config readers, AWS SDK env-resolution paths) would never see the yaml values, and framework code would need per-variable pass-through plumbing for every yaml-tunable knob a third-party library exposes. Writing through removes that class of plumbing.
 
 ### YAML format is kept (not switched to `.env`)
 

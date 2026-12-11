@@ -110,7 +110,8 @@ empty interface as []any{"a", "b", "c"}.
 
 A value is parsed by the type it sets. Strings, numbers and bools are parsed directly. Any other type, and a type
 with its own UnmarshalJSON or UnmarshalText, is decoded by encoding/json, as a JSON literal and then as a JSON string.
-null sets the zero value. Only the last value of a repeated argument is used. Keys that name the same field in
+null sets a pointer, map, slice or interface to nil and a map element to its zero value, and leaves any other value
+unchanged, as in a JSON body. Only the last value of a repeated argument is used. Keys that name the same field in
 different notations, or a field that another key nests into, are rejected with a Bad Request error.
 */
 func DecodeDeepObject(values url.Values, obj any) error {

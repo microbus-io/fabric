@@ -183,8 +183,8 @@ symmetric. Both return the flow's latest outcome once it stops or the wait ends;
 non-stopped result (the ctx expired before the flow stopped, detected via `outcome.Stopped()`) into a timeout
 error, whereas `Poll` returns that running outcome as-is with no error. Because `Poll` never returns an error on
 a not-yet-stopped flow, the foreman handler returns cleanly and Microbus logs nothing - which is the whole point:
-an error returned to the bus is auto-logged on the server, so a client-side "translate the timeout" wrapper (an
-earlier design) was too late. The one non-delegating bit in the `Poll` **handler** is the HTTP-bridge headroom:
+an error returned to the bus is auto-logged on the server, so a client-side "translate the timeout" wrapper would
+be too late. The one non-delegating bit in the `Poll` **handler** is the HTTP-bridge headroom:
 it awaits only ~80% (`pollBudgetFraction`) of the request's remaining budget so the running outcome returns
 *before* the ingress cuts the request, letting the caller re-poll immediately with no client-side delay - see
 `banksupport.example`'s `DemoStatus`. That is strictly more reliable than the removed fire-once event, which reached

@@ -107,11 +107,10 @@ connector an exact body length (`Bytes()`) without re-measuring.
 This is the substitution the `BodyReader` note above refers to when it says "the connector substitutes
 `BodyReader` into incoming requests."
 
-The body boundary is taken from the parser itself (the bytes the `bufio.Reader` consumed for the header), not from
-a separate search for `\r\n\r\n`. The standard parser also accepts bare `\n` line endings, so a separate search could
-disagree with it about where the header ends, and an earlier version fell back to the unvalidated standard parse
-whenever its search failed. With one boundary, every request goes through the same checks before the connector
-acks and dispatches it.
+The body boundary is taken from the parser itself (the bytes the `bufio.Reader` consumed for the header), not from a
+separate search for `\r\n\r\n`. The standard parser also accepts bare `\n` line endings, so a separate search could
+disagree with it about where the header ends, and a fallback to the standard parse wherever the search failed would skip
+the checks. With one boundary, every request goes through the same checks before the connector acks and dispatches it.
 
 Because the body is the tail of the buffer rather than the declared number of bytes, the parser checks the
 declared `Content-Length` against the tail and rejects a mismatch with a 400. Without the check, a sender could
@@ -139,9 +138,9 @@ bodiless response to any other method, since `net/http` would otherwise end the 
 client would get an unexpected end of the response.
 
 A status that has no body (1xx, 204 and 304) gets none from `Result`, whatever the handler wrote. A functional endpoint
-that returns 204 writes the JSON of its other outputs, and before `Result` dropped it, the short-circuit transport
-handed that body to the caller while NATS, read as `net/http` reads it, did not. A 1xx or 204 also loses its
-`Content-Length`, which RFC 9110 forbids there, and a 304 keeps a declared one, the length of the resource.
+that returns 204 writes the JSON of its other outputs, and without the drop the short-circuit transport would hand that
+body to the caller while NATS, read as `net/http` reads it, would not. A 1xx or 204 also loses its `Content-Length`,
+which RFC 9110 forbids there, and a 304 keeps a declared one, the length of the resource.
 
 ### `WriteResponse` and `ReadResponse` carry a declared length across NATS
 
@@ -187,11 +186,10 @@ framework caller follows it - the ingress drops the bus response after copying i
 its inner recorder after copying its result, and the connector discards its recorder once the response is sent. Cloning
 instead was measured at about 1060ns, 10 allocations and 1200 bytes per `Copy` for a 12-key header, against 150ns, 5
 allocations and 216 bytes for adopting the map, and a response pays that once per recorder layer it crosses. A violation
-across goroutines shows up as a data race, as the connector's post-delivery header read did before it was moved ahead of
-the handoff, so the race detector catches that kind. A violation within one goroutine does not: editing the source
-response after `Copy`, or taking a second `Result` after more writes (which rewrites the first result's `Content-Length`
-header while its `ContentLength` field keeps the old value), silently changes the other side, so the godoc contract is
-the only protection there.
+across goroutines shows up as a data race, so the race detector catches that kind. A violation within one goroutine does
+not: editing the source response after `Copy`, or taking a second `Result` after more writes (which rewrites the first
+result's `Content-Length` header while its `ContentLength` field keeps the old value), silently changes the other side,
+so the godoc contract is the only protection there.
 
 A nil source header map is not adopted, since a nil `Header()` would panic on the next write to it, including the one
 `Result` makes to set `Content-Length`.
@@ -406,7 +404,7 @@ never be able to cause a wrong-certificate mis-serve. SAN-driven matching makes 
 wildcard plus multi-SAN certificates work without special handling.
 
 The token used for port-default detection is the substring after the **last** `-` in the prefix portion. That makes both
-`443-cert.pem` and `httpingress-443-cert.pem` resolve to token `"443"`, which lets a deployment that previously used a
+`443-cert.pem` and `httpingress-443-cert.pem` resolve to token `"443"`, which lets a deployment that uses a
 service-name prefix coexist or migrate without renaming any files. Two files claiming the same numeric token resolve via
 newest `NotBefore`, same tiebreak as SAN collisions.
 
@@ -421,7 +419,7 @@ store loads it with a warning naming the file rather than silently.
 ### `CertStore` checks its directory periodically
 
 `Watch` checks the directory once a minute by default (`SetPollInterval`, set before `Watch`) and reloads the index
-when the contents of the cert and key files changed. It replaced a directory watch through fsnotify, whose backends
+when the contents of the cert and key files changed. Do not watch the directory with fsnotify instead: its backends
 report the same operation differently from one platform to the next. A Kubernetes Secret or ConfigMap volume links
 each file through a `..data` symlink to a timestamped directory, and updates by renaming a new `..data_tmp` symlink
 over `..data`, so no event of the update names a cert or key file, and on macOS the watcher missed the swap even with
@@ -501,12 +499,12 @@ symlinks. A read of a named pipe blocks until something writes to it, and cancel
 read, so a stray pipe would hold up `Load`, and with it the HTTP ingress's startup, or stop the poll for good. A key
 with no certificate is therefore not read at all, and a non-regular cert or key is skipped with a warning. The default
 pair is looked up by its path, `cert.pem` and `key.pem`, rather than among the listed names, so a filesystem that
-ignores case serves `CERT.PEM` as the default, as it did before the listing replaced `filepath.Glob`. Only a missing
-`cert.pem` is absent: a lookup that fails for another reason, such as a directory whose entries cannot be accessed,
-makes the default pair one that cannot be read, which warns and has the poll re-check soon. The check leaves a race: a
-path replaced between the `os.Stat` that checks it and the `os.ReadFile` that reads it can still open a pipe. Closing it
-takes an open with `O_NONBLOCK` and a check of the opened file's mode, which is platform-specific, and the race needs
-the path swapped for a pipe within that window. `TestHttpx_CertStoreKeyWithoutCertNotTracked` pins the paired reads, and
+ignores case serves `CERT.PEM` as the default, as `filepath.Glob` would. Only a missing `cert.pem` is absent: a lookup
+that fails for another reason, such as a directory whose entries cannot be accessed, makes the default pair one that
+cannot be read, which warns and has the poll re-check soon. The check leaves a race: a path replaced between the
+`os.Stat` that checks it and the `os.ReadFile` that reads it can still open a pipe. Closing it takes an open with
+`O_NONBLOCK` and a check of the opened file's mode, which is platform-specific, and the race needs the path swapped for
+a pipe within that window. `TestHttpx_CertStoreKeyWithoutCertNotTracked` pins the paired reads, and
 `TestHttpx_CertStoreWarnsOnUnreadableCert` the check, with a directory where a certificate should be.
 
 ### `CertStore` lives in `httpx`, not in the ingress
@@ -517,9 +515,10 @@ server-wide default). Putting it in `httpx` lets downstream code wire `tls.Confi
 store.GetCertificate(port)}` on its own listener without rewriting the loader. The `CertLogger` interface matches the
 connector's `LogInfo`/`LogWarn` signatures so a microservice's `*Service` satisfies it directly with no adapter.
 
-The store deliberately takes no service-name parameter. Co-located TLS services in the same process share the cert pool
-by default - SAN and per-port matching disambiguate which cert wins per handshake, so namespace fencing via a file
-prefix is rarely necessary. Operators who need real isolation between services point each store at a distinct directory.
+The store deliberately takes no service-name parameter. Co-located TLS microservices in the same process share the cert
+pool by default - SAN and per-port matching disambiguate which cert wins per handshake, so namespace fencing via a file
+prefix is rarely necessary. Operators who need real isolation between microservices point each store at a distinct
+directory.
 
 Caveat: this only helps consumers whose TLS termination accepts a `tls.Config.GetCertificate` callback. The HTTP
 ingress and the SMTP ingress, whose SMTP library takes a `tls.Config`, both do.

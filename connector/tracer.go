@@ -88,7 +88,7 @@ func (c *Connector) initTracer(ctx context.Context) (err error) {
 		sp = sdktrace.NewBatchSpanProcessor(c.spanExporter)
 	default: // PROD
 		// Trace only explicitly selected transactions
-		c.traceProcessor = newSelectiveProcessor(c.spanExporter, 8192) // Approx 10MB per microservice
+		c.traceProcessor = newSelectiveProcessor(c.spanExporter, 8192) // Spans buffered per microservice
 		sp = c.traceProcessor
 	}
 	c.spanProcessor = sp

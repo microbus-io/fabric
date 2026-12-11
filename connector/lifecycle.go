@@ -233,7 +233,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 
-	// Forget responders learned in a previous lifetime before the first multicast
+	// Start with no known responders
 	c.evictKnownResponders(nil, c.knownResponders.Clear)
 
 	// Prepare the connector's lifetime context before any user-visible callback runs.

@@ -53,7 +53,7 @@ MyWorkflow(inputField1 string, inputField2 float64) (outputField1 bool, outputFi
 ```
 
 Constraints:
-- The name `status` is reserved
+- Fields must not be named `ctx`, `err`, `svc`, `error`, `errors`, `t`, `assert`, `flow`, `status` or `yield`, nor after a Go keyword or predeclared type, such as `type` or `string`
 - All fields must be serializable into JSON
 - Field names must start with a lowercase letter
 - The workflow name must start with an uppercase letter

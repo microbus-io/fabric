@@ -43,8 +43,8 @@ Renaming these fields silently changes the schema shape. Same caveat as in `http
 
 ### Parameter styles follow the wire encoding
 
-Scalar query parameters use OpenAPI's `form` style. Object query parameters use `deepObject` with `explode: true`.
-Indexed array queries retain the existing Microbus encoding, which has no matching OpenAPI 3.1 style.
+Scalar query parameters use OpenAPI's `form` style. Every other query parameter, arrays included, uses `deepObject`
+with `explode: true`, though an array's indexed encoding (`x[0]=a`) has no exact OpenAPI 3.1 style.
 Path parameters use the default `simple` style.
 
 ### Query parameters are not marked `Required`
@@ -75,7 +75,7 @@ Nothing prevents external callers from depending on these extensions if `mcpport
 The default `servers[0].url` is `/`, which a client resolves against the URL it fetched the document from. The
 OpenAPI portal serves documents at the root of the HTTP ingress, so `/` lands on the ingress's root, where every
 endpoint's path (`/<serviceName>/...`) starts. The framework does not derive an absolute URL from the request: the
-ingress no longer passes forwarding headers downstream, and a URL built from them would be one the client chose.
+ingress passes no forwarding headers downstream, and a URL built from them would be one the client chose.
 
 If `Service.RemoteURI` is set, the renderer searches it for `/<serviceName>/` or `/<serviceName>:` and takes
 everything *before* that match as the `servers[0].url`, so a caller that knows its public URL can still produce a

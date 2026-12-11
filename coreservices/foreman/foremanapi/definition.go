@@ -116,8 +116,8 @@ type SnapshotOut struct { // MARKER: Snapshot
 	Outcome *workflow.FlowOutcome `json:"outcome,omitzero"`
 }
 
-// Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the updated_at of any
-// of its steps changes, across the flow and its nested subgraphs.
+// Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the time any of its
+// steps was last updated changes, across the flow and its nested subgraphs.
 var Fingerprint = define.Function{ // MARKER: Fingerprint
 	Name: "Fingerprint",
 	Host: Hostname, Method: "GET", Route: ":444/fingerprint",

@@ -46,7 +46,7 @@ Constraints:
 - Maps must be keyed by string, e.g. `map[string]any`
 - Complex types (structs) are allowed by value or by reference, e.g. `MyStruct` or `*MyStruct`
 - All input or output arguments must be serializable into JSON, including complex types
-- Arguments must not be named `t` or `svc`
+- Arguments must not be named `svc`, `error`, `errors`, `t` or `assert`, nor `ctx` or `err` other than the first input and the last output, nor after a Go keyword or predeclared type, such as `type` or `string`
 - Argument names must start with a lowercase letter
 - The function name must start with an uppercase letter
 - A return argument named `httpStatusCode` must be of type `int`

@@ -22,7 +22,7 @@ There are four ways to attach or copy a frame to a context. The differences are 
 
 - **`ContextWithFrame(parent)`** - idempotent: if `parent` already has a frame, returns it unchanged; otherwise attaches a fresh empty frame. Use when you need to *guarantee* a frame is present without disturbing existing state.
 
-- **`ContextWithFrameOf(parent, x)`** - copies the parent context but attaches `x`'s underlying header *by reference*. Mutations to the returned context's frame flow back to `x`. Currently only the HTTP ingress proxy uses this: it builds an `http.Request` whose context's frame points at the exact same memory as the request's `Header`, so headers and frame don't drift apart. Don't reach for this in normal code.
+- **`ContextWithFrameOf(parent, x)`** - copies the parent context but attaches `x`'s underlying header *by reference*. Mutations to the returned context's frame flow back to `x`. The HTTP ingress proxy uses this to build an `http.Request` whose context's frame points at the exact same memory as the request's `Header`, so headers and frame don't drift apart, and the key store uses it to give a fetch an empty frame. Don't reach for this in normal code.
 
 - **`ContextWithClonedFrameOf(parent, x)`** - copies the parent context and attaches a deep clone of `x`'s header. Mutations are isolated.
 

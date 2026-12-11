@@ -89,7 +89,7 @@ type certIndex struct {
 
 /*
 CertStore discovers TLS cert/key file pairs in a directory and serves them by SNI. The file-naming
-convention (see the package-level constants) ties a cert to its key by a shared filename prefix and
+convention ties a cert to its key by a shared filename prefix and
 optionally marks a per-port default or the server-wide default. Certificate matching is on the
 parsed SAN DNS names of each certificate, not on the file name, so a misnamed file cannot cause a
 wrong-certificate mis-serve.

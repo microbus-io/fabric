@@ -63,7 +63,7 @@ Constraints:
 - To read and modify the same state field, use the `Out` suffix on the return value - the generator strips `Out` to map back to the same state key (e.g. input `counter int` and output `counterOut int` both map to state key `"counter"`)
 - Complex types (structs) are allowed by value or by reference
 - All arguments must be serializable into JSON
-- Arguments must not be named `t` or `svc`
+- Arguments must not be named `svc`, `error`, `errors`, `t` or `assert`, nor `flow`, nor `ctx` or `err` other than the first input and the last output, nor after a Go keyword or predeclared type, such as `type` or `string`
 - Argument names must start with a lowercase letter
 - The function name must start with an uppercase letter
 

@@ -40,11 +40,11 @@ error. This is why a test app does not need the configurator present.
 ### Distribution is push-triggered-pull, with no file watch
 
 The configurator loads the config files once at its `OnStartup`, then multicasts `config-refresh` to tell every
-microservice to pull its values from `:888/values`. It calls `ActivateAutomaticSubscriptions` first, so that `Values` is
-live when the microservices pull, and `SyncRepo` is live when its peers answer its sync. There is no file-system watch:
-an edit to `config.yaml` takes effect only when the configurator restarts, loads the file and refreshes every
-microservice. The periodic refresh below redistributes the values already in memory, and does not read the files, so it
-reaches a microservice that missed a refresh, such as one that could not apply its values, but never brings an edit.
+microservice to pull its values from `:888/values`, going live first ("The configurator serves values before it asks for
+a refresh", below). There is no file-system watch: an edit to `config.yaml` takes effect only when the configurator
+restarts, loads the file and refreshes every microservice. The periodic refresh below redistributes the values already
+in memory, and does not read the files, so it reaches a microservice that missed a refresh, such as one that could not
+apply its values, but never brings an edit.
 
 ### The microservice validates its values, not the configurator
 
@@ -67,7 +67,7 @@ once it succeeds.
 A tick up to a minute short of the 20 minutes counts (`fullRefreshSlack`). A refresh records the time it began, a little
 after the tick that ran it, so the tick 20 minutes later would otherwise come too early and leave it to the next.
 The connector calls a failed callback again at every refresh, so a failure is retried within 5 minutes, while the
-microservices that applied their values are asked once every 20 minutes, as before. Every call of `Refresh`, the
+microservices that applied their values are asked once every 20 minutes. Every call of `Refresh`, the
 startup's and an operator's, refreshes every microservice and records the hostnames that failed too.
 
 A failed microservice is known by the frame of the reply its error came with, `frame.Of(res.HTTPResponse).FromHost()`,
@@ -110,8 +110,8 @@ agree on their files is a separate concern ("Replicas reconcile by timestamp").
 
 `OnStartup` launches its refresh with `Go` and does not wait for it, so the startup neither fails on a microservice's
 error nor waits for every microservice's answer, which a callback that is slow to apply a value would otherwise hold up.
-Every refresh logs the failures one by one in `refreshHost` ("Updating config"), and `Refresh` also returns them to its
-caller, who asked to learn whether the change applied everywhere.
+Every refresh logs the failures one by one in `refreshHost` ("Updating config"), and `Refresh` also returns the last of
+them to its caller, who asked to learn whether the change applied everywhere.
 
 `refreshHost` keeps every error a responder returns, `404` included. A multicast that finds no responders yields no
 responses, so every error in its loop comes from a microservice that answered, and a callback's `404`, such as one from
@@ -120,14 +120,14 @@ report as success.
 
 ### `Refresh` does not coalesce its callers
 
-Each call to `Refresh` runs its own multicast on its caller's context, so it starts after the caller's change, ends
-with the caller's cancellation, carries the caller's actor, and returns its own result. An earlier version coalesced
-concurrent calls into shared rounds. It protected nothing: the only callers are the configurator's own startup and an
-operator's occasional call, the ticker calls `PeriodicRefresh` directly, and the microservices get overlapping
-refreshes anyway, since every replica runs its own ticker and its own startup refresh. Sharing one multicast among
-callers needed a context that belonged to none of them, and each attempt to provide one brought a bug: the first
-caller's cancellation or actor reaching the callers after it, and a round that outlived its lifetime holding up the
-next startup's refresh. Do not bring coalescing back without a caller that calls `Refresh` in bursts.
+Each call to `Refresh` runs its own multicast on its caller's context, so it starts after the caller's change, ends with
+the caller's cancellation, carries the caller's actor, and returns its own result. Coalescing concurrent calls into
+shared rounds would protect nothing: the only callers are the configurator's own startup and an operator's occasional
+call, the ticker calls `PeriodicRefresh` directly, and the microservices get overlapping refreshes anyway, since every
+replica runs its own ticker and its own startup refresh. Sharing one multicast among callers needs a context that
+belongs to none of them, and each way to provide one brings a bug: the first caller's cancellation or actor reaching the
+callers after it, or a round that outlives the lifetime that started it. Do not bring coalescing back without a caller
+that calls `Refresh` in bursts.
 
 ### The repository is a `cfg.ConfigStore`
 
@@ -139,11 +139,9 @@ from the files or from a peer, installs a new store.
 
 `OnStartup` replaces the repository with the store of its config files, even an empty one, and fails when a file cannot
 be read or does not parse. With no config file, it resets the repository to an empty one with a zero timestamp, as at a
-first startup. Replacing rather than merging makes a restart in place, where the repository of the previous lifetime is
-still there, start from the files alone, so an emptied value or file does not leave the previous value in place. An
-emptied file takes a fresh timestamp, so its peers adopt it, while no file at all loses to any peer that loaded one. A
-repository that a test set with `loadYAML`, which is refused in PROD, is marked preloaded and kept, since the tests run
-below directories that have config files of their own.
+first startup. An emptied file takes a fresh timestamp, so its peers adopt it, while no file at all loses to any peer
+that loaded one. A repository that a test set with `loadYAML`, which is refused in PROD, is marked preloaded and kept,
+since the tests run below directories that have config files of their own.
 
 ### Replicas reconcile by timestamp
 

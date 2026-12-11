@@ -9,12 +9,12 @@ underlying connection closes only when the last reference goes away.
 
 The motivation is twofold and the same mechanism handles both:
 
-- **Bundled executables with shared creds.** When several services in one process all use the same `nats.creds` (or no
-  creds at all), they hash identically and share one NATS connection. This is the common path for development bundles
+- **Bundled executables with shared creds.** When several microservices in one process all use the same `nats.creds` (or
+  no creds at all), they hash identically and share one NATS connection. This is the common path for development bundles
   and `application.RunInTest`.
-- **Bundled executables with per-service creds.** When each service ships its own `<hostname>_nats.creds`, the resolved
-  file paths and contents differ per service, so the hash differs and each connector gets its own connection. This is
-  the path that gives broker-pinned per-service identity in production.
+- **Bundled executables with per-service creds.** When each microservice ships its own `<hostname>_nats.creds`, the
+  resolved file paths and contents differ per microservice, so the hash differs and each connector gets its own
+  connection. This is the path that gives broker-pinned per-service identity in production.
 
 The hash is an exact-match key - different credentials, even if functionally equivalent, will not share.
 
@@ -44,8 +44,7 @@ be in flight while Close runs.
 | TLS root CAs  | `{hostname}_ca.pem`           | `ca.pem`            |
 
 The forward construction is `{hostname}_{artifact}`; the reverse is "trim trailing `_{artifact}`." The last `_` in the
-filename is always the separator. Hostname identity rejects `_` (per `httpx/CLAUDE.md`'s "Hostname identity vs. route
-hostnames"), so the rule is unambiguous.
+filename is always the separator. A hostname cannot hold `_` (`httpx.ValidateHostname`), so the rule is unambiguous.
 
 Cert/key are paired - both must resolve (per-service or default) for a client cert to be configured. Mixing per-service
 cert with default key, or vice versa, works because each is resolved independently; the pair is just that both must
@@ -59,14 +58,13 @@ key.
 ### Env-var auth options are deprecated
 
 `MICROBUS_NATS_USER`, `MICROBUS_NATS_PASSWORD`, `MICROBUS_NATS_TOKEN`, `MICROBUS_NATS_USER_JWT`,
-`MICROBUS_NATS_NKEY_SEED` remain functional but are no longer documented. The file-based lookup chain covers every shape
+`MICROBUS_NATS_NKEY_SEED` remain functional but are not documented. The file-based lookup chain covers every shape
 they expressed, and the env-var form can't carry per-service identity (env is process-scoped). New deployments should
 use `<hostname>_nats.creds` (per-service) or `nats.creds` (shared default).
 
 When any of these env vars is set at `Open` time, the transport emits a single `LogInfo` deprecation line listing the
 offending names. Active enough to surface in production startup logs and in deploy-canary log scrapes; non-fatal because
-the env-var path still works for backward compatibility. Removing the env-var auth path entirely is left to a future
-major release.
+the env-var path still works for backward compatibility.
 
 ### Two transports in one: short-circuit and NATS, registered together
 
@@ -84,8 +82,8 @@ process-wide trie is the right granularity.
 The three send paths - `Request` (unicast), `Response` (unicast), `Publish` (multicast) - make different choices:
 
 - **`Request` and `Response` (unicast)**: Try short-circuit first; if at least one matching handler is found locally,
-  deliver and return. Otherwise fall back to NATS. This is the fast path that gives co-located services a 10x latency
-  improvement over NATS.
+  deliver and return. Otherwise fall back to NATS. This is the path that spares co-located microservices the round
+  trip through NATS.
 - **`Publish` (multicast)**: Use NATS *only* when NATS is connected. Short-circuit is used only when NATS is not
   connected. The reason is correctness: short-circuit cannot reach remote peers, and a multicast must reach *all*
   subscribers (local and remote). Sending only locally would silently drop remote subscribers. The rule is universal -
@@ -101,7 +99,7 @@ With multiple handlers (e.g., a no-queue subscription with several subscribers),
 `Msg.Data` bytes, and each handler gets a separate `Msg{Data: ...}`. The handler receives serialized bytes in this case
 because mutating the live request mid-fan-out would corrupt other handlers' views.
 
-The single-handler fast path is what gives the short-circuit its dramatic latency improvement. If you add subscriptions
+The single-handler path is what spares the short-circuit any serialization. If you add subscriptions
 that always fan out (e.g., a non-queue subscriber on a hot path), you lose the zero-copy benefit.
 
 ### Trie wildcards mirror NATS, intentionally
@@ -186,7 +184,8 @@ The connector calls `Latency()` after `Open` and uses the result as its `ackTime
 
 - **10 ms** for short-circuit-only deployments (no NATS).
 - **NATS RTT x 2 + 50 ms, rounded up to the nearest 100 ms** for single-server NATS.
-- **300 ms default** for multi-server NATS or RTT failure.
+- **250 ms** when the RTT measurement fails on a single server.
+- **300 ms default** for multi-server NATS.
 
 The 100 ms minimum is what was observed necessary on localhost under high load - anything below that over-fires on
 transient hiccups. The `x 2 + 50` shape lets the formula scale up for world-wide deployments where RTT itself is large.
@@ -255,10 +254,11 @@ result on the `Msg`.
 
 ### `Msg.Subject` is populated by every delivery path
 
-Every `*Msg` handed to a `MsgHandler` carries the NATS subject the message was delivered on. The transport populates
-`Subject` at six call sites - once per `Subscribe`/`QueueSubscribe` callback (NATS path) and once per branch in
-`deliverWithShortCircuit` (single-handler zero-copy and multi-handler fan-out). The contract is unconditional: receivers
-can rely on `Msg.Subject` being non-empty for any normally-delivered message.
+Every `*Msg` handed to a `MsgHandler` carries the NATS subject the message was delivered on. The transport sets
+`Subject` where `Publish`, `Request` and `Response` build the `Msg` they deliver over the short-circuit transport, in
+the fan-out branch of `deliverWithShortCircuit`, which builds a `Msg` per handler, and in the callbacks of `Subscribe`
+and `QueueSubscribe` for NATS. The contract is unconditional: receivers can rely on `Msg.Subject` being non-empty for
+any normally-delivered message.
 
 This exists because NATS PUB ACLs in production pin each NATS user to publish only under their own source-segment
 prefix. The framework's connector reads the source segment off `Msg.Subject` to recover an ACL-verified sender identity,
@@ -269,5 +269,4 @@ context, since the subject doesn't survive into the parsed `*http.Request` on it
 The short-circuit transport carries `Subject` even though there is no broker to enforce ACLs in-process. This is by
 design: the connector's verified-source path runs uniformly across both transports, and short-circuit's `Msg.Subject` is
 the same string the publisher addressed (constructed by the publisher's connector from its own hostname). In-bundle
-traffic gets the same observability and per-caller throttle behavior as cross-bundle traffic without a separate code
-path.
+traffic gets the same observability as cross-bundle traffic without a separate code path.

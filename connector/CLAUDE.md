@@ -92,8 +92,7 @@ than ordering every interleaving of user goroutines against the lifecycle.
 A manual subscription still active when `OnShutdown` returns is a bug in the microservice. `deactivateLeftoverSubs`
 takes it off and logs it, without draining it: the application shuts its groups down one after another on a shared
 budget, so time spent on one microservice's forgotten subscription is lost to every later group. A distributed cache
-left open is caught the same way, and creating it again in a restart in place fails, since its subscriptions are
-still registered.
+left open is caught the same way.
 
 Manual subscriptions behave the same in every deployment, `TESTING` included, so that a test runs the lifecycle that
 is deployed and can catch a bug in the code that activates them. The generated `Mock` activates its manual
@@ -265,7 +264,7 @@ On the caller's side, `Publish` checks the remaining budget against one round tr
 `makeRequest` checks it again for every send, because the locality-aware retry calls `makeRequest` directly after the
 first attempt has spent part of the budget.
 `makeRequest` falls back to the default time budget only for a context with no deadline. Treating an expired deadline
-the same way gave a retry sent after the caller's deadline a fresh 20 seconds.
+the same way would give a retry sent after the caller's deadline a fresh 20 seconds.
 
 Call depth is propagated similarly, incremented by `Publish` on each outbound hop. The default cap of 64 is a cycle
 detector - at depth 64 `Publish` returns `508 Loop Detected` synchronously without touching the bus.
@@ -364,19 +363,19 @@ holding a stale known-responders set short-circuits before the new responder ans
 client, whose timing differs, sees it. Two clients issuing the same multicast would then get different responder
 sets indefinitely, with nothing driving convergence: a successful short-circuit never times out, so the stale cache
 never self-corrects. Post-startup subscription churn is rare and coarse (a manual sub activating once its backing
-resource is ready, a `410 Gone` recovery), so the per-activation cost is acceptable; a service that flips manual
+resource is ready, a `410 Gone` recovery), so the per-activation cost is acceptable; a microservice that flips manual
 subscriptions at high frequency is an application design smell, not a load the framework optimizes for.
 
-The subscription comes on the bus first and the announcement follows. Announcing first would let a publisher relearn
-its set before the new subscription can answer, with no later announcement to correct it. So activation waits for the
-NATS server to confirm the subscription (`WaitForSub`) before it announces. A failed confirmation is logged and the
-announcement goes out anyway, since the client registers the subscription again when it reconnects. It is not
-returned: it means the connection to NATS is down, which the caller's next operation on the bus reports anyway, and
-returning it made activation a stateful retry, which reported success on a retry while NATS was still down and could
-fail a startup that `OnStartup` had already taken live. The confirmation covers only the server the connector is
-attached to; in a NATS cluster, interest can reach another server after the announcement. An announcement waits for
-replies for up to four network round trips, and at least a second, which is why it cannot be debounced or coalesced
-without delaying `Subscribe`.
+The subscription comes on the bus first and the announcement follows. Announcing first would let a publisher relearn its
+set before the new subscription can answer, with no later announcement to correct it. So activation waits for the NATS
+server to confirm the subscription (`WaitForSub`) before it announces. A failed confirmation is logged and the
+announcement goes out anyway, since the client registers the subscription again when it reconnects. It is not returned:
+it means the connection to NATS is down, which the caller's next operation on the bus reports anyway, and returning it
+would make activation a stateful retry, which would report success on a retry while NATS was still down and could fail a
+startup that `OnStartup` had already taken live. The confirmation covers only the server the connector is attached to;
+in a NATS cluster, interest can reach another server after the announcement. An announcement waits for replies for up to
+four network round trips, and at least a second, which is why it cannot be debounced or coalesced without delaying
+`Subscribe`.
 
 The startup batch announces every subscription active when it collects them under `subsLock`, so that the manual
 subscriptions activated earlier in `Startup`, such as those of a distributed cache, ride along with the automatic
@@ -424,9 +423,7 @@ multicast (`OnStartup` may, and a distributed cache it creates does), but its ow
 active until `activateSubs`, so broadcasts from peers starting at the same time never reach it, and a set learned then
 could miss a peer with nothing to invalidate it. Anything a peer announced before this connector could hear it was
 already on-bus, so a multicast published after startup observes it directly. Shutdown takes that subscription off-bus
-before `OnShutdown`, so from then on cached entries could no longer be invalidated, and are not read either. `Startup`
-also clears the cache, through `evictKnownResponders`, so a restarted connector does not reuse responders learned in its
-previous lifetime, and a multicast still in flight from that lifetime cannot store into it.
+before `OnShutdown`, so from then on cached entries could no longer be invalidated, and are not read either.
 
 ### A late reply evicts the known responders it was missing from
 
@@ -525,14 +522,14 @@ can target without ambiguous segment-level reasoning. The URL hostname may be pr
 prefixes `id-`, `loc-` and `ext-`, in any order, and `routingHost` reads them: an `id-` or `loc-` segment becomes the
 slot value, an `id-` taking precedence, an `ext-` segment is dropped, and the first segment without a reserved prefix
 starts the dest. The reservation is enforced centrally in `httpx.ValidateHostname`, which rejects any hostname
-matching `^id-`, `^loc-` or `^ext-`. Both service identities (via `SetHostname` / `SetLocality`) and subscription
+matching `^id-`, `^loc-` or `^ext-`. Both microservice identities (via `SetHostname` / `SetLocality`) and subscription
 route hostnames (via `sub.NewSubscription`'s route-validation helper) flow through the same check, so reserved first
 segments cannot enter the system at either registration point. A reserved prefix counts only before the hostname:
 `my.id-thing.example` is a valid identity, and `example.core.ext-123` names a host, not an extension.
 
 Hostname encoding (`escapeHostname` / `unescapeHostname`):
 
-- `.` becomes `_` (the legacy flattening - keeps typical service identities readable: `payments.core` becomes
+- `.` becomes `_` (the legacy flattening - keeps typical microservice identities readable: `payments.core` becomes
   `payments_core`).
 - URL-special characters that the route validator allows (e.g. `$`, `!`, `~`) are percent-encoded as `%xx` (2-digit
   lowercase hex per byte). So a route hostname `my$.xml` flattens to `my%24_xml`.
@@ -541,7 +538,7 @@ Hostname encoding (`escapeHostname` / `unescapeHostname`):
 The asymmetry between `.` (legacy `_`) and other specials (`%xx`) is intentional: the readable flat form is preserved
 for the common case, and route hostnames with URL specials remain representable. Note that `_` in input is preserved, so
 a route hostname containing a literal underscore can collide with one whose dot maps to underscore. The framework
-forbids `_` in service identities to avoid this collision; route hostnames inherit the legacy ambiguity for
+forbids `_` in microservice identities to avoid this collision; route hostnames inherit the legacy ambiguity for
 compatibility.
 
 `unescapeHostname` first reverses `_` to `.` and then percent-decodes `%xx` sequences, recovering the canonical hostname
@@ -569,9 +566,9 @@ The trust segment exists to make "any port except `:666`" expressible as a singl
 (`<plane>.safe.*.<from>.>`) without colliding with trust-root subscriptions on `<plane>.danger.666.*.<dest>.>`. NATS
 deny-precedence semantics would otherwise make the carve-out impossible.
 
-Subscriptions always wildcard the source segment (`*`). A service does not discriminate at the subscription layer over
-which peers may call it - that's the publisher's NATS PUB ACL's responsibility. Per-source SUB would also explode the
-subscription count by allowed-caller and compound with replicas and locality-aware routing.
+Subscriptions always wildcard the source segment (`*`). A microservice does not discriminate at the subscription layer
+over which peers may call it - that's the publisher's NATS `PUB` ACL's responsibility. Per-source `SUB` would also
+explode the subscription count by allowed-caller and compound with replicas and locality-aware routing.
 
 `splitSubject` parses an inbound subject back into the six slots and unflattens the source and dest hostnames to
 canonical dot form. Every subject the framework emits has at least six segments by construction (requests have six plus
@@ -601,41 +598,42 @@ independent things have to agree on it byte-for-byte:
 1. **`subjectOf` and helpers in `subjects.go`** - what publishers emit and subscribers match against at runtime.
 2. **This document** - the operator-facing description of the wire format. Operators reading or writing NATS ACLs depend
    on it being accurate.
-3. **A future ACL generator skill** - Markdown + prompt instructions, hardcodes the layout from this doc since it can't
-   call Go at run time. Drift here means generated ACLs don't match runtime traffic, and the failure looks like "ACLs
-   are broken" rather than "the encoding changed."
+3. **`cmd/gencreds`**, which writes the subject patterns of its NATS ACLs itself (`aclbuild.go`). Drift here means
+   generated ACLs don't match runtime traffic, and the failure looks like "ACLs are broken" rather than "the encoding
+   changed."
 
 The pinning mechanism is a regression-test golden table in `subjects_test.go` covering representative cases
 (multi-segment and hyphenated hostnames, root paths, path arguments, greedy paths, wildcard ports, lowercasing). Any
 change to the layout has to update those goldens, and the diff in the test file is what code review catches.
 
-If you change anything in `subjectOf`, `splitSubject`, `flattenHostname`, `extractPosition`, `localitySlot`, or
-`escapePathPart`:
+If you change anything in `subjectOf`, `splitSubject`, `routingHost`, `escapeHostname` or `unescapeHostname`,
+`escapeLocality`, `escapePathPart`, or `subjectOfResponse` and `subjectOfResponseSub`:
 
 - Update the regression-test goldens in `subjects_test.go` (the test failure is the contract being enforced).
 - Update the "Subject encoding" section above to reflect the new layout. The doc and the test goldens are the contract,
   in two forms.
-- Treat it as a release-notes-worthy breaking change. There is no transitional state where mixed-version services
+- Update `cmd/gencreds`' patterns.
+- Treat it as a release-notes-worthy breaking change. There is no transitional state where mixed-version microservices
   interoperate, since the wire formats won't match.
 
 ### Verified source on receive
 
-NATS PUB ACLs in production pin each NATS user to publish only under their own `<fromHost>` segment. The segment is
+NATS `PUB` ACLs in production pin each NATS user to publish only under their own `<fromHost>` segment. The segment is
 therefore an ACL-enforced sender identity by the time a message arrives at a subscriber, in a way the
 `Microbus-From-Host` header (publisher-set, no broker-side check) is not. `onRequest` (request path) and
 `handleResponse` (response path) **unconditionally overwrite** `Microbus-From-Host` with the source segment parsed from
 `msg.Subject` via `splitSubject` before any downstream code reads it.
 
-The overwrite is unconditional even when `splitSubject` returns `ok=false`. A malformed subject or transport bug that
-fails to populate `Msg.Subject` produces an empty verified source, which the framework propagates as an empty
-`From-Host`. The downstream `ackRequest` path treats an empty `From-Host` as a hard error - the correct response to an
-unverifiable inbound message. Falling back to the publisher-set value would defeat the verification contract; if we
-can't verify, we don't accept.
+The overwrite is unconditional even when the subject is malformed, and `splitSubject` returns an empty source. A
+malformed subject or transport bug that fails to populate `Msg.Subject` produces an empty verified source, which the
+framework propagates as an empty `From-Host`. The downstream `ackRequest` path treats an empty `From-Host` as a hard
+error - the correct response to an unverifiable inbound message. Falling back to the publisher-set value would defeat
+the verification contract; if we can't verify, we don't accept.
 
 The short-circuit transport carries `Msg.Subject` the same way the NATS path does (set from the `subject` argument in
 `deliverWithShortCircuit`), so in-process traffic gets the same overwrite semantics. Cryptographic enforcement of the
 source segment doesn't apply within a bundle (no broker), but the framework still routes through the verified-source
-path so observability and per-caller throttle behavior is uniform across transports.
+path so observability is uniform across transports.
 
 ### Direct addressing for fragmented requests
 
@@ -708,7 +706,7 @@ first tick that finds the cache empty. The laziness is load-bearing, not tidines
 waking on a short interval and taking two mutexes, added enough scheduler contention across a bundle of hundreds of
 connectors to tip a tight-timing multicast test into failure. A connector that never reassembles a fragment - the
 overwhelmingly common case - must run no sweeper at all. The sweeper is **not** counted in `lifetimeOps` and instead
-stopped via a dedicate `stop` called in the shutdown prepare phase.
+stopped via a dedicated `stop` called in the shutdown prepare phase.
 
 ### Frame propagation in Publish is an explicit allowlist
 
@@ -787,7 +785,7 @@ In `PROD`, spans are not exported eagerly. `selectiveProcessor` buffers ended sp
 buffer is scanned and matching spans are flushed downstream. Future spans on that trace ID are also flushed.
 
 The selected-trace-IDs map uses a two-generation rotation (`selected1`, `selected2`) primarily as a memory cap - old
-entries roll out without an explicit TTL sweep. Buffer capacity is fixed at ~8192 spans / ~10MB per microservice.
+entries roll out without an explicit TTL sweep. Buffer capacity is fixed at 8192 spans per microservice.
 
 `ForceTrace` broadcasts to `https://all:888/trace?id=...` so every microservice with spans on that trace exports its
 share - without this fan-out only the connector that hit the error would flush.
@@ -801,14 +799,15 @@ the client sent lets the client set off ack timeouts at will, and the trace hold
 answer. A handler that counts a missing dependency as a failure returns a 5xx, as `refreshConfig` turns an ack timeout
 from the configurator into a `503`, and the trace is forced.
 
-The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx or a
-`408` is logged as an error, a `404` as info and any other 4xx as a warning, as the HTTP ingress's `Logger` middleware
-grades them. A client that sets off 4xx at will would otherwise fill the error log of the microservice it reaches, and
+The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx or a `408`
+is logged as an error, a `404` as info and any other 4xx as a warning, as the HTTP ingress's `Logger` middleware grades
+them, except that the ingress logs a `408` as a warning, since at the edge it is a client that was slow to send its
+request. A client that sets off 4xx at will would otherwise fill the error log of the microservice it reaches, and
 `microbus_log_messages` with the `ERROR` severity, which is what alerts watch.
 
 ### OTLP exporter resilience
 
-Telemetry export is best-effort sideband - its failure must never affect service health. The three signals - traces
+Telemetry export is best-effort sideband - its failure must never affect microservice health. The three signals - traces
 (`tracer.go`), metrics (`metrics.go`) and logs (`logger.go`, when a logs endpoint is configured) - share two
 configuration choices that enforce this:
 
@@ -858,8 +857,8 @@ through un-enriched (intended).
 increment `microbus_log_messages`, dump errors to stderr in developer deployments - then fans out to the deployment
 terminal handler (colorful in LOCAL, text in TESTING, JSON in LAB/PROD) and, when configured, an `otelslog` bridge. The
 `MICROBUS_LOG_DEBUG` gate lives in `Enabled`, so a gated debug record is never counted or exported. The trace id is a
-`trace` attribute only on the console leg (the OTLP leg gets native `TraceId`/`SpanId` from the bridge); span-event
-mirroring is kept alongside OTLP logs because it survives the PROD tail sampler.
+`trace` attribute only on the console leg (the OTLP leg gets native `TraceId`/`SpanId` from the bridge). Span-event
+mirroring runs alongside OTLP logs outside PROD only.
 
 On shutdown the final "Shutdown" log is recorded while the meter and tracer are still live (it feeds both a counter and
 a span event), then providers tear down in reverse of init order: logs, traces, metrics. Tearing the meter or tracer
@@ -969,21 +968,16 @@ dirty set's size. `Startup` clears the dirty set, since `OnStartup` applies ever
 One refresh runs at a time, behind `refreshLock`, a channel of capacity one held from the fetch through the callbacks,
 so the commits and callbacks of two refreshes do not interleave and a callback never runs twice at once. A refresh
 waiting for it gives up when its request's context ends, with an error saying that a refresh is still running, which
-tells the configurator which replica is stuck. The startup refresh takes the lock too, and the lock belongs to the
-connector, not to a lifetime, so a restart in place waits for a callback of the previous lifetime that is still running,
-and fails its startup if the callback outlasts the startup budget. The revision is committed under one hold of
-`configLock`, so a getter never sees part of it. Running the callbacks on a goroutine of their own, so that a stuck
-callback could not hold back later commits, was considered and dropped: the configurator does not wait on a
+tells the configurator which replica is stuck. The startup refresh takes the lock too. The revision is committed under
+one hold of `configLock`, so a getter never sees part of it. Running the callbacks on a goroutine of their own, so that
+a stuck callback could not hold back later commits, was considered and dropped: the configurator does not wait on a
 microservice's refresh, and a stuck callback holds back only the refreshes of its own microservice, each of which
 reports it.
 
 A refresh is live while the runtime context it began under is not done. Once it is not, the refresh commits nothing, and
 the callbacks it has not called yet are skipped and reported. A refresh is a request on an automatic control
 subscription, so shutdown drains it with the other requests and cancels it before `OnShutdown`, and a config callback
-does not overlap `OnShutdown`, within the bound of that drain. The runtime context decides rather than the phase,
-because a restart in place reuses the connector: a refresh of the previous lifetime that is still waiting or running
-would see the next lifetime's phase, while its own runtime context is cancelled, so it cannot commit, call a callback or
-touch the dirty set of the next lifetime.
+does not overlap `OnShutdown`, within the bound of that drain.
 
 `SetConfig` is for TESTING, where the configurator is not consulted. Outside TESTING, the startup refresh would replace
 a value set before startup with that of the files, the configurator or the default, so such a value fails the startup.
@@ -1010,9 +1004,9 @@ keep between collections.
 
 ### Metric definitions outlive a lifetime, their instruments do not
 
-Metrics are defined once, at construction, because a microservice defines its own in `NewIntermediate`, which a
-restart in place does not run again. Instruments are bound to a lifetime's meter provider, so `termMeter` clears them,
-and a record caches one only if the provider has not changed since it read the meter.
+Metrics are defined once, at construction, since a microservice defines its own in `NewIntermediate`. Instruments are
+bound to the meter provider, which `termMeter` shuts down, so it clears them, and a record caches one only if the
+provider has not changed since it read the meter.
 
 ### Config files are read as the configurator reads them
 

@@ -60,8 +60,9 @@ skill group the next release adds.
 A change to `SKILL.md` is deliberate and takes effect from the release that ships it. Each hop runs its own release's
 copy, so the early hops of a project several releases behind still run older machinery, and the handoff must keep
 working from every older copy: an older `SKILL.md` deletes the managed rules files and skill folders, copies the next
-release's whole `.claude`, and reads its `SKILL.md`. A step added to `SKILL.md` therefore does not run on the hop that
-an older copy hands off to, and a migration that needs it on that hop runs it itself.
+release's whole `.claude`, and reads its `SKILL.md`. A continued chain skips the steps that run only at its start,
+such as Step 1, so such a step added to `SKILL.md` does not run when an older copy started the chain, and a migration
+that needs it on the first hop after it was added runs it itself.
 
 Two invariants keep the chain intact:
 

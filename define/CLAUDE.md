@@ -30,19 +30,19 @@ carriers keep every feature a flat, labeled struct literal.
 
 ### Routing fields are flattened, not embedded
 
-`Host, Method, Route, RequiredClaims, TimeBudget, LoadBalancing` are repeated across the five reachable feature
-kinds rather than shared via an embedded base. Go composite literals cannot set *promoted* fields of an
-embedded type, and an unexported base cannot be named cross-package, so embedding would force
-`define.Function{Endpoint: define.Endpoint{...}}` at every call site. Flattening keeps the repetition here,
-once, so each `definition.go` reads as a flat literal. `URL()` is therefore a one-line method on each of the
-five routable kinds.
+`Host`, `Method` and `Route` are repeated across the five routable feature kinds, and `RequiredClaims`, `TimeBudget`,
+`LoadBalancing`, `Manual` and `Tags` across the four that subscribe to their own route (an outbound event has none of
+them), rather than shared via an embedded base. Go composite literals cannot set *promoted* fields of an embedded type,
+and an unexported base cannot be named cross-package, so embedding would force `define.Function{Endpoint:
+define.Endpoint{...}}` at every call site. Flattening keeps the repetition here, once, so each `definition.go` reads as
+a flat literal. `URL()` is therefore a one-line method on each of the five routable kinds.
 
 ### Host and URL()
 
 Every routable literal sets `Host: Hostname` (the api package's own `Hostname` const). `URL()` joins `Host`
 and `Route` and is what callers use to name an endpoint for LLM tools and graph/task references (e.g.
 `calculatorapi.Arithmetic.URL()`). The per-literal `Host: Hostname` repetition is the cost of keeping `URL()`
-on the shared types without a runtime hostname registry; the migration generator writes it.
+on the shared types without a runtime hostname registry; the skills' templates write it.
 
 `joinHostAndPath` is a verbatim copy of `httpx.JoinHostAndPath` so that `define` depends only on the standard
 library, never on a framework package. `define_test.go` pins the copy to `httpx.JoinHostAndPath` to catch
@@ -94,7 +94,7 @@ happens to match. Generated code never writes a feature's name as a string eithe
 each subscription, ticker and config through the field, so that the name code uses is the one registered by
 construction.
 
-The field states the name twice, which is what this package otherwise avoids (there is no `Handler` field, below).
+The field states the name twice, which is what this package otherwise avoids (there is no `Handler` field, above).
 genservice therefore rejects a declaration whose `Name` is missing, is not a string literal, or differs from its var,
 so the two cannot become two sources of truth. It checks the field and does not write it: genservice derives files
 from `definition.go` and never edits it, so the agent writes `Name` when it creates the declaration, as the skills'
@@ -118,7 +118,7 @@ that a config value may be an arbitrary JSON-unmarshalable struct, which the cfg
 `Validation` stays the verbatim cfg expression on the raw string. It is kept whole rather than split into a
 constraint-only form because cfg's string validators (`str`, `url`, `email`, `json`, `set`) are validator
 selectors, not "str + constraint", so they do not decompose cleanly. The generator checks it against `Value` only
-for a struct config, whose rule can only be `json`.
+for a struct config, whose rule can only be `json` or `optional json`, or empty.
 
 `Default` stays a raw string because the source of truth for a config value is always a string (from YAML or
 env); the default flows through the same validate-then-convert path as a supplied value. A `Default any` would
@@ -134,5 +134,5 @@ canonicalizes a nested YAML value to a JSON string, the generated getter json-un
 The recorder method's value type (`int` vs `float64`, which varies independently of kind) and its label
 parameters live only in the hand-written recorder method in today's code. To generate that method they must be
 declared, hence `Value` (the numeric type carrier) and `Labels` (the recorder's additional parameter names).
-Labels are assumed string-typed, which holds for every current service; revisit only if a non-string label
+Labels are assumed string-typed, which holds for every current microservice; revisit only if a non-string label
 appears. A label is a parameter name, so it is a Go identifier, such as `http_method` rather than `http.method`.

@@ -308,17 +308,17 @@ delays in tests.
 
 ### Stress tests check the contract on random histories
 
-The `TestDLRU_Stress*` scenarios run random stores, deletes and loads on random replicas, with an occasional `Clear`
-or `DeletePrefix`, while replicas join, leave, crash, and crash partway through a join, under faults injected by a
-wrapping transport: delayed sends and handling (which reorder requests), requests delivered after their sender gave
-up on them (with an ack timeout or an answer timeout, as the connector reports them), members whose answer to a
-joiner's broadcast announce goes unheard, replicas cut off from their peers, and muted replicas. No fault loses a
-request outright: the transport sets no pending limits, so a connected subscriber never drops a message, and a
-request is lost only to a crash or a disconnect. Every store writes a unique value, so a loaded value names its
-write, and a checker flags each load that returns a value superseded by a write that returned before the load
-began, or one older than a value an earlier load returned. Writes that returned an error have an unknown outcome and
-are left out. Cut-offs and mutes are outside the contract, so their scenario only reports violations, and every
-scenario then stops the faults, waits for the cache to converge, and reads every key from every replica before it
-writes anything, since a refill would hide a superseded value that survived. Those reads must keep the contract in
-every scenario. Last, it stores a value per key and checks that every replica serves it, or misses.
-`DLRU_STRESS_DURATION` lengthens each scenario from its two-second default.
+The stress scenarios of `stress_test.go` run random stores, deletes and loads on random replicas, with an occasional
+`Clear` or `DeletePrefix`, while replicas join, leave, crash, and crash partway through a join, under faults injected by
+a wrapping transport: delayed sends and handling (which reorder requests), requests delivered after their sender gave up
+on them (with an ack timeout or an answer timeout, as the connector reports them), members whose answer to a joiner's
+broadcast announce goes unheard, replicas cut off from their peers, and muted replicas. No fault loses a request
+outright: the transport sets no pending limits, so a connected subscriber never drops a message, and a request is lost
+only to a crash or a disconnect. Every store writes a unique value, so a loaded value names its write, and a checker
+flags each load that returns a value superseded by a write that returned before the load began, or one older than a
+value an earlier load returned. Writes that returned an error have an unknown outcome and are left out. Cut-offs and
+mutes are outside the contract, so their scenario only reports violations, and every scenario then stops the faults,
+waits for the cache to converge, and reads every key from every replica before it writes anything, since a refill would
+hide a superseded value that survived. Those reads must keep the contract in every scenario. Last, it stores a value per
+key and checks that every replica serves it, or misses. `DLRU_STRESS_DURATION` lengthens each scenario from its
+two-second default.

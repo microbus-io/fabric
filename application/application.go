@@ -181,8 +181,9 @@ func shutdownGroups(ctx context.Context, groups []group) error {
 // A microservice that fails to shut down does not stop the others from shutting down.
 // The returned error joins the error of each microservice that failed, naming its hostname.
 // The context deadline limits the time allotted to the operation. Each group gets half of what remains of it, and the
-// last group with a started microservice all of it, so the time a group does not use carries over to the next. Shutdown waits for every
-// OnShutdown callback to return, so one that ignores its context can hold it up past the deadline.
+// last group with a started microservice all of it, so the time a group does not use carries over to the next.
+// Shutdown waits for every OnShutdown callback to return, so one that ignores its context can hold it up past the
+// deadline.
 func (app *Application) Shutdown(ctx context.Context) error {
 	app.mux.Lock()
 	defer app.mux.Unlock()

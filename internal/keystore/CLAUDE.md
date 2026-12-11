@@ -55,19 +55,20 @@ before.
 
 ### A fetch belongs to no request
 
-The fetch runs on a goroutine from the caller's `Launcher`, the connector's `Go`, which counts it in the shutdown drain,
-parents it on the connector's lifetime, and keeps the trace of the request that started it. It has its own timeout, from
+The fetch runs on a goroutine from the caller's `Launcher`: the connector's `goLifetime`, which counts it in the
+lifetime drain, parents it on the connector's lifetime and keeps the trace of the request that started it, or the HTTP
+ingress's `Go`. It has its own timeout, from
 the `FetchTimeout` option, and the starting request's context loses its cancellation and deadline. Every request,
 including the one that started the fetch, waits on it through a channel until the fetch ends or its own context does. So
 no request's deadline or cancellation can shorten or end a fetch that other requests wait on, and none waits past its
 own deadline. When the fetch completes just as a request's context ends, the context wins and the lookup fails with a
-408, so a request whose budget is gone does not go on to run its handler with a fresh key. Earlier, the first caller ran
-the fetch on its own context through `singleflight`, and every waiter shared its deadline.
+408, so a request whose budget is gone does not go on to run its handler with a fresh key. Do not run the fetch on the
+context of the first caller, as `singleflight` would: every waiter would share that caller's deadline.
 
 The fetch's context also gets an empty frame. In the connector, the request's frame carries the actor token being
 verified. A JWKS request carrying it would make the token service's connector verify that token too, and, lacking the
 kid, fetch its own JWKS with the same token, looping until the call-depth limit.
 
 The fetch's in-flight state is released on every exit: when it completes, when the fetcher panics (the panic is
-recovered and recorded as the fetch's error), and when the launcher refuses to start it, as `Go` does once the
-connector's lifetime context is cancelled.
+recovered and recorded as the fetch's error), and when the launcher refuses to start it, as the connector's
+`goLifetime` does once the lifetime context is cancelled.

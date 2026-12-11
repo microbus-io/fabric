@@ -321,8 +321,8 @@ func (svc *Service) OnChangedMaxSize(ctx context.Context) (err error) { // MARKE
 /*
 OnChangedMaxClients is called when the MaxClients config property changes.
 
-MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
-to 128.
+MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
+down and at least one per port. Defaults to 128.
 */
 func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MARKER: MaxClients
 	err = svc.restartServer(ctx)

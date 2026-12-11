@@ -34,14 +34,14 @@ Closing the idle connections first keeps the transport's pool consistent for a r
 client right after, and it cancels dials that no request still waits for, so a dial left over from a canceled
 request does not add a connection after the close.
 
-The check that no request is in flight and the closing happen under one lock. Checking first and closing after
-releasing it let a handler accepted before shutdown acquire the client in between and be handed one of the
-connections about to be closed, failing its response part way. A request that acquires the client meanwhile now waits
-for the close to finish, and finds only live connections or dials new ones. The tracked connections are the raw
-dialed sockets, with TLS layered above them, so closing them under the lock does not block on the network.
+The check that no request is in flight and the closing happen under one lock. Checking first and closing after releasing
+it would let a handler accepted before shutdown acquire the client in between and be handed one of the connections about
+to be closed, failing its response part way. A request that acquires the client meanwhile waits for the close to finish,
+and finds only live connections or dials new ones. The tracked connections are the raw dialed sockets, with TLS layered
+above them, so closing them under the lock does not block on the network.
 
-The client lives in an atomic pointer, and each request acquires and releases the client it loaded. A request from a
-previous lifetime that is still running after a restart therefore releases the retired client, whose connections it
+The client lives in an atomic pointer, and each request acquires and releases the client it loaded. A request that is
+still running when its client is retired therefore releases the retired client, whose connections it
 closes as the last request, and leaves the new client's pool alone.
 
 ### Compressed responses are decoded
@@ -117,20 +117,20 @@ The check on a proxied request refuses what can be decided without resolving the
 public, `localhost` and names under it, and any host that is not a standard IP address or hostname. That last rule
 closes the alternative IPv4 spellings that a proxy or its resolver may accept, such as `2852039166`, `0177.0.0.1` or
 `0x7f.0.0.1`: a hostname whose last label is a decimal or `0x` number is read as an IPv4 address by URL parsers, and is
-refused. An `http` request also carries its `Host` header to the proxy, which a caller can set to another host than
-the URL's, and a proxy that routes by it rather than by the URL could be steered to an internal name behind a public
-URL, so a `Host` that names another host is checked the same way. An `https` request sends the proxy only its `CONNECT`
-target, and its `Host` header travels inside the tunnel. A hostname that resolves to an internal address passes, and
-is the proxy's to refuse. Resolving it here first
-was considered and rejected: the proxy resolves on its own and can get a different answer, through split DNS or a record
-changed between the two lookups, so the check would cost a lookup per request and guarantee nothing.
+refused. An `http` request also carries its `Host` header to the proxy, which a caller can set to another host than the
+URL's, and a proxy that routes by it rather than by the URL could be steered to an internal name behind a public URL, so
+a `Host` that names another host is checked the same way. An `https` request sends the proxy only its `CONNECT` target,
+and its `Host` header travels inside the tunnel. A hostname that resolves to an internal address passes, and is the
+proxy's to refuse. Resolving it here first was considered and rejected: the proxy resolves on its own and can get a
+different answer, through split DNS or a record changed between the two lookups, so the check would cost a lookup per
+request and guarantee nothing.
 
 The proxy config never proxies loopback destinations, and a sidecar proxy often listens on loopback. Because the dial to
 a proxy skips the dial check, a direct request to the proxy's own address would reach it unchecked, so the `Proxy`
 function refuses a direct request to any configured proxy address. Both decisions compare one canonical form,
 `dialAddr`: the host as the transport dials it, a non-ASCII host converted by IDNA as the transport converts it,
 lowercased, with the scheme's default port. Comparing the raw hostname in one place and the transport's converted
-address in the other let a fullwidth spelling of a proxy named by hostname, sent directly by `NO_PROXY`, pass the
+address in the other would let a fullwidth spelling of a proxy named by hostname, sent directly by `NO_PROXY`, pass the
 request check and then match the dial exemption (`TestHttpegress_DirectRequestToProxyIsRefused`). The proxy addresses
 are parsed from the config the same way the config parses them.
 

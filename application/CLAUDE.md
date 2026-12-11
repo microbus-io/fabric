@@ -2,9 +2,9 @@
 
 ### Groups *are* the dependency mechanism
 
-Each call to `Add(...)` creates a new group. Within a group, services start in parallel goroutines; between groups,
+Each call to `Add(...)` creates a new group. Within a group, microservices start in parallel goroutines; between groups,
 startup is sequential. This is the entire dependency-ordering API - there is no `DependsOn` or topological sort. A
-service that must come up after another goes in a later `Add` call:
+microservice that must come up after another goes in a later `Add` call:
 
 ```go
 app.Add(httpingress)            // group 0
@@ -12,8 +12,8 @@ app.Add(authn, authz)           // group 1: parallel, after group 0
 app.Add(myservice)              // group 2: after group 1
 ```
 
-Shutdown reverses this: groups shut down in reverse order, services within each group in parallel. So a service shuts
-down strictly before any service it depends on.
+Shutdown reverses this: groups shut down in reverse order, microservices within each group in parallel. So a
+microservice shuts down strictly before any microservice it depends on.
 
 ### A failed startup is not retried
 
@@ -82,10 +82,10 @@ is stuck.
 
 `Run` installs its SIGINT and SIGTERM handler before startup, not after it. A signal during startup, such as a
 Kubernetes SIGTERM for a rollout that was cancelled or a startup probe that gave up, cancels the startup context, and
-the failed startup is rolled back with cleanup budgets that add up to 16 seconds, which leaves room in the grace
-period that follows the SIGTERM for the startup attempts in flight to return.
-`Interrupt` cancels a startup in progress the same way. Without the early handler the signal took Go's default action
-and ended the process on the spot, with no shutdown at all.
+the failed startup is rolled back with cleanup budgets that add up to 16 seconds, which leaves room in the grace period
+that follows the SIGTERM for the startup attempts in flight to return. `Interrupt` cancels a startup in progress the
+same way. Without the early handler the signal would take Go's default action and end the process on the spot, with no
+shutdown at all.
 
 After the first signal, `Run` keeps listening, and a second SIGINT or SIGTERM ends the process at once with `os.Exit`,
 with exit code 128 plus the signal number, as a shell reports a process that a signal killed. That is the developer's
@@ -104,12 +104,12 @@ the terminal already sent therefore cannot end that shutdown midway, and the pro
 ### `RunInTest` overrides plane and deployment *at run time*
 
 `Add` propagates `app.plane` and `app.deployment` (read from `MICROBUS_PLANE` / `MICROBUS_DEPLOYMENT` env vars at
-`New()` time) onto each added service. `RunInTest` then *overwrites* these on the app and re-walks every group, calling
-`SetPlane` / `SetDeployment` on every already-added service. Two consequences:
+`New()` time) onto each added microservice. `RunInTest` then *overwrites* these on the app and re-walks every group,
+calling `SetPlane` / `SetDeployment` on every already-added microservice. Two consequences:
 
 - The plane chosen by `RunInTest` is a fresh 12-char `RandomIdentifier` per call, *not* the SHA-256-of-test-name plane
-  that a bare connector would derive in `Startup`. Every service in one test app shares one plane (so they can talk to
-  each other), and that plane is unique per `RunInTest` call (so concurrent test apps don't collide on shared NATS).
+  that a bare connector would derive in `Startup`. Every microservice in one test app shares one plane (so they can talk
+  to each other), and that plane is unique per `RunInTest` call (so concurrent test apps don't collide on shared NATS).
 - The deployment is forced to `connector.TESTING`, regardless of any prior setting.
 
 The override happens before `Startup`, so individual `s.SetPlane(...)` calls a test makes between `Add` and `RunInTest`
@@ -123,32 +123,33 @@ failed, and walks the groups in reverse, shutting down whatever is still up.
 
 ### `RunInTest`'s 8s budget vs `Run`'s 120s/24s
 
-`Run` allots 120 seconds for startup and 24 for shutdown by default, overridable with `MICROBUS_STARTUP_TIME_BUDGET`
-and `MICROBUS_SHUTDOWN_TIME_BUDGET`, and `RunInTest` 8 seconds for each. The shorter test budget is feasible because
-tests run on the in-process short-circuit transport, with no cold-start work. `Run`'s 120s startup absorbs production
-cold-boot work (cache warm, ML model load), since Kubernetes puts no comparable ceiling on startup: startup probes and
-`progressDeadlineSeconds` are the operator's and much longer. The 24s shutdown sits below Kubernetes' 30s default
-`terminationGracePeriodSeconds`, leaving about 6 seconds for the runtime and orchestrator to finish before SIGKILL.
+`Run` allots 120 seconds for startup and 24 for shutdown by default, overridable with `MICROBUS_STARTUP_TIME_BUDGET` and
+`MICROBUS_SHUTDOWN_TIME_BUDGET`, and `RunInTest` 8 seconds for each. The shorter test budget is feasible because a test
+app runs in one process, by default on the short-circuit transport, with no cold-start work. `Run`'s 120s startup
+absorbs production cold-boot work (cache warm, ML model load), since Kubernetes puts no comparable ceiling on startup:
+startup probes and `progressDeadlineSeconds` are the operator's and much longer. The 24s shutdown sits below Kubernetes'
+30s default `terminationGracePeriodSeconds`, leaving about 6 seconds for the runtime and orchestrator to finish before
+SIGKILL.
 
 ### Plane / deployment are app-level, hostname is service-level
 
 The `Application` itself carries only `plane` and `deployment` - never hostnames. There is no notion of "the app's
-services" beyond bookkeeping. The plane/deployment fields exist purely to stamp the same value on every service the app
-manages, so the resulting microservices form a coherent isolated unit on the bus. Add a service to two apps and it sees
-the second app's plane/deployment writes (last write wins).
+microservices" beyond bookkeeping. The plane/deployment fields exist purely to stamp the same value on every
+microservice the app manages, so the resulting microservices form a coherent isolated unit on the bus. Add a
+microservice to two apps and it sees the second app's plane/deployment writes (last write wins).
 
 ### Stagger on parallel start/shutdown
 
-Each goroutine in a group is launched with an additional 1ms `time.Sleep` (services 0, 1, 2 start at +0ms, +1ms, +2ms,
-...). This is a startup-thunder-mitigation hack: tens of services hitting NATS in the same scheduler tick produced
-bursty connect failures in practice. The stagger spreads the load enough to avoid that without meaningfully delaying
-total startup time. Same logic in `Shutdown`.
+Each goroutine in a group is launched with an additional 1ms `time.Sleep` (microservices 0, 1, 2 start at +0ms, +1ms,
++2ms, ...). This is a startup-thunder-mitigation hack: tens of microservices hitting NATS in the same scheduler tick
+produced bursty connect failures in practice. The stagger spreads the load enough to avoid that without meaningfully
+delaying total startup time. Same logic in `Shutdown`.
 
 ### `Remove` does not shut down
 
-`Remove(svc)` detaches a service from the app's lifecycle bookkeeping but leaves it running on the same plane. Use case
-is almost exclusively tests that want to transfer lifecycle ownership of a service or detach it from the auto-shutdown
-chain. Production code rarely needs this.
+`Remove(svc)` detaches a microservice from the app's lifecycle bookkeeping but leaves it running on the same plane. Use
+case is almost exclusively tests that want to transfer lifecycle ownership of a microservice or detach it from the
+auto-shutdown chain. Production code rarely needs this.
 
 ### Group startup errors retain each microservice's failure
 
@@ -173,18 +174,17 @@ released. The whole application's shutdown thus fits its budget when every callb
 
 `shutdownGroups`, which both `Shutdown` and the rollback of a failed startup use, gives each group a context whose
 deadline is half of what remains of the budget, and the last group to shut down all of it. The last group is the last
-one that has a started microservice, not the last in the list: `Remove` can empty a group, and a rollback passes a
-group for each group it walked, empty when the call started nothing in it, and an empty last group would leave the
-group before it with half of the budget and nothing to give the rest to. Passing the one context to
-every group let the first groups to shut down spend the whole budget, and left a microservice unable to tell how much
-of what remained was its own, so the connector sized its drains as small shares of it. With a share of its own, a
-microservice can use what it is granted. The first group to shut down gets precedence: it is usually the HTTP
-ingress, added last, which drains its client connections in `OnShutdown` and needs the time most. The time a group does
-not use carries over, since the next group's half is taken of what remains when it starts: with 20 seconds and four
-groups, the first gets up to 10 seconds, and if it finishes in 2, the second gets up to 9. Half rather than an equal
-share of what remains, because an equal share would give the ingress of a four-group application a quarter of the
-budget, though it needs the time most. Either share keeps a slow group from starving the groups after it, which the
-one context did not. A context with no deadline is passed to every group as it is.
+one that has a started microservice, not the last in the list: `Remove` can empty a group, and a rollback passes a group
+for each group it walked, empty when the call started nothing in it, and an empty last group would leave the group
+before it with half of the budget and nothing to give the rest to. Passing one context to every group would let the
+first groups to shut down spend the whole budget, and leave a microservice unable to tell how much of what remained was
+its own. With a share of its own, a microservice can use what it is granted. The first group to shut down gets
+precedence: it is usually the HTTP ingress, added last, which drains its client connections in `OnShutdown` and needs
+the time most. The time a group does not use carries over, since the next group's half is taken of what remains when it
+starts: with 20 seconds and four groups, the first gets up to 10 seconds, and if it finishes in 2, the second gets up to
+9 seconds. Half rather than an equal share of what remains, because an equal share would give the ingress of a
+four-group application a quarter of the budget, though it needs the time most. Either share keeps a slow group from
+starving the groups after it, which one context would not. A context with no deadline is passed to every group as it is.
 
 ### Adding microservices to a running application
 

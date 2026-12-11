@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-11T14:30:28Z"
+  modifiedAt: "2026-12-11T14:37:48Z"
 
 configs:
   Ports:
@@ -47,8 +47,8 @@ configs:
   MaxClients:
     signature: MaxClients() (value int)
     description: |-
-      MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
-      to 128.
+      MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
+      down and at least one per port. Defaults to 128.
     validation: int [1,1024]
     default: "128"
     callback: true

@@ -53,7 +53,7 @@ func newDefragCache[T defraggable]() *defragCache[T] {
 }
 
 // configureSweeper sets the inactivity threshold (derived from the connector's measured round-trip) and clears the
-// stopping flag so a restarted connector can sweep again. Called at startup, before any fragment can arrive. The
+// stopping flag. Called at startup, before any fragment can arrive. The
 // sweeper ticks at the same interval: there is no point checking for staleness more often than a transfer can
 // become stale.
 func (dc *defragCache[T]) configureSweeper(inactivity time.Duration) {
@@ -164,8 +164,7 @@ func (dc *defragCache[T]) sweepLocked(now time.Time, inactivity time.Duration) {
 	}
 }
 
-// clear drops every entry. Called during shutdown teardown so a restarted connector does not inherit the
-// in-flight transfers of its previous run.
+// clear drops every entry. Called during shutdown teardown.
 func (dc *defragCache[T]) clear() {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()

@@ -44,7 +44,7 @@ The attribute readers (`attrString`, `attrBool`, `stringSlice`, `metricKind`, `l
 a field backed by a named constant would be generated as if it were unset: `RequiredClaims: myGateConst` walks to an
 `*ast.Ident` that `attrString` returns as `""`, leaving the endpoint *ungated*; a `Validation` const drops the
 config's validation rule from both the manifest and `cfg.Validation`; and a `Secret` const leaves the config
-unmarked, so its value is logged and a deployed connector no longer refuses an unencrypted transport for it.
+unmarked, so its value is logged and a deployed connector does not refuse an unencrypted transport for it.
 `validateAttrs` therefore checks every field a reader consumes against the forms that reader recognizes, and
 `parseService` rejects a mismatch before anything is written, naming the feature and field:
 
@@ -199,9 +199,8 @@ in a file the agent may edit: a DO-NOT-EDIT file is never what blocks it.
 The convention can be fooled without a compile error in one case, which is accepted rather than engineered around:
 two packages, imported bare by files whose copied types use them, that each declare the other's path element
 (`example.com/limits` declaring `flags`, `example.com/wire` declaring `limits`). The guesses then cover each other,
-and the generated code compiles against the wrong types. An earlier design established names exactly, by reading
-package clauses from the module and from `GOROOT` and by elimination across files, and was dropped as too much
-machinery for a case that an alias fixes.
+and the generated code compiles against the wrong types. Establishing names exactly, by reading package clauses from the
+module and from `GOROOT` and by elimination across files, is too much machinery for a case that an alias fixes.
 
 The name `time` is reserved for the standard time package. `checkTimeImports` rejects an alias on `"time"`, an alias
 `time` on another path, and a bare import of another package whose path ends in `time`. Generated code imports `time`
@@ -384,7 +383,7 @@ Each request a generated proxy publishes (functions, web handlers, tasks, outbou
 `pub.Confine(method, host, route)` as its last option, after `pub.Options(opts...)`, so the caller's `WithOptions`
 cannot take the request to another host, port, method or path than the endpoint's.
 It must stay last, since it checks the request as the options before it left it. The marshal helpers keep the
-declared method for `Confine` (`ANY` admits any method) and send `POST` for an `ANY` function as before. Executor
+declared method for `Confine` (`ANY` admits any method) and send `POST` for an `ANY` function. Executor
 workflows run through the workflow runner and `Hook` subscribes, so neither publishes through it.
 
 ## Feature-selective emission, conditional imports, no var guards
@@ -412,7 +411,7 @@ business of choosing or dating a license.
 
 `definition.go` declares four consts that define the microservice's identity: `Hostname`, `Name` (the decorative
 PascalCase name), `Version` (the API major version), and `Description`. The generated `intermediate.go` references
-all four symmetrically:
+three of them, and genservice reads `Name` for the manifest and the names of the scaffolded tests:
 
 ```go
 const (
@@ -426,7 +425,7 @@ const (
 linter that forces every godoc to begin with the symbol it documents (a package doc must start `Package xxx`, a
 `Hostname` doc must start `Hostname`), which makes prose-in-a-comment unusable as a clean, free-form description. A
 plain string value sidesteps the convention entirely and supports multi-line text via a backtick raw string.
-Second, the symmetric reference block above only compiles as const-init-from-const: `const Description =
+Second, the reference block above only compiles as const-init-from-const: `const Description =
 svcapi.Description` requires `Description` to itself be a const, not a var.
 
 `Name` cannot be derived: the package directory is lowercase (`creditflow`) and recovering the operator's intended

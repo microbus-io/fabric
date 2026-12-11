@@ -90,8 +90,8 @@ type MintOut struct { // MARKER: Mint
 
 /*
 JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-caller may trust them. A replica that does not respond in time is left out, so the response may not hold every
-key. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
+caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
+response may not hold every key, and the call fails only when no replica returns its keys. A caller may trust each key for the returned max age after it sent the request, and must not trust it longer
 unless a later response renews it.
 */
 var JWKS = define.Function{ // MARKER: JWKS

@@ -17,14 +17,13 @@ query argument) and merges the responses as they arrive. The `:888/metrics` cont
 `sub.NoQueue()` and mirrored on the `all` hostname, so the single publish reaches every replica and each responds
 with its own metrics; the replica-unique `id` attribute keeps the merged series distinct.
 
-An earlier implementation discovered services with `PingServices` and then fetched each service's metrics in its
-own goroutine-per-service multicast, serialized onto the response by a mutex. That was two mesh-wide response waves
-instead of one - the ping already reaches every replica, it just returns smaller bodies - plus a goroutine, a
-stagger delay, and lock traffic that the single channel loop makes unnecessary. Peak memory is unchanged by the
-consolidation: in both shapes every replica responds at once and each response is a fully buffered message by the
-time it is yielded. Capping concurrency was considered and rejected - a worker pool would serialize the scrape and
-stretch its wall time past the Prometheus scrape timeout on large meshes, a worse failure mode than the transient
-memory of holding the responses.
+Do not discover the microservices with `PingServices` and then fetch each one's metrics in its own
+goroutine-per-microservice multicast, serialized onto the response by a mutex. That is two mesh-wide response waves
+instead of one - the ping already reaches every replica, it just returns smaller bodies - plus a goroutine, a stagger
+delay, and lock traffic that the single channel loop makes unnecessary, for the same peak memory: in both shapes every
+replica responds at once and each response is a fully buffered message by the time it is yielded. Capping concurrency
+was considered and rejected - a worker pool would serialize the scrape and stretch its wall time past the Prometheus
+scrape timeout on large meshes, a worse failure mode than the transient memory of holding the responses.
 
 ### The aggregate merges metric families across replicas
 

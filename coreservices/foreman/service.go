@@ -154,8 +154,8 @@ func (svc *Service) Snapshot(ctx context.Context, flowKey string) (outcome *work
 }
 
 /*
-Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the updated_at of any
-of its steps changes, across the flow and its nested subgraphs.
+Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the time any of its
+steps was last updated changes, across the flow and its nested subgraphs.
 */
 func (svc *Service) Fingerprint(ctx context.Context, flowKey string) (fingerprint string, status string, err error) { // MARKER: Fingerprint
 	return svc.engine.Fingerprint(ctx, flowKey)

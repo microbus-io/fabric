@@ -135,18 +135,18 @@ claims are read straight from each service's `*api/definition.go` (the
   Non-literal URLs collapse to wildcard hostname/port/path.
 
 Import aliases are scoped to a file, so each typed-client call carries
-the import path resolved in its own file rather than its alias. Go
-lets two files of one package bind the same alias to different
-packages. Resolving aliases once across the whole directory let one
-file's binding replace another's, so a call through the shadowed
-binding lost its `PUB` rule, or got a rule for the other package's
-endpoint of the same name. An import counts as an `*api` package when
-either its path's last segment or its alias ends in `api`, so a
-renamed import such as `fm ".../foremanapi"` is still scanned;
-checking the alias alone dropped such calls, and the broker then
-denied them at runtime. The `aliased` fixture pins both: two files
-bind `clientapi` to the foreman's and the yellow pages' clients and
-each call `Delete`, and a third calls `Terminate` through `fm`.
+the import path resolved in its own file rather than its alias. Go lets
+two files of one package bind the same alias to different packages.
+Resolving aliases once across the whole directory would let one file's
+binding replace another's, so a call through the shadowed binding would
+lose its `PUB` rule, or get a rule for the other package's endpoint of
+the same name. An import counts as an `*api` package when either its
+path's last segment or its alias ends in `api`, so a renamed import such
+as `fm ".../foremanapi"` is still scanned; checking the alias alone
+would drop such calls, which the broker would then deny at runtime. The
+`aliased` fixture pins both: two files bind `clientapi` to the foreman's
+and the yellow pages' clients and each call `Delete`, and a third calls
+`Terminate` through `fm`.
 
 Cross-package resolution: each foreign `*api` package is loaded via
 `go list -json -e <pkgPath>` and its `definition.go` parsed for the
@@ -170,11 +170,11 @@ NATS subject patterns:
 
 The destination of every rule is the host the connector routes on
 (`schema.RoutingHost`): lowercased, and without the leading `id-`,
-`loc-` and `ext-` segments, which the connector moves into the slot
-or drops. Flattening the host as written granted `X_Example` for
+`loc-` and `ext-` segments, which the connector moves into the slot or
+drops. Flattening the host as written would grant `X_Example` for
 `ForHost("X.Example")` and `id-abc_x_example` for an instance-pinned
-host, subjects the connector never publishes, so those calls worked
-in one process and were denied across processes.
+host, subjects the connector never publishes, so those calls would work
+in one process and be denied across processes.
 
 `subsumptionDedup` drops any rule whose subject is strictly subsumed by
 another rule in the same set (same verb). Lossless: NATS treats a
@@ -336,7 +336,7 @@ manually. With `/tmp` it'd silently leak.
 
 ### Why all three assertions
 
-Earlier draft considered just (1) and (2). Without (3), a misconfigured
+(1) and (2) alone are not enough. Without (3), a misconfigured
 broker that accepts every authenticated user (operator-mode set up but
 permissions ignored, e.g. resolver returning no permissions) would pass
 the test silently. (3) is the only assertion that proves the *permission
@@ -453,10 +453,9 @@ Two NATS-side deps land with this package:
 - **`go list` failures abort with a real error.** With the `-e` flag set,
   `go list` itself succeeds for missing packages (returned `Dir` is
   empty), so an error from `goListDir` represents a genuine toolchain
-  failure rather than a missing dependency. Earlier versions silently
-  swallowed these, which masked broken-module errors as missing PUB
-  rules — the broker would then reject the publish at runtime, far from
-  the actual cause.
+  failure rather than a missing dependency. Swallowing it would mask a
+  broken module as a missing `PUB` rule, which the broker would then
+  reject at runtime, far from the actual cause.
 - **`jwt.FormatUserConfig` returns the canonical decorated form** with
   `BEGIN/END NATS USER JWT` and `BEGIN/END USER NKEY SEED` markers.
   Don't try to construct it manually - the format is what nats.go's

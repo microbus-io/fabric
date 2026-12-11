@@ -13,7 +13,7 @@ option supplied" case.
 ### `specPath` and the host/port/route triple are not the same field
 
 A subscription stores the route the user supplied (`specPath`, e.g. `:888/ping` or `//all/ping`) *separately* from the
-parsed-out `Host`, `Port`, and `Route` fields. The reason is `RefreshHostname`: when the connector's hostname changes
+parsed-out `Host`, `Port`, and `Path` fields. The reason is `RefreshHostname`: when the connector's hostname changes
 (e.g., testing scenarios that re-host a connector), the parsed triple can be recomputed from `specPath` against the new
 default host without re-running the user's options.
 
@@ -25,10 +25,10 @@ the OpenAPI handler read without a lock.
 ### Route hostnames wrap `httpx.ValidateHostname` with a translation pre-pass
 
 `httpx.ValidateHostname` is identity-strict by design (lowercase letters, digits, dots, hyphens; no underscore; no
-`id-`/`loc-` first segment; not `all` or `*.all`). Subscription routes need to accept a slightly looser shape -
-cross-host registrations like `//my_.xml/path` or `//my$.xml/path` are legal because the ingress proxy maps URL specials
-into the hostname segment - so `NewSubscription` and `RefreshHostname` route the parsed hostname through a private
-helper `validateRouteHostname` before storing it.
+`id-`, `loc-` or `ext-` first segment; not `all` or `*.all`). Subscription routes need to accept a slightly looser
+shape - cross-host registrations like `//my_.xml/path` or `//my$.xml/path` are legal because the ingress proxy maps URL
+specials into the hostname segment - so `NewSubscription` and `RefreshHostname` route the parsed hostname through a
+private helper `validateRouteHostname` before storing it.
 
 The helper does three things, in order:
 
@@ -45,8 +45,8 @@ The helper does three things, in order:
 
 The translation is a hack to reuse the single strict validator for two slightly different shapes. It lives privately
 inside the `sub` package - exporting it from `httpx` would invite ad-hoc reuse in places that should just call
-`ValidateHostname` directly. The strict-validator rules still apply to the substituted form, so `id-foo.bar` and
-`loc-us` are rejected even when registered as routes (the reserved-prefix bytes survive the translation unchanged).
+`ValidateHostname` directly. The strict-validator rules still apply to the substituted form, so `id-foo.bar`, `loc-us`
+and `ext-x.y` are rejected even when registered as routes (the reserved-prefix bytes survive the translation unchanged).
 
 The asymmetry between identity and route hostnames is intentional: identity is the wire-form name that NATS ACLs and the
 verified-source path pin against; route hostnames are URL patterns where the ingress proxy may need to encode
@@ -121,11 +121,11 @@ Unknown tokens (typos like `POSTT`, made-up verbs like `INFO`, or empty strings)
 offending call site rather than later in `NewSubscription`. `NewSubscription` re-checks the final `Method` value as a
 defensive central guard.
 
-The connector enforces a stricter set on the inbound request path (see `connector/subscribe.go` - its own
-`validRequestMethods` map). That set excludes `ANY` because `ANY` is a subscription-side match-anything sentinel and
-should never appear on the wire. The two sets are deliberately separate: the sub package owns the registration-time
-vocabulary; the connector owns the wire-time vocabulary. Keeping them in lockstep is a manual concern - if you add a new
-method here, mirror it there.
+The connector enforces a stricter set on the inbound request path: the nine standard methods of
+`httpx.IsStandardMethod`, answering any other with a `501`. That set excludes `ANY` because `ANY` is a subscription-side
+match-anything sentinel and should never appear on the wire. The two sets are deliberately separate: the sub package
+owns the registration-time vocabulary; `httpx` owns the wire-time vocabulary. Keeping them in lockstep is a manual
+concern - if you add a new method here, add it to `httpx`'s set of standard methods too.
 
 ### Path argument validation is strict and fail-fast
 

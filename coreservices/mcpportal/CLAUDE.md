@@ -2,11 +2,11 @@
 
 ### Single wire endpoint, internal dispatch
 
-The service exposes one HTTP endpoint (`POST //mcp:0`) and dispatches on the JSON-RPC `method` field. This matches MCP clients' expectation of one URL per server (Claude Desktop, Claude Code, custom integrations). Splitting into three Microbus endpoints would not be MCP-compliant - real clients send JSON-RPC envelopes to a single URL.
+The microservice exposes one HTTP endpoint (`POST //mcp:0`) and dispatches on the JSON-RPC `method` field. This matches MCP clients' expectation of one URL per server (Claude Desktop, Claude Code, custom integrations). Splitting into three Microbus endpoints would not be MCP-compliant - real clients send JSON-RPC envelopes to a single URL.
 
 ### Capabilities: tools only, no `listChanged`
 
-The server advertises the `tools` capability without `listChanged`. The bus's tool set is effectively static within a session - services come and go between deploys, not mid-session - so sending `notifications/tools/list_changed` would force MCP clients to re-fetch without delivering meaningful new state. If real use cases for in-session tool churn appear (auth-gated tools that surface after login, plugin-style runtime registration), `listChanged` is purely additive and can be added without breaking clients.
+The server advertises the `tools` capability without `listChanged`. The bus's tool set is effectively static within a session - microservices come and go between deploys, not mid-session - so sending `notifications/tools/list_changed` would force MCP clients to re-fetch without delivering meaningful new state. If real use cases for in-session tool churn appear (auth-gated tools that surface after login, plugin-style runtime registration), `listChanged` is purely additive and can be added without breaking clients.
 
 ### Stateless dispatch, no SSE
 
@@ -14,7 +14,7 @@ Every supported method is request/response. We do not stream: no `notifications/
 
 ### `tools/list` derives from the OpenAPI portal
 
-Tool definitions come from the openapi portal's aggregate document, not by walking the bus directly. This piggybacks on the portal's per-claim and per-port filtering - the caller's authorization is enforced once at the source, not duplicated here. The MCP service forwards its request port to the portal via a `pub.URL` override: the portal filters by the port its request was addressed to (`httpx.EffectivePort`), which would otherwise be the wildcard `0` of the portal's route, and keep only the paths on `:0`.
+Tool definitions come from the openapi portal's aggregate document, not by walking the bus directly. This piggybacks on the portal's per-claim and per-port filtering - the caller's authorization is enforced once at the source, not duplicated here. The MCP microservice forwards its request port to the portal via a `pub.URL` override: the portal filters by the port its request was addressed to (`httpx.EffectivePort`), which would otherwise be the wildcard `0` of the portal's route, and keep only the paths on `:0`.
 
 ### Functions and web handlers only
 
@@ -32,7 +32,7 @@ start, `Poll` for `tasks/get`), but it needs both client and server to opt in an
 
 ### `tools/call` re-fetches the aggregate
 
-The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when services come or go.
+The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when microservices come or go.
 
 ### Errors as content blocks, not JSON-RPC errors
 

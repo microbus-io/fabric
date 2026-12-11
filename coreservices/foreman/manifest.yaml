@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-11T13:47:36Z"
+  modifiedAt: "2026-12-11T14:39:12Z"
 
 configs:
   Shards:
@@ -69,8 +69,8 @@ functions:
   Fingerprint:
     signature: Fingerprint(flowKey string) (fingerprint string, status string)
     description: |-
-      Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the updated_at of any
-      of its steps changes, across the flow and its nested subgraphs.
+      Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the time any of its
+      steps was last updated changes, across the flow and its nested subgraphs.
     method: GET
     route: :444/fingerprint
   Resume:

@@ -51,8 +51,8 @@ func (svc *Service) activatePythonSubs() error {
 }
 
 // deactivatePythonSubs takes every "python"-tagged subscription off the bus, and waits for the calls in flight
-// to complete for as long as ctx allows. Called from the pyvenv.LivenessCallback on StateDied so non-Python
-// endpoints (e.g. /demo) keep serving while the venv is unhealthy.
+// to complete for as long as ctx allows. Called from OnShutdown before the venv closes, and from the
+// pyvenv.LivenessCallback on StateDied so non-Python endpoints (e.g. /demo) keep serving while the venv is unhealthy.
 func (svc *Service) deactivatePythonSubs(ctx context.Context) error {
 	err := svc.DeactivateSubscription(ctx, svc.pythonSubs()...)
 	if err != nil {

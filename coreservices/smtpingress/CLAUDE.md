@@ -4,13 +4,13 @@
 
 ### The SMTP server is `emersion/go-smtp`
 
-The ingress serves SMTP with [go-smtp](https://github.com/emersion/go-smtp), which replaced go-guerrilla. go-guerrilla's
-original repository has had no release since 2019, and the fork the ingress used released rarely, leaving fixes on its
-`master` untagged. Two of its defects reached the ingress: its `Start` could panic with "send on closed channel" when a
-port was in use, on a goroutine nothing could recover, crashing the process; and it kept processors in a process-wide
-registry, so two SMTP ingresses in one process handed their mail to whichever registered last. Its shared canned
-replies also raced on first use. go-smtp releases regularly and has none of these shapes: the microservice opens the
-listener, each server has its own backend, and replies are written per connection.
+The ingress serves SMTP with [go-smtp](https://github.com/emersion/go-smtp). Do not replace it with go-guerrilla: its
+original repository has had no release since 2019, and its fork releases rarely, leaving fixes on its `master` untagged.
+Two of its defects would reach the ingress: its `Start` can panic with "send on closed channel" when a port is in use,
+on a goroutine nothing can recover, crashing the process; and it keeps processors in a process-wide registry, so two
+SMTP ingresses in one process hand their mail to whichever registered last. Its shared canned replies also race on first
+use. go-smtp releases regularly and has none of these shapes: the microservice opens the listener, each server has its
+own backend, and replies are written per connection.
 
 ### The microservice opens the listeners
 
@@ -22,13 +22,13 @@ others from starting. `Serve` runs on a goroutine of its own rather than one lau
 drains and cancels before `OnShutdown`, while the server must accept mail until `OnShutdown` stops it. `stopServer`
 waits for those goroutines.
 
-The limits are the microservice's, whatever the number of ports. `MaxClients` is divided evenly among the ports, each
-listener wrapped in `netutil.LimitListener` with its share: a connection beyond it waits in the listen backlog until
-one closes, rather than being refused. `Workers` limits the messages processed at once, and `MemoryLimit` the memory
-they hold, with one budget shared by every port, so a slow `OnIncomingEmail` handler holds back the parsing of more
-messages, not their reception. A message takes at most 100 recipients
-(`MaxRecipients`, the minimum RFC 5321 asks a server to accept), since the session and
-go-smtp hold every recipient in memory, and the read deadline resets with each command.
+The limits are the microservice's, whatever the number of ports, but for rounding. `MaxClients` is divided evenly among
+the ports, rounded down and at least one per port, each listener wrapped in `netutil.LimitListener` with its share: a
+connection beyond it waits in the listen backlog until one closes, rather than being refused. `Workers` limits the
+messages processed at once, and `MemoryLimit` the memory they hold, with one budget shared by every port, so a slow
+`OnIncomingEmail` handler holds back the parsing of more messages, not their reception. A message takes at most 100
+recipients (`MaxRecipients`, the minimum RFC 5321 asks a server to accept), since the session and go-smtp hold every
+recipient in memory, and the read deadline resets with each command.
 
 ### The messages being received share a memory budget
 
@@ -53,7 +53,7 @@ before `OnShutdown`, but a callback that does not return once its context is can
 
 A config change that restarts the server onto a port in use leaves the SMTP ingress without a server, and the callback
 returns the error. The connector calls a failed callback again at the next refresh, which the configurator sends
-within 5 minutes of a failed one, and that is the retry: the ingress does not run a background retry, as the HTTP
+within minutes of a failed one, and that is the retry: the ingress does not run a background retry, as the HTTP
 ingress does for its listeners. Mail is delivered by servers that retry for days, so minutes without a listener cost
 a delay, not a message.
 
@@ -76,15 +76,15 @@ connection sends a `close_notify` with a write deadline of 5 seconds, which a cl
 `Server.Close` wait out, one connection at a time; on a closed raw connection, the write fails at once. Reads and
 writes of a connection are bounded by 30 seconds.
 
-The tradeoff is a message in progress at a stop, on shutdown or on a config change. Its connection is closed before
-its reply, so the sender retries it, and if the handlers had already received it, they receive it again. They must
-tolerate that anyway, since a handler that fails has the sender retry the message to every handler. A stop that waited
-for messages in progress was built and removed: it took a count of the messages from `DATA` until go-smtp called the
-session's `Reset` after the reply, a flag that refused new messages while stopping, and a grace period carved out of
-the shutdown budget, and each review of it found another window, for a duplicate that the handlers tolerate. Waiting
-for every connection, as `Server.Shutdown` does, is not an option either: any client can hold a connection open
-indefinitely by sending a command now and then, and the wait would spend the shutdown budget of every microservice
-shut down after the ingress. Once `Server.Shutdown` has begun, `Server.Close` does not close connections either.
+The tradeoff is a message in progress at a stop, on shutdown or on a config change. Its connection is closed before its
+reply, so the sender retries it, and if the handlers had already received it, they receive it again. They must tolerate
+that anyway, since a handler that fails has the sender retry the message to every handler. A stop that waits for
+messages in progress is not worth its machinery: it takes a count of the messages from `DATA` until go-smtp calls the
+session's `Reset` after the reply, a flag that refuses new messages while stopping, and a grace period carved out of the
+shutdown budget, each with races of its own, to save a duplicate that the handlers tolerate. Waiting for every
+connection, as `Server.Shutdown` does, is not an option either: any client can hold a connection open indefinitely by
+sending a command now and then, and the wait would spend the shutdown budget of every microservice shut down after the
+ingress. Once `Server.Shutdown` has begun, `Server.Close` does not close connections either.
 
 ### `MaxSize` is the limit, including 0
 
@@ -98,12 +98,11 @@ limit only, the one byte higher, so the session also refuses data longer than `M
 
 ### The message gets the headers of its delivery
 
-Before the message is parsed, the session prepends `Delivered-To` and `Received` headers, as RFC 5321 asks of a
-server that accepts a message. `Delivered-To` is the user of the first recipient at the server's host name. `Received`
-names the client's address, the first recipient's domain, the protocol and the time. It carries no `id`, and the
-protocol is `ESMTP`, or `ESMTPS` over TLS, even for a client that greeted with `HELO`, since go-smtp does not tell the
-session which greeting it got. The log and
-span record neither header, nor any other.
+Before the message is parsed, the session prepends `Delivered-To` and `Received` headers, as RFC 5321 asks of a server
+that accepts a message. `Delivered-To` is the user of the first recipient at the server's host name. `Received` names
+the client's address, the first recipient's domain, the protocol and the time. It carries no `id`, and the protocol is
+`ESMTP`, or `ESMTPS` over TLS, even for a client that greeted with `HELO`, since go-smtp does not tell the session which
+greeting it got. The log and span record neither header, nor any other.
 
 go-smtp advertises `CHUNKING` and accepts `BDAT`, and it cannot be turned off. The session
 sees the same data either way, and the size limit applies to both. go-smtp does not check that a chunk arrived whole:
@@ -133,12 +132,12 @@ adding to a `WaitGroup` that is being waited on can panic.
 
 A port offers `STARTTLS` only when `Ports` marks it `tls`, since go-smtp advertises it whenever the server has a TLS
 config. A `tls` port that the store holds no certificate for (`CertStore.ServesPort`) does not start, rather than
-advertise `STARTTLS` and fail every handshake (`TestSMTPIngress_TLSPortWithoutCertificate`). The certificate must be
-one that a client without SNI is served, named for the port or the server-wide default: many senders send no SNI,
-Postfix and Exim among them, and a certificate matched only by its SAN fails their handshakes
-(`TestSMTPIngress_TLSPortWithOnlySANCertificate`). The ingress reads no
-certificate file names itself; the naming convention belongs to the store. A certificate added later is served by the
-next restart of the server, which refreshes the store before it takes `mux`, rather than at the next poll.
+advertise `STARTTLS` and fail every handshake (`TestSMTPIngress_TLSPortWithoutCertificate`). The certificate must be one
+that a client without SNI is served, named for the port or the server-wide default: many senders send no SNI, Postfix
+and Exim among them, and a certificate matched only by its SAN fails their handshakes
+(`TestSMTPIngress_TLSPortWithOnlySANCertificate`). The ingress reads no certificate file names itself; the naming
+convention belongs to the store. A certificate added later is served by the next restart of the server, which refreshes
+the store before it takes `mux`, rather than at the next poll.
 
 ### Replies say whether to retry, never why
 

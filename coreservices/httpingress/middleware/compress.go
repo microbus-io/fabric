@@ -30,8 +30,9 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// Compress returns a middleware that compresses textual responses using brotli, gzip or deflate, whichever the
-// request's Accept-Encoding gives the highest quality, preferring them in that order when the qualities are equal.
+// Compress returns a middleware that compresses a response of 1KB or more that is not already encoded, nor an image,
+// video or audio, using brotli, gzip or deflate, whichever the request's Accept-Encoding gives the highest quality,
+// preferring them in that order when the qualities are equal.
 // A response it can compress varies by Accept-Encoding, whether or not the request accepted a coding.
 func Compress() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {

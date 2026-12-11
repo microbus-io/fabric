@@ -24,7 +24,7 @@ Write only statically resolvable values: literals, the In/Out/Value type carrier
 Value: int(0)), and references to other define.* vars (e.g. an InboundEvent's Source). A duration is a
 string that time.ParseDuration accepts, e.g. TimeBudget: "5s". Every declaration sets Name to the name of
 its var, e.g. var Foo = define.Function{Name: "Foo", ...}, so that code can name the feature at run time,
-e.g. svc.ActivateSubscription(fooapi.Foo.Name). Design rationale is in CLAUDE.md.
+e.g. svc.ActivateSubscription(fooapi.Foo.Name).
 */
 package define
 

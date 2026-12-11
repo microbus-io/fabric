@@ -111,8 +111,8 @@ to 10 megabytes.`),
 	)
 	svc.DefineConfig( // MARKER: MaxClients
 		smtpingressapi.MaxClients.Name,
-		cfg.Description(`MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
-to 128.`),
+		cfg.Description(`MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
+down and at least one per port. Defaults to 128.`),
 		cfg.DefaultValue(smtpingressapi.MaxClients.Default),
 		cfg.Validation(smtpingressapi.MaxClients.Validation),
 		cfg.OnChanged(svc.OnChangedMaxClients),
@@ -173,8 +173,8 @@ func (svc *Intermediate) SetMaxSize(value int) (err error) { // MARKER: MaxSize
 	return svc.SetConfig(smtpingressapi.MaxSize.Name, strconv.Itoa(value))
 }
 
-// MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
-// to 128.
+// MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports, rounded
+// down and at least one per port. Defaults to 128.
 func (svc *Intermediate) MaxClients() (value int) { // MARKER: MaxClients
 	_val := svc.Config(smtpingressapi.MaxClients.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

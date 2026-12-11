@@ -117,7 +117,7 @@ func (c *Connector) handleOpenAPI(w http.ResponseWriter, r *http.Request) error 
 		// Tasks are included so internal inspector tools (e.g. agentstudio) can
 		// discover task signatures; consumers that should not surface tasks
 		// (openapiportal, mcpportal, llm.core) whitelist the feature types they
-		// expose - the producer no longer pre-filters.
+		// expose, so the producer does not pre-filter.
 		switch s.Type {
 		case sub.TypeFunction, sub.TypeWeb, sub.TypeWorkflow, sub.TypeTask:
 		default:

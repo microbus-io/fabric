@@ -1,7 +1,7 @@
 # cmd/gentopology
 
 Renders the application's topology diagram (a Mermaid graph) by walking
-the bundle's source. For each service, detects what other services it
+the bundle's source. For each microservice, detects what other microservices it
 depends on, what events it hooks, whether it touches SQL, and whether
 it makes HTTP egress calls + which external host(s).
 
@@ -15,7 +15,7 @@ the manifest (they shifted on every internal-call refactor) and
 duplicative of what's in the source code anyway.
 
 `gentopology` reads source directly. The manifest shrinks to pure
-interface-contract (what each service exposes); the topology view
+interface-contract (what each microservice exposes); the topology view
 becomes a separate artifact with its own lifecycle.
 
 ## Pipeline position
@@ -29,7 +29,7 @@ hostname}` is read for display labels only. Everything else is AST-derived.
 
 ## Detection signals
 
-Per service:
+Per microservice:
 
 - **Service deps** - every `*api`-suffixed import (other than own) that
   has at least one `<alias>.NewClient(...)`, `<alias>.NewMulticastClient(...)`,
@@ -43,7 +43,7 @@ Per service:
   `import "github.com/microbus-io/sequel"` (or anything under `sequel/`).
 - **HTTP egress + external host** - presence of `httpegressapi` import
   triggers a URL-literal scan: every `https?://<host>` in non-test
-  source is collected, hostnames matching bundle services are filtered
+  source is collected, hostnames matching bundle microservices are filtered
   out, and the result determines the cloud value:
   - exactly one external host → that hostname
   - zero or multiple → `"various"`
@@ -53,17 +53,17 @@ Per service:
   (a URL in a comment) widen the cloud to `"various"`, which is the
   safe default.
 
-## Filter: only services in the bundle
+## Filter: only microservices in the bundle
 
-The graph excludes services that aren't in the bundle, even if their
-*api packages are imported. A bundled service that imports a non-
+The graph excludes microservices that aren't in the bundle, even if their
+*api packages are imported. A bundled microservice that imports a non-
 bundled `*api` is a wire-dead dependency at runtime; surfacing it
 would mislead the operator.
 
 The bundle is resolved from `--bundle main.go`'s `app.Add(...)` calls
 (same shape as `cmd/gencreds` uses). Arguments whose leading selector
 chain doesn't root in a known import alias (variadic spreads, range-loop
-adds, factory expressions, var-bound services) are reported on stderr
+adds, factory expressions, var-bound microservices) are reported on stderr
 with the offending file:line, then skipped. The diagram excludes them;
 the operator notices the warning and decides whether to refactor the
 add-call into a recognizable shape.
@@ -101,16 +101,16 @@ graph LR
 
 Services are ordered by reverse-hostname (`hello.example` →
 `example.hello`) so domain-suffix groups appear adjacent. The first
-appearance of each service emits the full label; subsequent edge
+appearance of each microservice emits the full label; subsequent edge
 mentions use the bare hostname.
 
 ## Trust-root highlighting
 
-A service that exposes any endpoint on port `:666` (the trust-root port, such as token minting) is rendered with `classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|` label. Event edges into a danger service are also labeled.
+A microservice that exposes any endpoint on port `:666` (the trust-root port, such as token minting) is rendered with `classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|` label. Event edges into a danger microservice are also labeled.
 
-Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the service if any route's port is `:666`. Outbound and inbound events are excluded — those are conventionally on `:417`, and the trust-root capability is about caller-reachable RPC/web/task/workflow endpoints, not event subscriptions.
+Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the microservice if any route's port is `:666`. Outbound and inbound events are excluded — those are conventionally on `:417`, and the trust-root capability is about caller-reachable RPC/web/task/workflow endpoints, not event subscriptions.
 
-The danger class overrides the `.core` suffix rule, so trust-root core services (e.g. `access.token.core`, `bearer.token.core`) appear orange rather than pink. This is intentional — a reader scanning the diagram for elevated-privilege services should see them at a glance.
+The danger class overrides the `.core` suffix rule, so trust-root core microservices (e.g. `access.token.core`, `bearer.token.core`) appear orange rather than pink. This is intentional — a reader scanning the diagram for elevated-privilege microservices should see them at a glance.
 
 ## `--check` mode
 
@@ -121,16 +121,16 @@ gentopology with `--check` to flag unrendered drift.
 ## Things that would surprise future-me
 
 - **The display name falls back to the lowercase directory base name**
-  when `manifest.yaml` lacks `general.name`. This is fine for services
+  when `manifest.yaml` lacks `general.name`. This is fine for microservices
   whose hostname implies the name (`foreman.core` → label "foreman")
-  but loses operator intent for services like "HTTPIngress" that need
+  but loses operator intent for microservices like "HTTPIngress" that need
   case preservation. Operators add `name:` to their manifest to fix.
 - **URL-literal scan reads raw bytes, not AST.** It catches more
   patterns (composite literals, concat) but also matches URLs in
   comments. False positives widen cloud to "various", which is safe.
-- **The bundle filter changes meaning over time.** A service removed
+- **The bundle filter changes meaning over time.** A microservice removed
   from `main/main.go` disappears from the topology even if other
-  bundled services still import its *api package. That's intentional -
+  bundled microservices still import its *api package. That's intentional -
   the topology shows runtime relationships, not compile-time ones.
 - **`go list` requires CWD = main.go's directory** for `--bundle` mode.
   The tool sets it via `cmd.Dir = workDir` so callers don't have to.

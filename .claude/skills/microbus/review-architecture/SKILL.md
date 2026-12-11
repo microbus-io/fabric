@@ -1,6 +1,6 @@
 ---
 name: review-architecture
-description: Performs an architectural review of a microservice-based system built on the Microbus framework. Covers only cross-cutting, cross-microservice concerns - service boundaries, the dependency graph, coupling, cross-service consistency, data ownership, workflow composition, edge security, and system operations. Anything judgeable inside a single microservice directory belongs to the review-microservice skill and is out of scope here. Produces a structured report with findings and recommendations.
+description: Performs an architectural review of a microservice-based system built on the Microbus framework. Covers only cross-cutting, cross-microservice concerns - microservice boundaries, the dependency graph, coupling, cross-service consistency, data ownership, workflow composition, edge security, and system operations. Anything judgeable inside a single microservice directory belongs to the review-microservice skill and is out of scope here. Produces a structured report with findings and recommendations.
 ---
 
 **CRITICAL**: This review covers only cross-cutting, cross-microservice concerns - the relationships between
@@ -61,7 +61,7 @@ Evaluate how responsibility and data are divided across microservices. Every che
 - **Cohesion across the system** - is related functionality grouped together, or scattered across microservices? Are there endpoints that would be better placed in a *different* microservice than the one hosting them?
 - **Encapsulated persistence** - does any microservice access another's database, share tables via foreign keys or JOINs, or make assumptions about another's schema? Grep for SQL statements and check import paths to verify.
 - **Encapsulated external APIs** - is each external API (third-party web service, cloud provider, etc.) wrapped in its own dedicated microservice, as evidenced by Go call sites and the source-derived topology? Flag an upstream microservice that reaches an external API directly (grep for `http.NewRequest` or `http.Get`) instead of going through a dedicated wrapping microservice and the HTTP egress proxy. The per-microservice grep for direct HTTP is a `review-microservice` concern; here the question is whether the external dependency deserves its own encapsulating microservice.
-- **Hostname conventions** - do hostnames follow the framework's dotted lowercase convention and stay unique across the app? Are core services on `.core` and application services on an appropriate domain?
+- **Hostname conventions** - do hostnames follow the framework's dotted lowercase convention and stay unique across the app? Are core microservices on `.core` and application microservices on an appropriate domain?
 - **Data ownership clarity** - does each piece of data have exactly one authoritative owner (one microservice that owns the writes)? Flag data whose write authority is split or ambiguous across microservices.
 
 #### Step 3: Dependencies and Coupling

@@ -42,8 +42,8 @@ const subjectHexDigits = "0123456789abcdef"
 // escapeHostname encodes a hostname for placement in a single NATS subject segment.
 //
 // Encoding rules:
-//   - '.' becomes '_' (the segment-separator workaround the framework has used since
-//     v1; preserves readability for typical service identities like "payments.core").
+//   - '.' becomes '_' (keeps typical microservice identities like "payments.core"
+//     readable).
 //   - URL-special characters that the route validator allows (e.g. '$', '!', '~')
 //     are percent-encoded as %xx with lowercase hex digits.
 //   - '_' and the canonical alphanumerics + '-' pass through unchanged.
@@ -222,11 +222,8 @@ func subjectOfResponse(plane, srcHostname, hostname, id string) string {
 	return sb.String()
 }
 
-// SubjectOfRequestSub is the subject a microservice subscribes to in order to
-// receive incoming requests for a given route. Source is wildcarded; port 0 and
-// method "ANY" become wildcards. Exposed as the runtime's contract: external
-// tools (notably cmd/genacl) compute their NATS subject patterns to match
-// this exact output.
+// SubjectOfRequestSub is the subject a microservice subscribes to in order to receive incoming requests for a given
+// route. The source is wildcarded, and port 0 and method "ANY" become wildcards.
 func SubjectOfRequestSub(plane, port, hostname, idOrLocality, method, path string) string {
 	return subjectOf(true, plane, port, "", hostname, idOrLocality, method, path)
 }
