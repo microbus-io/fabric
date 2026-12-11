@@ -99,28 +99,6 @@ func TestParseServiceRejectsLifecycleNames(t *testing.T) {
 	}
 }
 
-// TestParseServiceRejectsBacktickConfigDefault pins that a config whose Default value contains a
-// backtick is rejected, because the value is embedded into a Go raw string literal in the generated
-// code where a backtick would close the literal early and yield uncompilable Go.
-func TestParseServiceRejectsBacktickConfigDefault(t *testing.T) {
-	assert := testarossa.For(t)
-	// A double-quoted Go string may hold a literal backtick.
-	body := "var MyConfig = define.Config{Name: \"MyConfig\", Default: \"wei" + "`" + "rd\" }"
-	_, err := parseService(writeDefinition(t, body))
-	if assert.Error(err) {
-		assert.Contains(err.Error(), "MyConfig")
-		assert.Contains(err.Error(), "backtick")
-	}
-}
-
-// TestParseServiceAcceptsCleanConfigDefault pins that an ordinary config default parses.
-func TestParseServiceAcceptsCleanConfigDefault(t *testing.T) {
-	assert := testarossa.For(t)
-	body := "var MyConfig = define.Config{Name: \"MyConfig\", Default: \"normal\" }"
-	_, err := parseService(writeDefinition(t, body))
-	assert.NoError(err)
-}
-
 // TestParseServiceRejectsBacktickGodoc pins the sibling rule for a feature's godoc.
 func TestParseServiceRejectsBacktickGodoc(t *testing.T) {
 	assert := testarossa.For(t)
@@ -626,20 +604,5 @@ func TestParseServiceRejectsConfigCarriers(t *testing.T) {
 	for _, value := range []string{"int(0)", "float64(0)", "string(\"\")", "bool(false)", "time.Duration(0)", "[]string{}"} {
 		_, err := parseService(writeDefinition(t, `var C = define.Config{Name: "C", Value: `+value+`}`))
 		assert.NoError(err, value)
-	}
-}
-
-// TestParseServiceRejectsBackticks pins that a string projected into a raw string literal holds no backtick.
-func TestParseServiceRejectsBackticks(t *testing.T) {
-	assert := testarossa.For(t)
-	for _, decl := range []string{
-		"var C = define.Config{Name: \"C\", Value: string(\"\"), Validation: \"str ^a`b$\"}",
-		"var C = define.Config{Name: \"C\", Value: string(\"\"), Default: \"a`b\"}",
-		"var W = define.Web{Name: \"W\", Host: Hostname, Method: \"GET\", Route: \"/w\", RequiredClaims: \"x=~\\\"a`b\\\"\"}",
-	} {
-		_, err := parseService(writeDefinition(t, decl))
-		if assert.Error(err, decl) {
-			assert.Contains(err.Error(), "must not contain backticks", decl)
-		}
 	}
 }

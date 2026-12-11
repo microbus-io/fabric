@@ -98,21 +98,21 @@ The password is "password".`),
 		sub.At(loginapi.Welcome.Method, loginapi.Welcome.Route),
 		sub.Description(`Welcome renders a page that is shown to the user after a successful login.
 Rendering is adjusted based on the user's roles.`),
-		sub.RequiredClaims(`roles.a || roles.m || roles.u`),
+		sub.RequiredClaims(loginapi.Welcome.RequiredClaims),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: AdminOnly
 		loginapi.AdminOnly.Name, svc.AdminOnly,
 		sub.At(loginapi.AdminOnly.Method, loginapi.AdminOnly.Route),
 		sub.Description(`AdminOnly is only accessible by admins.`),
-		sub.RequiredClaims(`roles.a`),
+		sub.RequiredClaims(loginapi.AdminOnly.RequiredClaims),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ManagerOnly
 		loginapi.ManagerOnly.Name, svc.ManagerOnly,
 		sub.At(loginapi.ManagerOnly.Method, loginapi.ManagerOnly.Route),
 		sub.Description(`ManagerOnly is only accessible by managers.`),
-		sub.RequiredClaims(`roles.m`),
+		sub.RequiredClaims(loginapi.ManagerOnly.RequiredClaims),
 		sub.Web(),
 	)
 

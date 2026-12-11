@@ -102,14 +102,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DefineConfig(                                                                 // MARKER: ResponsesURL
 		chatgptllmapi.ResponsesURL.Name,
 		cfg.Description(`ResponsesURL is the URL of the OpenAI responses endpoint.`),
-		cfg.DefaultValue(`https://api.openai.com/v1/responses`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(chatgptllmapi.ResponsesURL.Default),
+		cfg.Validation(chatgptllmapi.ResponsesURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: ModelsURL
 		chatgptllmapi.ModelsURL.Name,
 		cfg.Description(`ModelsURL is the URL of the OpenAI models-list endpoint, used to refresh the alias table with the current catalog.`),
-		cfg.DefaultValue(`https://api.openai.com/v1/models`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(chatgptllmapi.ModelsURL.Default),
+		cfg.Validation(chatgptllmapi.ModelsURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: APIKey
 		chatgptllmapi.APIKey.Name,

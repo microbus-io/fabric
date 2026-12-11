@@ -109,8 +109,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Description(`Distance calculates the distance between two points. It demonstrates the use of the defined type Point.`),
 		sub.Function(calculatorapi.DistanceIn{}, calculatorapi.DistanceOut{}),
 	)
-	svc.DescribeCounter("used_operators", `UsedOperators tracks the types of the arithmetic operators used.`)                                             // MARKER: UsedOperators
-	svc.DescribeGauge("sum_operations", `SumOperations tracks the total sum of the results of all operators.`, mtr.OnObserve(svc.OnObserveSumOperations)) // MARKER: SumOperations
+	svc.DescribeCounter(calculatorapi.UsedOperators.OTelName, `UsedOperators tracks the types of the arithmetic operators used.`)                                             // MARKER: UsedOperators
+	svc.DescribeGauge(calculatorapi.SumOperations.OTelName, `SumOperations tracks the total sum of the results of all operators.`, mtr.OnObserve(svc.OnObserveSumOperations)) // MARKER: SumOperations
 
 	return svc
 }
@@ -173,14 +173,14 @@ func (svc *Intermediate) doDistance(w http.ResponseWriter, r *http.Request) (err
 
 // UsedOperators tracks the types of the arithmetic operators used.
 func (svc *Intermediate) IncrementUsedOperators(ctx context.Context, value int, op string) (err error) { // MARKER: UsedOperators
-	return svc.IncrementCounter(ctx, "used_operators", float64(value),
+	return svc.IncrementCounter(ctx, calculatorapi.UsedOperators.OTelName, float64(value),
 		"op", op,
 	)
 }
 
 // SumOperations tracks the total sum of the results of all operators.
 func (svc *Intermediate) RecordSumOperations(ctx context.Context, value int, op string) (err error) { // MARKER: SumOperations
-	return svc.RecordGauge(ctx, "sum_operations", float64(value),
+	return svc.RecordGauge(ctx, calculatorapi.SumOperations.OTelName, float64(value),
 		"op", op,
 	)
 }

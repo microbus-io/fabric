@@ -263,7 +263,9 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 func endpointView(svc *service, f feature) *featureView {
 	fv := newFeatureView(svc, f)
 	fv.apiPkg = svc.apiPkg
-	fv.ReqClaims = attrString(f.attrs, "RequiredClaims")
+	if attrString(f.attrs, "RequiredClaims") != "" {
+		fv.ReqClaims = svc.apiPkg + "." + f.name + ".RequiredClaims"
+	}
 	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
 		fv.TimeBudget = goDuration(tb)
 	}
@@ -456,8 +458,8 @@ func inboundView(svc *service, f feature, resolveSource func(string) (*service, 
 // RequiredClaims/TimeBudget/LoadBalancing fields, comma-joined, or "" when none are set.
 func hookOptions(svc *service, f feature) string {
 	var opts []string
-	if claims := attrString(f.attrs, "RequiredClaims"); claims != "" {
-		opts = append(opts, fmt.Sprintf("sub.RequiredClaims(`%s`)", claims))
+	if attrString(f.attrs, "RequiredClaims") != "" {
+		opts = append(opts, fmt.Sprintf("sub.RequiredClaims(%s.%s.RequiredClaims)", svc.apiPkg, f.name))
 	}
 	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
 		opts = append(opts, fmt.Sprintf("sub.TimeBudget(%s)", goDuration(tb)))

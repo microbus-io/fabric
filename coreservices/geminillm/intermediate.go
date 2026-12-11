@@ -102,8 +102,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DefineConfig(                                                                // MARKER: ModelsURL
 		geminillmapi.ModelsURL.Name,
 		cfg.Description(`ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.`),
-		cfg.DefaultValue(`https://generativelanguage.googleapis.com/v1beta/models`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(geminillmapi.ModelsURL.Default),
+		cfg.Validation(geminillmapi.ModelsURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: APIKey
 		geminillmapi.APIKey.Name,

@@ -119,26 +119,26 @@ unless a later response renews it.`),
 	svc.DefineConfig(                                                             // MARKER: KeyRotationInterval
 		accesstokenapi.KeyRotationInterval.Name,
 		cfg.Description(`KeyRotationInterval is the duration between Ed25519 key rotations.`),
-		cfg.DefaultValue(`6h`),
-		cfg.Validation(`dur [2h,]`),
+		cfg.DefaultValue(accesstokenapi.KeyRotationInterval.Default),
+		cfg.Validation(accesstokenapi.KeyRotationInterval.Validation),
 	)
 	svc.DefineConfig( // MARKER: DefaultTokenLifetime
 		accesstokenapi.DefaultTokenLifetime.Name,
 		cfg.Description(`DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.`),
-		cfg.DefaultValue(`20s`),
-		cfg.Validation(`dur [1s,15m]`),
+		cfg.DefaultValue(accesstokenapi.DefaultTokenLifetime.Default),
+		cfg.Validation(accesstokenapi.DefaultTokenLifetime.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxTokenLifetime
 		accesstokenapi.MaxTokenLifetime.Name,
 		cfg.Description(`MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.`),
-		cfg.DefaultValue(`15m`),
-		cfg.Validation(`dur [1s,15m]`),
+		cfg.DefaultValue(accesstokenapi.MaxTokenLifetime.Default),
+		cfg.Validation(accesstokenapi.MaxTokenLifetime.Validation),
 	)
 	svc.DefineConfig( // MARKER: JWKSMaxAge
 		accesstokenapi.JWKSMaxAge.Name,
 		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
-		cfg.DefaultValue(`15m`),
-		cfg.Validation(`dur [1m,24h]`),
+		cfg.DefaultValue(accesstokenapi.JWKSMaxAge.Default),
+		cfg.Validation(accesstokenapi.JWKSMaxAge.Validation),
 	)
 
 	return svc

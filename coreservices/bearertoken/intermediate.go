@@ -108,8 +108,8 @@ sent the request, and must not trust it longer unless a later response renews it
 	svc.DefineConfig( // MARKER: AuthTokenTTL
 		bearertokenapi.AuthTokenTTL.Name,
 		cfg.Description(`AuthTokenTTL sets the TTL of the JWT.`),
-		cfg.DefaultValue(`720h`),
-		cfg.Validation(`dur [1m,]`),
+		cfg.DefaultValue(bearertokenapi.AuthTokenTTL.Default),
+		cfg.Validation(bearertokenapi.AuthTokenTTL.Validation),
 	)
 	svc.DefineConfig( // MARKER: PrivateKey
 		bearertokenapi.PrivateKey.Name,
@@ -134,8 +134,8 @@ sent the request, and must not trust it longer unless a later response renews it
 	svc.DefineConfig( // MARKER: JWKSMaxAge
 		bearertokenapi.JWKSMaxAge.Name,
 		cfg.Description(`JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.`),
-		cfg.DefaultValue(`15m`),
-		cfg.Validation(`dur [1m,24h]`),
+		cfg.DefaultValue(bearertokenapi.JWKSMaxAge.Default),
+		cfg.Validation(bearertokenapi.JWKSMaxAge.Validation),
 	)
 
 	return svc

@@ -105,7 +105,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		svcapi.Greet.Name, svc.doGreet,
 		sub.At(svcapi.Greet.Method, svcapi.Greet.Route),
 		sub.Description(`Greet returns a greeting for a name.`),
-		sub.RequiredClaims(`roles.user`),
+		sub.RequiredClaims(svcapi.Greet.RequiredClaims),
 		sub.TimeBudget(5*time.Second),
 		sub.Function(svcapi.GreetIn{}, svcapi.GreetOut{}),
 	)
@@ -159,8 +159,8 @@ package's type.`),
 	svc.Subscribe( // MARKER: Upload
 		svcapi.Upload.Name, svc.Upload,
 		sub.At(svcapi.Upload.Method, svcapi.Upload.Route),
-		sub.Description(`Upload accepts a file upload (POST -> 3-arg web client, with body).`),
-		sub.RequiredClaims(`roles.admin`),
+		sub.Description(`Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.`),
+		sub.RequiredClaims(svcapi.Upload.RequiredClaims),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: ProcessStep
@@ -182,12 +182,12 @@ package's type.`),
 		sub.Description(`MainFlow is the top-level workflow graph.`),
 		sub.Workflow(svcapi.MainFlowIn{}, svcapi.MainFlowOut{}),
 	)
-	srcapi.NewHook(svc).OnSrcEvent(svc.OnSrcEvent)                                                                                                                             // MARKER: OnSrcEvent
-	svc.DescribeCounter("svc_requests_total", `RequestsTotal counts requests handled, labelled by status.`)                                                                    // MARKER: RequestsTotal
-	svc.DescribeGauge("svc_queue_depth", `QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
-	svc.DescribeHistogram("svc_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.1, 0.5, 1, 5})                                              // MARKER: LatencySeconds
-	svc.StartTicker(svcapi.Reconcile.Name, 30*time.Second, svc.Reconcile)                                                                                                      // MARKER: Reconcile
-	svc.DefineConfig(                                                                                                                                                          // MARKER: APIKey
+	srcapi.NewHook(svc).OnSrcEvent(svc.OnSrcEvent)                                                                                                                                      // MARKER: OnSrcEvent
+	svc.DescribeCounter(svcapi.RequestsTotal.OTelName, `RequestsTotal counts requests handled, labelled by status.`)                                                                    // MARKER: RequestsTotal
+	svc.DescribeGauge(svcapi.QueueDepth.OTelName, `QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
+	svc.DescribeHistogram(svcapi.LatencySeconds.OTelName, `LatencySeconds records request latency in seconds.`, []float64{0.1, 0.5, 1, 5})                                              // MARKER: LatencySeconds
+	svc.StartTicker(svcapi.Reconcile.Name, 30*time.Second, svc.Reconcile)                                                                                                               // MARKER: Reconcile
+	svc.DefineConfig(                                                                                                                                                                   // MARKER: APIKey
 		svcapi.APIKey.Name,
 		cfg.Description(`APIKey is a stored credential; never logged.`),
 		cfg.Secret(),
@@ -195,22 +195,20 @@ package's type.`),
 	svc.DefineConfig( // MARKER: MaxItems
 		svcapi.MaxItems.Name,
 		cfg.Description(`MaxItems caps the number of items processed per run; changes fire OnChangedMaxItems.`),
-		cfg.DefaultValue(`100`),
-		cfg.Validation(`int [1,1000]`),
+		cfg.DefaultValue(svcapi.MaxItems.Default),
+		cfg.Validation(svcapi.MaxItems.Validation),
 		cfg.OnChanged(svc.OnChangedMaxItems),
 	)
 	svc.DefineConfig( // MARKER: DenyList
 		svcapi.DenyList.Name,
 		cfg.Description(`DenyList is a newline-separated denylist; exercises a multi-line config default round-tripping
 through a backtick raw string (real newlines, not a literal \n) into the manifest and getter.`),
-		cfg.DefaultValue(`/admin
-/.git
-*.env`),
+		cfg.DefaultValue(svcapi.DenyList.Default),
 	)
 	svc.DefineConfig( // MARKER: Region
 		svcapi.Region.Name,
 		cfg.Description(`Region is the region the microservice serves; exercises a named string config validated by its type's method.`),
-		cfg.DefaultValue(`us`),
+		cfg.DefaultValue(svcapi.Region.Default),
 		cfg.OnChanged(svc.OnChangedRegion),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := svcapi.RegionCode(_value)
@@ -220,8 +218,8 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 	svc.DefineConfig( // MARKER: Mascot
 		svcapi.Mascot.Name,
 		cfg.Description(`Mascot is the pet representing the microservice; exercises a struct-valued config.`),
-		cfg.DefaultValue(`{"name":"Rex","age":3}`),
-		cfg.Validation(`json`),
+		cfg.DefaultValue(svcapi.Mascot.Default),
+		cfg.Validation(svcapi.Mascot.Validation),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v svcapi.Pet
 			err := json.Unmarshal([]byte(_value), &v)
@@ -234,8 +232,8 @@ through a backtick raw string (real newlines, not a literal \n) into the manifes
 	svc.DefineConfig( // MARKER: RefreshInterval
 		svcapi.RefreshInterval.Name,
 		cfg.Description(`RefreshInterval controls how often state is refreshed.`),
-		cfg.DefaultValue(`1m`),
-		cfg.Validation(`dur (0s,24h]`),
+		cfg.DefaultValue(svcapi.RefreshInterval.Default),
+		cfg.Validation(svcapi.RefreshInterval.Validation),
 	)
 
 	return svc
@@ -416,19 +414,19 @@ func (svc *Intermediate) doMainFlow(w http.ResponseWriter, r *http.Request) (err
 
 // RequestsTotal counts requests handled, labelled by status.
 func (svc *Intermediate) IncrementRequestsTotal(ctx context.Context, value int, status string) (err error) { // MARKER: RequestsTotal
-	return svc.IncrementCounter(ctx, "svc_requests_total", float64(value),
+	return svc.IncrementCounter(ctx, svcapi.RequestsTotal.OTelName, float64(value),
 		"status", status,
 	)
 }
 
 // QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.
 func (svc *Intermediate) RecordQueueDepth(ctx context.Context, value int) (err error) { // MARKER: QueueDepth
-	return svc.RecordGauge(ctx, "svc_queue_depth", float64(value))
+	return svc.RecordGauge(ctx, svcapi.QueueDepth.OTelName, float64(value))
 }
 
 // LatencySeconds records request latency in seconds.
 func (svc *Intermediate) RecordLatencySeconds(ctx context.Context, value float64) (err error) { // MARKER: LatencySeconds
-	return svc.RecordHistogram(ctx, "svc_latency_seconds", value)
+	return svc.RecordHistogram(ctx, svcapi.LatencySeconds.OTelName, value)
 }
 
 // APIKey is a stored credential; never logged.

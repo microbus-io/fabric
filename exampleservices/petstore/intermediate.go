@@ -94,8 +94,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DefineConfig( // MARKER: RemoteBaseURL
 		petstoreapi.RemoteBaseURL.Name,
 		cfg.Description(`RemoteBaseURL is the base URL of the remote Swagger Petstore API.`),
-		cfg.DefaultValue(`https://petstore3.swagger.io/api/v3`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(petstoreapi.RemoteBaseURL.Default),
+		cfg.Validation(petstoreapi.RemoteBaseURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: BearerToken
 		petstoreapi.BearerToken.Name,

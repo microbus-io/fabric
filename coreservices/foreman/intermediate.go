@@ -249,8 +249,8 @@ bridging an open-ended flow to a bounded request can answer within its budget an
 		sub.Description(`HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.`),
 		sub.Web(),
 	)
-	svc.DescribeCounter("microbus_foreman_timeout_requests", `AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman re-probed within the step's time budget, "giveup" when the budget horizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.`) // MARKER: AckTimeouts
-	svc.DefineConfig(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 // MARKER: Shards
+	svc.DescribeCounter(foremanapi.AckTimeouts.OTelName, `AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman re-probed within the step's time budget, "giveup" when the budget horizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.`) // MARKER: AckTimeouts
+	svc.DefineConfig(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             // MARKER: Shards
 		foremanapi.Shards.Name,
 		cfg.Description(`Shards declares the database shards that hold flows and steps, one entry per shard. Each carries its own
 Index (>= 1, unique, stable across restarts and identical on every replica), DSN (used verbatim, no
@@ -260,8 +260,8 @@ fleet to weighted placement), and Cordoned (excludes the shard from new-flow pla
 resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
 after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
 file shard.`),
-		cfg.DefaultValue(`[]`),
-		cfg.Validation(`json`),
+		cfg.DefaultValue(foremanapi.Shards.Default),
+		cfg.Validation(foremanapi.Shards.Validation),
 		cfg.Secret(),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v []foremanapi.ShardSpec
@@ -275,32 +275,32 @@ file shard.`),
 	svc.DefineConfig( // MARKER: Workers
 		foremanapi.Workers.Name,
 		cfg.Description(`Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits, and serves reads but never executes a task.`),
-		cfg.DefaultValue(`-1`),
-		cfg.Validation(`int [-1,]`),
+		cfg.DefaultValue(foremanapi.Workers.Default),
+		cfg.Validation(foremanapi.Workers.Validation),
 	)
 	svc.DefineConfig( // MARKER: TimeBudget
 		foremanapi.TimeBudget.Name,
 		cfg.Description(`TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare a shorter budget of its own via sub.TimeBudget.`),
-		cfg.DefaultValue(`2m`),
-		cfg.Validation(`dur [1s,15m]`),
+		cfg.DefaultValue(foremanapi.TimeBudget.Default),
+		cfg.Validation(foremanapi.TimeBudget.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxPriority
 		foremanapi.MaxPriority.Name,
 		cfg.Description(`MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.`),
-		cfg.DefaultValue(`5`),
-		cfg.Validation(`int [1,100]`),
+		cfg.DefaultValue(foremanapi.MaxPriority.Default),
+		cfg.Validation(foremanapi.MaxPriority.Validation),
 	)
 	svc.DefineConfig( // MARKER: Retention
 		foremanapi.Retention.Name,
 		cfg.Description(`Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted instead. Set the same value on every replica; it takes effect on restart.`),
-		cfg.DefaultValue(`30`),
-		cfg.Validation(`int [0,]`),
+		cfg.DefaultValue(foremanapi.Retention.Default),
+		cfg.Validation(foremanapi.Retention.Validation),
 	)
 	svc.DefineConfig( // MARKER: FlowExpiration
 		foremanapi.FlowExpiration.Name,
 		cfg.Description(`FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.`),
-		cfg.DefaultValue(`0`),
-		cfg.Validation(`dur [0s,]`),
+		cfg.DefaultValue(foremanapi.FlowExpiration.Default),
+		cfg.Validation(foremanapi.FlowExpiration.Validation),
 	)
 
 	return svc
@@ -562,7 +562,7 @@ func (svc *Intermediate) doContinue(w http.ResponseWriter, r *http.Request) (err
 
 // AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman re-probed within the step's time budget, "giveup" when the budget horizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
 func (svc *Intermediate) IncrementAckTimeouts(ctx context.Context, value int, task_url string, outcome string) (err error) { // MARKER: AckTimeouts
-	return svc.IncrementCounter(ctx, "microbus_foreman_timeout_requests", float64(value),
+	return svc.IncrementCounter(ctx, foremanapi.AckTimeouts.OTelName, float64(value),
 		"task_url", task_url,
 		"outcome", outcome,
 	)

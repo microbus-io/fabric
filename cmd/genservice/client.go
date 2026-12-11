@@ -96,7 +96,7 @@ type featureView struct {
 	HookOptions string // InboundEvent only: rendered sub.Options for Hook.WithOptions, or ""
 
 	// Endpoint subscription options (intermediate.go only).
-	ReqClaims  string // sub.RequiredClaims expression, or ""
+	ReqClaims  string // the define var's RequiredClaims field, e.g. svcapi.Foo.RequiredClaims, or "" when unset
 	TimeBudget string // rendered sub.TimeBudget duration expr, or ""
 	Queue      string // "none" | "default" | custom queue name | ""
 	Manual     bool   // sub.Manual()

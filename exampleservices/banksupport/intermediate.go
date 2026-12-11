@@ -86,7 +86,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.At(banksupportapi.Balance.Method, banksupportapi.Balance.Route),
 		sub.Description(`Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
 from an argument, and is exposed to the LLM as a tool.`),
-		sub.RequiredClaims(`roles.customer`),
+		sub.RequiredClaims(banksupportapi.Balance.RequiredClaims),
 		sub.Function(banksupportapi.BalanceIn{}, banksupportapi.BalanceOut{}),
 	)
 	svc.Subscribe( // MARKER: Transactions
@@ -94,7 +94,7 @@ from an argument, and is exposed to the LLM as a tool.`),
 		sub.At(banksupportapi.Transactions.Method, banksupportapi.Transactions.Route),
 		sub.Description(`Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
 actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.`),
-		sub.RequiredClaims(`roles.customer`),
+		sub.RequiredClaims(banksupportapi.Transactions.RequiredClaims),
 		sub.Function(banksupportapi.TransactionsIn{}, banksupportapi.TransactionsOut{}),
 	)
 	svc.Subscribe( // MARKER: DemoStatus
@@ -102,7 +102,7 @@ actor claim, never from an argument, and is exposed to the LLM as a tool for spe
 		sub.At(banksupportapi.DemoStatus.Method, banksupportapi.DemoStatus.Route),
 		sub.Description(`DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
 when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.`),
-		sub.RequiredClaims(`roles.customer`),
+		sub.RequiredClaims(banksupportapi.DemoStatus.RequiredClaims),
 		sub.Function(banksupportapi.DemoStatusIn{}, banksupportapi.DemoStatusOut{}),
 	)
 	svc.Subscribe( // MARKER: Login
@@ -121,7 +121,7 @@ when the flow has stopped, or a running status so the demo page can re-poll imme
 		banksupportapi.Demo.Name, svc.Demo,
 		sub.At(banksupportapi.Demo.Method, banksupportapi.Demo.Route),
 		sub.Description(`Demo is the signed-in support console where a customer asks natural-language banking questions.`),
-		sub.RequiredClaims(`roles.customer`),
+		sub.RequiredClaims(banksupportapi.Demo.RequiredClaims),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: RunSupport

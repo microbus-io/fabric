@@ -93,8 +93,8 @@ connects to every other destination, and is responsible for enforcing the policy
 	svc.DefineConfig( // MARKER: ResponseMemoryLimit
 		httpegressapi.ResponseMemoryLimit.Name,
 		cfg.Description(`ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.`),
-		cfg.DefaultValue(`4096`),
-		cfg.Validation(`int [1,]`),
+		cfg.DefaultValue(httpegressapi.ResponseMemoryLimit.Default),
+		cfg.Validation(httpegressapi.ResponseMemoryLimit.Validation),
 	)
 
 	return svc

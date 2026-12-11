@@ -99,17 +99,17 @@ the workflow's In and Out only as api types, must not import.`),
 		sub.Workflow(aliasedapi.FlowIn{}, aliasedapi.FlowOut{}),
 	)
 	client.NewHook(svc).WithOptions(sub.TimeBudget(2*time.Second), sub.Manual()).OnTock(svc.OnTock) // MARKER: OnTock
-	svc.DescribeGauge("", `Lag is a gauge whose value is a duration.`)                              // MARKER: Lag
+	svc.DescribeGauge(aliasedapi.Lag.OTelName, `Lag is a gauge whose value is a duration.`)         // MARKER: Lag
 	svc.StartTicker(aliasedapi.Tick.Name, 90*time.Second, svc.Tick)                                 // MARKER: Tick
 	svc.DefineConfig(                                                                               // MARKER: Timeout
 		aliasedapi.Timeout.Name,
 		cfg.Description(`Timeout is a duration config.`),
-		cfg.DefaultValue(`1s`),
+		cfg.DefaultValue(aliasedapi.Timeout.Default),
 	)
 	svc.DefineConfig( // MARKER: Endpoint
 		aliasedapi.Endpoint.Name,
 		cfg.Description(`Endpoint is a struct config of a standard library type.`),
-		cfg.DefaultValue(`{}`),
+		cfg.DefaultValue(aliasedapi.Endpoint.Default),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v url.URL
 			err := json.Unmarshal([]byte(_value), &v)
@@ -122,7 +122,7 @@ the workflow's In and Out only as api types, must not import.`),
 	svc.DefineConfig( // MARKER: Origin
 		aliasedapi.Origin.Name,
 		cfg.Description(`Origin is a struct config of a package imported under the name of a parameter of the generated code.`),
-		cfg.DefaultValue(`{}`),
+		cfg.DefaultValue(aliasedapi.Origin.Default),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v value.Point
 			err := json.Unmarshal([]byte(_value), &v)
@@ -192,7 +192,7 @@ func (svc *Intermediate) doFlow(w http.ResponseWriter, r *http.Request) (err err
 
 // Lag is a gauge whose value is a duration.
 func (svc *Intermediate) RecordLag(ctx context.Context, value time.Duration) (err error) { // MARKER: Lag
-	return svc.RecordGauge(ctx, "", float64(value))
+	return svc.RecordGauge(ctx, aliasedapi.Lag.OTelName, float64(value))
 }
 
 // Timeout is a duration config.

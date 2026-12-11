@@ -131,13 +131,13 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DefineConfig(                                                     // MARKER: Greeting
 		helloapi.Greeting.Name,
 		cfg.Description(`Greeting to use.`),
-		cfg.DefaultValue(`Hello`),
+		cfg.DefaultValue(helloapi.Greeting.Default),
 	)
 	svc.DefineConfig( // MARKER: Repeat
 		helloapi.Repeat.Name,
 		cfg.Description(`Repeat indicates how many times to display the greeting.`),
-		cfg.DefaultValue(`1`),
-		cfg.Validation(`int [0,100]`),
+		cfg.DefaultValue(helloapi.Repeat.Default),
+		cfg.Validation(helloapi.Repeat.Validation),
 	)
 
 	return svc

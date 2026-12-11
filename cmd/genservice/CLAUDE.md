@@ -132,16 +132,16 @@ typed constant arithmetic, which a `go/constant` evaluator got wrong (`time.Dura
 anyway, so a bad value fails before the code builds, and `sub.TimeBudget` and `StartTicker` keep their
 `time.Duration` parameters. Nothing at run time reads a `define` var's duration; only generated code uses it.
 
-## Verbatim-embedded strings must not contain a backtick
+## Generated code refers to the define var's values
 
-Several author-supplied strings are projected into the generated `intermediate.go` inside a Go raw string literal: a
-feature's godoc (`sub.Description(`...`)`, `cfg.Description(`...`)`, the metric describe calls), a config's `Default`
-and `Validation`, and an endpoint's `RequiredClaims`. A backtick in any of them closes the raw string early and yields
-uncompilable Go, which surfaces only as an opaque `format.Source` parse error far from the cause. `parseService`
-therefore rejects them up front with a message naming the offending feature. A field can smuggle in a backtick because
-it may be written as a double-quoted literal (``Default: "a`b"``), which `attrString` unquotes to a value the emitter
-then drops into the raw string. The godoc case cannot itself hold a backtick in a raw-string
-comment, but a `//`-line godoc can, so both are checked.
+Generated code reads a feature's values from its `define` var, as `svcapi.X.RequiredClaims`, `.Default`,
+`.Validation` and `.OTelName`, like `.Name`, `.Method` and `.Route`, rather than copying them into Go string literals.
+A value may therefore hold any character, a quote or a backtick included, and the generated code cannot drift from
+`definition.go`. genservice still reads each value, to decide which options to write and for the manifest.
+
+A feature's godoc is not in its var, so it is copied, into a raw string literal (`sub.Description(`...`)`,
+`cfg.Description(`...`)`, the metric describe calls). A backtick in it would close the literal early and surface only
+as an opaque `format.Source` parse error, so `parseService` rejects one with a message naming the feature.
 
 ## Why text/template for the Go files but a hand emitter for YAML
 

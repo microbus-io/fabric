@@ -102,14 +102,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DefineConfig(                                                                // MARKER: MessagesURL
 		claudellmapi.MessagesURL.Name,
 		cfg.Description(`MessagesURL is the URL of the Claude messages endpoint.`),
-		cfg.DefaultValue(`https://api.anthropic.com/v1/messages`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(claudellmapi.MessagesURL.Default),
+		cfg.Validation(claudellmapi.MessagesURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: ModelsURL
 		claudellmapi.ModelsURL.Name,
 		cfg.Description(`ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.`),
-		cfg.DefaultValue(`https://api.anthropic.com/v1/models`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(claudellmapi.ModelsURL.Default),
+		cfg.Validation(claudellmapi.ModelsURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: APIKey
 		claudellmapi.APIKey.Name,

@@ -138,8 +138,8 @@ A fresh client (no If-None-Match) gets the current snapshot back on the first it
 	svc.DefineConfig( // MARKER: MaxWorkers
 		embedderapi.MaxWorkers.Name,
 		cfg.Description(`MaxWorkers caps how many calls into the Python venv may run concurrently.`),
-		cfg.DefaultValue(`2`),
-		cfg.Validation(`int [1,]`),
+		cfg.DefaultValue(embedderapi.MaxWorkers.Default),
+		cfg.Validation(embedderapi.MaxWorkers.Validation),
 	)
 
 	return svc

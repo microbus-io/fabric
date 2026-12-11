@@ -87,7 +87,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		cfg.Description(`Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
 " tls", e.g. "25, 587 tls", offers STARTTLS using the certificates in the working directory, and does not start without
 one. Defaults to 25.`),
-		cfg.DefaultValue(`25`),
+		cfg.DefaultValue(smtpingressapi.Ports.Default),
 		cfg.OnChanged(svc.OnChangedPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := smtpingressapi.PortsStr(_value)
@@ -97,39 +97,39 @@ one. Defaults to 25.`),
 	svc.DefineConfig( // MARKER: Enabled
 		smtpingressapi.Enabled.Name,
 		cfg.Description(`Enabled determines whether the email server is started.`),
-		cfg.DefaultValue(`true`),
-		cfg.Validation(`bool`),
+		cfg.DefaultValue(smtpingressapi.Enabled.Default),
+		cfg.Validation(smtpingressapi.Enabled.Validation),
 		cfg.OnChanged(svc.OnChangedEnabled),
 	)
 	svc.DefineConfig( // MARKER: MaxSize
 		smtpingressapi.MaxSize.Name,
 		cfg.Description(`MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
 to 10 megabytes.`),
-		cfg.DefaultValue(`10`),
-		cfg.Validation(`int [0,1024]`),
+		cfg.DefaultValue(smtpingressapi.MaxSize.Default),
+		cfg.Validation(smtpingressapi.MaxSize.Validation),
 		cfg.OnChanged(svc.OnChangedMaxSize),
 	)
 	svc.DefineConfig( // MARKER: MaxClients
 		smtpingressapi.MaxClients.Name,
 		cfg.Description(`MaxClients controls how many client connections can be opened in parallel, divided evenly among the ports. Defaults
 to 128.`),
-		cfg.DefaultValue(`128`),
-		cfg.Validation(`int [1,1024]`),
+		cfg.DefaultValue(smtpingressapi.MaxClients.Default),
+		cfg.Validation(smtpingressapi.MaxClients.Validation),
 		cfg.OnChanged(svc.OnChangedMaxClients),
 	)
 	svc.DefineConfig( // MARKER: Workers
 		smtpingressapi.Workers.Name,
 		cfg.Description(`Workers controls how many messages are processed at once, across all ports. Defaults to 8.`),
-		cfg.DefaultValue(`8`),
-		cfg.Validation(`int [1,1024]`),
+		cfg.DefaultValue(smtpingressapi.Workers.Default),
+		cfg.Validation(smtpingressapi.Workers.Validation),
 		cfg.OnChanged(svc.OnChangedWorkers),
 	)
 	svc.DefineConfig( // MARKER: MemoryLimit
 		smtpingressapi.MemoryLimit.Name,
 		cfg.Description(`MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
 in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.`),
-		cfg.DefaultValue(`256`),
-		cfg.Validation(`int [1,]`),
+		cfg.DefaultValue(smtpingressapi.MemoryLimit.Default),
+		cfg.Validation(smtpingressapi.MemoryLimit.Validation),
 		cfg.OnChanged(svc.OnChangedMemoryLimit),
 	)
 

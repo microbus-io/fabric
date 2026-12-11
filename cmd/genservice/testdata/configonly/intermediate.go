@@ -63,27 +63,26 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.OnShutdown)
 	svc.SetResFS(resources.FS)
 
-	svc.DescribeHistogram("configonly_reconcile_duration", `ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
+	svc.DescribeHistogram(configonlyapi.ReconcileDuration.OTelName, `ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
 is the only thing in this fixture that requires the time import in the generated recorder.`, []float64{0.1, 0.5, 1, 5}) // MARKER: ReconcileDuration
 	svc.DefineConfig( // MARKER: Threshold
 		configonlyapi.Threshold.Name,
 		cfg.Description(`Threshold is a plain integer config.`),
-		cfg.DefaultValue(`10`),
-		cfg.Validation(`int [0,100]`),
+		cfg.DefaultValue(configonlyapi.Threshold.Default),
+		cfg.Validation(configonlyapi.Threshold.Validation),
 	)
 	svc.DefineConfig( // MARKER: DenyList
 		configonlyapi.DenyList.Name,
 		cfg.Description(`DenyList is a multi-line config default; changes fire OnChangedDenyList.`),
-		cfg.DefaultValue(`/admin
-/.git`),
+		cfg.DefaultValue(configonlyapi.DenyList.Default),
 		cfg.OnChanged(svc.OnChangedDenyList),
 	)
 	svc.DefineConfig( // MARKER: Retry
 		configonlyapi.Retry.Name,
 		cfg.Description(`Retry is a structured (JSON) config whose value carrier is a struct, exercising the json getter/setter
 and the qualification of the value type into the service package.`),
-		cfg.DefaultValue(`{"maxRetries":3,"backoff":"1s"}`),
-		cfg.Validation(`json`),
+		cfg.DefaultValue(configonlyapi.Retry.Default),
+		cfg.Validation(configonlyapi.Retry.Validation),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			var v configonlyapi.RetryPolicy
 			err := json.Unmarshal([]byte(_value), &v)
@@ -100,7 +99,7 @@ and the qualification of the value type into the service package.`),
 // ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
 // is the only thing in this fixture that requires the time import in the generated recorder.
 func (svc *Intermediate) RecordReconcileDuration(ctx context.Context, value time.Duration) (err error) { // MARKER: ReconcileDuration
-	return svc.RecordHistogram(ctx, "configonly_reconcile_duration", float64(value))
+	return svc.RecordHistogram(ctx, configonlyapi.ReconcileDuration.OTelName, float64(value))
 }
 
 // Threshold is a plain integer config.

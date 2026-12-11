@@ -90,15 +90,15 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DefineConfig( // MARKER: TimeBudget
 		httpingressapi.TimeBudget.Name,
 		cfg.Description(`TimeBudget specifies the timeout for handling a request, after it has been read.`),
-		cfg.DefaultValue(`20s`),
-		cfg.Validation(`dur [1s,15m]`),
+		cfg.DefaultValue(httpingressapi.TimeBudget.Default),
+		cfg.Validation(httpingressapi.TimeBudget.Validation),
 	)
 	svc.DefineConfig( // MARKER: Ports
 		httpingressapi.Ports.Name,
 		cfg.Description(`Ports is a comma-separated list of HTTP ports on which to listen for requests, each a plain number listed once. A port
 followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certificates in the working directory, and does
 not start without one; a port without it is plain HTTP. Port 80 is always plaintext.`),
-		cfg.DefaultValue(`8080`),
+		cfg.DefaultValue(httpingressapi.Ports.Default),
 		cfg.OnChanged(svc.OnChangedPorts),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := httpingressapi.PortsStr(_value)
@@ -109,8 +109,8 @@ not start without one; a port without it is plain HTTP. Port 80 is always plaint
 		httpingressapi.RequestMemoryLimit.Name,
 		cfg.Description(`RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
 the requests being read, since forwarding a body copies it once more.`),
-		cfg.DefaultValue(`4096`),
-		cfg.Validation(`int [1,]`),
+		cfg.DefaultValue(httpingressapi.RequestMemoryLimit.Default),
+		cfg.Validation(httpingressapi.RequestMemoryLimit.Validation),
 	)
 	svc.DefineConfig( // MARKER: AllowedOrigins
 		httpingressapi.AllowedOrigins.Name,
@@ -204,23 +204,23 @@ deployment this config is ignored and every port except :666 and :888 is reachab
 	svc.DefineConfig( // MARKER: ReadTimeout
 		httpingressapi.ReadTimeout.Name,
 		cfg.Description(`ReadTimeout specifies the timeout for fully reading a request.`),
-		cfg.DefaultValue(`5m`),
-		cfg.Validation(`dur [1s,]`),
+		cfg.DefaultValue(httpingressapi.ReadTimeout.Default),
+		cfg.Validation(httpingressapi.ReadTimeout.Validation),
 		cfg.OnChanged(svc.OnChangedReadTimeout),
 	)
 	svc.DefineConfig( // MARKER: WriteTimeout
 		httpingressapi.WriteTimeout.Name,
 		cfg.Description(`WriteTimeout specifies the timeout for fully writing the response to a request. It runs from before the body of the
 request is read, so it should be at least the ReadTimeout plus the longest time budget of any route.`),
-		cfg.DefaultValue(`5m20s`),
-		cfg.Validation(`dur [1s,]`),
+		cfg.DefaultValue(httpingressapi.WriteTimeout.Default),
+		cfg.Validation(httpingressapi.WriteTimeout.Validation),
 		cfg.OnChanged(svc.OnChangedWriteTimeout),
 	)
 	svc.DefineConfig( // MARKER: ReadHeaderTimeout
 		httpingressapi.ReadHeaderTimeout.Name,
 		cfg.Description(`ReadHeaderTimeout specifies the timeout for fully reading the header of a request.`),
-		cfg.DefaultValue(`20s`),
-		cfg.Validation(`dur [1s,]`),
+		cfg.DefaultValue(httpingressapi.ReadHeaderTimeout.Default),
+		cfg.Validation(httpingressapi.ReadHeaderTimeout.Validation),
 		cfg.OnChanged(svc.OnChangedReadHeaderTimeout),
 	)
 	svc.DefineConfig( // MARKER: BlockedPaths
@@ -229,63 +229,7 @@ request is read, so it should be at least the ReadTimeout plus the longest time 
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
 /.git/*.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.`),
-		cfg.DefaultValue(`/geoserver
-/console/
-/.env
-/.amazon_aws
-/solr/admin/info/system
-/remote/login
-/Autodiscover/Autodiscover.xml
-/autodiscover/autodiscover.json
-/api/v2/static/not.found
-/api/sonicos/tfa
-/_ignition/execute-solution
-/admin.html
-/auth.html
-/auth1.html
-/readme.txt
-/__Additional
-/Portal0000.htm
-/docs/cplugError.html/
-/CSS/Miniweb.css
-/.git/*
-/cgi-bin/*
-/actuator/gateway/routes
-/actuator/health
-/Public/home/js/check.js
-/mifs/.;/services/LogService
-/dns-query
-/ecp/Current/exporttool/microsoft.exchange.ediscovery.exporttool.application
-/owa/auth/x.js
-/static/admin/javascript/hetong.js
-/sslvpnLogin.html
-/vpn/index.html
-/wsman
-/geoserver/web
-/remote/logincheck
-/epa/scripts/win/nsepa_setup.exe
-/.well-known/security.txt
-/cf_scripts/scripts/ajax/ckeditor/ckeditor.js
-/Temporary_Listen_Addresses/
-/manager/html
-/logon/LogonPoint/*
-/catalog-portal/ui/oauth/verify
-/error_log/.git/HEAD
-/containers/json
-/hello.world
-*.cfm
-*.asp
-*.aspx
-*.cgi
-*.jsa
-*.jsp
-*.shtml
-*.php
-*.jhtml
-*.mwsl
-*.dll
-*.esp
-*.exe`),
+		cfg.DefaultValue(httpingressapi.BlockedPaths.Default),
 		cfg.OnChanged(svc.OnChangedBlockedPaths),
 	)
 

@@ -114,19 +114,19 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Description(`AltHostFn registers on a non-own host via the //host form.`),
 		sub.Function(kitchenapi.AltHostFnIn{}, kitchenapi.AltHostFnOut{}),
 	)
-	weirdapi.NewHook(svc).OnSomething(svc.OnSomething)                                                                                             // MARKER: OnSomething
-	svc.DescribeCounter("kitchen_requests_total", `RequestsTotal counts requests handled by the kitchen fixture, labelled by status.`)             // MARKER: RequestsTotal
-	svc.DescribeGauge("kitchen_queue_depth", `QueueDepth records the current depth of the kitchen queue.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
-	svc.DescribeHistogram("kitchen_latency_seconds", `LatencySeconds records request latency in seconds.`, []float64{0.01, 0.05, 0.1, 0.5, 1, 5})  // MARKER: LatencySeconds
-	svc.DefineConfig(                                                                                                                              // MARKER: ApiKey
+	weirdapi.NewHook(svc).OnSomething(svc.OnSomething)                                                                                                      // MARKER: OnSomething
+	svc.DescribeCounter(kitchenapi.RequestsTotal.OTelName, `RequestsTotal counts requests handled by the kitchen fixture, labelled by status.`)             // MARKER: RequestsTotal
+	svc.DescribeGauge(kitchenapi.QueueDepth.OTelName, `QueueDepth records the current depth of the kitchen queue.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
+	svc.DescribeHistogram(kitchenapi.LatencySeconds.OTelName, `LatencySeconds records request latency in seconds.`, []float64{0.01, 0.05, 0.1, 0.5, 1, 5})  // MARKER: LatencySeconds
+	svc.DefineConfig(                                                                                                                                       // MARKER: ApiKey
 		kitchenapi.ApiKey.Name,
 		cfg.Description(`ApiKey is a plain (non-secret) identifier used by the kitchen fixture.`),
 	)
 	svc.DefineConfig( // MARKER: Threshold
 		kitchenapi.Threshold.Name,
 		cfg.Description(`Threshold caps the kitchen fixture's in-flight requests.`),
-		cfg.DefaultValue(`10`),
-		cfg.Validation(`int [1,]`),
+		cfg.DefaultValue(kitchenapi.Threshold.Default),
+		cfg.Validation(kitchenapi.Threshold.Validation),
 		cfg.OnChanged(svc.OnChangedThreshold),
 	)
 
@@ -191,19 +191,19 @@ func (svc *Intermediate) doAltHostFn(w http.ResponseWriter, r *http.Request) (er
 
 // RequestsTotal counts requests handled by the kitchen fixture, labelled by status.
 func (svc *Intermediate) IncrementRequestsTotal(ctx context.Context, value int, status string) (err error) { // MARKER: RequestsTotal
-	return svc.IncrementCounter(ctx, "kitchen_requests_total", float64(value),
+	return svc.IncrementCounter(ctx, kitchenapi.RequestsTotal.OTelName, float64(value),
 		"status", status,
 	)
 }
 
 // QueueDepth records the current depth of the kitchen queue.
 func (svc *Intermediate) RecordQueueDepth(ctx context.Context, value int) (err error) { // MARKER: QueueDepth
-	return svc.RecordGauge(ctx, "kitchen_queue_depth", float64(value))
+	return svc.RecordGauge(ctx, kitchenapi.QueueDepth.OTelName, float64(value))
 }
 
 // LatencySeconds records request latency in seconds.
 func (svc *Intermediate) RecordLatencySeconds(ctx context.Context, value float64) (err error) { // MARKER: LatencySeconds
-	return svc.RecordHistogram(ctx, "kitchen_latency_seconds", value)
+	return svc.RecordHistogram(ctx, kitchenapi.LatencySeconds.OTelName, value)
 }
 
 // ApiKey is a plain (non-secret) identifier used by the kitchen fixture.

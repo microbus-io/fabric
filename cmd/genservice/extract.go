@@ -162,19 +162,10 @@ func parseService(dir string) (*service, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A feature's godoc, and a config's Default value, are each embedded verbatim into a Go raw string
-	// literal (sub.Description(`...`), cfg.Description(`...`), cfg.DefaultValue(`...`), the metric describe
-	// calls) in the generated intermediate.go. A backtick in either closes that raw string early and
-	// yields uncompilable Go, surfacing only as an opaque gofmt parse error. Reject it here with an
-	// actionable message instead.
+	// A feature's godoc is copied into a raw string literal in the generated code
 	for _, ft := range svc.features {
 		if strings.Contains(ft.doc, "`") {
 			return nil, fmt.Errorf("godoc for %s must not contain backticks: the description is embedded into a Go raw string literal in the generated code; rephrase without backticks", ft.name)
-		}
-		for _, field := range []string{"Default", "Validation", "RequiredClaims"} {
-			if strings.Contains(attrString(ft.attrs, field), "`") {
-				return nil, fmt.Errorf("%s field of %s must not contain backticks: it is embedded into a Go raw string literal in the generated code; rephrase without backticks", field, ft.name)
-			}
 		}
 		err := validateAttrs(svc, ft)
 		if err != nil {
@@ -392,8 +383,7 @@ func validateAttrs(svc *service, ft feature) error {
 		}
 	}
 	carrier := carrierTypeName(ft.attrs["Value"])
-	_, predeclared := types.Universe.Lookup(carrier).(*types.TypeName)
-	if ft.kind == "Config" && predeclared && carrier != "string" && carrier != "int" && carrier != "float64" && carrier != "bool" {
+	if ft.kind == "Config" && isPredeclaredType(carrier) && carrier != "string" && carrier != "int" && carrier != "float64" && carrier != "bool" {
 		return fmt.Errorf("Value field of %s is %s, which a config does not carry: use string, int, float64, bool or time.Duration, or a type of this api package", ft.name, carrier)
 	}
 	if routableKinds[ft.kind] {
@@ -428,11 +418,10 @@ func validateAttrs(svc *service, ft feature) error {
 	return nil
 }
 
-// predeclaredTypes are the names of Go's predeclared types.
-var predeclaredTypes = map[string]bool{
-	"any": true, "bool": true, "byte": true, "complex64": true, "complex128": true, "error": true, "float32": true,
-	"float64": true, "int": true, "int8": true, "int16": true, "int32": true, "int64": true, "rune": true,
-	"string": true, "uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true, "uintptr": true,
+// isPredeclaredType returns whether name is one of Go's predeclared types, such as int or error.
+func isPredeclaredType(name string) bool {
+	_, ok := types.Universe.Lookup(name).(*types.TypeName)
+	return ok
 }
 
 // validateConversion rejects a Value written as a call that does not convert to a type genservice can write in
@@ -458,7 +447,7 @@ func validateConversion(svc *service, feature string, e ast.Expr) error {
 		return fmt.Errorf("Value field of %s is %s, a pointer: write a zero value of the type itself, such as %s{}", feature, exprSource(svc.fset, e), exprString(t.X))
 	case *ast.Ident:
 		_, declared := svc.nonStructs[t.Name]
-		if !predeclaredTypes[t.Name] && svc.structs[t.Name] == nil && !declared {
+		if !isPredeclaredType(t.Name) && svc.structs[t.Name] == nil && !declared {
 			return fmt.Errorf("Value field of %s is %s, a call to %s rather than a conversion to a type: write a zero value of the type, such as int(0) or MyStruct{}", feature, exprSource(svc.fset, e), t.Name)
 		}
 	}
@@ -683,9 +672,10 @@ func collectFeatures(svc *service, f *ast.File, file *fileImports) {
 			}
 			ft := feature{name: vs.Names[0].Name, kind: sel.Sel.Name, attrs: attrsOf(cl), file: file}
 			ft.doc = cleanDoc(vs.Doc, gen.Doc)
-			ft.in, ft.out = inOutOf(cl)
+			ft.in = carrierName(ft.attrs["In"])
+			ft.out = carrierName(ft.attrs["Out"])
 			if ft.kind == "InboundEvent" {
-				ft.srcPkg, ft.srcEvent = sourceOf(cl)
+				ft.srcPkg, ft.srcEvent = sourceOf(ft.attrs["Source"])
 			}
 			svc.features = append(svc.features, ft)
 		}
@@ -709,56 +699,27 @@ func attrsOf(cl *ast.CompositeLit) map[string]ast.Expr {
 	return out
 }
 
-// inOutOf returns the In and Out struct type names from a define.* composite literal.
-func inOutOf(cl *ast.CompositeLit) (in, out string) {
-	for _, elt := range cl.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		if key.Name != "In" && key.Name != "Out" {
-			continue
-		}
-		name := ""
-		if vcl, ok := kv.Value.(*ast.CompositeLit); ok {
-			name = exprString(vcl.Type)
-		}
-		if key.Name == "In" {
-			in = name
-		} else {
-			out = name
-		}
+// carrierName returns the type name of an In or Out carrier written as a composite literal, such as FooIn{}, or "".
+func carrierName(e ast.Expr) string {
+	cl, ok := e.(*ast.CompositeLit)
+	if !ok {
+		return ""
 	}
-	return in, out
+	return exprString(cl.Type)
 }
 
 // sourceOf returns the package alias and event name of an InboundEvent's Source (e.g. for
 // Source: eventsourceapi.OnRegistered it returns "eventsourceapi", "OnRegistered").
-func sourceOf(cl *ast.CompositeLit) (pkg, name string) {
-	for _, elt := range cl.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok || key.Name != "Source" {
-			continue
-		}
-		sel, ok := kv.Value.(*ast.SelectorExpr)
-		if !ok {
-			continue
-		}
-		x, ok := sel.X.(*ast.Ident)
-		if !ok {
-			continue
-		}
-		return x.Name, sel.Sel.Name
+func sourceOf(e ast.Expr) (pkg, name string) {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return "", ""
 	}
-	return "", ""
+	x, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return "", ""
+	}
+	return x.Name, sel.Sel.Name
 }
 
 // fieldsOf returns the fields of the named struct, or nil if the name is empty or the struct has none.
@@ -969,17 +930,6 @@ func isIdentCont(c byte) bool {
 	return isIdentStart(c) || (c >= '0' && c <= '9')
 }
 
-// builtinTypes are the bare identifiers qualifyTypes must not prefix with a package alias.
-var builtinTypes = map[string]bool{
-	"bool": true, "byte": true, "complex64": true, "complex128": true,
-	"error": true, "float32": true, "float64": true,
-	"int": true, "int8": true, "int16": true, "int32": true, "int64": true,
-	"rune": true, "string": true,
-	"uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true, "uintptr": true,
-	"any": true, "true": true, "false": true, "nil": true,
-	"map": true, "chan": true, "func": true, "interface": true, "struct": true,
-}
-
 // qualifyTypes prefixes bare type identifiers in a Go type expression with the package alias, leaving
 // builtins, already-qualified selectors, and keywords alone. In/Out struct fields are declared inside
 // the api package; rendered into the service package (intermediate.go, mock.go) a bare domain type like
@@ -1004,7 +954,7 @@ func qualifyTypes(typ, apiPkg string) string {
 		ident := typ[i:j]
 		precededByDot := i > 0 && typ[i-1] == '.'
 		followedByDot := j < len(typ) && typ[j] == '.'
-		if precededByDot || followedByDot || builtinTypes[ident] {
+		if precededByDot || followedByDot || types.Universe.Lookup(ident) != nil || token.IsKeyword(ident) {
 			sb.WriteString(ident)
 		} else {
 			sb.WriteString(apiPkg)

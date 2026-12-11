@@ -5,7 +5,7 @@ general:
   hostname: svc.example
   description: The svc microservice is a fixture exercising every feature kind for code generation.
   package: github.com/microbus-io/fabric/cmd/genservice/testdata/svc
-  modifiedAt: "2026-12-09T00:11:19Z"
+  modifiedAt: "2099-01-01T00:00:00Z"
 
 configs:
   APIKey:
@@ -121,10 +121,10 @@ webs:
     method: GET
     route: /status
   Upload:
-    description: Upload accepts a file upload (POST -> 3-arg web client, with body).
+    description: Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick and quotes.
     method: POST
     route: /upload
-    requiredClaims: roles.admin
+    requiredClaims: roles.admin || nick=="a`b"
 
 inboundEvents:
   OnSrcEvent:

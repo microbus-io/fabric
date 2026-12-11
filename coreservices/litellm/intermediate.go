@@ -102,14 +102,14 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.DefineConfig(                                                              // MARKER: ResponsesURL
 		litellmapi.ResponsesURL.Name,
 		cfg.Description(`ResponsesURL is the URL of the LiteLLM proxy responses endpoint.`),
-		cfg.DefaultValue(`http://localhost:4000/v1/responses`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(litellmapi.ResponsesURL.Default),
+		cfg.Validation(litellmapi.ResponsesURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: ModelsURL
 		litellmapi.ModelsURL.Name,
 		cfg.Description(`ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.`),
-		cfg.DefaultValue(`http://localhost:4000/v1/models`),
-		cfg.Validation(`url`),
+		cfg.DefaultValue(litellmapi.ModelsURL.Default),
+		cfg.Validation(litellmapi.ModelsURL.Validation),
 	)
 	svc.DefineConfig( // MARKER: APIKey
 		litellmapi.APIKey.Name,
