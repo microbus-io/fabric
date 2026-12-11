@@ -743,12 +743,6 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 			trc.Timestamp(handlerStartTime), // Backdate
 		)
 	}
-	spanEnded := false
-	defer func() {
-		if !spanEnded {
-			span.End()
-		}
-	}()
 
 	// Prepare the context with a timeout set to the time budget reduced by a network hop
 	ctx = frame.ContextWithClonedFrameOf(ctx, httpReq.Header)
@@ -844,6 +838,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 		}
 		err = encoder.Encode(serializedErr)
 		if err != nil {
+			span.End()
 			return errors.Trace(err)
 		}
 	}
@@ -900,8 +895,8 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	if handlerErr == nil {
 		span.SetOK(httpResponse.StatusCode)
 	}
+	// The span ends before the response is sent, so that it measures the handling
 	span.End()
-	spanEnded = true
 
 	if c.seams.Enabled() && c.seams.IsFault(faultDropResponse(s.Name)) {
 		return nil

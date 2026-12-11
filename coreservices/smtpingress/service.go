@@ -38,7 +38,7 @@ import (
 const (
 	// connTimeout bounds each read and write of a connection.
 	connTimeout = 30 * time.Second
-	// maxRecipients is the most recipients a message may have, the limit of RFC 5321 that go-guerrilla enforced.
+	// maxRecipients is the most recipients a message may have, the minimum that RFC 5321 asks a server to accept.
 	maxRecipients = 100
 )
 
@@ -309,7 +309,8 @@ func (svc *Service) OnChangedEnabled(ctx context.Context) (err error) { // MARKE
 /*
 OnChangedMaxSize is called when the MaxSize config property changes.
 
-MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.
+MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
+to 10 megabytes.
 */
 func (svc *Service) OnChangedMaxSize(ctx context.Context) (err error) { // MARKER: MaxSize
 	err = svc.restartServer(ctx)
@@ -330,7 +331,7 @@ func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MA
 /*
 OnChangedWorkers is called when the Workers config property changes.
 
-Workers controls how many workers process incoming mail. Defaults to 8.
+Workers controls how many messages are processed at once, across all ports. Defaults to 8.
 */
 func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
 	err = svc.restartServer(ctx)

@@ -115,6 +115,18 @@ func browserOrigin(origin string) string {
 	return scheme + "://" + host
 }
 
+// originSet returns the origins of a comma-separated list, as a browser writes them.
+func originSet(list string) map[string]bool {
+	origins := map[string]bool{}
+	for origin := range strings.SplitSeq(list, ",") {
+		origin = strings.TrimSpace(origin)
+		if origin != "" {
+			origins[browserOrigin(origin)] = true
+		}
+	}
+	return origins
+}
+
 // corsAllowedOrigin is the callback of the CORS middleware. It admits the origins listed in AllowedCredentialedOrigins
 // and AllowedUncredentialedOrigins. It passes a page's own origin through with no CORS headers when an origin list is
 // set, and every origin when none is.

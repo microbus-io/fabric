@@ -78,8 +78,21 @@ if bodyReader, ok := r.Body.(*httpx.BodyReader); ok {
 The bytes are shared and read-only. A middleware that transforms the body writes the result to a buffer of its own, and
 one that drops part of it takes a slice of the bytes, and either puts the result in `r.Body` in a new
 `httpx.BodyReader`. Bounding the body is `RequestBody`'s job, so a middleware after it that replaces the body bounds
-what it puts there. A middleware that transforms the body as it streams, such as one that decompresses it, goes before
-`RequestBody` instead, so that the limit counts the bytes it produces.
+what it puts there. A middleware that transforms the body as it streams goes before `RequestBody` instead, so that the
+limit counts the bytes it produces. Decompressing is not one to add: a few megabytes of gzip can decode to fill the
+memory shared by the requests in flight, so the ingress refuses compressed bodies instead (the ingress's notes, "The
+body is read before the time budget starts").
+
+### `ErrorPrinter` keeps the headers that middleware set
+
+`ErrorPrinter` gives the rest of the chain a recorder, and when the chain returns an error it writes the error in place
+of whatever the recorder holds. It keeps the recorder's headers, so that what a middleware set reaches the client with
+the error: `Cors`'s `Access-Control-Allow-Origin`, without which a page on another origin cannot read the error at all,
+a `415`'s `Accept-Encoding`, or a project's `Retry-After`, `WWW-Authenticate` and security headers. It drops only the
+headers that describe a body (`bodyHeaders`), which the error replaces, by an explicit list rather than a `Content-`
+prefix, which would also drop `Content-Security-Policy`. Nothing internal leaks: `InternalHeaders`, right after it,
+removes the `Microbus-` headers from the response, and a downstream microservice's error carries no headers across the
+bus. An allowlist of headers to keep would miss those of a project's own middleware.
 
 ### `Compress` picks a coding by its quality
 

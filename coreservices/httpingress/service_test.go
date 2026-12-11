@@ -2571,7 +2571,7 @@ func TestHTTPIngress_OnChangedAllowedHosts(t *testing.T) { // MARKER: AllowedHos
 		assert.Equal(http.StatusMisdirectedRequest, send("GET", "a*b.example"))
 
 		// The active policy is the one a restart would build from the same value
-		fresh, _ := parseAllowedHosts(svc.AllowedHosts(), svc.Deployment())
+		fresh, _, _ := parseAllowedHosts(svc.AllowedHosts(), svc.Deployment())
 		assert.Equal(fresh, svc.allowedHosts.Load())
 	})
 }

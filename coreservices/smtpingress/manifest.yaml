@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-11T03:02:25Z"
+  modifiedAt: "2026-12-11T03:27:24Z"
 
 configs:
   Ports:
@@ -38,7 +38,9 @@ configs:
     callback: true
   MaxSize:
     signature: MaxSize() (value int)
-    description: MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.
+    description: |-
+      MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
+      to 10 megabytes.
     validation: int [0,1024]
     default: 10
     callback: true
@@ -52,7 +54,7 @@ configs:
     callback: true
   Workers:
     signature: Workers() (value int)
-    description: Workers controls how many workers process incoming mail. Defaults to 8.
+    description: Workers controls how many messages are processed at once, across all ports. Defaults to 8.
     validation: int [1,1024]
     default: 8
     callback: true

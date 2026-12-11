@@ -33,7 +33,8 @@ func TestHttpingress_ParseAllowedHosts(t *testing.T) {
 	assert := testarossa.For(t)
 
 	// Empty serves localhost and *.localhost in LOCAL
-	policy, skipped := parseAllowedHosts("", connector.LOCAL)
+	policy, skipped, err := parseAllowedHosts("", connector.LOCAL)
+	assert.NoError(err)
 	assert.Len(skipped, 0)
 	assert.True(policy.allows("localhost"))
 	assert.True(policy.allows("app.localhost"))
@@ -41,21 +42,23 @@ func TestHttpingress_ParseAllowedHosts(t *testing.T) {
 	assert.False(policy.allows("localhost.evil.example"))
 
 	// Empty serves any hostname in TESTING
-	policy, skipped = parseAllowedHosts(" , ", connector.TESTING)
+	policy, skipped, err = parseAllowedHosts(" , ", connector.TESTING)
 	assert.Len(skipped, 0)
 	assert.True(policy.allows("localhost"))
 	assert.True(policy.allows("evil.example"))
 
 	// Empty serves no hostname in LAB and PROD, where the value is required
 	for _, deployment := range []string{connector.LAB, connector.PROD} {
-		policy, skipped = parseAllowedHosts(" , ", deployment)
+		policy, skipped, err = parseAllowedHosts(" , ", deployment)
+		assert.Error(err, deployment)
 		assert.Len(skipped, 0, deployment)
 		assert.False(policy.allows("localhost"), deployment)
 		assert.False(policy.allows("app.example"), deployment)
 	}
 
 	// Named, wildcard and IP entries
-	policy, skipped = parseAllowedHosts("App.Example., *.tenants.example, 10.0.0.5, [::1], ::2", connector.PROD)
+	policy, skipped, err = parseAllowedHosts("App.Example., *.tenants.example, 10.0.0.5, [::1], ::2", connector.PROD)
+	assert.NoError(err)
 	assert.Len(skipped, 0)
 	assert.True(policy.allows("app.example"))
 	assert.True(policy.allows("a.tenants.example"))
@@ -65,13 +68,13 @@ func TestHttpingress_ParseAllowedHosts(t *testing.T) {
 	assert.False(policy.allows("evil.example"))
 
 	// The * entry alongside names
-	policy, skipped = parseAllowedHosts("app.example, *", connector.PROD)
+	policy, skipped, err = parseAllowedHosts("app.example, *", connector.PROD)
 	assert.Len(skipped, 0)
 	assert.True(policy.allows("app.example"))
 	assert.True(policy.allows("evil.example"))
 
 	// A scheme, port or path is ignored
-	policy, skipped = parseAllowedHosts(
+	policy, skipped, err = parseAllowedHosts(
 		"https://app.example, one.example:443, two.example/path, HTTP://Three.Example:8080/x?y=1, "+
 			"https://*.w.example:443",
 		connector.PROD,
@@ -86,33 +89,34 @@ func TestHttpingress_ParseAllowedHosts(t *testing.T) {
 		"a*b.example", "*.", "*.*.example", "app..example", ".app.example", "user@app.example",
 		"https://user:pass@app.example", "user:pass@app.example:443", "[*]", "[*]:443", "[app.example]",
 	}
-	policy, skipped = parseAllowedHosts("app.example, "+strings.Join(bad, ", "), connector.PROD)
+	policy, skipped, err = parseAllowedHosts("app.example, "+strings.Join(bad, ", "), connector.PROD)
 	assert.Equal(bad, skipped)
 	assert.True(policy.allows("app.example"))
 	assert.False(policy.allows("evil.example"))
 
 	// A :// that does not follow a scheme is part of the path, not a scheme separator
-	policy, skipped = parseAllowedHosts("two.example/x?to=https://evil.example", connector.PROD)
+	policy, skipped, err = parseAllowedHosts("two.example/x?to=https://evil.example", connector.PROD)
 	assert.Len(skipped, 0)
 	assert.True(policy.allows("two.example"))
 	assert.False(policy.allows("evil.example"))
 
 	// Entries separated by whitespace, as a list pasted one per line
-	policy, skipped = parseAllowedHosts("app.example\n*.tenants.example\tthree.example", connector.PROD)
+	policy, skipped, err = parseAllowedHosts("app.example\n*.tenants.example\tthree.example", connector.PROD)
 	assert.Len(skipped, 0)
 	assert.True(policy.allows("app.example"))
 	assert.True(policy.allows("a.tenants.example"))
 	assert.True(policy.allows("three.example"))
 
 	// A value whose every entry is skipped allows no hostname
-	policy, skipped = parseAllowedHosts("a*b.example", connector.PROD)
+	policy, skipped, err = parseAllowedHosts("a*b.example", connector.PROD)
+	assert.Error(err)
 	assert.Equal([]string{"a*b.example"}, skipped)
 	assert.False(policy.allows("a*b.example"))
 	assert.False(policy.allows("evil.example"))
 
 	// IP addresses are allowed whatever the list
 	svc := NewService()
-	policy, _ = parseAllowedHosts("app.example", connector.PROD)
+	policy, _, _ = parseAllowedHosts("app.example", connector.PROD)
 	svc.allowedHosts.Store(policy)
 	assert.True(svc.hostAllowed("10.0.0.5:8080"))
 	assert.True(svc.hostAllowed("[::1]:8080"))
@@ -124,7 +128,7 @@ func TestHttpingress_ParseAllowedHosts(t *testing.T) {
 
 	// An empty value applied by a live change in PROD serves no hostname, only IP addresses
 	prod := NewService()
-	err := prod.SetDeployment(connector.PROD)
+	err = prod.SetDeployment(connector.PROD)
 	assert.NoError(err)
 	err = prod.OnChangedAllowedHosts(t.Context())
 	assert.NoError(err)
@@ -135,6 +139,10 @@ func TestHttpingress_ParseAllowedHosts(t *testing.T) {
 func TestHttpingress_RequireAllowedHosts(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
+	requireAllowedHosts := func(value string, deployment string) error {
+		_, _, err := parseAllowedHosts(value, deployment)
+		return err
+	}
 
 	// Not required in LOCAL and TESTING
 	assert.NoError(requireAllowedHosts("", connector.LOCAL))

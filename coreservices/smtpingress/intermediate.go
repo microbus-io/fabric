@@ -103,7 +103,8 @@ one. Defaults to 25.`),
 	)
 	svc.DefineConfig( // MARKER: MaxSize
 		smtpingressapi.MaxSize.Name,
-		cfg.Description(`MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.`),
+		cfg.Description(`MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
+to 10 megabytes.`),
 		cfg.DefaultValue(`10`),
 		cfg.Validation(`int [0,1024]`),
 		cfg.OnChanged(svc.OnChangedMaxSize),
@@ -118,7 +119,7 @@ to 128.`),
 	)
 	svc.DefineConfig( // MARKER: Workers
 		smtpingressapi.Workers.Name,
-		cfg.Description(`Workers controls how many workers process incoming mail. Defaults to 8.`),
+		cfg.Description(`Workers controls how many messages are processed at once, across all ports. Defaults to 8.`),
 		cfg.DefaultValue(`8`),
 		cfg.Validation(`int [1,1024]`),
 		cfg.OnChanged(svc.OnChangedWorkers),
@@ -159,7 +160,8 @@ func (svc *Intermediate) SetEnabled(value bool) (err error) { // MARKER: Enabled
 	return svc.SetConfig(smtpingressapi.Enabled.Name, strconv.FormatBool(value))
 }
 
-// MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.
+// MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
+// to 10 megabytes.
 func (svc *Intermediate) MaxSize() (value int) { // MARKER: MaxSize
 	_val := svc.Config(smtpingressapi.MaxSize.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -184,7 +186,7 @@ func (svc *Intermediate) SetMaxClients(value int) (err error) { // MARKER: MaxCl
 	return svc.SetConfig(smtpingressapi.MaxClients.Name, strconv.Itoa(value))
 }
 
-// Workers controls how many workers process incoming mail. Defaults to 8.
+// Workers controls how many messages are processed at once, across all ports. Defaults to 8.
 func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
 	_val := svc.Config(smtpingressapi.Workers.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

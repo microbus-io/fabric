@@ -424,7 +424,7 @@ log shippers. A project that receives them exempts their routes by replacing `Re
 `Expect: 100-continue` is not told to send it. A request without a body passes whatever its `Content-Encoding`, since
 there is nothing to decode. The message is fixed rather than naming the coding, as `ErrorPrinter` shows a `4xx`'s
 message in every deployment and the coding is the client's text. The `415` sets `Accept-Encoding: identity`, as RFC
-9110 suggests for an unsupported coding, but `ErrorPrinter` drops it until it keeps the headers that middleware set.
+9110 suggests for an unsupported coding.
 
 Decoding the body at the ingress instead, in a middleware before `RequestBody`, was built and removed. A few megabytes
 of gzip could decode to fill the memory shared by the requests in flight, so that every other body was refused until it

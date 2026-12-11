@@ -89,3 +89,38 @@ func TestErrorPrinter_Redact(t *testing.T) {
 	assert.Equal("secret_cause", printed["faultCode"])
 	assert.Equal(2.0, printed["hop"])
 }
+
+func TestErrorPrinter_KeepsHeaders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	w := httpx.NewResponseRecorder()
+	r, _ := http.NewRequest("GET", "/", nil)
+	mw := ErrorPrinter(func() bool { return true })
+	err := mw(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Header().Set("Access-Control-Allow-Origin", "https://app.example")
+		w.Header().Set("Vary", "Origin")
+		w.Header().Set("Retry-After", "30")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Length", "12")
+		w.Header().Set("ETag", `"abc"`)
+		w.Header().Set("Cache-Control", "max-age=3600")
+		return errors.New("busy", http.StatusServiceUnavailable)
+	})(w, r)
+	assert.NoError(err)
+	res := w.Result()
+	assert.Equal(http.StatusServiceUnavailable, res.StatusCode)
+
+	// The headers that middleware set are kept
+	assert.Equal("https://app.example", res.Header.Get("Access-Control-Allow-Origin"))
+	assert.Equal("Origin", res.Header.Get("Vary"))
+	assert.Equal("30", res.Header.Get("Retry-After"))
+	assert.Equal("default-src 'none'", res.Header.Get("Content-Security-Policy"))
+
+	// Those that describe the body are replaced
+	assert.Equal("application/json", res.Header.Get("Content-Type"))
+	assert.Equal("no-cache, no-store, max-age=0", res.Header.Get("Cache-Control"))
+	assert.Equal("", res.Header.Get("ETag"))
+	assert.NotEqual("12", res.Header.Get("Content-Length"))
+}

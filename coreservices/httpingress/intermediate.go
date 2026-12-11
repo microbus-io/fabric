@@ -107,7 +107,8 @@ not start without one; a port without it is plain HTTP. Port 80 is always plaint
 	)
 	svc.DefineConfig( // MARKER: RequestMemoryLimit
 		httpingressapi.RequestMemoryLimit.Name,
-		cfg.Description(`RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes.`),
+		cfg.Description(`RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
+the requests being read, since forwarding a body copies it once more.`),
 		cfg.DefaultValue(`4096`),
 		cfg.Validation(`int [1,]`),
 	)
@@ -132,12 +133,8 @@ A listed origin is reflected in Access-Control-Allow-Origin along with Access-Co
 permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
 The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
 sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
-When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-need.`),
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+When either list is set, an origin that neither names is refused, except a page's own.`),
 		cfg.OnChanged(svc.OnChangedAllowedCredentialedOrigins),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := httpingressapi.AllowedCredentialedOriginsStr(_value)
@@ -148,14 +145,10 @@ need.`),
 		httpingressapi.AllowedUncredentialedOrigins.Name,
 		cfg.Description(`AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. The browser blocks credentials for these origins, which is the
-correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
-When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-need.`),
+all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API. An
+origin listed in AllowedCredentialedOrigins takes precedence.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+When either list is set, an origin that neither names is refused, except a page's own.`),
 		cfg.OnChanged(svc.OnChangedAllowedUncredentialedOrigins),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := httpingressapi.AllowedUncredentialedOriginsStr(_value)
@@ -233,7 +226,8 @@ request is read, so it should be at least the ReadTimeout plus the longest time 
 	svc.DefineConfig( // MARKER: BlockedPaths
 		httpingressapi.BlockedPaths.Name,
 		cfg.Description(`A newline-separated list of paths or extensions to block with a 404.
-Paths should not include any arguments and are matched exactly.
+Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
+/.git/*.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.`),
 		cfg.DefaultValue(`/geoserver
 /console/
@@ -322,7 +316,8 @@ func (svc *Intermediate) SetPorts(value httpingressapi.PortsStr) (err error) { /
 	return svc.SetConfig(httpingressapi.Ports.Name, string(value))
 }
 
-// RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes.
+// RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
+// the requests being read, since forwarding a body copies it once more.
 func (svc *Intermediate) RequestMemoryLimit() (value int) { // MARKER: RequestMemoryLimit
 	_val := svc.Config(httpingressapi.RequestMemoryLimit.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -355,12 +350,8 @@ func (svc *Intermediate) SetAllowedOrigins(value httpingressapi.AllowedOriginsSt
 // permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
 // The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
 // sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
-// When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-// browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-// page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-// host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-// request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-// need.
+// When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+// When either list is set, an origin that neither names is refused, except a page's own.
 func (svc *Intermediate) AllowedCredentialedOrigins() (value httpingressapi.AllowedCredentialedOriginsStr) { // MARKER: AllowedCredentialedOrigins
 	return httpingressapi.AllowedCredentialedOriginsStr(svc.Config(httpingressapi.AllowedCredentialedOrigins.Name))
 }
@@ -372,14 +363,10 @@ func (svc *Intermediate) SetAllowedCredentialedOrigins(value httpingressapi.Allo
 
 // AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 // requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-// all origins. The browser blocks credentials for these origins, which is the
-// correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
-// When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-// browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-// page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-// host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-// request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-// need.
+// all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API. An
+// origin listed in AllowedCredentialedOrigins takes precedence.
+// When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+// When either list is set, an origin that neither names is refused, except a page's own.
 func (svc *Intermediate) AllowedUncredentialedOrigins() (value httpingressapi.AllowedUncredentialedOriginsStr) { // MARKER: AllowedUncredentialedOrigins
 	return httpingressapi.AllowedUncredentialedOriginsStr(svc.Config(httpingressapi.AllowedUncredentialedOrigins.Name))
 }
@@ -486,7 +473,8 @@ func (svc *Intermediate) SetReadHeaderTimeout(value time.Duration) (err error) {
 }
 
 // A newline-separated list of paths or extensions to block with a 404.
-// Paths should not include any arguments and are matched exactly.
+// Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
+// /.git/*.
 // Extensions are specified with "*.ext" and are matched against the extension of the path only.
 func (svc *Intermediate) BlockedPaths() (value string) { // MARKER: BlockedPaths
 	return svc.Config(httpingressapi.BlockedPaths.Name)

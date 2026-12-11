@@ -56,7 +56,7 @@ import (
 const maxRequestURILen = 1024
 
 // shutdownReserve is the most of the ingress's shutdown budget that draining the HTTP servers leaves to the rest of its
-// shutdown. It is capped at half of what remains, so that a short budget still leaves the drain half of it.
+// shutdown. It is capped at half of what remains.
 const shutdownReserve = 4 * time.Second
 
 // drainTimeoutNoDeadline bounds the drain of the HTTP servers when the shutdown context has no deadline.
@@ -103,11 +103,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = requireAllowedHosts(svc.AllowedHosts(), svc.Deployment())
-	if err != nil {
-		return errors.Trace(err)
-	}
-	err = svc.OnChangedAllowedHosts(ctx)
+	err = svc.applyAllowedHosts(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -329,8 +325,7 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 			GetCertificate: svc.certs.GetCertificate(spec.port),
 		}
 	}
-	// Bind synchronously so a bind error (e.g. the port is already in use) surfaces here
-	// deterministically, rather than racing a fixed timer for it to appear on a channel.
+	// Bind synchronously, so that a port in use is an error here
 	listener, err := net.Listen("tcp", httpServer.Addr)
 	if err != nil {
 		svc.LogError(ctx, "Starting HTTP listener",
@@ -557,12 +552,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, span = svc.StartSpan(ctx, requestSpanName(svc.Deployment(), port, r.URL.Path), spanOptions...)
 	}
-	spanEnded := false
-	defer func() {
-		if !spanEnded {
-			span.End()
-		}
-	}()
+	defer span.End()
 	// Set a frame in the context and the request
 	ctx = frame.ContextWithFrameOf(ctx, r)
 	r = r.WithContext(ctx)
@@ -607,6 +597,10 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = httpx.Copy(w, res)
 
 	// Meter
+	errLabel := "OK"
+	if err != nil {
+		errLabel = "ERROR"
+	}
 	_ = svc.RecordHistogram(
 		ctx,
 		"microbus_server_request_duration_seconds",
@@ -616,12 +610,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"method", method,
 		"code", ww.StatusCode(),
 		"feature", "ingress",
-		"error", func() string {
-			if err != nil {
-				return "ERROR"
-			}
-			return "OK"
-		}(),
+		"error", errLabel,
 	)
 	_ = svc.RecordHistogram(
 		ctx,
@@ -632,15 +621,8 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"method", method,
 		"code", ww.StatusCode(),
 		"feature", "ingress",
-		"error", func() string {
-			if err != nil {
-				return "ERROR"
-			}
-			return "OK"
-		}(),
+		"error", errLabel,
 	)
-	span.End()
-	spanEnded = true
 }
 
 // listenerPort returns the port of the listener the request arrived on, or 0 if it is not known.
@@ -767,22 +749,12 @@ A listed origin is reflected in Access-Control-Allow-Origin along with Access-Co
 permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
 The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
 sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
-When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-need.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+When either list is set, an origin that neither names is refused, except a page's own.
 */
 func (svc *Service) OnChangedAllowedCredentialedOrigins(ctx context.Context) (err error) { // MARKER: AllowedCredentialedOrigins
-	newOrigins := map[string]bool{}
-	for origin := range strings.SplitSeq(svc.AllowedCredentialedOrigins().String(), ",") {
-		origin = strings.TrimSpace(origin)
-		if origin != "" {
-			newOrigins[browserOrigin(origin)] = true
-		}
-	}
-	svc.credentialedOrigins.Store(&newOrigins)
+	origins := originSet(svc.AllowedCredentialedOrigins().String())
+	svc.credentialedOrigins.Store(&origins)
 	return nil
 }
 
@@ -791,24 +763,14 @@ OnChangedAllowedUncredentialedOrigins is called when the AllowedUncredentialedOr
 
 AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. The browser blocks credentials for these origins, which is the
-correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
-When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-need.
+all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API. An
+origin listed in AllowedCredentialedOrigins takes precedence.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+When either list is set, an origin that neither names is refused, except a page's own.
 */
 func (svc *Service) OnChangedAllowedUncredentialedOrigins(ctx context.Context) (err error) { // MARKER: AllowedUncredentialedOrigins
-	newOrigins := map[string]bool{}
-	for origin := range strings.SplitSeq(svc.AllowedUncredentialedOrigins().String(), ",") {
-		origin = strings.TrimSpace(origin)
-		if origin != "" {
-			newOrigins[browserOrigin(origin)] = true
-		}
-	}
-	svc.uncredentialedOrigins.Store(&newOrigins)
+	origins := originSet(svc.AllowedUncredentialedOrigins().String())
+	svc.uncredentialedOrigins.Store(&origins)
 	return nil
 }
 
@@ -898,7 +860,8 @@ func (svc *Service) OnChangedReadHeaderTimeout(ctx context.Context) (err error) 
 OnChangedBlockedPaths is called when the BlockedPaths config property changes.
 
 A newline-separated list of paths or extensions to block with a 404.
-Paths should not include any arguments and are matched exactly.
+Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
+/.git/*.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
 */
 func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // MARKER: BlockedPaths
@@ -1012,17 +975,22 @@ any hostname in TESTING. A scheme, port or path in an entry is ignored, and an e
 skipped with a warning.
 */
 func (svc *Service) OnChangedAllowedHosts(ctx context.Context) (err error) { // MARKER: AllowedHosts
-	policy, skipped := parseAllowedHosts(svc.AllowedHosts(), svc.Deployment())
-	for _, entry := range skipped {
-		svc.LogWarn(ctx, "Skipping AllowedHosts entry that names no hostname", "entry", entry)
-	}
-	missing := requireAllowedHosts(svc.AllowedHosts(), svc.Deployment())
+	missing := svc.applyAllowedHosts(ctx)
 	if missing != nil {
 		// A live change cannot fail, so the ingress serves no hostname, only IP addresses, until the value is fixed
 		svc.LogError(ctx, "Serving no hostname", "error", missing)
 	}
-	svc.allowedHosts.Store(policy)
 	return nil
+}
+
+// applyAllowedHosts applies the AllowedHosts config, and returns an error if it is required and has no usable entry.
+func (svc *Service) applyAllowedHosts(ctx context.Context) error {
+	policy, skipped, err := parseAllowedHosts(svc.AllowedHosts(), svc.Deployment())
+	for _, entry := range skipped {
+		svc.LogWarn(ctx, "Skipping AllowedHosts entry that names no hostname", "entry", entry)
+	}
+	svc.allowedHosts.Store(policy)
+	return err // No trace
 }
 
 /*

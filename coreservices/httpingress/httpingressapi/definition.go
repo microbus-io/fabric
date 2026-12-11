@@ -61,7 +61,8 @@ var Ports = define.Config{ // MARKER: Ports
 }
 
 /*
-RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes.
+RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
+the requests being read, since forwarding a body copies it once more.
 */
 var RequestMemoryLimit = define.Config{ // MARKER: RequestMemoryLimit
 	Name:       "RequestMemoryLimit",
@@ -90,12 +91,8 @@ A listed origin is reflected in Access-Control-Allow-Origin along with Access-Co
 permitting the browser to send and read authenticated (cookie-bearing) requests cross-origin.
 The wildcard origin and the null origin are rejected: combining any-origin, or the origin that any sandboxed page
 sends, with credentials is the classic CORS vulnerability, and this config exists to make it inexpressible.
-When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-need.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+When either list is set, an origin that neither names is refused, except a page's own.
 */
 var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOrigins
 	Name:     "AllowedCredentialedOrigins",
@@ -106,14 +103,10 @@ var AllowedCredentialedOrigins = define.Config{ // MARKER: AllowedCredentialedOr
 /*
 AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. The browser blocks credentials for these origins, which is the
-correct semantics for a public API. An origin listed in AllowedCredentialedOrigins takes precedence.
-When both origin lists are empty (the default), no origin is refused and no Access-Control-Allow-Origin is sent, so
-browsers permit only same-origin reads. When either list is set, an origin it does not name is refused, except the
-page's own: one the browser marks same-origin in Sec-Fetch-Site or, without that header, an https origin naming the
-host the request addressed, or, in the LOCAL deployment, an http origin naming a loopback host on a plain HTTP
-request from a loopback address. The page's own origin gets no CORS headers, which a same-origin request does not
-need.
+all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API. An
+origin listed in AllowedCredentialedOrigins takes precedence.
+When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
+When either list is set, an origin that neither names is refused, except a page's own.
 */
 var AllowedUncredentialedOrigins = define.Config{ // MARKER: AllowedUncredentialedOrigins
 	Name:     "AllowedUncredentialedOrigins",
@@ -211,7 +204,8 @@ var ReadHeaderTimeout = define.Config{ // MARKER: ReadHeaderTimeout
 
 /*
 A newline-separated list of paths or extensions to block with a 404.
-Paths should not include any arguments and are matched exactly.
+Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
+/.git/*.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
 */
 var BlockedPaths = define.Config{ // MARKER: BlockedPaths

@@ -112,12 +112,7 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		trc.Client(),
 		trc.Request(req),
 	)
-	spanEnded := false
-	defer func() {
-		if !spanEnded {
-			span.End()
-		}
-	}()
+	defer span.End()
 
 	client := svc.client.Load()
 	client.acquire()
@@ -134,8 +129,6 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	} else {
 		span.SetOK(http.StatusOK)
 	}
-	span.End()
-	spanEnded = true
 	return errors.Trace(err)
 }
 

@@ -27,11 +27,24 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
+// bodyHeaders are the response headers that describe a body, which an error response replaces.
+var bodyHeaders = []string{
+	"Content-Type",
+	"Content-Length",
+	"Content-Encoding",
+	"Content-Range",
+	"Content-Disposition",
+	"Etag",
+	"Last-Modified",
+}
+
 /*
 ErrorPrinter returns a middleware that outputs any error to the response body.
 It should typically be the first middleware in the chain in case any of the other middleware fail.
 Error details and stack trace can be optionally redacted.
 When redacted, the message of an error that is not a 4xx is replaced by the standard text of its status code.
+The error response keeps the headers that the middleware after it set, such as Access-Control-Allow-Origin or
+Retry-After, except those that describe a body, such as Content-Type, which the error replaces.
 
 The printer outputs the error as a JSON object nested the property "err" of the root object,
 with its nested properties up-leveled as if they are properties of the error.
@@ -88,6 +101,12 @@ func ErrorPrinter(redact func() bool) Middleware {
 						printedError.Properties[k] = v
 					}
 				}
+			}
+			for name, values := range ww.Header() {
+				w.Header()[name] = values
+			}
+			for _, name := range bodyHeaders {
+				w.Header().Del(name)
 			}
 			encoder := json.NewEncoder(w)
 			encoder.SetIndent("", "  ")

@@ -57,7 +57,8 @@ var Enabled = define.Config{ // MARKER: Enabled
 	Callback:   true,
 }
 
-// MaxSize is the maximum size of messages that will be accepted, in megabytes. Defaults to 10 megabytes.
+// MaxSize is the maximum size of messages that will be accepted, in megabytes, and 0 refuses every message. Defaults
+// to 10 megabytes.
 var MaxSize = define.Config{ // MARKER: MaxSize
 	Name:       "MaxSize",
 	Value:      int(0),
@@ -76,7 +77,7 @@ var MaxClients = define.Config{ // MARKER: MaxClients
 	Callback:   true,
 }
 
-// Workers controls how many workers process incoming mail. Defaults to 8.
+// Workers controls how many messages are processed at once, across all ports. Defaults to 8.
 var Workers = define.Config{ // MARKER: Workers
 	Name:       "Workers",
 	Value:      int(0),

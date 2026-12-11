@@ -50,9 +50,10 @@ func (p *hostPolicy) allows(hostname string) bool {
 
 // parseAllowedHosts parses the AllowedHosts config, and returns the entries it skipped because they name no
 // hostname. A scheme, port or path in an entry is ignored. A value with no entries allows localhost and *.localhost in
-// the LOCAL deployment, any hostname in TESTING, and no hostname in LAB and PROD, where the value is required.
-func parseAllowedHosts(value string, deployment string) (policy *hostPolicy, skipped []string) {
-	entries := allowedHostsEntries(value)
+// the LOCAL deployment, any hostname in TESTING, and no hostname in LAB and PROD, where the value is required: there,
+// a value with no usable entry also returns an error.
+func parseAllowedHosts(value string, deployment string) (policy *hostPolicy, skipped []string, err error) {
+	entries := splitList(value)
 	if len(entries) == 0 {
 		switch deployment {
 		case connector.LOCAL:
@@ -79,12 +80,13 @@ func parseAllowedHosts(value string, deployment string) (policy *hostPolicy, ski
 			skipped = append(skipped, entry)
 		}
 	}
-	return policy, skipped
-}
-
-// allowedHostsEntries splits the AllowedHosts config into its entries, separated by commas or whitespace.
-func allowedHostsEntries(value string) (entries []string) {
-	return splitList(value)
+	if (deployment == connector.LAB || deployment == connector.PROD) && len(entries) == len(skipped) {
+		err = errors.New(
+			"AllowedHosts must list the hostnames the ingress serves, or * for any, in the %s deployment",
+			deployment,
+		)
+	}
+	return policy, skipped, err
 }
 
 // splitList splits a config value into its entries, separated by commas or whitespace, as a list pasted one entry per
@@ -93,22 +95,6 @@ func splitList(value string) []string {
 	return strings.FieldsFunc(value, func(r rune) bool {
 		return r == ',' || unicode.IsSpace(r)
 	})
-}
-
-// requireAllowedHosts returns an error when the deployment is LAB or PROD and the AllowedHosts config has no usable
-// entry: it is empty, or every entry names no hostname.
-func requireAllowedHosts(value string, deployment string) error {
-	if deployment != connector.LAB && deployment != connector.PROD {
-		return nil
-	}
-	_, skipped := parseAllowedHosts(value, deployment)
-	if len(allowedHostsEntries(value)) > len(skipped) {
-		return nil
-	}
-	return errors.New(
-		"AllowedHosts must list the hostnames the ingress serves, or * for any, in the %s deployment",
-		deployment,
-	)
 }
 
 // entryHostname returns the hostname of an AllowedHosts entry, in lowercase, without a scheme, port or path. An entry

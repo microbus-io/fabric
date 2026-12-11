@@ -27,7 +27,7 @@ listener wrapped in `netutil.LimitListener` with its share: a connection beyond 
 one closes, rather than being refused. `Workers` limits the messages processed at once, and `MemoryLimit` the memory
 they hold, with one budget shared by every port, so a slow `OnIncomingEmail` handler holds back the parsing of more
 messages, not their reception. A message takes at most 100 recipients
-(`MaxRecipients`, the minimum RFC 5321 asks a server to accept, and go-guerrilla's limit), since the session and
+(`MaxRecipients`, the minimum RFC 5321 asks a server to accept), since the session and
 go-smtp hold every recipient in memory, and the read deadline resets with each command.
 
 ### The messages being received share a memory budget
@@ -99,14 +99,13 @@ limit only, the one byte higher, so the session also refuses data longer than `M
 ### The message gets the headers of its delivery
 
 Before the message is parsed, the session prepends `Delivered-To` and `Received` headers, as RFC 5321 asks of a
-server that accepts a message, and in the form go-guerrilla's `Header` processor wrote them, so `OnIncomingEmail`
-handlers see much the same headers. `Delivered-To` is the user of the first recipient at the server's host name.
-`Received` names the client's address, the first recipient's domain, the protocol and the time. Two details differ:
-`Received` carries no `id`, and the protocol is `ESMTP`, or `ESMTPS` over TLS, even for a client that greeted with
-`HELO`, which go-guerrilla wrote as `SMTP`, since go-smtp does not tell the session which greeting it got. The log and
+server that accepts a message. `Delivered-To` is the user of the first recipient at the server's host name. `Received`
+names the client's address, the first recipient's domain, the protocol and the time. It carries no `id`, and the
+protocol is `ESMTP`, or `ESMTPS` over TLS, even for a client that greeted with `HELO`, since go-smtp does not tell the
+session which greeting it got. The log and
 span record neither header, nor any other.
 
-go-smtp advertises `CHUNKING` and accepts `BDAT`, which go-guerrilla did not, and it cannot be turned off. The session
+go-smtp advertises `CHUNKING` and accepts `BDAT`, and it cannot be turned off. The session
 sees the same data either way, and the size limit applies to both. go-smtp does not check that a chunk arrived whole:
 when the client goes away within the last chunk, the session sees the data end as if it were complete. The listener
 therefore wraps each connection in a `trackedConn`, which records that a read failed, and the session refuses data that
