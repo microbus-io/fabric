@@ -2,31 +2,53 @@
 
 ### `ValidateHostname` is identity-strict, single-purpose, and not lenient
 
-`httpx.ValidateHostname` is the single source of truth for what a canonical Microbus identity hostname looks like: lowercase letters, digits, dots, and hyphens only (`^[a-z0-9-]+(\.[a-z0-9-]+)*$`), length ≤ 252, no leading or trailing dot, no consecutive dots, no `id-`, `loc-` or `ext-` first segment, not equal to `all`, no `.all` suffix. Callers are responsible for normalization - the validator does not trim or lowercase, and errors on non-canonical input.
+`httpx.ValidateHostname` is the single source of truth for what a canonical Microbus identity hostname looks like:
+lowercase letters, digits, dots, and hyphens only (`^[a-z0-9-]+(\.[a-z0-9-]+)*$`), length at most 252, no leading or
+trailing dot, no consecutive dots, no `id-`, `loc-` or `ext-` first segment, not equal to `all`, no `.all` suffix.
+Callers are responsible for normalization - the validator does not trim or lowercase, and errors on non-canonical input.
 
 The strict rules exist to keep the wire format unambiguous:
 
-- **No underscore.** `_` is reserved as the flat-form encoding of `.` inside NATS subject segments (see `connector/CLAUDE.md`'s "Subject encoding" section). Allowing `_` in identity hostnames would silently collide on round-trip - `my_service.core` and `my.service.core` both flatten to `my_service_core`, and the un-flatten side picks the wrong one.
+- **No underscore.** `_` is reserved as the flat-form encoding of `.` inside NATS subject segments (see
+  `connector/CLAUDE.md`'s "Subject encoding" section). Allowing `_` in identity hostnames would silently collide on
+  round-trip - `my_service.core` and `my.service.core` both flatten to `my_service_core`, and the un-flatten side picks
+  the wrong one.
 - **No `id-`, `loc-` or `ext-` first segment.** `id-` and `loc-` are reserved for the per-instance and locality
   slots in the NATS subject layout, and `ext-` for segments that carry data to the handler and that routing drops.
   The publisher reads these prefixes only before the hostname, so a hostname starting with one would collide with it,
   while a later segment may use them.
-- **No `all` or `*.all`.** `all` is the broadcast hostname used by the control plane; `<id>.all` is how broadcast addressing routes to a specific instance.
-- **Lowercase only.** Keeps the canonical identity form unambiguous. The framework already lowercases hostnames in subject construction, so accepting mixed case at registration time would just delay the normalization to a less-obvious place.
+- **No `all` or `*.all`.** `all` is the broadcast hostname used by the control plane; `<id>.all` is how broadcast
+  addressing routes to a specific instance.
+- **Lowercase only.** Keeps the canonical identity form unambiguous. The framework already lowercases hostnames in
+  subject construction, so accepting mixed case at registration time would just delay the normalization to a
+  less-obvious place.
 
-`ValidateHostname` is intentionally narrow. It does not have variants for "loose" or "route" hostnames, and `httpx` exposes no other hostname helpers - the package owns the *what* of a valid Microbus identity and nothing more. Higher-level packages (notably `sub` for subscription route hostnames) sometimes need to accept a slightly looser shape; they handle that with their own preprocessing on top of this validator. See `sub/CLAUDE.md` for how subscription routes wrap a translation step around the strict check.
+`ValidateHostname` is intentionally narrow. It does not have variants for "loose" or "route" hostnames, and `httpx`
+exposes no other hostname helpers - the package owns the *what* of a valid Microbus identity and nothing more.
+Higher-level packages (notably `sub` for subscription route hostnames) sometimes need to accept a slightly looser shape;
+they handle that with their own preprocessing on top of this validator. See `sub/CLAUDE.md` for how subscription routes
+wrap a translation step around the strict check.
 
-The HTTP ingress proxy, by contrast, performs no hostname validation at all - it lowercases the host segment of an incoming URL and lets `Publish` fail naturally when an unrecognized hostname produces no responders.
+The HTTP ingress proxy, by contrast, performs no hostname validation at all - it lowercases the host segment of an
+incoming URL and lets `Publish` fail naturally when an unrecognized hostname produces no responders.
 
 ### Three magic field names drive reflection-based payload routing
 
-`HTTPRequestBody`, `HTTPResponseBody`, and `HTTPStatusCode` are recognized by `ReadInputPayload` / `WriteInputPayload` / `ReadOutputPayload` / `WriteOutputPayload` via `reflect.FieldByName` lookup. They are not types or interfaces - they are well-known *string* names that the reflection layer matches against:
+`HTTPRequestBody`, `HTTPResponseBody`, and `HTTPStatusCode` are recognized by `ReadInputPayload` / `WriteInputPayload` /
+`ReadOutputPayload` / `WriteOutputPayload` via `reflect.FieldByName` lookup. They are not types or interfaces - they are
+well-known *string* names that the reflection layer matches against:
 
-- **`HTTPRequestBody`** on an input struct reroutes body parsing into that field instead of the parent struct, and on the outbound side reroutes only that field into the body (other fields go into the query string).
+- **`HTTPRequestBody`** on an input struct reroutes body parsing into that field instead of the parent struct, and on
+  the outbound side reroutes only that field into the body (other fields go into the query string).
 - **`HTTPResponseBody`** on an output struct reroutes response-body decoding into that field instead of the parent.
-- **`HTTPStatusCode`** on an output struct receives the response status code (read side) or sets the response status code (write side) via `Int` semantics, so the field type must be a signed integer; any other type is an error on either side.
+- **`HTTPStatusCode`** on an output struct receives the response status code (read side) or sets the response status
+  code (write side) via `Int` semantics, so the field type must be a signed integer; any other type is an error on
+  either side.
 
-The string-name convention exists because Go does not allow struct tags on *function arguments*, and the framework's typed-endpoint signatures are function arguments - there is no syntactic surface to attach a `microbus:"body"` tag to. The magic names are the only available channel for expressing this contract in pure Go signatures. Renaming any of these fields silently disables the magic; there is no compile-time check.
+The string-name convention exists because Go does not allow struct tags on *function arguments*, and the framework's
+typed-endpoint signatures are function arguments - there is no syntactic surface to attach a `microbus:"body"` tag to.
+The magic names are the only available channel for expressing this contract in pure Go signatures. Renaming any of these
+fields silently disables the magic; there is no compile-time check.
 
 ### Input payload precedence: path < body < query
 
@@ -36,19 +58,26 @@ The string-name convention exists because Go does not allow struct tags on *func
 2. Body via `ParseRequestBody` (JSON or form, overwriting path values where they collide).
 3. Query string via `DecodeDeepObject` (overwriting both).
 
-Last write wins. So a query-string argument can override a body field, which can override a path arg. This is deliberate but easy to forget when debugging "why did the query value take effect?"
+Last write wins. So a query-string argument can override a body field, which can override a path arg. This is deliberate
+but easy to forget when debugging "why did the query value take effect?"
 
 The query overrides the body one path at a time. Each argument sets only the value it names, so `m[k][y]=2` changes
 `y` in the body's `m["k"]` and keeps its other fields, and `tags[1]=b` replaces one element of the body's slice.
 
 ### `BodyReader` is the framework's reusable-buffered body
 
-`BodyReader` wraps a `[]byte` as both an `io.Reader` and `io.Closer`, plus exposes `Bytes()` and `Reset()`. It exists because the framework needs to:
+`BodyReader` wraps a `[]byte` as both an `io.Reader` and `io.Closer`, plus exposes `Bytes()` and `Reset()`. It exists
+because the framework needs to:
 
-1. **Read the body more than once.** The connector's request handler may parse headers, dispatch, and re-parse the body during defragmentation. `Reset()` rewinds without reallocating.
-2. **Hand the underlying bytes to optimization paths.** `Copy` and `NewFragRequest` both type-assert `Body.(*BodyReader)` and operate on the raw byte slice when possible.
+1. **Read the body more than once.** The connector's request handler may parse headers, dispatch, and re-parse the body
+   during defragmentation. `Reset()` rewinds without reallocating.
+2. **Hand the underlying bytes to optimization paths.** `Copy` and `NewFragRequest` both type-assert
+   `Body.(*BodyReader)` and operate on the raw byte slice when possible.
 
-`Close()` is a no-op - there's nothing to close, but the type satisfies `io.ReadCloser` for `http.Request.Body` / `http.Response.Body`. The connector substitutes `BodyReader` into incoming requests when it has a buffered body to give them; user handlers can therefore depend on `Reset()` working on inbound requests but should not depend on it on arbitrary `io.ReadCloser` bodies.
+`Close()` is a no-op - there's nothing to close, but the type satisfies `io.ReadCloser` for `http.Request.Body` /
+`http.Response.Body`. The connector substitutes `BodyReader` into incoming requests when it has a buffered body to give
+them; user handlers can therefore depend on `Reset()` working on inbound requests but should not depend on it on
+arbitrary `io.ReadCloser` bodies.
 
 The bytes behind `Bytes()` are shared, and read-only by contract. The short-circuit transport hands a single
 in-process recipient the sender's own `*http.Request`, so its `BodyReader` wraps the caller's bytes, which
@@ -132,17 +161,16 @@ method, which it does not know. A response without a `Content-Length` is framed 
 framing, not the response. A response whose status has no body is read without
 one, as `net/http` reads it, should a sender other than `Result` write one.
 
-A receiver on a release before v1.52.0 parses with `http.ReadResponse`, which expects the declared number of bytes of
-body and fails to read it, so it cannot read a newer microservice's response to `HEAD`, and an older ingress answers
-one with a `500`. Carrying the length in a header of its own, which older receivers would ignore, was considered and
-declined: the release is deployed as one, every microservice rebuilt and redeployed together, rather than rolled out
-across mixed versions.
-
 ### `Copy` transfers byte ownership when possible
 
-When both the source `*http.Response.Body` is a `BodyReader` and the destination `http.ResponseWriter` is a `*ResponseRecorder` (and the recorder is empty), `Copy` constructs the recorder's buffer *directly over the BodyReader's unread bytes* - `bytes.NewBuffer(br.take())` - instead of copying. The comment in code calls this "somewhat risky: bytes are now owned by the buffer." After this transfer, mutating either side affects the other.
+When both the source `*http.Response.Body` is a `BodyReader` and the destination `http.ResponseWriter` is a
+`*ResponseRecorder` (and the recorder is empty), `Copy` constructs the recorder's buffer *directly over the BodyReader's
+unread bytes* - `bytes.NewBuffer(br.take())` - instead of copying. The comment in code calls this "somewhat risky: bytes
+are now owned by the buffer." After this transfer, mutating either side affects the other.
 
-The motivation was reducing memory churn on the request hot path - which on a busy ingress proxy or service mesh is the biggest source of allocator pressure. If you call `Copy` and then mutate the source's body bytes downstream, expect surprises.
+The motivation was reducing memory churn on the request hot path - which on a busy ingress proxy or service mesh is the
+biggest source of allocator pressure. If you call `Copy` and then mutate the source's body bytes downstream, expect
+surprises.
 
 The transfer takes only the bytes not yet read and moves the source's reader to the end, which is what the other
 paths do: they stream from the read position with `io.Copy`. A caller that read part of a body before `Copy`
@@ -152,13 +180,27 @@ read position is the only rule that holds for every body. The framework's other 
 (`SetRequestBody`, `NewFragRequest`, `NewFragResponse`, and the connector's per-attempt request body) use the whole
 buffer. The framework only hands them bodies nobody has read.
 
-The same fast path adopts the source's header map when the recorder has no headers yet, and `ResponseRecorder.Result` returns the recorder's own header map rather than a copy. Both are ownership transfers, not shared views: the contract is that the source response is not used after `Copy`, and that `Result` is taken once, after the last write. Every framework caller follows it - the ingress drops the bus response after copying it, each recorder-based middleware drops its inner recorder after copying its result, and the connector discards its recorder once the response is sent. Cloning instead was measured at about 1060ns, 10 allocations and 1200 bytes per `Copy` for a 12-key header, against 150ns, 5 allocations and 216 bytes for adopting the map, and a response pays that once per recorder layer it crosses. A violation across goroutines shows up as a data race, as the connector's post-delivery header read did before it was moved ahead of the handoff, so the race detector catches that kind. A violation within one goroutine does not: editing the source response after `Copy`, or taking a second `Result` after more writes (which rewrites the first result's `Content-Length` header while its `ContentLength` field keeps the old value), silently changes the other side, so the godoc contract is the only protection there.
+The same fast path adopts the source's header map when the recorder has no headers yet, and `ResponseRecorder.Result`
+returns the recorder's own header map rather than a copy. Both are ownership transfers, not shared views: the contract
+is that the source response is not used after `Copy`, and that `Result` is taken once, after the last write. Every
+framework caller follows it - the ingress drops the bus response after copying it, each recorder-based middleware drops
+its inner recorder after copying its result, and the connector discards its recorder once the response is sent. Cloning
+instead was measured at about 1060ns, 10 allocations and 1200 bytes per `Copy` for a 12-key header, against 150ns, 5
+allocations and 216 bytes for adopting the map, and a response pays that once per recorder layer it crosses. A violation
+across goroutines shows up as a data race, as the connector's post-delivery header read did before it was moved ahead of
+the handoff, so the race detector catches that kind. A violation within one goroutine does not: editing the source
+response after `Copy`, or taking a second `Result` after more writes (which rewrites the first result's `Content-Length`
+header while its `ContentLength` field keeps the old value), silently changes the other side, so the godoc contract is
+the only protection there.
 
-A nil source header map is not adopted, since a nil `Header()` would panic on the next write to it, including the one `Result` makes to set `Content-Length`.
+A nil source header map is not adopted, since a nil `Header()` would panic on the next write to it, including the one
+`Result` makes to set `Content-Length`.
 
 ### `DecodeDeepObject`: bracket and dot notation are interchangeable
 
-`DecodeDeepObject(values, target)` accepts both `a[b][c]=v` and `a.b.c=v` for the same key path. The first step normalizes brackets to dots (`strings.ReplaceAll("[", ".")` and drop `]`), so callers don't need to pick one syntax. This matches the OpenAPI deepObject style on the input side and the human-friendly dot style on the output side.
+`DecodeDeepObject(values, target)` accepts both `a[b][c]=v` and `a.b.c=v` for the same key path. The first step
+normalizes brackets to dots (`normalizeDeepKey`), so callers don't need to pick one syntax. This matches the OpenAPI
+deepObject style on the input side and the human-friendly dot style on the output side.
 
 Because the two notations are aliases, two distinct keys can name the same field (`a[b]=1&a.b=2`), and a key can name
 a field that another key nests into (`a=1&a[b]=2`). Either is rejected with a 400 that names the field, rather than
@@ -248,9 +290,13 @@ that value alone. `TestHttpx_DeepObjectValueParsing` bounds the calls to a type'
 
 ### `SetPathValues` / `PathValues` round-trip uses Go 1.22 `r.PathValue`
 
-`SetPathValues(r, routePath)` parses the request's actual path against the parameterized route (`/obj/{id}/{}`) and stores values via `r.SetPathValue(name, value)`. `PathValues(r, routePath)` reads them back into `url.Values` for downstream merging into the input struct. The framework relies on Go 1.22's first-class path values for storage rather than maintaining a side map.
+`SetPathValues(r, routePath)` parses the request's actual path against the parameterized route (`/obj/{id}/{}`) and
+stores values via `r.SetPathValue(name, value)`. `PathValues(r, routePath)` reads them back into `url.Values` for
+downstream merging into the input struct. The framework relies on Go 1.22's first-class path values for storage rather
+than maintaining a side map.
 
-Unnamed path arguments - bare `{}` - are auto-named `path1`, `path2`, ... in left-to-right declaration order. Greedy arguments `{name...}` capture the entire path tail.
+Unnamed path arguments - bare `{}` - are auto-named `path1`, `path2`, ... in left-to-right declaration order. Greedy
+arguments `{name...}` capture the entire path tail.
 
 ### `JoinHostAndPath` lets the route's port override the host's
 
@@ -263,7 +309,10 @@ means `:443`.
 
 ### `FillPathArguments` and `ResolveURL` unescape `{` and `}`
 
-`url.Parse` percent-encodes braces (`{` → `%7B`, `}` → `%7D`), which is correct for arbitrary URLs but breaks Microbus's parameterized-route format. `ResolveURL` does a post-pass `ReplaceAll` to restore the literal braces. `FillPathArguments` lifts query-string values into matching `{name}` placeholders before publishing - so a client can pass path args as either part of the URL or as query args, and the framework normalizes.
+`url.Parse` percent-encodes braces (`{` -> `%7B`, `}` -> `%7D`), which is correct for arbitrary URLs but breaks
+Microbus's parameterized-route format. `ResolveURL` does a post-pass `ReplaceAll` to restore the literal braces.
+`FillPathArguments` lifts query-string values into matching `{name}` placeholders before publishing - so a client can
+pass path args as either part of the URL or as query args, and the framework normalizes.
 
 `FillPathArguments` parses the query only when the URL holds a brace, and a query it cannot parse, such as one with an
 invalid escape or a `;` separator, is a 400. The URL is the caller's, and at the HTTP ingress it is an external
@@ -288,31 +337,51 @@ reads `r.URL.Port()` gets the empty string for the default port, as it would beh
 
 ### `ParseURL` rejects backticks
 
-`ParseURL` rejects URLs containing the backtick character (`` ` ``) up front. The reason is that Go raw-string literals are delimited with backticks; allowing them inside URLs would mean a URL embedded in source code via a raw string could break the string boundary. Rejecting them is a small defense that lets Microbus URLs round-trip safely through Go raw strings without escaping concerns.
+`ParseURL` rejects URLs containing the backtick character (`` ` ``) up front. The reason is that Go raw-string literals
+are delimited with backticks; allowing them inside URLs would mean a URL embedded in source code via a raw string could
+break the string boundary. Rejecting them is a small defense that lets Microbus URLs round-trip safely through Go raw
+strings without escaping concerns.
 
 ### `SetRequestBody` content-type sniffing for raw bytes/strings
 
 When the body is `[]byte` or `string` and no `Content-Type` is set, `SetRequestBody` sniffs:
 
-1. If the body starts with `{` and ends with `}` and `json.Unmarshal` to `map[string]any` succeeds → `application/json`.
-2. If the body starts with `[` and ends with `]` and `json.Unmarshal` to `[]any` succeeds → `application/json`.
+1. If the body starts with `{` and ends with `}` and `json.Unmarshal` to `map[string]any` succeeds ->
+   `application/json`.
+2. If the body starts with `[` and ends with `]` and `json.Unmarshal` to `[]any` succeeds -> `application/json`.
 3. Otherwise `http.DetectContentType` (the standard library's MIME sniffer).
 
-This is why a string `"{"foo":1}"` posted via the egress proxy automatically gets the right content type without the caller setting it. `url.Values` and `QArgs` always force `application/x-www-form-urlencoded`. Anything else is JSON-marshalled with `application/json`.
+This is why a string `"{"foo":1}"` posted via the egress proxy automatically gets the right content type without the
+caller setting it. `url.Values` and `QArgs` always force `application/x-www-form-urlencoded`. Anything else is
+JSON-marshalled with `application/json`.
 
 ### `FragRequest` short-circuits when body is a `BodyReader` and fits
 
-`NewFragRequest` has two paths: if the body is already a `BodyReader` and its bytes fit within `fragmentSize`, it sets `noFrags=true` and skips the fragment-array allocation entirely - `Fragment(1)` returns the original request with only its framing fields set. For other readers it consumes via `io.LimitReader` until EOF. This is the common-case fast path; non-`BodyReader` bodies always pay for the read-through.
+`NewFragRequest` has two paths: if the body is already a `BodyReader` and its bytes fit within `fragmentSize`, it sets
+`noFrags=true` and skips the fragment-array allocation entirely - `Fragment(1)` returns the original request with only
+its framing fields set. For other readers it consumes via `io.LimitReader` until EOF. This is the common-case fast path;
+non-`BodyReader` bodies always pay for the read-through.
 
-On the fast path the fragmentor sets both the `Content-Length` header and the typed `ContentLength` from the body's length, and replaces an empty body with `http.NoBody`. `WriteProxy` frames a request by the typed field and treats a non-nil body with a zero `ContentLength` as unknown length, so without this an empty body would go out chunked, and a body whose typed length was never set would go out chunked too.
+On the fast path the fragmentor sets both the `Content-Length` header and the typed `ContentLength` from the body's
+length, and replaces an empty body with `http.NoBody`. `WriteProxy` frames a request by the typed field and treats a
+non-nil body with a zero `ContentLength` as unknown length, so without this an empty body would go out chunked, and a
+body whose typed length was never set would go out chunked too.
 
 ### `DefragRequest` tolerates out-of-order fragment arrival
 
-`DefragRequest.Add` stores fragments by index; arrival order doesn't matter. `Integrated()` walks 1..maxIndex and errors if any are missing. The integrated body is built with `io.MultiReader` over the per-fragment readers - no big buffer copy. The result is set onto fragment 1's request (so headers come from the first fragment), with `Content-Length` summed across fragments.
+`DefragRequest.Add` stores fragments by index; arrival order doesn't matter. `Integrated()` walks 1..maxIndex and errors
+if any are missing. The integrated body is built with `io.MultiReader` over the per-fragment readers - no big buffer
+copy. The result is set onto fragment 1's request (so headers come from the first fragment), with `Content-Length`
+summed across fragments.
 
 This is what allows the connector's NATS subscriber to call `Add` from its receive callback without sequencing.
 
-`Add` also enforces the framing rather than trusting the sender: the receiver reassembles a transfer sized by its declared fragment count (`connector/CLAUDE.md`, "Fragment reassembly"). The count is pinned from the first fragment seen: a later fragment declaring a different `max`, an index outside `1..max`, or a duplicate index is rejected instead of silently rewriting the declared size or double-counting `arrived` (which would let completion fire with fragments genuinely missing). `DefragResponse.Add` enforces the same. A rejection is the connector's cue to tombstone the whole transfer.
+`Add` also enforces the framing rather than trusting the sender: the receiver reassembles a transfer sized by its
+declared fragment count (`connector/CLAUDE.md`, "Fragment reassembly"). The count is pinned from the first fragment
+seen: a later fragment declaring a different `max`, an index outside `1..max`, or a duplicate index is rejected instead
+of silently rewriting the declared size or double-counting `arrived` (which would let completion fire with fragments
+genuinely missing). `DefragResponse.Add` enforces the same. A rejection is the connector's cue to tombstone the whole
+transfer.
 
 ### `SetRequestBody` closes the reader it reads, the reassemblers close nothing
 
@@ -329,11 +398,23 @@ method for an abandoned transfer, which the connector would call on every drop f
 
 ### `CertStore` matches on SAN, not on file name
 
-`CertStore` serves TLS certificates by SNI from `{token}-cert.pem` / `{token}-key.pem` pairs in a directory. The file name only pairs a cert with its key (by sharing the full prefix portion before `-cert.pem` / `-key.pem`); certificate matching is done on the parsed leaf's `DNSNames`, not on the file name. The reason is correctness: a Go TLS listener can already select among many certificates per handshake via SNI (`tls.Config.GetCertificate`), and a misnamed file should never be able to cause a wrong-certificate mis-serve. SAN-driven matching makes that impossible by construction, and wildcard plus multi-SAN certificates work without special handling.
+`CertStore` serves TLS certificates by SNI from `{token}-cert.pem` / `{token}-key.pem` pairs in a directory. The file
+name only pairs a cert with its key (by sharing the full prefix portion before `-cert.pem` / `-key.pem`); certificate
+matching is done on the parsed leaf's `DNSNames`, not on the file name. The reason is correctness: a Go TLS listener can
+already select among many certificates per handshake via SNI (`tls.Config.GetCertificate`), and a misnamed file should
+never be able to cause a wrong-certificate mis-serve. SAN-driven matching makes that impossible by construction, and
+wildcard plus multi-SAN certificates work without special handling.
 
-The token used for port-default detection is the substring after the **last** `-` in the prefix portion. That makes both `443-cert.pem` and `httpingress-443-cert.pem` resolve to token `"443"`, which lets a deployment that previously used a service-name prefix coexist or migrate without renaming any files. Two files claiming the same numeric token resolve via newest `NotBefore`, same tiebreak as SAN collisions.
+The token used for port-default detection is the substring after the **last** `-` in the prefix portion. That makes both
+`443-cert.pem` and `httpingress-443-cert.pem` resolve to token `"443"`, which lets a deployment that previously used a
+service-name prefix coexist or migrate without renaming any files. Two files claiming the same numeric token resolve via
+newest `NotBefore`, same tiebreak as SAN collisions.
 
-Resolution is exact SAN, then wildcard, then the listener's port-named default (a cert whose token parses as the listener's port), then the server-wide default (`cert.pem` + `key.pem`, no token at all). With no match the handshake fails closed - a wrong certificate is worse than a clean handshake failure. The numeric-token convention preserves the legacy "one cert per port" deployment style; the no-token convention exists for a single solution-wide cert (for example a SAN cert covering all public hostnames) that doesn't want to be named after a port.
+Resolution is exact SAN, then wildcard, then the listener's port-named default (a cert whose token parses as the
+listener's port), then the server-wide default (`cert.pem` + `key.pem`, no token at all). With no match the handshake
+fails closed - a wrong certificate is worse than a clean handshake failure. The numeric-token convention preserves the
+legacy "one cert per port" deployment style; the no-token convention exists for a single solution-wide cert (for example
+a SAN cert covering all public hostnames) that doesn't want to be named after a port.
 
 ### `CertStore` checks its directory periodically
 
@@ -428,9 +509,15 @@ the path swapped for a pipe within that window. `TestHttpx_CertStoreKeyWithoutCe
 
 ### `CertStore` lives in `httpx`, not in the ingress
 
-The cert store is a public package primitive rather than internal to `coreservices/httpingress` because any microservice that terminates TLS - not just core ingresses - has the same correctness needs (SAN-driven matching, dynamic rotation, server-wide default). Putting it in `httpx` lets downstream code wire `tls.Config{GetCertificate: store.GetCertificate(port)}` on its own listener without rewriting the loader. The `CertLogger` interface matches the connector's `LogInfo`/`LogWarn` signatures so a microservice's `*Service` satisfies it directly with no adapter.
+The cert store is a public package primitive rather than internal to `coreservices/httpingress` because any microservice
+that terminates TLS - not just core ingresses - has the same correctness needs (SAN-driven matching, dynamic rotation,
+server-wide default). Putting it in `httpx` lets downstream code wire `tls.Config{GetCertificate:
+store.GetCertificate(port)}` on its own listener without rewriting the loader. The `CertLogger` interface matches the
+connector's `LogInfo`/`LogWarn` signatures so a microservice's `*Service` satisfies it directly with no adapter.
 
-The store deliberately takes no service-name parameter. Co-located TLS services in the same process share the cert pool by default - SAN and per-port matching disambiguate which cert wins per handshake, so namespace fencing via a file prefix is rarely necessary. Operators who need real isolation between services point each store at a distinct directory.
+The store deliberately takes no service-name parameter. Co-located TLS services in the same process share the cert pool
+by default - SAN and per-port matching disambiguate which cert wins per handshake, so namespace fencing via a file
+prefix is rarely necessary. Operators who need real isolation between services point each store at a distinct directory.
 
 Caveat: this only helps consumers whose TLS termination accepts a `tls.Config.GetCertificate` callback. The HTTP
 ingress and the SMTP ingress, whose SMTP library takes a `tls.Config`, both do.

@@ -83,11 +83,11 @@ type cachedKey struct {
 
 // issuerState is what the store knows of one issuer.
 type issuerState struct {
-	keys       map[string]cachedKey
-	lastStart  time.Time
-	lastErr    error
-	inFlight   chan struct{}
-	fetchCount int
+	keys      map[string]cachedKey
+	fetched   bool // Whether a fetch was started, at lastStart
+	lastStart time.Time
+	lastErr   error
+	inFlight  chan struct{}
 }
 
 // Store caches the public keys of token issuers.
@@ -187,11 +187,11 @@ func (s *Store) claimFetchLocked(ctx context.Context, issuer string, state *issu
 	if state.inFlight != nil {
 		return nil
 	}
-	if state.fetchCount > 0 && now.Sub(state.lastStart) < MinFetchInterval {
+	if state.fetched && now.Sub(state.lastStart) < MinFetchInterval {
 		return nil
 	}
+	state.fetched = true
 	state.lastStart = now
-	state.fetchCount++
 	done := make(chan struct{})
 	state.inFlight = done
 	fetchCtx := context.WithoutCancel(frame.ContextWithFrameOf(ctx, http.Header{}))

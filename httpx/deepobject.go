@@ -207,11 +207,8 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 		for i := 0; i < len(entries); {
 			seg, end := deepSegment(entries[i].key, pos)
 			j := deepGroupEnd(entries, i, pos, seg)
-			index := -1
-			if seg == "0" || (isDigits(seg) && seg[0] != '0') {
-				index, _ = strconv.Atoi(seg)
-			}
-			if index < 0 || (v.Kind() == reflect.Slice && index > v.Len()) {
+			index, ok := parseDeepIndex(seg)
+			if !ok || (v.Kind() == reflect.Slice && index > v.Len()) {
 				return errors.New("invalid index in argument '%s'", entries[i].key[:end], http.StatusBadRequest)
 			}
 			if v.Kind() == reflect.Slice && index == v.Len() {
@@ -419,13 +416,13 @@ func isDigits(s string) bool {
 	return true
 }
 
-// isDeepIndex reports whether seg is the canonical decimal form of n.
-func isDeepIndex(seg string, n int) bool {
+// parseDeepIndex returns the index that seg names, if it is the canonical decimal form of a non-negative int.
+func parseDeepIndex(seg string) (index int, ok bool) {
 	if !isDigits(seg) || (len(seg) > 1 && seg[0] == '0') {
-		return false
+		return 0, false
 	}
-	i, err := strconv.Atoi(seg)
-	return err == nil && i == n
+	index, err := strconv.Atoi(seg)
+	return index, err == nil
 }
 
 // deepSegment returns the segment of key that starts at pos, and the position where it ends.
@@ -454,7 +451,8 @@ func deepGroupEnd(entries []deepEntry, i int, pos int, seg string) int {
 func deepIsArray(entries []deepEntry, pos int) bool {
 	for i, n := 0, 0; i < len(entries); n++ {
 		seg, _ := deepSegment(entries[i].key, pos)
-		if !isDeepIndex(seg, n) {
+		index, ok := parseDeepIndex(seg)
+		if !ok || index != n {
 			return false
 		}
 		i = deepGroupEnd(entries, i, pos, seg)

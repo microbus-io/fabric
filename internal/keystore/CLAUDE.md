@@ -7,12 +7,12 @@ making verification depend on the issuer being reachable at every moment.
 
 ### Every key expires, even while it is in use
 
-A verifier used to fetch an issuer's keys only when a token carried a kid it did not hold. A key it held stayed
-trusted for the life of the process, however long ago the issuer withdrew it, as long as no other kid forced a
-fetch. Withdrawing a compromised bearer key creates no new kid, and 30-day bearer tokens keep presenting the old one,
-so the ingress kept accepting them and exchanging them for valid access tokens.
+Do not fetch an issuer's keys only when a token carries a kid the verifier does not hold. A key it holds would then
+stay trusted for the life of the process, however long ago the issuer withdrew it, as long as no other kid forced a
+fetch: withdrawing a compromised bearer key creates no new kid, and 30-day bearer tokens keep presenting the old one,
+so the ingress would keep accepting them and exchanging them for valid access tokens.
 
-Each issuer now declares a max age in its `JWKS` response (`maxAgeSeconds`, from its `JWKSMaxAge` config, 15m by
+Each issuer declares a max age in its `JWKS` response (`maxAgeSeconds`, from its `JWKSMaxAge` config, 15m by
 default). Each key is trusted until that max age after the request of the latest fetch that returned it, and never
 longer. The clock starts when the request is sent, not when the response arrives, so a slow response cannot extend a
 key past what the issuer published at the time. A missing, zero or negative max age means 15m, and one outside
@@ -55,14 +55,14 @@ before.
 
 ### A fetch belongs to no request
 
-The fetch runs on a goroutine from the caller's `Launcher`, the connector's `Go`, which counts it in the shutdown
-drain, parents it on the connector's lifetime, and keeps the trace of the request that started it. It has its own
-timeout, from the `FetchTimeout` option, and the starting request's context loses its cancellation and deadline. Every
-request, including the one that started the fetch, waits on it through a channel until the fetch ends or its own
-context does. So no request's deadline or cancellation can shorten or end a fetch that other requests wait on, and none
-waits past its own deadline. When the fetch completes just as a request's context ends, the context wins and the lookup
-fails with a 408, so a request whose budget is gone does not go on to run its handler with a fresh key. Earlier, the first caller ran the fetch on its own context through `singleflight`, and
-every waiter shared its deadline.
+The fetch runs on a goroutine from the caller's `Launcher`, the connector's `Go`, which counts it in the shutdown drain,
+parents it on the connector's lifetime, and keeps the trace of the request that started it. It has its own timeout, from
+the `FetchTimeout` option, and the starting request's context loses its cancellation and deadline. Every request,
+including the one that started the fetch, waits on it through a channel until the fetch ends or its own context does. So
+no request's deadline or cancellation can shorten or end a fetch that other requests wait on, and none waits past its
+own deadline. When the fetch completes just as a request's context ends, the context wins and the lookup fails with a
+408, so a request whose budget is gone does not go on to run its handler with a fresh key. Earlier, the first caller ran
+the fetch on its own context through `singleflight`, and every waiter shared its deadline.
 
 The fetch's context also gets an empty frame. In the connector, the request's frame carries the actor token being
 verified. A JWKS request carrying it would make the token service's connector verify that token too, and, lacking the

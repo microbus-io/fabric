@@ -485,7 +485,7 @@ func (c *Conn) deliverWithShortCircuit(subject string, msg *Msg) (delivered bool
 		if err != nil {
 			return false, errors.Trace(err)
 		}
-		// Every subscriber gets a separate copy of the request
+		// One serialized copy of the request, shared by every subscriber
 		msg.Data = buf.Bytes()
 		msg.Request = nil
 	} else if msg.Response != nil {
@@ -495,7 +495,7 @@ func (c *Conn) deliverWithShortCircuit(subject string, msg *Msg) (delivered bool
 		if err != nil {
 			return false, errors.Trace(err)
 		}
-		// Every subscriber gets a separate copy of the response
+		// One serialized copy of the response, shared by every subscriber
 		msg.Data = buf.Bytes()
 		msg.Response = nil
 	}

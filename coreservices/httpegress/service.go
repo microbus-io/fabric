@@ -49,10 +49,8 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	// A client shared by all requests of this lifetime, backed by its own transport (cloned from the default
-	// so connection pooling and timeouts are sane, and so the transport is ours to extend). Per-request time
-	// bounds come from the caller's context deadline attached in MakeRequest, not a static Client.Timeout.
-	// Internet-reachable deployments refuse non-public destinations; LOCAL and TESTING allow all of them.
+	// A client shared by every request of this lifetime. PROD and LAB refuse non-public destinations; LOCAL and
+	// TESTING allow all of them.
 	guarded := svc.Deployment() == connector.PROD || svc.Deployment() == connector.LAB
 	proxy := httpproxy.FromEnvironment()
 	if guarded {
@@ -247,7 +245,7 @@ func (db *decodedBody) Close() error {
 }
 
 // newDecoder returns a reader that decodes the body from the coding.
-func newDecoder(coding string, body io.Reader) (io.Reader, error) {
+func newDecoder(coding string, body *bufio.Reader) (io.Reader, error) {
 	switch coding {
 	case "br":
 		return brotli.NewReader(body), nil
@@ -261,11 +259,10 @@ func newDecoder(coding string, body io.Reader) (io.Reader, error) {
 
 // newDeflateReader returns a reader that decodes a deflate body: as zlib when it begins with a zlib header, and as raw
 // deflate otherwise.
-func newDeflateReader(body io.Reader) (io.ReadCloser, error) {
-	buffered := bufio.NewReader(body)
-	header, _ := buffered.Peek(2)
+func newDeflateReader(body *bufio.Reader) (io.ReadCloser, error) {
+	header, _ := body.Peek(2)
 	if len(header) == 2 && header[0]&0x0F == 8 && (uint16(header[0])<<8|uint16(header[1]))%31 == 0 {
-		return zlib.NewReader(buffered)
+		return zlib.NewReader(body)
 	}
-	return flate.NewReader(buffered), nil
+	return flate.NewReader(body), nil
 }
