@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 // ParseRequestBody parses the body of an incoming request and populates the fields of a data object.
@@ -121,6 +122,17 @@ func WriteInputPayload(method string, in any) (query url.Values, body any, err e
 					return nil, nil, errors.Trace(err)
 				}
 				delete(query, "HTTPRequestBody")
+				switch bodySource.(type) {
+				case string, []byte, url.Values, QArgs:
+					// Sent as JSON like any other type, rather than as raw bytes or a form
+					if !utils.IsNil(bodySource) {
+						encoded, err := json.Marshal(bodySource)
+						if err != nil {
+							return nil, nil, errors.Trace(err)
+						}
+						bodySource = json.RawMessage(encoded)
+					}
+				}
 			}
 		}
 		body = bodySource

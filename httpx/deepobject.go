@@ -112,12 +112,12 @@ A slice grows one element at a time, so a new index must equal the slice's lengt
 slice when its keys are the indexes 0 to n-1, and a map otherwise. For example, x[0]=a&x[1]=b&x[2]=c decodes into an
 empty interface as []any{"a", "b", "c"}.
 
-A value is parsed by the type it sets. Strings, numbers and bools are parsed directly. Any other type, and a type
-with its own UnmarshalJSON or UnmarshalText, is decoded by encoding/json, as a JSON literal and then as a JSON string.
-null sets a pointer, map, slice or interface to nil and a map element to its zero value, and leaves any other value
-unchanged, as in a JSON body. Only the last value of a repeated argument is used. Keys that name the same field in
-different notations, or a field that another key nests into, are rejected with a Bad Request error, and so is a key
-that nests more than 64 levels deep.
+A value is parsed by the type it sets. Strings, numbers and bools are parsed directly. Any other type, and a type with
+its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, is decoded by encoding/json, as a JSON literal and then as a
+JSON string. null sets a pointer, map, slice or interface to nil and a map element to its zero value, and leaves any
+other value unchanged, as in a JSON body. Only the last value of a repeated argument is used. Keys that name the same
+field in different notations, or a field that another key nests into, are rejected with a Bad Request error, and so is a
+key that nests more than 64 levels deep.
 */
 func DecodeDeepObject(values url.Values, obj any) error {
 	if len(values) == 0 {
@@ -523,10 +523,15 @@ var (
 	deepAnySliceType    = reflect.TypeFor[[]any]()
 )
 
-// hasOwnDecoder reports whether a pointer to t implements json.Unmarshaler or encoding.TextUnmarshaler.
+// hasOwnDecoder reports whether a pointer to t implements json.Unmarshaler, encoding.TextUnmarshaler or
+// the UnmarshalerFrom of encoding/json/v2. The last is found by its method, since v2 does not build in every toolchain.
 func hasOwnDecoder(t reflect.Type) bool {
 	pt := reflect.PointerTo(t)
-	return pt.Implements(jsonUnmarshalerType) || pt.Implements(textUnmarshalerType)
+	if pt.Implements(jsonUnmarshalerType) || pt.Implements(textUnmarshalerType) {
+		return true
+	}
+	_, ok := pt.MethodByName("UnmarshalJSONFrom")
+	return ok
 }
 
 // validDeepString replaces the invalid UTF-8 in s as encoding/json does, so a string set directly matches the one a

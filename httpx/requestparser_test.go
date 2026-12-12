@@ -23,6 +23,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -339,6 +340,117 @@ func TestHttpx_InputPayloadRoundTripKinds(t *testing.T) {
 		assert.NoError(err)
 		assert.Equal(0, len(query))
 	})
+}
+
+func TestHttpx_InputPayloadRequestBodyKinds(t *testing.T) {
+	t.Parallel()
+
+	roundTrip := func(t *testing.T, sent any, received any) {
+		assert := testarossa.For(t)
+		_, body, err := WriteInputPayload(http.MethodPost, sent)
+		if !assert.NoError(err) {
+			return
+		}
+		r, err := NewRequest(http.MethodPost, "https://example.com/path", body)
+		if !assert.NoError(err) {
+			return
+		}
+		err = ReadInputPayload(r, "/path", received)
+		if assert.NoError(err) {
+			assert.Equal(sent, received)
+		}
+	}
+	t.Run("string", func(t *testing.T) {
+		type In struct {
+			HTTPRequestBody string `json:"-"`
+		}
+		for _, s := range []string{"hello", "", `{"a":1}`, "[1]", "null", "5", "<a&b>"} {
+			roundTrip(t, &In{HTTPRequestBody: s}, &In{})
+		}
+	})
+	t.Run("bytes", func(t *testing.T) {
+		type In struct {
+			HTTPRequestBody []byte `json:"-"`
+		}
+		for _, b := range [][]byte{[]byte("hello"), {}, nil, {0, 255}, []byte(`{"a":1}`)} {
+			roundTrip(t, &In{HTTPRequestBody: b}, &In{})
+		}
+	})
+	t.Run("any", func(t *testing.T) {
+		type In struct {
+			HTTPRequestBody any `json:"-"`
+		}
+		for _, v := range []any{"hello", 5.0, nil, []any{"a"}} {
+			roundTrip(t, &In{HTTPRequestBody: v}, &In{})
+		}
+	})
+	t.Run("url_values", func(t *testing.T) {
+		type In struct {
+			HTTPRequestBody url.Values `json:"-"`
+		}
+		roundTrip(t, &In{HTTPRequestBody: url.Values{"a": {"1", "2"}}}, &In{})
+	})
+	t.Run("raw_message", func(t *testing.T) {
+		type In struct {
+			HTTPRequestBody json.RawMessage `json:"-"`
+		}
+		roundTrip(t, &In{HTTPRequestBody: json.RawMessage(`{"a":1}`)}, &In{})
+	})
+}
+
+func TestHttpx_InputPayloadPathArguments(t *testing.T) {
+	t.Parallel()
+
+	type In struct {
+		Category int    `json:"category,omitzero"`
+		Name     string `json:"name,omitzero"`
+		Path1    string `json:"path1,omitzero"`
+		Path2    string `json:"path2,omitzero"`
+	}
+	tests := []struct {
+		route string
+		sent  In
+		path  string
+	}{
+		{"/load/{category}/{name...}", In{Category: 5, Name: "a/b/c"}, "/load/5/a/b/c"},
+		{"/load/{category}/{name...}", In{Category: 5, Name: "a b"}, "/load/5/a%20b"},
+		{"/load/{category}/{name}", In{Category: 5, Name: "a"}, "/load/5/a"},
+		{"/load/{category}/{...}", In{Category: 5, Path2: "a/b"}, "/load/5/a/b"},
+		{"/{}/{...}", In{Path1: "a", Path2: "b/c"}, "/a/b/c"},
+		{"//other.example:444/{name...}", In{Name: "a/b"}, "/a/b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.route+" "+tt.path, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			query, _, err := WriteInputPayload(http.MethodGet, &tt.sent)
+			if !assert.NoError(err) {
+				return
+			}
+			u, err := FillPathArguments(JoinHostAndPath("example.com", tt.route) + "?" + query.Encode())
+			if !assert.NoError(err) {
+				return
+			}
+			r, err := http.NewRequest(http.MethodGet, u, nil)
+			if !assert.NoError(err) {
+				return
+			}
+			assert.Equal(tt.path, r.URL.EscapedPath())
+			assert.Equal("", r.URL.RawQuery)
+
+			routeURL, err := url.Parse(JoinHostAndPath("example.com", tt.route))
+			if !assert.NoError(err) {
+				return
+			}
+			err = SetPathValues(r, routeURL.Path)
+			assert.NoError(err)
+			var received In
+			err = ReadInputPayload(r, tt.route, &received)
+			if assert.NoError(err) {
+				assert.Equal(tt.sent, received)
+			}
+		})
+	}
 }
 
 func TestHttpx_ParseRequestBodyEmptyJSON(t *testing.T) {

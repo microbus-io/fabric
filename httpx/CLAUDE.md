@@ -43,6 +43,8 @@ well-known *string* names that the reflection layer matches against:
 
 - **`HTTPRequestBody`** on an input struct reroutes body parsing into that field instead of the parent struct, and on
   the outbound side reroutes only that field into the body (other fields go into the query string).
+  The client sends it as JSON whatever its type, a `string` or `[]byte` included: the receiver decodes it as JSON, and
+  ignores the `text/plain` that `SetRequestBody` would label raw bytes with.
 - **`HTTPResponseBody`** on an output struct reroutes response-body decoding into that field instead of the parent.
 - **`HTTPStatusCode`** on an output struct receives the response status code (read side) or sets the response status
   code (write side) via `Int` semantics, so the field type must be a signed integer; any other type is an error on
@@ -271,8 +273,8 @@ fields of a struct. A structure nested deeper than 64 levels goes in a JSON body
 A query value has no type of its own: `?x=42` may mean a number or the string `"42"`. The walk reaches the field the
 value sets, so the field's type decides. A string, bool, integer or float that does not decode itself is parsed
 directly: a string takes the value as it is, so a zip code needs no quoting, and a number, a bool or a `json.Number`
-must follow JSON syntax, as it would in a body. Any other type, and a type with its own `UnmarshalJSON` or
-`UnmarshalText`, is decoded by `encoding/json` from the value alone, as a JSON literal and then as a JSON string.
+must follow JSON syntax, as it would in a body. Any other type, and a type with its own `UnmarshalJSON`, `UnmarshalText`
+or `UnmarshalJSONFrom`, is decoded by `encoding/json` from the value alone, as a JSON literal and then as a JSON string.
 That covers `time.Time`, `[]byte`, `json.RawMessage`, an interface, and a custom ID type whose `UnmarshalJSON` takes
 only a string. `null` is decoded by `encoding/json` too, so it means what it means in a body: it sets a pointer, map,
 slice or interface to nil, sets a map element to its zero value, and leaves any other value unchanged, such as one the
@@ -313,6 +315,9 @@ that value alone. `TestHttpx_DeepObjectValueParsing` bounds the calls to a type'
 stores values via `r.SetPathValue(name, value)`. `PathValues(r, routePath)` reads them back into `url.Values` for
 downstream merging into the input struct. The framework relies on Go 1.22's first-class path values for storage rather
 than maintaining a side map.
+
+`pathArgument` parses a route's segment for both, and for `FillPathArguments`, so that the three agree on the name of an
+argument. One that reads a name the others do not write leaves the argument empty, with no error.
 
 Unnamed path arguments - bare `{}` - are auto-named `path1`, `path2`, ... in left-to-right declaration order. Greedy
 arguments `{name...}` capture the entire path tail.

@@ -119,6 +119,22 @@ func defaultPort(scheme string) string {
 	return "443"
 }
 
+// pathArgument parses a segment of a route that is a path argument, such as {name}, {name...} or {}, and returns false
+// for any other segment. An argument without a name is named by its ordinal among the path arguments of the route,
+// which starts at 1.
+func pathArgument(segment string, ordinal int) (name string, greedy bool, ok bool) {
+	if !strings.HasPrefix(segment, "{") || !strings.HasSuffix(segment, "}") {
+		return "", false, false
+	}
+	name = strings.TrimSuffix(strings.TrimPrefix(segment, "{"), "}")
+	name, greedy = strings.CutSuffix(name, "...")
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = fmt.Sprintf("path%d", ordinal)
+	}
+	return name, greedy, true
+}
+
 // FillPathArguments transfers query arguments into path arguments, if present.
 // A query that cannot be parsed is an error with status 400.
 func FillPathArguments(u string) (resolved string, err error) {
@@ -136,19 +152,13 @@ func FillPathArguments(u string) (resolved string, err error) {
 	parts := strings.Split(u, "/")
 	argIndex := 0
 	for i := range parts {
-		if !strings.HasPrefix(parts[i], "{") || !strings.HasSuffix(parts[i], "}") {
+		name, greedy, ok := pathArgument(parts[i], argIndex+1)
+		if !ok {
 			continue
 		}
-		greedy := strings.HasSuffix(parts[i], "...}")
 		argIndex++
-		parts[i] = strings.TrimPrefix(parts[i], "{")
-		parts[i] = strings.TrimSuffix(parts[i], "}")
-		parts[i] = strings.TrimSuffix(parts[i], "...")
-		if parts[i] == "" {
-			parts[i] = fmt.Sprintf("path%d", argIndex)
-		}
-		if vv, ok := query[parts[i]]; ok && len(vv) > 0 {
-			delete(query, parts[i])
+		if vv, ok := query[name]; ok && len(vv) > 0 {
+			delete(query, name)
 			v := vv[len(vv)-1]
 			parts[i] = url.PathEscape(utils.AnyToString(v))
 			if greedy {
@@ -172,29 +182,21 @@ func SetPathValues(r *http.Request, routePath string) error {
 	if !strings.Contains(routePath, "{") {
 		return nil
 	}
-	unnamedIndex := 0
-	routeParts := strings.Split(routePath, "/")
+	argIndex := 0
 	actualParts := strings.Split(r.URL.Path, "/")
-	for i := range routeParts {
-		if !strings.HasPrefix(routeParts[i], "{") || !strings.HasSuffix(routeParts[i], "}") {
-			continue
-		}
-		unnamedIndex++
+	for i, segment := range strings.Split(routePath, "/") {
 		if i >= len(actualParts) {
 			break
 		}
-		greedy := strings.HasSuffix(routeParts[i], "...}")
-		routeParts[i] = strings.TrimPrefix(routeParts[i], "{")
-		routeParts[i] = strings.TrimSuffix(routeParts[i], "}")
-		routeParts[i] = strings.TrimSuffix(routeParts[i], "...")
-		routeParts[i] = strings.TrimSpace(routeParts[i])
-		if routeParts[i] == "" {
-			routeParts[i] = fmt.Sprintf("path%d", unnamedIndex)
+		name, greedy, ok := pathArgument(segment, argIndex+1)
+		if !ok {
+			continue
 		}
+		argIndex++
 		if greedy {
-			r.SetPathValue(routeParts[i], strings.Join(actualParts[i:], "/"))
+			r.SetPathValue(name, strings.Join(actualParts[i:], "/"))
 		} else {
-			r.SetPathValue(routeParts[i], actualParts[i])
+			r.SetPathValue(name, actualParts[i])
 		}
 	}
 	return nil
@@ -206,25 +208,19 @@ func PathValues(r *http.Request, routePath string) (result url.Values, err error
 	if !strings.Contains(routePath, "{") {
 		return nil, nil
 	}
-	unnamedIndex := 0
-	routeParts := strings.Split(routePath, "/")
-	for i := range routeParts {
-		if !strings.HasPrefix(routeParts[i], "{") || !strings.HasSuffix(routeParts[i], "}") {
+	argIndex := 0
+	for segment := range strings.SplitSeq(routePath, "/") {
+		name, _, ok := pathArgument(segment, argIndex+1)
+		if !ok {
 			continue
 		}
-		unnamedIndex++
-		routeParts[i] = strings.TrimPrefix(routeParts[i], "{")
-		routeParts[i] = strings.TrimSuffix(routeParts[i], "}")
-		routeParts[i] = strings.TrimSuffix(routeParts[i], "+")
-		if routeParts[i] == "" {
-			routeParts[i] = fmt.Sprintf("path%d", unnamedIndex)
-		}
-		val := r.PathValue(routeParts[i])
+		argIndex++
+		val := r.PathValue(name)
 		if val != "" {
 			if result == nil {
 				result = url.Values{}
 			}
-			result[routeParts[i]] = []string{val}
+			result[name] = []string{val}
 		}
 	}
 	return result, nil
