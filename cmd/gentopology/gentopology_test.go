@@ -168,10 +168,13 @@ func TestScanAPIUsage(t *testing.T) {
 	for name, src := range map[string]string{
 		"a.go": "package svc\n\nimport (\n\tclientapi \"example.com/one/oneapi\"\n\tfm \"example.com/two/twoapi\"\n\t\"example.com/unused/unusedapi\"\n)\n\n" +
 			"func a() { clientapi.NewClient(svc).Do(ctx); fm.NewHook(svc).OnDone(nil); _ = unusedapi.Hostname }\n",
-		"b.go": "package svc\n\nimport (\n\tclientapi \"example.com/three/threeapi\"\n\t\"example.com/four/fourapi\"\n)\n\n" +
+		"inner/b.go": "package inner\n\nimport (\n\tclientapi \"example.com/three/threeapi\"\n\t\"example.com/four/fourapi\"\n)\n\n" +
 			"func b() { clientapi.NewMulticastTrigger(svc).OnX(ctx); clientapi.NewHook(svc).OnY(nil); fourapi.NewSubgraph(flow).Run(ctx) }\n",
 	} {
-		err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644)
+		path := filepath.Join(dir, name)
+		err := os.MkdirAll(filepath.Dir(path), 0o755)
+		assert.NoError(err)
+		err = os.WriteFile(path, []byte(src), 0o644)
 		assert.NoError(err)
 	}
 	usage, err := scanAPIUsage(dir)

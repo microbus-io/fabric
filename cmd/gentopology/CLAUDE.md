@@ -29,7 +29,8 @@ hostname}` is read for display labels only. Everything else is AST-derived.
 
 ## Detection signals
 
-Per microservice:
+Per microservice, over the non-test code of its directory and
+subdirectories (`pkgresolver.GoFiles`, which gencreds uses too):
 
 - **Service deps** - every `*api` import of another microservice that has
   at least one `<alias>.NewClient(...)`, `<alias>.NewMulticastClient(...)`,

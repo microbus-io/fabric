@@ -454,6 +454,9 @@ func (svc *Intermediate) doBookFlight(w http.ResponseWriter, r *http.Request) (e
 	if err != nil {
 		return err // No trace
 	}
+	if graph == nil {
+		return errors.New("workflow '%s' returned no graph", flightbookingapi.BookFlight.Name)
+	}
 	err = graph.Validate()
 	if err != nil {
 		return errors.Trace(err)
@@ -473,6 +476,9 @@ func (svc *Intermediate) doChooseSeatAgent(w http.ResponseWriter, r *http.Reques
 	graph, err := svc.ChooseSeatAgent(r.Context())
 	if err != nil {
 		return err // No trace
+	}
+	if graph == nil {
+		return errors.New("workflow '%s' returned no graph", flightbookingapi.ChooseSeatAgent.Name)
 	}
 	err = graph.Validate()
 	if err != nil {

@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
@@ -83,7 +84,14 @@ type config struct {
 	expiration time.Duration
 }
 
+// planeRE matches the planes that a connector accepts. A plane is a segment of every granted subject, where a wildcard
+// would grant the subjects of all planes.
+var planeRE = regexp.MustCompile(`^[0-9a-zA-Z]+$`)
+
 func run(cfg config) error {
+	if !planeRE.MatchString(cfg.plane) {
+		return fmt.Errorf("invalid plane %q: use only letters and digits", cfg.plane)
+	}
 	services, err := resolveBundle(cfg.bundle, cfg.manifests)
 	if err != nil {
 		return fmt.Errorf("resolve bundle: %w", err)

@@ -239,6 +239,9 @@ func (svc *Intermediate) doAskAgent(w http.ResponseWriter, r *http.Request) (err
 	if err != nil {
 		return err // No trace
 	}
+	if graph == nil {
+		return errors.New("workflow '%s' returned no graph", weatherapi.AskAgent.Name)
+	}
 	err = graph.Validate()
 	if err != nil {
 		return errors.Trace(err)

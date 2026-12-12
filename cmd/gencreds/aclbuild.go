@@ -300,10 +300,11 @@ func portOrStar(port string) string {
 // methodOrStar mirrors the connector's method-encoding: `ANY` and explicit
 // `*` become `*`; otherwise the method is preserved uppercase.
 func methodOrStar(method string) string {
+	method = strings.ToUpper(method)
 	if method == "" || method == "ANY" || method == "*" {
 		return "*"
 	}
-	return strings.ToUpper(method)
+	return method
 }
 
 // hasOwnTrustRoot reports whether the input has any :666 own-route. Used

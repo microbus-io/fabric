@@ -338,22 +338,39 @@ func returnsTriggerOnly(fn *ast.FuncType) bool {
 	return recvTypeName(field.Type) == "MulticastTrigger"
 }
 
-// scanOwnRoutes walks every non-test .go file at the service root and returns the (Method, Route) of every
+// sourceFiles returns the paths of the microservice's code: every .go file of its directory and subdirectories, other
+// than its tests, its mock and its *api package.
+func sourceFiles(dir string) ([]string, error) {
+	paths, err := pkgresolver.GoFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	mock := filepath.Join(dir, "mock.go")
+	return slices.DeleteFunc(paths, func(path string) bool { return path == mock }), nil
+}
+
+// relPath returns the path of a file of the microservice at dir, relative to it.
+func relPath(dir string, path string) string {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(rel)
+}
+
+// scanOwnRoutes walks the microservice's code and returns the (Method, Route) of every
 // svc.Subscribe(...) call: those of intermediate.go, and those written by hand. It returns a warning for each whose
 // route may be on another hostname, or on the trust root port, but is out of sight. Such a route is granted nothing more
 // than every microservice has, since a broad grant would let the microservice receive the requests of any other.
 func scanOwnRoutes(dir string, ownDefs map[string]def, ownAPIName string) (own []aclOwnRoute, warnings []string, err error) {
-	entries, err := os.ReadDir(dir)
+	paths, err := sourceFiles(dir)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
-			continue
-		}
+	for _, path := range paths {
+		name := relPath(dir, path)
 		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			return nil, nil, err
 		}

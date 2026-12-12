@@ -167,7 +167,7 @@ func (c Hook) WithOptions(opts ...sub.Option) Hook {
 
 {{end}}{{if .HasFunc}}// marshalRequest supports functional endpoints.
 func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) (err error) {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -194,7 +194,7 @@ func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Optio
 
 {{end}}{{if .NeedResponse}}// marshalPublish supports multicast functional endpoints.
 func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) iter.Seq[*multicastResponse] {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -394,7 +394,7 @@ func (_res *{{.Name}}Response) Get() ({{.Returns}}err error) { // MARKER: {{.Nam
 	if method == "" {
 		method = {{.Name}}.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -412,7 +412,7 @@ func (_res *{{.Name}}Response) Get() ({{.Returns}}err error) { // MARKER: {{.Nam
 	if method == "" {
 		method = {{.Name}}.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

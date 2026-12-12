@@ -17,8 +17,22 @@ limitations under the License.
 package svcapi
 
 import (
+	"time"
+
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi"
 )
 
 // SrcThing is a type alias re-exporting the upstream domain type.
 type SrcThing = srcapi.SrcThing
+
+// Page is a generic page of items.
+type Page[T any] struct {
+	Items []T    `json:"items,omitzero"`
+	Next  string `json:"next,omitzero"`
+}
+
+// ZoneName is an alias of a scalar type.
+type ZoneName = string
+
+// GracePeriod is an alias of a duration.
+type GracePeriod = time.Duration

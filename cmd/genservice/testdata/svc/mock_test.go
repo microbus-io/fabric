@@ -72,6 +72,20 @@ func TestSvc_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("browse", func(t *testing.T) { // MARKER: Browse
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     svcapi.BrowseIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockBrowse(func(ctx context.Context, digest [4]byte, after string) (found svcapi.Page[svcapi.Pet], err error) {
+			return
+		})
+		_, err := _local.mock.Browse(ctx, _sublocal.in.Digest, _sublocal.in.After)
+		_sublocal.assert.NoError(err)
+	})
+
 	t.Run("ping", func(t *testing.T) { // MARKER: Ping
 		_sublocal := struct {
 			assert *testarossa.Asserter

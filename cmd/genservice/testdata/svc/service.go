@@ -157,3 +157,11 @@ func (svc *Service) OnChangedRegion(ctx context.Context) (err error) { // MARKER
 	// TODO: Implement OnChangedRegion
 	return
 }
+
+/*
+Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+*/
+func (svc *Service) Browse(ctx context.Context, digest [4]byte, after string) (found svcapi.Page[svcapi.Pet], err error) { // MARKER: Browse
+	found.Next = after
+	return found, nil
+}

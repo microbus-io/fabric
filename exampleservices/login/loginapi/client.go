@@ -23,6 +23,7 @@ import (
 	"iter"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/pub"
@@ -82,7 +83,7 @@ func (_c Client) Login(ctx context.Context, method string, relativeURL string, b
 	if method == "" {
 		method = Login.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -103,7 +104,7 @@ func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL 
 	if method == "" {
 		method = Login.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -122,7 +123,7 @@ func (_c Client) Logout(ctx context.Context, method string, relativeURL string, 
 	if method == "" {
 		method = Logout.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -141,7 +142,7 @@ func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL
 	if method == "" {
 		method = Logout.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -161,7 +162,7 @@ func (_c Client) Welcome(ctx context.Context, method string, relativeURL string,
 	if method == "" {
 		method = Welcome.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -181,7 +182,7 @@ func (_c MulticastClient) Welcome(ctx context.Context, method string, relativeUR
 	if method == "" {
 		method = Welcome.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

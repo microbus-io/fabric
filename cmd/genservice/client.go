@@ -35,6 +35,7 @@ const (
 	impReflect     = "reflect"
 	impSlices      = "slices"
 	impStrconv     = "strconv"
+	impStrings     = "strings"
 	impTime        = "time"
 	impTesting     = "testing"
 	impDV8         = "github.com/microbus-io/dv8"
@@ -250,6 +251,7 @@ func validateForClient(svc *service) error {
 // by kind and the computed import set.
 func buildClientModel(svc *service, header string) (*clientModel, error) {
 	m := &clientModel{Header: header, Package: svc.apiPkg}
+	anyWeb := false
 	for _, f := range svc.features {
 		fv := newFeatureView(svc, f)
 		switch f.kind {
@@ -257,6 +259,7 @@ func buildClientModel(svc *service, header string) (*clientModel, error) {
 			m.Funcs = append(m.Funcs, fv)
 		case "Web":
 			fv.WebShape = webShape(attrString(f.attrs, "Method"))
+			anyWeb = anyWeb || fv.WebShape == "any"
 			m.Webs = append(m.Webs, fv)
 		case "Task":
 			m.Tasks = append(m.Tasks, fv)
@@ -285,7 +288,7 @@ func buildClientModel(svc *service, header string) (*clientModel, error) {
 		need(impContext, impIter, impService, impPub, impHTTPX, impErrors)
 	}
 	if m.NeedResponse() {
-		need(impContext, impService, impPub, impHTTPX, impIter, impReflect)
+		need(impContext, impService, impPub, impHTTPX, impIter, impReflect, impStrings)
 	}
 	if m.HasTask() {
 		need(impContext, impService, impPub, impHTTPX, impErrors, impJSON, impWorkflow)
@@ -295,6 +298,9 @@ func buildClientModel(svc *service, header string) (*clientModel, error) {
 	}
 	if m.HasWeb() {
 		need(impContext, impIter, impHTTP, impPub, impHTTPX)
+	}
+	if anyWeb {
+		need(impStrings)
 	}
 	imports.add(featureRefs(svc, nil)...)
 	m.Imports = imports.lines()

@@ -7,6 +7,7 @@ import (
 	"iter"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/pub"
@@ -64,7 +65,7 @@ func (_c Client) ListFlows(ctx context.Context, method string, relativeURL strin
 	if method == "" {
 		method = ListFlows.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -83,7 +84,7 @@ func (_c MulticastClient) ListFlows(ctx context.Context, method string, relative
 	if method == "" {
 		method = ListFlows.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -102,7 +103,7 @@ func (_c Client) FlowDetail(ctx context.Context, method string, relativeURL stri
 	if method == "" {
 		method = FlowDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -121,7 +122,7 @@ func (_c MulticastClient) FlowDetail(ctx context.Context, method string, relativ
 	if method == "" {
 		method = FlowDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -140,7 +141,7 @@ func (_c Client) StepDetail(ctx context.Context, method string, relativeURL stri
 	if method == "" {
 		method = StepDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -159,7 +160,7 @@ func (_c MulticastClient) StepDetail(ctx context.Context, method string, relativ
 	if method == "" {
 		method = StepDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -178,7 +179,7 @@ func (_c Client) ListWorkflows(ctx context.Context, method string, relativeURL s
 	if method == "" {
 		method = ListWorkflows.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -197,7 +198,7 @@ func (_c MulticastClient) ListWorkflows(ctx context.Context, method string, rela
 	if method == "" {
 		method = ListWorkflows.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -216,7 +217,7 @@ func (_c Client) WorkflowDetail(ctx context.Context, method string, relativeURL 
 	if method == "" {
 		method = WorkflowDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -235,7 +236,7 @@ func (_c MulticastClient) WorkflowDetail(ctx context.Context, method string, rel
 	if method == "" {
 		method = WorkflowDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -254,7 +255,7 @@ func (_c Client) RunWorkflow(ctx context.Context, method string, relativeURL str
 	if method == "" {
 		method = RunWorkflow.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -273,7 +274,7 @@ func (_c MulticastClient) RunWorkflow(ctx context.Context, method string, relati
 	if method == "" {
 		method = RunWorkflow.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -292,7 +293,7 @@ func (_c Client) ContinueFlow(ctx context.Context, method string, relativeURL st
 	if method == "" {
 		method = ContinueFlow.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -311,7 +312,7 @@ func (_c MulticastClient) ContinueFlow(ctx context.Context, method string, relat
 	if method == "" {
 		method = ContinueFlow.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -330,7 +331,7 @@ func (_c Client) ResumeFlow(ctx context.Context, method string, relativeURL stri
 	if method == "" {
 		method = ResumeFlow.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -349,7 +350,7 @@ func (_c MulticastClient) ResumeFlow(ctx context.Context, method string, relativ
 	if method == "" {
 		method = ResumeFlow.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -368,7 +369,7 @@ func (_c Client) ForkFromStep(ctx context.Context, method string, relativeURL st
 	if method == "" {
 		method = ForkFromStep.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -387,7 +388,7 @@ func (_c MulticastClient) ForkFromStep(ctx context.Context, method string, relat
 	if method == "" {
 		method = ForkFromStep.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -430,7 +431,7 @@ func (_c Client) TaskDetail(ctx context.Context, method string, relativeURL stri
 	if method == "" {
 		method = TaskDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -449,7 +450,7 @@ func (_c MulticastClient) TaskDetail(ctx context.Context, method string, relativ
 	if method == "" {
 		method = TaskDetail.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -468,7 +469,7 @@ func (_c Client) Dashboard(ctx context.Context, method string, relativeURL strin
 	if method == "" {
 		method = Dashboard.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -487,7 +488,7 @@ func (_c MulticastClient) Dashboard(ctx context.Context, method string, relative
 	if method == "" {
 		method = Dashboard.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

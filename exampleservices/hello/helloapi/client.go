@@ -23,6 +23,7 @@ import (
 	"iter"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/pub"
@@ -80,7 +81,7 @@ func (_c Client) Hello(ctx context.Context, method string, relativeURL string, b
 	if method == "" {
 		method = Hello.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -99,7 +100,7 @@ func (_c MulticastClient) Hello(ctx context.Context, method string, relativeURL 
 	if method == "" {
 		method = Hello.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -118,7 +119,7 @@ func (_c Client) Echo(ctx context.Context, method string, relativeURL string, bo
 	if method == "" {
 		method = Echo.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -137,7 +138,7 @@ func (_c MulticastClient) Echo(ctx context.Context, method string, relativeURL s
 	if method == "" {
 		method = Echo.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -156,7 +157,7 @@ func (_c Client) Ping(ctx context.Context, method string, relativeURL string, bo
 	if method == "" {
 		method = Ping.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -175,7 +176,7 @@ func (_c MulticastClient) Ping(ctx context.Context, method string, relativeURL s
 	if method == "" {
 		method = Ping.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -194,7 +195,7 @@ func (_c Client) Calculator(ctx context.Context, method string, relativeURL stri
 	if method == "" {
 		method = Calculator.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -213,7 +214,7 @@ func (_c MulticastClient) Calculator(ctx context.Context, method string, relativ
 	if method == "" {
 		method = Calculator.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -256,7 +257,7 @@ func (_c Client) Localization(ctx context.Context, method string, relativeURL st
 	if method == "" {
 		method = Localization.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -275,7 +276,7 @@ func (_c MulticastClient) Localization(ctx context.Context, method string, relat
 	if method == "" {
 		method = Localization.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -294,7 +295,7 @@ func (_c Client) Root(ctx context.Context, method string, relativeURL string, bo
 	if method == "" {
 		method = Root.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -313,7 +314,7 @@ func (_c MulticastClient) Root(ctx context.Context, method string, relativeURL s
 	if method == "" {
 		method = Root.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

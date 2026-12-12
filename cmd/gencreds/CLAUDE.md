@@ -98,7 +98,10 @@ add-call into a shape the resolver can match, or to switch to
 `scanService(serviceDir, fromDir)` walks the service's source and
 produces an `aclInput` ready for rule construction. Routes and required
 claims are read straight from each service's `*api/definition.go` (the
-`define.*` literals), capturing the per-call detail a manifest discards:
+`define.*` literals), capturing the per-call detail a manifest discards. The scan
+covers the code of the microservice's subdirectories, which
+`pkgresolver.GoFiles` lists, since a helper package there publishes as
+the microservice. It leaves out tests, `mock.go` and the `*api` package.
 
 - **Own routes** - every `svc.Subscribe(...)` call, in every file: the
   generated ones in `intermediate.go`, resolved to (Method, Route) via the
@@ -222,6 +225,10 @@ in one process and be denied across processes.
 another rule in the same set (same verb). Lossless: NATS treats a
 matching ACL line as authorization, so removing a rule already covered
 by a broader sibling changes nothing on the wire.
+
+The plane, a segment of every subject, must be letters and digits, as
+the connector requires. A wildcard there would grant every plane of the
+account.
 
 ## JWT signing
 

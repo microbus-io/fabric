@@ -722,6 +722,9 @@ func (svc *Intermediate) doIdentityVerification(w http.ResponseWriter, r *http.R
 	if err != nil {
 		return err // No trace
 	}
+	if graph == nil {
+		return errors.New("workflow '%s' returned no graph", creditflowapi.IdentityVerification.Name)
+	}
 	err = graph.Validate()
 	if err != nil {
 		return errors.Trace(err)
@@ -741,6 +744,9 @@ func (svc *Intermediate) doCreditApproval(w http.ResponseWriter, r *http.Request
 	graph, err := svc.CreditApproval(r.Context())
 	if err != nil {
 		return err // No trace
+	}
+	if graph == nil {
+		return errors.New("workflow '%s' returned no graph", creditflowapi.CreditApproval.Name)
 	}
 	err = graph.Validate()
 	if err != nil {

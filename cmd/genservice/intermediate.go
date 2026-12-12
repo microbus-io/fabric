@@ -154,7 +154,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 			m.InboundEvents = append(m.InboundEvents, iv)
 			srcRefs = append(srcRefs, refs...)
 		case "Config":
-			cv := buildConfig(f)
+			cv := buildConfig(svc, f)
 			cv.NamedString = isNamedString(svc, cv.Type)
 			cv.GoType = qualifyTypes(cv.Type, svc.apiPkg)
 			m.Configs = append(m.Configs, cv)
@@ -218,8 +218,8 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 			}
 			if rule != "" && strings.ToLower(rule) != "json" {
 				return nil, fmt.Errorf(
-					"config %s: validation of a struct-valued config must be `json` or `optional json`, not `%s`",
-					c.Name, c.Validation)
+					"config %s: a value of type %s is stored as JSON, so its validation must be `json` or `optional json`, not `%s`",
+					c.Name, c.Type, c.Validation)
 			}
 			imports.addPaths(impJSON)
 			imports.addPaths(impErrors)
@@ -283,8 +283,8 @@ func endpointView(svc *service, f feature) *featureView {
 
 // buildConfig builds the view for a config property. The name time binds only the standard time package in the api
 // package (checkTimeImports), so a time.Duration is the standard type. A config without a Value is a string.
-func buildConfig(f feature) *configView {
-	typ := carrierTypeName(f.attrs["Value"])
+func buildConfig(svc *service, f feature) *configView {
+	typ := svc.resolveAlias(carrierTypeName(f.attrs["Value"]))
 	if typ == "" {
 		typ = "string"
 	}
@@ -304,7 +304,7 @@ func buildConfig(f feature) *configView {
 
 // isNamedString returns whether typ is a type that the api package defines over string, such as type PortSpec string.
 func isNamedString(svc *service, typ string) bool {
-	return svc.nonStructs[typ] == "a type defined as string"
+	return svc.nonStructs[typ] == typeDecl{typ: "string"}
 }
 
 // buildMetric builds the view for a metric.

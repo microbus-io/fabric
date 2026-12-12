@@ -8,6 +8,8 @@ import (
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/testarossa"
 )
 
 func TestSvc_Greet(t *testing.T) { // MARKER: Greet
@@ -660,4 +662,64 @@ func TestSvc_OnChangedRegion(t *testing.T) { // MARKER: Region
 			assert.NoError(err)
 		})
 	*/
+}
+
+func TestSvc_Browse(t *testing.T) { // MARKER: Browse
+	t.Parallel()
+	ctx := t.Context()
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := svcapi.NewClient(tester)
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	t.Run("method_in_lowercase", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		found, err := client.Browse(ctx, [4]byte{1, 2, 3, 4}, "x")
+		assert.Expect(
+			found, svcapi.Page[svcapi.Pet]{Next: "x"},
+			err, nil,
+		)
+		n := 0
+		for r := range svcapi.NewMulticastClient(tester).Browse(ctx, [4]byte{}, "y") {
+			found, err := r.Get()
+			assert.Expect(
+				found, svcapi.Page[svcapi.Pet]{Next: "y"},
+				err, nil,
+			)
+			n++
+		}
+		assert.Equal(1, n)
+	})
+}
+
+func TestSvc_UnmockedWorkflow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(
+		NewMock(),
+		tester,
+	)
+	app.RunInTest(t)
+
+	_, err := tester.Request(ctx, pub.Method(svcapi.MainFlow.Method), pub.URL(svcapi.MainFlow.URL()))
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "workflow 'MainFlow' returned no graph")
+	}
 }

@@ -155,23 +155,16 @@ func scanService(s service, bundleDir string, bundleHosts map[string]bool, resol
 	return out, nil
 }
 
-// collectImports gathers every distinct import path across non-test .go
-// files in dir (top-level only, no recursion).
+// collectImports gathers every distinct import path across the non-test .go
+// files of the microservice at dir.
 func collectImports(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+	paths, err := pkgresolver.GoFiles(dir)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parseFile(filepath.Join(dir, name))
+	for _, path := range paths {
+		f, err := parseFile(path)
 		if err != nil {
 			return nil, err
 		}
@@ -223,19 +216,12 @@ type apiUsage struct {
 // `<alias>.NewClient(...)`, and returns what the microservice uses each package for, by import path.
 func scanAPIUsage(serviceDir string) (map[string]apiUsage, error) {
 	usage := map[string]apiUsage{}
-	entries, err := os.ReadDir(serviceDir)
+	paths, err := pkgresolver.GoFiles(serviceDir)
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parseFile(filepath.Join(serviceDir, name))
+	for _, path := range paths {
+		f, err := parseFile(path)
 		if err != nil {
 			return nil, err
 		}
@@ -333,7 +319,7 @@ var urlLiteralRE = regexp.MustCompile(`https?://([^/"\s\\` + "`" + `]+)`)
 // raw post-stripping bytes - that's deliberate, so URLs split across
 // composite-literal initializers or string concat still match.
 func detectCloud(dir string, configDefaults []string, bundleHosts map[string]bool) string {
-	entries, err := os.ReadDir(dir)
+	paths, err := pkgresolver.GoFiles(dir)
 	if err != nil {
 		return "various"
 	}
@@ -349,15 +335,8 @@ func detectCloud(dir string, configDefaults []string, bundleHosts map[string]boo
 	for _, d := range configDefaults {
 		collect([]byte(d))
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		data, err := readGoSourceStripped(filepath.Join(dir, name))
+	for _, path := range paths {
+		data, err := readGoSourceStripped(path)
 		if err != nil || len(data) == 0 {
 			continue
 		}

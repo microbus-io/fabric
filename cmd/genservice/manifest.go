@@ -82,7 +82,7 @@ func renderManifest(svc *service, pkgPath, header, modifiedAt string, resolveSou
 	sb.WriteString("general:\n")
 	writeManifestKV(&sb, "  ", "name", svc.name)
 	writeManifestKV(&sb, "  ", "hostname", svc.hostname)
-	writeManifestKV(&sb, "  ", "description", svc.description)
+	writeManifestKV(&sb, "  ", "description", strings.TrimSpace(svc.description))
 	writeManifestKV(&sb, "  ", "package", pkgPath)
 	sb.WriteString("  modifiedAt: \"")
 	sb.WriteString(modifiedAt)
@@ -122,7 +122,7 @@ func emitManifestSections(sb *strings.Builder, svc *service, resolveSource func(
 		}
 	}
 
-	emitManifestConfigs(sb, configs)
+	emitManifestConfigs(sb, svc, configs)
 	emitManifestMetrics(sb, svc, metrics)
 	emitManifestEndpoints(sb, svc, "outboundEvents", outbound, true)
 	emitManifestEndpoints(sb, svc, "functions", functions, true)
@@ -157,13 +157,7 @@ func emitManifestEndpoints(sb *strings.Builder, svc *service, section string, fs
 			writeManifestKV(sb, "    ", "method", attrString(f.attrs, "Method"))
 		}
 		writeManifestKV(sb, "    ", "route", attrString(f.attrs, "Route"))
-		if lb := loadBalancingValue(f.attrs["LoadBalancing"]); lb != "" && lb != "default" {
-			writeManifestKV(sb, "    ", "loadBalancing", lb)
-		}
-		writeManifestKV(sb, "    ", "requiredClaims", attrString(f.attrs, "RequiredClaims"))
-		if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
-			writeManifestKV(sb, "    ", "timeBudget", tb)
-		}
+		writeManifestOptions(sb, f)
 	}
 }
 
@@ -181,13 +175,7 @@ func emitManifestWebs(sb *strings.Builder, svc *service, fs []feature) {
 		writeManifestKV(sb, "    ", "description", f.doc)
 		writeManifestKV(sb, "    ", "method", attrString(f.attrs, "Method"))
 		writeManifestKV(sb, "    ", "route", attrString(f.attrs, "Route"))
-		if lb := loadBalancingValue(f.attrs["LoadBalancing"]); lb != "" && lb != "default" {
-			writeManifestKV(sb, "    ", "loadBalancing", lb)
-		}
-		writeManifestKV(sb, "    ", "requiredClaims", attrString(f.attrs, "RequiredClaims"))
-		if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
-			writeManifestKV(sb, "    ", "timeBudget", tb)
-		}
+		writeManifestOptions(sb, f)
 	}
 }
 
@@ -210,11 +198,12 @@ func emitManifestInbound(sb *strings.Builder, svc *service, fs []feature, resolv
 		writeManifestKV(sb, "    ", "signature", endpointSignature(f.name, iv.inFields, iv.outFields))
 		writeManifestKV(sb, "    ", "description", f.doc)
 		writeManifestKV(sb, "    ", "package", srcPath)
+		writeManifestOptions(sb, f)
 	}
 	return nil
 }
 
-// emitManifestWorkflows writes the workflows section (signature, description, route).
+// emitManifestWorkflows writes the workflows section (signature, description, route, options).
 func emitManifestWorkflows(sb *strings.Builder, svc *service, fs []feature) {
 	if len(fs) == 0 {
 		return
@@ -228,18 +217,30 @@ func emitManifestWorkflows(sb *strings.Builder, svc *service, fs []feature) {
 		writeManifestKV(sb, "    ", "signature", endpointSignature(f.name, svc.fieldsOf(f.in), svc.fieldsOf(f.out)))
 		writeManifestKV(sb, "    ", "description", f.doc)
 		writeManifestKV(sb, "    ", "route", attrString(f.attrs, "Route"))
+		writeManifestOptions(sb, f)
 	}
 }
 
+// writeManifestOptions writes the subscription options that a feature declares: its load balancing, the claims it
+// requires and its time budget.
+func writeManifestOptions(sb *strings.Builder, f feature) {
+	lb := loadBalancingValue(f.attrs["LoadBalancing"])
+	if lb != "default" {
+		writeManifestKV(sb, "    ", "loadBalancing", lb)
+	}
+	writeManifestKV(sb, "    ", "requiredClaims", attrString(f.attrs, "RequiredClaims"))
+	writeManifestKV(sb, "    ", "timeBudget", attrString(f.attrs, "TimeBudget"))
+}
+
 // emitManifestConfigs writes the configs section.
-func emitManifestConfigs(sb *strings.Builder, fs []feature) {
+func emitManifestConfigs(sb *strings.Builder, svc *service, fs []feature) {
 	if len(fs) == 0 {
 		return
 	}
 	sb.WriteByte('\n')
 	sb.WriteString("configs:\n")
 	for _, f := range fs {
-		c := buildConfig(f)
+		c := buildConfig(svc, f)
 		sb.WriteString("  ")
 		sb.WriteString(c.Name)
 		sb.WriteString(":\n")
@@ -428,19 +429,24 @@ func writeManifestKV(sb *strings.Builder, indent, key, value string) {
 	sb.WriteString(indent)
 	sb.WriteString(key)
 	sb.WriteString(": ")
-	// A literal block keeps the lines as written, unless the first begins with a space, which YAML would read as
-	// indentation, or the value ends in a line break, which the block's strip indicator drops
-	if strings.Contains(value, "\n") && !strings.HasPrefix(value, " ") && !strings.HasSuffix(value, "\n") {
-		sb.WriteString("|-\n")
+	if strings.Contains(value, "\n") {
+		var block strings.Builder
+		block.WriteString("|-\n")
 		for _, line := range strings.Split(value, "\n") {
 			if line != "" {
-				sb.WriteString(indent)
-				sb.WriteString("  ")
-				sb.WriteString(line)
+				block.WriteString(indent)
+				block.WriteString("  ")
+				block.WriteString(line)
 			}
-			sb.WriteByte('\n')
+			block.WriteByte('\n')
 		}
-		return
+		// A literal block does not keep every value, such as one whose first line is indented
+		var readBack string
+		err := yaml.Unmarshal([]byte(block.String()), &readBack)
+		if err == nil && readBack == value {
+			sb.WriteString(block.String())
+			return
+		}
 	}
 	sb.WriteString(manifestScalar(value))
 	sb.WriteByte('\n')

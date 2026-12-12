@@ -24,6 +24,7 @@ type Mock struct {
 	*Intermediate
 	mockGreet               func(ctx context.Context, name string, max int) (greeting string, err error)                         // MARKER: Greet
 	mockAdopt               func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)                               // MARKER: Adopt
+	mockBrowse              func(ctx context.Context, digest [4]byte, after string) (found svcapi.Page[svcapi.Pet], err error)   // MARKER: Browse
 	mockPing                func(ctx context.Context) (err error)                                                                // MARKER: Ping
 	mockCreatePet           func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error)   // MARKER: CreatePet
 	mockLoadPet             func(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) // MARKER: LoadPet
@@ -104,6 +105,20 @@ func (svc *Mock) Adopt(ctx context.Context, pet svcapi.Pet) (since time.Time, er
 		since, err = svc.mockAdopt(ctx, pet)
 	}
 	return since, errors.Trace(err)
+}
+
+// MockBrowse sets up a mock handler for Browse.
+func (svc *Mock) MockBrowse(handler func(ctx context.Context, digest [4]byte, after string) (found svcapi.Page[svcapi.Pet], err error)) *Mock { // MARKER: Browse
+	svc.mockBrowse = handler
+	return svc
+}
+
+// Browse executes the mock handler.
+func (svc *Mock) Browse(ctx context.Context, digest [4]byte, after string) (found svcapi.Page[svcapi.Pet], err error) { // MARKER: Browse
+	if svc.mockBrowse != nil {
+		found, err = svc.mockBrowse(ctx, digest, after)
+	}
+	return found, errors.Trace(err)
 }
 
 // MockPing sets up a mock handler for Ping.

@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 
 	"github.com/microbus-io/errors"
 )
@@ -95,7 +96,7 @@ func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 
 // MethodWithBody returns true if the HTTP method typically accepts a request body.
 func MethodWithBody(method string) bool {
-	switch method {
+	switch strings.ToUpper(method) {
 	case http.MethodGet, http.MethodDelete, http.MethodHead, http.MethodOptions, http.MethodTrace:
 		return false
 	default:

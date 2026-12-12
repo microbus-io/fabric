@@ -238,7 +238,7 @@ func TestParseServiceAcceptsLiteralAttributes(t *testing.T) {
 	for _, f := range svc.features {
 		features[f.name] = f
 	}
-	c := buildConfig(features["C"])
+	c := buildConfig(svc, features["C"])
 	assert.Expect(
 		c.Validation, "dur [1s,]",
 		c.Default, "5s",
@@ -265,6 +265,10 @@ func TestParseServiceValueTypes(t *testing.T) {
 		{`define.Metric{Name: "V", Kind: define.Counter, Value: 0}`, "int"},
 		{`define.Metric{Name: "V", Kind: define.Gauge, Value: 0.0}`, "float64"},
 		{`define.Metric{Name: "V", Kind: define.Gauge, Value: float64(0)}`, "float64"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: uint32(0)}`, "uint32"},
+		{`define.Metric{Name: "V", Kind: define.Gauge, Value: time.Duration(0)}`, "time.Duration"},
+		{"define.Config{Name: \"V\", Value: A(\"\")}\ntype A = B\ntype B = string", "string"},
+		{"define.Config{Name: \"V\", Value: A(0)}\ntype A = time.Duration", "time.Duration"},
 	} {
 		svc, err := parseService(writeDefinition(t, "var V = "+tc.decl))
 		if !assert.NoError(err, tc.decl) {
@@ -272,7 +276,7 @@ func TestParseServiceValueTypes(t *testing.T) {
 		}
 		ft := svc.features[0]
 		if ft.kind == "Config" {
-			c := buildConfig(ft)
+			c := buildConfig(svc, ft)
 			assert.Equal(tc.want, c.Type, tc.decl)
 			assert.True(c.Scalar, tc.decl)
 		} else {
@@ -300,9 +304,11 @@ func TestParseServiceAcceptsNilSlices(t *testing.T) {
 func TestParseServiceRejectsMetricValues(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, tc := range []struct{ decl, want string }{
-		{`define.Metric{Name: "M", Kind: define.Gauge, Value: ""}`, "Value field of M must be numeric"},
-		{`define.Metric{Name: "M", Kind: define.Counter, Value: string("")}`, "Value field of M must be numeric"},
-		{`define.Metric{Name: "M", Kind: define.Gauge, Value: true}`, "Value field of M must be numeric"},
+		{`define.Metric{Name: "M", Kind: define.Gauge, Value: ""}`, "Value field of M is string, which a metric does not record"},
+		{`define.Metric{Name: "M", Kind: define.Counter, Value: string("")}`, "Value field of M is string, which a metric does not record"},
+		{`define.Metric{Name: "M", Kind: define.Gauge, Value: true}`, "Value field of M is bool, which a metric does not record"},
+		{`define.Metric{Name: "M", Kind: define.Gauge, Value: Millis(0)}` + "\ntype Millis float64", "Value field of M is Millis, which a metric does not record"},
+		{`define.Metric{Name: "M", Kind: define.Gauge, Value: complex128(0)}`, "Value field of M is complex128, which a metric does not record"},
 		{`define.Metric{Name: "M", Kind: define.Histogram, Value: float64(0)}`, "Buckets field of M is required for a histogram"},
 		{`define.Metric{Name: "M", Kind: define.Histogram, Value: float64(0), Buckets: nil}`, "Buckets field of M is required for a histogram"},
 		{`define.Metric{Name: "M", Kind: define.Histogram, Value: float64(0), Buckets: []float64{}}`, "Buckets field of M is required for a histogram"},
@@ -363,7 +369,7 @@ func TestParseServiceUnquotesLiterals(t *testing.T) {
 	if !assert.NoError(err) {
 		return
 	}
-	c := buildConfig(svc.features[0])
+	c := buildConfig(svc, svc.features[0])
 	assert.Expect(
 		svc.hostname, "my.service",
 		svc.name, `"Quoted"`,
@@ -682,12 +688,54 @@ func TestParseServiceRejectsCommentEndInGodoc(t *testing.T) {
 	}
 }
 
+// TestParseServiceFieldTypes pins the types of In and Out fields that generated code can write, and how it writes them in
+// the service package.
+func TestParseServiceFieldTypes(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, tc := range []struct{ typ, want string }{
+		{"[32]byte", "[32]byte"},
+		{"[0x1F]Item", "[31]svcapi.Item"},
+		{"Page[Item]", "svcapi.Page[svcapi.Item]"},
+		{"map[string]Pair[int, []Item]", "map[string]svcapi.Pair[int, []svcapi.Item]"},
+		{"interface{}", "any"},
+		{"interface{ Len() int }", ""},
+		{"struct{ X int }", ""},
+	} {
+		svc, err := parseService(writeDefinition(t, `var F = define.Function{Name: "F", Host: Hostname, Method: "POST", Route: "/f", In: FIn{}, Out: FOut{}}`+
+			"\ntype FIn struct{ V "+tc.typ+" }\ntype FOut struct{}\ntype Item struct{}\ntype Page[T any] struct{ Items []T }\ntype Pair[K comparable, V any] struct{}\n"))
+		if tc.want == "" {
+			if assert.Error(err, tc.typ) {
+				assert.Contains(err.Error(), "declare it as a named type in the api package", tc.typ)
+			}
+			continue
+		}
+		if assert.NoError(err, tc.typ) {
+			assert.Equal(tc.want, qualifyTypes(svc.fieldsOf("FIn")[0].typ, "svcapi"), tc.typ)
+		}
+	}
+}
+
+// TestManifestSubscriptionOptions pins that a workflow shows its claims, time budget and load balancing, as a function
+// does.
+func TestManifestSubscriptionOptions(t *testing.T) {
+	assert := testarossa.For(t)
+	svc, err := parseService(writeDefinition(t, `var F = define.Workflow{Name: "F", Host: Hostname, Method: "GET", Route: ":428/f", RequiredClaims: "roles.admin", TimeBudget: "5s", LoadBalancing: define.None, In: FIn{}, Out: FOut{}}`+
+		"\ntype FIn struct{}\ntype FOut struct{}\n"))
+	if !assert.NoError(err) {
+		return
+	}
+	manifest, err := renderManifest(svc, "my.service/svc", "", "2026-01-01T00:00:00Z", nil)
+	assert.NoError(err)
+	assert.Contains(string(manifest), "    route: :428/f\n    loadBalancing: none\n    requiredClaims: roles.admin\n    timeBudget: 5s\n")
+}
+
 // TestManifestScalar pins that a value written to the manifest reads back as the same string.
 func TestManifestScalar(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, s := range []string{
 		"#ffffff", "- a", ",x", "true", "100", "a: b", "plain text", "x\ty", "it's", " lead", "a #b", "*.env",
 		"int [0,60]", `roles.admin || nick=="a` + "`" + `b"`, "null", "~", "@x", "{a}", "]x", "x:", `back\slash`,
+		"one\ntwo", "one\n\n  two\n three", "\n  indented\nsecond", "  indented\nsecond", "\n\nsecond", "ends\n", "a\n \nb", "a\r\nb", "\tx\ny",
 	} {
 		var sb strings.Builder
 		writeManifestKV(&sb, "", "v", s)

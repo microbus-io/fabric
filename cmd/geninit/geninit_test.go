@@ -93,10 +93,11 @@ func TestGeninit_Idempotent(t *testing.T) {
 func TestGeninit_PrependsMissingPointers(t *testing.T) {
 	assert := testarossa.For(t)
 	root := t.TempDir()
-	claude := "# Billing\n\nThis project uses the Microbus framework for its backend.\n"
+	claude := "# Billing\n\nThis project uses the Microbus framework for its backend.\n" +
+		"Read all `.md` files in `.claude/rules/` when in doubt.\n"
 	err := os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte(claude), 0644)
 	assert.NoError(err)
-	agents := claudeMarker + "\n"
+	agents := claudeMarker + "\n\nAn earlier note about `.claude/rules/codex.txt`.\n"
 	err = os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(agents), 0644)
 	assert.NoError(err)
 

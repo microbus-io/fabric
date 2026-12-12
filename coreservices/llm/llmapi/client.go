@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/dv8"
 	"github.com/microbus-io/dwarf/workflow"
@@ -192,7 +193,7 @@ func (c Hook) WithOptions(opts ...sub.Option) Hook {
 
 // marshalRequest supports functional endpoints.
 func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) (err error) {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -219,7 +220,7 @@ func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Optio
 
 // marshalPublish supports multicast functional endpoints.
 func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) iter.Seq[*multicastResponse] {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}

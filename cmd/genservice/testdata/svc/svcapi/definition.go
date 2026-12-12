@@ -77,6 +77,24 @@ type AdoptOut struct {
 	Since time.Time `json:"since,omitzero"`
 }
 
+// Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+var Browse = define.Function{
+	Name: "Browse",
+	Host: Hostname, Method: "any", Route: ":443/browse",
+	In: BrowseIn{}, Out: BrowseOut{},
+}
+
+// BrowseIn are the input arguments of Browse.
+type BrowseIn struct {
+	Digest [0x4]byte `json:"digest,omitzero"`
+	After  string    `json:"after,omitzero"`
+}
+
+// BrowseOut are the output arguments of Browse.
+type BrowseOut struct {
+	Found Page[Pet] `json:"found,omitzero"`
+}
+
 // Pet is a domain type adopted by the microservice.
 type Pet struct {
 	Name string `json:"name,omitzero" dv8:"notzero"`
@@ -269,6 +287,20 @@ var LatencySeconds = define.Metric{
 	Kind: define.Histogram, Value: float64(0),
 	Buckets:  []float64{0.1, 0.5, 1, 5},
 	OTelName: "svc_latency_seconds",
+}
+
+// Zone is a string config whose type is an alias.
+var Zone = define.Config{
+	Name:    "Zone",
+	Value:   ZoneName(""),
+	Default: "us",
+}
+
+// Grace is a duration config whose type is an alias.
+var Grace = define.Config{
+	Name:    "Grace",
+	Value:   GracePeriod(0),
+	Default: "5s",
 }
 
 // APIKey is a stored credential; never logged.

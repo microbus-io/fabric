@@ -59,6 +59,18 @@ func TestHttpx_RequestParserOverrideJSON(t *testing.T) {
 func TestHttpx_WriteInputPayload(t *testing.T) {
 	t.Parallel()
 
+	t.Run("lowercase_method", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		type In struct {
+			X int `json:"x,omitzero"`
+		}
+		query, body, err := WriteInputPayload("get", In{X: 3})
+		assert.NoError(err)
+		assert.Equal("3", query.Get("x"))
+		assert.Nil(body)
+	})
+
 	t.Run("post_body", func(t *testing.T) {
 		assert := testarossa.For(t)
 

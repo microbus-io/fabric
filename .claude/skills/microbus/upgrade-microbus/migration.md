@@ -636,7 +636,7 @@ line='**CRITICAL**: This project uses the Microbus framework. '\
 'Read `.claude/rules/codex.txt` before starting any task.'
 if [ ! -e AGENTS.md ]; then
   printf '%s\n' "$line" > AGENTS.md
-elif ! grep -qF '.claude/rules/codex.txt' AGENTS.md; then
+elif ! grep -qF "$line" AGENTS.md; then
   tmp=$(mktemp) && { printf '%s\n' "$line"; cat AGENTS.md; } > "$tmp" && cat "$tmp" > AGENTS.md
   rm -f "$tmp"
 fi

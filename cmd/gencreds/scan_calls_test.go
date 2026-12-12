@@ -200,6 +200,7 @@ func TestScanService_RawRequests(t *testing.T) {
 	}{
 		{fn + "{ svc.Request(ctx, pub.GET(\"https://a.host/x\"), pub.Body(u)) }", []string{a}, 0},
 		{fn + "{ svc.GET(ctx, \"https://a.host/x\"); svc.Connector.POST(ctx, \"https://b.host:444/y\", u) }", []string{a, b}, 0},
+		{fn + "{ svc.Request(ctx, pub.Method(\"any\"), pub.URL(\"https://a.host/x\")) }", []string{"PUB safe.443.svc_example.a_host.*.*.x"}, 0},
 		{fn + "{ svc.GET(ctx, u) }", []string{"PUB safe.*.svc_example.*.*.GET.>"}, 0},
 		{fn + "{ other.GET(ctx, \"https://a.host/x\") }", nil, 0},
 		{fn + "{ svc.Request(ctx, pub.GET(\"https://\" + u)) }", []string{"PUB safe.*.svc_example.*.*.GET.>"}, 0},
@@ -257,6 +258,45 @@ func TestScanService_OwnRoutes(t *testing.T) {
 		assert.Equal(tc.rules, rules, tc.code)
 		assert.Len(warnings, tc.warnings, tc.code)
 	}
+}
+
+// TestScanService_Subdirectories pins that the code of a microservice's subdirectories is granted what it calls, and
+// that its tests and its *api package are not scanned.
+func TestScanService_Subdirectories(t *testing.T) {
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	request := func(pkg string, host string) string {
+		return "package " + pkg + "\n\nimport \"github.com/microbus-io/fabric/pub\"\n\nfunc call(svc service.Publisher, opt pub.Option) {\n\t" +
+			"svc.Request(ctx, pub.GET(\"https://" + host + "/x\"))\n}\n"
+	}
+	for name, content := range map[string]string{
+		"service.go":                request("svc", "root.host"),
+		"svcapi/definition.go":      "package svcapi\n\nconst Hostname = \"svc.example\"\n",
+		"svcapi/clientext.go":       request("svcapi", "api.host"),
+		"inner/deep/call.go":        request("deep", "deep.host"),
+		"inner/mock.go":             request("inner", "inner.host"),
+		"inner/call_test.go":        request("inner", "test.host"),
+		"inner/testdata/fixture.go": request("fixture", "testdata.host"),
+		"mock.go":                   request("svc", "mock.host"),
+		"inner/sub.go":              "package inner\n\nfunc call(svc service.Publisher, opts []pub.Option) {\n\tsvc.Request(ctx, opts...)\n}\n",
+	} {
+		path := filepath.Join(dir, name)
+		err := os.MkdirAll(filepath.Dir(path), 0o755)
+		assert.NoError(err)
+		err = os.WriteFile(path, []byte(content), 0o644)
+		assert.NoError(err)
+	}
+	reqs, warnings, err := scanRawRequests(dir)
+	assert.NoError(err)
+	if assert.Len(warnings, 1) {
+		assert.Contains(warnings[0], "inner/sub.go:4:")
+	}
+	hosts := []string{}
+	for _, r := range reqs {
+		hosts = append(hosts, r.hostname)
+	}
+	slices.Sort(hosts)
+	assert.Equal([]string{"deep.host", "inner.host", "root.host"}, slices.DeleteFunc(hosts, func(h string) bool { return h == "*" }))
 }
 
 // TestScanService_LookupErrors pins that a call or a hook that cannot be resolved fails the scan, rather than leave its

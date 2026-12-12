@@ -59,13 +59,14 @@ unmarked, so its value is logged and a deployed connector does not refuse an une
   describe it without one;
 - a type carrier for `Value`, or a bare literal, which has the type Go gives it (`0` an `int`, `0.0` a `float64`, `""` a
   `string`, `false` a `bool`), since its kind is in the syntax. A config without a `Value` is a string and a metric
-  without one an `int`, and a metric's value must be numeric. A config carries no predeclared type other than
-  `string`, `int`, `float64` and `bool`: `buildConfig` takes any type outside the scalars for a JSON config, so an
-  `int64(0)` would generate a config that no value passes. The skills still set `Value` every time, so that the
-  type is explicit. A carrier written as a call must convert to a type (`validateConversion`, run before imports are
-  resolved): to a predeclared type or a type the api package declares, when the name is bare, and never to a pointer.
-  `carrierTypeName` takes the called name as the type, so `new(int)` or a function of the package would otherwise
-  generate code that refers to a type named `new`.
+  without one an `int`. A metric's value is a predeclared integer or floating point type or a `time.Duration`, and no
+  type of the api package, so that the recorder converts it without knowing what it is declared over. A config carries
+  no predeclared type other than `string`, `int`, `float64` and `bool`: `buildConfig` takes any type outside the scalars
+  for a JSON config, so an `int64(0)` would generate a config that no value passes. The skills still set `Value` every
+  time, so that the type is explicit. A carrier written as a call must convert to a type (`validateConversion`, run
+  before imports are resolved): to a predeclared type or a type the api package declares, when the name is bare, and
+  never to a pointer. `carrierTypeName` takes the called name as the type, so `new(int)` or a function of the package
+  would otherwise generate code that refers to a type named `new`.
 
 Every string literal, the `Hostname`, `Name` and `Description` consts included, is unquoted with `strconv.Unquote`
 (`stringLitValue`), as the compiler reads it: a raw string literally, and an interpreted one unescaped. A quote
@@ -82,6 +83,9 @@ be repeated, and kept in step, in every one of them.
 An outbound event takes no `RequiredClaims`, `TimeBudget` or `LoadBalancing`, which `define.OutboundEvent` does not
 have: each sink sets its own on its inbound event, and the event takes the deadline of the context that fires it.
 `validateAttrs` names the field, since genservice reads `definition.go` before the compiler would.
+
+A method may be written in any case, as `sub` and `pub` accept it, and the code that compares one uppercases it first:
+the generated client, `webShape`, `httpx.MethodWithBody` and `gencreds`. The manifest shows it as written.
 
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
 `Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.
@@ -166,13 +170,15 @@ keep the code skeleton readable as code rather than buried in string concatenati
 
 `manifest.yaml` is emitted by hand in `manifest.go` instead. YAML has no gofmt to lean on: key order and block-scalar
 formatting have to be exactly right in the emitted bytes. A blank line inside a block scalar, such as the break between
-two paragraphs of a description, is written without indentation, so no line ends in whitespace. A value whose first
-line begins with a space, or that ends in a line break, is written quoted instead, since a literal block would lose
-them. A custom emitter with deterministic key order per section is more predictable than `yaml.v3`, which reorders keys
-and mixes single and double quotes. Quoting is left to `yaml.v3` all the same (`manifestScalar`): a value is written
-bare when `yaml.v3` writes it bare, and otherwise in its double-quoted style, so every value reads back as the string
-it is. Do not replace it with a hand-written list of the characters that need quoting: such a list misses some, such
-as a leading `#`, which YAML reads as a comment, and the escaping of control characters.
+two paragraphs of a description, is written without indentation, so no line ends in whitespace. A literal block does not
+keep every value, such as one whose first line is indented or that ends in a line break, so `writeManifestKV` reads each
+block back and writes the value quoted if it differs. The microservice's description is trimmed, as a feature's godoc
+is, while a config's default is written as it is, since its whitespace may matter. A custom emitter with deterministic
+key order per section is more predictable than `yaml.v3`, which reorders keys and mixes single and double quotes.
+Quoting is left to `yaml.v3` all the same (`manifestScalar`): a value is written bare when `yaml.v3` writes it bare, and
+otherwise in its double-quoted style, so every value reads back as the string it is. Do not replace it with a
+hand-written list of the characters that need quoting: such a list misses some, such as a leading `#`, which YAML reads
+as a comment, and the escaping of control characters.
 
 Do not embed Go (or YAML) source as string constants inside the `.go` emitters. Code skeletons live in the `.txt`
 templates; the emitters build the data model and compute the small fragments (signatures, import sets) that the
@@ -189,6 +195,11 @@ mock (qualified types). `Params()`/`Returns()` run field types through `qualifyT
 non-builtin identifier with `apiPkg` while leaving already-qualified selectors (`time.Time`,
 `*errors.TracedError`) and builtins alone. Inbound-event views qualify with the *source* package alias instead,
 since an inbound handler's parameters are the source event's types.
+
+A field type is rendered by `exprString`, which writes the type forms that generated code can use: names, pointers,
+slices, arrays, maps, generic types and the empty interface. It writes any other, such as an anonymous struct or an
+interface with methods, as the name of its AST node, which `resolveAll` rejects with a request to declare a named type.
+An array's length is written in decimal, since `qualifyTypes` would read the letters of `0x20` as a type's name.
 
 ## Package names in copied code
 
@@ -277,6 +288,10 @@ package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json
 `intermediate.go`'s imports only when a non-scalar config is present. `mock.go` is unaffected (a config surfaces
 there only as its `OnChanged` callback, which carries no value type).
 
+A config whose type is an alias that the api package declares takes the type the alias stands for (`resolveAlias`), so
+`type Region = string` is a string config and not a JSON one. An alias of another package's type, other than
+`time.Duration`, keeps its name, since `intermediate.go` would need that package's import to write the type itself.
+
 ## Config callbacks and metric observers are registered with their feature
 
 A config declared with `Callback: true` passes its `OnChanged<Name>` method to its own `DefineConfig` with
@@ -291,7 +306,7 @@ ran every observer would report one error and one duration for all of them.
 
 A config whose `Value` is a type the api package defines over `string`, such as `PortsStr("")` for
 `type PortsStr string`, is a named string config (`isNamedString`, which reads the declaration that `collectStructs`
-records in `nonStructs` as "a type defined as string"). Its value is stored as the plain string it always was, so
+records in `nonStructs`). Its value is stored as the plain string it always was, so
 values already deployed are unaffected. The registration wires a `cfg.Validator` that converts the raw string to the
 type and runs `dv8.Validate` over it, which calls the type's `Validate()` or `Validate(ctx)` method: that is how a
 check that no validation rule can express, such as parsing a list of ports, rejects a value before it is committed.
@@ -573,6 +588,9 @@ invoke the graph directly: the Foreman runtime executes its tasks by posting sta
 incoming flow, parses the workflow's In struct, calls the typed handler, writes each of its results back with
 `flow.Set`, and replaces the graph with a single transition to that task.
 
+A workflow that is not mocked returns a nil graph without an error, as a hand-written handler also can, and the
+intermediate's handler answers it with an error that names the workflow.
+
 The random suffix comes from `math/rand/v2`. Generated code compiles inside downstream projects, which cannot import
 the framework's `internal/utils`, so no template may use it (`TestNoInternalImports`).
 
@@ -626,15 +644,15 @@ that compiles but fails at startup, as one did when a duration config was classi
   host, and the `xxxOut` task suffix), a web handler, tasks, a workflow, a cross-package inbound event (sourced from
   `testdata/src`), an outbound event (`OnPeerSeen`), counter/gauge(observable)/histogram metrics,
   secret/callback/duration configs, a ticker, plus a domain type (`Pet`), an alias of another api package's type
-  (`SrcThing`) and an external type (`time.Time`) to exercise qualification across the service-package files. Two
-  fields pin the import-direction rules for events,
-  each typed from a package no other feature imports: the inbound source event carries a `net/url` field, and so
-  `net/url` must appear in `intermediate.go` (the handler signature) but the golden regresses if an inbound event's
-  source-package field types stop reaching `intermediate.go`; the outbound event carries a `net/netip` field, and
-  so `net/netip` must appear in `client.go` (the `Trigger`) but *not* in `intermediate.go`, the golden regressing
-  if an outbound event's field types start leaking into the handler file that has no handler for it. `Greet` and
-  `Upload` require claims, `Ping` and `Status` are manual, and `notzero` tags on `Pet.Name`, `ProcessStepIn.Item` and
-  the source event's `Detail` make a zero input fail validation.
+  (`SrcThing`) and an external type (`time.Time`) to exercise qualification across the service-package files. Two fields
+  pin the import-direction rules for events, each typed from a package no other feature imports: the inbound source
+  event carries a `net/url` field, and so `net/url` must appear in `intermediate.go` (the handler signature) but the
+  golden regresses if an inbound event's source-package field types stop reaching `intermediate.go`; the outbound event
+  carries a `net/netip` field, and so `net/netip` must appear in `client.go` (the `Trigger`) but *not* in
+  `intermediate.go`, the golden regressing if an outbound event's field types start leaking into the handler file that
+  has no handler for it. `Greet` and `Upload` require claims, `Ping` and `Status` are manual, `Browse` has a method in
+  lowercase, an array and a generic type, `Zone` and `Grace` are configs whose types are aliases, and `notzero` tags on
+  `Pet.Name`, `ProcessStepIn.Item` and the source event's `Detail` make a zero input fail validation.
 - `testdata/src` is a minimal microservice that fires the outbound event `svc` sinks.
 - `testdata/configonly` is an endpoint-less service (only configs and one metric). Beyond pinning the no-Subscribe
   import mix, its `time.Duration`-valued metric is the *sole* `time` user, so the golden regresses if a metric

@@ -36,6 +36,7 @@ type ToDo interface {
 	OnShutdown(ctx context.Context) (err error)
 	Greet(ctx context.Context, name string, max int) (greeting string, err error)                           // MARKER: Greet
 	Adopt(ctx context.Context, pet svcapi.Pet) (since time.Time, err error)                                 // MARKER: Adopt
+	Browse(ctx context.Context, digest [4]byte, after string) (found svcapi.Page[svcapi.Pet], err error)    // MARKER: Browse
 	Ping(ctx context.Context) (err error)                                                                   // MARKER: Ping
 	CreatePet(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) // MARKER: CreatePet
 	LoadPet(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) // MARKER: LoadPet
@@ -93,6 +94,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		return dv8.Compile(
 			svcapi.GreetIn{},       // MARKER: Greet
 			svcapi.AdoptIn{},       // MARKER: Adopt
+			svcapi.BrowseIn{},      // MARKER: Browse
 			svcapi.PingIn{},        // MARKER: Ping
 			svcapi.CreatePetIn{},   // MARKER: CreatePet
 			svcapi.LoadPetIn{},     // MARKER: LoadPet
@@ -117,6 +119,12 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.Description(`Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
 (Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.`),
 		sub.Function(svcapi.AdoptIn{}, svcapi.AdoptOut{}),
+	)
+	svc.Subscribe( // MARKER: Browse
+		svcapi.Browse.Name, svc.doBrowse,
+		sub.At(svcapi.Browse.Method, svcapi.Browse.Route),
+		sub.Description(`Browse exercises a method in lowercase, an array, and a generic type over a domain type.`),
+		sub.Function(svcapi.BrowseIn{}, svcapi.BrowseOut{}),
 	)
 	svc.Subscribe( // MARKER: Ping
 		svcapi.Ping.Name, svc.doPing,
@@ -190,7 +198,17 @@ the end of a block comment.`),
 	svc.DescribeGauge(svcapi.QueueDepth.OTelName, `QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
 	svc.DescribeHistogram(svcapi.LatencySeconds.OTelName, `LatencySeconds records request latency in seconds.`, []float64{0.1, 0.5, 1, 5})                                              // MARKER: LatencySeconds
 	svc.StartTicker(svcapi.Reconcile.Name, 30*time.Second, svc.Reconcile)                                                                                                               // MARKER: Reconcile
-	svc.DefineConfig(                                                                                                                                                                   // MARKER: APIKey
+	svc.DefineConfig(                                                                                                                                                                   // MARKER: Zone
+		svcapi.Zone.Name,
+		cfg.Description(`Zone is a string config whose type is an alias.`),
+		cfg.DefaultValue(svcapi.Zone.Default),
+	)
+	svc.DefineConfig( // MARKER: Grace
+		svcapi.Grace.Name,
+		cfg.Description(`Grace is a duration config whose type is an alias.`),
+		cfg.DefaultValue(svcapi.Grace.Default),
+	)
+	svc.DefineConfig( // MARKER: APIKey
 		svcapi.APIKey.Name,
 		cfg.Description(`APIKey is a stored credential; never logged.`),
 		cfg.Secret(),
@@ -308,6 +326,17 @@ func (svc *Intermediate) doAdopt(w http.ResponseWriter, r *http.Request) (err er
 	var out svcapi.AdoptOut
 	err = marshalFunction(w, r, svcapi.Adopt.Route, &in, &out, func(_ any, _ any) error {
 		out.Since, err = svc.Adopt(r.Context(), in.Pet)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doBrowse handles marshaling for Browse.
+func (svc *Intermediate) doBrowse(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Browse
+	var in svcapi.BrowseIn
+	var out svcapi.BrowseOut
+	err = marshalFunction(w, r, svcapi.Browse.Route, &in, &out, func(_ any, _ any) error {
+		out.Found, err = svc.Browse(r.Context(), in.Digest, in.After)
 		return err // No trace
 	})
 	return err // No trace
@@ -433,6 +462,9 @@ func (svc *Intermediate) doMainFlow(w http.ResponseWriter, r *http.Request) (err
 	if err != nil {
 		return err // No trace
 	}
+	if graph == nil {
+		return errors.New("workflow '%s' returned no graph", svcapi.MainFlow.Name)
+	}
 	err = graph.Validate()
 	if err != nil {
 		return errors.Trace(err)
@@ -463,6 +495,28 @@ func (svc *Intermediate) RecordQueueDepth(ctx context.Context, value int) (err e
 // LatencySeconds records request latency in seconds.
 func (svc *Intermediate) RecordLatencySeconds(ctx context.Context, value float64) (err error) { // MARKER: LatencySeconds
 	return svc.RecordHistogram(ctx, svcapi.LatencySeconds.OTelName, value)
+}
+
+// Zone is a string config whose type is an alias.
+func (svc *Intermediate) Zone() (value string) { // MARKER: Zone
+	return svc.Config(svcapi.Zone.Name)
+}
+
+// SetZone sets the value of the configuration property.
+func (svc *Intermediate) SetZone(value string) (err error) { // MARKER: Zone
+	return svc.SetConfig(svcapi.Zone.Name, value)
+}
+
+// Grace is a duration config whose type is an alias.
+func (svc *Intermediate) Grace() (value time.Duration) { // MARKER: Grace
+	_val := svc.Config(svcapi.Grace.Name)
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetGrace sets the value of the configuration property.
+func (svc *Intermediate) SetGrace(value time.Duration) (err error) { // MARKER: Grace
+	return svc.SetConfig(svcapi.Grace.Name, value.String())
 }
 
 // APIKey is a stored credential; never logged.

@@ -8,6 +8,14 @@ general:
   modifiedAt: "2099-01-01T00:00:00Z"
 
 configs:
+  Zone:
+    signature: Zone() (value string)
+    description: Zone is a string config whose type is an alias.
+    default: us
+  Grace:
+    signature: Grace() (value time.Duration)
+    description: Grace is a duration config whose type is an alias.
+    default: 5s
   APIKey:
     signature: APIKey() (value string)
     description: APIKey is a stored credential; never logged.
@@ -87,6 +95,11 @@ functions:
       (Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.
     method: POST
     route: :443/adopt
+  Browse:
+    signature: Browse(digest [4]byte, after string) (found Page[Pet])
+    description: Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+    method: any
+    route: :443/browse
   Ping:
     signature: Ping()
     description: Ping checks liveness; it takes and returns nothing.

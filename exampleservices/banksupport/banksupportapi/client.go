@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -129,7 +130,7 @@ func NewSubgraph(flow *workflow.Flow) Subgraph {
 
 // marshalRequest supports functional endpoints.
 func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) (err error) {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -156,7 +157,7 @@ func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Optio
 
 // marshalPublish supports multicast functional endpoints.
 func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) iter.Seq[*multicastResponse] {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -407,7 +408,7 @@ func (_c Client) Login(ctx context.Context, method string, relativeURL string, b
 	if method == "" {
 		method = Login.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -426,7 +427,7 @@ func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL 
 	if method == "" {
 		method = Login.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -445,7 +446,7 @@ func (_c Client) Logout(ctx context.Context, method string, relativeURL string, 
 	if method == "" {
 		method = Logout.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -464,7 +465,7 @@ func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL
 	if method == "" {
 		method = Logout.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(
@@ -483,7 +484,7 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 	if method == "" {
 		method = Demo.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -502,7 +503,7 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 	if method == "" {
 		method = Demo.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

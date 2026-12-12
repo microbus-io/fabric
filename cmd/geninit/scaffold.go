@@ -66,11 +66,11 @@ func (g *generator) mainPackage() error {
 
 // agentFiles writes the root CLAUDE.md and AGENTS.md.
 func (g *generator) agentFiles() error {
-	err := g.prependIfMissing("CLAUDE.md", claudeMarker+"\n", "Read all `.md` files in `.claude/rules/`")
+	err := g.prependIfMissing("CLAUDE.md", claudeMarker+"\n", claudeMarker)
 	if err != nil {
 		return err
 	}
-	return g.prependIfMissing("AGENTS.md", codexMarker+"\n", ".claude/rules/codex.txt")
+	return g.prependIfMissing("AGENTS.md", codexMarker+"\n", codexMarker)
 }
 
 // configFiles writes config.yaml and config.local.yaml.

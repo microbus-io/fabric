@@ -23,6 +23,7 @@ import (
 	"iter"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/pub"
@@ -80,7 +81,7 @@ func (_c Client) Browse(ctx context.Context, method string, relativeURL string, 
 	if method == "" {
 		method = Browse.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -99,7 +100,7 @@ func (_c MulticastClient) Browse(ctx context.Context, method string, relativeURL
 	if method == "" {
 		method = Browse.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

@@ -5,7 +5,7 @@ general:
   hostname: aliased.example
   description: The aliased microservice is a fixture exercising aliased imports.
   package: github.com/microbus-io/fabric/cmd/genservice/testdata/aliased
-  modifiedAt: "2026-12-08T22:27:22Z"
+  modifiedAt: "2026-12-12T14:50:17Z"
 
 configs:
   Timeout:
@@ -40,6 +40,7 @@ inboundEvents:
     signature: OnTock(origin u.URL) (delay time.Duration)
     description: OnTock reacts to the aliased source's event.
     package: github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi
+    timeBudget: 2s
 
 workflows:
   Flow:

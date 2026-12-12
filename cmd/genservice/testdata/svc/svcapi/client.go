@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/microbus-io/dv8"
@@ -178,7 +179,7 @@ func (c Hook) WithOptions(opts ...sub.Option) Hook {
 
 // marshalRequest supports functional endpoints.
 func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) (err error) {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -205,7 +206,7 @@ func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Optio
 
 // marshalPublish supports multicast functional endpoints.
 func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) iter.Seq[*multicastResponse] {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -437,6 +438,39 @@ func (_c MulticastClient) Adopt(ctx context.Context, pet Pet) iter.Seq[*AdoptRes
 	}
 }
 
+// Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+func (_c Client) Browse(ctx context.Context, digest [4]byte, after string) (found Page[Pet], err error) { // MARKER: Browse
+	_in := BrowseIn{Digest: digest, After: after}
+	_out := BrowseOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, Browse.Method, Browse.Route, &_in, &_out)
+	return _out.Found, err // No trace
+}
+
+// BrowseResponse packs the response of Browse.
+type BrowseResponse multicastResponse // MARKER: Browse
+
+// Get unpacks the return arguments of Browse.
+func (_res *BrowseResponse) Get() (found Page[Pet], err error) { // MARKER: Browse
+	_d := _res.data.(*BrowseOut)
+	return _d.Found, _res.err
+}
+
+// Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+func (_c MulticastClient) Browse(ctx context.Context, digest [4]byte, after string) iter.Seq[*BrowseResponse] { // MARKER: Browse
+	_in := BrowseIn{Digest: digest, After: after}
+	_out := BrowseOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, Browse.Method, Browse.Route, &_in, &_out)
+	return func(yield func(*BrowseResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*BrowseResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
 // Ping checks liveness; it takes and returns nothing.
 func (_c Client) Ping(ctx context.Context) (err error) { // MARKER: Ping
 	_in := PingIn{}
@@ -575,7 +609,7 @@ func (_c Client) Dashboard(ctx context.Context, method string, relativeURL strin
 	if method == "" {
 		method = Dashboard.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -594,7 +628,7 @@ func (_c MulticastClient) Dashboard(ctx context.Context, method string, relative
 	if method == "" {
 		method = Dashboard.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

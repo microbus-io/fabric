@@ -296,6 +296,20 @@ func TestRun_KitchenWeirdEndToEnd(t *testing.T) {
 	}
 }
 
+// TestRun_RefusesInvalidPlane pins that a plane is a name and not a wildcard, which would grant every plane.
+func TestRun_RefusesInvalidPlane(t *testing.T) {
+	assert := testarossa.For(t)
+	out := filepath.Join(t.TempDir(), "creds")
+	for _, plane := range []string{"", "*", ">", "a.b", "my-plane", "x\n"} {
+		err := run(config{plane: plane, out: out})
+		if assert.Error(err, plane) {
+			assert.Contains(err.Error(), "invalid plane", plane)
+		}
+	}
+	_, err := os.Stat(out)
+	assert.True(os.IsNotExist(err))
+}
+
 func TestSignService_BudgetSentinel(t *testing.T) {
 	t.Parallel()
 	// Regression: ensure budgetErr surfaces via errors.As when the encoded JWT

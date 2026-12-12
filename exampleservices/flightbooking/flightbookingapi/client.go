@@ -8,6 +8,7 @@ import (
 	"iter"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -225,7 +226,7 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 	if method == "" {
 		method = Demo.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Request(
@@ -245,7 +246,7 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 	if method == "" {
 		method = Demo.Method
 	}
-	if method == "ANY" {
+	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
 	}
 	return _c.svc.Publish(

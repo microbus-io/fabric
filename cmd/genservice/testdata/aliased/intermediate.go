@@ -204,6 +204,9 @@ func (svc *Intermediate) doFlow(w http.ResponseWriter, r *http.Request) (err err
 	if err != nil {
 		return err // No trace
 	}
+	if graph == nil {
+		return errors.New("workflow '%s' returned no graph", aliasedapi.Flow.Name)
+	}
 	err = graph.Validate()
 	if err != nil {
 		return errors.Trace(err)

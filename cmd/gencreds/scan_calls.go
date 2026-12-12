@@ -53,24 +53,17 @@ func isProxyConstructor(name string) bool {
 	return false
 }
 
-// scanProxyCalls walks every non-test .go file at the service root and
+// scanProxyCalls walks the microservice's code and
 // returns each proxy it creates. looseForHost tells that the code also
 // calls ForHost on something other than a proxy it creates in the same
 // expression, such as a client held in a variable.
 func scanProxyCalls(dir string) (calls []proxyCall, looseForHost bool, err error) {
-	entries, err := os.ReadDir(dir)
+	paths, err := sourceFiles(dir)
 	if err != nil {
 		return nil, false, err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
-			continue
-		}
-		fileCalls, fileLoose, err := scanFileProxyCalls(filepath.Join(dir, name))
+	for _, path := range paths {
+		fileCalls, fileLoose, err := scanFileProxyCalls(path, relPath(dir, path))
 		if err != nil {
 			return nil, false, err
 		}
@@ -80,8 +73,8 @@ func scanProxyCalls(dir string) (calls []proxyCall, looseForHost bool, err error
 	return calls, looseForHost, nil
 }
 
-// scanFileProxyCalls does the work of scanProxyCalls on one .go file.
-func scanFileProxyCalls(path string) (calls []proxyCall, looseForHost bool, err error) {
+// scanFileProxyCalls does the work of scanProxyCalls on one .go file, which messages refer to by name.
+func scanFileProxyCalls(path string, name string) (calls []proxyCall, looseForHost bool, err error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
@@ -126,7 +119,7 @@ func scanFileProxyCalls(path string) (calls []proxyCall, looseForHost bool, err 
 			constructor:      ctor.Sel.Name,
 			method:           method,
 			hostnameOverride: hostnameOverride,
-			pos:              fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line),
+			pos:              fmt.Sprintf("%s:%d", name, pos.Line),
 		})
 		return true
 	})
@@ -242,26 +235,20 @@ type rawRequest struct {
 	method   string
 }
 
-// scanRawRequests walks every non-test .go file at the service root and
+// scanRawRequests walks the microservice's code and
 // returns the requests that its svc.Request / svc.Publish calls, and
 // svc.GET / svc.POST, can send.
 // It returns a warning for each call with options that are out of sight,
 // which can send any request.
 func scanRawRequests(dir string) (reqs []rawRequest, warnings []string, err error) {
-	entries, err := os.ReadDir(dir)
+	paths, err := sourceFiles(dir)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
-			continue
-		}
+	for _, path := range paths {
+		name := relPath(dir, path)
 		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		f, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			return nil, nil, err
 		}

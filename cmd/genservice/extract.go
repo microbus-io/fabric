@@ -47,7 +47,7 @@ type service struct {
 	hasDescription bool                  // whether definition.go declares a Description const
 	features       []feature             // declared in source order
 	structs        map[string]*structDef // In/Out and domain structs, by type name
-	nonStructs     map[string]string     // what each other type the package declares is, by type name, e.g. "an alias of x.Y"
+	nonStructs     map[string]typeDecl   // each other type the package declares, by type name
 	fset           *token.FileSet        // for rendering value expressions back to source
 }
 
@@ -85,6 +85,25 @@ type fieldDef struct {
 	refs []importRef // the packages the type refers to
 }
 
+// typeDecl is a type that the api package declares as other than a struct: type X typ, or the alias type X = typ.
+type typeDecl struct {
+	typ   string
+	alias bool
+}
+
+// resolveAlias returns the type that typ, if it is an alias that the api package declares, stands for. An alias of
+// another package's type, other than time.Duration, is returned as is, since it needs no import of that package.
+func (svc *service) resolveAlias(typ string) string {
+	for range len(svc.nonStructs) {
+		decl := svc.nonStructs[typ]
+		if !decl.alias || strings.Contains(decl.typ, ".") && decl.typ != "time.Duration" {
+			break
+		}
+		typ = decl.typ
+	}
+	return typ
+}
+
 // defineKinds is the set of define.* type names recognized as feature declarations.
 var defineKinds = map[string]bool{
 	"Function": true, "Web": true, "Task": true, "Workflow": true,
@@ -100,7 +119,7 @@ func parseService(dir string) (*service, error) {
 	fset := token.NewFileSet()
 	svc := &service{
 		structs:    map[string]*structDef{},
-		nonStructs: map[string]string{},
+		nonStructs: map[string]typeDecl{},
 		fset:       fset,
 	}
 	for _, e := range entries {
@@ -334,11 +353,7 @@ func collectStructs(svc *service, f *ast.File, file *fileImports) {
 			}
 			st, ok := ts.Type.(*ast.StructType)
 			if !ok {
-				if ts.Assign.IsValid() {
-					svc.nonStructs[ts.Name.Name] = "an alias of " + exprString(ts.Type)
-				} else {
-					svc.nonStructs[ts.Name.Name] = "a type defined as " + exprString(ts.Type)
-				}
+				svc.nonStructs[ts.Name.Name] = typeDecl{typ: exprString(ts.Type), alias: ts.Assign.IsValid()}
 				continue
 			}
 			sd := &structDef{name: ts.Name.Name, file: file}
@@ -410,7 +425,7 @@ func validateAttrs(svc *service, ft feature) error {
 			}
 		}
 	}
-	carrier := carrierTypeName(ft.attrs["Value"])
+	carrier := svc.resolveAlias(carrierTypeName(ft.attrs["Value"]))
 	if ft.kind == "Config" && isPredeclaredType(carrier) && carrier != "string" && carrier != "int" && carrier != "float64" && carrier != "bool" {
 		return fmt.Errorf("Value field of %s is %s, which a config does not carry: use string, int, float64, bool or time.Duration, or a type of this api package", ft.name, carrier)
 	}
@@ -437,13 +452,23 @@ func validateAttrs(svc *service, ft feature) error {
 	if _, ok := ft.attrs["Kind"]; ft.kind == "Metric" && !ok {
 		return fmt.Errorf("Kind field of %s is required: set it to define.Counter, define.Gauge, or define.Histogram", ft.name)
 	}
-	if t := carrierTypeName(ft.attrs["Value"]); ft.kind == "Metric" && (t == "string" || t == "bool") {
-		return fmt.Errorf("Value field of %s must be numeric, such as int(0) or float64(0): a metric records a number", ft.name)
+	if t := carrierTypeName(ft.attrs["Value"]); ft.kind == "Metric" && t != "" && t != "time.Duration" && !isNumericType(t) {
+		return fmt.Errorf("Value field of %s is %s, which a metric does not record: use an integer or floating point type, such as int(0) or float64(0), or time.Duration(0)", ft.name, t)
 	}
 	if ft.kind == "Metric" && metricKind(ft.attrs["Kind"]) == "histogram" && len(bucketElements(ft.attrs["Buckets"])) == 0 {
 		return fmt.Errorf("Buckets field of %s is required for a histogram: set the upper bounds of its buckets, such as []float64{0.1, 1, 10}", ft.name)
 	}
 	return nil
+}
+
+// isNumericType returns whether name is one of Go's predeclared integer or floating point types.
+func isNumericType(name string) bool {
+	obj, ok := types.Universe.Lookup(name).(*types.TypeName)
+	if !ok {
+		return false
+	}
+	basic, ok := obj.Type().(*types.Basic)
+	return ok && basic.Info()&(types.IsInteger|types.IsFloat) != 0
 }
 
 // isPredeclaredType returns whether name is one of Go's predeclared types, such as int or error.
@@ -599,7 +624,11 @@ func validateCarriers(svc *service, ft feature) error {
 		}
 		sd := svc.structs[id.Name]
 		if sd == nil {
-			if what, ok := svc.nonStructs[id.Name]; ok {
+			if decl, ok := svc.nonStructs[id.Name]; ok {
+				what := "a type defined as " + decl.typ
+				if decl.alias {
+					what = "an alias of " + decl.typ
+				}
 				return fmt.Errorf("%s of %s is %s, %s: declare %s as a struct with the fields it needs (type %s struct {...})", side, ft.name, id.Name, what, id.Name, id.Name)
 			}
 			return fmt.Errorf("%s of %s is %s, which is not declared in this api package: declare type %s struct with the fields it needs", side, ft.name, id.Name, id.Name)
@@ -922,7 +951,25 @@ func exprString(e ast.Expr) string {
 	case *ast.MapType:
 		return "map[" + exprString(t.Key) + "]" + exprString(t.Value)
 	case *ast.InterfaceType:
-		return "any"
+		if len(t.Methods.List) == 0 {
+			return "any"
+		}
+		return fmt.Sprintf("%T", e)
+	case *ast.BasicLit:
+		// The length of an array, in decimal so that it holds no letters, which qualifyTypes would take for a type
+		n, err := strconv.ParseInt(t.Value, 0, 64)
+		if err != nil {
+			return fmt.Sprintf("%T", e)
+		}
+		return strconv.FormatInt(n, 10)
+	case *ast.IndexExpr:
+		return exprString(t.X) + "[" + exprString(t.Index) + "]"
+	case *ast.IndexListExpr:
+		args := make([]string, len(t.Indices))
+		for i, arg := range t.Indices {
+			args[i] = exprString(arg)
+		}
+		return exprString(t.X) + "[" + strings.Join(args, ", ") + "]"
 	case *ast.Ellipsis:
 		return "..." + exprString(t.Elt)
 	default:
