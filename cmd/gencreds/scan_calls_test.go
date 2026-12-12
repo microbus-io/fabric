@@ -130,7 +130,7 @@ func scanSnippet(t *testing.T, functions string) (rules []string, warnings []str
 	assert.NoError(err)
 	assert.Len(refused, 0)
 	for _, r := range subsumptionDedup(all) {
-		if strings.Contains(r.Subject, ".safe.888.") || strings.Contains(r.Subject, ".reply.") || strings.HasSuffix(r.Subject, ".svc_example.>") {
+		if strings.Contains(r.Subject, ".safe.888.") || strings.Contains(r.Subject, ".reply.") || strings.HasSuffix(r.Subject, ".safe.*.*.svc_example.>") {
 			continue // Every microservice has these
 		}
 		rules = append(rules, r.Verb+" "+strings.TrimPrefix(r.Subject, "{{plane}}."))
@@ -217,6 +217,38 @@ func TestScanService_RawRequests(t *testing.T) {
 		{"func send(ctx context.Context, svc service.Publisher, opts ...pub.Option) { svc.Request(ctx, opts...) }", []string{anything}, 1},
 		// A method of another type is not a request of the microservice
 		{fn + "{ data := []byte(u); svc.nats.Publish(u, data); http.Request(u) }", nil, 0},
+	} {
+		rules, warnings := scanSnippet(t, tc.code)
+		assert.Equal(tc.rules, rules, tc.code)
+		assert.Len(warnings, tc.warnings, tc.code)
+	}
+}
+
+// TestScanService_OwnRoutes pins what is granted for a subscription written by hand.
+func TestScanService_OwnRoutes(t *testing.T) {
+	assert := testarossa.For(t)
+	const fn = "func (svc *Service) OnStartup(ctx context.Context, name string, opts ...sub.Option) "
+	for _, tc := range []struct {
+		code     string
+		rules    []string
+		warnings int
+	}{
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", \"//other.host/x\"), sub.Web()) }", []string{"SUB safe.443.*.other_host.*.GET.x"}, 0},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.Web(), sub.Route(\"https://other.host:444/x/{id}\"), sub.Method(\"post\")) }", []string{"SUB safe.444.*.other_host.*.POST.x.*"}, 0},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(name, \"//other.host/x\"), sub.Web()) }", []string{"SUB safe.443.*.other_host.*.*.x"}, 0},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", \":666/x\"), sub.Web()) }", []string{"SUB danger.666.*.svc_example.>"}, 0},
+		{"func NewService() *Service { svc := &Service{}; svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", \"//other.host/x\"), sub.Web()); return svc }", []string{"SUB safe.443.*.other_host.*.GET.x"}, 0},
+		// The microservice's own hostname takes no rule of its own
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.Web()) }", nil, 0},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", \"/x/\" + name), sub.Web()) }", nil, 0},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", \":444/x/\" + name), sub.Web()) }", nil, 0},
+		// A route out of sight may be elsewhere
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", name), sub.Web()) }", nil, 1},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", \"//\" + name + \"/x\"), sub.Web()) }", nil, 1},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, sub.At(\"GET\", \":\" + name), sub.Web()) }", nil, 1},
+		{fn + "{ svc.Subscribe(\"X\", svc.x, opts...) }", nil, 1},
+		// A method of another type
+		{fn + "{ svc.nats.Subscribe(name, svc.x) }", nil, 0},
 	} {
 		rules, warnings := scanSnippet(t, tc.code)
 		assert.Equal(tc.rules, rules, tc.code)

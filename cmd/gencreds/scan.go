@@ -29,7 +29,7 @@ package main
 //   - Inbound event hooks (`pkgapi.NewHook(svc).OnX(...)`).
 //   - Outbound event triggers (declared in *api/client.go as methods
 //     on the MulticastTrigger receiver).
-//   - Own-route subscriptions (`svc.Subscribe(...)` in intermediate.go).
+//   - Own-route subscriptions (`svc.Subscribe(...)`).
 //
 // The AST detection is self-contained: routes and required claims are read
 // from each service's *api/definition.go (the define.* literals), never from
@@ -64,7 +64,7 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	// Locate the service's own *api package (sibling directory ending in
 	// "api"). Its definition.go has the Hostname constant and the define.*
 	// literals.
-	ownAPIDir, ownAPIAlias, err := findOwnAPIDir(serviceDir)
+	ownAPIDir, ownAPIName, err := findOwnAPIDir(serviceDir)
 	if err != nil {
 		return aclInput{}, err
 	}
@@ -99,24 +99,22 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 		})
 	}
 
-	// Own subscribed routes: parse intermediate.go for svc.Subscribe(...)
-	// calls. We just need each call's (Method, Route); skip the
-	// kind/signature fields the manifest cares about.
-	intermediatePath := filepath.Join(serviceDir, "intermediate.go")
-	ownRoutes, err := parseOwnRoutes(intermediatePath, ownDefs, ownAPIAlias)
+	// Own subscribed routes. We just need each call's (Method, Route); skip
+	// the kind/signature fields the manifest cares about.
+	in.OwnRoutes, in.Warnings, err = scanOwnRoutes(serviceDir, ownDefs, ownAPIName)
 	if err != nil {
 		return aclInput{}, err
 	}
-	in.OwnRoutes = ownRoutes
 
 	proxyCalls, looseForHost, err := scanProxyCalls(serviceDir)
 	if err != nil {
 		return aclInput{}, err
 	}
-	proxyCalls, in.Warnings, err = expandKeptProxies(proxyCalls, looseForHost, fromDir, resolver)
+	proxyCalls, warnings, err := expandKeptProxies(proxyCalls, looseForHost, fromDir, resolver)
 	if err != nil {
 		return aclInput{}, err
 	}
+	in.Warnings = append(in.Warnings, warnings...)
 	// Triggers are covered by the outbound events
 	var clientCalls, hookCalls []proxyCall
 	for _, c := range proxyCalls {
@@ -340,83 +338,160 @@ func returnsTriggerOnly(fn *ast.FuncType) bool {
 	return recvTypeName(field.Type) == "MulticastTrigger"
 }
 
-// parseOwnRoutes walks intermediate.go and extracts the (Method, Route)
-// of every svc.Subscribe(...) call.
-func parseOwnRoutes(path string, ownDefs map[string]def, ownAPIAlias string) (own []aclOwnRoute, err error) {
-	f, err := parseFile(path)
+// scanOwnRoutes walks every non-test .go file at the service root and returns the (Method, Route) of every
+// svc.Subscribe(...) call: those of intermediate.go, and those written by hand. It returns a warning for each whose
+// route may be on another hostname, or on the trust root port, but is out of sight. Such a route is granted nothing more
+// than every microservice has, since a broad grant would let the microservice receive the requests of any other.
+func scanOwnRoutes(dir string, ownDefs map[string]def, ownAPIName string) (own []aclOwnRoute, warnings []string, err error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
+			continue
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if ok && sel.Sel.Name == "Subscribe" {
-			r, ok := parseSubscribeAt(call, ownDefs, ownAPIAlias)
-			if ok {
-				own = append(own, r)
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			return nil, nil, err
+		}
+		subAlias := importAlias(f, "github.com/microbus-io/fabric/sub")
+		ownAPIAlias := ""
+		for alias, path := range importAliases(f) {
+			if strings.HasSuffix(path, "/"+ownAPIName) {
+				ownAPIAlias = alias
 			}
 		}
-		return true
-	})
-	return own, nil
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Subscribe" || len(call.Args) < 2 {
+					return true
+				}
+				hasOption := slices.ContainsFunc(call.Args[2:], func(arg ast.Expr) bool { return optionName(arg, subAlias) != "" })
+				if !hasOption && !isOwnMethod(sel.X, fn) {
+					return true // A method of another type
+				}
+				r, ok := parseSubscribe(call, ownDefs, ownAPIAlias, subAlias)
+				if ok {
+					own = append(own, r)
+				} else {
+					warnings = append(warnings, fmt.Sprintf("%s:%d: granting nothing for this subscription beyond the microservice's own hostname, because its route is not a literal",
+						name, fset.Position(call.Pos()).Line))
+				}
+				return true
+			})
+		}
+	}
+	return own, warnings, nil
 }
 
-// parseSubscribeAt extracts (Method, Route) from the sub.At(...) option of
-// a svc.Subscribe(...) call. Returns ok=false if the call doesn't have an
-// At option or the args can't be resolved.
-func parseSubscribeAt(call *ast.CallExpr, ownDefs map[string]def, ownAPIAlias string) (aclOwnRoute, bool) {
-	if len(call.Args) < 2 {
-		return aclOwnRoute{}, false
-	}
+// parseSubscribe extracts the (Method, Route) that the options of a svc.Subscribe(...) call set. Returns ok=false if
+// the route is out of sight and may be on another hostname or on the trust root port.
+func parseSubscribe(call *ast.CallExpr, ownDefs map[string]def, ownAPIAlias string, subAlias string) (r aclOwnRoute, ok bool) {
+	r.Method = "ANY"
 	for _, arg := range call.Args[2:] {
-		c, ok := arg.(*ast.CallExpr)
-		if !ok {
-			continue
+		name := optionName(arg, subAlias)
+		if name == "" {
+			return r, false // An option from elsewhere can set any route
 		}
-		s, ok := c.Fun.(*ast.SelectorExpr)
-		if !ok || s.Sel.Name != "At" || len(c.Args) < 2 {
-			continue
+		args := arg.(*ast.CallExpr).Args
+		var method, route ast.Expr
+		switch {
+		case name == "At" && len(args) == 2:
+			method, route = args[0], args[1]
+		case name == "Method" && len(args) == 1:
+			method = args[0]
+		case name == "Route" && len(args) == 1:
+			route = args[0]
 		}
-		method := resolveOwnDefField(c.Args[0], ownDefs, ownAPIAlias, "Method")
-		route := resolveOwnDefField(c.Args[1], ownDefs, ownAPIAlias, "Route")
-		if method == "" || route == "" {
-			return aclOwnRoute{}, false
+		if method != nil {
+			m, inSight := resolveOwnString(method, ownDefs, ownAPIAlias)
+			r.Method = strings.ToUpper(m)
+			if !inSight {
+				r.Method = "ANY"
+			}
 		}
-		return aclOwnRoute{Method: method, Route: route}, true
+		if route != nil {
+			v, inSight := resolveOwnString(route, ownDefs, ownAPIAlias)
+			if !inSight && !isOwnHostPrefix(v) {
+				return r, false
+			}
+			r.Route = v
+		}
 	}
-	return aclOwnRoute{}, false
+	return r, true
 }
 
-// resolveOwnDefField resolves an expression like `xxxapi.MyEndpoint.Method`
-// to the corresponding field of MyEndpoint's Def literal in ownDefs.
-// `field` is "Method" or "Route". Returns "" on miss.
-func resolveOwnDefField(e ast.Expr, ownDefs map[string]def, ownAPIAlias, field string) string {
-	sel, ok := e.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != field {
-		return ""
-	}
-	inner, ok := sel.X.(*ast.SelectorExpr)
+// optionName returns the name of the function that an argument calls in the package of the options, such as "At" for
+// sub.At(...), or "" if the argument is of another form.
+func optionName(arg ast.Expr, pkgAlias string) string {
+	call, ok := arg.(*ast.CallExpr)
 	if !ok {
 		return ""
 	}
-	pkg, ok := inner.X.(*ast.Ident)
-	if !ok || pkg.Name != ownAPIAlias {
-		return ""
-	}
-	d, ok := ownDefs[inner.Sel.Name]
+	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return ""
 	}
-	switch field {
-	case "Method":
-		return d.Method
-	case "Route":
-		return d.Route
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != pkgAlias {
+		return ""
 	}
-	return ""
+	return sel.Sel.Name
+}
+
+// isOwnHostPrefix reports whether a route that starts with the literal prefix is on the microservice's own hostname, and
+// not on the trust root port, whatever follows.
+func isOwnHostPrefix(prefix string) bool {
+	if strings.HasPrefix(prefix, ":") {
+		port, _, ok := strings.Cut(prefix[1:], "/")
+		return ok && port != "666"
+	}
+	return len(prefix) > 1 && prefix[0] == '/' && prefix[1] != '/'
+}
+
+// resolveOwnString resolves a string literal, or an expression like `xxxapi.MyEndpoint.Method` to the field of the
+// feature's Def literal in ownDefs. If the expression is of another form, inSight is false, and the value is the literal
+// that a concatenation starts with, if any.
+func resolveOwnString(e ast.Expr, ownDefs map[string]def, ownAPIAlias string) (value string, inSight bool) {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		return unquote(x.Value), true
+	case *ast.BinaryExpr:
+		value, _ = resolveOwnString(x.X, ownDefs, ownAPIAlias)
+		return value, false
+	case *ast.SelectorExpr:
+		inner, ok := x.X.(*ast.SelectorExpr)
+		if !ok {
+			return "", false
+		}
+		pkg, ok := inner.X.(*ast.Ident)
+		if !ok || pkg.Name != ownAPIAlias {
+			return "", false
+		}
+		d, ok := ownDefs[inner.Sel.Name]
+		if !ok {
+			return "", false
+		}
+		switch x.Sel.Name {
+		case "Method":
+			return d.Method, true
+		case "Route":
+			return d.Route, true
+		}
+	}
+	return "", false
 }
 
 // apiPackage is what a rule takes from an *api package.
@@ -473,6 +548,17 @@ func importAliases(f *ast.File) map[string]string {
 		out[alias] = path
 	}
 	return out
+}
+
+// importAlias returns the name that a file imports the package of a path under, which is the last element of the path
+// unless the import has an alias.
+func importAlias(f *ast.File, path string) string {
+	for _, imp := range f.Imports {
+		if imp.Name != nil && unquote(imp.Path.Value) == path {
+			return imp.Name.Name
+		}
+	}
+	return lastSegment(path)
 }
 
 // isAPIPackageName reports whether name follows the *api package naming convention.

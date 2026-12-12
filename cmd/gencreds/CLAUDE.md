@@ -100,8 +100,10 @@ produces an `aclInput` ready for rule construction. Routes and required
 claims are read straight from each service's `*api/definition.go` (the
 `define.*` literals), capturing the per-call detail a manifest discards:
 
-- **Own routes** - every `svc.Subscribe(...)` call in `intermediate.go`,
-  resolved to (Method, Route) via the service's own `*api/definition.go`.
+- **Own routes** - every `svc.Subscribe(...)` call, in every file: the
+  generated ones in `intermediate.go`, resolved to (Method, Route) via the
+  service's own `*api/definition.go`, and those written by hand with a
+  literal route.
 - **Outbound events** - `define.*` vars in `*api/definition.go` that
   appear as `MulticastTrigger.OnX` methods in `*api/client.go`. Builder
   helpers (`ForHost`, `WithOptions`, anything else that returns
@@ -162,6 +164,13 @@ denied call in production.
   so the request is granted any URL of the `safe` tier (`pubOptions`).
   Options that a variable collects over several branches are granted every
   literal URL with every literal method among them.
+
+- **A subscription whose route is out of sight is the exception**: it gets
+  the warning, but no broad grant. A `SUB` on any hostname would let the
+  microservice receive the requests and events of every other. The
+  standard rules cover it when it is on the microservice's own hostname,
+  which is the common case; a route that starts with a literal path or
+  port shows that it is, and gets no warning (`isOwnHostPrefix`).
 
 The options of a typed client may come from anywhere, since `pub.Confine`
 keeps them from moving a request.

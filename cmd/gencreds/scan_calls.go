@@ -264,12 +264,7 @@ func scanRawRequests(dir string) (reqs []rawRequest, warnings []string, err erro
 		if err != nil {
 			return nil, nil, err
 		}
-		pubAlias := "pub"
-		for _, imp := range f.Imports {
-			if imp.Name != nil && unquote(imp.Path.Value) == "github.com/microbus-io/fabric/pub" {
-				pubAlias = imp.Name.Name
-			}
-		}
+		pubAlias := importAlias(f, "github.com/microbus-io/fabric/pub")
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
@@ -375,16 +370,12 @@ func (o *pubOptions) add(arg ast.Expr, vars map[string]*pubOptions, pubAlias str
 			}
 			return
 		}
-		sel, ok := x.Fun.(*ast.SelectorExpr)
-		if !ok {
-			break
-		}
-		pkg, ok := sel.X.(*ast.Ident)
-		if !ok || pkg.Name != pubAlias {
+		name := optionName(x, pubAlias)
+		if name == "" {
 			break
 		}
 		o.seen = true
-		switch name := sel.Sel.Name; name {
+		switch name {
 		case "Method":
 			o.setMethod(stringArg(x, 0))
 		case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD":
