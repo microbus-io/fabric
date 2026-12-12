@@ -42,6 +42,21 @@ func NewMock() *Mock {
 	svc := &Mock{}
 	svc.Intermediate = NewIntermediate(svc)
 	svc.SetVersion(7357) // Stands for TEST
+	// The mock activates its manual subscriptions itself, having no resource to wait for
+	svc.onMockedStartup = func(ctx context.Context) (err error) {
+		err = svc.ActivateSubscription(
+			embedderapi.Embed.Name,
+			embedderapi.Similarity.Name,
+		)
+		return errors.Trace(err)
+	}
+	svc.onMockedShutdown = func(ctx context.Context) (err error) {
+		err = svc.DeactivateSubscription(ctx,
+			embedderapi.Embed.Name,
+			embedderapi.Similarity.Name,
+		)
+		return errors.Trace(err)
+	}
 	return svc
 }
 
@@ -50,25 +65,11 @@ func (svc *Mock) OnStartup(ctx context.Context) (err error) {
 	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
 		return errors.New("mocking disallowed in %s deployment", svc.Deployment())
 	}
-	err = svc.ActivateSubscription(
-		embedderapi.Embed.Name,
-		embedderapi.Similarity.Name,
-	)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	return nil
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
-	err = svc.DeactivateSubscription(ctx,
-		embedderapi.Embed.Name,
-		embedderapi.Similarity.Name,
-	)
-	if err != nil {
-		return errors.Trace(err)
-	}
 	return nil
 }
 

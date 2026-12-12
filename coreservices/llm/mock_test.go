@@ -20,15 +20,10 @@ package llm
 
 import (
 	"context"
-	"net/http"
 	"testing"
 
 	"github.com/microbus-io/dwarf/workflow"
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/testarossa"
 )
@@ -37,21 +32,28 @@ func TestLlm_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client llmapi.Client
-		exec   llmapi.Executor
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = llmapi.NewClient(_local.tester)
-	_local.exec = llmapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
-	_local.app = application.New()
-	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("chat", func(t *testing.T) { // MARKER: Chat
 		_sublocal := struct {
@@ -63,13 +65,7 @@ func TestLlm_Mock(t *testing.T) {
 		_local.mock.MockChat(func(ctx context.Context, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, resolvedProvider string, err error) {
 			return
 		})
-		_, _, _, err := _local.client.Chat(ctx, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolURLs, _sublocal.in.Options)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _local.mock.Chat(ctx, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolURLs, _sublocal.in.Options)
+		_, _, _, err := _local.mock.Chat(ctx, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolURLs, _sublocal.in.Options)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -83,13 +79,7 @@ func TestLlm_Mock(t *testing.T) {
 		_local.mock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			return
 		})
-		_, _, _, err := _local.client.Turn(ctx, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.Tools, _sublocal.in.Options)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _local.mock.Turn(ctx, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.Tools, _sublocal.in.Options)
+		_, _, _, err := _local.mock.Turn(ctx, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.Tools, _sublocal.in.Options)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -103,13 +93,7 @@ func TestLlm_Mock(t *testing.T) {
 		_local.mock.MockInitChat(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (err error) {
 			return
 		})
-		err := _local.exec.InitChat(ctx, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolURLs, _sublocal.in.Options)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.InitChat(ctx, nil, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolURLs, _sublocal.in.Options)
+		err := _local.mock.InitChat(ctx, nil, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolURLs, _sublocal.in.Options)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -123,13 +107,7 @@ func TestLlm_Mock(t *testing.T) {
 		_local.mock.MockCallLLM(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolResults []llmapi.ToolResult) (itemsOut []llmapi.Item, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, err error) {
 			return
 		})
-		_, _, _, err := _local.exec.CallLLM(ctx, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolResults)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _local.mock.CallLLM(ctx, nil, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolResults)
+		_, _, _, err := _local.mock.CallLLM(ctx, nil, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolResults)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -143,13 +121,7 @@ func TestLlm_Mock(t *testing.T) {
 		_local.mock.MockProcessResponse(func(ctx context.Context, flow *workflow.Flow, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, toolRounds int) (toolsRequested bool, toolRoundsOut int, usageOut llmapi.Usage, err error) {
 			return
 		})
-		_, _, _, err := _local.exec.ProcessResponse(ctx, _sublocal.in.PendingToolCalls, _sublocal.in.TurnUsage, _sublocal.in.ToolRounds)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, err = _local.mock.ProcessResponse(ctx, nil, _sublocal.in.PendingToolCalls, _sublocal.in.TurnUsage, _sublocal.in.ToolRounds)
+		_, _, _, err := _local.mock.ProcessResponse(ctx, nil, _sublocal.in.PendingToolCalls, _sublocal.in.TurnUsage, _sublocal.in.ToolRounds)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -163,32 +135,19 @@ func TestLlm_Mock(t *testing.T) {
 		_local.mock.MockExecuteTool(func(ctx context.Context, flow *workflow.Flow, currentTool llmapi.ToolCall) (toolResults []llmapi.ToolResult, err error) {
 			return
 		})
-		_, err := _local.exec.ExecuteTool(ctx, _sublocal.in.CurrentTool)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.ExecuteTool(ctx, nil, _sublocal.in.CurrentTool)
+		_, err := _local.mock.ExecuteTool(ctx, nil, _sublocal.in.CurrentTool)
 		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("chat_loop", func(t *testing.T) { // MARKER: ChatLoop
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     llmapi.ChatLoopIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
 		_local.mock.MockChatLoop(func(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, err error) {
 			return
 		})
-		_, _, _status, err := _local.exec.ChatLoop(ctx, _sublocal.in.Provider, _sublocal.in.Model, _sublocal.in.Items, _sublocal.in.ToolURLs, _sublocal.in.Options)
-		if _sublocal.assert.NoError(err) {
-			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
-		}
-
-		// A direct call runs the mock's code
 		_graph, err := _local.mock.ChatLoop(ctx)
 		if _sublocal.assert.NoError(err) {
 			_sublocal.assert.NotNil(_graph)

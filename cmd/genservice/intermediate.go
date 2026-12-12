@@ -166,7 +166,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 	}
 
 	imports := importSet{}
-	imports.addPaths(impContext, impConnector, resourcesPath)
+	imports.addPaths(impContext, impErrors, impConnector, resourcesPath)
 	imports.add(importRef{name: svc.apiPkg, path: apiPath})
 	// Endpoints drive the http/sub/httpx surface: every doXxx handler and the web ToDo signature take
 	// http types and are registered via sub; only functions carry the httpx-based marshalFunction. A

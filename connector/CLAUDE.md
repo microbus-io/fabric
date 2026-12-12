@@ -93,8 +93,7 @@ budget, so time spent on one microservice's forgotten subscription is lost to ev
 left open is caught the same way.
 
 Manual subscriptions behave the same in every deployment, `TESTING` included, so that a test runs the lifecycle that
-is deployed and can catch a bug in the code that activates them. The generated `Mock` activates its manual
-subscriptions in its `OnStartup`, since it has no resource to wait for.
+is deployed and can catch a bug in the code that activates them. The generated `Mock` activates its manual subscriptions as it starts, since it has no resource to wait for.
 
 ### Distributed caches are the microservice's
 

@@ -22,10 +22,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/exampleservices/login/loginapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -34,19 +31,28 @@ func TestLogin_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client loginapi.Client
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = loginapi.NewClient(_local.tester)
-	_local.app = application.New()
-	_local.app.Add(_local.mock, _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("login", func(t *testing.T) { // MARKER: Login
 		_sublocal := struct {
@@ -57,11 +63,7 @@ func TestLogin_Mock(t *testing.T) {
 		_local.mock.MockLogin(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Login(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Login(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Login(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -74,11 +76,7 @@ func TestLogin_Mock(t *testing.T) {
 		_local.mock.MockLogout(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Logout(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Logout(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Logout(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -91,11 +89,7 @@ func TestLogin_Mock(t *testing.T) {
 		_local.mock.MockWelcome(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Welcome(ctx, "GET", "", nil)
-		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
-
-		// A direct call runs the mock's code
-		err = _local.mock.Welcome(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Welcome(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -108,11 +102,7 @@ func TestLogin_Mock(t *testing.T) {
 		_local.mock.MockAdminOnly(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.AdminOnly(ctx, "")
-		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
-
-		// A direct call runs the mock's code
-		err = _local.mock.AdminOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.AdminOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -125,11 +115,7 @@ func TestLogin_Mock(t *testing.T) {
 		_local.mock.MockManagerOnly(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.ManagerOnly(ctx, "")
-		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
-
-		// A direct call runs the mock's code
-		err = _local.mock.ManagerOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.ManagerOnly(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

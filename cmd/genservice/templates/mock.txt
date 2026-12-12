@@ -24,7 +24,20 @@ func NewMock() *Mock {
 	svc := &Mock{}
 	svc.Intermediate = NewIntermediate(svc)
 	svc.SetVersion(7357) // Stands for TEST
-	return svc
+{{if .Manual}}	// The mock activates its manual subscriptions itself, having no resource to wait for
+	svc.onMockedStartup = func(ctx context.Context) (err error) {
+		err = svc.ActivateSubscription(
+{{range .Manual}}			{{.}},
+{{end}}		)
+		return errors.Trace(err)
+	}
+	svc.onMockedShutdown = func(ctx context.Context) (err error) {
+		err = svc.DeactivateSubscription(ctx,
+{{range .Manual}}			{{.}},
+{{end}}		)
+		return errors.Trace(err)
+	}
+{{end}}	return svc
 }
 
 // OnStartup is called when the microservice is started up.
@@ -32,24 +45,12 @@ func (svc *Mock) OnStartup(ctx context.Context) (err error) {
 	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
 		return errors.New("mocking disallowed in %s deployment", svc.Deployment())
 	}
-{{if .Manual}}	err = svc.ActivateSubscription(
-{{range .Manual}}		{{.}},
-{{end}}	)
-	if err != nil {
-		return errors.Trace(err)
-	}
-{{end}}	return nil
+	return nil
 }
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
-{{if .Manual}}	err = svc.DeactivateSubscription(ctx,
-{{range .Manual}}		{{.}},
-{{end}}	)
-	if err != nil {
-		return errors.Trace(err)
-	}
-{{end}}	return nil
+	return nil
 }
 
 {{range .Methods}}{{if eq .Kind "graph"}}// Mock{{.Name}} sets up a mock handler for the {{.Name}} workflow.

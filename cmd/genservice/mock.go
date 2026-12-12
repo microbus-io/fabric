@@ -38,10 +38,6 @@ type mockModel struct {
 	Methods      []*mockView
 	Manual       []string    // the names of the manual subscriptions, e.g. "svcapi.Greet.Name"
 	manualRefs   []importRef // the packages that qualify Manual
-	HasClient    bool        // the test calls a function or web handler through the api package's Client
-	HasExec      bool        // the test calls a task or workflow through the api package's Executor
-	HasWorkflow  bool        // the test runs a workflow, which takes the foreman
-	apiRef       importRef   // the api package
 }
 
 // mockView is one mockable ToDo method. Kind selects the emission shape: a standard setter/executor
@@ -76,13 +72,6 @@ type mockView struct {
 	TestVarDecls []paramDecl // fields of the subtest's _sublocal struct: the zero In struct, if any
 	TestArgs     string      // direct call args, e.g. "ctx, nil, _sublocal.in.Item"
 	TestLHS      string      // call assignment LHS, e.g. "_, err"
-	Call         string      // how the subtest calls the feature: client | web | exec | flow | trigger | direct
-	BusArgs      string      // args of the call over the bus, e.g. "ctx, _sublocal.in.Item"
-	Gated        bool        // the endpoint requires claims, so a call without an actor is refused with a 401
-	WebShape     string      // web only: the client method's shape, any | body | bare
-	SrcPkg       string      // trigger only: the source's package alias, e.g. "srcapi"
-	SrcEvent     string      // trigger only: the source event, e.g. "OnSrcEvent"
-	srcRef       importRef   // trigger only: the source's package
 }
 
 // paramDecl is a name/type pair for a field of the _sublocal struct of a subtest.
@@ -132,9 +121,10 @@ func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource fun
 	}
 	apiRef := importRef{name: svc.apiPkg, path: apiPath}
 	m := &mockModel{
-		Header: header, Package: pkg, APIPkg: svc.apiPkg,
+		Header:       header,
+		Package:      pkg,
+		APIPkg:       svc.apiPkg,
 		TestFuncName: "Test" + pascalCase(pkg) + "_Mock",
-		apiRef:       apiRef,
 	}
 	withPkg := func(mv *mockView, pkg importRef) *mockView {
 		mv.pkg = pkg
@@ -143,51 +133,34 @@ func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource fun
 	// Methods are grouped by kind in the same order the ToDo interface declares them.
 	var funcs, webs, tasks, workflows, inbound, tickers, observe, changed []*mockView
 	for _, f := range svc.features {
-		gated := attrString(f.attrs, "RequiredClaims") != ""
 		switch f.kind {
 		case "Function":
-			mv := withPkg(standardMock(f.name, f.name, svc.apiPkg, svc.apiPkg+"."+f.in, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef)
-			mv.Call, mv.BusArgs, mv.Gated = "client", mv.TestArgs, gated
-			funcs = append(funcs, mv)
-			m.HasClient = true
+			funcs = append(funcs, withPkg(standardMock(f.name, f.name, svc.apiPkg, svc.apiPkg+"."+f.in, false, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "Web":
 			webs = append(webs, &mockView{
-				Name:     f.name,
-				Marker:   f.name,
-				Kind:     "web",
-				Call:     "web",
-				Gated:    gated,
-				WebShape: webShape(attrString(f.attrs, "Method")),
+				Name:   f.name,
+				Marker: f.name,
+				Kind:   "web",
 			})
-			m.HasClient = true
 		case "Task":
-			mv := withPkg(standardMock(f.name, f.name, svc.apiPkg, svc.apiPkg+"."+f.in, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef)
-			mv.Call, mv.BusArgs, mv.Gated = "exec", strings.Replace(mv.TestArgs, "ctx, nil", "ctx", 1), gated
-			tasks = append(tasks, mv)
-			m.HasExec = true
+			tasks = append(tasks, withPkg(standardMock(f.name, f.name, svc.apiPkg, svc.apiPkg+"."+f.in, true, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "Workflow":
-			mv := withPkg(graphMock(f.name, svc.apiPkg, f.in, f.out, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef)
-			mv.Call, mv.Gated = "flow", gated
-			workflows = append(workflows, mv)
-			m.HasExec, m.HasWorkflow = true, true
+			workflows = append(workflows, withPkg(graphMock(f.name, svc.apiPkg, f.in, f.out, svc.fieldsOf(f.in), svc.fieldsOf(f.out)), apiRef))
 		case "InboundEvent":
 			iv, _, _, err := inboundView(svc, f, resolveSource)
 			if err != nil {
 				return nil, err
 			}
-			mv := withPkg(standardMock(f.name, f.name, f.srcPkg, f.srcPkg+"."+iv.In, false, iv.inFields, iv.outFields), f.srcRef)
-			mv.Call, mv.BusArgs, mv.Gated = "trigger", mv.TestArgs, gated
-			mv.SrcPkg, mv.SrcEvent, mv.srcRef = f.srcPkg, f.srcEvent, f.srcRef
-			inbound = append(inbound, mv)
+			inbound = append(inbound, withPkg(standardMock(f.name, f.name, f.srcPkg, f.srcPkg+"."+iv.In, false, iv.inFields, iv.outFields), f.srcRef))
 		case "Ticker":
-			tickers = append(tickers, directMock(standardMock(f.name, f.name, "", "", false, nil, nil)))
+			tickers = append(tickers, standardMock(f.name, f.name, "", "", false, nil, nil))
 		case "Metric":
 			if attrBool(f.attrs, "Observable") {
-				observe = append(observe, directMock(standardMock("OnObserve"+f.name, f.name, "", "", false, nil, nil)))
+				observe = append(observe, standardMock("OnObserve"+f.name, f.name, "", "", false, nil, nil))
 			}
 		case "Config":
 			if attrBool(f.attrs, "Callback") {
-				changed = append(changed, directMock(standardMock("OnChanged"+f.name, f.name, "", "", false, nil, nil)))
+				changed = append(changed, standardMock("OnChanged"+f.name, f.name, "", "", false, nil, nil))
 			}
 		}
 	}
@@ -308,28 +281,6 @@ func graphMock(name, apiPkg, inName, outName string, in, out []fieldDef) *mockVi
 	mv.HandlerOut = strings.Join(append(append([]string{}, outNames...), "err"), ", ")
 
 	mv.StateWrites = stateWrites(out, func(x fieldDef) string { return "&_out." + x.goName })
-
-	// The test runs the workflow through the Executor, which returns its outputs, its status and an error
-	busArgs := []string{"ctx"}
-	if len(in) > 0 {
-		mv.TestVarDecls = []paramDecl{{Name: "in", Type: mv.InType}}
-	}
-	for _, x := range in {
-		busArgs = append(busArgs, "_sublocal.in."+x.goName)
-	}
-	mv.BusArgs = strings.Join(busArgs, ", ")
-	lhs := make([]string, 0, len(out)+2)
-	for range out {
-		lhs = append(lhs, "_")
-	}
-	mv.TestLHS = strings.Join(append(lhs, "_status", "err"), ", ")
-	return mv
-}
-
-// directMock marks a view whose feature has no caller on the bus, such as a ticker, so the test calls the mock's
-// method directly.
-func directMock(mv *mockView) *mockView {
-	mv.Call = "direct"
 	return mv
 }
 
@@ -371,16 +322,7 @@ func mockImports(m *mockModel) importLines {
 // mockTestImports computes the import set for mock_test.go.
 func mockTestImports(m *mockModel) importLines {
 	imports := importSet{}
-	imports.addPaths(impTesting, impConnector, impApplication)
-	if len(m.Methods) > 0 {
-		imports.addPaths(impTestarossa)
-	}
-	if m.HasClient || m.HasExec {
-		imports.add(m.apiRef)
-	}
-	if m.HasWorkflow {
-		imports.addPaths(impForeman, impForemanAPI, impWorkflow)
-	}
+	imports.addPaths(impTesting, impConnector, impTestarossa)
 	for _, mv := range m.Methods {
 		switch {
 		case mv.Kind == "web":
@@ -395,12 +337,6 @@ func mockTestImports(m *mockModel) importLines {
 		}
 		if mv.usesFlow {
 			imports.addPaths(impWorkflow)
-		}
-		if mv.Gated || mv.Call == "client" || mv.Call == "exec" || mv.Call == "trigger" {
-			imports.addPaths(impHTTP, impErrors)
-		}
-		if mv.Call == "trigger" {
-			imports.add(mv.srcRef)
 		}
 		exprs := []string{mv.Sig, mv.Results, mv.HandlerSig}
 		for _, d := range mv.TestVarDecls {

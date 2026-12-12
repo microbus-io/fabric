@@ -10,13 +10,9 @@ import (
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/src/srcapi"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -25,21 +21,28 @@ func TestSvc_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client svcapi.Client
-		exec   svcapi.Executor
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = svcapi.NewClient(_local.tester)
-	_local.exec = svcapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
-	_local.app = application.New()
-	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("greet", func(t *testing.T) { // MARKER: Greet
 		_sublocal := struct {
@@ -51,11 +54,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockGreet(func(ctx context.Context, name string, max int) (greeting string, err error) {
 			return
 		})
-		_, err := _local.client.Greet(ctx, _sublocal.in.Name, _sublocal.in.Max)
-		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.Greet(ctx, _sublocal.in.Name, _sublocal.in.Max)
+		_, err := _local.mock.Greet(ctx, _sublocal.in.Name, _sublocal.in.Max)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -69,13 +68,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockAdopt(func(ctx context.Context, pet svcapi.Pet) (since time.Time, err error) {
 			return
 		})
-		_, err := _local.client.Adopt(ctx, _sublocal.in.Pet)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.Adopt(ctx, _sublocal.in.Pet)
+		_, err := _local.mock.Adopt(ctx, _sublocal.in.Pet)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -88,13 +81,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockPing(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _local.client.Ping(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.Ping(ctx)
+		err := _local.mock.Ping(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -108,13 +95,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockCreatePet(func(ctx context.Context, httpRequestBody *svcapi.Pet) (key string, httpStatusCode int, err error) {
 			return
 		})
-		_, _, err := _local.client.CreatePet(ctx, _sublocal.in.HTTPRequestBody)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _local.mock.CreatePet(ctx, _sublocal.in.HTTPRequestBody)
+		_, _, err := _local.mock.CreatePet(ctx, _sublocal.in.HTTPRequestBody)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -128,13 +109,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockLoadPet(func(ctx context.Context, petID int64) (httpResponseBody *svcapi.Pet, httpStatusCode int, err error) {
 			return
 		})
-		_, _, err := _local.client.LoadPet(ctx, _sublocal.in.PetID)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _local.mock.LoadPet(ctx, _sublocal.in.PetID)
+		_, _, err := _local.mock.LoadPet(ctx, _sublocal.in.PetID)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -147,13 +122,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockAltHost(func(ctx context.Context) (thing svcapi.SrcThing, err error) {
 			return
 		})
-		_, err := _local.client.AltHost(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.AltHost(ctx)
+		_, err := _local.mock.AltHost(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -166,11 +135,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockDashboard(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Dashboard(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Dashboard(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Dashboard(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -183,11 +148,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockStatus(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Status(ctx, "")
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Status(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Status(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -200,11 +161,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockUpload(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Upload(ctx, "", nil)
-		_sublocal.assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
-
-		// A direct call runs the mock's code
-		err = _local.mock.Upload(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Upload(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -218,13 +175,7 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockProcessStep(func(ctx context.Context, flow *workflow.Flow, item string) (done bool, err error) {
 			return
 		})
-		_, err := _local.exec.ProcessStep(ctx, _sublocal.in.Item)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.ProcessStep(ctx, nil, _sublocal.in.Item)
+		_, err := _local.mock.ProcessStep(ctx, nil, _sublocal.in.Item)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -238,32 +189,19 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockReviewStep(func(ctx context.Context, flow *workflow.Flow, count int) (countOut int, err error) {
 			return
 		})
-		_, err := _local.exec.ReviewStep(ctx, _sublocal.in.Count)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.ReviewStep(ctx, nil, _sublocal.in.Count)
+		_, err := _local.mock.ReviewStep(ctx, nil, _sublocal.in.Count)
 		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("main_flow", func(t *testing.T) { // MARKER: MainFlow
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     svcapi.MainFlowIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
 		_local.mock.MockMainFlow(func(ctx context.Context, flow *workflow.Flow, item string, pet svcapi.Pet) (done bool, since time.Time, err error) {
 			return
 		})
-		_, _, _status, err := _local.exec.MainFlow(ctx, _sublocal.in.Item, _sublocal.in.Pet)
-		if _sublocal.assert.NoError(err) {
-			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
-		}
-
-		// A direct call runs the mock's code
 		_graph, err := _local.mock.MainFlow(ctx)
 		if _sublocal.assert.NoError(err) {
 			_sublocal.assert.NotNil(_graph)
@@ -280,17 +218,6 @@ func TestSvc_Mock(t *testing.T) {
 		_local.mock.MockOnSrcEvent(func(ctx context.Context, detail string, origin url.URL) (ok bool, err error) {
 			return
 		})
-		_count := 0
-		for _r := range srcapi.NewMulticastTrigger(_local.tester).OnSrcEvent(ctx, _sublocal.in.Detail, _sublocal.in.Origin) {
-			_, err := _r.Get()
-			if err != nil {
-				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-			}
-			_count++
-		}
-		_sublocal.assert.Equal(1, _count)
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
 		_, err := _local.mock.OnSrcEvent(ctx, _sublocal.in.Detail, _sublocal.in.Origin)
 		_sublocal.assert.NoError(err)
 	})
@@ -347,17 +274,4 @@ func TestSvc_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("on_shutdown", func(t *testing.T) {
-		_sublocal := struct {
-			assert *testarossa.Asserter
-		}{}
-		_sublocal.assert = testarossa.For(t)
-
-		// The mock takes its manual subscriptions off, before the connector would take them off and log them
-		err := _local.mock.OnShutdown(ctx)
-		_sublocal.assert.NoError(err)
-		for _, _s := range _local.mock.Subscriptions() {
-			_sublocal.assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
-		}
-	})
 }

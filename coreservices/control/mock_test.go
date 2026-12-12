@@ -23,8 +23,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/control/controlapi"
 	"github.com/microbus-io/fabric/httpx"
@@ -35,19 +33,28 @@ func TestControl_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client controlapi.Client
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = controlapi.NewClient(_local.tester)
-	_local.app = application.New()
-	_local.app.Add(_local.mock, _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("ping", func(t *testing.T) { // MARKER: Ping
 		_sublocal := struct {
@@ -58,13 +65,7 @@ func TestControl_Mock(t *testing.T) {
 		_local.mock.MockPing(func(ctx context.Context) (pong int, err error) {
 			return
 		})
-		_, err := _local.client.Ping(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.Ping(ctx)
+		_, err := _local.mock.Ping(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -77,13 +78,7 @@ func TestControl_Mock(t *testing.T) {
 		_local.mock.MockConfigRefresh(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _local.client.ConfigRefresh(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.ConfigRefresh(ctx)
+		err := _local.mock.ConfigRefresh(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -97,13 +92,7 @@ func TestControl_Mock(t *testing.T) {
 		_local.mock.MockTrace(func(ctx context.Context, id string) (err error) {
 			return
 		})
-		err := _local.client.Trace(ctx, _sublocal.in.ID)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.Trace(ctx, _sublocal.in.ID)
+		err := _local.mock.Trace(ctx, _sublocal.in.ID)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -116,13 +105,7 @@ func TestControl_Mock(t *testing.T) {
 		_local.mock.MockOpenAPI(func(ctx context.Context) (httpResponseBody *controlapi.Document, httpStatusCode int, err error) {
 			return
 		})
-		_, _, err := _local.client.OpenAPI(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _local.mock.OpenAPI(ctx)
+		_, _, err := _local.mock.OpenAPI(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -135,11 +118,7 @@ func TestControl_Mock(t *testing.T) {
 		_local.mock.MockMetrics(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Metrics(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Metrics(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Metrics(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

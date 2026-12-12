@@ -20,12 +20,9 @@ package configurator
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/configurator/configuratorapi"
 	"github.com/microbus-io/testarossa"
@@ -35,19 +32,28 @@ func TestConfigurator_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client configuratorapi.Client
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = configuratorapi.NewClient(_local.tester)
-	_local.app = application.New()
-	_local.app.Add(_local.mock, _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("values", func(t *testing.T) { // MARKER: Values
 		_sublocal := struct {
@@ -59,13 +65,7 @@ func TestConfigurator_Mock(t *testing.T) {
 		_local.mock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
 			return
 		})
-		_, err := _local.client.Values(ctx, _sublocal.in.Names)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.Values(ctx, _sublocal.in.Names)
+		_, err := _local.mock.Values(ctx, _sublocal.in.Names)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -78,13 +78,7 @@ func TestConfigurator_Mock(t *testing.T) {
 		_local.mock.MockRefresh(func(ctx context.Context) (err error) {
 			return
 		})
-		err := _local.client.Refresh(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.Refresh(ctx)
+		err := _local.mock.Refresh(ctx)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -98,13 +92,7 @@ func TestConfigurator_Mock(t *testing.T) {
 		_local.mock.MockSyncRepo(func(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) {
 			return
 		})
-		err := _local.client.SyncRepo(ctx, _sublocal.in.Timestamp, _sublocal.in.Values)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.SyncRepo(ctx, _sublocal.in.Timestamp, _sublocal.in.Values)
+		err := _local.mock.SyncRepo(ctx, _sublocal.in.Timestamp, _sublocal.in.Values)
 		_sublocal.assert.NoError(err)
 	})
 

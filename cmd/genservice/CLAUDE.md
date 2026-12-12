@@ -7,7 +7,7 @@ that one file genservice emits five artifacts:
   `Hook`) and their marshaling helpers.
 - `intermediate.go` - the `ToDo` interface, `NewService`/`Init`/`NewIntermediate`, `Subscribe` wiring, `doXxx`
   marshaling, config/metric/ticker registration, and inbound hook wiring.
-- `mock.go` + `mock_test.go` - the mockable `Mock` and a smoke test that calls it over the bus.
+- `mock.go` + `mock_test.go` - the mockable `Mock` and a smoke test that calls each of its methods.
 - `manifest.yaml` - the derived navigational view of what the microservice exposes.
 
 Beyond those five fully-generated artifacts, genservice edits two hand-written files in place. In
@@ -463,41 +463,24 @@ return is `value`); ticker signatures are `Name()`; metric signatures are `Name(
 Types are left as declared in the api package (no qualification), because the manifest documents the api-level
 contract.
 
-## The mock smoke test calls the mock over the bus, and directly
+## The mock smoke test calls the mock directly
 
-`mock_test.go` is a generated smoke test, never edited. It runs the mock in an application with a tester connector,
-installs a no-op handler for each feature, and calls the feature twice.
+`mock_test.go` is a generated smoke test, never edited. It installs a no-op handler for each feature of the mock and
+calls the mock's method directly, with the zero In struct as its input, and calls the mock's `OnStartup` and
+`OnShutdown`. It runs the code of `mock.go`, and nothing else.
 
-The first call goes the way a caller's does: a function or web handler through the api package's `Client`, a task
-through the `Executor`, a workflow through the `Executor` with the foreman in the application, and an inbound event by
-firing the source's event with its `MulticastTrigger`. It checks what a direct call cannot: that each endpoint is on
-the bus, at its route, with its method and its gate. A workflow declared with a method other than `GET`, for one,
-fails it, since the foreman fetches the graph with `GET`.
+Do not have it run the mock in an application and call it over the bus. The mock registers its subscriptions and
+configs through the same `NewIntermediate` as the `Service`, so starting it validates the microservice's configs, and
+a required config with no default fails the startup, while genservice cannot make a valid value for an arbitrary rule.
+A call over the bus runs the generated marshalers, which validate the input before the mock's method runs, so a zero
+input that a `Validate` method refuses fails the call with whatever status the method chose. Both depend on what the
+microservice declares rather than on the generated code, and a generated test that fails for them cannot be edited.
 
-The second call is the mock's method, called directly, which runs the code of `mock.go` whatever the first call did.
-The inputs are a zero In struct, and genservice cannot make a valid one: a `dv8` tag can be on any field, nested
-types included, and a type's `Validate` method is arbitrary code. The generated marshalers validate the input before
-the mock's method runs, as they do for the `Service`, so a mock refuses what the microservice would. The bus call
-therefore passes with no error or with the `400` of an input refused, which shows that the request reached the
-subscription without the mock's code running, and the direct call is what runs it.
-
-An endpoint with `requiredClaims` is called over the bus without an actor, and the test expects the `401`. Claims
-that satisfy an arbitrary expression cannot be generated either, and the `401` still shows the endpoint is on the bus
-with its gate. A ticker, an `OnObserve` callback and an `OnChanged` callback have no caller on the bus, so they get the
-direct call only. A web handler's bus call is checked for an error and not for its status: `control.core`'s endpoints
-are also served by every connector on its hostname, so the call can be answered by a connector rather than the mock.
-A mock with manual subscriptions gets a last subtest that calls its `OnShutdown` and checks they are off, before the
-connector's teardown would take them off and log them.
-
-The test keeps the objects it works with in the fields of a struct named `_local`, so that none of them can hide a
-package the file imports, such as an inbound event's source imported as `client` (`testdata/aliased` pins it). A field
-hides nothing, and no package is imported as `_local`. The test declares `_local` empty below its `ctx` and sets its
-fields one by one: the mock, the tester, the client, the executor and the app. Each subtest captures it, and declares
-a `_sublocal` for what is its own: its `assert` and the zero In struct `in`. The inputs are the fields of that struct
-(`_local.client.Foo(ctx, _sublocal.in.Name, _sublocal.in.Count)`), the source event's for an inbound event, rather
-than a local per field, which could shadow what the subtest needs: a field `Time` declared `var time time.Time` would
-hide the `time` package. The short-lived results and the loop variables (`_status`, `_graph`, `_count`, `_r`, `_s`)
-stay locals that start with an underscore: most are declared by `:=` or `range`, which cannot declare a field.
+The test keeps the mock in the field of a struct named `_local`, so that it cannot hide a package the file imports, and
+each subtest declares a `_sublocal` for its `assert` and the zero In struct `in`. The inputs are the fields of that
+struct (`_local.mock.Foo(ctx, _sublocal.in.Name, _sublocal.in.Count)`), the source event's for an inbound event,
+rather than a local per field, which could shadow what the subtest needs: a field `Time` declared `var time time.Time`
+would hide the `time` package. The short-lived results (`_graph`) stay locals that start with an underscore.
 
 ## A field's parameter name is its own
 
@@ -537,14 +520,18 @@ text, and Prometheus label names cannot hold a dot anyway.
 
 A `Mock` registers its subscriptions through the same `NewIntermediate` as the `Service`, so a feature declared
 `Manual` is manual on the mock too, and the connector keeps it off the bus until something activates it. The
-`Service` activates it when its resource is ready, and the mock has no resource to wait for, so the generated `Mock`'s
-`OnStartup` activates every manual subscription itself, by the name of its declaration, `svcapi.X.Name`. That holds
-for an inbound event too: the generated hook names its subscription after the source event, and the inbound event is
-named after it. A test of an upstream microservice then reaches the mocked endpoints over the bus, in TESTING and in
-LOCAL.
+`Service` activates it when its resource is ready, and the mock has no resource to wait for, so it activates every
+manual subscription as it starts, by the name of its declaration, `svcapi.X.Name`, and takes them off as it shuts down,
+as a `Service` must, or the connector would take them off after it and log them as left active. That holds for an
+inbound event too: the generated hook names its subscription after the source event, and the inbound event is named
+after it. A test of an upstream microservice then reaches the mocked endpoints over the bus, in TESTING and in LOCAL.
 
-Its `OnShutdown` takes them off again, as a `Service` must, or the connector would take them off after it and log them
-as left active.
+The intermediate registers `doOnStartup` and `doOnShutdown` with the connector, which call the `ToDo`'s `OnStartup`
+and `OnShutdown` and, when they are set, the intermediate's `onMockedStartup` after the first and `onMockedShutdown`
+before the second. `NewMock` sets them to activate and deactivate the manual subscriptions, so the names stay in
+`mock.go`, and the mock's own `OnStartup` and `OnShutdown` touch no subscription. They could not: activation and
+deactivation are refused on a connector that has not started, and the generated mock test calls them directly. The
+mock's `OnStartup` still refuses a deployment other than LOCAL or TESTING, and runs before the activation.
 
 ## The workflow-graph mock variant
 
@@ -610,9 +597,9 @@ that compiles but fails at startup, as one did when a duration config was classi
   `net/url` must appear in `intermediate.go` (the handler signature) but the golden regresses if an inbound event's
   source-package field types stop reaching `intermediate.go`; the outbound event carries a `net/netip` field, and
   so `net/netip` must appear in `client.go` (the `Trigger`) but *not* in `intermediate.go`, the golden regressing
-  if an outbound event's field types start leaking into the handler file that has no handler for it. For the mock
-  test, `Greet` and `Upload` require claims, `Ping` and `Status` are manual, and `notzero` tags on `Pet.Name`,
-  `ProcessStepIn.Item` and the source event's `Detail` make the zero input fail validation.
+  if an outbound event's field types start leaking into the handler file that has no handler for it. `Greet` and
+  `Upload` require claims, `Ping` and `Status` are manual, and `notzero` tags on `Pet.Name`, `ProcessStepIn.Item` and
+  the source event's `Detail` make a zero input fail validation.
 - `testdata/src` is a minimal microservice that fires the outbound event `svc` sinks.
 - `testdata/configonly` is an endpoint-less service (only configs and one metric). Beyond pinning the no-Subscribe
   import mix, its `time.Duration`-valued metric is the *sole* `time` user, so the golden regresses if a metric

@@ -58,6 +58,8 @@ func (svc *Service) Init(initializer func(svc *Service) (err error)) *Service {
 type Intermediate struct {
 	*connector.Connector
 	ToDo
+	onMockedStartup  func(ctx context.Context) (err error)
+	onMockedShutdown func(ctx context.Context) (err error)
 }
 
 // NewIntermediate creates a new instance of the intermediate.
@@ -68,8 +70,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	}
 	svc.SetVersion(Version)
 	svc.SetDescription(Description)
-	svc.SetOnStartup(svc.OnStartup)
-	svc.SetOnShutdown(svc.OnShutdown)
+	svc.SetOnStartup(svc.doOnStartup)
+	svc.SetOnShutdown(svc.doOnShutdown)
 	svc.SetResFS(resources.FS)
 
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
@@ -153,6 +155,32 @@ natural-language preference. It is invoked as an isolated subgraph by the BookFl
 	)
 
 	return svc
+}
+
+// doOnStartup calls OnStartup, and then the mock's own startup when the microservice is mocked.
+func (svc *Intermediate) doOnStartup(ctx context.Context) (err error) {
+	err = svc.OnStartup(ctx)
+	if err != nil {
+		return err // No trace
+	}
+	if svc.onMockedStartup != nil {
+		err = svc.onMockedStartup(ctx)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return nil
+}
+
+// doOnShutdown calls the mock's own shutdown when the microservice is mocked, and then OnShutdown.
+func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
+	if svc.onMockedShutdown != nil {
+		err = svc.onMockedShutdown(ctx)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return svc.OnShutdown(ctx) // No trace
 }
 
 // doSearchFlights handles marshaling for SearchFlights.

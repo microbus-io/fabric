@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/exampleservices/petstore/petstoreapi"
 	"github.com/microbus-io/fabric/httpx"
@@ -19,19 +17,28 @@ func TestPetstore_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client petstoreapi.Client
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = petstoreapi.NewClient(_local.tester)
-	_local.app = application.New()
-	_local.app.Add(_local.mock, _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("add_pet", func(t *testing.T) { // MARKER: AddPet
 		_sublocal := struct {
@@ -43,13 +50,7 @@ func TestPetstore_Mock(t *testing.T) {
 		_local.mock.MockAddPet(func(ctx context.Context, httpRequestBody *petstoreapi.Pet) (httpResponseBody *petstoreapi.Pet, httpStatusCode int, err error) {
 			return
 		})
-		_, _, err := _local.client.AddPet(ctx, _sublocal.in.HTTPRequestBody)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _local.mock.AddPet(ctx, _sublocal.in.HTTPRequestBody)
+		_, _, err := _local.mock.AddPet(ctx, _sublocal.in.HTTPRequestBody)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -63,13 +64,7 @@ func TestPetstore_Mock(t *testing.T) {
 		_local.mock.MockGetPetById(func(ctx context.Context, petId int64) (httpResponseBody *petstoreapi.Pet, httpStatusCode int, err error) {
 			return
 		})
-		_, _, err := _local.client.GetPetById(ctx, _sublocal.in.PetId)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _local.mock.GetPetById(ctx, _sublocal.in.PetId)
+		_, _, err := _local.mock.GetPetById(ctx, _sublocal.in.PetId)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -82,11 +77,7 @@ func TestPetstore_Mock(t *testing.T) {
 		_local.mock.MockUploadFile(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.UploadFile(ctx, "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.UploadFile(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.UploadFile(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

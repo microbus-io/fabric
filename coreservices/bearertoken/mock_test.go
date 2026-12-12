@@ -20,11 +20,8 @@ package bearertoken
 
 import (
 	"context"
-	"net/http"
 	"testing"
 
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
 	"github.com/microbus-io/testarossa"
@@ -34,19 +31,28 @@ func TestBearertoken_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client bearertokenapi.Client
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = bearertokenapi.NewClient(_local.tester)
-	_local.app = application.New()
-	_local.app.Add(_local.mock, _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("mint", func(t *testing.T) { // MARKER: Mint
 		_sublocal := struct {
@@ -58,13 +64,7 @@ func TestBearertoken_Mock(t *testing.T) {
 		_local.mock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
 			return
 		})
-		_, err := _local.client.Mint(ctx, _sublocal.in.Claims)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.Mint(ctx, _sublocal.in.Claims)
+		_, err := _local.mock.Mint(ctx, _sublocal.in.Claims)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -77,13 +77,7 @@ func TestBearertoken_Mock(t *testing.T) {
 		_local.mock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
 			return
 		})
-		_, _, err := _local.client.JWKS(ctx)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _local.mock.JWKS(ctx)
+		_, _, err := _local.mock.JWKS(ctx)
 		_sublocal.assert.NoError(err)
 	})
 

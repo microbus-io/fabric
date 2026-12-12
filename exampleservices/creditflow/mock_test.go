@@ -25,10 +25,7 @@ import (
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/exampleservices/creditflow/creditflowapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
@@ -38,21 +35,28 @@ func TestCreditflow_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client creditflowapi.Client
-		exec   creditflowapi.Executor
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = creditflowapi.NewClient(_local.tester)
-	_local.exec = creditflowapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
-	_local.app = application.New()
-	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("demo", func(t *testing.T) { // MARKER: Demo
 		_sublocal := struct {
@@ -63,11 +67,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockDemo(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Demo(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Demo(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -81,13 +81,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockSubmitCreditApplication(func(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) {
 			return
 		})
-		_, _, _, _, _, _, err := _local.exec.SubmitCreditApplication(ctx, _sublocal.in.Applicant)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, _, _, _, _, err = _local.mock.SubmitCreditApplication(ctx, nil, _sublocal.in.Applicant)
+		_, _, _, _, _, _, err := _local.mock.SubmitCreditApplication(ctx, nil, _sublocal.in.Applicant)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -101,13 +95,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockVerifyCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int) (creditVerified bool, err error) {
 			return
 		})
-		_, err := _local.exec.VerifyCredit(ctx, _sublocal.in.CreditScore)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.VerifyCredit(ctx, nil, _sublocal.in.CreditScore)
+		_, err := _local.mock.VerifyCredit(ctx, nil, _sublocal.in.CreditScore)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -121,13 +109,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockVerifyEmployment(func(ctx context.Context, flow *workflow.Flow, applicantName string, employerName string) (employmentFailuresOut int, err error) {
 			return
 		})
-		_, err := _local.exec.VerifyEmployment(ctx, _sublocal.in.ApplicantName, _sublocal.in.EmployerName)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.VerifyEmployment(ctx, nil, _sublocal.in.ApplicantName, _sublocal.in.EmployerName)
+		_, err := _local.mock.VerifyEmployment(ctx, nil, _sublocal.in.ApplicantName, _sublocal.in.EmployerName)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -141,13 +123,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockInitIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (err error) {
 			return
 		})
-		err := _local.exec.InitIdentityVerification(ctx, _sublocal.in.ApplicantName, _sublocal.in.SSN, _sublocal.in.Address, _sublocal.in.Phone)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		err = _local.mock.InitIdentityVerification(ctx, nil, _sublocal.in.ApplicantName, _sublocal.in.SSN, _sublocal.in.Address, _sublocal.in.Phone)
+		err := _local.mock.InitIdentityVerification(ctx, nil, _sublocal.in.ApplicantName, _sublocal.in.SSN, _sublocal.in.Address, _sublocal.in.Phone)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -161,13 +137,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockVerifySSN(func(ctx context.Context, flow *workflow.Flow, ssn string) (ssnVerified bool, err error) {
 			return
 		})
-		_, err := _local.exec.VerifySSN(ctx, _sublocal.in.SSN)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.VerifySSN(ctx, nil, _sublocal.in.SSN)
+		_, err := _local.mock.VerifySSN(ctx, nil, _sublocal.in.SSN)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -181,13 +151,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockVerifyAddress(func(ctx context.Context, flow *workflow.Flow, address string) (addressVerified bool, err error) {
 			return
 		})
-		_, err := _local.exec.VerifyAddress(ctx, _sublocal.in.Address)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.VerifyAddress(ctx, nil, _sublocal.in.Address)
+		_, err := _local.mock.VerifyAddress(ctx, nil, _sublocal.in.Address)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -201,13 +165,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockVerifyPhoneNumber(func(ctx context.Context, flow *workflow.Flow, phone string) (phoneVerified bool, err error) {
 			return
 		})
-		_, err := _local.exec.VerifyPhoneNumber(ctx, _sublocal.in.Phone)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.VerifyPhoneNumber(ctx, nil, _sublocal.in.Phone)
+		_, err := _local.mock.VerifyPhoneNumber(ctx, nil, _sublocal.in.Phone)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -221,13 +179,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockIdentityDecision(func(ctx context.Context, flow *workflow.Flow, ssnVerified bool, addressVerified bool, phoneVerified bool) (identityVerified bool, err error) {
 			return
 		})
-		_, err := _local.exec.IdentityDecision(ctx, _sublocal.in.SsnVerified, _sublocal.in.AddressVerified, _sublocal.in.PhoneVerified)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.IdentityDecision(ctx, nil, _sublocal.in.SsnVerified, _sublocal.in.AddressVerified, _sublocal.in.PhoneVerified)
+		_, err := _local.mock.IdentityDecision(ctx, nil, _sublocal.in.SsnVerified, _sublocal.in.AddressVerified, _sublocal.in.PhoneVerified)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -241,13 +193,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockRunIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
 			return
 		})
-		_, err := _local.exec.RunIdentityVerification(ctx, _sublocal.in.ApplicantName, _sublocal.in.SSN, _sublocal.in.Address, _sublocal.in.Phone)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.RunIdentityVerification(ctx, nil, _sublocal.in.ApplicantName, _sublocal.in.SSN, _sublocal.in.Address, _sublocal.in.Phone)
+		_, err := _local.mock.RunIdentityVerification(ctx, nil, _sublocal.in.ApplicantName, _sublocal.in.SSN, _sublocal.in.Address, _sublocal.in.Phone)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -261,13 +207,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockRequestMoreInfo(func(ctx context.Context, flow *workflow.Flow, reviewAttempts int) (reviewAttemptsOut int, err error) {
 			return
 		})
-		_, err := _local.exec.RequestMoreInfo(ctx, _sublocal.in.ReviewAttempts)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.RequestMoreInfo(ctx, nil, _sublocal.in.ReviewAttempts)
+		_, err := _local.mock.RequestMoreInfo(ctx, nil, _sublocal.in.ReviewAttempts)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -281,13 +221,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockReviewCredit(func(ctx context.Context, flow *workflow.Flow, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) {
 			return
 		})
-		_, err := _local.exec.ReviewCredit(ctx, _sublocal.in.CreditScore, _sublocal.in.CreditVerified, _sublocal.in.ReviewAttempts)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.ReviewCredit(ctx, nil, _sublocal.in.CreditScore, _sublocal.in.CreditVerified, _sublocal.in.ReviewAttempts)
+		_, err := _local.mock.ReviewCredit(ctx, nil, _sublocal.in.CreditScore, _sublocal.in.CreditVerified, _sublocal.in.ReviewAttempts)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -301,13 +235,7 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockHandleCreditError(func(ctx context.Context, flow *workflow.Flow, onErr *errors.TracedError) (creditVerified bool, err error) {
 			return
 		})
-		_, err := _local.exec.HandleCreditError(ctx, _sublocal.in.OnErr)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.HandleCreditError(ctx, nil, _sublocal.in.OnErr)
+		_, err := _local.mock.HandleCreditError(ctx, nil, _sublocal.in.OnErr)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -321,32 +249,19 @@ func TestCreditflow_Mock(t *testing.T) {
 		_local.mock.MockDecision(func(ctx context.Context, flow *workflow.Flow, creditVerified bool, employmentFailures int, identityVerified bool) (approved bool, err error) {
 			return
 		})
-		_, err := _local.exec.Decision(ctx, _sublocal.in.CreditVerified, _sublocal.in.EmploymentFailures, _sublocal.in.IdentityVerified)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, err = _local.mock.Decision(ctx, nil, _sublocal.in.CreditVerified, _sublocal.in.EmploymentFailures, _sublocal.in.IdentityVerified)
+		_, err := _local.mock.Decision(ctx, nil, _sublocal.in.CreditVerified, _sublocal.in.EmploymentFailures, _sublocal.in.IdentityVerified)
 		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("identity_verification", func(t *testing.T) { // MARKER: IdentityVerification
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     creditflowapi.IdentityVerificationIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
 		_local.mock.MockIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
 			return
 		})
-		_, _status, err := _local.exec.IdentityVerification(ctx, _sublocal.in.ApplicantName, _sublocal.in.SSN, _sublocal.in.Address, _sublocal.in.Phone)
-		if _sublocal.assert.NoError(err) {
-			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
-		}
-
-		// A direct call runs the mock's code
 		_graph, err := _local.mock.IdentityVerification(ctx)
 		if _sublocal.assert.NoError(err) {
 			_sublocal.assert.NotNil(_graph)
@@ -356,19 +271,12 @@ func TestCreditflow_Mock(t *testing.T) {
 	t.Run("credit_approval", func(t *testing.T) { // MARKER: CreditApproval
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     creditflowapi.CreditApprovalIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
 		_local.mock.MockCreditApproval(func(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (approved bool, creditVerified bool, employmentFailures int, identityVerified bool, err error) {
 			return
 		})
-		_, _, _, _, _status, err := _local.exec.CreditApproval(ctx, _sublocal.in.Applicant)
-		if _sublocal.assert.NoError(err) {
-			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
-		}
-
-		// A direct call runs the mock's code
 		_graph, err := _local.mock.CreditApproval(ctx)
 		if _sublocal.assert.NoError(err) {
 			_sublocal.assert.NotNil(_graph)

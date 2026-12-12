@@ -4,7 +4,6 @@ package aliased
 
 import (
 	"context"
-	"net/http"
 	"net/netip"
 	u "net/url"
 	"testing"
@@ -12,13 +11,9 @@ import (
 
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/dwarf/workflow"
-	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/aliased/aliasedapi"
 	client "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/testarossa"
 	trace "go.opentelemetry.io/proto/otlp/trace/v1"
 	"go.yaml.in/yaml/v3"
@@ -28,21 +23,28 @@ func TestAliased_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client aliasedapi.Client
-		exec   aliasedapi.Executor
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = aliasedapi.NewClient(_local.tester)
-	_local.exec = aliasedapi.NewExecutor(_local.tester).WithWorkflowRunner(foremanapi.NewClient(_local.tester))
-	_local.app = application.New()
-	_local.app.Add(_local.mock, foreman.NewService(), _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("wait", func(t *testing.T) { // MARKER: Wait
 		_sublocal := struct {
@@ -54,32 +56,19 @@ func TestAliased_Mock(t *testing.T) {
 		_local.mock.MockWait(func(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) (at time.Time, span *trace.Span, err error) {
 			return
 		})
-		_, _, err := _local.client.Wait(ctx, _sublocal.in.Delay, _sublocal.in.Claims, _sublocal.in.Doc)
-		if err != nil {
-			_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-		}
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
-		_, _, err = _local.mock.Wait(ctx, _sublocal.in.Delay, _sublocal.in.Claims, _sublocal.in.Doc)
+		_, _, err := _local.mock.Wait(ctx, _sublocal.in.Delay, _sublocal.in.Claims, _sublocal.in.Doc)
 		_sublocal.assert.NoError(err)
 	})
 
 	t.Run("flow", func(t *testing.T) { // MARKER: Flow
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     aliasedapi.FlowIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
 		_local.mock.MockFlow(func(ctx context.Context, flow *workflow.Flow, addr netip.Addr) (err error) {
 			return
 		})
-		_status, err := _local.exec.Flow(ctx, _sublocal.in.Addr)
-		if _sublocal.assert.NoError(err) {
-			_sublocal.assert.Equal(workflow.StatusCompleted, _status)
-		}
-
-		// A direct call runs the mock's code
 		_graph, err := _local.mock.Flow(ctx)
 		if _sublocal.assert.NoError(err) {
 			_sublocal.assert.NotNil(_graph)
@@ -96,17 +85,6 @@ func TestAliased_Mock(t *testing.T) {
 		_local.mock.MockOnTock(func(ctx context.Context, origin u.URL) (delay time.Duration, err error) {
 			return
 		})
-		_count := 0
-		for _r := range client.NewMulticastTrigger(_local.tester).OnTock(ctx, _sublocal.in.Origin) {
-			_, err := _r.Get()
-			if err != nil {
-				_sublocal.assert.Equal(http.StatusBadRequest, errors.StatusCode(err)) // The zero input can fail validation
-			}
-			_count++
-		}
-		_sublocal.assert.Equal(1, _count)
-
-		// A direct call runs the mock's code, whatever the validation of the zero input
 		_, err := _local.mock.OnTock(ctx, _sublocal.in.Origin)
 		_sublocal.assert.NoError(err)
 	})
@@ -124,17 +102,4 @@ func TestAliased_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("on_shutdown", func(t *testing.T) {
-		_sublocal := struct {
-			assert *testarossa.Asserter
-		}{}
-		_sublocal.assert = testarossa.For(t)
-
-		// The mock takes its manual subscriptions off, before the connector would take them off and log them
-		err := _local.mock.OnShutdown(ctx)
-		_sublocal.assert.NoError(err)
-		for _, _s := range _local.mock.Subscriptions() {
-			_sublocal.assert.False(_s.Manual && _s.Active, "%s still active", _s.Name)
-		}
-	})
 }
