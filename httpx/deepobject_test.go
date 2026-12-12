@@ -169,6 +169,70 @@ func TestHttpx_DeepObjectConflicts(t *testing.T) {
 	})
 }
 
+func TestHttpx_DeepObjectNestingLimit(t *testing.T) {
+	t.Parallel()
+
+	type Node struct {
+		Next *Node `json:"n"`
+	}
+	type Decoder struct {
+		Raw json.RawMessage `json:"n"`
+	}
+	nested := func(segments int) string {
+		return "n" + strings.Repeat(".n", segments-1)
+	}
+	targets := map[string]func() any{
+		"any":     func() any { return &map[string]any{} },
+		"struct":  func() any { return &Node{} },
+		"decoder": func() any { return &Decoder{} },
+	}
+	for name, target := range targets {
+		t.Run(name, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := DecodeDeepObject(url.Values{nested(maxDeepNesting): {"null"}}, target())
+			assert.NoError(err)
+
+			// A million levels overflow the stack when they are walked, which ends the process
+			for _, segments := range []int{maxDeepNesting + 1, 1_000_000} {
+				err = DecodeDeepObject(url.Values{nested(segments): {"null"}}, target())
+				assert.Error(err)
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+				assert.True(len(err.Error()) < 1024)
+			}
+		})
+	}
+
+	t.Run("json_body_not_limited", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		depth := 10 * maxDeepNesting
+		body := strings.Repeat(`{"n":`, depth) + "1" + strings.Repeat("}", depth)
+		r, err := NewRequest("POST", "https://example.com/x", body)
+		assert.NoError(err)
+		var in map[string]any
+		err = ReadInputPayload(r, "/x", &in)
+		assert.NoError(err)
+		levels := 0
+		for node, ok := in, true; ok; levels++ {
+			node, ok = node["n"].(map[string]any)
+		}
+		assert.Equal(depth, levels)
+	})
+
+	t.Run("brackets_in_form", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		body := url.Values{"n" + strings.Repeat("[n]", 1_000_000): {"1"}}
+		r, err := NewRequest("POST", "https://example.com/x", body)
+		assert.NoError(err)
+		var in map[string]any
+		err = ReadInputPayload(r, "/x", &in)
+		assert.Error(err)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	})
+}
+
 func TestHttpx_DeepObjectArrays(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

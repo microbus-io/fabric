@@ -92,6 +92,9 @@ func encodeOne(prefix string, obj any, values url.Values) {
 	values.Set(prefix, val)
 }
 
+// maxDeepNesting is the most segments that the name of an argument may have.
+const maxDeepNesting = 64
+
 // deepEntry is one argument of a deep object, with its name normalized to dot notation.
 type deepEntry struct {
 	key string
@@ -112,7 +115,8 @@ A value is parsed by the type it sets. Strings, numbers and bools are parsed dir
 with its own UnmarshalJSON or UnmarshalText, is decoded by encoding/json, as a JSON literal and then as a JSON string.
 null sets a pointer, map, slice or interface to nil and a map element to its zero value, and leaves any other value
 unchanged, as in a JSON body. Only the last value of a repeated argument is used. Keys that name the same field in
-different notations, or a field that another key nests into, are rejected with a Bad Request error.
+different notations, or a field that another key nests into, are rejected with a Bad Request error, and so is a key
+that nests more than 64 levels deep.
 */
 func DecodeDeepObject(values url.Values, obj any) error {
 	if len(values) == 0 {
@@ -128,7 +132,11 @@ func DecodeDeepObject(values url.Values, obj any) error {
 		if len(vv) > 0 {
 			val = vv[len(vv)-1]
 		}
-		entries = append(entries, deepEntry{key: normalizeDeepKey(validDeepString(k)), val: val})
+		key := normalizeDeepKey(validDeepString(k))
+		if strings.Count(key, ".") >= maxDeepNesting {
+			return errors.New("argument nested more than %d levels deep", maxDeepNesting, http.StatusBadRequest)
+		}
+		entries = append(entries, deepEntry{key: key, val: val})
 	}
 	slices.SortFunc(entries, func(a, b deepEntry) int {
 		return compareDeepKeys(a.key, b.key)

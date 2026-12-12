@@ -247,6 +247,12 @@ overrides the same struct the body filled, and a field that only one of them can
 is not addressable, so the arguments under it are set in a copy that is stored back. A pointer held by an interface
 is followed, so `val[zip]=94110` sets the field of the struct the pointer leads to.
 
+A key of more than 64 segments is a 400. The walk recurses once or more per segment, and a goroutine that overflows its
+stack ends the process, past any `recover`. Without a limit, a form of 900KB with one key nested into a `map[string]any`
+does that, in one request from any client that can reach the endpoint. The limit is far below the 10,000 levels of
+`encoding/json`, where a key into an `any` takes about 24MB of stack, because names are written by hand or from the
+fields of a struct. A structure nested deeper than 64 levels goes in a JSON body, which the limit does not apply to.
+
 A query value has no type of its own: `?x=42` may mean a number or the string `"42"`. The walk reaches the field the
 value sets, so the field's type decides. A string, bool, integer or float that does not decode itself is parsed
 directly: a string takes the value as it is, so a zip code needs no quoting, and a number, a bool or a `json.Number`
