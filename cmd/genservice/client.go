@@ -49,6 +49,7 @@ const (
 	impService     = "github.com/microbus-io/fabric/service"
 	impSub         = "github.com/microbus-io/fabric/sub"
 	impApplication = "github.com/microbus-io/fabric/application"
+	impDefine      = "github.com/microbus-io/fabric/define"
 	impForeman     = "github.com/microbus-io/fabric/coreservices/foreman"
 )
 

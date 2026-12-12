@@ -100,20 +100,26 @@ skill writes. The naming makes each struct one feature's, so two features cannot
 and it lets generated code and the docs name a feature's arguments from the feature alone. The emitters still use the
 declared names rather than rebuilding them from the feature's.
 
-A feature's name is checked before anything else: every `var X = define.<Kind>` must be an exported identifier. It
-names the handler, the `MARKER`, and the `define` var that generated code in the service package refers to (e.g.
-`sub.At(svcapi.X.Method, ...)`), so it is PascalCase like every feature the scaffolding creates. The rule covers every
-kind, also those whose generated code would compile unexported, such as a ticker, for one convention. Right after it,
-the declaration's `Name` field must be a string literal equal to the var's name (the `define` package's `CLAUDE.md`
-explains the field). genservice only checks it, and never writes it into `definition.go`. Generated code never
-writes a feature's name as a string: it names each feature by `svcapi.X.Name` wherever it registers, reads or sets
-it (`Subscribe`, `StartTicker`, `DefineConfig`, the config getters and setters, and the graph of a workflow's mock and
-its scaffold in `service.go`), and the generated hook names its subscription `X.Name` after the source event. An
-inbound event must therefore be named after its source event, which `parseService` checks right after the `Name`
-field, so that the sink's `Name` is the name of its subscription (the `define` package's `CLAUDE.md` explains the
-parity). No feature may be named `OnStartup` or `OnShutdown` (`lifecycleNames`), the methods of the `ToDo` interface
-and the `Mock` that the lifecycle callbacks take. That includes an outbound event, whose sinks are named after it, and
-a sink of an event of that name is told to have the source rename it, rather than to rename itself after a callback.
+A feature is declared in one form, `var X = define.<Kind>{...}` at the package level. `collectFeatures` refuses a file
+that mentions a kind in any other way, such as a pointer, two features in one var, a declared type or a function that
+returns one, and `checkDefineImport` refuses an alias on the `define` package. Such a declaration compiles, so skipping
+it would leave the feature out of the generated code and the manifest without an error. The check looks for the mentions
+that are not in the form, rather than for the other forms, so that it needs no list of them.
+
+A feature's name is checked next: every `var X = define.<Kind>` must be an exported identifier. It names the handler,
+the `MARKER`, and the `define` var that generated code in the service package refers to (e.g. `sub.At(svcapi.X.Method,
+...)`), so it is PascalCase like every feature the scaffolding creates. The rule covers every kind, also those whose
+generated code would compile unexported, such as a ticker, for one convention. Right after it, the declaration's `Name`
+field must be a string literal equal to the var's name (the `define` package's `CLAUDE.md` explains the field).
+genservice only checks it, and never writes it into `definition.go`. Generated code never writes a feature's name as a
+string: it names each feature by `svcapi.X.Name` wherever it registers, reads or sets it (`Subscribe`, `StartTicker`,
+`DefineConfig`, the config getters and setters, and the graph of a workflow's mock and its scaffold in `service.go`),
+and the generated hook names its subscription `X.Name` after the source event. An inbound event must therefore be named
+after its source event, which `parseService` checks right after the `Name` field, so that the sink's `Name` is the name
+of its subscription (the `define` package's `CLAUDE.md` explains the parity). No feature may be named `OnStartup` or
+`OnShutdown` (`lifecycleNames`), the methods of the `ToDo` interface and the `Mock` that the lifecycle callbacks take.
+That includes an outbound event, whose sinks are named after it, and a sink of an event of that name is told to have the
+source rename it, rather than to rename itself after a callback.
 
 A config may not take the name of one of the connector's own properties, such as `Plane` or `ID`
 (`connectorConfigNames`). Its generated getter and setter have the connector's signatures, so they hide the connector's

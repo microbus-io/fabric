@@ -115,6 +115,51 @@ func TestParseServiceRejectsConnectorConfigNames(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestParseServiceRejectsOtherDeclarationForms pins that a feature declared in a form that genservice does not read fails
+// the generation, rather than go missing from it.
+func TestParseServiceRejectsOtherDeclarationForms(t *testing.T) {
+	assert := testarossa.For(t)
+	tick := "define.Ticker{Name: \"Tick\", Interval: \"1m\"}"
+	for _, decl := range []string{
+		"var Tick, Tock = " + tick + ", define.Ticker{Name: \"Tock\", Interval: \"1m\"}",
+		"var Tick = &" + tick,
+		"var Tick = (" + tick + ")",
+		"var Tick define.Ticker = " + tick,
+		"var Tick define.Ticker",
+		"var Ticks = []define.Ticker{{Name: \"Tick\", Interval: \"1m\"}}",
+		"type ticker = define.Ticker\n\nvar Tick = ticker{Name: \"Tick\", Interval: \"1m\"}",
+		"func newTick() define.Ticker {\n\treturn " + tick + "\n}\n\nvar Tick = newTick()",
+	} {
+		_, err := parseService(writeDefinition(t, decl))
+		if assert.Error(err, decl) {
+			assert.Contains(err.Error(), "definition.go:11: declare a feature as var MyFeature = define.Ticker{...}", decl)
+		}
+	}
+
+	// Several vars in one block are each in the form
+	svc, err := parseService(writeDefinition(t, "var (\n\tTick = "+tick+"\n\tTock = define.Ticker{Name: \"Tock\", Interval: \"1m\"}\n)"))
+	if assert.NoError(err) {
+		assert.Len(svc.features, 2)
+	}
+}
+
+// TestParseServiceRejectsDefineAlias pins that the define package is imported under its own name.
+func TestParseServiceRejectsDefineAlias(t *testing.T) {
+	assert := testarossa.For(t)
+	for alias, ok := range map[string]bool{"": true, "define ": true, "d ": false, ". ": false} {
+		dir := t.TempDir()
+		src := "package svcapi\n\nimport " + alias + "\"github.com/microbus-io/fabric/define\"\n\nvar Tick = define.Ticker{Name: \"Tick\", Interval: \"1m\"}\n"
+		err := os.WriteFile(filepath.Join(dir, "definition.go"), []byte(src), 0o644)
+		assert.NoError(err)
+		_, err = parseService(dir)
+		if ok {
+			assert.NoError(err, alias)
+		} else if assert.Error(err, alias) {
+			assert.Contains(err.Error(), "import github.com/microbus-io/fabric/define without an alias")
+		}
+	}
+}
+
 // TestParseServiceRejectsBacktickGodoc pins the sibling rule for a feature's godoc.
 func TestParseServiceRejectsBacktickGodoc(t *testing.T) {
 	assert := testarossa.For(t)

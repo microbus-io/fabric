@@ -120,9 +120,16 @@ func parseService(dir string) (*service, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = checkDefineImport(file)
+		if err != nil {
+			return nil, err
+		}
 		collectStructs(svc, f, file)
 		collectConsts(svc, f)
-		collectFeatures(svc, f, file)
+		err = collectFeatures(svc, f, file)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if svc.apiPkg == "" {
 		return nil, fmt.Errorf("no Go package found in %s", dir)
@@ -667,8 +674,10 @@ func collectConsts(svc *service, f *ast.File) {
 	}
 }
 
-// collectFeatures records every var bound to a define.* composite literal.
-func collectFeatures(svc *service, f *ast.File, file *fileImports) {
+// collectFeatures records every feature, each declared as var X = define.<Kind>{...} at the package level. It returns an
+// error if the file mentions a kind of feature in any other form, which would otherwise go missing.
+func collectFeatures(svc *service, f *ast.File, file *fileImports) error {
+	declared := map[*ast.SelectorExpr]bool{}
 	for _, decl := range f.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.VAR {
@@ -699,8 +708,23 @@ func collectFeatures(svc *service, f *ast.File, file *fileImports) {
 				ft.srcPkg, ft.srcEvent = sourceOf(ft.attrs["Source"])
 			}
 			svc.features = append(svc.features, ft)
+			declared[sel] = true
 		}
 	}
+	var err error
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok || err != nil || declared[sel] {
+			return err == nil
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if ok && pkg.Name == "define" && defineKinds[sel.Sel.Name] {
+			pos := svc.fset.Position(sel.Pos())
+			err = fmt.Errorf("%s:%d: declare a feature as var MyFeature = define.%s{...}, at the package level, one name to a var, with no type, pointer or function around the literal: genservice recognizes no other use of define.%s in an api package", filepath.Base(pos.Filename), pos.Line, sel.Sel.Name, sel.Sel.Name)
+		}
+		return err == nil
+	})
+	return err
 }
 
 // attrsOf returns the keyed fields of a composite literal (Method, RequiredClaims, Default, Kind, ...).

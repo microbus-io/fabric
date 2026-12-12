@@ -431,6 +431,12 @@ A constant that held a duration and is now unused can be deleted.
 or a config or metric value type) under the name its `definition.go` uses. Nothing needs doing ahead of it: Phase 1's
 `genservice` stops with a message that says what to change, so fix each one it reports:
 
+- **"declare a feature as var MyFeature = define.Function{...}"** or **"import github.com/microbus-io/fabric/define
+  without an alias"**: a feature declared in another form, such as `&define.Ticker{...}`, two features in one `var`, or
+  `d.Function{...}` under an alias. `genservice` used to leave it out of the generated code without an error. Rewrite
+  the declaration, or the import and every use of its alias. If the feature should not run, delete it instead.
+  Otherwise the microservice gains it, with a handler that `genservice` scaffolds if `service.go` has none: tell the
+  user which features appear.
 - **"declare poll as Poll"**: a feature declared with an unexported name. Every `var X = define.<Kind>` must be
   exported. The rename also renames its handler on `*Service` and its `MARKER` comments, and must be carried to
   references by name, such as `svc.StopTicker("poll")`.
