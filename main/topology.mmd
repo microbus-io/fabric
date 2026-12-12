@@ -29,6 +29,7 @@ graph LR
     agentstudio.dev[AgentStudio<br>agentstudio.dev] ---> foreman.core
     banksupport.example[BankSupport<br>banksupport.example] --->|danger| bearer.token.core
     banksupport.example ---> foreman.core
+    banksupport.example ---> llm.core
     browser.example[Browser<br>browser.example] ---> http.egress.core
     browser.example --- browser.example.cloud@{shape: cloud, label: "various"}
     calculator.example[Calculator<br>calculator.example]
@@ -37,6 +38,7 @@ graph LR
     embedder.example[Embedder<br>embedder.example] --- embedder.example.py[[Py]]
     eventsource.example[EventSource<br>eventsource.example] -..-> eventsink.example[EventSink<br>eventsink.example]
     flightbooking.example[FlightBooking<br>flightbooking.example] ---> foreman.core
+    flightbooking.example ---> llm.core
     hello.example[Hello<br>hello.example] ---> calculator.example
     helloworld.example[HelloWorld<br>helloworld.example]
     login.example[Login<br>login.example] --->|danger| bearer.token.core

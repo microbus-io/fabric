@@ -18,7 +18,7 @@ package main
 
 // Per-service AST scan. Cheaper than cmd/gencreds's scan because the
 // topology only needs to know:
-//   - which other services are dependencies (any *api import)
+//   - which other services are dependencies (any client or subgraph of an *api import)
 //   - which services we hook events from (any NewHook call)
 //   - whether the service touches SQL (database/sql, sequel, or dwarf engine imports)
 //   - whether the service runs a Python venv (pyvenv import)
@@ -35,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,38 +107,15 @@ func scanService(s service, bundleDir string, bundleHosts map[string]bool, resol
 		}
 	}
 
-	// Service deps: every *api-suffixed import that isn't this service's own.
-	// "Own" is identified by reading the import's last path segment and
-	// checking for an own-api directory of that name in the service.
-	ownAPIAlias, _ := findOwnAPIName(s.Dir)
-	apiImports := map[string]bool{}
-	hasEgress := false
-	for _, imp := range imports {
-		base := lastSegment(imp)
-		if !strings.HasSuffix(base, "api") || base == "api" {
-			continue
-		}
-		if base == "httpegressapi" {
-			hasEgress = true
-		}
-		if base == ownAPIAlias {
-			continue
-		}
-		apiImports[imp] = true
-	}
-
-	// Distinguish *api imports used as clients (`NewClient` /
-	// `NewMulticastClient` / `NewMulticastTrigger`) from those used
-	// only as event sinks (`NewHook`). A hook-only import doesn't
-	// produce a dep edge - it produces an event edge instead, which
-	// already conveys the dependency.
-	clientAliases, hookAliases, err := scanAPIUsage(s.Dir, ownAPIAlias)
+	// A client or subgraph call makes a dependency edge, and a hook an event edge, which already conveys the
+	// dependency.
+	usage, err := scanAPIUsage(s.Dir)
 	if err != nil {
 		return out, err
 	}
 	depHosts := map[string]bool{}
 	eventHosts := map[string]bool{}
-	for imp := range apiImports {
+	for imp, u := range usage {
 		dir, err := resolver.Dir(imp, listDir)
 		if err != nil {
 			return out, fmt.Errorf("resolve %s: %w", imp, err)
@@ -146,7 +124,7 @@ func scanService(s service, bundleDir string, bundleHosts map[string]bool, resol
 			continue
 		}
 		hostname, err := readHostname(filepath.Join(dir, "definition.go"))
-		if err != nil || hostname == "" {
+		if err != nil || hostname == "" || hostname == s.Hostname {
 			continue
 		}
 		// Filter out hostnames that aren't in the bundle. A dep on a
@@ -155,20 +133,23 @@ func scanService(s service, bundleDir string, bundleHosts map[string]bool, resol
 		if !bundleHosts[hostname] {
 			continue
 		}
-		alias := lastSegment(imp)
-		if clientAliases[alias] {
+		if u.client {
 			depHosts[hostname] = true
 		}
-		if hookAliases[alias] {
+		if u.hook {
 			eventHosts[hostname] = true
 		}
 	}
 	out.Deps = sortedKeys(depHosts)
 	out.Events = sortedKeys(eventHosts)
 
-	// Cloud: scan for URL string literals targeting hosts outside the bundle.
-	if hasEgress {
-		out.Cloud = detectCloud(s.Dir, bundleHosts)
+	// Cloud: scan the code and the defaults of the configs for URLs of hosts outside the bundle.
+	if slices.ContainsFunc(imports, func(imp string) bool { return lastSegment(imp) == "httpegressapi" }) {
+		defaults, err := configDefaults(s.Dir)
+		if err != nil {
+			return out, err
+		}
+		out.Cloud = detectCloud(s.Dir, defaults, bundleHosts)
 	}
 
 	return out, nil
@@ -232,19 +213,19 @@ func findOwnAPIName(serviceDir string) (string, error) {
 	return "", nil
 }
 
-// scanAPIUsage walks every non-test .go file in serviceDir for
-// `<alias>.NewClient(...)`, `<alias>.NewMulticastClient(...)`,
-// `<alias>.NewMulticastTrigger(...)`, and `<alias>.NewHook(...)` calls,
-// returning two sets of *api aliases: those used as clients (any of
-// the first three) and those used as hooks. Own-package aliases are
-// filtered out. Used to decide whether a dep is a client dep (solid
-// edge) or hook-only (dotted edge).
-func scanAPIUsage(serviceDir, ownAPIAlias string) (clients, hooks map[string]bool, err error) {
-	clients = map[string]bool{}
-	hooks = map[string]bool{}
+// apiUsage is what a microservice does with an *api package it imports.
+type apiUsage struct {
+	client bool // calls its endpoints, triggers its events, or runs its workflows as subgraphs
+	hook   bool // hooks its events
+}
+
+// scanAPIUsage walks every non-test .go file in serviceDir for the calls that create a proxy of an *api package, such as
+// `<alias>.NewClient(...)`, and returns what the microservice uses each package for, by import path.
+func scanAPIUsage(serviceDir string) (map[string]apiUsage, error) {
+	usage := map[string]apiUsage{}
 	entries, err := os.ReadDir(serviceDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, e := range entries {
 		if e.IsDir() {
@@ -256,8 +237,9 @@ func scanAPIUsage(serviceDir, ownAPIAlias string) (clients, hooks map[string]boo
 		}
 		f, err := parseFile(filepath.Join(serviceDir, name))
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
+		imports := pkgresolver.APIImports(f)
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -268,22 +250,63 @@ func scanAPIUsage(serviceDir, ownAPIAlias string) (clients, hooks map[string]boo
 				return true
 			}
 			id, ok := sel.X.(*ast.Ident)
-			if !ok || id.Name == ownAPIAlias {
+			if !ok || imports[id.Name] == "" {
 				return true
 			}
-			if !strings.HasSuffix(id.Name, "api") || id.Name == "api" {
-				return true
-			}
+			u := usage[imports[id.Name]]
 			switch sel.Sel.Name {
-			case "NewClient", "NewMulticastClient", "NewMulticastTrigger":
-				clients[id.Name] = true
+			case "NewClient", "NewMulticastClient", "NewMulticastTrigger", "NewSubgraph":
+				u.client = true
 			case "NewHook":
-				hooks[id.Name] = true
+				u.hook = true
+			default:
+				return true
 			}
+			usage[imports[id.Name]] = u
 			return true
 		})
 	}
-	return clients, hooks, nil
+	return usage, nil
+}
+
+// configDefaults returns the default values of the configs that the microservice declares in its *api package.
+func configDefaults(serviceDir string) ([]string, error) {
+	ownAPIName, err := findOwnAPIName(serviceDir)
+	if err != nil || ownAPIName == "" {
+		return nil, err
+	}
+	f, err := parseFile(filepath.Join(serviceDir, ownAPIName, "definition.go"))
+	if err != nil {
+		return nil, err
+	}
+	var defaults []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		cl, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		sel, ok := cl.Type.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Config" {
+			return true
+		}
+		for _, elt := range cl.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			key, _ := kv.Key.(*ast.Ident)
+			val, _ := kv.Value.(*ast.BasicLit)
+			if key == nil || val == nil || key.Name != "Default" {
+				continue
+			}
+			value, err := strconv.Unquote(val.Value)
+			if err == nil {
+				defaults = append(defaults, value)
+			}
+		}
+		return true
+	})
+	return defaults, nil
 }
 
 // urlLiteralRE matches the host portion of an http:// or https:// URL
@@ -291,8 +314,9 @@ func scanAPIUsage(serviceDir, ownAPIAlias string) (clients, hooks map[string]boo
 // quote.
 var urlLiteralRE = regexp.MustCompile(`https?://([^/"\s\\` + "`" + `]+)`)
 
-// detectCloud scans every non-test .go file in dir for URL string
-// literals (`https://...`, `http://...`), extracts the host, filters out
+// detectCloud scans every non-test .go file in dir, and the defaults of
+// the microservice's configs, for URLs (`https://...`, `http://...`),
+// extracts the host, filters out
 // hosts that match other services in the same bundle, and returns:
 //
 //   - the single external host if exactly one is found
@@ -308,12 +332,23 @@ var urlLiteralRE = regexp.MustCompile(`https?://([^/"\s\\` + "`" + `]+)`)
 // godoc) does not leak into the result. The regex still runs against
 // raw post-stripping bytes - that's deliberate, so URLs split across
 // composite-literal initializers or string concat still match.
-func detectCloud(dir string, bundleHosts map[string]bool) string {
+func detectCloud(dir string, configDefaults []string, bundleHosts map[string]bool) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "various"
 	}
 	external := map[string]bool{}
+	collect := func(data []byte) {
+		for _, m := range urlLiteralRE.FindAllSubmatch(data, -1) {
+			host := stripHost(string(m[1]))
+			if host != "" && !bundleHosts[host] {
+				external[host] = true
+			}
+		}
+	}
+	for _, d := range configDefaults {
+		collect([]byte(d))
+	}
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -326,16 +361,7 @@ func detectCloud(dir string, bundleHosts map[string]bool) string {
 		if err != nil || len(data) == 0 {
 			continue
 		}
-		for _, m := range urlLiteralRE.FindAllSubmatch(data, -1) {
-			host := stripHost(string(m[1]))
-			if host == "" {
-				continue
-			}
-			if bundleHosts[host] {
-				continue
-			}
-			external[host] = true
-		}
+		collect(data)
 	}
 	switch len(external) {
 	case 0:

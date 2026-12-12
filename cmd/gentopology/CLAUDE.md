@@ -31,20 +31,25 @@ hostname}` is read for display labels only. Everything else is AST-derived.
 
 Per microservice:
 
-- **Service deps** - every `*api`-suffixed import (other than own) that
-  has at least one `<alias>.NewClient(...)`, `<alias>.NewMulticastClient(...)`,
-  or `<alias>.NewMulticastTrigger(...)` call site. The dep target is
-  resolved by reading the imported package's `definition.go` Hostname
-  constant.
-- **Event subscriptions** - every `<alias>.NewHook(svc).OnX(...)` chain
-  in `intermediate.go`. Filtered to *api packages only. Same hostname
-  resolution as deps.
+- **Service deps** - every `*api` import of another microservice that has
+  at least one `<alias>.NewClient(...)`, `<alias>.NewMulticastClient(...)`,
+  `<alias>.NewMulticastTrigger(...)` or `<alias>.NewSubgraph(...)` call
+  site. A subgraph runs on the foreman, but what the task depends on is
+  the microservice whose workflow it runs. Aliases are resolved per file,
+  by the code that gencreds uses (`pkgresolver.APIImports`). The dep
+  target is resolved by reading the imported package's `definition.go`
+  Hostname constant.
+- **Event subscriptions** - every `<alias>.NewHook(...)` call site. Same
+  alias and hostname resolution as deps.
 - **SQL** - presence of `import "database/sql"` or
   `import "github.com/microbus-io/sequel"` (or anything under `sequel/`).
 - **HTTP egress + external host** - presence of `httpegressapi` import
   triggers a URL-literal scan: every `https?://<host>` in non-test
-  source is collected, hostnames matching bundle microservices are filtered
-  out, and the result determines the cloud value:
+  source, and in the `Default` of the configs declared in the
+  microservice's own `definition.go`, is collected, hostnames matching
+  bundle microservices are filtered out, and the result determines the
+  cloud value. The rest of the `*api` package is not scanned: the URLs in
+  its generated client and field descriptions are not called.
   - exactly one external host → that hostname
   - zero or multiple → `"various"`
 

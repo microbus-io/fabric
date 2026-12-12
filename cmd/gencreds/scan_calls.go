@@ -87,7 +87,7 @@ func scanFileProxyCalls(path string) (calls []proxyCall, looseForHost bool, err 
 	if err != nil {
 		return nil, false, err
 	}
-	aliasToPath := importAliases(f)
+	aliasToPath := pkgresolver.APIImports(f)
 	called := map[*ast.CallExpr]bool{}     // The constructor calls whose proxy a chain calls a method on
 	keptHost := map[*ast.CallExpr]string{} // The ForHost of the chain that starts at a constructor call
 	ast.Inspect(f, func(n ast.Node) bool {

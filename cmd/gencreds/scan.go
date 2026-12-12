@@ -359,7 +359,7 @@ func scanOwnRoutes(dir string, ownDefs map[string]def, ownAPIName string) (own [
 		}
 		subAlias := importAlias(f, "github.com/microbus-io/fabric/sub")
 		ownAPIAlias := ""
-		for alias, path := range importAliases(f) {
+		for alias, path := range pkgresolver.APIImports(f) {
 			if strings.HasSuffix(path, "/"+ownAPIName) {
 				ownAPIAlias = alias
 			}
@@ -527,29 +527,6 @@ func loadAPIPackage(importPath, fromDir string, resolver *pkgresolver.Resolver) 
 	return &apiPackage{dir: dir, hostname: hostname, defs: defs}, nil
 }
 
-// importAliases returns alias→importPath for every import in f, scoped to
-// *api packages only (anything else can't be a typed-client / hook source).
-// An import counts as an *api package when its path or its alias names one,
-// so a renamed import such as `fm ".../foremanapi"` is included.
-func importAliases(f *ast.File) map[string]string {
-	out := map[string]string{}
-	for _, imp := range f.Imports {
-		path := unquote(imp.Path.Value)
-		alias := lastSegment(path)
-		if imp.Name != nil {
-			alias = imp.Name.Name
-		}
-		if alias == "_" || alias == "." {
-			continue
-		}
-		if !isAPIPackageName(lastSegment(path)) && !isAPIPackageName(alias) {
-			continue
-		}
-		out[alias] = path
-	}
-	return out
-}
-
 // importAlias returns the name that a file imports the package of a path under, which is the last element of the path
 // unless the import has an alias.
 func importAlias(f *ast.File, path string) string {
@@ -559,11 +536,6 @@ func importAlias(f *ast.File, path string) string {
 		}
 	}
 	return lastSegment(path)
-}
-
-// isAPIPackageName reports whether name follows the *api package naming convention.
-func isAPIPackageName(name string) bool {
-	return strings.HasSuffix(name, "api") && name != "api"
 }
 
 // parseFile is a thin wrapper around go/parser that always includes

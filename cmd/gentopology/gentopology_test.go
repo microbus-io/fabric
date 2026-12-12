@@ -95,6 +95,8 @@ func TestRun_RealBundle(t *testing.T) {
 		"some service has cloud":      ".cloud@{shape: cloud, label:",
 		"bearer.token.core is danger": "bearer.token.core danger",
 		"embedder has Py":             "embedder.example.py[[Py]]",
+		"banksupport runs a subgraph": "banksupport.example ---> llm.core",
+		"cloud from a config default": "claude.llm.core.cloud@{shape: cloud, label: \"api.anthropic.com\"}",
 	}
 	for desc, substr := range checks {
 		assert.Contains(got, substr, "%s: missing %q", desc, substr)
@@ -150,6 +152,38 @@ func TestRun_CheckMode_Clean(t *testing.T) {
 	assert.NoError(run(config{bundle: bundle, out: out, check: true}), "--check on fresh output flagged a diff")
 }
 
+// TestTopologyIsCurrent asserts that the committed diagram of the framework's own bundle is what the scan produces.
+func TestTopologyIsCurrent(t *testing.T) {
+	// No parallel - scans the full main bundle.
+	assert := testarossa.For(t)
+	err := run(config{bundle: repoPath(t, "main/main.go"), out: repoPath(t, "main/topology.mmd"), check: true})
+	assert.NoError(err, "run `go run ./cmd/gentopology --bundle main/main.go`")
+}
+
+// TestScanAPIUsage pins that a package is recognized by the import of each file, whatever its alias.
+func TestScanAPIUsage(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"a.go": "package svc\n\nimport (\n\tclientapi \"example.com/one/oneapi\"\n\tfm \"example.com/two/twoapi\"\n\t\"example.com/unused/unusedapi\"\n)\n\n" +
+			"func a() { clientapi.NewClient(svc).Do(ctx); fm.NewHook(svc).OnDone(nil); _ = unusedapi.Hostname }\n",
+		"b.go": "package svc\n\nimport (\n\tclientapi \"example.com/three/threeapi\"\n\t\"example.com/four/fourapi\"\n)\n\n" +
+			"func b() { clientapi.NewMulticastTrigger(svc).OnX(ctx); clientapi.NewHook(svc).OnY(nil); fourapi.NewSubgraph(flow).Run(ctx) }\n",
+	} {
+		err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644)
+		assert.NoError(err)
+	}
+	usage, err := scanAPIUsage(dir)
+	assert.NoError(err)
+	assert.Equal(map[string]apiUsage{
+		"example.com/one/oneapi":     {client: true},
+		"example.com/two/twoapi":     {hook: true},
+		"example.com/three/threeapi": {client: true, hook: true},
+		"example.com/four/fourapi":   {client: true},
+	}, usage)
+}
+
 // TestDetectCloud_IgnoresCommentURLs verifies that URLs appearing only
 // in comments (the Apache license URL in the copyright header is the
 // canonical case) do not get reported as outbound dependencies. This
@@ -174,7 +208,7 @@ func A() {}
 	if err := os.WriteFile(filepath.Join(dir, "service.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := detectCloud(dir, nil)
+	got := detectCloud(dir, nil, nil)
 	assert.False(got == "www.apache.org" || got == "docs.example.org", "comment URL leaked into cloud detection: %q", got)
 	assert.Equal("various", got, "got cloud %q, want %q (no statically-extractable URL outside comments)", got, "various")
 }
@@ -200,7 +234,7 @@ const Endpoint = "https://api.example.com/v1/widgets"
 	if err := os.WriteFile(filepath.Join(dir, "service.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := detectCloud(dir, nil)
+	got := detectCloud(dir, nil, nil)
 	assert.Equal("api.example.com", got, "cloud detection")
 }
 
