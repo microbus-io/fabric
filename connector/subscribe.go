@@ -19,12 +19,14 @@ package connector
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -207,8 +209,9 @@ func (c *Connector) ActivateSubscription(names ...string) error {
 // DeactivateSubscription takes the named subscriptions off the bus, leaving them registered so that
 // [Connector.ActivateSubscription] can bring them back. It returns once the requests in flight on them complete, so
 // that the resource behind them can be released safely, or once ctx ends, in which case it returns an error with the
-// subscriptions off the bus nonetheless. Callers see a 404 ack timeout while a subscription is off, and load balancing
-// routes around the replica. In OnShutdown, take the manual subscriptions off this way before releasing what they use.
+// subscriptions off the bus nonetheless. It also returns an error, with the status 409, if one of them is activated
+// again before that. Callers see a 404 ack timeout while a subscription is off, and load balancing routes around the
+// replica. In OnShutdown, take the manual subscriptions off this way before releasing what they use.
 // A request on one of the subscriptions must not deactivate it, since it would wait for itself. Returns an error, and
 // deactivates nothing, if a name is not registered.
 func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string) (err error) {
@@ -242,7 +245,18 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 	if deactivated {
 		c.waitForSubCtx(ctx)
 	}
+	reactivated := func() string {
+		for _, s := range subs {
+			if s.Activation.Load() != 0 {
+				return s.Name
+			}
+		}
+		return ""
+	}
 	undrained := drainOps(ctx, time.Time{}, func() (n int32) {
+		if reactivated() != "" {
+			return 0 // The requests of the new activation are counted too, so the count may never be zero
+		}
 		for _, s := range subs {
 			n += s.InFlight.Load()
 		}
@@ -250,6 +264,9 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 	})
 	if lastErr != nil {
 		return lastErr // No trace
+	}
+	if name := reactivated(); name != "" {
+		return errors.New("subscription '%s' was activated again while it was being deactivated", name, http.StatusConflict)
 	}
 	if undrained > 0 {
 		return errors.New("requests still in flight",
@@ -784,13 +801,20 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 			return s.Handler.(HTTPHandler)(httpRecorder, httpReq)
 		})
 	}
+	outOfTime := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(handlerErr, context.DeadlineExceeded)
 	cancel()
 	responseCode := httpRecorder.StatusCode()
 
 	if handlerErr != nil {
 		shutDown := root.Err() != nil && errors.Is(handlerErr, context.Canceled)
-		convertedErr := errors.Convert(handlerErr)
+		copiedErr := *errors.Convert(handlerErr) // Handlers can return one error to many requests at once
+		convertedErr := &copiedErr
 		handlerErr = convertedErr
+		if outOfTime && convertedErr.StatusCode == http.StatusInternalServerError {
+			// The handler returned because its time budget ran out
+			convertedErr.StatusCode = http.StatusRequestTimeout
+			convertedErr.FaultCode = cmp.Or(convertedErr.FaultCode, "time_budget")
+		}
 		if shutDown && convertedErr.StatusCode == http.StatusInternalServerError {
 			// The microservice is shutting down
 			convertedErr.StatusCode = http.StatusServiceUnavailable
@@ -841,6 +865,15 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 			Err: convertedErr,
 		}
 		err = encoder.Encode(serializedErr)
+		if err != nil {
+			// Leave out the properties that JSON cannot hold, such as a NaN, rather than leave the caller without a reply
+			convertedErr.Properties = maps.Clone(convertedErr.Properties)
+			maps.DeleteFunc(convertedErr.Properties, func(_ string, v any) bool {
+				_, err := json.Marshal(v)
+				return err != nil
+			})
+			err = encoder.Encode(serializedErr)
+		}
 		if err != nil {
 			span.End()
 			return errors.Trace(err)

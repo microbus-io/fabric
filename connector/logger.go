@@ -186,10 +186,6 @@ func (c *Connector) Logger() *slog.Logger {
 // initLogger initializes a logger to match the deployment environment, fanning out to an OTLP logs exporter when one
 // is configured via the environment.
 func (c *Connector) initLogger(ctx context.Context) (err error) {
-	if c.logger.Load() != nil {
-		return nil
-	}
-
 	if v := env.Get("MICROBUS_LOG_DEBUG"); v == "1" || strings.EqualFold(v, "true") {
 		c.logDebug = true
 	}
@@ -267,8 +263,8 @@ func (c *Connector) initLogExporter(ctx context.Context) (slog.Handler, error) {
 	return otelslog.NewHandler("microbus", otelslog.WithLoggerProvider(c.logProvider)), nil
 }
 
-// termLogger flushes and shuts down the OTLP logs provider and releases its shared connection. The logger is reset so
-// a subsequent Startup rebuilds the chain. It is the first OpenTelemetry provider torn down on shutdown - the reverse
+// termLogger flushes and shuts down the OTLP logs provider and releases its shared connection, and clears the logger.
+// It is the first OpenTelemetry provider torn down on shutdown - the reverse
 // of initialization order, and after the final log entry - since logging feeds the trace and metric providers.
 func (c *Connector) termLogger(ctx context.Context) (err error) {
 	if c.logProvider != nil {

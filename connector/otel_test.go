@@ -171,7 +171,7 @@ func TestConnector_OTELProviders(t *testing.T) {
 	defer con.Shutdown(ctx)
 	assert.NotNil(con.TracerProvider())
 	assert.NotNil(con.MeterProvider())
-	assert.True(con.TracerProvider() == con.traceProvider, "should return the live tracer provider")
+	assert.True(con.TracerProvider() == con.traceProvider.Load(), "should return the live tracer provider")
 	// MeterProvider returns the identity-injecting decorator wrapping the live SDK provider.
 	mp, ok := con.MeterProvider().(attributedMeterProvider)
 	assert.True(ok, "meter provider should be the attribute-injecting decorator")

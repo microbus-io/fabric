@@ -31,6 +31,7 @@ import (
 	"github.com/microbus-io/fabric/cfg"
 	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/env"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -944,6 +945,64 @@ func TestConnector_StartupLateSuccess(t *testing.T) {
 	assert.False(con.IsStarted())
 }
 
+// TestConnector_ShutdownEndsFragmentSweepers pins that shutdown does not wait for the next tick of a fragment sweeper.
+func TestConnector_ShutdownEndsFragmentSweepers(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	dc := newDefragCache[*httpx.DefragRequest]()
+	dc.configureSweeper(time.Minute)
+	assert.True(dc.admit("a", httpx.NewDefragRequest(), time.Now().Add(time.Minute)))
+	done := make(chan bool)
+	go func() {
+		dc.stop()
+		dc.stop() // Idempotent
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		assert.True(false, "waiting for the sweeper's tick")
+	}
+
+	// No sweeper starts after that
+	dc.admit("b", httpx.NewDefragRequest(), time.Now().Add(time.Minute))
+	assert.Nil(dc.sweeperDone)
+}
+
+// TestConnector_SpansDuringShutdown pins that a goroutine that outlives the drains can start spans while shutdown takes
+// the tracer down. The race detector catches it if it cannot.
+func TestConnector_SpansDuringShutdown(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	env.Push("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "nil")
+	defer env.Pop("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+	con := New("spans.during.shutdown.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	stop := make(chan bool)
+	stopped := make(chan bool)
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_, span := con.StartSpan(ctx, "late")
+				span.End()
+				con.TracerProvider()
+			}
+		}
+	}()
+	err = con.Shutdown(ctx)
+	assert.NoError(err)
+	close(stop)
+	<-stopped
+}
+
 func TestConnector_ShutdownStopsTelemetryWorkers(t *testing.T) {
 	// No parallel - Setting envars
 	ctx := t.Context()
@@ -1039,8 +1098,8 @@ func TestConnector_TermTracerDiscardsAfterBudget(t *testing.T) {
 	counter := &countingSpanExporter{shutdown: make(chan struct{})}
 	con.spanExporter = &discardingSpanExporter{SpanExporter: counter}
 	con.spanProcessor = sdktrace.NewBatchSpanProcessor(con.spanExporter)
-	con.traceProvider = sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(con.spanProcessor))
-	_, span := con.traceProvider.Tracer("").Start(ctx, "queued")
+	con.traceProvider.Store(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(con.spanProcessor)))
+	_, span := con.traceProvider.Load().Tracer("").Start(ctx, "queued")
 	span.End()
 
 	expired, cancel := context.WithTimeout(ctx, 0)

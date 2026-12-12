@@ -17,6 +17,7 @@ limitations under the License.
 package connector
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -275,6 +276,55 @@ func TestConnector_DeploymentEnv(t *testing.T) {
 	defer con.Shutdown(ctx)
 
 	assert.Equal(LAB, con.Deployment())
+}
+
+func TestConnector_CloudLocality(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, provider := range []string{"AWS", "aws", "GCP", "gcp"} {
+		con := New("cloud.locality.connector")
+		err := con.SetLocality(provider)
+		assert.NoError(err, provider)
+	}
+	for _, tc := range []struct{ provider, zone, locality string }{
+		{"aws", "us-east-1a", "us-east-1-a"},
+		{"AWS", "ap-southeast-2b\n", "ap-southeast-2-b"},
+		{"gcp", "projects/415104041262/zones/us-east1-a", "us-east-1-a"},
+		{"GCP", "projects/415104041262/zones/europe-west12-c", "europe-west-12-c"},
+		{"aws", "", ""},
+		{"gcp", "projects/415104041262/zones/", ""},
+	} {
+		assert.Equal(tc.locality, localityOfZone(tc.provider, tc.zone), tc.zone)
+	}
+}
+
+// TestConnector_IdentitySetBeforeStartup pins that OnStartup cannot change what identifies the microservice, with which
+// it has connected by then.
+func TestConnector_IdentitySetBeforeStartup(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("identity.set.before.startup.connector")
+	var plane string
+	con.SetOnStartup(func(ctx context.Context) error {
+		plane = con.Plane()
+		assert.Error(con.SetPlane("another"))
+		assert.Error(con.SetDeployment(PROD))
+		assert.Error(con.SetLocality("us-west"))
+		assert.Error(con.SetVersion(5))
+		return nil
+	})
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	assert.Expect(
+		con.Plane(), plane,
+		con.Deployment(), TESTING,
+		con.Locality(), "",
+		con.Version(), 0,
+	)
 }
 
 func TestConnector_Version(t *testing.T) {

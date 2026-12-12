@@ -45,29 +45,34 @@ type defragCache[T defraggable] struct {
 	entries     map[string]*defragEntry[T]
 	inactivity  time.Duration // gap after which a transfer is stale; doubles as the sweep interval
 	stopping    bool          // set at shutdown; blocks new sweepers
+	sweeperStop chan struct{} // closed at shutdown to end the sweeper at once
 	sweeperDone chan struct{} // non-nil while a sweeper runs, closed by it on exit
 }
 
 func newDefragCache[T defraggable]() *defragCache[T] {
-	return &defragCache[T]{entries: map[string]*defragEntry[T]{}}
+	return &defragCache[T]{
+		entries:     map[string]*defragEntry[T]{},
+		sweeperStop: make(chan struct{}),
+	}
 }
 
-// configureSweeper sets the inactivity threshold (derived from the connector's measured round-trip) and clears the
-// stopping flag. Called at startup, before any fragment can arrive. The
+// configureSweeper sets the inactivity threshold (derived from the connector's measured round-trip). Called at startup,
+// before any fragment can arrive. The
 // sweeper ticks at the same interval: there is no point checking for staleness more often than a transfer can
 // become stale.
 func (dc *defragCache[T]) configureSweeper(inactivity time.Duration) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	dc.inactivity = inactivity
-	dc.stopping = false
 }
 
-// stop blocks new sweepers and waits for a running one to exit (on its next tick, having seen the stopping flag).
-// Idempotent.
+// stop blocks new sweepers, ends a running one and waits for it to exit. Idempotent.
 func (dc *defragCache[T]) stop() {
 	dc.mu.Lock()
-	dc.stopping = true
+	if !dc.stopping {
+		dc.stopping = true
+		close(dc.sweeperStop)
+	}
 	done := dc.sweeperDone
 	dc.mu.Unlock()
 	if done != nil {
@@ -112,7 +117,11 @@ func (dc *defragCache[T]) maybeStartSweeperLocked() {
 func (dc *defragCache[T]) sweepLoop(done chan struct{}, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for range ticker.C {
+	for {
+		select {
+		case <-ticker.C:
+		case <-dc.sweeperStop:
+		}
 		dc.mu.Lock()
 		dc.sweepLocked(time.Now(), dc.inactivity)
 		if len(dc.entries) == 0 || dc.stopping {

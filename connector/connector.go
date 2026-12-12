@@ -85,8 +85,8 @@ type Connector struct {
 	meterOTLPKey      string
 	stopMetricsExport context.CancelFunc
 
-	traceProvider  *sdktrace.TracerProvider
-	tracer         trace.Tracer
+	traceProvider  atomic.Pointer[sdktrace.TracerProvider] // Handlers that outlive the drains read it and the tracer
+	tracer         atomic.Pointer[trace.Tracer]
 	traceProcessor *selectiveProcessor
 	spanProcessor  sdktrace.SpanProcessor
 	spanExporter   *discardingSpanExporter
@@ -98,7 +98,6 @@ type Connector struct {
 	subsLock      sync.Mutex // Guards the transport handles of every subscription
 	phase         atomic.Int32
 	plane         string
-	controlSubs   bool
 	subsActivated bool // Set once the automatic subscriptions are activated, cleared once they are taken off; guarded by subsLock
 
 	reqs              utils.SyncMap[string, *inbox]
@@ -236,7 +235,7 @@ func (c *Connector) Description() string {
 
 // SetVersion sets the sequential version number of the microservice.
 func (c *Connector) SetVersion(version int) error {
-	if !c.isPhase(notStarted, startingUp) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
 	}
 	if version < 0 {
@@ -269,7 +268,7 @@ func (c *Connector) Deployment() string {
 }
 
 // SetDeployment sets what deployment environment the microservice is running in.
-// Explicitly setting a deployment will override any value specified by the Deployment config property.
+// It must be set before startup, and overrides the MICROBUS_DEPLOYMENT environment variable.
 // Setting an empty value will clear this override.
 //
 // Valid values are:
@@ -278,12 +277,17 @@ func (c *Connector) Deployment() string {
 // LOCAL when developing on the local machine;
 // TESTING when running inside a testing app.
 func (c *Connector) SetDeployment(deployment string) error {
-	if !c.isPhase(notStarted, startingUp) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
 	}
+	return c.captureInitErr(c.setDeployment(deployment))
+}
+
+// setDeployment validates the deployment and sets it.
+func (c *Connector) setDeployment(deployment string) error {
 	deployment = strings.ToUpper(deployment)
 	if deployment != "" && deployment != PROD && deployment != LAB && deployment != LOCAL && deployment != TESTING {
-		return c.captureInitErr(errors.New("invalid deployment '%s'", deployment))
+		return errors.New("invalid deployment '%s'", deployment)
 	}
 	c.deployment = deployment
 	return nil
@@ -292,7 +296,8 @@ func (c *Connector) SetDeployment(deployment string) error {
 // Plane is a unique prefix set for all communications sent or received by this microservice.
 // It is used to isolate communication among a group of microservices over a NATS cluster
 // that is shared with other microservices.
-// If not explicitly set, the value is pulled from the Plane config, or the default "microbus" is used
+// If not explicitly set, it is the value of the MICROBUS_PLANE environment variable. If that is not set either, it is
+// a hash of the test's name under go test, the name of the project in LOCAL, and "microbus" in any other deployment.
 func (c *Connector) Plane() string {
 	return c.plane
 }
@@ -300,15 +305,20 @@ func (c *Connector) Plane() string {
 // SetPlane sets a unique prefix for all communications sent or received by this microservice.
 // A plane is used to isolate communication among a group of microservices over a NATS cluster
 // that is shared with other microservices.
-// Explicitly setting a plane overrides any value specified by the Plane config.
+// It must be set before startup, and overrides the MICROBUS_PLANE environment variable.
 // The plane can only contain alphanumeric case-sensitive characters.
-// Setting an empty value will clear this override
+// Setting an empty value will clear this override.
 func (c *Connector) SetPlane(plane string) error {
-	if !c.isPhase(notStarted, startingUp) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
 	}
+	return c.captureInitErr(c.setPlane(plane))
+}
+
+// setPlane validates the plane and sets it.
+func (c *Connector) setPlane(plane string) error {
 	if match, _ := regexp.MatchString(`^[0-9a-zA-Z]*$`, plane); !match {
-		return c.captureInitErr(errors.New("invalid plane: %s", plane))
+		return errors.New("invalid plane: %s", plane)
 	}
 	c.plane = plane
 	return nil
@@ -319,11 +329,22 @@ func (c *Connector) SetPlane(plane string) error {
 // identifiers such as "us-west-b-1" or arbitrarily "europe-italy-rome".
 // DNS-style dot notation with the most specific identifier first is also accepted: "1.b.west.us" is equivalent
 // to "us-west-b-1".
-// Localities are case-insensitive. Letters, numbers, hyphens and underscores are allowed.
-// The special values "AWS" or "GCP" can be set to determine the locality automatically from the cloud provider's meta-data servers.
+// Only lowercase letters, numbers and hyphens are allowed.
+// The special values "AWS" or "GCP", in either case, determine the locality at startup from the cloud provider's
+// meta-data servers.
+// It must be set before startup, and overrides the MICROBUS_LOCALITY environment variable.
 func (c *Connector) SetLocality(locality string) error {
-	if !c.isPhase(notStarted, startingUp) {
+	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
+	}
+	return c.captureInitErr(c.setLocality(locality))
+}
+
+// setLocality validates the locality and sets it.
+func (c *Connector) setLocality(locality string) error {
+	switch strings.ToUpper(locality) {
+	case "AWS", "GCP":
+		locality = strings.ToLower(locality)
 	}
 	if strings.Contains(locality, ".") {
 		// DNS-style dot notation: reverse segment order so the broadest identifier comes first,
@@ -335,7 +356,7 @@ func (c *Connector) SetLocality(locality string) error {
 		locality = strings.Join(parts, "-")
 	}
 	if err := httpx.ValidateHostname(locality); err != nil {
-		return c.captureInitErr(errors.Trace(err))
+		return errors.Trace(err)
 	}
 	c.locality = locality
 	return nil

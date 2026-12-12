@@ -33,10 +33,6 @@ import (
 
 // subscribeControl creates subscriptions for control requests on the reserved port 888.
 func (c *Connector) subscribeControl() (err error) {
-	if c.controlSubs {
-		// Already subscribed
-		return nil
-	}
 	type ctrlSub struct {
 		name    string
 		route   string
@@ -77,7 +73,6 @@ func (c *Connector) subscribeControl() (err error) {
 		registered = append(registered, name)
 	}
 
-	c.controlSubs = true
 	return nil
 }
 

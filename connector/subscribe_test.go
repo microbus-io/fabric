@@ -25,6 +25,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -2330,6 +2331,184 @@ func TestConnector_DeactivateSubscriptionDrains(t *testing.T) {
 	assert.NoError(<-called)
 }
 
+// TestConnector_ReactivationDuringDeactivation pins that DeactivateSubscription reports that a subscription was
+// activated again while it drained, rather than have its caller release what the new requests use.
+func TestConnector_ReactivationDuringDeactivation(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	entered := make(chan bool, 1)
+	release := make(chan bool)
+	con := New("reactivation.during.deactivation.connector")
+	err := con.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- true
+			<-release
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	err = con.ActivateSubscription("Slow")
+	assert.NoError(err)
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.GET(ctx, "https://reactivation.during.deactivation.connector/slow")
+		called <- err
+	}()
+	<-entered
+
+	deactivated := make(chan error, 1)
+	go func() {
+		deactivated <- con.DeactivateSubscription(ctx, "Slow")
+	}()
+	for len(con.subs.Values()) > 0 { // Until the subscription is off
+		s, _ := con.subs.Load("Slow")
+		if s.Activation.Load() == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	err = con.ActivateSubscription("Slow")
+	assert.NoError(err)
+
+	// The deactivation ends although the first request is still in flight
+	select {
+	case err = <-deactivated:
+		if assert.Error(err) {
+			assert.Equal(http.StatusConflict, errors.StatusCode(err))
+		}
+	case <-time.After(5 * time.Second):
+		assert.True(false, "still deactivating")
+	}
+	close(release)
+	assert.NoError(<-called)
+}
+
+// TestConnector_HandlerOutOfTime pins that a handler that returns because its time budget ran out answers with a 408
+// marked time_budget, unless it chose a status.
+func TestConnector_HandlerOutOfTime(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("handler.out.of.time.connector")
+	for name, handler := range map[string]HTTPHandler{
+		"plain": func(w http.ResponseWriter, r *http.Request) error {
+			<-r.Context().Done()
+			return r.Context().Err()
+		},
+		"wrapped": func(w http.ResponseWriter, r *http.Request) error {
+			<-r.Context().Done()
+			return errors.New("querying", r.Context().Err())
+		},
+		"status": func(w http.ResponseWriter, r *http.Request) error {
+			<-r.Context().Done()
+			return errors.New("querying", r.Context().Err(), http.StatusBadGateway)
+		},
+		"other": func(w http.ResponseWriter, r *http.Request) error {
+			<-r.Context().Done()
+			return errors.New("oops")
+		},
+		"early": func(w http.ResponseWriter, r *http.Request) error {
+			return context.DeadlineExceeded // Of a shorter deadline of its own
+		},
+	} {
+		err := con.Subscribe("H"+name, handler, sub.At("GET", name), sub.Web(), sub.TimeBudget(300*time.Millisecond))
+		assert.NoError(err)
+	}
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	for _, tc := range []struct {
+		name  string
+		code  int
+		fault string
+	}{
+		{"plain", http.StatusRequestTimeout, "time_budget"},
+		{"wrapped", http.StatusRequestTimeout, "time_budget"},
+		{"status", http.StatusBadGateway, ""},
+		{"other", http.StatusInternalServerError, ""},
+		{"early", http.StatusInternalServerError, ""},
+	} {
+		_, err = con.GET(ctx, "https://handler.out.of.time.connector/"+tc.name)
+		if assert.Error(err, tc.name) {
+			assert.Equal(tc.code, errors.StatusCode(err), tc.name)
+			assert.Equal(tc.fault, errors.FaultCode(err), tc.name)
+		}
+	}
+}
+
+// TestConnector_ErrorPropertyNotEncodable pins that an error with a property that JSON cannot hold reaches the caller
+// without it, rather than leave the caller to wait out its time budget.
+func TestConnector_ErrorPropertyNotEncodable(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("error.property.not.encodable.connector")
+	err := con.Subscribe("Fail",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return errors.New("bad ratio", "ratio", math.NaN(), "fn", func() {}, "count", 3, http.StatusBadRequest, "[my_fault]")
+		},
+		sub.At("GET", "fail"),
+		sub.Web(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	_, err = con.Request(ctx, pub.GET("https://error.property.not.encodable.connector/fail"), pub.Timeout(5*time.Second))
+	if assert.Error(err) {
+		assert.Expect(
+			err.Error(), "bad ratio",
+			errors.StatusCode(err), http.StatusBadRequest,
+			errors.FaultCode(err), "my_fault",
+			errors.Convert(err).Properties["count"], float64(3),
+			errors.Convert(err).Properties["ratio"], nil,
+		)
+	}
+}
+
+// TestConnector_SharedErrorNotModified pins that the connector does not write into an error that handlers share. The
+// race detector catches it if it does.
+func TestConnector_SharedErrorNotModified(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	shared := errors.New("shared", http.StatusNotFound)
+	con := New("shared.error.not.modified.connector")
+	err := con.Subscribe("Fail",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return shared
+		},
+		sub.At("GET", "fail"),
+		sub.Web(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	var wg sync.WaitGroup
+	for range 32 {
+		wg.Go(func() {
+			_, err := con.GET(ctx, "https://shared.error.not.modified.connector/fail")
+			assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+		})
+	}
+	wg.Wait()
+}
+
 func TestConnector_DeliveryAfterDeactivationIsDropped(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -2800,7 +2979,10 @@ func TestConnector_ConcurrentSubscriptionChanges(t *testing.T) {
 				case 2:
 					con.Subscriptions()
 				}
-				if err != nil && !(name == "A" && strings.Contains(err.Error(), "unknown subscription name")) {
+				switch {
+				case name == "A" && err != nil && strings.Contains(err.Error(), "unknown subscription name"):
+				case i%3 == 1 && errors.StatusCode(err) == http.StatusConflict: // Another goroutine activated it meanwhile
+				default:
 					assert.NoError(err)
 				}
 			}

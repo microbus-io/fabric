@@ -88,10 +88,12 @@ dispatched is handled. Shutdown counts such a request in the runtime drain, and 
 drain with a `503`. Dropping those too failed requests whenever a busy microservice shut down beside another replica
 in its process: about 1 in 2,000 in a test with 64 concurrent callers.
 
-`ActivateSubscription` refuses once shutdown begins, so that a resource's late callback, such as a venv reporting it
-is ready after `OnShutdown` has closed it, cannot put the subscription back on the bus. `DeactivateSubscription` stays
-valid through `OnShutdown`. The framework guarantees these documented sequences and makes the rest fail safe, rather
-than ordering every interleaving of user goroutines against the lifecycle.
+`ActivateSubscription` refuses once shutdown begins, so that a resource's late callback, such as a venv reporting it is
+ready after `OnShutdown` has closed it, cannot put the subscription back on the bus. One that arrives while
+`DeactivateSubscription` drains does put it back, and `DeactivateSubscription` then returns an error at once, so that
+its caller does not release what the new requests use. `DeactivateSubscription` stays valid through `OnShutdown`. The
+framework guarantees these documented sequences and makes the rest fail safe, rather than ordering every interleaving of
+user goroutines against the lifecycle.
 
 A manual subscription still active when `OnShutdown` returns is a bug in the microservice. `deactivateLeftoverSubs`
 takes it off and logs it, without draining it: the application shuts its groups down one after another on a shared
@@ -308,8 +310,10 @@ errors it raises with a fault code (`errors.FaultCode`):
 
 - `ack_timeout`, the `404` of a unicast that no responder acked, raised by `makeRequest`.
 - `time_budget`, the `408` of a time budget that ran out: one too small to send a request (`Publish`,
-  `makeRequest`) or to serve it (`handleRequest`), and one that ran out while awaiting the response. The key stores
-  raise it too, when the context is done while a request waits for keys.
+  `makeRequest`) or to serve it (`handleRequest`), and one that ran out while awaiting the response. `handleRequest`
+  gives it also to the error of a handler that returned because its budget ran out: one that wraps
+  `context.DeadlineExceeded`, once the deadline of the request's context has passed, and has the default status. The key
+  stores raise it too, when the context is done while a request waits for keys.
 - `loop_detected`, the `508` of a call depth overflow.
 - `transfer_expired`, the `408` of a fragment that finds no transfer to join, of a request or of a response.
 
@@ -345,6 +349,13 @@ An error reply carries the error, its status code included, as JSON in its body,
 there. A response with a `1xx`, `204` or `304` status has no body, over HTTP and in `httpx.ResponseRecorder` alike, and
 one above `999` does not parse, so `handleRequest` sends an error with such a status under a `500`. The metrics record
 the error's own status.
+
+### A handler's error is copied, and always answered
+
+`handleRequest` sets the trace ID, and sometimes the status and fault code, of the error that a handler returns. It does
+so on a copy, since a handler may return a shared error, such as a package-level variable, to many requests at once. If
+the error does not encode as JSON, because of a property such as a NaN or a function, it is sent without those
+properties: the request was acked, so a caller that gets no reply waits out its whole time budget.
 
 ### An error reply keeps its response
 

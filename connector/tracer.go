@@ -38,11 +38,6 @@ var nilSpan = trc.NewSpan(nil)
 
 // initTracer initializes an OpenTelemetry tracer
 func (c *Connector) initTracer(ctx context.Context) (err error) {
-	if c.traceProvider != nil {
-		// Already initialized
-		return nil
-	}
-
 	// Use the OTLP endpoint
 	// https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/
 	// https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/
@@ -92,28 +87,30 @@ func (c *Connector) initTracer(ctx context.Context) (err error) {
 		sp = c.traceProcessor
 	}
 	c.spanProcessor = sp
-	c.traceProvider = sdktrace.NewTracerProvider(
+	provider := sdktrace.NewTracerProvider(
 		sdktrace.WithSampler(sdktrace.ParentBased(newMuffler())),
 		sdktrace.WithSpanProcessor(sp),
 		sdktrace.WithResource(c.otelResource()),
 	)
-	c.tracer = c.traceProvider.Tracer("")
+	c.traceProvider.Store(provider)
+	tracer := provider.Tracer("")
+	c.tracer.Store(&tracer)
 	return nil
 }
 
 // termTracer shuts down the OpenTelemetry tracer
 func (c *Connector) termTracer(ctx context.Context) (err error) {
-	if c.traceProvider != nil {
+	provider := c.traceProvider.Swap(nil)
+	c.tracer.Store(nil)
+	if provider != nil {
 		// Flush pending spans through the exporter before releasing the shared connection. The processor
 		// drains its queue on a context of its own, so spans it exports after the provider's shutdown are dropped.
-		err = c.traceProvider.Shutdown(ctx)
+		err = provider.Shutdown(ctx)
 		c.spanExporter.discard.Store(true)
 		// Stop the processor's worker, which the provider skips when ctx is done
 		_ = c.spanProcessor.Shutdown(ctx)
-		c.traceProvider = nil
 		c.spanProcessor = nil
 		c.spanExporter = nil
-		c.tracer = nil
 	}
 	releaseOTLPConn(c.traceOTLPKey)
 	c.traceOTLPKey = ""
@@ -130,12 +127,13 @@ func (c *Connector) termTracer(ctx context.Context) (err error) {
 // Any Span that is created must also be ended. This is the responsibility of the user.
 // Implementations of this API may leak memory or other resources if spans are not ended.
 func (c *Connector) StartSpan(ctx context.Context, spanName string, opts ...trc.Option) (context.Context, trc.Span) {
-	if c.tracer != nil {
+	tracer := c.tracer.Load()
+	if tracer != nil {
 		options := make([]trace.SpanStartOption, len(opts))
 		for i := range opts {
 			options[i] = opts[i]
 		}
-		ctx, span := c.tracer.Start(ctx, spanName, options...)
+		ctx, span := (*tracer).Start(ctx, spanName, options...)
 		return ctx, trc.NewSpan(span)
 	} else {
 		return ctx, nilSpan
@@ -151,10 +149,11 @@ func (c *Connector) Span(ctx context.Context) trc.Span {
 // TracerProvider returns the OpenTelemetry tracer provider of the microservice, or a no-op provider when tracing is
 // not configured. Use it to instrument third-party libraries against the same pipeline and resource as the framework.
 func (c *Connector) TracerProvider() trace.TracerProvider {
-	if c.traceProvider == nil {
+	provider := c.traceProvider.Load()
+	if provider == nil {
 		return tracenoop.NewTracerProvider()
 	}
-	return c.traceProvider
+	return provider
 }
 
 // ForceTrace forces the trace containing the span to be exported

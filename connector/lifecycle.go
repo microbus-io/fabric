@@ -32,6 +32,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/service"
 	"github.com/microbus-io/fabric/trc"
 	"go.opentelemetry.io/otel/trace"
@@ -89,7 +90,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	// Identify the environment deployment
 	if c.deployment == "" {
 		if deployment := env.Get("MICROBUS_DEPLOYMENT"); deployment != "" {
-			err := c.SetDeployment(deployment)
+			err := c.setDeployment(deployment)
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -115,7 +116,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	// Determine the communication plane
 	if c.plane == "" {
 		if plane := env.Get("MICROBUS_PLANE"); plane != "" {
-			err := c.SetPlane(plane)
+			err := c.setPlane(plane)
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -137,7 +138,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	// Determine the geographic locality
 	if c.locality == "" {
 		if locality := env.Get("MICROBUS_LOCALITY"); locality != "" {
-			err := c.SetLocality(locality)
+			err := c.setLocality(locality)
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -762,23 +763,27 @@ func determineCloudLocality(cloudProvider string) (locality string, err error) {
 	if err != nil {
 		return "", errors.Trace(err)
 	}
-	az := string(body)
-
-	if cloudProvider == "AWS" {
-		// az == us-east-1a
-		az = az[:len(az)-1] + "-" + az[len(az)-1:] // us-east-1-a
+	locality = localityOfZone(cloudProvider, string(body))
+	err = httpx.ValidateHostname(locality)
+	if err != nil {
+		return "", errors.New("unexpected %s AZ '%s'", strings.ToUpper(cloudProvider), string(body), err)
 	}
+	return locality, nil
+}
 
-	if cloudProvider == "GCP" {
-		// az == projects/415104041262/zones/us-east1-a
-		_, az, _ = strings.Cut(az, "/zones/") // us-east1-a
-		for i := range az {
-			if az[i] >= '0' && az[i] <= '9' {
-				az = az[:i] + "-" + az[i:] // us-east-1-a
-				break
-			}
-		}
+// localityOfZone returns the locality of an availability zone, as the cloud provider's metadata names it.
+func localityOfZone(cloudProvider string, zone string) string {
+	zone = strings.TrimSpace(zone)
+	split := -1
+	switch strings.ToUpper(cloudProvider) {
+	case "AWS":
+		split = len(zone) - 1 // us-east-1a
+	case "GCP":
+		zone = zone[strings.LastIndex(zone, "/")+1:] // projects/415104041262/zones/us-east1-a
+		split = strings.IndexAny(zone, "0123456789")
 	}
-
-	return az, nil
+	if split < 0 {
+		return zone
+	}
+	return zone[:split] + "-" + zone[split:] // us-east-1-a
 }
