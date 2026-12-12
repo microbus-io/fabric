@@ -38,7 +38,7 @@ EncodeDeepObject encodes an object into string representation with bracketed nes
 For example, color[R]=100&color[G]=200&color[B]=150 . The elements of a list are named by their index, as in
 tags[0]=a&tags[1]=b .
 
-An empty list, map or struct is left out, unless it is an element of a list.
+A nil value, and an empty list, map or struct, are left out, unless they are an element of a list.
 */
 func EncodeDeepObject(obj any) (url.Values, error) {
 	buf, err := json.Marshal(obj)
@@ -75,10 +75,13 @@ func encodeOne(prefix string, obj any, values url.Values) {
 			encodeOne(name, child, values)
 			if len(values) == before {
 				// The decoder refuses a list with a gap, so an empty element is written as a JSON literal
-				if _, ok := child.([]any); ok {
+				switch child.(type) {
+				case []any:
 					values.Set(name, "[]")
-				} else {
+				case map[string]any:
 					values.Set(name, "{}")
+				default:
+					values.Set(name, "null")
 				}
 			}
 		}
@@ -88,8 +91,6 @@ func encodeOne(prefix string, obj any, values url.Values) {
 		values.Set(prefix, v.String())
 	case bool:
 		values.Set(prefix, strconv.FormatBool(v))
-	case nil:
-		values.Set(prefix, "null")
 	}
 }
 
@@ -114,10 +115,14 @@ empty interface as []any{"a", "b", "c"}.
 
 A value is parsed by the type it sets. Strings, numbers and bools are parsed directly. Any other type, and a type with
 its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, is decoded by encoding/json, as a JSON literal and then as a
-JSON string. null sets a pointer, map, slice or interface to nil and a map element to its zero value, and leaves any
-other value unchanged, as in a JSON body. Only the last value of a repeated argument is used. Keys that name the same
-field in different notations, or a field that another key nests into, are rejected with a Bad Request error, and so is a
-key that nests more than 64 levels deep.
+JSON string. Only the last value of a repeated argument is used.
+
+The value null is the text "null" in a string, a pointer to a string or an empty interface. Elsewhere it is the null of
+a JSON body, which sets a pointer, map or slice to nil and a map element to its zero value, and leaves any other value
+unchanged.
+
+Keys that name the same field in different notations, or a field that another key nests into, are rejected with a Bad
+Request error, and so is a key that nests more than 64 levels deep.
 */
 func DecodeDeepObject(values url.Values, obj any) error {
 	if len(values) == 0 {
@@ -275,8 +280,8 @@ func setDeepChild(v reflect.Value, entries []deepEntry, end int, quoted bool) er
 // setDeepValue parses the value of an entry into v by the type of v. Quoted marks a struct field with the string
 // option, whose string value arrives as a JSON string.
 func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
-	if e.val == "null" {
-		// As in a JSON body: null leaves a value unchanged, and sets a pointer, map, slice or interface to nil
+	if e.val == "null" && !holdsText(v.Type()) {
+		// As in a JSON body: null leaves a value unchanged, and sets a pointer, map or slice to nil
 		err := json.Unmarshal([]byte("null"), v.Addr().Interface())
 		if err != nil {
 			return deepValueError(e.key, v.Type())
@@ -532,6 +537,17 @@ func hasOwnDecoder(t reflect.Type) bool {
 	}
 	_, ok := pt.MethodByName("UnmarshalJSONFrom")
 	return ok
+}
+
+// holdsText reports whether a value of type t, or one that t points to, is text, so that the word null is its value.
+func holdsText(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() == reflect.Interface {
+		return t.NumMethod() == 0
+	}
+	return t.Kind() == reflect.String && t != jsonNumberType
 }
 
 // validDeepString replaces the invalid UTF-8 in s as encoding/json does, so a string set directly matches the one a

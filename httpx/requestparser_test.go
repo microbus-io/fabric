@@ -311,7 +311,8 @@ func TestHttpx_InputPayloadRoundTripKinds(t *testing.T) {
 		"array":           {Pair: [2]int{0, 7}},
 		"map_of_structs":  {ByName: map[string]Point{"a": {X: 1}, "0": {Y: 2}}},
 		"map_of_lists":    {Lists: map[string][]int{"a": {1, 2}}},
-		"any_list":        {Any: []any{"a", map[string]any{"b": []any{true, nil}}, map[string]any{}, []any{}}},
+		"word_null":       {Tags: []string{"null"}, Any: "null"},
+		"any_list":        {Any: []any{"a", map[string]any{"b": []any{true, "null"}}, map[string]any{}, []any{}}},
 	}
 	for name, sent := range tests {
 		// The arguments travel in the query of a GET, and beside the body of a POST

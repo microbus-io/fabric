@@ -340,7 +340,9 @@ func TestHttpx_DeepObjectTypeDetection(t *testing.T) {
 		assert.Equal(42, data.I)
 		assert.Equal(3.14, data.F)
 		assert.Equal(true, data.B)
-		assert.Nil(data.Null)
+		if assert.NotNil(data.Null) {
+			assert.Equal("null", *data.Null)
+		}
 		assert.Equal("", data.E)
 		assert.Equal(10000000, data.LI)
 		assert.Equal(float32(8.9e+23), data.LF)
@@ -481,8 +483,10 @@ func TestHttpx_DeepObjectTargetTypes(t *testing.T) {
 	var nulls In
 	err = DecodeDeepObject(url.Values{"ptr": {"null"}, "zip": {"null"}}, &nulls)
 	if assert.NoError(err) {
-		assert.Nil(nulls.Ptr)
-		assert.Equal("", nulls.Zip)
+		if assert.NotNil(nulls.Ptr) {
+			assert.Equal("null", *nulls.Ptr)
+		}
+		assert.Equal("null", nulls.Zip)
 	}
 
 	for _, value := range []string{"abc", "1.5", ""} {
@@ -490,6 +494,89 @@ func TestHttpx_DeepObjectTargetTypes(t *testing.T) {
 		err = DecodeDeepObject(url.Values{"count": {value}, "zip": {"94110"}}, &bad)
 		assert.Error(err, value)
 	}
+}
+
+func TestHttpx_DeepObjectNull(t *testing.T) {
+	t.Parallel()
+
+	type Point struct {
+		X int `json:"x"`
+	}
+	type In struct {
+		Text    string            `json:"text"`
+		PText   *string           `json:"ptext"`
+		ID      deepTestID        `json:"id"`
+		Any     any               `json:"any"`
+		Texts   []string          `json:"texts"`
+		TextMap map[string]string `json:"textMap"`
+
+		List   []string       `json:"list"`
+		Map    map[string]int `json:"map"`
+		Bytes  []byte         `json:"bytes"`
+		Number json.Number    `json:"number"`
+		Count  int            `json:"count"`
+		On     bool           `json:"on"`
+		PCount *int           `json:"pcount"`
+		PPoint *Point         `json:"ppoint"`
+		PTime  *time.Time     `json:"ptime"`
+	}
+
+	t.Run("text", func(t *testing.T) {
+		assert := testarossa.For(t)
+		var in In
+		err := DecodeDeepObject(url.Values{
+			"text": {"null"}, "ptext": {"null"}, "id": {"null"}, "any": {"null"},
+			"texts[0]": {"null"}, "textMap[k]": {"null"},
+		}, &in)
+		if assert.NoError(err) {
+			word := "null"
+			assert.Equal(In{
+				Text:    word,
+				PText:   &word,
+				ID:      "null",
+				Any:     word,
+				Texts:   []string{word},
+				TextMap: map[string]string{"k": word},
+			}, in)
+		}
+	})
+
+	t.Run("not_text", func(t *testing.T) {
+		assert := testarossa.For(t)
+		count := 5
+		in := In{
+			List:   []string{"a"},
+			Map:    map[string]int{"a": 1},
+			Bytes:  []byte("a"),
+			Number: "5",
+			Count:  count,
+			On:     true,
+			PCount: &count,
+			PPoint: &Point{X: 1},
+			PTime:  &time.Time{},
+		}
+		err := DecodeDeepObject(url.Values{
+			"list": {"null"}, "map": {"null"}, "bytes": {"null"}, "number": {"null"}, "count": {"null"}, "on": {"null"},
+			"pcount": {"null"}, "ppoint": {"null"}, "ptime": {"null"},
+		}, &in)
+		if assert.NoError(err) {
+			assert.Equal(In{Number: "5", Count: count, On: true}, in)
+		}
+	})
+
+	t.Run("nil_left_out", func(t *testing.T) {
+		assert := testarossa.For(t)
+		values, err := EncodeDeepObject(In{})
+		if assert.NoError(err) {
+			for name, vals := range values {
+				assert.NotEqual("null", vals[0], name)
+			}
+			var in In
+			err = DecodeDeepObject(values, &in)
+			assert.NoError(err)
+			assert.Equal(In{Number: "0"}, in) // encoding/json writes an empty number as 0
+		}
+	})
 }
 
 // deepTestID is a string type that decodes itself from a JSON string only.
@@ -715,7 +802,8 @@ func TestHttpx_DeepObjectTargetedUpdates(t *testing.T) {
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	}
 
-	// null works as in a JSON body: it sets a map element to its zero value, and a pointer, slice or map to nil
+	// Where text does not fit, null works as in a JSON body: it sets a map element to its zero value, and a pointer,
+	// slice or map to nil
 	err = DecodeDeepObject(url.Values{"m.x": {"null"}, "p": {"null"}, "tags": {"null"}}, &in)
 	if assert.NoError(err) {
 		assert.Equal(map[string]int{"x": 0, "y": 1}, in.M)
@@ -733,7 +821,7 @@ func TestHttpx_DeepObjectTargetedUpdates(t *testing.T) {
 	err = DecodeDeepObject(url.Values{"count": {"null"}, "name": {"null"}}, &counted)
 	if assert.NoError(err) {
 		assert.Equal(9, counted.Count)
-		assert.Equal("kept", counted.Name)
+		assert.Equal("null", counted.Name)
 	}
 
 	// A pointer that an interface holds is followed
@@ -832,6 +920,9 @@ func decodeDeepObjectReference(values url.Values, obj any) error {
 		k = strings.ReplaceAll(k, "]", "")
 		k = strings.ReplaceAll(k, "[", ".")
 		segments := strings.Split(k, ".")
+		if len(segments) > maxDeepNesting {
+			return errors.New("too deep")
+		}
 		v := vv[len(vv)-1]
 		node := tree
 		for i, seg := range segments {
@@ -843,8 +934,6 @@ func decodeDeepObjectReference(values url.Values, obj any) error {
 			}
 			if leaf {
 				switch {
-				case v == "null":
-					node[seg] = nil
 				case v == "true":
 					node[seg] = true
 				case v == "false":
