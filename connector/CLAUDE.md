@@ -256,7 +256,7 @@ caller-side `time.Until(deadline) <= networkRoundtrip` check in `Publish` theref
 subscriber knows the declared budget is too small - so the subscriber must be the one to report it. The budget rejection
 feeds `handlerErr` and falls through the shared error-response path (skipping the handler) instead of returning early.
 
-A method other than the nine standard ones (`httpx.IsStandardMethod`) can reach a subscription to `ANY`, whose subject
+A method that the bus does not carry (`httpx.IsStandardMethod`) can reach a subscription to `ANY`, whose subject
 matches any method. `onRequest` refuses it with a `501` sent in place of the ack (`rejectRequest`), and the caller takes
 the error as it would a response that arrived before its ack. `501` is what RFC 9110 gives a method that the server
 supports for no resource, as the HTTP ingress answers too; a `405` would need an `Allow` header. A request dropped

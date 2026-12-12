@@ -255,8 +255,8 @@ var routableKinds = map[string]bool{
 
 // knownMethods are the methods that a subscription accepts.
 var knownMethods = map[string]bool{
-	"GET": true, "HEAD": true, "POST": true, "PUT": true, "DELETE": true, "CONNECT": true, "OPTIONS": true,
-	"TRACE": true, "PATCH": true, "ANY": true,
+	"GET": true, "HEAD": true, "POST": true, "PUT": true, "DELETE": true, "OPTIONS": true, "TRACE": true,
+	"PATCH": true, "ANY": true,
 }
 
 // goNameProblem returns why a name cannot be a parameter of the generated code, or "" if it can. A predeclared
@@ -436,7 +436,7 @@ func validateAttrs(svc *service, ft feature) error {
 		}
 		method := attrString(ft.attrs, "Method")
 		if !knownMethods[strings.ToUpper(method)] {
-			return fmt.Errorf("Method field of %s must be an HTTP method, such as \"GET\" or \"POST\", or \"ANY\", not %q", ft.name, method)
+			return fmt.Errorf("Method field of %s must be an HTTP method other than CONNECT, such as \"GET\" or \"POST\", or \"ANY\", not %q", ft.name, method)
 		}
 	}
 	if ft.kind == "Metric" {

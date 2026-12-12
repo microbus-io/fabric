@@ -492,7 +492,7 @@ client must not be able to give them unbounded values (`TestHTTPIngress_RequestS
   request arrived on, from `http.LocalAddrContextKey`, which the `Ports` config bounds. The port in `Host` is the
   client's to choose, and a client sending `Host: x:1`, `x:2`, ... would create a series per port. The listener port
   is the container's behind a port mapping, which is the port the config names.
-- The `method` label is the method in uppercase, or `OTHER` for a method other than the nine standard ones, since
+- The `method` label is the method in uppercase, or `OTHER` for one that `httpx.IsStandardMethod` refuses, since
   `net/http` accepts any token as a method. The label is Microbus's own, not OpenTelemetry's `http.request.method`,
   whose `_OTHER` guards against a clash with methods an instrumentation is configured to know; the set here is fixed,
   so every other method, `OTHER` included, falls into the same value. A request with such a method is refused before
@@ -513,7 +513,7 @@ client must not be able to give them unbounded values (`TestHTTPIngress_RequestS
 Before the span starts, `ServeHTTP` refuses a malformed request (`admitRequest`,
 `TestHTTPIngress_MalformedRequests`):
 
-- a method other than the nine standard ones, the set the connector serves (`httpx.IsStandardMethod`), with `501`;
+- a method other than those the connector serves (`httpx.IsStandardMethod`), such as `CONNECT`, with `501`;
 - a `Host` that is not well formed, with `400`;
 - a request URI as the client sent it, or a decoded path, longer than 1024 bytes, with `414`. The path is measured
   too because the span records it, and it can be longer than the request URI when a handler in front of `ServeHTTP`

@@ -1878,8 +1878,9 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 		assert.Equal(http.StatusBadRequest, sendWithHost("GET", url, host), host)
 	}
 
-	// A method that is not standard is refused, and one in lowercase is forwarded in uppercase
+	// A method that microservices do not accept is refused, and one in lowercase is forwarded in uppercase
 	assert.Equal(http.StatusNotImplemented, sendWithHost("FOO123", url, "app.example"))
+	assert.Equal(http.StatusNotImplemented, sendWithHost("CONNECT", url, "app.example"))
 	assert.Equal(http.StatusOK, sendWithHost("patch", url, "app.example"))
 
 	// A path that is not valid UTF-8, holds a control character or is too long is refused

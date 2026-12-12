@@ -594,11 +594,12 @@ func TestParseServiceRequiresRouteAndMethod(t *testing.T) {
 	assert := testarossa.For(t)
 	body := "type FIn struct{}\ntype FOut struct{}\n"
 	for decl, want := range map[string]string{
-		`var F = define.Function{Name: "F", Host: Hostname, Method: "POST", In: FIn{}, Out: FOut{}}`:               "Route field of F is required",
-		`var F = define.Function{Name: "F", Host: Hostname, Route: "/f", In: FIn{}, Out: FOut{}}`:                  "Method field of F must be an HTTP method",
-		`var F = define.Function{Name: "F", Host: Hostname, Method: "POSTT", Route: "/f", In: FIn{}, Out: FOut{}}`: "Method field of F must be an HTTP method",
-		`var F = define.Task{Name: "F", Host: Hostname, Route: ":428/f", In: FIn{}, Out: FOut{}}`:                  "Method field of F must be an HTTP method",
-		`var F = define.Web{Name: "F", Host: Hostname, Method: "GET"}`:                                             "Route field of F is required",
+		`var F = define.Function{Name: "F", Host: Hostname, Method: "POST", In: FIn{}, Out: FOut{}}`:                 "Route field of F is required",
+		`var F = define.Function{Name: "F", Host: Hostname, Route: "/f", In: FIn{}, Out: FOut{}}`:                    "Method field of F must be an HTTP method",
+		`var F = define.Function{Name: "F", Host: Hostname, Method: "POSTT", Route: "/f", In: FIn{}, Out: FOut{}}`:   "Method field of F must be an HTTP method",
+		`var F = define.Function{Name: "F", Host: Hostname, Method: "CONNECT", Route: "/f", In: FIn{}, Out: FOut{}}`: "Method field of F must be an HTTP method other than CONNECT",
+		`var F = define.Task{Name: "F", Host: Hostname, Route: ":428/f", In: FIn{}, Out: FOut{}}`:                    "Method field of F must be an HTTP method",
+		`var F = define.Web{Name: "F", Host: Hostname, Method: "GET"}`:                                               "Route field of F is required",
 	} {
 		_, err := parseService(writeDefinition(t, decl+"\n"+body))
 		if assert.Error(err, decl) {

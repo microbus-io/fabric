@@ -112,8 +112,8 @@ evaluation against an actor's claims happens in the connector's request handler.
 
 ### Method validation accepts only known HTTP verbs (case-insensitive) plus `ANY`
 
-The `knownMethods` map enumerates the methods accepted on a subscription: the nine HTTP methods from RFC 9110 section 9
-(GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE, PATCH) plus the framework wildcard `ANY` meaning "match any
+The `knownMethods` map enumerates the methods accepted on a subscription: the standard HTTP methods other than
+`CONNECT` (GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE, PATCH) plus the framework wildcard `ANY` meaning "match any
 method." Input is normalized to uppercase before lookup, so callers can write `Method("post")` or `Method("Get")` and
 the stored `Subscription.Method` is always uppercase.
 
@@ -122,11 +122,16 @@ Unknown tokens (typos like `POSTT`, made-up verbs like `INFO`, or empty strings)
 offending call site rather than later in `NewSubscription`. `NewSubscription` re-checks the final `Method` value as a
 defensive central guard.
 
-The connector enforces a stricter set on the inbound request path: the nine standard methods of
+The connector enforces a stricter set on the inbound request path: the methods of
 `httpx.IsStandardMethod`, answering any other with a `501`. That set excludes `ANY` because `ANY` is a subscription-side
 match-anything sentinel and should never appear on the wire. The two sets are deliberately separate: the sub package
 owns the registration-time vocabulary; `httpx` owns the wire-time vocabulary. Keeping them in lockstep is a manual
 concern - if you add a new method here, add it to `httpx`'s set of standard methods too.
+
+`CONNECT` is in neither set. It asks a proxy for a tunnel to a host and port, which a bus that carries one request and
+its response cannot give, and a client reads a `2xx` answer to it as an open tunnel. It does not survive the bus either:
+`http.ReadRequest` parses the target of a `CONNECT` as a bare host and port, so the absolute URL that a request carries
+over NATS comes out with the host `https:` and the real host in its path.
 
 ### Path argument validation is strict and fail-fast
 

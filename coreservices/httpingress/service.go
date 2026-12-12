@@ -633,7 +633,7 @@ func listenerPort(r *http.Request) int {
 }
 
 // admitRequest admits a request at the gate of the ingress, or returns the error with which to refuse it when it is
-// malformed: a method other than the standard ones, a Host that is not well formed, a request URI or a path longer
+// malformed: a method that microservices do not accept, a Host that is not well formed, a request URI or a path longer
 // than maxRequestURILen, or a path that is not valid UTF-8 or holds a control character.
 func admitRequest(r *http.Request) error {
 	if !httpx.IsStandardMethod(r.Method) {

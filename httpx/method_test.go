@@ -26,10 +26,10 @@ func TestHttpx_IsStandardMethod(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	for _, m := range []string{"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"} {
+	for _, m := range []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "PATCH"} {
 		assert.True(IsStandardMethod(m), m)
 	}
-	for _, m := range []string{"", "get", "Get", "ANY", "FOO", "PROPFIND", "GET "} {
+	for _, m := range []string{"", "get", "Get", "ANY", "CONNECT", "FOO", "PROPFIND", "GET "} {
 		assert.False(IsStandardMethod(m), m)
 	}
 }

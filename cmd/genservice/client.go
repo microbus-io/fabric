@@ -302,7 +302,7 @@ func buildClientModel(svc *service, header string) (*clientModel, error) {
 
 // webShape classifies a web endpoint's HTTP method into the client method shape it gets: "any" for the
 // ANY method (caller chooses method + body), "body" for methods that carry a request body (POST/PUT/
-// PATCH), and "plain" for the rest (GET/HEAD/DELETE/OPTIONS/TRACE/CONNECT), which take neither.
+// PATCH), and "plain" for the rest (GET/HEAD/DELETE/OPTIONS/TRACE), which take neither.
 func webShape(method string) string {
 	switch strings.ToUpper(method) {
 	case "ANY":

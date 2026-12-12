@@ -88,6 +88,8 @@ func TestSub_Method(t *testing.T) {
 		"POSTT",    // typo of POST
 		"ANYTHING", // not a known HTTP method
 		"FOO",
+		"CONNECT",
+		"connect",
 		"",
 	}
 	for _, s := range badSpecs {

@@ -86,7 +86,7 @@ go run github.com/microbus-io/fabric/cmd/genservice .
 
 The generated client method's arity depends on the method, which matters when writing the test in Step 8:
 - A body method (`POST`, `PUT`, `PATCH`): `MyWeb(ctx, relativeURL string, body any)`
-- A non-body method (`GET`, `HEAD`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE`): `MyWeb(ctx, relativeURL string)`
+- A non-body method (`GET`, `HEAD`, `DELETE`, `OPTIONS`, `TRACE`): `MyWeb(ctx, relativeURL string)`
 - `ANY`: `MyWeb(ctx, method string, relativeURL string, body any)`
 
 `relativeURL` is resolved against the endpoint's route and may set only the query and the values of the route's path

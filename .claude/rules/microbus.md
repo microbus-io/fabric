@@ -195,7 +195,7 @@ applicable, a `signature`. The YAML is self-describing; the non-obvious decode r
 
 - **`general`**: holds `name`, `hostname`, `description`, `package`, and `modifiedAt`. `hostname` is unique
   across the app; `modifiedAt` is RFC 3339 UTC at the actual edit time (not midnight).
-- **`method`** (webs/functions/events): one of `GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH`, or `ANY` for
+- **`method`** (webs/functions/events): one of `GET HEAD POST PUT DELETE OPTIONS TRACE PATCH`, or `ANY` for
   all methods. Case-insensitive; unknown tokens are rejected at registration with `405`.
 - **`loadBalancing`**: `default` (load-balanced on the hostname queue), `none` (multicast to all peers), or a custom
   queue name matching `^[a-zA-Z0-9\.]+$` (load-balanced within the queue, multicast across queues).

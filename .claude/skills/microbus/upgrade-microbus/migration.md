@@ -482,7 +482,8 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
 - **"Route field of ... is required"** or **"Method field of ... must be an HTTP method"**: a function, web handler,
   task, workflow or outbound event that leaves out its `Route` or `Method`, or misspells the method. Set the route it
   serves, which the subscription used to default to `:443/<kebab-name>` (`:417` for an outbound event, `:428` for a task
-  or workflow), so that nothing changes on the wire, and the method, `ANY` if it was left out.
+  or workflow), so that nothing changes on the wire, and the method, `ANY` if it was left out. `CONNECT` is refused
+  too, as step 31 explains.
 - **"does not apply to an outbound event"**: a `define.OutboundEvent` that sets `RequiredClaims`, `TimeBudget` or
   `LoadBalancing`. The fields are gone, since nothing ever applied them: each sink sets its own on its
   `define.InboundEvent`, and an event takes the deadline of the context that fires it. Remove the field. If it was
@@ -1171,7 +1172,7 @@ Nothing needs editing. Tell the user:
 Find the uses of what changed:
 
 ```bash
-grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.(Values443|Refresh443|Sync443)\(|Accept-Encoding' . \
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.(Values443|Refresh443|Sync443)\(|Accept-Encoding|MethodConnect|"(CONNECT|connect)"' . \
   | grep -v '_test.go:\|/client.go:'
 grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '^package main$' . \
   | xargs -r grep -HnE '\.Set[A-Z][A-Za-z0-9]*\(|SetConfig\('
@@ -1181,6 +1182,10 @@ grep -rnE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir
 
 - **`Values443`, `Refresh443` and `Sync443`**, client methods of `configurator.core`, are removed. Call `Values`,
   `Refresh` or `SyncRepo` instead.
+- **The `CONNECT` method** is not accepted by microservices: a subscription to it fails to register, and a request with
+  it is answered with a `501`, also by the HTTP ingress and on an `ANY` route. Ask the user what the endpoint is for,
+  and give it another method, such as `POST`, in its declaration and in its callers. A `CONNECT` that does not go over
+  the bus is unrelated.
 - **A hostname whose first segment begins with `ext-`** is reserved, as `id-` and `loc-` were, for segments that carry
   data past routing. A microservice whose hostname starts with `ext-`, such as `ext-stripe.api`, fails to start, and
   a request to such a host is routed to the host after it. Ask the user for a new hostname, and change the `Hostname`

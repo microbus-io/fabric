@@ -31,7 +31,7 @@ import (
 )
 
 // knownMethods is the set of HTTP method tokens accepted on subscriptions: the standard
-// methods per RFC 9110 §9 plus the framework-specific "ANY" wildcard meaning "match any method".
+// methods per RFC 9110 §9, other than CONNECT, plus the framework-specific "ANY" wildcard meaning "match any method".
 // Lookup expects the caller to have already uppercased the input.
 var knownMethods = map[string]bool{
 	http.MethodGet:     true,
@@ -39,7 +39,6 @@ var knownMethods = map[string]bool{
 	http.MethodPost:    true,
 	http.MethodPut:     true,
 	http.MethodDelete:  true,
-	http.MethodConnect: true,
 	http.MethodOptions: true,
 	http.MethodTrace:   true,
 	http.MethodPatch:   true,
@@ -117,7 +116,7 @@ func NewSubscription(name string, defaultHost string, handler HTTPHandler, optio
 	} else {
 		s.Method = strings.ToUpper(s.Method)
 		if !knownMethods[s.Method] {
-			return nil, errors.New("unknown HTTP method '%s'", s.Method, http.StatusMethodNotAllowed)
+			return nil, errors.New("unsupported HTTP method '%s'", s.Method, http.StatusMethodNotAllowed)
 		}
 	}
 	if s.specPath == "" {

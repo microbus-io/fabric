@@ -18,21 +18,21 @@ package httpx
 
 import "net/http"
 
-// standardMethods is the set of standard HTTP methods.
+// standardMethods is the set of standard HTTP methods, other than CONNECT.
 var standardMethods = map[string]bool{
 	http.MethodGet:     true,
 	http.MethodHead:    true,
 	http.MethodPost:    true,
 	http.MethodPut:     true,
 	http.MethodDelete:  true,
-	http.MethodConnect: true,
 	http.MethodOptions: true,
 	http.MethodTrace:   true,
 	http.MethodPatch:   true,
 }
 
-// IsStandardMethod reports whether the method is GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, TRACE or PATCH, in
-// uppercase. These are the methods a microservice accepts on a request.
+// IsStandardMethod reports whether the method is GET, HEAD, POST, PUT, DELETE, OPTIONS, TRACE or PATCH, in uppercase.
+// These are the methods a microservice accepts on a request. CONNECT is not one of them, since it asks a proxy for a
+// tunnel to a host rather than addressing a resource.
 func IsStandardMethod(method string) bool {
 	return standardMethods[method]
 }

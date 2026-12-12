@@ -104,7 +104,7 @@ func TimeBudget(d time.Duration) Option {
 }
 
 // Method overrides the default "ANY" method for a Listen subscription.
-// Accepts one of the recognized HTTP methods (GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS,
+// Accepts one of the recognized HTTP methods (GET, HEAD, POST, PUT, DELETE, OPTIONS,
 // TRACE, PATCH) or "ANY" to match any method. Matching is case-insensitive; the value is
 // normalized to uppercase. Returns an error at option-application time if the method is
 // not recognized.
@@ -112,7 +112,7 @@ func Method(method string) Option {
 	return func(sub *Subscription) error {
 		upper := strings.ToUpper(method)
 		if !knownMethods[upper] {
-			return errors.New("unknown HTTP method '%s'", method, http.StatusMethodNotAllowed)
+			return errors.New("unsupported HTTP method '%s'", method, http.StatusMethodNotAllowed)
 		}
 		sub.Method = upper
 		return nil
@@ -154,7 +154,7 @@ func At(method string, route string) Option {
 	return func(sub *Subscription) error {
 		upper := strings.ToUpper(method)
 		if !knownMethods[upper] {
-			return errors.New("unknown HTTP method '%s'", method, http.StatusMethodNotAllowed)
+			return errors.New("unsupported HTTP method '%s'", method, http.StatusMethodNotAllowed)
 		}
 		sub.Method = upper
 		sub.specPath = route

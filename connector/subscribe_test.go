@@ -758,11 +758,13 @@ func TestConnector_SubscriptionMethods(t *testing.T) {
 	assert.Equal(1, post)
 	assert.Equal(2, star)
 
-	// A method that is not standard is answered with an error, rather than left to time out
-	_, err = con.Request(ctx, pub.Method("FOO"), pub.URL("https://subscription.methods.connector/star"))
-	assert.Error(err)
-	assert.Equal(http.StatusNotImplemented, errors.Convert(err).StatusCode)
-	assert.Equal(2, star)
+	// A method that the bus does not carry is answered with an error, rather than left to time out
+	for _, method := range []string{"FOO", "CONNECT"} {
+		_, err = con.Request(ctx, pub.Method(method), pub.URL("https://subscription.methods.connector/star"))
+		assert.Error(err)
+		assert.Equal(http.StatusNotImplemented, errors.Convert(err).StatusCode)
+		assert.Equal(2, star)
+	}
 
 	// The refusal of a fragmented request comes before its transfer is admitted
 	con.maxFragmentSize = 128
