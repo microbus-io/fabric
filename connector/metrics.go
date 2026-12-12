@@ -19,6 +19,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -32,6 +33,7 @@ import (
 	"github.com/microbus-io/fabric/mtr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -39,7 +41,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // metricInstrument holds the defined metric instruments.
@@ -117,8 +118,9 @@ func (c *Connector) initMeter(ctx context.Context) (err error) {
 		sdkmetric.WithResource(c.otelResource()),
 	}
 	if exp != nil {
+		// exportMetrics times the exports, rather than the reader
 		options = append(options, sdkmetric.WithReader(
-			sdkmetric.NewPeriodicReader(exp, sdkmetric.WithInterval(time.Duration(intervalMillis)*time.Millisecond), sdkmetric.WithProducer(&jitProducer{c: c})),
+			sdkmetric.NewPeriodicReader(exp, sdkmetric.WithInterval(math.MaxInt64)),
 		))
 	}
 	if promExp != nil {
@@ -129,8 +131,42 @@ func (c *Connector) initMeter(ctx context.Context) (err error) {
 	// Build the meter from the identity-injecting decorator so the connector's own microbus_* metrics pick up
 	// the common attributes through the same single mechanism as third-party (sequel/dwarf) metrics.
 	c.meter = c.decoratedMeterProvider().Meter("microbus")
+	provider := c.meterProvider
 	c.metricLock.Unlock()
+	if exp != nil {
+		var exportCtx context.Context
+		exportCtx, c.stopMetricsExport = context.WithCancel(context.Background())
+		go c.exportMetrics(exportCtx, provider, time.Duration(intervalMillis)*time.Millisecond)
+	}
 	return nil
+}
+
+// metricsObserveTimeout is the time allotted to the observers of the metrics before an export.
+const metricsObserveTimeout = 30 * time.Second
+
+// exportMetrics observes the metrics and then exports them, once every interval, until ctx is done.
+func (c *Connector) exportMetrics(ctx context.Context, provider *sdkmetric.MeterProvider, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		// Observers run on the runtime context and are counted in its drain, so that none runs during OnShutdown
+		c.runtimeOps.Add(1)
+		observeCtx, cancel := context.WithTimeout(c.runtime(), metricsObserveTimeout)
+		_ = c.observeMetricsJustInTime(observeCtx)
+		cancel()
+		c.runtimeOps.Add(-1)
+
+		err := provider.ForceFlush(ctx)
+		if err != nil && ctx.Err() == nil {
+			otel.Handle(err)
+		}
+	}
 }
 
 // defineCommonMetrics describes the metrics that the connector records for every microservice.
@@ -191,16 +227,21 @@ func (c *Connector) defineCommonMetrics() {
 
 // termMeter flushes and shuts down the meter collector.
 func (c *Connector) termMeter(ctx context.Context) (err error) {
-	c.metricLock.Lock()
-	if c.meterProvider != nil {
-		// Flush pending metrics through the exporter before releasing the shared connection
-		err = c.meterProvider.Shutdown(ctx)
-		c.meterProvider = nil
-		c.meter = nil
+	if c.stopMetricsExport != nil {
+		c.stopMetricsExport()
 	}
+	c.metricLock.Lock()
+	provider := c.meterProvider
+	c.meterProvider = nil
+	c.meter = nil
 	key := c.meterOTLPKey
 	c.meterOTLPKey = ""
 	c.metricLock.Unlock()
+	if provider != nil {
+		// Flush pending metrics through the exporter before releasing the shared connection. This takes time, so it
+		// runs outside the lock that recording a metric takes.
+		err = provider.Shutdown(ctx)
+	}
 	releaseOTLPConn(key)
 	if err != nil {
 		return errors.Trace(err)
@@ -240,17 +281,7 @@ func (c *Connector) decoratedMeterProvider() metric.MeterProvider {
 	}
 }
 
-// jitProducer is used to inject a callback before metrics are pushed to the collector.
-type jitProducer struct {
-	c *Connector
-}
-
-func (p *jitProducer) Produce(ctx context.Context) ([]metricdata.ScopeMetrics, error) {
-	p.c.observeMetricsJustInTime(ctx)
-	return nil, nil
-}
-
-// observeMetricsJustInTime observes metrics just before they are shipped to OpenTelemetry.
+// observeMetricsJustInTime calls the observers of the metrics. It is called just before the metrics are collected.
 func (c *Connector) observeMetricsJustInTime(ctx context.Context) error {
 	if !c.isPhase(startedUp) {
 		return nil
@@ -453,13 +484,6 @@ func (c *Connector) IncrementCounter(ctx context.Context, name string, val float
 	if counter == nil {
 		return errors.New("metric '%s' is not a counter", name)
 	}
-	attributes = append(attributes,
-		"plane", c.Plane(),
-		"service", c.Hostname(),
-		"ver", c.Version(),
-		"id", c.ID(),
-		"deployment", c.Deployment(),
-	)
 	opt, err := c.makeAttributeSetOption(attributes)
 	if err != nil {
 		return errors.Trace(err)

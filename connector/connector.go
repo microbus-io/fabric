@@ -83,6 +83,7 @@ type Connector struct {
 	meter             metric.Meter
 	metricInstruments map[string]*metricInstrument
 	meterOTLPKey      string
+	stopMetricsExport context.CancelFunc
 
 	traceProvider  *sdktrace.TracerProvider
 	tracer         trace.Tracer

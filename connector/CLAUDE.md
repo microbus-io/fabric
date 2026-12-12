@@ -1011,6 +1011,22 @@ a sample of `microbus_callback_duration_seconds` named after its metric, with th
 is simply called again at the next collection: unlike a config callback, it applies nothing, so there is no state to
 keep between collections.
 
+### The connector times the OTLP metric exports itself
+
+`exportMetrics` calls the observers and then flushes the meter provider, once every `OTEL_METRIC_EXPORT_INTERVAL`. The
+SDK's periodic reader is there to collect, batch and export on the flush, with an interval of its own that never ends.
+Do not give it the interval and run the observers as its external `Producer`:
+
+- It collects its instruments before it calls the producers, so a value observed there goes out with the next export, an
+  interval late, and the first export has none.
+- Its `Shutdown` waits for a collection in progress, observers included, without regard to the context.
+- The observers would run on its context rather than on the microservice's, and could still run during `OnShutdown`.
+
+On the connector's own goroutine the observers are work like any other: `runtimeOps` counts them, and they are cancelled
+with the runtime context, so shutdown drains them before `OnShutdown`. An observer that ignores its context can outlive
+the drain, and then holds up only its own goroutine. `termMeter` shuts the provider down outside `metricLock`, which
+that observer takes to record its value.
+
 ### The framework's metrics are defined at construction
 
 `NewConnector` defines the framework's metrics, before a microservice defines its own in `NewIntermediate`, so a

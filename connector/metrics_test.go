@@ -18,8 +18,11 @@ package connector
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,10 +31,12 @@ import (
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/testarossa"
+	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	"google.golang.org/protobuf/proto"
 )
 
-// TestConnector_HistogramBucketsNotModified pins that describing a histogram leaves the caller's buckets as they are, since
-// the replicas of a microservice all pass the slice that its definition.go declares.
+// TestConnector_HistogramBucketsNotModified pins that describing a histogram leaves the caller's buckets as they are,
+// since the replicas of a microservice all pass the slice that its definition.go declares.
 func TestConnector_HistogramBucketsNotModified(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -222,6 +227,135 @@ func TestConnector_ObserversRunIndependently(t *testing.T) {
 		panicking.Load(), int32(1),
 		recording.Load(), int32(1),
 	)
+}
+
+// startMetricsCollector starts an OTLP collector for the test, and points the metrics export to it every interval.
+// It calls onExport with the last value of each gauge in an export, by name.
+func startMetricsCollector(t *testing.T, interval time.Duration, onExport func(gauges map[string]float64)) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		var req collectormetrics.ExportMetricsServiceRequest
+		err = proto.Unmarshal(body, &req)
+		if err != nil {
+			return
+		}
+		gauges := map[string]float64{}
+		for _, rm := range req.ResourceMetrics {
+			for _, sm := range rm.ScopeMetrics {
+				for _, m := range sm.Metrics {
+					for _, dp := range m.GetGauge().GetDataPoints() {
+						gauges[m.Name] = dp.GetAsDouble()
+					}
+				}
+			}
+		}
+		onExport(gauges)
+	}))
+	t.Cleanup(server.Close)
+	env.Push("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", server.URL)
+	env.Push("OTEL_METRIC_EXPORT_INTERVAL", strconv.Itoa(int(interval.Milliseconds())))
+	t.Cleanup(func() {
+		env.Pop("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
+		env.Pop("OTEL_METRIC_EXPORT_INTERVAL")
+	})
+}
+
+// TestConnector_ObservedMetricsExportedAtOnce pins that a value is exported by the export it was observed for, rather
+// than by the one after.
+func TestConnector_ObservedMetricsExportedAtOnce(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var observed atomic.Int32
+	type export struct{ exported, observed float64 }
+	exports := make(chan export, 100)
+	startMetricsCollector(t, 100*time.Millisecond, func(gauges map[string]float64) {
+		if observed.Load() > 0 { // Observers run once the connector is started
+			exports <- export{gauges["my_depth"], float64(observed.Load())}
+		}
+	})
+	con := New("observed.metrics.exported.at.once.connector")
+	con.DescribeGauge("my_depth", "Depth", mtr.OnObserve(func(ctx context.Context) error {
+		return con.RecordGauge(ctx, "my_depth", float64(observed.Add(1)))
+	}))
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(ctx)
+
+	for range 5 {
+		select {
+		case e := <-exports:
+			assert.True(e.exported > 0)
+			assert.Equal(e.observed, e.exported)
+		case <-time.After(5 * time.Second):
+			assert.True(false, "no export")
+		}
+	}
+}
+
+// TestConnector_ObserversDrainBeforeOnShutdown pins that shutdown cancels an observer and waits for it before it calls
+// OnShutdown, and that one that ignores its context does not hold up the shutdown.
+func TestConnector_ObserversDrainBeforeOnShutdown(t *testing.T) {
+	// No parallel - Setting envars
+	for _, honorsContext := range []bool{true, false} {
+		t.Run(fmt.Sprintf("honors_context_%v", honorsContext), func(t *testing.T) {
+			ctx := t.Context()
+			assert := testarossa.For(t)
+
+			startMetricsCollector(t, 100*time.Millisecond, func(gauges map[string]float64) {})
+			con := New("observers.drain.before.on.shutdown.connector")
+			entered := make(chan bool, 1)
+			release := make(chan bool)
+			var running atomic.Int32
+			con.DescribeGauge("my_depth", "Depth", mtr.OnObserve(func(ctx context.Context) error {
+				running.Add(1)
+				defer running.Add(-1)
+				entered <- true
+				if honorsContext {
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				<-release
+				return con.RecordGauge(ctx, "my_depth", 1)
+			}))
+			var runningInOnShutdown int32
+			con.SetOnShutdown(func(ctx context.Context) error {
+				runningInOnShutdown = running.Load()
+				return nil
+			})
+			err := con.Startup(ctx)
+			if !assert.NoError(err) {
+				return
+			}
+			<-entered
+
+			// A budget that leaves the drains a second
+			shutdownCtx, cancel := context.WithTimeout(ctx, teardownBudget+time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				done <- con.Shutdown(shutdownCtx)
+			}()
+			time.Sleep(time.Second)
+			close(release)
+			select {
+			case err := <-done:
+				assert.NoError(err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("shutdown hangs")
+			}
+			if honorsContext {
+				assert.Zero(runningInOnShutdown)
+			}
+		})
+	}
 }
 
 func TestConnector_StandardMetrics(t *testing.T) {
