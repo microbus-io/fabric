@@ -85,6 +85,39 @@ func TestGoldens(t *testing.T) {
 	}
 }
 
+// TestMicroservicesAreCurrent asserts that the committed generated files of every microservice of the repository are
+// what genservice generates, wherever the microservice is.
+func TestMicroservicesAreCurrent(t *testing.T) {
+	assert := testarossa.For(t)
+	root := filepath.Join("..", "..")
+	count := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || d.Name() != "definition.go" || !strings.HasSuffix(filepath.Dir(path), "api") {
+			return nil
+		}
+		count++
+		dir := filepath.Dir(filepath.Dir(path))
+		outs, err := emitAll(dir, goldenNow)
+		if !assert.NoError(err, dir) {
+			return nil
+		}
+		for _, o := range outs {
+			committed, _ := os.ReadFile(o.path)
+			assert.True(bytes.Equal(committed, o.content), "%s is out of date (run `go run ./cmd/genservice %s`)", o.path, filepath.ToSlash(strings.TrimPrefix(dir, root+string(filepath.Separator))))
+		}
+		return nil
+	})
+	assert.NoError(err)
+	assert.NotZero(count)
+	t.Logf("%d microservices", count)
+}
+
 // TestAPIDirOf asserts that genservice runs on a microservice directory <x> holding <x>api/definition.go, and on no
 // other directory.
 func TestAPIDirOf(t *testing.T) {

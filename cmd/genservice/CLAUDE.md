@@ -611,6 +611,9 @@ timestamp-stability property. The goldens are compared in place rather than in a
 directory generation needs `findModule`/`go.mod` resolution, which fails for a directory copied outside the module
 tree. The committed fixture files therefore *are* the goldens.
 
+`TestMicroservicesAreCurrent` does the same for every microservice of the repository, which it finds by walking the
+tree: after a change to the generator or its templates, regenerate all of them, not only the fixtures.
+
 Byte equality proves that output is stable, not that it compiles, and `./...` skips `testdata`. `TestFixturesCompile`
 therefore runs `go vet` on every package of the golden fixtures, which type-checks the generated files together with
 the hand-written ones and the tests. It runs the go command, so `-short` skips it. After a change to what a fixture
