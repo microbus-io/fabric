@@ -156,6 +156,9 @@ stay live for it.
    during `OnShutdown`. From the cancellation on, `Go` refuses to launch.
 3. **`OnShutdown`**, with the lifetime context valid, the transport connected and the manual subscriptions on. User
    code stops its own workers, takes its manual subscriptions off and closes its distributed caches.
+   `DeactivateSubscription` drains the manual ones as step 2 drains the automatic ones: it waits, cancels the requests
+   that remain (the subscription's `Stop`), and waits briefly again. Waiting on `OnShutdown`'s context alone would let
+   one slow request spend the whole budget, and leave none to close the resource it uses.
 4. **Take off the manual subscriptions left active** (`deactivateLeftoverSubs`), without a drain.
 5. **Cancel the lifetime context.**
 6. **Hard drain** of `lifetimeOps`, a short tail for what observes the cancellation to exit. Goroutines launched with
@@ -163,11 +166,11 @@ stay live for it.
 7. **Teardown**: unsubscribe the response subscription, disconnect the transport and flush OTel, within
    `teardownBudget` (2s) of what remains of the budget.
 
-The drains take shares of what remains of the budget past `teardownBudget`, measured when each begins: the runtime
-drains a half and an eighth, capped at 4s and 1s, and the hard drain a quarter, between 100ms and 2s. There is no soft
-drain after `OnShutdown`: what still runs on the lifetime context then is a bug in the microservice, and the budget is
-shared with the application's later groups. `application.Run` sets the budget from `MICROBUS_SHUTDOWN_TIME_BUDGET`, 24s
-by default, below Kubernetes' 30s grace period.
+The drains take shares of what remains of the budget past `teardownBudget`, measured when each begins: the drains of
+steps 2 and 3 a half and an eighth, capped at 4s and 1s, and the hard drain a quarter, between 100ms and 2s. There is no
+soft drain after `OnShutdown`: what still runs on the lifetime context then is a bug in the microservice, and the budget
+is shared with the application's later groups. `application.Run` sets the budget from `MICROBUS_SHUTDOWN_TIME_BUDGET`,
+24s by default, below Kubernetes' 30s grace period.
 
 ### One budget for the whole shutdown
 
@@ -725,6 +728,13 @@ sweeper on inactivity. One invariant carries the design:
 (`admitFirstFragment`), *not* in the handler goroutine. Request handlers run concurrently, so creating the entry
 in the handler would let consecutive fragments lookup race ahead of fragment 1's create.
 A fragment with index >1 that finds no entry is rejected `408` rather than starting a fresh assembly.
+
+A request that is still arriving when its subscription goes off the bus cannot arrive in full, since its other fragments
+are addressed to that subscription. Its sender was acked and would wait out its whole time budget, so
+`rejectPartialRequests` drops the transfer and answers with a `503` wherever a subscription is taken off. The handler
+never runs, so the request is safe to send again. A first fragment that the transport dispatched before that and that
+arrives after it is rejected by `onRequest`. The drains do not wait for such requests instead: the subscription would
+have to stay on the bus for them, and a large body can take longer to arrive than a shutdown has.
 
 Each `defragCache` owns its sweeper goroutine and **runs it lazily** - started on the first admit, self-stopping on the
 first tick that finds the cache empty. The laziness is load-bearing, not tidiness: an always-on per-connector sweeper,

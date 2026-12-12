@@ -759,14 +759,14 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 	con := New("shutdown.drain.budgets.connector")
 
 	// No deadline
-	soft, hard := con.runtimeDrainBudgets(context.Background())
+	soft, hard := con.requestDrainBudgets(context.Background())
 	assert.Equal(4*time.Second, soft)
 	assert.Equal(time.Second, hard)
 	assert.Equal(2*time.Second, con.shutdownDrainBudget(context.Background()))
 
 	// No more than the teardown budget remains
 	ctx, cancel := context.WithTimeout(context.Background(), teardownBudget)
-	soft, hard = con.runtimeDrainBudgets(ctx)
+	soft, hard = con.requestDrainBudgets(ctx)
 	assert.Zero(soft)
 	assert.Zero(hard)
 	assert.Zero(con.shutdownDrainBudget(ctx))
@@ -780,14 +780,14 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 
 	// A short budget gives the runtime drains a share of it
 	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+4*time.Second)
-	soft, hard = con.runtimeDrainBudgets(ctx)
+	soft, hard = con.requestDrainBudgets(ctx)
 	cancel()
 	assert.True(soft > 1900*time.Millisecond && soft <= 2*time.Second, "soft drain %v", soft)
 	assert.True(hard > 450*time.Millisecond && hard <= 500*time.Millisecond, "hard drain %v", hard)
 
 	// Plenty remains
 	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+20*time.Second)
-	soft, hard = con.runtimeDrainBudgets(ctx)
+	soft, hard = con.requestDrainBudgets(ctx)
 	assert.Equal(4*time.Second, soft)
 	assert.Equal(time.Second, hard)
 	assert.Equal(2*time.Second, con.shutdownDrainBudget(ctx))

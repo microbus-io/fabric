@@ -66,7 +66,9 @@ A subscription created via `NewSubscription` always has `Subs == nil`.
 `Activation` and `InFlight` are connector state too: the number of the activation that last put the subscription on the
 bus, or zero once its deliveries are to be dropped, and the count of its requests in flight, with which the connector
 drains the subscription and drops a delivery of an activation that is over. They are atomics, so a `Subscription` must
-not be copied by value.
+not be copied by value. `Stop` cancels the requests in flight on a manual subscription that is drained during shutdown,
+for good, since it is not activated again. Its context hangs off the background context rather than the connector's,
+which would hold on to every subscription that was removed.
 
 ### `Inputs` and `Outputs` are reflection seeds, not request-handling state
 

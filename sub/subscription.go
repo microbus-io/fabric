@@ -17,6 +17,7 @@ limitations under the License.
 package sub
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -69,8 +70,10 @@ type Subscription struct {
 	Queue          string
 	Handler        any
 	Subs           []*transport.Subscription
-	Activation     atomic.Uint64 // The last activation, or zero once its deliveries are dropped, set by the connector
-	InFlight       atomic.Int32  // Requests in flight, counted by the connector
+	Activation     atomic.Uint64      // The last activation, or zero once its deliveries are dropped, set by the connector
+	InFlight       atomic.Int32       // Requests in flight, counted by the connector
+	Stopped        context.Context    // Done once the connector cancels the requests in flight
+	Stop           context.CancelFunc // Cancels the requests in flight, for good
 	specPath       string
 	RequiredClaims string
 	TimeBudget     time.Duration
@@ -141,6 +144,7 @@ func NewSubscription(name string, defaultHost string, handler HTTPHandler, optio
 	s.Host = canonicalHost
 	s.Port = port
 	s.Path = u.Path
+	s.Stopped, s.Stop = context.WithCancel(context.Background())
 	return s, nil
 }
 

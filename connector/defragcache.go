@@ -19,6 +19,8 @@ package connector
 import (
 	"sync"
 	"time"
+
+	"github.com/microbus-io/fabric/sub"
 )
 
 // defraggable is the shared surface of the two fragment assemblers the connector holds, so one cache and one
@@ -31,6 +33,8 @@ type defraggable interface {
 type defragEntry[T defraggable] struct {
 	defragger T
 	deadline  time.Time
+	owner     *sub.Subscription // the subscription that a request arrives on, nil for a response
+	reject    func(err error)   // answers the sender of a request with an error
 }
 
 // defragCache holds in-progress fragment reassemblies keyed by fromID|msgID. Entries are created only by
@@ -90,12 +94,23 @@ func (dc *defragCache[T]) len() int {
 // admit registers a new transfer under key, carrying the lifetime deadline, and lazily starts the sweeper. It
 // returns false if an entry already exists for the key.
 func (dc *defragCache[T]) admit(key string, d T, deadline time.Time) (admitted bool) {
+	return dc.admitOwned(key, d, deadline, nil, nil)
+}
+
+// admitOwned admits the transfer of a request that arrives on the owner subscription. rejectOwned calls reject if the
+// subscription goes off the bus before the request arrived in full.
+func (dc *defragCache[T]) admitOwned(key string, d T, deadline time.Time, owner *sub.Subscription, reject func(err error)) (admitted bool) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	if _, exists := dc.entries[key]; exists {
 		return false
 	}
-	dc.entries[key] = &defragEntry[T]{defragger: d, deadline: deadline}
+	dc.entries[key] = &defragEntry[T]{
+		defragger: d,
+		deadline:  deadline,
+		owner:     owner,
+		reject:    reject,
+	}
 	dc.maybeStartSweeperLocked()
 	return true
 }
@@ -149,11 +164,29 @@ func (dc *defragCache[T]) defragger(key string) (d T, ok bool) {
 }
 
 // remove drops a transfer, whether it completed or hit a framing violation. A fragment arriving afterwards finds
-// no entry and is rejected.
-func (dc *defragCache[T]) remove(key string) {
+// no entry and is rejected. It returns false if the transfer was dropped already.
+func (dc *defragCache[T]) remove(key string) (removed bool) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
+	_, removed = dc.entries[key]
 	delete(dc.entries, key)
+	return removed
+}
+
+// rejectOwned drops the transfers of the requests that arrive on a subscription, and answers their senders with err.
+func (dc *defragCache[T]) rejectOwned(owner *sub.Subscription, err error) {
+	var rejects []func(err error)
+	dc.mu.Lock()
+	for key, entry := range dc.entries {
+		if entry.owner == owner {
+			rejects = append(rejects, entry.reject)
+			delete(dc.entries, key)
+		}
+	}
+	dc.mu.Unlock()
+	for _, reject := range rejects {
+		reject(err)
+	}
 }
 
 // sweep drops transfers that have stalled (no fragment within inactivity) or outlived their deadline. Exposed for

@@ -23,17 +23,35 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/transport"
+	"github.com/microbus-io/fabric/sub"
 )
 
-// admitFirstFragment creates the reassembly entry for a multi-fragment request, carrying the lifetime deadline.
-// It returns false if an entry for the key already exists (a duplicate first fragment).
-func (c *Connector) admitFirstFragment(r *http.Request) (admitted bool) {
+// admitFirstFragment creates the reassembly entry for a multi-fragment request that arrives on a subscription, carrying
+// the lifetime deadline. It returns false if an entry for the key already exists (a duplicate first fragment).
+func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription) (admitted bool) {
 	fromID := frame.Of(r).FromID()
 	msgID := frame.Of(r).MessageID()
 	key := fromID + "|" + msgID
 	d := httpx.NewDefragRequest()
 	deadline := time.Now().Add(frame.Of(r).TimeBudget())
-	return c.requestDefrags.admit(key, d, deadline)
+	origin := r.Header.Clone() // Handling the fragment changes its headers
+	return c.requestDefrags.admitOwned(key, d, deadline, s, func(err error) {
+		err = c.rejectRequest(&transport.Msg{Request: &http.Request{Header: origin}}, s, err)
+		if err != nil {
+			c.LogError(c.Lifetime(), "Rejecting request", "error", errors.Trace(err))
+		}
+	})
+}
+
+// rejectPartialRequests answers the requests that are still arriving in fragments on subscriptions that were taken off
+// the bus, since their other fragments cannot arrive. Their senders, which were acked, would otherwise wait out their
+// time budget.
+func (c *Connector) rejectPartialRequests(subs ...*sub.Subscription) {
+	for _, s := range subs {
+		err := errors.New("endpoint went off before the request arrived in full", http.StatusServiceUnavailable)
+		c.requestDefrags.rejectOwned(s, err)
+	}
 }
 
 // defragRequest assembles the fragments of an incoming request. It returns the integrated request once the last
@@ -68,7 +86,10 @@ func (c *Connector) addRequestFragment(key string, d *httpx.DefragRequest, r *ht
 	if !final {
 		return nil, nil
 	}
-	c.requestDefrags.remove(key)
+	if !c.requestDefrags.remove(key) {
+		// The sender was already told that the request failed
+		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+	}
 	integrated, err = d.Integrated()
 	return integrated, errors.Trace(err)
 }

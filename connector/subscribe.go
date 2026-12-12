@@ -211,7 +211,12 @@ func (c *Connector) ActivateSubscription(names ...string) error {
 // that the resource behind them can be released safely, or once ctx ends, in which case it returns an error with the
 // subscriptions off the bus nonetheless. It also returns an error, with the status 409, if one of them is activated
 // again before that. Callers see a 404 ack timeout while a subscription is off, and load balancing routes around the
-// replica. In OnShutdown, take the manual subscriptions off this way before releasing what they use.
+// replica.
+//
+// In OnShutdown, take the manual subscriptions off this way before releasing what they use. The requests in flight
+// then have up to 4 seconds, and no more than half of the time left, to complete before their contexts are canceled,
+// as those on the automatic subscriptions do before OnShutdown.
+//
 // A request on one of the subscriptions must not deactivate it, since it would wait for itself. Returns an error, and
 // deactivates nothing, if a name is not registered.
 func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string) (err error) {
@@ -245,6 +250,7 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 	if deactivated {
 		c.waitForSubCtx(ctx)
 	}
+	c.rejectPartialRequests(subs...)
 	reactivated := func() string {
 		for _, s := range subs {
 			if s.Activation.Load() != 0 {
@@ -253,7 +259,7 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 		}
 		return ""
 	}
-	undrained := drainOps(ctx, time.Time{}, func() (n int32) {
+	inFlight := func() (n int32) {
 		if reactivated() != "" {
 			return 0 // The requests of the new activation are counted too, so the count may never be zero
 		}
@@ -261,7 +267,21 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 			n += s.InFlight.Load()
 		}
 		return n
-	})
+	}
+	var undrained int32
+	if c.isPhase(shuttingDown) {
+		// Drain as shutdown does for the automatic subscriptions, to leave OnShutdown time to release the resource
+		softDrain, hardDrain := c.requestDrainBudgets(ctx)
+		undrained = drainOps(ctx, time.Now().Add(softDrain), inFlight)
+		for _, s := range subs {
+			s.Stop()
+		}
+		if undrained > 0 {
+			undrained = drainOps(ctx, time.Now().Add(hardDrain), inFlight)
+		}
+	} else {
+		undrained = drainOps(ctx, time.Time{}, inFlight)
+	}
 	if lastErr != nil {
 		return lastErr // No trace
 	}
@@ -269,11 +289,11 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 		return errors.New("subscription '%s' was activated again while it was being deactivated", name, http.StatusConflict)
 	}
 	if undrained > 0 {
-		return errors.New("requests still in flight",
-			"inFlight", int(undrained),
-			http.StatusServiceUnavailable,
-			ctx.Err(),
-		)
+		args := []any{"inFlight", int(undrained), http.StatusServiceUnavailable}
+		if ctx.Err() != nil {
+			args = append(args, ctx.Err())
+		}
+		return errors.New("requests still in flight", args...)
 	}
 	return nil
 }
@@ -284,6 +304,7 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
 	var lastErr error
 	var leftovers []string
+	var subs []*sub.Subscription
 	c.subsLock.Lock()
 	for _, s := range c.subs.Values() {
 		if len(s.Subs) == 0 {
@@ -295,10 +316,12 @@ func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
 			lastErr = errors.Trace(err)
 		}
 		leftovers = append(leftovers, s.Name)
+		subs = append(subs, s)
 	}
 	c.subsLock.Unlock()
 	if len(leftovers) > 0 {
 		c.waitForSubCtx(ctx)
+		c.rejectPartialRequests(subs...)
 		c.LogWarn(ctx, "Subscriptions left active after OnShutdown",
 			"subs", strings.Join(leftovers, ","),
 		)
@@ -319,13 +342,11 @@ func (c *Connector) Unsubscribe(name string) error {
 	if !ok {
 		return errors.New("unknown subscription name '%s'", name)
 	}
-	if err != nil {
-		return errors.Trace(err)
-	}
 	if c.isPhase(startedUp) {
 		c.waitForSub()
 	}
-	return nil
+	c.rejectPartialRequests(s)
+	return errors.Trace(err)
 }
 
 // onRequest handles an incoming request delivered by an activation of the subscription. It acks it, then calls the
@@ -385,13 +406,21 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 	// Create the reassembly entry synchronously before the ack so fragments 2..N don't race it
 	index, fragmentMax := frame.Of(msg.Request).Fragment()
 	if fragmentMax > 1 && index == 1 {
-		if !c.admitFirstFragment(msg.Request) {
+		if !c.admitFirstFragment(msg.Request, s) {
 			// A duplicate first fragment, which a well-behaved sender never emits.
 			// An error would fail the transfer, so tolerate.
 			c.LogWarn(c.Lifetime(), "Duplicate first fragment",
 				"msg", frame.Of(msg.Request).MessageID(),
 				"from", frame.Of(msg.Request).FromHost(),
 			)
+			return
+		}
+		c.subsLock.Lock()
+		off := len(s.Subs) == 0
+		c.subsLock.Unlock()
+		if off {
+			// The subscription was taken off while this fragment was on its way, so the others cannot arrive
+			c.rejectPartialRequests(s)
 			return
 		}
 	}
@@ -530,7 +559,7 @@ func (c *Connector) subjectsOfSub(s *sub.Subscription) []string {
 // those it leaves active are taken off by deactivateLeftoverSubs after OnShutdown returns.
 func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 	var lastErr error
-	deactivated := false
+	var deactivated []*sub.Subscription
 	c.subsLock.Lock()
 	c.subsActivated = false
 	for _, s := range c.subs.Values() {
@@ -541,11 +570,12 @@ func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 		if err != nil {
 			lastErr = errors.Trace(err)
 		}
-		deactivated = true
+		deactivated = append(deactivated, s)
 	}
 	c.subsLock.Unlock()
-	if deactivated {
+	if len(deactivated) > 0 {
 		c.waitForSubCtx(ctx)
+		c.rejectPartialRequests(deactivated...)
 	}
 	return lastErr // No trace
 }
@@ -683,6 +713,9 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	if s.Manual {
 		root = c.Lifetime()
 	}
+	stopping := func() bool {
+		return root.Err() != nil || s.Stopped.Err() != nil
+	}
 	ctx := root
 	handlerStartTime := time.Now()
 
@@ -766,6 +799,9 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	// Prepare the context with a timeout set to the time budget reduced by a network hop
 	ctx = frame.ContextWithClonedFrameOf(ctx, httpReq.Header)
 	ctx, cancel := context.WithTimeout(ctx, budget-c.networkRoundtrip)
+	if s.Manual {
+		defer context.AfterFunc(s.Stopped, cancel)()
+	}
 	httpReq = httpReq.WithContext(ctx)
 	httpReq.Header = frame.Of(ctx).Header()
 
@@ -790,7 +826,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	}
 
 	// A request that reaches its handler after the shutdown drain ended must not run during OnShutdown
-	if handlerErr == nil && root.Err() != nil {
+	if handlerErr == nil && stopping() {
 		handlerErr = errors.New("shutting down", http.StatusServiceUnavailable)
 	}
 
@@ -806,7 +842,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	responseCode := httpRecorder.StatusCode()
 
 	if handlerErr != nil {
-		shutDown := root.Err() != nil && errors.Is(handlerErr, context.Canceled)
+		shutDown := stopping() && errors.Is(handlerErr, context.Canceled)
 		copiedErr := *errors.Convert(handlerErr) // Handlers can return one error to many requests at once
 		convertedErr := &copiedErr
 		handlerErr = convertedErr

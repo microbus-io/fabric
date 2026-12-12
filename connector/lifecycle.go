@@ -329,7 +329,7 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 	// Drain what runs on the runtime context: the requests on the automatic subscriptions, the ticker invocations
 	// and the goroutines launched with Go. Then cancel it, and give what still runs a moment to observe the
 	// cancellation, so that none of it overlaps OnShutdown.
-	runtimeSoftDrain, runtimeHardDrain := c.runtimeDrainBudgets(ctx)
+	runtimeSoftDrain, runtimeHardDrain := c.requestDrainBudgets(ctx)
 	drainOps(ctx, time.Now().Add(runtimeSoftDrain), c.runtimeOps.Load)
 	c.runtimeCancel()
 	// Even when the first drain found nothing, a launch counted just before the cancellation may still be running
@@ -488,9 +488,10 @@ func drainOps(ctx context.Context, deadline time.Time, count func() int32) (undr
 	return count()
 }
 
-// runtimeDrainBudgets returns how long shutdown waits for the runtime context's work before and after it cancels the
-// context: a half and an eighth of what remains past teardownBudget, capped at 4s and 1s.
-func (c *Connector) runtimeDrainBudgets(ctx context.Context) (soft, hard time.Duration) {
+// requestDrainBudgets returns how long shutdown waits for requests in flight, and for the other work on the runtime
+// context, before and after it cancels them: a half and an eighth of what remains past teardownBudget, capped at 4s
+// and 1s.
+func (c *Connector) requestDrainBudgets(ctx context.Context) (soft, hard time.Duration) {
 	const (
 		maxSoftDrain = 4 * time.Second
 		maxHardDrain = time.Second

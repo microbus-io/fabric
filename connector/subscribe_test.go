@@ -2511,6 +2511,219 @@ func TestConnector_SharedErrorNotModified(t *testing.T) {
 	wg.Wait()
 }
 
+// TestConnector_DeactivationDuringShutdownLeavesTime pins that DeactivateSubscription called from OnShutdown cancels
+// the requests that do not complete, rather than spend the whole budget waiting for them.
+func TestConnector_DeactivationDuringShutdownLeavesTime(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	entered := make(chan bool, 1)
+	con := New("deactivation.during.shutdown.connector")
+	err := con.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- true
+			return con.Sleep(r.Context(), time.Minute)
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+		sub.Manual(),
+		sub.TimeBudget(time.Minute),
+	)
+	assert.NoError(err)
+	err = con.Subscribe("Other",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return r.Context().Err()
+		},
+		sub.At("GET", "other"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	var otherErr, deactivationErr, ctxErr error
+	con.SetOnShutdown(func(ctx context.Context) error {
+		deactivationErr = con.DeactivateSubscription(ctx, "Slow")
+		ctxErr = ctx.Err()
+		_, otherErr = con.GET(ctx, "https://deactivation.during.shutdown.connector/other")
+		return con.DeactivateSubscription(ctx, "Other")
+	})
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	err = con.ActivateSubscription("Slow", "Other")
+	assert.NoError(err)
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.Request(ctx, pub.GET("https://deactivation.during.shutdown.connector/slow"), pub.Timeout(time.Minute))
+		called <- err
+	}()
+	<-entered
+
+	// A budget that leaves the drains 2 seconds, of which the requests get half
+	shutdownCtx, cancel := context.WithTimeout(ctx, teardownBudget+2*time.Second)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+	assert.NoError(deactivationErr)
+	assert.NoError(ctxErr)
+	assert.NoError(otherErr) // Another subscription is not affected
+	if err = <-called; assert.Error(err) {
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	}
+}
+
+// TestConnector_DeactivationWaitsWhileRunning pins that DeactivateSubscription does not cancel requests while the
+// microservice is running.
+func TestConnector_DeactivationWaitsWhileRunning(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	entered := make(chan bool, 1)
+	con := New("deactivation.waits.while.running.connector")
+	err := con.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- true
+			return con.Sleep(r.Context(), time.Second)
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	err = con.ActivateSubscription("Slow")
+	assert.NoError(err)
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.GET(ctx, "https://deactivation.waits.while.running.connector/slow")
+		called <- err
+	}()
+	<-entered
+
+	// As short a budget as would have the request cancelled during shutdown
+	shortCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	err = con.DeactivateSubscription(shortCtx, "Slow")
+	assert.Error(err)
+	assert.NoError(<-called)
+}
+
+// TestConnector_PartialRequestRejected pins that the sender of a request whose fragments are still arriving is told at
+// once when the subscription goes off the bus, rather than wait out its time budget, and that the handler never runs.
+func TestConnector_PartialRequestRejected(t *testing.T) {
+	t.Parallel()
+
+	for name, takeOff := range map[string]func(ctx context.Context, con *Connector) error{
+		"deactivate":  func(ctx context.Context, con *Connector) error { return con.DeactivateSubscription(ctx, "Big") },
+		"unsubscribe": func(ctx context.Context, con *Connector) error { return con.Unsubscribe("Big") },
+		"shutdown":    func(ctx context.Context, con *Connector) error { return con.deactivateAutoSubs(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			ctx := t.Context()
+
+			var calls atomic.Int32
+			con := New(name + ".partial.request.rejected.connector")
+			err := con.Subscribe("Big",
+				func(w http.ResponseWriter, r *http.Request) error {
+					calls.Add(1)
+					return nil
+				},
+				sub.At("POST", "big"),
+				sub.Web(),
+			)
+			assert.NoError(err)
+			err = con.Startup(ctx)
+			assert.NoError(err)
+			defer con.Shutdown(ctx)
+			client := New(name + ".partial.request.rejected.client")
+			err = client.Startup(ctx)
+			assert.NoError(err)
+			defer client.Shutdown(ctx)
+
+			// The first fragment arrives, and the client is held up before it sends the second
+			client.maxFragmentSize = 1024
+			client.seams.Break(checkpointAwaitingResponses)
+			defer client.seams.Resume(checkpointAwaitingResponses)
+			called := make(chan error, 1)
+			go func() {
+				_, err := client.Request(ctx,
+					pub.POST("https://"+name+".partial.request.rejected.connector/big"),
+					pub.Body(bytes.Repeat([]byte("x"), 4096)),
+					pub.Timeout(20*time.Second),
+				)
+				called <- err
+			}()
+			for range 500 {
+				if con.requestDefrags.len() == 1 {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			assert.Equal(1, con.requestDefrags.len())
+			err = takeOff(ctx, con)
+			assert.NoError(err)
+			assert.Zero(con.requestDefrags.len())
+			client.seams.Resume(checkpointAwaitingResponses)
+			select {
+			case err = <-called:
+				if assert.Error(err) {
+					assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+				}
+			case <-time.After(10 * time.Second):
+				assert.True(false, "still waiting")
+			}
+			assert.Zero(calls.Load())
+		})
+	}
+}
+
+// TestConnector_PartialRequestOvertaken pins that a first fragment that the transport dispatched before the
+// subscription was taken off is rejected, since the other fragments cannot arrive.
+func TestConnector_PartialRequestOvertaken(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("partial.request.overtaken.connector")
+	err := con.Subscribe("Big",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("POST", "big"),
+		sub.Web(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	con.maxFragmentSize = 1024
+
+	con.seams.Break(checkpointBeforeRequestCounted("Big"))
+	defer con.seams.Resume(checkpointBeforeRequestCounted("Big"))
+	called := make(chan error, 1)
+	go func() {
+		_, err := con.Request(ctx,
+			pub.POST("https://partial.request.overtaken.connector/big"),
+			pub.Body(bytes.Repeat([]byte("x"), 4096)),
+			pub.Timeout(5*time.Second),
+		)
+		called <- err
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointBeforeRequestCounted("Big"), 5*time.Second))
+	err = con.Unsubscribe("Big")
+	assert.NoError(err)
+	con.seams.Resume(checkpointBeforeRequestCounted("Big"))
+
+	// The sender hears of it, or has given up on an ack, rather than run out of time
+	if err = <-called; assert.Error(err) {
+		assert.NotEqual(http.StatusRequestTimeout, errors.StatusCode(err))
+	}
+	assert.Zero(con.requestDefrags.len())
+}
+
 func TestConnector_DeliveryAfterDeactivationIsDropped(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

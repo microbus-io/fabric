@@ -891,7 +891,8 @@ signature, as in step 19. Code that held the method as a `func(string) error` ho
 
 Manual subscriptions that `OnShutdown` leaves active are now taken off when it returns, and their names logged as a
 warning. Tell the user that a microservice should take its manual subscriptions off in `OnShutdown` with
-`DeactivateSubscription`, before it releases what they use.
+`DeactivateSubscription`, before it releases what they use. During the shutdown, the requests in flight on them have up
+to 4 seconds to complete before they are cancelled.
 
 ### 22. Adapt to the New Shutdown Order (Grep-Guided)
 
