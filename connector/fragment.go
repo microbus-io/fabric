@@ -36,7 +36,7 @@ func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription) (ad
 	d := httpx.NewDefragRequest()
 	deadline := time.Now().Add(frame.Of(r).TimeBudget())
 	origin := r.Header.Clone() // Handling the fragment changes its headers
-	return c.requestDefrags.admitOwned(key, d, deadline, s, func(err error) {
+	return c.requestDefrags.admit(key, d, deadline, s, func(err error) {
 		err = c.rejectRequest(&transport.Msg{Request: &http.Request{Header: origin}}, s, err)
 		if err != nil {
 			c.LogError(c.Lifetime(), "Rejecting request", "error", errors.Trace(err))
@@ -107,7 +107,11 @@ func (c *Connector) defragResponse(r *http.Response) (integrated *http.Response,
 	if index == 1 {
 		d := httpx.NewDefragResponse()
 		deadline := time.Now().Add(c.maxTimeBudget)
-		if !c.responseDefrags.admit(key, d, deadline) {
+		origin := r.Header.Clone()
+		admitted := c.responseDefrags.admit(key, d, deadline, nil, func(err error) {
+			c.deliverResponseError(origin, err)
+		})
+		if !admitted {
 			return nil, nil
 		}
 		return c.addResponseFragment(key, d, r)
@@ -125,13 +129,17 @@ func (c *Connector) defragResponse(r *http.Response) (integrated *http.Response,
 func (c *Connector) addResponseFragment(key string, d *httpx.DefragResponse, r *http.Response) (integrated *http.Response, err error) {
 	final, err := d.Add(r)
 	if err != nil {
-		c.responseDefrags.remove(key)
-		return nil, errors.Trace(err)
+		err = errors.Trace(err)
+		c.responseDefrags.fail(key, err)
+		return nil, err // No trace
 	}
 	if !final {
 		return nil, nil
 	}
-	c.responseDefrags.remove(key)
+	if !c.responseDefrags.remove(key) {
+		// The caller was already told that the response failed
+		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+	}
 	integrated, err = d.Integrated()
 	return integrated, errors.Trace(err)
 }

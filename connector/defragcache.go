@@ -17,9 +17,11 @@ limitations under the License.
 package connector
 
 import (
+	"net/http"
 	"sync"
 	"time"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -34,7 +36,7 @@ type defragEntry[T defraggable] struct {
 	defragger T
 	deadline  time.Time
 	owner     *sub.Subscription // the subscription that a request arrives on, nil for a response
-	reject    func(err error)   // answers the sender of a request with an error
+	reject    func(err error)   // tells the sender of a request, or the caller awaiting a response, of an error
 }
 
 // defragCache holds in-progress fragment reassemblies keyed by fromID|msgID. Entries are created only by
@@ -92,14 +94,9 @@ func (dc *defragCache[T]) len() int {
 }
 
 // admit registers a new transfer under key, carrying the lifetime deadline, and lazily starts the sweeper. It
-// returns false if an entry already exists for the key.
-func (dc *defragCache[T]) admit(key string, d T, deadline time.Time) (admitted bool) {
-	return dc.admitOwned(key, d, deadline, nil, nil)
-}
-
-// admitOwned admits the transfer of a request that arrives on the owner subscription. rejectOwned calls reject if the
-// subscription goes off the bus before the request arrived in full.
-func (dc *defragCache[T]) admitOwned(key string, d T, deadline time.Time, owner *sub.Subscription, reject func(err error)) (admitted bool) {
+// returns false if an entry already exists for the key. reject is called, at most once, if the transfer is dropped
+// before it completes: by the sweeper, by fail, or by rejectOwned if a request's subscription goes off the bus.
+func (dc *defragCache[T]) admit(key string, d T, deadline time.Time, owner *sub.Subscription, reject func(err error)) (admitted bool) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	if _, exists := dc.entries[key]; exists {
@@ -137,8 +134,8 @@ func (dc *defragCache[T]) sweepLoop(done chan struct{}, interval time.Duration) 
 		case <-ticker.C:
 		case <-dc.sweeperStop:
 		}
+		dc.sweep(time.Now(), interval)
 		dc.mu.Lock()
-		dc.sweepLocked(time.Now(), dc.inactivity)
 		if len(dc.entries) == 0 || dc.stopping {
 			if dc.sweeperDone == done {
 				dc.sweeperDone = nil
@@ -173,6 +170,17 @@ func (dc *defragCache[T]) remove(key string) (removed bool) {
 	return removed
 }
 
+// fail drops a transfer that cannot complete, and rejects it with err.
+func (dc *defragCache[T]) fail(key string, err error) {
+	dc.mu.Lock()
+	entry, ok := dc.entries[key]
+	delete(dc.entries, key)
+	dc.mu.Unlock()
+	if ok {
+		entry.reject(err)
+	}
+}
+
 // rejectOwned drops the transfers of the requests that arrive on a subscription, and answers their senders with err.
 func (dc *defragCache[T]) rejectOwned(owner *sub.Subscription, err error) {
 	var rejects []func(err error)
@@ -189,20 +197,20 @@ func (dc *defragCache[T]) rejectOwned(owner *sub.Subscription, err error) {
 	}
 }
 
-// sweep drops transfers that have stalled (no fragment within inactivity) or outlived their deadline. Exposed for
-// tests to drive expiry deterministically; the sweeper goroutine uses sweepLocked with the configured timing.
+// sweep drops and rejects transfers that have stalled (no fragment within inactivity) or outlived their deadline. The
+// sweeper goroutine calls it with the configured timing, and tests to drive expiry deterministically.
 func (dc *defragCache[T]) sweep(now time.Time, inactivity time.Duration) {
+	var rejects []func(err error)
 	dc.mu.Lock()
-	defer dc.mu.Unlock()
-	dc.sweepLocked(now, inactivity)
-}
-
-// sweepLocked performs one sweep pass. Caller holds mu.
-func (dc *defragCache[T]) sweepLocked(now time.Time, inactivity time.Duration) {
 	for key, entry := range dc.entries {
 		if entry.defragger.LastActivity() > inactivity || now.After(entry.deadline) {
+			rejects = append(rejects, entry.reject)
 			delete(dc.entries, key)
 		}
+	}
+	dc.mu.Unlock()
+	for _, reject := range rejects {
+		reject(errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]"))
 	}
 }
 

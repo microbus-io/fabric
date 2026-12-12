@@ -334,7 +334,8 @@ errors it raises with a fault code (`errors.FaultCode`):
   `context.DeadlineExceeded`, once the deadline of the request's context has passed, and has the default status. The key
   stores raise it too, when the context is done while a request waits for keys.
 - `loop_detected`, the `508` of a call depth overflow.
-- `transfer_expired`, the `408` of a fragment that finds no transfer to join, of a request or of a response.
+- `transfer_expired`, the `408` of a request or a response whose fragments stopped arriving, and of a fragment that
+  finds no transfer to join.
 
 The fault code survives wrapping and the bus, so it says what failed wherever the error arrives, but not where. The
 hop says where (`errors.Hop`). It counts the replies that carried the error back to a caller: `decodeResponseError`
@@ -531,8 +532,8 @@ to find the longest common prefix between the caller's locality and the responde
 `localResponder` LRU keyed by canonical URL (sans query). Subsequent unicasts wrap the cached prefix in slot form and
 inject it as a single hostname segment before publishing (e.g. `https://example.com/foo` becomes
 `https://loc-us-west.example.com/foo`). If a locality-prefixed request times out waiting for an ack (the slot has no
-responders), `Publish` falls back to the original URL once and clears the cache entry. Over a few requests the publisher
-converges on the most specific slot whose subscribers actually answer.
+responders), `Publish` falls back to the original URL once, within what is left of the request's timeout, and clears the
+cache entry. Over a few requests the publisher converges on the most specific slot whose subscribers actually answer.
 
 Only an ack timeout of the request itself triggers the fallback. A `404` returned by a handler is the handler's
 answer, and retrying it would run the handler a second time, repeating whatever it did. `Publish` recognizes the ack
@@ -744,6 +745,11 @@ sweeper on inactivity. One invariant carries the design:
 (`admitFirstFragment`), *not* in the handler goroutine. Request handlers run concurrently, so creating the entry
 in the handler would let consecutive fragments lookup race ahead of fragment 1's create.
 A fragment with index >1 that finds no entry is rejected `408` rather than starting a fresh assembly.
+
+A transfer that is dropped before it completes is rejected at once (`defragEntry.reject`), rather than by the next
+fragment, which may never arrive. The sender of a request gets an error reply, and the request that awaits a response
+gets the error in its inbox, as if the responder had sent it (`deliverResponseError`). Either would otherwise wait out
+its time budget.
 
 A request that is still arriving when its subscription goes off the bus cannot arrive in full, since its other fragments
 are addressed to that subscription. Its sender was acked and would wait out its whole time budget, so

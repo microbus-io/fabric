@@ -2781,6 +2781,41 @@ func TestConnector_LocalityRetryBody(t *testing.T) {
 	}
 }
 
+// TestConnector_LocalityRetryTimeout pins that the retry of a localized request gets what is left of its timeout.
+func TestConnector_LocalityRetryTimeout(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	alpha := New("alpha.locality.retry.timeout.connector")
+	alpha.SetLocality("az1.dc2.west.us")
+	beta := New("beta.locality.retry.timeout.connector")
+	beta.SetLocality("az2.dc2.west.us")
+	var budget time.Duration
+	beta.Subscribe("Budget",
+		func(w http.ResponseWriter, r *http.Request) error {
+			budget = frame.Of(r).TimeBudget()
+			return nil
+		},
+		sub.At("GET", "budget"),
+		sub.Web(),
+	)
+	err := alpha.Startup(ctx)
+	assert.NoError(err)
+	defer alpha.Shutdown(ctx)
+	err = beta.Startup(ctx)
+	assert.NoError(err)
+	defer beta.Shutdown(ctx)
+
+	// No one responds in the cached locality, so the first attempt takes an ack timeout
+	const url = "https://beta.locality.retry.timeout.connector/budget"
+	alpha.ackTimeout = 500 * time.Millisecond
+	alpha.localResponder.Store(url, "us-west-dc2-az1")
+	_, err = alpha.Request(ctx, pub.GET(url), pub.Timeout(5*time.Second))
+	assert.NoError(err)
+	assert.True(budget > 0 && budget <= 4500*time.Millisecond, "budget of %v", budget)
+}
+
 func TestConnector_LocalityNoRetryOnHandlerNotFound(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

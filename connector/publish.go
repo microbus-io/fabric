@@ -152,6 +152,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	}
 
 	// Make the request
+	startTime := time.Now()
 	queue := c.makeRequest(ctx, req)
 
 	// Locality-aware routing
@@ -170,6 +171,12 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 			lastKnownLocality = ""
 			req.URL = origURL
 			req.Body = retryBody
+			if req.Timeout > 0 {
+				// The first attempt spent part of it
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, startTime.Add(req.Timeout))
+				defer cancel()
+			}
 			queue = c.makeRequest(ctx, req)
 			res, _ = firstResponse(queue).Get()
 		}
@@ -651,6 +658,30 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		// Return the single response after it was received
 		awaitResponses()
 		return pub.NewSoloResponseQueue(soloResponse)
+	}
+}
+
+// deliverResponseError delivers an error in place of a response that cannot be assembled from its fragments, to the
+// request that awaits it. The header is that of one of the fragments, which names the request and the responder.
+func (c *Connector) deliverResponseError(header http.Header, err error) {
+	body, err := json.Marshal(struct {
+		Err error `json:"err"`
+	}{
+		Err: errors.Convert(err),
+	})
+	if err != nil {
+		c.LogError(c.Lifetime(), "Encoding error", "error", errors.Trace(err))
+		return
+	}
+	res := &http.Response{
+		StatusCode: http.StatusInternalServerError, // The caller reads the status from the error
+		Header:     header,
+		Body:       httpx.NewBodyReader(body),
+	}
+	frame.Of(res).SetOpCode(frame.OpCodeError)
+	box, ok := c.reqs.Load(frame.Of(res).MessageID())
+	if ok {
+		box.Push(res)
 	}
 }
 

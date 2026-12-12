@@ -17,6 +17,7 @@ limitations under the License.
 package connector
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -30,6 +31,8 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/transport"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
@@ -577,4 +580,91 @@ func TestConnector_FragMulticastExpiredTransfer(t *testing.T) {
 	assert.Equal(1, okCount)
 	assert.Equal(1, errCount)
 	assert.True(time.Since(t0) < 4*time.Second)
+}
+
+// TestConnector_PartialResponseFails pins that the caller of a request is told at once when the fragments of its
+// response cannot be assembled, rather than wait out its time budget.
+func TestConnector_PartialResponseFails(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		fragments []int
+		sweep     bool
+		status    int
+		fault     string
+	}{
+		{"stalled", []int{1, 2}, true, http.StatusRequestTimeout, "transfer_expired"},
+		{"duplicate", []int{1, 2, 2}, false, http.StatusBadRequest, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			ctx := t.Context()
+
+			serverHost := tc.name + ".partial.response.fails.server"
+			server := New(serverHost)
+			msgIDs := make(chan string, 1)
+			release := make(chan bool)
+			server.Subscribe("Big",
+				func(w http.ResponseWriter, r *http.Request) error {
+					msgIDs <- frame.Of(r).MessageID()
+					<-release
+					return nil
+				},
+				sub.At("GET", "big"),
+				sub.Web(),
+			)
+			err := server.Startup(ctx)
+			assert.NoError(err)
+			defer server.Shutdown(ctx)
+			defer close(release)
+			client := New(tc.name + ".partial.response.fails.client")
+			err = client.Startup(ctx)
+			assert.NoError(err)
+			defer client.Shutdown(ctx)
+
+			called := make(chan error, 1)
+			go func() {
+				_, err := client.Request(ctx, pub.GET("https://"+serverHost+"/big"), pub.Timeout(time.Minute))
+				called <- err
+			}()
+			msgID := <-msgIDs
+
+			// Some of the fragments of the response arrive
+			rec := httpx.NewResponseRecorder()
+			rec.Write(bytes.Repeat([]byte("x"), 3*1024))
+			res := rec.Result()
+			frame.Of(res).SetMessageID(msgID)
+			frame.Of(res).SetFromHost(serverHost)
+			frame.Of(res).SetFromID(server.ID())
+			frame.Of(res).SetOpCode(frame.OpCodeResponse)
+			fragger, err := httpx.NewFragResponse(res, 1024)
+			assert.NoError(err)
+			for _, index := range tc.fragments {
+				fragment, err := fragger.Fragment(index)
+				assert.NoError(err)
+				client.onResponse(&transport.Msg{
+					Subject:  subjectOfResponse(client.plane, serverHost, client.hostname, client.id),
+					Response: fragment,
+				})
+			}
+			if tc.sweep {
+				assert.Equal(1, client.responseDefrags.len())
+				client.responseDefrags.sweep(time.Now().Add(time.Hour), 0)
+			}
+			select {
+			case err = <-called:
+				if assert.Error(err) {
+					assert.Expect(
+						errors.StatusCode(err), tc.status,
+						errors.FaultCode(err), tc.fault,
+					)
+				}
+			case <-time.After(5 * time.Second):
+				assert.True(false, "still waiting")
+			}
+			assert.Zero(client.responseDefrags.len())
+		})
+	}
 }
