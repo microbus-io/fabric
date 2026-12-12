@@ -214,6 +214,18 @@ field names match regardless of case. The later key in sort order wins, as the l
 the same two names. Map keys are case-sensitive, so only the target could tell the two cases apart, and the body
 accepts them.
 
+### `EncodeDeepObject` writes what `DecodeDeepObject` reads back
+
+The generated clients send the arguments of a function in the query when its method has no body, and those beside an
+`httpRequestBody`. `EncodeDeepObject` takes them from their JSON, so that a type's own marshaling applies, and reads
+the numbers of that JSON as `json.Number`: a `float64` holds integers exactly only up to 2^53, so a 64-bit ID would
+arrive as another ID, with no error.
+
+A list is written by index, the one form that also holds a list of structs. An element that has no arguments of its own,
+such as a struct whose fields are all omitted as zero, is written as `{}` or `[]`, since the decoder refuses a list with
+a gap. Not as `null`, which would give a list of pointers a nil element. Elsewhere, an empty list, map or struct is left
+out, and a field that tells it from nil gets nil.
+
 ### Sequential integer keys index a slice, and make an empty interface a slice
 
 The target decides what a segment means: a struct field name, a map key, or a slice index. `m[0]=x` sets the key

@@ -17,6 +17,7 @@ limitations under the License.
 package httpx
 
 import (
+	"bytes"
 	"cmp"
 	"encoding"
 	"encoding/json"
@@ -30,18 +31,24 @@ import (
 	"unicode/utf8"
 
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// EncodeDeepObject encodes an object into string representation with bracketed nested fields names.
-// For example, color[R]=100&color[G]=200&color[B]=150 .
+/*
+EncodeDeepObject encodes an object into string representation with bracketed nested fields names.
+For example, color[R]=100&color[G]=200&color[B]=150 . The elements of a list are named by their index, as in
+tags[0]=a&tags[1]=b .
+
+An empty list, map or struct is left out, unless it is an element of a list.
+*/
 func EncodeDeepObject(obj any) (url.Values, error) {
 	buf, err := json.Marshal(obj)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	var m map[string]any
-	err = json.Unmarshal(buf, &m)
+	decoder := json.NewDecoder(bytes.NewReader(buf))
+	decoder.UseNumber() // A float64 does not hold every int64
+	err = decoder.Decode(&m)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -50,46 +57,40 @@ func EncodeDeepObject(obj any) (url.Values, error) {
 	return result, nil
 }
 
+// encodeOne sets the arguments of a value decoded from JSON.
 func encodeOne(prefix string, obj any, values url.Values) {
-	var val string
-	switch fieldObj := obj.(type) {
+	switch v := obj.(type) {
 	case map[string]any:
-		for k, v := range fieldObj {
+		for k, child := range v {
 			if prefix == "" {
-				encodeOne(k, v, values)
+				encodeOne(k, child, values)
 			} else {
-				encodeOne(prefix+"["+k+"]", v, values)
+				encodeOne(prefix+"["+k+"]", child, values)
 			}
 		}
-		return
+	case []any:
+		for i, child := range v {
+			name := prefix + "[" + strconv.Itoa(i) + "]"
+			before := len(values)
+			encodeOne(name, child, values)
+			if len(values) == before {
+				// The decoder refuses a list with a gap, so an empty element is written as a JSON literal
+				if _, ok := child.([]any); ok {
+					values.Set(name, "[]")
+				} else {
+					values.Set(name, "{}")
+				}
+			}
+		}
 	case string:
-		val = fieldObj
+		values.Set(prefix, v)
+	case json.Number:
+		values.Set(prefix, v.String())
 	case bool:
-		val = strconv.FormatBool(fieldObj)
-	case int64:
-		val = strconv.FormatInt(fieldObj, 10)
-	case int:
-		val = strconv.FormatInt(int64(fieldObj), 10)
-	case float64:
-		if fieldObj == float64(int64(fieldObj)) {
-			val = strconv.FormatInt(int64(fieldObj), 10)
-		} else {
-			val = strconv.FormatFloat(fieldObj, 'g', -1, 64)
-		}
-	case float32:
-		if float64(fieldObj) == float64(int64(fieldObj)) {
-			val = strconv.FormatInt(int64(fieldObj), 10)
-		} else {
-			val = strconv.FormatFloat(float64(fieldObj), 'g', -1, 64)
-		}
-	default:
-		if obj == nil {
-			val = "null"
-		} else {
-			val = utils.AnyToString(fieldObj)
-		}
+		values.Set(prefix, strconv.FormatBool(v))
+	case nil:
+		values.Set(prefix, "null")
 	}
-	values.Set(prefix, val)
 }
 
 // maxDeepNesting is the most segments that the name of an argument may have.
@@ -501,8 +502,7 @@ func appendDeepLevel(buf []byte, entries []deepEntry, pos int) []byte {
 	return append(buf, '}')
 }
 
-// appendDeepValue writes a leaf value: a true, false, null or number value as a JSON literal, and any other value as
-// a JSON string.
+// appendDeepValue writes a leaf value: one that can be a JSON literal as it is, and any other value as a JSON string.
 func appendDeepValue(buf []byte, e *deepEntry) []byte {
 	if e.val == "null" || isDeepLiteral(e.val) {
 		return append(buf, e.val...)
@@ -510,9 +510,9 @@ func appendDeepValue(buf []byte, e *deepEntry) []byte {
 	return appendJSONString(buf, e.val)
 }
 
-// isDeepLiteral reports whether v can be written as a JSON true, false or number.
+// isDeepLiteral reports whether v can be written as a JSON true, false, number, empty object or empty array.
 func isDeepLiteral(v string) bool {
-	return v == "true" || v == "false" || isJSONNumber(v)
+	return v == "true" || v == "false" || v == "{}" || v == "[]" || isJSONNumber(v)
 }
 
 var (

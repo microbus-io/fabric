@@ -20,10 +20,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
@@ -262,6 +264,81 @@ func TestHttpx_InputPayloadQueryRoundTrip(t *testing.T) {
 	if assert.NoError(err) {
 		assert.Equal(sent, received)
 	}
+}
+
+func TestHttpx_InputPayloadRoundTripKinds(t *testing.T) {
+	t.Parallel()
+
+	type Point struct {
+		X int `json:"x,omitzero"`
+		Y int `json:"y,omitzero"`
+	}
+	type In struct {
+		HTTPRequestBody string `json:"-"`
+
+		ID      int64            `json:"id,omitzero"`
+		Max     uint64           `json:"max,omitzero"`
+		Ratio   float64          `json:"ratio,omitzero"`
+		Wait    time.Duration    `json:"wait,omitzero"`
+		At      time.Time        `json:"at,omitzero"`
+		Raw     []byte           `json:"raw,omitzero"`
+		Tags    []string         `json:"tags,omitzero"`
+		IDs     []int64          `json:"ids,omitzero"`
+		Points  []Point          `json:"points,omitzero"`
+		PPoints []*Point         `json:"ppoints,omitzero"`
+		Grid    [][]int          `json:"grid,omitzero"`
+		Pair    [2]int           `json:"pair,omitzero"`
+		ByName  map[string]Point `json:"byName,omitzero"`
+		Lists   map[string][]int `json:"lists,omitzero"`
+		Any     any              `json:"any,omitzero"`
+	}
+	tests := map[string]In{
+		"int64_past_2^53": {ID: 9007199254740993},
+		"min_int64":       {ID: math.MinInt64},
+		"max_uint64":      {Max: math.MaxUint64},
+		"duration":        {Wait: 9007199254740993},
+		"floats":          {Ratio: 1.5e300},
+		"whole_float":     {Ratio: 1e30},
+		"time":            {At: time.Date(2001, 10, 1, 12, 0, 0, 5, time.UTC)},
+		"bytes":           {Raw: []byte{0, 1, 255}},
+		"strings":         {Tags: []string{"a", "", "b,c", "d&e=[f]", "42", "true"}},
+		"twelve":          {IDs: []int64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9007199254740993}},
+		"structs":         {Points: []Point{{X: 1, Y: 2}, {Y: 3}}},
+		"zero_structs":    {Points: []Point{{}, {X: 1}, {}}},
+		"pointers":        {PPoints: []*Point{{}, nil, {X: 1}}},
+		"lists_of_lists":  {Grid: [][]int{{}, {1, 2}, nil, {3}}},
+		"array":           {Pair: [2]int{0, 7}},
+		"map_of_structs":  {ByName: map[string]Point{"a": {X: 1}, "0": {Y: 2}}},
+		"map_of_lists":    {Lists: map[string][]int{"a": {1, 2}}},
+		"any_list":        {Any: []any{"a", map[string]any{"b": []any{true, nil}}, map[string]any{}, []any{}}},
+	}
+	for name, sent := range tests {
+		// The arguments travel in the query of a GET, and beside the body of a POST
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			t.Run(name+"/"+method, func(t *testing.T) {
+				assert := testarossa.For(t)
+
+				query, _, err := WriteInputPayload(method, &sent)
+				if !assert.NoError(err) {
+					return
+				}
+				r := httptest.NewRequest(method, "/path?"+query.Encode(), nil)
+				var received In
+				err = ReadInputPayload(r, "/path", &received)
+				if assert.NoError(err) {
+					assert.Equal(sent, received)
+				}
+			})
+		}
+	}
+
+	t.Run("empty_left_out", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		query, _, err := WriteInputPayload(http.MethodGet, &In{Tags: []string{}, ByName: map[string]Point{}})
+		assert.NoError(err)
+		assert.Equal(0, len(query))
+	})
 }
 
 func TestHttpx_ParseRequestBodyEmptyJSON(t *testing.T) {
