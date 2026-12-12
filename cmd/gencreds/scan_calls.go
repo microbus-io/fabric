@@ -243,7 +243,8 @@ type rawRequest struct {
 }
 
 // scanRawRequests walks every non-test .go file at the service root and
-// returns the requests that its svc.Request / svc.Publish calls can send.
+// returns the requests that its svc.Request / svc.Publish calls, and
+// svc.GET / svc.POST, can send.
 // It returns a warning for each call with options that are out of sight,
 // which can send any request.
 func scanRawRequests(dir string) (reqs []rawRequest, warnings []string, err error) {
@@ -277,10 +278,22 @@ func scanRawRequests(dir string) (reqs []rawRequest, warnings []string, err erro
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || (sel.Sel.Name != "Request" && sel.Sel.Name != "Publish") || len(call.Args) == 0 {
+				if !ok || len(call.Args) == 0 {
 					return true
 				}
 				opts := pubOptions{}
+				// The connector's shorthands for a request, GET(ctx, url) and POST(ctx, url, body)
+				isGET := sel.Sel.Name == "GET" && len(call.Args) == 2
+				isPOST := sel.Sel.Name == "POST" && len(call.Args) == 3
+				if (isGET || isPOST) && isOwnMethod(sel.X, fn) {
+					opts.setMethod(sel.Sel.Name)
+					opts.setURL(stringArg(call, 1))
+					reqs = append(reqs, opts.requests()...)
+					return true
+				}
+				if sel.Sel.Name != "Request" && sel.Sel.Name != "Publish" {
+					return true
+				}
 				for _, arg := range call.Args[1:] {
 					opts.add(arg, vars, pubAlias)
 				}

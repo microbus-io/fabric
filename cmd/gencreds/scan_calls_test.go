@@ -199,6 +199,9 @@ func TestScanService_RawRequests(t *testing.T) {
 		warnings int
 	}{
 		{fn + "{ svc.Request(ctx, pub.GET(\"https://a.host/x\"), pub.Body(u)) }", []string{a}, 0},
+		{fn + "{ svc.GET(ctx, \"https://a.host/x\"); svc.Connector.POST(ctx, \"https://b.host:444/y\", u) }", []string{a, b}, 0},
+		{fn + "{ svc.GET(ctx, u) }", []string{"PUB safe.*.svc_example.*.*.GET.>"}, 0},
+		{fn + "{ other.GET(ctx, \"https://a.host/x\") }", nil, 0},
 		{fn + "{ svc.Request(ctx, pub.GET(\"https://\" + u)) }", []string{"PUB safe.*.svc_example.*.*.GET.>"}, 0},
 		{fn + "{ svc.Request(ctx, pub.Options(pub.Method(\"GET\"), pub.URL(\"https://a.host/x\"))) }", []string{a}, 0},
 		{fn + "{ var opts []pub.Option; opts = append(opts, pub.GET(\"https://a.host/x\")); svc.Publish(ctx, opts...) }", []string{a}, 0},

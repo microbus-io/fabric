@@ -135,7 +135,8 @@ claims are read straight from each service's `*api/definition.go` (the
 - **Rule warnings** - an endpoint that gets no rule (a route that
   fails to resolve, a refused `ForHost` literal) is reported on
   stderr when signing, naming the microservice.
-- **Raw `svc.Request` / `svc.Publish`** - inline `pub.X(...)` options,
+- **Raw `svc.Request` / `svc.Publish`**, and their shorthands `svc.GET` and
+  `svc.POST` - inline `pub.X(...)` options,
   `[]pub.Option{...}` slice composites, `append(opts, ...)` builds and
   `pub.Options(...)`. Non-literal URLs collapse to wildcard
   hostname/port/path.
