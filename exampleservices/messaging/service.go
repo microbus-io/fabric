@@ -26,6 +26,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/dlru"
+	"github.com/microbus-io/fabric/exampleservices/messaging/messagingapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
 )
@@ -97,7 +98,7 @@ func (svc *Service) Home(w http.ResponseWriter, r *http.Request) (err error) { /
 
 	// Make a direct addressing unicast request to the /default-queue endpoint
 	// The specific instance will always respond, circumventing load balancing
-	res, err = svc.Request(r.Context(), pub.GET("https://"+responderID+".messaging.example/default-queue"))
+	res, err = messagingapi.NewClient(svc).ForHost(responderID+"."+Hostname).DefaultQueue(r.Context(), "")
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -136,7 +137,7 @@ func (svc *Service) Home(w http.ResponseWriter, r *http.Request) (err error) { /
 
 	// Make a direct addressing request to the /no-queue endpoint
 	// Only the specific instance will respond
-	ch = svc.Publish(r.Context(), pub.GET("https://"+lastResponderID+".messaging.example/no-queue"))
+	ch = messagingapi.NewMulticastClient(svc).ForHost(lastResponderID+"."+Hostname).NoQueue(r.Context(), "")
 	buf.WriteString("Direct addressing multicast\r\n")
 	buf.WriteString("GET https://" + lastResponderID + ".messaging.example/no-queue\r\n")
 	for i := range ch {

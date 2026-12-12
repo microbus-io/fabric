@@ -9,9 +9,9 @@ Five web handler endpoints:
 - `Home` on `GET /home` - the showcase endpoint that exercises all four request patterns in sequence and returns the results as `text/plain`:
   1. Logs which instance processed the current request using `svc.ID()`.
   2. Unicast `GET https://messaging.example/default-queue` via `svc.Request(...)`. Extracts the responder's ID from `frame.Of(res).FromID()`.
-  3. Direct-addressing unicast to the same responder: `GET https://<responderID>.messaging.example/default-queue`, bypassing load balancing.
+  3. Direct-addressing unicast to the same responder: `GET https://<responderID>.messaging.example/default-queue`, bypassing load balancing. Uses the typed client with `ForHost(responderID + "." + Hostname)`.
   4. Multicast `GET https://messaging.example/no-queue` via `svc.Publish(...)`, iterating all responses. Captures the last responder's ID.
-  5. Direct-addressing multicast to that specific instance only.
+  5. Direct-addressing multicast to that specific instance only, using the typed multicast client with `ForHost`.
   Appends `"Refresh the page to try again"` at the end.
 
 - `NoQueue` on `GET /no-queue`, `loadBalancing: none` - responds with `"NoQueue <instanceID>"`. Because load balancing is disabled, every running instance responds to each multicast request.

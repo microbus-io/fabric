@@ -34,6 +34,7 @@ import (
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/control/controlapi"
 	"github.com/microbus-io/fabric/coreservices/metrics/metricsapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
@@ -136,12 +137,10 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 	}
 
 	// A single multicast reaches all replicas of the target host at once, each returning its own metrics
-	ch := svc.Publish(
-		ctx,
-		pub.GET("https://"+host+":888/metrics"),
+	ch := controlapi.NewMulticastClient(svc).ForHost(host).WithOptions(
 		pub.Header("Accept", string(accept)),
 		pub.Header("Accept-Encoding", "gzip"),
-	)
+	).Metrics(ctx, "GET", "", nil)
 	families := map[string]*dto.MetricFamily{}
 	for i := range ch {
 		res, err := i.Get()
