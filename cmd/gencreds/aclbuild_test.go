@@ -18,8 +18,10 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -105,4 +107,19 @@ func TestBuildACLRules_HostAsRouted(t *testing.T) {
 	assert.True(slices.Contains(subjects, "PUB {{plane}}.safe.443.caller_example.x_example.*.GET.prefixed"))
 	assert.True(slices.Contains(subjects, "PUB {{plane}}.safe.443.caller_example.raw_example.*.GET.raw"))
 	assert.True(slices.Contains(subjects, "SUB {{plane}}.safe.443.*.y_example.*.GET.alt"))
+}
+
+// TestEncodePath_MatchesConnector pins that the path of a rule is the one the connector subscribes to.
+func TestEncodePath_MatchesConnector(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	prefix := connector.SubjectOfRequestSub("plane", "443", "host.example", "", "GET", "/")
+	prefix = strings.TrimSuffix(prefix, "_")
+	for _, path := range []string{
+		"", "/", "/dir", "/dir/", "//", "/a//b", "/dir/{id}", "/dir/{id}/", "/dir/{path...}",
+		"/{path...}", "/*/x", "/Upper.Case_Under", "/caf\u00e9/100%",
+	} {
+		subject := connector.SubjectOfRequestSub("plane", "443", "host.example", "", "GET", path)
+		assert.Equal(strings.TrimPrefix(subject, prefix), encodePath(path), "path %q", path)
+	}
 }

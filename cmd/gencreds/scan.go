@@ -128,14 +128,28 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	}
 
 	// Inbound events: each Hook call resolves to an *api package + event
-	// Def name. Read the package's Hostname + Defs. A hook on the
-	// service's own event resolves like any other.
+	// Def name. A hook on the service's own event resolves like any other.
 	for _, h := range hookCalls {
-		ep, err := resolveHook(h, fromDir, resolver)
-		if err != nil || ep.Hostname == "" {
+		api, err := loadAPIPackage(h.importPath, fromDir, resolver)
+		if err != nil {
+			return aclInput{}, err
+		}
+		if api == nil {
 			continue
 		}
-		in.InboundEvents = append(in.InboundEvents, ep)
+		d, ok := api.defs[h.method]
+		if !ok {
+			return aclInput{}, fmt.Errorf("%s: %s declares no event %s: regenerate it with genservice", h.pos, h.importPath, h.method)
+		}
+		hostname := api.hostname
+		if h.hostnameOverride != "" {
+			hostname = h.hostnameOverride
+		}
+		in.InboundEvents = append(in.InboundEvents, aclInboundEvent{
+			Hostname: hostname,
+			Route:    d.Route,
+			Method:   d.Method,
+		})
 	}
 	sort.Slice(in.InboundEvents, func(i, j int) bool {
 		if in.InboundEvents[i].Hostname != in.InboundEvents[j].Hostname {
@@ -221,9 +235,11 @@ func parseAPIDefinitions(path string) (defs map[string]def, hostname string, err
 					continue
 				}
 				if gen.Tok == token.CONST && name.Name == "Hostname" {
-					if bl, ok := vs.Values[i].(*ast.BasicLit); ok {
-						hostname = unquote(bl.Value)
+					bl, ok := vs.Values[i].(*ast.BasicLit)
+					if !ok {
+						return nil, "", fmt.Errorf("%s: write the Hostname constant as a single string literal", path)
 					}
+					hostname = unquote(bl.Value)
 					continue
 				}
 				if gen.Tok != token.VAR {
@@ -400,30 +416,37 @@ func resolveOwnDefField(e ast.Expr, ownDefs map[string]def, ownAPIAlias, field s
 	return ""
 }
 
-// resolveHook turns a detected hook call into a populated aclInboundEvent
-// by reading the *api package's Hostname + Def lookup. A ForHost at the
-// call site takes the place of the Hostname.
-func resolveHook(h proxyCall, fromDir string, resolver *pkgresolver.Resolver) (aclInboundEvent, error) {
-	dir, err := resolver.Dir(h.importPath, fromDir)
-	if err != nil || dir == "" {
-		return aclInboundEvent{}, err
-	}
-	defs, hostname, err := parseAPIDefinitions(filepath.Join(dir, "definition.go"))
+// apiPackage is what a rule takes from an *api package.
+type apiPackage struct {
+	dir      string
+	hostname string
+	defs     map[string]def
+}
+
+// loadAPIPackage reads the *api package of a microservice, or returns nil if the package is not one: its name ends in
+// api, but it declares no features. A package that cannot be found or read is an error, since skipping it would leave
+// out the rules of every call to it.
+func loadAPIPackage(importPath, fromDir string, resolver *pkgresolver.Resolver) (*apiPackage, error) {
+	dir, err := resolver.Dir(importPath, fromDir)
 	if err != nil {
-		return aclInboundEvent{}, err
+		return nil, fmt.Errorf("resolve %s: %w", importPath, err)
 	}
-	d, ok := defs[h.method]
-	if !ok {
-		return aclInboundEvent{}, nil
+	if dir == "" {
+		return nil, fmt.Errorf("package %s is not found: check that the project builds, and that its modules are downloaded", importPath)
 	}
-	if h.hostnameOverride != "" {
-		hostname = h.hostnameOverride
+	path := filepath.Join(dir, "definition.go")
+	_, err = os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
 	}
-	return aclInboundEvent{
-		Hostname: hostname,
-		Route:    d.Route,
-		Method:   d.Method,
-	}, nil
+	defs, hostname, err := parseAPIDefinitions(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", importPath, err)
+	}
+	if hostname == "" {
+		return nil, nil
+	}
+	return &apiPackage{dir: dir, hostname: hostname, defs: defs}, nil
 }
 
 // importAliases returns alias→importPath for every import in f, scoped to

@@ -23,8 +23,8 @@ import (
 )
 
 // encodePath converts a URL path into its NATS subject form. Must produce
-// byte-identical output to connector.escapePathPart so emitted ACL subjects
-// match what subjectOf produces at runtime. Wildcard sentinels (`*`, `>`)
+// byte-identical output to the path of connector.subjectOf so emitted ACL subjects
+// match what it produces at runtime, an empty segment as `_` included. Wildcard sentinels (`*`, `>`)
 // remain literal segments here; per-segment percent-encoding goes through
 // schema.EncodePathSegment.
 func encodePath(path string) string {
@@ -35,19 +35,16 @@ func encodePath(path string) string {
 	segs := strings.Split(path, "/")
 	encoded := make([]string, len(segs))
 	for i, s := range segs {
-		encoded[i] = encodeSegment(s)
+		switch {
+		case s == "":
+			encoded[i] = "_"
+		case strings.HasPrefix(s, "{") && strings.HasSuffix(s, "...}"):
+			encoded[i] = ">"
+		case s == "*" || (strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}")):
+			encoded[i] = "*"
+		default:
+			encoded[i] = schema.EncodePathSegment(s)
+		}
 	}
 	return strings.Join(encoded, ".")
-}
-
-// encodeSegment encodes a single path segment, preserving the wildcard
-// sentinels Microbus uses for path arguments.
-func encodeSegment(s string) string {
-	if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "...}") {
-		return ">"
-	}
-	if s == "*" || (strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}")) {
-		return "*"
-	}
-	return schema.EncodePathSegment(s)
 }

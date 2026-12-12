@@ -463,12 +463,15 @@ Two NATS-side deps land with this package:
 
 - **`go list` requires CWD = main.go's directory** for `--bundle` mode.
   The tool sets it via `cmd.Dir = workDir` so callers don't have to.
-- **`go list` failures abort with a real error.** With the `-e` flag set,
-  `go list` itself succeeds for missing packages (returned `Dir` is
-  empty), so an error from `goListDir` represents a genuine toolchain
-  failure rather than a missing dependency. Swallowing it would mask a
-  broken module as a missing `PUB` rule, which the broker would then
-  reject at runtime, far from the actual cause.
+- **A call that cannot be resolved aborts the signing.** Skipping it would
+  leave out its rule, which the broker would then reject at runtime, far
+  from the actual cause. So `go list` failing, an `*api` package that is
+  not found (with the `-e` flag, `go list` succeeds and returns an empty
+  `Dir`), a `definition.go` that does not parse or whose `Hostname` is not
+  a literal, and a method or event that the package does not declare are
+  all errors (`loadAPIPackage`). Only a package without a `definition.go`
+  or a `Hostname` is skipped: it is another library whose name ends in
+  `api`.
 - **`jwt.FormatUserConfig` returns the canonical decorated form** with
   `BEGIN/END NATS USER JWT` and `BEGIN/END USER NKEY SEED` markers.
   Don't try to construct it manually - the format is what nats.go's

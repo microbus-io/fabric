@@ -160,19 +160,13 @@ func checkProxyCalls(calls []proxyCall, listDir string, resolver *pkgresolver.Re
 		if c.method != "" {
 			continue
 		}
-		// Another package whose name ends in api may have a constructor of the same name
-		dir, err := resolver.Dir(c.importPath, listDir)
+		api, err := loadAPIPackage(c.importPath, listDir, resolver)
 		if err != nil {
-			return fmt.Errorf("resolve %s: %w", c.importPath, err)
+			return err
 		}
-		if dir == "" {
-			continue
+		if api != nil {
+			kept = append(kept, c.pos)
 		}
-		_, hostname, err := parseAPIDefinitions(filepath.Join(dir, "definition.go"))
-		if err != nil || hostname == "" {
-			continue
-		}
-		kept = append(kept, c.pos)
 	}
 	if len(kept) > 0 {
 		return fmt.Errorf("call each client, hook and trigger in the expression that creates it, such as otherapi.NewClient(svc).MyEndpoint(ctx), rather than keep it in a variable or a field or pass it to a function, since its permissions are derived from that expression: %s", strings.Join(kept, ", "))
@@ -434,22 +428,22 @@ func resolveDownstream(calls []proxyCall, raws []rawRequest, listDir string, res
 
 	// Typed-client calls: resolve each package's calls into endpoints.
 	for apiPath, pathCalls := range byPath {
-		dir, err := resolver.Dir(apiPath, listDir)
+		api, err := loadAPIPackage(apiPath, listDir, resolver)
 		if err != nil {
-			return nil, fmt.Errorf("resolve %s: %w", apiPath, err)
+			return nil, err
 		}
-		if dir == "" {
+		if api == nil {
 			continue
 		}
-		defs, hostname, err := parseAPIDefinitions(filepath.Join(dir, "definition.go"))
-		if err != nil || hostname == "" {
-			continue
-		}
-		helpers, err := buildClientHelperMap(dir, defs)
+		defs, hostname := api.defs, api.hostname
+		helpers, err := buildClientHelperMap(api.dir, defs)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		for _, c := range pathCalls {
+			if _, ok := helpers[c.method]; !ok {
+				return nil, fmt.Errorf("%s: the client of %s has no method %s: regenerate it with genservice", c.pos, apiPath, c.method)
+			}
 			methods := resolveClientMethod(c.method, defs, helpers)
 			for _, m := range methods {
 				d := defs[m]
@@ -524,7 +518,7 @@ func buildClientHelperMap(apiDir string, defs map[string]def) (map[string][]stri
 	}
 	entries, err := os.ReadDir(apiDir)
 	if err != nil {
-		return helpers, nil
+		return nil, err
 	}
 	for _, e := range entries {
 		if e.IsDir() {
@@ -536,7 +530,7 @@ func buildClientHelperMap(apiDir string, defs map[string]def) (map[string][]stri
 		}
 		f, err := parseFile(filepath.Join(apiDir, name))
 		if err != nil {
-			continue
+			return nil, err
 		}
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
@@ -556,6 +550,7 @@ func buildClientHelperMap(apiDir string, defs map[string]def) (map[string][]stri
 				recvName = fn.Recv.List[0].Names[0].Name
 			}
 			if recvName == "" {
+				helpers[methodName] = nil // Calls no endpoint
 				continue
 			}
 			var invoked []string

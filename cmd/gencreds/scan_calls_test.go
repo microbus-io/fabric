@@ -138,3 +138,66 @@ func TestScanProxyCalls_KeptProxy(t *testing.T) {
 	err = checkProxyCalls(calls, repoPath(t, "cmd/gencreds"), pkgresolver.New(repoPath(t, "cmd/gencreds")))
 	assert.NoError(err)
 }
+
+// TestScanService_LookupErrors pins that a call or a hook that cannot be resolved fails the scan, rather than leave its
+// rule out.
+func TestScanService_LookupErrors(t *testing.T) {
+	assert := testarossa.For(t)
+	ownDefinition := "package svcapi\n\nimport \"github.com/microbus-io/fabric/define\"\n\nconst Hostname = \"svc.example\"\n"
+	definition := func(hostname string) string {
+		return "package otherapi\n\nimport \"github.com/microbus-io/fabric/define\"\n\nconst Hostname = " + hostname + "\n\n" +
+			"var Plain = define.Function{Name: \"Plain\", Host: Hostname, Method: \"GET\", Route: \"/plain\"}\n\n" +
+			"var OnThing = define.OutboundEvent{Name: \"OnThing\", Host: Hostname, Method: \"POST\", Route: \":417/on-thing\"}\n"
+	}
+	good := definition("\"other.example\"")
+	for _, tc := range []struct {
+		name       string
+		call       string
+		definition string // of otherapi, or "" for a package without one
+		client     string // the hand-written clientext.go of otherapi
+		expected   string // the error, or "" for none
+	}{
+		{"call", "otherapi.NewClient(svc).Plain(ctx)", good, "", ""},
+		{"hook", "otherapi.NewHook(svc).OnThing(nil)", good, "", ""},
+		{"not a microservice", "otherapi.NewClient(svc).Plain(ctx)", "", "", ""},
+		{"undeclared endpoint", "otherapi.NewClient(svc).Gone(ctx)", good, "", "service.go:5: the client of example.com/app/other/otherapi has no method Gone"},
+		{"undeclared event", "otherapi.NewHook(svc).OnGone(nil)", good, "", "service.go:5: example.com/app/other/otherapi declares no event OnGone"},
+		{"broken definition", "otherapi.NewClient(svc).Plain(ctx)", "package otherapi\n\nconst Hostname =", "", "read example.com/app/other/otherapi"},
+		{"broken definition of a hook", "otherapi.NewHook(svc).OnThing(nil)", "package otherapi\n\nconst Hostname =", "", "read example.com/app/other/otherapi"},
+		{"computed hostname", "otherapi.NewClient(svc).Plain(ctx)", definition("\"other.\" + \"example\""), "", "write the Hostname constant as a single string literal"},
+		{"broken client", "otherapi.NewClient(svc).Plain(ctx)", good, "package otherapi\n\nfunc (", "clientext.go"},
+		{"missing package", "missingapi.NewClient(svc).Plain(ctx)", good, "", "package example.com/app/missing/missingapi is not found"},
+	} {
+		dir := t.TempDir()
+		files := map[string]string{
+			"go.mod":                   "module example.com/app\n\ngo 1.27\n",
+			"svc/svcapi/definition.go": ownDefinition,
+			"svc/intermediate.go":      "package svc\n",
+			"other/otherapi/doc.go":    "package otherapi\n",
+			"svc/service.go":           "package svc\n\nimport (\n\t\"example.com/app/other/otherapi\"; \"example.com/app/missing/missingapi\")\nfunc (svc *Service) do() { " + tc.call + " }\n",
+		}
+		if tc.definition != "" {
+			files["other/otherapi/definition.go"] = tc.definition
+		}
+		if tc.client != "" {
+			files["other/otherapi/clientext.go"] = tc.client
+		}
+		for name, content := range files {
+			path := filepath.Join(dir, name)
+			err := os.MkdirAll(filepath.Dir(path), 0o755)
+			assert.NoError(err)
+			err = os.WriteFile(path, []byte(content), 0o644)
+			assert.NoError(err)
+		}
+		svcDir := filepath.Join(dir, "svc")
+		in, err := scanService(svcDir, svcDir, pkgresolver.New(svcDir))
+		if tc.expected == "" {
+			assert.NoError(err, tc.name)
+			if tc.definition != "" {
+				assert.Equal(1, len(in.Downstream)+len(in.InboundEvents), tc.name)
+			}
+		} else if assert.Error(err, tc.name) {
+			assert.Contains(err.Error(), tc.expected, tc.name)
+		}
+	}
+}
