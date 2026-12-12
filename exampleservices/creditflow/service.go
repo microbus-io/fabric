@@ -281,12 +281,12 @@ type demoResult struct {
 }
 
 // runWorkflow creates-and-runs, awaits, and fetches the history of a credit approval workflow.
-func (svc *Service) runWorkflow(ctx context.Context, foremanClient foremanapi.Client, initialState creditflowapi.CreditApprovalIn) (flowKey string, result demoResult, err error) {
-	flowKey, err = foremanClient.Create(ctx, creditflowapi.CreditApproval.URL(), initialState, nil)
+func (svc *Service) runWorkflow(ctx context.Context, initialState creditflowapi.CreditApprovalIn) (flowKey string, result demoResult, err error) {
+	flowKey, err = foremanapi.NewClient(svc).Create(ctx, creditflowapi.CreditApproval.URL(), initialState, nil)
 	if err != nil {
 		return "", result, errors.Trace(err)
 	}
-	outcome, err := foremanClient.AwaitAndParse(ctx, flowKey, &result.out)
+	outcome, err := foremanapi.NewClient(svc).AwaitAndParse(ctx, flowKey, &result.out)
 
 	result.status, _ = outcomeStatusState(outcome)
 	if err != nil {
@@ -296,14 +296,14 @@ func (svc *Service) runWorkflow(ctx context.Context, foremanClient foremanapi.Cl
 	// Fetch history and Mermaid diagram in parallel
 	svc.Parallel(ctx,
 		func(ctx context.Context) error {
-			steps, err := foremanClient.History(ctx, flowKey)
+			steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
 			if err == nil {
 				result.steps = flattenSteps(steps, false)
 			}
 			return nil
 		},
 		func(ctx context.Context) error {
-			res, err := foremanClient.HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")
+			res, err := foremanapi.NewClient(svc).HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")
 			if err == nil {
 				defer res.Body.Close()
 				b, _ := io.ReadAll(res.Body)
@@ -382,11 +382,10 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		}
 
 		// Create, start, await, and fetch history
-		foremanClient := foremanapi.NewClient(svc)
 		initialState := creditflowapi.CreditApprovalIn{
 			Applicant: applicant,
 		}
-		_, result, runErr := svc.runWorkflow(ctx, foremanClient, initialState)
+		_, result, runErr := svc.runWorkflow(ctx, initialState)
 		if runErr != nil {
 			data.Error = fmt.Sprintf("%+v", runErr)
 		} else {

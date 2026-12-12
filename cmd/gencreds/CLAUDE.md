@@ -114,13 +114,12 @@ claims are read straight from each service's `*api/definition.go` (the
 - **Inbound events** - `pkgapi.NewHook(svc).OnX(...)`, in every file: the
   generated hooks are in `intermediate.go`, and a microservice may hook by
   hand elsewhere, such as in `OnStartup`. Hooks are scanned by the same
-  code as typed-client calls (`scanProxyCalls`), so they take the same
-  chained, variable-bound and parameter-typed forms, and `ForHost` the
+  code as typed-client calls (`scanProxyCalls`), and take `ForHost` the
   same way. Each hook's source `*api` package is loaded via `go list` to
   resolve the event's hostname + (Method, Route).
 - **Typed-client method calls** - `pkgapi.NewClient(svc).Method(...)`
-  and friends, including chained, variable-bound, parameter-typed,
-  and `clientext.go` helper-expansion forms. `ForHost("literal")`
+  and friends, including `clientext.go` helper expansion.
+  `ForHost("literal")`
   becomes a per-call hostname override; `ForHost(varExpr)` becomes
   the wildcard `*`. The port, method and path always come from the
   endpoint's route, and `WithOptions` is not read: the generated
@@ -137,6 +136,16 @@ claims are read straight from each service's `*api/definition.go` (the
 - **Raw `svc.Request` / `svc.Publish`** - inline `pub.X(...)` options,
   `[]pub.Option{...}` slice composites, and `append(opts, ...)` builds.
   Non-literal URLs collapse to wildcard hostname/port/path.
+
+A client, hook or trigger must be called in the expression that creates
+it (`checkProxyCalls`). One kept in a variable or a field, or passed to a
+function, is an error that names its file and line. Do not follow it
+through the code instead. Its calls are then often out of sight of the
+constructor and of its `ForHost`, and a scan that misses a form grants
+nothing, or the wrong host, which shows only as a denied call in
+production. The check looks for a constructor whose result is not called
+at once, so it needs no list of the ways to keep one. Options may come
+from anywhere, since `pub.Confine` keeps them from moving a request.
 
 Import aliases are scoped to a file, so each typed-client call carries
 the import path resolved in its own file rather than its alias. Go lets

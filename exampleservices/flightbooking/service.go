@@ -298,17 +298,17 @@ type demoData struct {
 }
 
 // loadHistory fills the step history and Mermaid diagram for a flow into the view model.
-func (svc *Service) loadHistory(ctx context.Context, foremanClient foremanapi.Client, flowKey string, data *demoData) {
+func (svc *Service) loadHistory(ctx context.Context, flowKey string, data *demoData) {
 	svc.Parallel(ctx,
 		func(ctx context.Context) error {
-			steps, err := foremanClient.History(ctx, flowKey)
+			steps, err := foremanapi.NewClient(svc).History(ctx, flowKey)
 			if err == nil {
 				data.Steps = flattenSteps(steps, false)
 			}
 			return nil
 		},
 		func(ctx context.Context) error {
-			res, err := foremanClient.HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")
+			res, err := foremanapi.NewClient(svc).HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")
 			if err == nil {
 				defer res.Body.Close()
 				b, _ := io.ReadAll(res.Body)
@@ -320,7 +320,7 @@ func (svc *Service) loadHistory(ctx context.Context, foremanClient foremanapi.Cl
 }
 
 // render decodes a stopped flow's outcome into the view model.
-func (svc *Service) render(ctx context.Context, foremanClient foremanapi.Client, flowKey string, outcome *workflow.FlowOutcome, data *demoData) {
+func (svc *Service) render(ctx context.Context, flowKey string, outcome *workflow.FlowOutcome, data *demoData) {
 	data.FlowKey = flowKey
 	if outcome != nil {
 		data.Status = outcome.Status
@@ -342,7 +342,7 @@ func (svc *Service) render(ctx context.Context, foremanClient foremanapi.Client,
 	case outcome != nil && outcome.Status == "failed":
 		data.Error = outcome.Error
 	}
-	svc.loadHistory(ctx, foremanClient, flowKey, data)
+	svc.loadHistory(ctx, flowKey, data)
 }
 
 /*
@@ -369,17 +369,16 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 
 	if r.Method == "POST" {
 		data.Submitted = true
-		foremanClient := foremanapi.NewClient(svc)
 		flowKey := r.FormValue("flowKey")
 		var outcome *workflow.FlowOutcome
 		if flowKey == "" {
 			// Start a new booking flow; it parks on the first proposed flight.
 			in := flightbookingapi.BookFlightIn{Origin: data.Origin, Destination: data.Destination, SeatPreference: data.SeatPreference}
-			flowKey, err = foremanClient.Create(ctx, flightbookingapi.BookFlight.URL(), in, nil)
+			flowKey, err = foremanapi.NewClient(svc).Create(ctx, flightbookingapi.BookFlight.URL(), in, nil)
 			if err != nil {
 				data.Error = fmt.Sprintf("%+v", err)
 			} else {
-				outcome, err = foremanClient.Await(ctx, flowKey)
+				outcome, err = foremanapi.NewClient(svc).Await(ctx, flowKey)
 				if err != nil {
 					data.Error = fmt.Sprintf("%+v", err)
 				}
@@ -387,18 +386,18 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		} else {
 			// Resume the parked flow with the traveler's accept/keep-searching decision.
 			accepted := r.FormValue("decision") == "accept"
-			err = foremanClient.Resume(ctx, flowKey, map[string]any{"accepted": accepted})
+			err = foremanapi.NewClient(svc).Resume(ctx, flowKey, map[string]any{"accepted": accepted})
 			if err != nil {
 				data.Error = fmt.Sprintf("%+v", err)
 			} else {
-				outcome, err = foremanClient.Await(ctx, flowKey)
+				outcome, err = foremanapi.NewClient(svc).Await(ctx, flowKey)
 				if err != nil {
 					data.Error = fmt.Sprintf("%+v", err)
 				}
 			}
 		}
 		if data.Error == "" {
-			svc.render(ctx, foremanClient, flowKey, outcome, &data)
+			svc.render(ctx, flowKey, outcome, &data)
 		}
 	}
 

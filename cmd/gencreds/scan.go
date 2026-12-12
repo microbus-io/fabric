@@ -21,7 +21,8 @@ package main
 // every call pattern that produces a NATS PUB or SUB rule:
 //
 //   - Typed-client method calls (`pkgapi.NewClient(svc).Method(...)`),
-//     including ForHost variants and variable-bound clients.
+//     including ForHost variants. A client, hook or trigger that is not
+//     called in the expression that creates it is an error.
 //   - Raw svc.Request / svc.Publish with `pub.X(...)` options (literal
 //     URL, variable URL, slice composite, append-built).
 //   - Inbound event hooks (`pkgapi.NewHook(svc).OnX(...)`).
@@ -107,13 +108,28 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	}
 	in.OwnRoutes = ownRoutes
 
-	// Inbound events: each Hook call resolves to an *api package + event
-	// Def name. Read the package's Hostname + Defs. A hook on the
-	// service's own event resolves like any other.
-	hookCalls, err := scanProxyCalls(serviceDir, hookProxies)
+	proxyCalls, err := scanProxyCalls(serviceDir)
 	if err != nil {
 		return aclInput{}, err
 	}
+	err = checkProxyCalls(proxyCalls, fromDir, resolver)
+	if err != nil {
+		return aclInput{}, err
+	}
+	// Triggers are covered by the outbound events
+	var clientCalls, hookCalls []proxyCall
+	for _, c := range proxyCalls {
+		switch c.constructor {
+		case "NewClient", "NewMulticastClient":
+			clientCalls = append(clientCalls, c)
+		case "NewHook":
+			hookCalls = append(hookCalls, c)
+		}
+	}
+
+	// Inbound events: each Hook call resolves to an *api package + event
+	// Def name. Read the package's Hostname + Defs. A hook on the
+	// service's own event resolves like any other.
 	for _, h := range hookCalls {
 		ep, err := resolveHook(h, fromDir, resolver)
 		if err != nil || ep.Hostname == "" {
@@ -133,10 +149,6 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	in.InboundEvents = slices.Compact(in.InboundEvents)
 
 	// Typed-client downstream calls.
-	clientCalls, err := scanProxyCalls(serviceDir, clientProxies)
-	if err != nil {
-		return aclInput{}, err
-	}
 	rawReqs, err := scanRawRequests(serviceDir)
 	if err != nil {
 		return aclInput{}, err

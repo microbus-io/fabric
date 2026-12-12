@@ -6,9 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
-	"github.com/microbus-io/fabric/devservices/agentstudio/agentstudioapi"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -17,19 +15,28 @@ func TestAgentstudio_Mock(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	_local := struct {
-		mock   *Mock
-		tester *connector.Connector
-		client agentstudioapi.Client
-		app    *application.Application
+		mock *Mock
 	}{}
-
-	// Run the mock in an app, and call it as its callers do
 	_local.mock = NewMock()
-	_local.tester = connector.New("tester.client")
-	_local.client = agentstudioapi.NewClient(_local.tester)
-	_local.app = application.New()
-	_local.app.Add(_local.mock, _local.tester)
-	_local.app.RunInTest(t)
+	_local.mock.SetDeployment(connector.TESTING)
+
+	t.Run("on_startup", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnStartup(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("on_shutdown", func(t *testing.T) {
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+		err := _local.mock.OnShutdown(ctx)
+		_sublocal.assert.NoError(err)
+	})
 
 	t.Run("list_flows", func(t *testing.T) { // MARKER: ListFlows
 		_sublocal := struct {
@@ -40,11 +47,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockListFlows(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.ListFlows(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.ListFlows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.ListFlows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -57,11 +60,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockFlowDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.FlowDetail(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.FlowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.FlowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -74,11 +73,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockStepDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.StepDetail(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.StepDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.StepDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -91,11 +86,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockListWorkflows(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.ListWorkflows(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.ListWorkflows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.ListWorkflows(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -108,11 +99,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockWorkflowDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.WorkflowDetail(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.WorkflowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.WorkflowDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -125,11 +112,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockRunWorkflow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.RunWorkflow(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.RunWorkflow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.RunWorkflow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -142,11 +125,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockContinueFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.ContinueFlow(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.ContinueFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.ContinueFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -159,11 +138,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockResumeFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.ResumeFlow(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.ResumeFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.ResumeFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -176,11 +151,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockForkFromStep(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.ForkFromStep(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.ForkFromStep(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.ForkFromStep(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -193,11 +164,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockPollFlow(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.PollFlow(ctx, "")
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.PollFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.PollFlow(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -210,11 +177,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockTaskDetail(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.TaskDetail(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.TaskDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.TaskDetail(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -227,11 +190,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockDashboard(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Dashboard(ctx, "GET", "", nil)
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Dashboard(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Dashboard(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 
@@ -244,11 +203,7 @@ func TestAgentstudio_Mock(t *testing.T) {
 		_local.mock.MockAssets(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		_, err := _local.client.Assets(ctx, "")
-		_sublocal.assert.NoError(err)
-
-		// A direct call runs the mock's code
-		err = _local.mock.Assets(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.Assets(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

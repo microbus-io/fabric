@@ -272,6 +272,8 @@ Use the generated client stub for type-safe communication with downstream micros
 - **`NewMulticastTrigger`** - fires outbound events defined in the microservice's API. Used by the event source to notify subscribers.
 - **`NewHook`** - subscribes to inbound events from another microservice. Used by event sinks to react to events.
 
+Create a client, trigger or hook in the same expression that calls it, as in the examples below. Do not keep one in a variable or a struct field, pass it to a function, or return it from one: pass `svc` or the hostname instead, and create it again for each call, since it holds no more than `svc`, a hostname and options. `cmd/gencreds` derives the NATS permissions of the microservice from that expression and refuses to sign a microservice that keeps one. Pass a string literal to `ForHost` where the hostname is fixed, since any other argument is granted every hostname. Tests are exempt.
+
 Unicast returns a single result; trace and propagate its error:
 
 ```go

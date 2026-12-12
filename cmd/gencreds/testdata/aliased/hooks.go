@@ -23,14 +23,13 @@ import (
 )
 
 // hookEvents hooks into events by hand, outside intermediate.go, through an alias of their api package: one on the
-// host of its source, and one on another host through a hook held in a variable.
+// host of its source, and one on another host.
 func (svc *Service) hookEvents() (err error) {
 	_, err = evt.NewHook(svc).OnSomething(svc.onSomething)
 	if err != nil {
 		return err
 	}
-	hook := evt.NewHook(svc)
-	_, err = hook.ForHost("relay.host").OnSomething(svc.onSomething)
+	_, err = evt.NewHook(svc).ForHost("relay.host").OnSomething(svc.onSomething)
 	return err
 }
 

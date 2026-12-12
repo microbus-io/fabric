@@ -59,12 +59,13 @@ func (svc *Service) MyFunc(ctx context.Context, input string) (output string, er
 	// Pattern 1: Direct chain - typed Client.
 	_, _ = weirdapi.NewClient(svc).Plain(ctx)
 
-	// Pattern 2: Variable-bound Client.
-	c := weirdapi.NewClient(svc)
-	_ = c.PathArg(ctx, "id-1")
+	// Pattern 2: Chained options.
+	_ = weirdapi.NewClient(svc).WithOptions(pub.Header("X-Test", "1")).PathArg(ctx, "id-1")
 
-	// Pattern 3: Pass to a helper as a parameter.
-	svc.callViaParam(ctx, c)
+	// Pattern 3: Call from a function literal.
+	_ = svc.Parallel(ctx, func(ctx context.Context) (err error) {
+		return weirdapi.NewClient(svc).InternalPort(ctx)
+	})
 
 	// Pattern 4: ForHost("literal") - produces a per-endpoint hostname override.
 	_ = weirdapi.NewClient(svc).ForHost("alt.host").GreedyArg(ctx, "tail")
@@ -114,13 +115,6 @@ func (svc *Service) MyFunc(ctx context.Context, input string) (output string, er
 	_ = weirdapi.NewClient(svc).TrustRoot(ctx, "shutdown")
 
 	return input + "-out", nil
-}
-
-// callViaParam exercises the parameter-typed binding pattern. The parameter
-// `client` is typed as weirdapi.Client and is the receiver of an endpoint
-// method call.
-func (svc *Service) callViaParam(ctx context.Context, client weirdapi.Client) {
-	_ = client.InternalPort(ctx)
 }
 
 /*

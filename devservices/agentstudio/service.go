@@ -54,8 +54,6 @@ Service implements agentstudio.dev which serves a developer UI for inspecting fl
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
-
-	foreman foremanapi.Client
 }
 
 // OnStartup is called when the microservice is started up.
@@ -63,7 +61,6 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING {
 		return errors.New("agentstudio runs only in LOCAL deployment", "deployment", svc.Deployment())
 	}
-	svc.foreman = foremanapi.NewClient(svc)
 	return nil
 }
 
@@ -352,7 +349,7 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 	window := dashboardWindow(wf.StateOf(r).Get("window"))
 
 	now := time.Now()
-	flows, err := svc.foreman.ListOpen(r.Context(), foremanapi.Query{
+	flows, err := foremanapi.NewClient(svc).ListOpen(r.Context(), foremanapi.Query{
 		FromTime: now.Add(-window),
 		Limit:    500,
 	})
@@ -379,7 +376,7 @@ func (svc *Service) Dashboard(w http.ResponseWriter, r *http.Request) (err error
 	for i := range histFlows {
 		fk := histFlows[i].FlowKey
 		jobs[i] = func(ctx context.Context) error {
-			steps, herr := svc.foreman.History(ctx, fk)
+			steps, herr := foremanapi.NewClient(svc).History(ctx, fk)
 			if herr == nil {
 				histories[i] = steps
 			}
@@ -453,7 +450,7 @@ func (svc *Service) openFlowsBody(r *http.Request) (any, error) {
 		AddOption(workflow.StatusInterrupted, workflow.StatusInterrupted)
 
 	tbl := flowsTable(r, "Updated")
-	flows, err := svc.foreman.ListOpen(r.Context(), foremanapi.Query{
+	flows, err := foremanapi.NewClient(svc).ListOpen(r.Context(), foremanapi.Query{
 		WorkflowURL: strings.TrimSpace(r.URL.Query().Get("workflow")),
 		Status:      statusFilter,
 		Search:      strings.TrimSpace(tbl.Query(r)),
@@ -527,11 +524,11 @@ func (svc *Service) closedFlowsBody(r *http.Request) (any, error) {
 // archived.
 func (svc *Service) listClosedFlows(ctx context.Context, query foremanapi.Query) ([]foremanapi.FlowSummary, error) {
 	// Recently closed first, so that a flow archived between the two calls is in both rather than in neither
-	flows, err := svc.foreman.ListRecentlyClosed(ctx, query)
+	flows, err := foremanapi.NewClient(svc).ListRecentlyClosed(ctx, query)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	archived, err := svc.foreman.ListClosed(ctx, query)
+	archived, err := foremanapi.NewClient(svc).ListClosed(ctx, query)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -559,7 +556,7 @@ func (svc *Service) rootStatus(ctx context.Context, summary *foremanapi.FlowSumm
 	if !summary.Subgraph || summary.RootFlowKey == "" || summary.RootFlowKey == summary.FlowKey {
 		return summary.Status
 	}
-	root, err := svc.foreman.Summary(ctx, summary.RootFlowKey)
+	root, err := foremanapi.NewClient(svc).Summary(ctx, summary.RootFlowKey)
 	if err != nil || root == nil {
 		return fallback
 	}
@@ -632,14 +629,14 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	}
 
 	if wf.StateOf(r).Get("cancel") != "" {
-		cancelErr := svc.foreman.Cancel(r.Context(), flowKey, "cancelled from agentstudio")
+		cancelErr := foremanapi.NewClient(svc).Cancel(r.Context(), flowKey, "cancelled from agentstudio")
 		if cancelErr != nil {
 			svc.LogWarn(r.Context(), "Cancel failed", "flowKey", flowKey, "error", cancelErr)
 		}
 		wf.StateOf(r).Del("cancel")
 	}
 	if wf.StateOf(r).Get("terminate") != "" {
-		terminateErr := svc.foreman.Terminate(r.Context(), flowKey, "terminated from agentstudio")
+		terminateErr := foremanapi.NewClient(svc).Terminate(r.Context(), flowKey, "terminated from agentstudio")
 		if terminateErr != nil {
 			svc.LogWarn(r.Context(), "Terminate failed", "flowKey", flowKey, "error", terminateErr)
 		}
@@ -648,19 +645,19 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 
 	// Capture the poll baseline before reading the snapshot/history that render the
 	// graph, so `since` can never be newer than the rendered state.
-	initialToken, _, _ := svc.foreman.Fingerprint(r.Context(), flowKey)
+	initialToken, _, _ := foremanapi.NewClient(svc).Fingerprint(r.Context(), flowKey)
 
-	outcome, err := svc.foreman.Snapshot(r.Context(), flowKey)
+	outcome, err := foremanapi.NewClient(svc).Snapshot(r.Context(), flowKey)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	steps, err := svc.foreman.History(r.Context(), flowKey)
+	steps, err := foremanapi.NewClient(svc).History(r.Context(), flowKey)
 	if err != nil {
 		return errors.Trace(err)
 	}
 	// Resume, Cancel, Terminate and Continue take the root's key and refuse a subgraph child's
 	var rootFlowKey string
-	summary, err := svc.foreman.Summary(r.Context(), flowKey)
+	summary, err := foremanapi.NewClient(svc).Summary(r.Context(), flowKey)
 	if err != nil && errors.StatusCode(err) != http.StatusNotFound {
 		return errors.Trace(err)
 	}
@@ -737,14 +734,14 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	// trips). Skip silently for an empty flow.
 	var inputForm, outputForm any
 	if len(steps) > 0 {
-		firstStep, err := svc.foreman.Step(r.Context(), steps[0].StepKey)
+		firstStep, err := foremanapi.NewClient(svc).Step(r.Context(), steps[0].StepKey)
 		if err == nil && firstStep != nil {
 			inputForm = renderStateForm(r, "expFlowIn", stateMap(firstStep.State), nil)
 		}
 		lastKey := steps[len(steps)-1].StepKey
 		lastStep := firstStep
 		if lastKey != steps[0].StepKey {
-			lastStep, err = svc.foreman.Step(r.Context(), lastKey)
+			lastStep, err = foremanapi.NewClient(svc).Step(r.Context(), lastKey)
 			if err != nil {
 				lastStep = nil
 			}
@@ -942,7 +939,7 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 	if stepKey == "" {
 		return errors.New("stepKey is required", http.StatusBadRequest)
 	}
-	step, err := svc.foreman.Step(r.Context(), stepKey)
+	step, err := foremanapi.NewClient(svc).Step(r.Context(), stepKey)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -1040,7 +1037,7 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 			name = step.SubgraphKey
 		}
 		href := svc.ExternalizeURL(r.Context(), "/flows/"+url.PathEscape(step.SubgraphKey))
-		childOutcome, err := svc.foreman.Snapshot(r.Context(), step.SubgraphKey)
+		childOutcome, err := foremanapi.NewClient(svc).Snapshot(r.Context(), step.SubgraphKey)
 		if err != nil {
 			subgraphForm = wf.Collection(wf.Link(href).Add(name), wf.HTMLUnsafe("<br>"), wf.Text(err.Error()))
 		} else {
@@ -1083,7 +1080,7 @@ func (svc *Service) StepDetail(w http.ResponseWriter, r *http.Request) (err erro
 	parentFlowKey := strings.TrimSpace(r.URL.Query().Get("flow"))
 	forkable := false
 	if parentFlowKey != "" && isForkableStatus(step.Status) {
-		summary, err := svc.foreman.Summary(r.Context(), parentFlowKey)
+		summary, err := foremanapi.NewClient(svc).Summary(r.Context(), parentFlowKey)
 		if err == nil {
 			forkable = isForkableStatus(svc.rootStatus(r.Context(), summary, ""))
 		}
@@ -1156,7 +1153,7 @@ func (svc *Service) RunWorkflow(w http.ResponseWriter, r *http.Request) (err err
 		if parseErr != nil {
 			errMsg = parseErr.Error()
 		} else {
-			flowKey, createErr := svc.foreman.Create(r.Context(), workflowURL, initialState, nil)
+			flowKey, createErr := foremanapi.NewClient(svc).Create(r.Context(), workflowURL, initialState, nil)
 			if createErr == nil {
 				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(flowKey))
 				return nil
@@ -1207,7 +1204,7 @@ func (svc *Service) ContinueFlow(w http.ResponseWriter, r *http.Request) (err er
 		if parseErr != nil {
 			errMsg = parseErr.Error()
 		} else {
-			newFlowKey, contErr := svc.foreman.Continue(r.Context(), flowKey, additionalState)
+			newFlowKey, contErr := foremanapi.NewClient(svc).Continue(r.Context(), flowKey, additionalState)
 			if contErr == nil {
 				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(newFlowKey))
 				return nil
@@ -1245,7 +1242,7 @@ func (svc *Service) PollFlow(w http.ResponseWriter, r *http.Request) (err error)
 		stop   bool
 	)
 	for {
-		fp, st, fpErr := svc.foreman.Fingerprint(r.Context(), flowKey)
+		fp, st, fpErr := foremanapi.NewClient(svc).Fingerprint(r.Context(), flowKey)
 		if fpErr != nil {
 			token = ""
 			status = ""
@@ -1326,7 +1323,7 @@ func (svc *Service) ForkFromStep(w http.ResponseWriter, r *http.Request) (err er
 		if parseErr != nil {
 			errMsg = parseErr.Error()
 		} else {
-			newFlowKey, forkErr := svc.foreman.Fork(r.Context(), stepKey, overrides)
+			newFlowKey, forkErr := foremanapi.NewClient(svc).Fork(r.Context(), stepKey, overrides)
 			if forkErr == nil {
 				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(newFlowKey))
 				return nil
@@ -1377,7 +1374,7 @@ func (svc *Service) ResumeFlow(w http.ResponseWriter, r *http.Request) (err erro
 		if parseErr != nil {
 			errMsg = parseErr.Error()
 		} else {
-			resumeErr := svc.foreman.Resume(r.Context(), flowKey, payload)
+			resumeErr := foremanapi.NewClient(svc).Resume(r.Context(), flowKey, payload)
 			if resumeErr == nil {
 				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(flowKey))
 				return nil

@@ -22,45 +22,38 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 )
 
-// proxyKind is a kind of generated *api proxy whose method calls are scanned.
-type proxyKind struct {
-	types []string // the names of the proxy types
-	ctors []string // the names of their constructors
-}
-
-var (
-	// clientProxies are the proxies that call a downstream microservice's endpoints.
-	clientProxies = proxyKind{
-		types: []string{"Client", "MulticastClient"},
-		ctors: []string{"NewClient", "NewMulticastClient"},
-	}
-	// hookProxies are the proxies that subscribe to another microservice's events.
-	hookProxies = proxyKind{
-		types: []string{"Hook"},
-		ctors: []string{"NewHook"},
-	}
-)
-
-// proxyCall is one invocation of a method named after a feature on a generated
-// *api proxy: an endpoint on a client, or an event on a hook.
+// proxyCall is one generated *api proxy (a client, a hook or a trigger) that the code creates, and the method it calls
+// on it in the same expression: an endpoint on a client, or an event on a hook or a trigger.
 type proxyCall struct {
 	importPath       string // import path of the *api package, resolved in the call's own file
-	method           string // method name
+	constructor      string // such as "NewClient"
+	method           string // method name, or "" if the expression that creates the proxy calls none
 	hostnameOverride string // "" no ForHost, "*" ForHost(varExpr), literal otherwise
+	pos              string // file:line
+}
+
+// isProxyConstructor reports whether name is a constructor of the proxies that take a NATS permission.
+func isProxyConstructor(name string) bool {
+	switch name {
+	case "NewClient", "NewMulticastClient", "NewHook", "NewMulticastTrigger":
+		return true
+	}
+	return false
 }
 
 // scanProxyCalls walks every non-test .go file at the service root and
-// returns each detected method call on a proxy of the kind.
-func scanProxyCalls(dir string, kind proxyKind) ([]proxyCall, error) {
+// returns each proxy it creates.
+func scanProxyCalls(dir string) ([]proxyCall, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -74,7 +67,7 @@ func scanProxyCalls(dir string, kind proxyKind) ([]proxyCall, error) {
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
 			continue
 		}
-		fileCalls, err := scanFileProxyCalls(filepath.Join(dir, name), kind)
+		fileCalls, err := scanFileProxyCalls(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err
 		}
@@ -83,10 +76,10 @@ func scanProxyCalls(dir string, kind proxyKind) ([]proxyCall, error) {
 	return calls, nil
 }
 
-// scanFileProxyCalls parses one .go file and returns its method calls on
-// proxies of the kind.
-func scanFileProxyCalls(path string, kind proxyKind) ([]proxyCall, error) {
-	f, err := parseFile(path)
+// scanFileProxyCalls parses one .go file and returns the proxies it creates.
+func scanFileProxyCalls(path string) ([]proxyCall, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -95,214 +88,96 @@ func scanFileProxyCalls(path string, kind proxyKind) ([]proxyCall, error) {
 		return nil, nil
 	}
 	var calls []proxyCall
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
+	called := map[*ast.CallExpr]bool{} // The constructor calls whose proxy a chain calls a method on
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
 		}
-		bindings := collectProxyBindings(fn, aliasToPath, kind)
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name == "ForHost" || sel.Sel.Name == "WithOptions" {
+			return true
+		}
+		// The walk reaches a chain before the constructor call at its root
+		root, hostnameOverride := proxyRoot(sel.X, aliasToPath)
+		method := sel.Sel.Name
+		if root == nil {
+			root, _ = proxyRoot(call, aliasToPath)
+			method = ""
+			if root == nil || called[root] {
 				return true
 			}
-			if c, ok := classifyProxyCall(call, aliasToPath, bindings, kind); ok {
-				calls = append(calls, c)
-			}
-			return true
+		}
+		called[root] = true
+		ctor := root.Fun.(*ast.SelectorExpr)
+		pos := fset.Position(root.Pos())
+		calls = append(calls, proxyCall{
+			importPath:       aliasToPath[ctor.X.(*ast.Ident).Name],
+			constructor:      ctor.Sel.Name,
+			method:           method,
+			hostnameOverride: hostnameOverride,
+			pos:              fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line),
 		})
-	}
+		return true
+	})
 	return calls, nil
 }
 
-// collectProxyBindings maps every identifier in a function (parameters,
-// named results, local var decls, := assignments) that holds a proxy of
-// the kind to the alias of its *api package.
-func collectProxyBindings(fn *ast.FuncDecl, aliasToPath map[string]string, kind proxyKind) map[string]string {
-	bindings := map[string]string{}
-	addTyped := func(fl *ast.FieldList) {
-		if fl == nil {
-			return
-		}
-		for _, field := range fl.List {
-			alias := typedProxyAlias(field.Type, aliasToPath, kind)
-			if alias == "" {
-				continue
-			}
-			for _, n := range field.Names {
-				if n.Name == "_" {
-					continue
-				}
-				bindings[n.Name] = alias
-			}
-		}
-	}
-	if fn.Type != nil {
-		addTyped(fn.Type.Params)
-		addTyped(fn.Type.Results)
-	}
-	if fn.Body != nil {
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			switch s := n.(type) {
-			case *ast.AssignStmt:
-				if len(s.Lhs) == 0 || len(s.Rhs) != len(s.Lhs) {
-					return true
-				}
-				for i, lhs := range s.Lhs {
-					id, ok := lhs.(*ast.Ident)
-					if !ok || id.Name == "_" {
-						continue
-					}
-					if alias := newProxyAlias(s.Rhs[i], aliasToPath, kind); alias != "" {
-						bindings[id.Name] = alias
-					}
-				}
-			case *ast.DeclStmt:
-				gen, ok := s.Decl.(*ast.GenDecl)
-				if !ok {
-					return true
-				}
-				for _, spec := range gen.Specs {
-					vs, ok := spec.(*ast.ValueSpec)
-					if !ok {
-						continue
-					}
-					if vs.Type != nil {
-						alias := typedProxyAlias(vs.Type, aliasToPath, kind)
-						if alias != "" {
-							for _, n := range vs.Names {
-								if n.Name == "_" {
-									continue
-								}
-								bindings[n.Name] = alias
-							}
-						}
-					}
-					for i, n := range vs.Names {
-						if i >= len(vs.Values) || n.Name == "_" {
-							continue
-						}
-						if alias := newProxyAlias(vs.Values[i], aliasToPath, kind); alias != "" {
-							bindings[n.Name] = alias
-						}
-					}
-				}
-			}
-			return true
-		})
-	}
-	return bindings
-}
-
-// typedProxyAlias returns the *api alias if expr denotes a type of the
-// kind, such as `<alias>.Client`. Pointer indirection is transparent.
-func typedProxyAlias(expr ast.Expr, aliasToPath map[string]string, kind proxyKind) string {
-	if star, ok := expr.(*ast.StarExpr); ok {
-		expr = star.X
-	}
-	sel, ok := expr.(*ast.SelectorExpr)
-	if !ok {
-		return ""
-	}
-	if !slices.Contains(kind.types, sel.Sel.Name) {
-		return ""
-	}
-	id, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return ""
-	}
-	if _, known := aliasToPath[id.Name]; !known {
-		return ""
-	}
-	return id.Name
-}
-
-// newProxyAlias inspects an expression and returns the *api alias if it
-// (after stripping chain helpers) calls a constructor of the kind, such as
-// `<alias>.NewClient(...)`.
-func newProxyAlias(e ast.Expr, aliasToPath map[string]string, kind proxyKind) string {
+// proxyRoot returns the constructor call at the root of an expression that creates a proxy, such as
+// `<alias>.NewClient(svc).ForHost(host)`, and the host it sets, or nil if the expression is of another form.
+func proxyRoot(expr ast.Expr, aliasToPath map[string]string) (root *ast.CallExpr, hostnameOverride string) {
 	for {
-		call, ok := e.(*ast.CallExpr)
+		call, ok := expr.(*ast.CallExpr)
 		if !ok {
-			return ""
+			return nil, ""
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok {
-			return ""
+			return nil, ""
 		}
 		switch {
-		case slices.Contains(kind.ctors, sel.Sel.Name):
+		case isProxyConstructor(sel.Sel.Name):
 			id, ok := sel.X.(*ast.Ident)
-			if !ok {
-				return ""
+			if !ok || aliasToPath[id.Name] == "" {
+				return nil, ""
 			}
-			if _, known := aliasToPath[id.Name]; !known {
-				return ""
+			return call, hostnameOverride
+		case sel.Sel.Name == "ForHost":
+			if hostnameOverride == "" { // The last one applies
+				hostnameOverride = forHostValue(call)
 			}
-			return id.Name
-		case sel.Sel.Name == "ForHost" || sel.Sel.Name == "WithOptions":
-			e = sel.X
-			continue
-		default:
-			return ""
+		case sel.Sel.Name != "WithOptions":
+			return nil, ""
 		}
+		expr = sel.X
 	}
 }
 
-// classifyProxyCall checks whether a call is a method invocation on a
-// proxy of the kind, other than one of its chain helpers. Returns the
-// (importPath, method, hostnameOverride) triple.
-func classifyProxyCall(call *ast.CallExpr, aliasToPath map[string]string, bindings map[string]string, kind proxyKind) (proxyCall, bool) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return proxyCall{}, false
-	}
-	method := sel.Sel.Name
-	switch method {
-	case "ForHost", "WithOptions", "NewClient", "NewMulticastClient", "NewHook", "NewMulticastTrigger":
-		return proxyCall{}, false
-	}
-	override := ""
-	expr := sel.X
-	for {
-		switch x := expr.(type) {
-		case *ast.CallExpr:
-			inner, ok := x.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return proxyCall{}, false
-			}
-			switch {
-			case slices.Contains(kind.ctors, inner.Sel.Name):
-				id, ok := inner.X.(*ast.Ident)
-				if !ok {
-					return proxyCall{}, false
-				}
-				if _, known := aliasToPath[id.Name]; !known {
-					return proxyCall{}, false
-				}
-				return proxyCall{importPath: aliasToPath[id.Name], method: method, hostnameOverride: override}, true
-			case inner.Sel.Name == "ForHost":
-				if override == "" {
-					override = forHostValue(x)
-				}
-				expr = inner.X
-				continue
-			case inner.Sel.Name == "WithOptions":
-				expr = inner.X
-				continue
-			default:
-				return proxyCall{}, false
-			}
-		case *ast.Ident:
-			alias, ok := bindings[x.Name]
-			if !ok {
-				return proxyCall{}, false
-			}
-			return proxyCall{importPath: aliasToPath[alias], method: method, hostnameOverride: override}, true
-		default:
-			return proxyCall{}, false
+// checkProxyCalls returns an error that names each proxy that is not called in the expression that creates it.
+func checkProxyCalls(calls []proxyCall, listDir string, resolver *pkgresolver.Resolver) error {
+	var kept []string
+	for _, c := range calls {
+		if c.method != "" {
+			continue
 		}
+		// Another package whose name ends in api may have a constructor of the same name
+		dir, err := resolver.Dir(c.importPath, listDir)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", c.importPath, err)
+		}
+		if dir == "" {
+			continue
+		}
+		_, hostname, err := parseAPIDefinitions(filepath.Join(dir, "definition.go"))
+		if err != nil || hostname == "" {
+			continue
+		}
+		kept = append(kept, c.pos)
 	}
+	if len(kept) > 0 {
+		return fmt.Errorf("call each client, hook and trigger in the expression that creates it, such as otherapi.NewClient(svc).MyEndpoint(ctx), rather than keep it in a variable or a field or pass it to a function, since its permissions are derived from that expression: %s", strings.Join(kept, ", "))
+	}
+	return nil
 }
 
 // forHostValue returns the literal string passed to ForHost, or "*" if
