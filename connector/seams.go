@@ -34,7 +34,7 @@ func faultDropResponse(subName string) string {
 }
 
 // faultDuplicateResponse names the fault that makes handleResponse re-inject a response from one responder
-// hostname (the verified From-Host), exercising the overflow-goroutine push path.
+// hostname (the verified From-Host).
 func faultDuplicateResponse(responderHost string) string {
 	return "duplicateResponse:" + responderHost
 }
@@ -47,7 +47,7 @@ func faultJWKSFetchErr(issuerHost string) string {
 
 // --- Execution checkpoints ---
 const (
-	checkpointReqRegistered         = "reqRegistered"         // makeRequest, after the await channel is registered, before the request is published
+	checkpointReqRegistered         = "reqRegistered"         // makeRequest, after the inbox is registered, before the request is published
 	checkpointAfterAck              = "afterAck"              // the request dispatcher, after the ack is sent, before the handler goroutine is spawned
 	checkpointBeforeResponseSend    = "beforeResponseSend"    // handleRequest, after the handler ran, just before the response is published
 	checkpointAfterResponseDelivery = "afterResponseDelivery" // handleResponse, just after the response is handed to its awaiting request

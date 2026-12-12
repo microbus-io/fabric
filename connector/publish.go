@@ -36,12 +36,6 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-// transferChan is intermediating between the publisher and the responses it receives.
-type transferChan struct {
-	C    chan *http.Response
-	Done chan bool
-}
-
 // GET makes a GET request.
 func (c *Connector) GET(ctx context.Context, url string) (*http.Response, error) {
 	return c.Request(ctx, []pub.Option{
@@ -265,24 +259,22 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
-	// Create a channel to await on
-	awaitCh := &transferChan{
-		C:    make(chan *http.Response, c.multicastChanCap),
-		Done: make(chan bool),
-	}
+	// Create an inbox to await on
+	box := newInbox()
 	msgID := ""
 	for {
-		msgID = utils.RandomIdentifier(8)               // 2.8e+14
-		_, exists := c.reqs.LoadOrStore(msgID, awaitCh) // Avoid hash clash because it has severe repercussions
+		msgID = utils.RandomIdentifier(8)           // 2.8e+14
+		_, exists := c.reqs.LoadOrStore(msgID, box) // Avoid hash clash because it has severe repercussions
 		if !exists {
 			break
 		}
 	}
-	// Must close the await chan after all responses are counted for
-	releaseAwaitCh := func() {
+	// Must release the inbox after all responses are accounted for
+	releaseInbox := func() {
 		c.reqs.Delete(msgID)
-		close(awaitCh.Done)
-		c.drainLateResponses(msgID, awaitCh)
+		for _, response := range box.Close() {
+			c.handleLateResponse(msgID, response)
+		}
 	}
 	c.seams.Checkpoint(ctx, checkpointReqRegistered)
 
@@ -292,7 +284,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	host, idOrLocality := routingHost(host)
 	subject := SubjectOfRequest(c.plane, port, c.hostname, host, idOrLocality, httpReq.Method, httpReq.URL.Path)
 	if len(subject) > maxSubjectLength {
-		releaseAwaitCh()
+		releaseInbox()
 		err := errors.New("subject too long", http.StatusRequestURITooLong, c.Span(ctx).TraceID())
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
@@ -344,7 +336,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		err = c.transportConn.Request(subject, httpReq)
 	}
 	if err != nil {
-		releaseAwaitCh()
+		releaseInbox()
 		err = errors.Trace(err, c.Span(ctx).TraceID())
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
@@ -367,12 +359,12 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	var output *pub.ResponseQueue
 	var soloResponse *pub.Response
 	if req.Multicast {
-		output = pub.NewResponseQueue(c.multicastChanCap)
+		output = pub.NewResponseQueue(len(expectedResponders))
 	}
 	awaitResponses := func() {
 		defer func() {
 			c.seams.Checkpoint(ctx, checkpointBeforeRelease)
-			releaseAwaitCh()
+			releaseInbox()
 			if output != nil {
 				output.Close()
 			}
@@ -511,7 +503,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 
 			// All responses have been received, unless a message already delivered is from a responder outside the
 			// known responders
-			if req.Multicast && doneWaitingForAcks && countResponses > 0 && countResponses == len(seenIDs) && len(awaitCh.C) == 0 {
+			if req.Multicast && doneWaitingForAcks && countResponses > 0 && countResponses == len(seenIDs) && box.Len() == 0 {
 				// Known responders optimization
 				if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
 					c.LogDebug(ctx, "Caching responders",
@@ -524,16 +516,33 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			}
 			return false
 		}
+		// handleDelivered handles the messages that are in the inbox when it is called, but not later arrivals
+		handleDelivered := func() (done bool) {
+			for n := box.Len(); n > 0; n-- {
+				if handleMessage(box.Pop()) {
+					return true
+				}
+			}
+			return false
+		}
 		c.seams.Checkpoint(ctx, checkpointAwaitingResponses)
 		for {
 			select {
-			case response := <-awaitCh.C:
-				if handleMessage(response) {
+			case <-box.Ready():
+				if handleDelivered() {
 					return
 				}
 
 			// Timeout timer
 			case <-timeoutTimer.C:
+				// Messages delivered before the timer was read arrived in time
+				if handleDelivered() {
+					return
+				}
+				if req.Multicast && countResponses > 0 && countResponses == len(seenIDs) && time.Since(ackTimerStart) >= c.ackTimeout {
+					// All responses have been received, and the ack timer has fired too but was not read yet
+					return
+				}
 				c.LogDebug(ctx, "Request timeout",
 					"msg", msgID,
 					"subject", subject,
@@ -569,10 +578,8 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			// Ack timer
 			case <-ackTimer.C:
 				// Messages delivered before the timer was read arrived in time
-				for n := len(awaitCh.C); n > 0; n-- {
-					if handleMessage(<-awaitCh.C) {
-						return
-					}
+				if handleDelivered() {
+					return
 				}
 				c.seams.Checkpoint(ctx, checkpointAckTimerFired)
 				if c.deployment == LOCAL && time.Since(ackTimerStart) >= c.ackTimeout*8 {
@@ -686,30 +693,25 @@ func responderQueue(response *http.Response) string {
 	return queue
 }
 
-// drainLateResponses hands the messages left in the channel of a released request to [Connector.handleLateResponse].
-// It does nothing while the request is still awaiting messages.
-func (c *Connector) drainLateResponses(msgID string, ch *transferChan) {
-	select {
-	case <-ch.Done:
-	default:
-		return
-	}
-	for {
-		select {
-		case response := <-ch.C:
-			c.handleLateResponse(msgID, response)
-		default:
-			return
-		}
-	}
-}
-
 // handleLateResponse handles a message that arrived after its request completed. If the request is a multicast
 // published less than an ack timeout earlier, and the message is from a responder outside of the known
-// responders that the multicast expected, those known responders are evicted.
+// responders that the multicast expected, those known responders are evicted. A response to a request that timed out
+// is logged.
 func (c *Connector) handleLateResponse(msgID string, response *http.Response) {
-	switch frame.Of(response).OpCode() {
-	case frame.OpCodeAck, frame.OpCodeResponse, frame.OpCodeError:
+	frm := frame.Of(response)
+	switch frm.OpCode() {
+	case frame.OpCodeAck:
+	case frame.OpCodeResponse, frame.OpCodeError:
+		subject, ok := c.postRequestData.Load("timeout:"+msgID, lru.NoBump())
+		if ok {
+			c.LogInfo(c.Lifetime(), "Response received after timeout",
+				"msg", msgID,
+				"fromID", frm.FromID(),
+				"fromHost", frm.FromHost(),
+				"queue", frm.Queue(),
+				"subject", subject,
+			)
+		}
 	default:
 		return
 	}
@@ -842,9 +844,9 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 		return nil
 	}
 
-	// Push it to the channel matching the message ID
+	// Push it to the inbox of the request matching the message ID
 	msgID := frame.Of(response).MessageID()
-	ch, ok := c.reqs.Load(msgID)
+	box, ok := c.reqs.Load(msgID)
 	if !ok {
 		c.handleLateResponse(msgID, response)
 		return nil
@@ -854,39 +856,10 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 	}
 
 	deliver := func(response *http.Response) {
-		// Try to push inline for when the channel has enough capacity
-		select {
-		case ch.C <- response:
-			c.drainLateResponses(msgID, ch)
-			return
-		default:
+		if !box.Push(response) {
+			// The request completed in the meantime
+			c.handleLateResponse(msgID, response)
 		}
-		// If not enough capacity, spin up a non-blocking goroutine to push the message
-		// More messages can block, so need to listen to the Done channel
-		go func() {
-			select {
-			case ch.C <- response:
-				c.drainLateResponses(msgID, ch)
-				return
-			case <-ch.Done:
-				// Handle message that arrive after the request is done.
-				c.handleLateResponse(msgID, response)
-				frm := frame.Of(response)
-				opCode := frm.OpCode()
-				if opCode != frame.OpCodeAck {
-					subject, ok := c.postRequestData.Load("timeout:"+msgID, lru.NoBump())
-					if ok {
-						c.LogInfo(c.Lifetime(), "Response received after timeout",
-							"msg", msgID,
-							"fromID", frm.FromID(),
-							"fromHost", frm.FromHost(),
-							"queue", frm.Queue(),
-							"subject", subject,
-						)
-					}
-				}
-			}
-		}()
 	}
 	if c.seams.Enabled() {
 		fault := faultDuplicateResponse(frame.Of(response).FromHost())

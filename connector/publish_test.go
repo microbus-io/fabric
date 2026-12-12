@@ -2377,9 +2377,6 @@ func TestConnector_ResponseQueueTiming(t *testing.T) {
 				sub.Web(),
 				sub.NoQueue(),
 			)
-			if i == 0 {
-				cons[i].multicastChanCap = n / 2 // Limited multicast channel capacity should not block
-			}
 			err := cons[i].Startup(ctx)
 			assert.NoError(err)
 			wg.Done()

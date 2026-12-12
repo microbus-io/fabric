@@ -23,7 +23,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -76,13 +78,13 @@ func TestConnector_DroppedAckUnicast(t *testing.T) {
 	assert.True(dur >= con.ackTimeout && dur < con.ackTimeout+time.Second, dur)
 	// The 404 is the dropped ack, not a request that reached no handler
 	assert.Equal(1, con.seams.Trips(faultDropAck("Ack")))
-	// The await channel is torn down when the caller gives up.
+	// The registration is released when the caller gives up.
 	assert.Zero(con.reqs.Len())
 }
 
 // TestConnector_DroppedResponse arms the dropResponse fault so a served request is acknowledged
 // but its response is never sent. The caller does not fast-fail at the ack timeout (an ack arrived);
-// it waits out the full time budget and returns a 408, tearing down its await channel.
+// it waits out the full time budget and returns a 408, releasing its registration.
 func TestConnector_DroppedResponse(t *testing.T) {
 	// No parallel - Time sensitive
 	assert := testarossa.For(t)
@@ -258,9 +260,8 @@ func TestConnector_AckBufferedAtAckTimeout(t *testing.T) {
 }
 
 // TestConnector_DuplicateResponse arms the duplicateResponse fault so each received response is
-// re-injected many times over, well past the await channel's capacity. The caller must still get
-// exactly one result, the excess copies must be absorbed by the overflow-goroutine path without
-// wedging anything, and the request machinery must remain usable for a follow-up call.
+// re-injected many times over. The caller must still get exactly one result, and the request machinery
+// must remain usable for a follow-up call.
 func TestConnector_DuplicateResponse(t *testing.T) {
 	// No parallel - Time sensitive
 	assert := testarossa.For(t)
@@ -281,8 +282,8 @@ func TestConnector_DuplicateResponse(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	// Re-inject each response well past multicastChanCap so the overflow-goroutine path is taken.
-	con.seams.InjectN(faultDuplicateResponse(con.hostname), con.multicastChanCap*2)
+	const duplicates = 64
+	con.seams.InjectN(faultDuplicateResponse(con.hostname), duplicates)
 
 	res, err := con.Request(ctx, pub.GET("https://duplicate.response.connector/echo"))
 	assert.NoError(err)
@@ -290,10 +291,9 @@ func TestConnector_DuplicateResponse(t *testing.T) {
 		assert.Equal(http.StatusOK, res.StatusCode)
 	}
 	// Every armed duplicate was delivered, so the single result is not for want of duplicates
-	assert.Equal(con.multicastChanCap*2, con.seams.Trips(faultDuplicateResponse(con.hostname)))
+	assert.Equal(duplicates, con.seams.Trips(faultDuplicateResponse(con.hostname)))
 
-	// The await channel is torn down once the caller has its single result; the overflow goroutines
-	// drain against the closed Done channel rather than blocking forever.
+	// The registration is released once the caller has its single result
 	drained := false
 	for range 100 {
 		if con.reqs.Len() == 0 {
@@ -310,13 +310,161 @@ func TestConnector_DuplicateResponse(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestConnector_MulticastHeldPastAckTimeout holds a multicast past its ack timeout while many responders reply, and
+// expects all of their replies, which arrived in time.
+func TestConnector_MulticastHeldPastAckTimeout(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("held.past.ack.timeout.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	defer con.seams.Resume(checkpointAwaitingResponses)
+
+	const responders = 40
+	for range 8 {
+		con.seams.Break(checkpointAwaitingResponses)
+		ch := con.Publish(ctx, pub.GET("https://no.such.host/cast"), pub.Multicast())
+		if !assert.True(con.seams.WaitTimeout(ctx, checkpointAwaitingResponses, 5*time.Second)) {
+			return
+		}
+		ids := con.reqs.Keys()
+		if !assert.Len(ids, 1) {
+			return
+		}
+		for i := range responders {
+			for _, opCode := range []string{frame.OpCodeAck, frame.OpCodeResponse} {
+				res := &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       http.NoBody,
+				}
+				frm := frame.Of(res)
+				frm.SetOpCode(opCode)
+				frm.SetMessageID(ids[0])
+				frm.SetFromID("responder" + strconv.Itoa(i))
+				err := con.handleResponse(&transport.Msg{
+					Subject:  subjectOfResponse(con.plane, "no.such.host", con.hostname, con.id),
+					Response: res,
+				})
+				assert.NoError(err)
+			}
+		}
+		time.Sleep(con.ackTimeout * 2)
+		con.seams.Resume(checkpointAwaitingResponses)
+		count := 0
+		for e := range ch {
+			_, err := e.Get()
+			assert.NoError(err)
+			count++
+		}
+		assert.Equal(responders, count)
+	}
+}
+
+// TestConnector_ResponseBufferedPastTimeBudget holds a request past its time budget after its response was delivered,
+// and expects the response rather than a 408.
+func TestConnector_ResponseBufferedPastTimeBudget(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	server := New("time.budget.buffered.server")
+	server.Subscribe("Echo",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Write([]byte("ok"))
+			return nil
+		},
+		sub.At("GET", "echo"),
+		sub.Web(),
+	)
+	client := New("time.budget.buffered.client")
+	err := server.Startup(ctx)
+	assert.NoError(err)
+	defer server.Shutdown(ctx)
+	err = client.Startup(ctx)
+	assert.NoError(err)
+	defer client.Shutdown(ctx)
+	defer client.seams.Resume(checkpointAwaitingResponses)
+
+	// A select with both the timer and the response ready picks either, so repeat to catch the timer winning
+	budget := client.ackTimeout + 200*time.Millisecond
+	for i := range 20 {
+		client.seams.Break(checkpointAwaitingResponses)
+		type result struct {
+			count int
+			err   error
+		}
+		done := make(chan result, 1)
+		go func() {
+			mode := pub.Unicast()
+			if i%2 == 0 {
+				mode = pub.Multicast()
+			}
+			var r result
+			for e := range client.Publish(ctx, pub.GET("https://time.budget.buffered.server/echo"), pub.Timeout(budget), mode) {
+				_, err := e.Get()
+				if err != nil {
+					r.err = err
+				}
+				r.count++
+			}
+			done <- r
+		}()
+		assert.True(client.seams.WaitTimeout(ctx, checkpointAwaitingResponses, 5*time.Second))
+		time.Sleep(budget + 20*time.Millisecond)
+		client.seams.Resume(checkpointAwaitingResponses)
+		r := <-done
+		assert.NoError(r.err)
+		assert.Equal(1, r.count)
+	}
+}
+
+// TestConnector_LateResponseLogged pins that a response to a request that already timed out is logged.
+func TestConnector_LateResponseLogged(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("late.response.logged.connector")
+	con.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+	)
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	defer con.seams.Resume(checkpointBeforeResponseSend)
+	var buf lockedBuffer
+	con.logger.Store(slog.New(&logHandler{c: con, console: slog.NewTextHandler(&buf, nil)}))
+
+	con.seams.Break(checkpointBeforeResponseSend)
+	_, err = con.Request(ctx, pub.GET("https://late.response.logged.connector/slow"), pub.Timeout(con.ackTimeout+200*time.Millisecond))
+	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	assert.NotContains(buf.String(), "Response received after timeout")
+	con.seams.Resume(checkpointBeforeResponseSend)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(buf.String(), "Response received after timeout") && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	assert.Contains(buf.String(), "Response received after timeout")
+}
+
 func TestConnector_DuplicateResponseOwnership(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 	con := New("duplicate.ownership.connector")
 	const msgID = "response"
-	ch := &transferChan{C: make(chan *http.Response, 3), Done: make(chan bool)}
-	con.reqs.LoadOrStore(msgID, ch)
+	box := newInbox()
+	con.reqs.LoadOrStore(msgID, box)
 	con.seams.InjectN(faultDuplicateResponse(con.hostname), 2)
 
 	res := &http.Response{
@@ -332,11 +480,11 @@ func TestConnector_DuplicateResponseOwnership(t *testing.T) {
 		Subject:  subjectOfResponse(con.plane, con.hostname, con.hostname, con.id),
 		Response: res,
 	})
-	if !assert.NoError(err) || !assert.Equal(3, len(ch.C)) {
+	if !assert.NoError(err) || !assert.Equal(3, box.Len()) {
 		return
 	}
 	for range 3 {
-		got := <-ch.C
+		got := box.Pop()
 		assert.Equal("header", got.Header.Get("X-Test"))
 		assert.Equal("trailer", got.Trailer.Get("X-Test"))
 		assert.Equal([]string{"chunked"}, got.TransferEncoding)
@@ -363,8 +511,8 @@ func TestConnector_CheckpointAfterResponseDelivery(t *testing.T) {
 	handOff := func(t *testing.T, consume func(res *http.Response)) (later []*http.Response) {
 		assert := testarossa.For(t)
 		const msgID = "response"
-		ch := &transferChan{C: make(chan *http.Response, 4), Done: make(chan bool)}
-		con.reqs.Store(msgID, ch)
+		box := newInbox()
+		con.reqs.Store(msgID, box)
 		defer con.reqs.Delete(msgID)
 		res := &http.Response{
 			Header:           http.Header{"X-Test": {"header"}},
@@ -385,12 +533,12 @@ func TestConnector_CheckpointAfterResponseDelivery(t *testing.T) {
 			})
 		}()
 		if assert.True(con.seams.WaitTimeout(ctx, checkpointAfterResponseDelivery, time.Second)) {
-			consume(<-ch.C)
+			consume(box.Pop())
 		}
 		con.seams.Resume(checkpointAfterResponseDelivery)
 		assert.NoError(<-done)
-		for len(ch.C) > 0 {
-			later = append(later, <-ch.C)
+		for box.Len() > 0 {
+			later = append(later, box.Pop())
 		}
 		return later
 	}

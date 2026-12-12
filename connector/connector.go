@@ -101,13 +101,12 @@ type Connector struct {
 	controlSubs   bool
 	subsActivated bool // Set once the automatic subscriptions are activated, cleared once they are taken off; guarded by subsLock
 
-	reqs              utils.SyncMap[string, *transferChan]
+	reqs              utils.SyncMap[string, *inbox]
 	networkRoundtrip  time.Duration
 	defaultTimeBudget time.Duration
 	maxTimeBudget     time.Duration
 	maxCallDepth      int
 	maxFragmentSize   int64
-	multicastChanCap  int
 	ackTimeout        time.Duration
 
 	requestDefrags  *defragCache[*httpx.DefragRequest]
@@ -169,7 +168,6 @@ func NewConnector() *Connector {
 		cachedMulticasts:  lru.New[string, cachedMulticast](64<<10, 300*time.Millisecond),
 		postRequestData:   lru.New[string, string](256<<10, time.Minute), // 256KB
 		localResponder:    lru.New[string, string](64<<10, 24*time.Hour), // 64KB
-		multicastChanCap:  32,
 		metricInstruments: map[string]*metricInstrument{},
 		requestDefrags:    newDefragCache[*httpx.DefragRequest](),
 		responseDefrags:   newDefragCache[*httpx.DefragResponse](),

@@ -281,14 +281,20 @@ ack arrives:
 - For multicast: assume zero responders matched, drop the known-responders cache entry, return cleanly with no
   responses.
 
-When the ack timer fires, the messages already in the request's channel are handled before the timer is acted on.
-They arrived before the timer was read, so they count as in time. Only as many as were buffered when the timer was
-read are taken, so that later arrivals cannot stretch the ack window, nor a steady stream of them hold off the check
-of the time budget. Without this, a waiting goroutine descheduled past
-the ack timeout finds both the channel and the timer ready, and `select` picks either at random. Over the
-short-circuit transport the receiver acks inside the sender's publish call, so the ack is always in the channel
-before the timer starts, and losing that draw failed an acked unicast with a 404 and ended an acked multicast with
-no responses. The 10ms short-circuit ack timeout made it likely under `-race` with the suite's parallel tests.
+The messages of a request wait in its `inbox`, an unbounded queue rather than a channel. A bounded channel needs a
+place for the messages that do not fit, and whatever waits outside it is missing from its length, on which a multicast
+decides that it is complete. The inbox adds no bound of its own because the goroutine that empties it never blocks on
+the caller: it pushes the responses to a `pub.ResponseQueue`, which is unbounded too.
+
+When the ack timer or the time budget's timer fires, the messages already in the inbox are handled before the timer is
+acted on. They arrived before the timer was read, so they count as in time. Only as many as were in the inbox when the
+timer was read are taken, so that later arrivals cannot stretch the ack window, nor a steady stream of them hold off
+the check of the time budget. Without this, a waiting goroutine descheduled past the timeout finds both the inbox and
+the timer ready, and `select` picks either at random. Over the short-circuit transport the receiver acks inside the
+sender's publish call, so the ack is always in the inbox before the timer starts, and losing the draw to the ack timer
+fails an acked unicast with a 404 and ends an acked multicast with no responses. Losing it to the time budget answers
+work that was done with a `408`. The 10ms short-circuit ack timeout makes it likely under `-race` with the suite's
+parallel tests.
 
 In LOCAL deployment only, if the ack timer fires after `8 * ackTimeout` of wall time the timer is reset once and a debug
 log is emitted. This is a safety net for long pauses that aren't reflective of a missing responder - most obviously a
@@ -355,11 +361,11 @@ Multicasts can finish before the full timeout when the connector recognizes "I'v
 `knownResponders` is keyed by NATS subject and stores the set of responder queues seen on the previous successful call.
 Each subsequent call compares `seenQueues == expectedResponders` and short-circuits when the set matches.
 
-A multicast completes early only once no message is waiting in its channel, and it checks after every message it
+A multicast completes early only once no message is waiting in its inbox, and it checks after every message it
 reads. Over the short-circuit transport every responder acks inside the publish call, so the ack of a responder that
-the cached set misses is in the channel before the multicast reads anything. The responses of fast responders can be
+the cached set misses is in the inbox before the multicast reads anything. The responses of fast responders can be
 ahead of it, though, and completing on the last expected response would return without the newcomer, and cache the
-set without it. Checking the channel makes the cache exact in a process without NATS
+set without it. Checking the inbox makes the cache exact in a process without NATS
 (`TestConnector_KnownRespondersBufferedAck`). Over NATS, an ack that has not arrived yet can still be missed, which
 the announcement and the late-reply eviction below cover.
 
@@ -475,10 +481,9 @@ The set is evicted only while it still lacks the queue. The most common late mes
 arriving after its own response, which must not evict. Once the set is gone, the late replies of overlapping
 multicasts must not advance the generation again, or they would fence the multicast that is relearning the set.
 
-A message that finds the request still registered can reach its channel after the multicast's last read, either
-before or after the registration is released. Nothing reads the channel after that, so both sides drain it into
-`handleLateResponse` once `Done` is closed: the release right after closing it, and each delivery right after its
-push. A push before the release's drain is drained by the release, and a push after it finds `Done` closed.
+A message that finds the request still registered can reach its inbox after the multicast's last read, either
+before or after the registration is released. Closing the inbox returns the messages left in it, and a push after that
+is refused, so either the release or the delivery hands the message to `handleLateResponse`.
 
 ### Locality-aware routing is a NATS subscription trick, not a router
 
