@@ -36,6 +36,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"strconv"
@@ -2922,6 +2923,80 @@ func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 	res, err := client.Get("https://127.0.0.1:" + port + "/anything.example/")
 	if assert.NoError(err) {
 		res.Body.Close()
+	}
+}
+
+// TestHTTPIngress_ConnectionHeader checks that the Connection and Keep-Alive headers pass through the ingress neither
+// way, so that a microservice cannot close the client's connection, over HTTP/1.1 or HTTP/2.
+func TestHTTPIngress_ConnectionHeader(t *testing.T) {
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+
+	port := "22082"
+	roots := x509.NewCertPool()
+	roots.AddCert(writeTestCert(t, port))
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port + " tls"))
+	received := make(chan []string, 1)
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("connection.header").Init(func(c *connector.Connector) (err error) {
+			return c.Subscribe("Close",
+				func(w http.ResponseWriter, r *http.Request) error {
+					received <- append(r.Header.Values("Connection"), r.Header.Values("Keep-Alive")...)
+					w.Header().Set("Connection", "close")
+					w.Header().Set("Keep-Alive", "timeout=5")
+					w.Write([]byte("ok"))
+					return nil
+				},
+				sub.At("GET", "close"),
+				sub.Web(),
+			)
+		}),
+	)
+	app.RunInTest(t)
+
+	for _, proto := range []string{"HTTP/1.1", "HTTP/2.0"} {
+		t.Run(proto, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			transport := &http.Transport{
+				ForceAttemptHTTP2: proto == "HTTP/2.0",
+				TLSClientConfig:   &tls.Config{ServerName: "localhost", RootCAs: roots},
+			}
+			defer transport.CloseIdleConnections()
+			client := &http.Client{Timeout: 5 * time.Second, Transport: transport}
+			for i := range 3 {
+				reused := false
+				ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+					GotConn: func(info httptrace.GotConnInfo) {
+						reused = info.Reused
+					},
+				})
+				req, err := http.NewRequestWithContext(ctx, "GET", "https://127.0.0.1:"+port+"/connection.header/close", nil)
+				assert.NoError(err)
+				req.Header.Set("Connection", "keep-alive")
+				req.Header.Set("Keep-Alive", "timeout=5")
+				res, err := client.Do(req)
+				if !assert.NoError(err) {
+					return
+				}
+				body, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				assert.NoError(err)
+				assert.Expect(
+					res.Proto, proto,
+					string(body), "ok",
+					res.Close, false,
+					len(<-received), 0,
+					len(res.Header.Values("Keep-Alive")), 0,
+					reused, i > 0,
+				)
+				time.Sleep(50 * time.Millisecond) // A GOAWAY would follow the response
+			}
+		})
 	}
 }
 

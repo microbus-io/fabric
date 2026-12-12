@@ -77,7 +77,8 @@ var bodilessExcludeHeader = map[string]bool{
 // The buffer must hold exactly one complete response. A body must have exactly the length that its Content-Length
 // header declares. A response without a body keeps the Content-Length header it declares, or has none when it declares
 // none, while its ContentLength field is 0. A response whose status has no body (1xx, 204 and 304) has none, whatever
-// follows its header. A chunked body must end the buffer and carry no trailers.
+// follows its header. A chunked body must end the buffer and carry no trailers. The Close field is always false, since
+// it describes a connection, which a response on the bus does not have.
 func ReadResponse(data []byte) (*http.Response, error) {
 	src := bytes.NewReader(data)
 	buf := bufio.NewReader(src)
@@ -85,6 +86,7 @@ func ReadResponse(data []byte) (*http.Response, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	res.Close = false
 	if res.ContentLength < 0 {
 		// Chunked, or delimited by the end of the buffer
 		body, err := io.ReadAll(res.Body)
@@ -98,7 +100,6 @@ func ReadResponse(data []byte) (*http.Response, error) {
 			return nil, errors.New("response trailers are not supported")
 		}
 		res.TransferEncoding = nil
-		res.Close = false
 		if len(body) == 0 {
 			// A response without a body that declares no length
 			res.Body = http.NoBody
@@ -116,7 +117,6 @@ func ReadResponse(data []byte) (*http.Response, error) {
 		// A status that has no body, such as 204 or 304, ignores the bytes after the header, as net/http does
 		res.Body = http.NoBody
 		res.ContentLength = 0
-		res.Close = false
 		return res, nil
 	}
 	if res.ContentLength != int64(len(body)) {

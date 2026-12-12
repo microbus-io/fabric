@@ -24,24 +24,32 @@ import (
 	"github.com/microbus-io/fabric/frame"
 )
 
-// InternalHeaders returns a middleware that filters internal headers from entering or exiting.
+// InternalHeaders returns a middleware that filters internal headers from entering or exiting. It also filters the
+// Connection and Keep-Alive headers, which are about the client's connection to the ingress.
 func InternalHeaders() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
 			// Do not accept internal headers
 			for h := range r.Header {
-				if strings.HasPrefix(h, frame.HeaderPrefix) || h == "Traceparent" || h == "Tracestate" {
+				if isInternalHeader(h) {
 					r.Header.Del(h)
 				}
 			}
 			err = next(w, r)
 			// Do not leak internal headers
 			for h := range w.Header() {
-				if strings.HasPrefix(h, frame.HeaderPrefix) || h == "Traceparent" || h == "Tracestate" {
+				if isInternalHeader(h) {
 					w.Header().Del(h)
 				}
 			}
 			return err // No trace
 		}
 	}
+}
+
+// isInternalHeader reports whether the header, given by its canonical name, must not pass between the client and the
+// bus.
+func isInternalHeader(h string) bool {
+	return strings.HasPrefix(h, frame.HeaderPrefix) || h == "Traceparent" || h == "Tracestate" ||
+		h == "Connection" || h == "Keep-Alive"
 }

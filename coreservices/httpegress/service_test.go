@@ -1130,3 +1130,38 @@ func TestHttpegress_HeadContentLength(t *testing.T) { // MARKER: MakeRequest
 		)
 	}
 }
+
+// TestHttpegress_ConnectionHeader checks that the Connection and Keep-Alive headers of the upstream, which are about its
+// connection to the egress, are not passed on.
+func TestHttpegress_ConnectionHeader(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Connection", r.URL.Query().Get("connection"))
+		w.Header().Set("Keep-Alive", "timeout=5")
+		w.Header().Set("X-Other", "kept")
+		w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	for _, value := range []string{"keep-alive", "close"} {
+		req, _ := http.NewRequest(http.MethodGet, server.URL+"/?connection="+value, nil)
+		res, err := client.Do(ctx, req)
+		if assert.NoError(err) {
+			assert.Expect(
+				res.Header.Values("Connection"), []string(nil),
+				res.Header.Values("Keep-Alive"), []string(nil),
+				res.Header.Get("X-Other"), "kept",
+			)
+		}
+	}
+}

@@ -157,6 +157,9 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 		body = decoded
 	}
 	for k, vv := range resp.Header {
+		if k == "Connection" || k == "Keep-Alive" {
+			continue // They are about the connection to the upstream
+		}
 		if body != resp.Body && (k == "Content-Encoding" || k == "Content-Length") {
 			continue // The body is written decoded, and its length is set when it is published
 		}

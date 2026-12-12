@@ -165,9 +165,9 @@ added `Connection: close`, and it still could not write a declared 0 on a 304.
 declared length, which `http.ReadResponse` did not check until the body was read. A buffer that ends at the header is a
 response without a body that keeps its declared length, or its absence, so the parser does not need the request's
 method, which it does not know. A response without a `Content-Length` is framed by the end of the buffer, which
-`http.ReadResponse` takes for a closing connection, so `ReadResponse` clears the `Close` it sets: it describes the
-framing, not the response. A response whose status has no body is read without
-one, as `net/http` reads it, should a sender other than `Result` write one.
+`http.ReadResponse` takes for a closing connection. `ReadResponse` always clears `Close`: it describes a connection,
+and a response on the bus has none. A response whose status has no body is read without one, as `net/http` reads it,
+should a sender other than `Result` write one.
 
 ### `Copy` transfers byte ownership when possible
 

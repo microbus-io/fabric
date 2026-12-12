@@ -137,6 +137,7 @@ func TestHttpx_ReadResponse(t *testing.T) {
 		{"declared_without_body", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", true, "", "5"},
 		{"none_without_body", "HTTP/1.1 200 OK\r\n\r\n", true, "", ""},
 		{"none_without_body_closed", "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n", true, "", ""},
+		{"closed", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello", true, "hello", "5"},
 		{"shorter_than_declared", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel", false, "", ""},
 		{"longer_than_declared", "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello world", false, "", ""},
 		{"body_on_not_modified", "HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\nhello", true, "", "5"},
@@ -161,6 +162,7 @@ func TestHttpx_ReadResponse(t *testing.T) {
 				string(body), tc.body,
 				res.ContentLength, int64(len(tc.body)),
 				res.Header.Get("Content-Length"), tc.header,
+				res.Close, false,
 			)
 		})
 	}

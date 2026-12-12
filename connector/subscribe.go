@@ -670,9 +670,7 @@ func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription) (err err
 		Proto:      "HTTP/1.1",
 		ProtoMajor: 1,
 		ProtoMinor: 1,
-		Header: http.Header{
-			"Connection": []string{"close"},
-		},
+		Header:     http.Header{},
 	}
 	frm = frame.Of(httpRes)
 	frm.SetOpCode(frame.OpCodeAck)
