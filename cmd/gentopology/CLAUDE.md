@@ -8,15 +8,12 @@ it makes HTTP egress calls + which external host(s).
 ## Why this tool exists
 
 The topology of a Microbus app - what depends on what, what touches a
-database, what calls out - is operator-facing documentation. It used to
-be regenerated from per-service manifests by a skill that walked
-`downstream:`, `db:`, and `cloud:` fields. Those fields were noisy in
-the manifest (they shifted on every internal-call refactor) and
-duplicative of what's in the source code anyway.
+database, what calls out - is operator-facing documentation.
 
-`gentopology` reads source directly. The manifest shrinks to pure
-interface-contract (what each microservice exposes); the topology view
-becomes a separate artifact with its own lifecycle.
+`gentopology` derives it from the code. The manifest does not carry it:
+the manifest is a microservice's interface contract, what it exposes,
+while its dependencies, database and cloud hosts shift with every
+internal refactor and would only duplicate what the code says.
 
 ## Pipeline position
 
@@ -24,8 +21,9 @@ becomes a separate artifact with its own lifecycle.
 source code  --(scan: deps + events + sql + cloud)-->  topology.mmd
 ```
 
-No manifest dependency for route data; `manifest.yaml`'s `general.{name,
-hostname}` is read for display labels only. Everything else is AST-derived.
+`manifest.yaml` is read for the name and hostname of a microservice, and
+for the ports of its routes (Trust-root highlighting). Everything else is
+derived from the code.
 
 ## Detection signals
 
@@ -43,7 +41,10 @@ subdirectories (`pkgresolver.GoFiles`, which gencreds uses too):
 - **Event subscriptions** - every `<alias>.NewHook(...)` call site. Same
   alias and hostname resolution as deps.
 - **SQL** - presence of `import "database/sql"` or
-  `import "github.com/microbus-io/sequel"` (or anything under `sequel/`).
+  `import "github.com/microbus-io/sequel"` (or anything under `sequel/`),
+  or of the dwarf engine, which needs a database.
+- **Python** - presence of `import "github.com/microbus-io/pyvenv"` (or
+  anything under `pyvenv/`).
 - **HTTP egress + external host** - presence of `httpegressapi` import
   triggers a URL-literal scan: every `https?://<host>` in non-test
   source, and in the `Default` of the configs declared in the
@@ -55,9 +56,10 @@ subdirectories (`pkgresolver.GoFiles`, which gencreds uses too):
   - zero or multiple → `"various"`
 
   The URL scan reads raw bytes (not the AST) to catch literals in
-  composite-literal initializers, string concat, etc. False positives
-  (a URL in a comment) widen the cloud to `"various"`, which is the
-  safe default.
+  composite-literal initializers, string concat, etc. Comments are blanked
+  first, so the URL of a license header is not taken for a cloud host. A
+  false positive, such as a URL in an error message, widens the cloud to
+  `"various"`, which is the safe default.
 
 ## Filter: only microservices in the bundle
 
@@ -114,7 +116,7 @@ mentions use the bare hostname.
 
 A microservice that exposes any endpoint on port `:666` (the trust-root port, such as token minting) is rendered with `classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|` label. Event edges into a danger microservice are also labeled.
 
-Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the microservice if any route's port is `:666`. Outbound and inbound events are excluded — those are conventionally on `:417`, and the trust-root capability is about caller-reachable RPC/web/task/workflow endpoints, not event subscriptions.
+Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the microservice if any route's port is `:666`, on its own hostname or on another (`//host:666/path`). Outbound and inbound events are excluded — those are conventionally on `:417`, and the trust-root capability is about caller-reachable RPC/web/task/workflow endpoints, not event subscriptions.
 
 The danger class overrides the `.core` suffix rule, so trust-root core microservices (e.g. `access.token.core`, `bearer.token.core`) appear orange rather than pink. This is intentional — a reader scanning the diagram for elevated-privilege microservices should see them at a glance.
 
@@ -127,13 +129,9 @@ gentopology with `--check` to flag unrendered drift.
 ## Things that would surprise future-me
 
 - **The display name falls back to the lowercase directory base name**
-  when `manifest.yaml` lacks `general.name`. This is fine for microservices
-  whose hostname implies the name (`foreman.core` → label "foreman")
-  but loses operator intent for microservices like "HTTPIngress" that need
-  case preservation. Operators add `name:` to their manifest to fix.
-- **URL-literal scan reads raw bytes, not AST.** It catches more
-  patterns (composite literals, concat) but also matches URLs in
-  comments. False positives widen cloud to "various", which is safe.
+  when `manifest.yaml` lacks `general.name`, which loses the case of a name
+  such as "HTTPIngress". genservice writes it from the `Name` const of
+  `definition.go`, so regenerating the microservice fixes it.
 - **The bundle filter changes meaning over time.** A microservice removed
   from `main/main.go` disappears from the topology even if other
   bundled microservices still import its *api package. That's intentional -
@@ -144,8 +142,8 @@ gentopology with `--check` to flag unrendered drift.
   `go list` itself succeeds for missing packages (returned `Dir` is
   empty), so an error from `goListDir` represents a genuine toolchain
   failure (broken module, missing `go`, malformed `go.mod`) rather than
-  a missing dependency. Earlier versions of the tool swallowed these as
-  silent skips, which masked a class of operator-side environment bugs.
+  a missing dependency. Do not skip on it: that would leave edges out of the
+  diagram and hide a broken environment.
 - **Hook-only deps produce only the dotted edge.** If a future use
   case wants both edges, the renderer needs a flag - today the dotted
   edge is treated as superseding the solid one.

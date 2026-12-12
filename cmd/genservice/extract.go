@@ -175,7 +175,7 @@ func parseService(dir string) (*service, error) {
 		}
 		// Code names the feature at run time by its Name, and the generated code registers it under it
 		if !isStringLit(ft.attrs["Name"]) || attrString(ft.attrs, "Name") != ft.name {
-			return nil, fmt.Errorf("set the Name field of %s to %q, the name of its var, as the first field of its literal: code names the feature at run time by it, such as svc.ActivateSubscription(%s.%s.Name)", ft.name, ft.name, svc.apiPkg, ft.name)
+			return nil, fmt.Errorf("set the Name field of %s to %q, the name of its var: code names the feature at run time by it, such as svc.ActivateSubscription(%s.%s.Name)", ft.name, ft.name, svc.apiPkg, ft.name)
 		}
 		// The source's hook names the subscription after the event
 		if ft.kind == "InboundEvent" && ft.srcEvent != "" && ft.srcEvent != ft.name {

@@ -31,7 +31,7 @@ package main
 //     on the MulticastTrigger receiver).
 //   - Own-route subscriptions (`svc.Subscribe(...)`).
 //
-// The AST detection is self-contained: routes and required claims are read
+// The AST detection is self-contained: hostnames, methods and routes are read
 // from each service's *api/definition.go (the define.* literals), never from
 // a generated manifest.
 

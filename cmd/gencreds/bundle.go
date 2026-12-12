@@ -38,9 +38,9 @@ type service struct {
 	Dir      string // absolute path to the service's source directory
 }
 
-// resolveBundle returns the bundle's services. Either --bundle (a path to a
-// main.go that calls app.Add) or --manifests (a comma-separated list of
-// service directories) is honored, in that order.
+// resolveBundle returns the bundle's services, from --manifests (a
+// comma-separated list of service directories) if given, and otherwise from
+// --bundle (a path to a main.go that calls app.Add).
 func resolveBundle(bundle, manifests string) ([]service, error) {
 	if manifests != "" {
 		return resolveManifestList(manifests)
@@ -49,7 +49,7 @@ func resolveBundle(bundle, manifests string) ([]service, error) {
 }
 
 // resolveManifestList parses a comma-separated list of service directories.
-// Each directory must contain manifest.yaml and nats.acl.
+// Each directory must contain manifest.yaml.
 func resolveManifestList(list string) ([]service, error) {
 	var services []service
 	for _, dir := range strings.Split(list, ",") {
@@ -70,7 +70,7 @@ func resolveManifestList(list string) ([]service, error) {
 // resolveMainGo parses a main.go file and locates each service added via
 // app.Add(...). For each call argument of the shape `pkg.NewService()`, the
 // imported package is resolved to its on-disk directory via `go list`, and
-// that directory's manifest.yaml + nats.acl are read.
+// that directory's manifest.yaml is read.
 //
 // Init wrapping is supported: `pkg.NewService().Init(...)` resolves to `pkg`
 // the same as the bare form. The argument expression's leading selector chain

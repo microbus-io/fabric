@@ -272,3 +272,22 @@ func TestReadHostname(t *testing.T) {
 		assert.Equal(want, got, src)
 	}
 }
+
+// TestIsPort666 pins that a trust-root route is recognized in every form that a route takes.
+func TestIsPort666(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for route, want := range map[string]bool{
+		":666":                        true,
+		":666/mint":                   true,
+		"//other.host:666/mint":       true,
+		"https://other.host:666/mint": true,
+		"":                            false,
+		"/666":                        false,
+		":6660/x":                     false,
+		":0/x":                        false,
+		"//other.host/x:666":          false,
+	} {
+		assert.Equal(want, isPort666(route), route)
+	}
+}

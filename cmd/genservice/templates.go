@@ -22,16 +22,13 @@ import (
 	"text/template"
 )
 
-// templatesFS holds the client.go text/templates as Go source. The static pieces (e.g. client.txt,
-// the marshal* helpers) carry no actions; the per-feature pieces (function.txt, task.txt, ...) and
-// the root (root.txt) use {{.Field}} placeholders, {{if}} on the feature flags, and {{range}} over
-// the feature views.
+// templatesFS holds a template for each generated Go file (client.txt, intermediate.txt, mock.txt and mock_test.txt) and
+// for what is scaffolded into the hand-written ones (service_handler.txt and service_test.txt).
 //
 //go:embed templates/*.txt
 var templatesFS embed.FS
 
-// clientTemplate is the parsed template set; each file is referenced by its base name (e.g.
-// {{template "function.txt" .}}). root.txt is the entry point.
+// clientTemplate is the parsed set of all templates, each executed by its base name, such as "client.txt".
 var clientTemplate = template.Must(template.New("genservice").Funcs(template.FuncMap{
 	"quote": strconv.Quote,
 	"snake": snakeCase,

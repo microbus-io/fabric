@@ -54,7 +54,7 @@ const (
 	impForeman     = "github.com/microbus-io/fabric/coreservices/foreman"
 )
 
-// clientModel is the in-memory tree handed to client.txt: the package, computed imports, var guards,
+// clientModel is the in-memory tree handed to client.txt: the package, computed imports,
 // and the feature views grouped by kind. The template decides, from the Has*/Need* predicates, which
 // client structs and helpers to emit, and ranges over the feature slices to emit the methods.
 type clientModel struct {

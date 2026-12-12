@@ -45,7 +45,7 @@ func RoutingHost(hostname string) string {
 
 // FlattenHostname encodes a hostname for use as a single NATS subject segment.
 // '.' becomes '_'; characters outside [A-Za-z0-9_-] are percent-encoded as %XX
-// (uppercase hex). Mirrors connector.escapeHostname; output must be byte-
+// (lowercase hex). Mirrors connector.escapeHostname; output must be byte-
 // identical so emitted ACL subjects match what the runtime publishes.
 func FlattenHostname(hostname string) string {
 	if !needsHostnameEscape(hostname) {
@@ -73,7 +73,7 @@ func FlattenHostname(hostname string) string {
 }
 
 // EncodePathSegment percent-encodes a single URL path segment for inclusion in
-// a NATS subject. Every byte outside [A-Za-z0-9-] becomes %XX (uppercase hex).
+// a NATS subject. Every byte outside [A-Za-z0-9-] becomes %XX (lowercase hex).
 // Mirrors connector.escapePathPart. Wildcard sentinels are the caller's
 // responsibility; this helper assumes a literal segment.
 func EncodePathSegment(segment string) string {

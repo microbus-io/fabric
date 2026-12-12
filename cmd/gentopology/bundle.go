@@ -18,10 +18,7 @@ package main
 
 // Bundle resolution: identical shape to cmd/gencreds - parse main.go for
 // app.Add(...) calls, resolve each to a service directory via `go list`.
-// Copied (not imported) per the framework's "no shared package between
-// cmd/* tools" convention; the duplication is bounded and the two tools
-// have different consumer profiles (gencreds signs creds, gentopology
-// renders diagrams).
+// The code is a copy of gencreds's, so a fix to one belongs in both.
 
 import (
 	"fmt"
@@ -36,6 +33,7 @@ import (
 	"strings"
 
 	"github.com/microbus-io/fabric/cmd/internal/schema"
+	"github.com/microbus-io/fabric/httpx"
 )
 
 // service is a single service in a bundle. Hostname comes from the
@@ -51,7 +49,7 @@ type service struct {
 	Danger   bool
 }
 
-// resolveBundle returns the bundle's services. --bundle takes precedence
+// resolveBundle returns the bundle's services. --manifests takes precedence
 // when both flags are given.
 func resolveBundle(bundle, manifests string) ([]service, error) {
 	if manifests != "" {
@@ -271,13 +269,9 @@ func hasDangerRoute(m *schema.Manifest) bool {
 	return false
 }
 
-// isPort666 reports whether a route string declares port :666. Matches
-// the bare ":666" port-only form and the ":666/path" form. Routes
-// without an explicit port use :443 by default and are not danger.
+// isPort666 reports whether a route is on port :666, on the microservice's
+// own hostname, such as ":666/path", or on another, such as "//host:666/path".
 func isPort666(route string) bool {
-	if !strings.HasPrefix(route, ":666") {
-		return false
-	}
-	rest := route[len(":666"):]
-	return rest == "" || rest[0] == '/'
+	u, err := httpx.ParseURL(httpx.JoinHostAndPath("self.host", route))
+	return err == nil && httpx.EffectivePort(u) == "666"
 }

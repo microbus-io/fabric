@@ -56,9 +56,9 @@ source code  --(scan + buildACLRules)-->  rules  --(sign)-->  <hostname>_nats.cr
                                                           resolves via per-hostname creds lookup
 ```
 
-The whole pipeline lives in one tool. Manifest is read only for the
-service's hostname and downstream package list; route-level data is
-derived from source on every run.
+The whole pipeline lives in one tool. The manifest is read only for the
+microservice's hostname; everything else is derived from the code on
+every run.
 
 `{{plane}}` template tokens emitted by the rule builder resolve at
 sign time - so the same bundle source can be signed for multiple
@@ -96,10 +96,11 @@ add-call into a shape the resolver can match, or to switch to
 ## Source-driven AST scan
 
 `scanService(serviceDir, fromDir)` walks the service's source and
-produces an `aclInput` ready for rule construction. Routes and required
-claims are read straight from each service's `*api/definition.go` (the
-`define.*` literals), capturing the per-call detail a manifest discards. The scan
-covers the code of the microservice's subdirectories, which
+produces an `aclInput` ready for rule construction. Hostnames, methods and
+routes are read straight from each microservice's `*api/definition.go` (the
+`define.*` literals). Its required claims are not read: who may call an
+endpoint is checked by the connector, and has no part in a subject. The
+scan covers the code of the microservice's subdirectories, which
 `pkgresolver.GoFiles` lists, since a helper package there publishes as
 the microservice. It leaves out tests, `mock.go` and the `*api` package.
 
@@ -204,9 +205,9 @@ against - so the rule set is correct by construction.
 Once `scanService` produces an `aclInput`, `buildACLRules` emits the
 NATS subject patterns:
 
-- Six framework-implicit standard rules per service (control plane,
-  reply path, broadcast). The `:666` SUB rule is added only if the
-  service exposes a `:666` endpoint of its own.
+- Five framework-implicit standard rules per service (control plane,
+  reply path, own hostname, broadcast), and a `:666` `SUB` rule if the
+  microservice exposes a `:666` endpoint of its own.
 - Per-route PUB rules from each downstream call.
 - Per-route self-PUB rules from outbound events.
 - Per-route SUB rules from inbound event hooks.

@@ -282,8 +282,8 @@ before it is committed - the getter can therefore keep swallowing errors, becaus
 it. A struct config's declared `Validation` may only be `json` or `optional json` (or empty); emitIntermediate rejects
 anything else. The empty value of an `optional json` config fails to decode and leaves the zero struct, which `dv8`
 fills, so the getter reads it as `{}`.
-The struct type must live in the api package (it is named from `definition.go`, which is in the api package, so it
-cannot live in the service package without an import cycle) - which is exactly what lets a test in the service
+The struct type lives in the api package, or in another package that `definition.go` imports, such as `url.URL`, but not
+in the service package, which imports the api package and would close an import cycle - which is exactly what lets a test in the service
 package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json` + `errors` + `dv8` are added to
 `intermediate.go`'s imports only when a non-scalar config is present. `mock.go` is unaffected (a config surfaces
 there only as its `OnChanged` callback, which carries no value type).
