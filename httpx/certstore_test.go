@@ -34,6 +34,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -299,6 +300,78 @@ func TestHttpx_CertStorePortDefaultTiebreak(t *testing.T) {
 	if assert.NoError(err) {
 		assert.Equal(newer.Unix(), c.Leaf.NotBefore.Unix())
 	}
+}
+
+// A certificate that is not valid yet neither replaces nor hides a valid one, and is served once it is valid.
+func TestHttpx_CertStoreNotYetValid(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		assert := testarossa.For(t)
+		dir := t.TempDir()
+		log := &certTestLogger{}
+		current := time.Now().Add(-time.Hour)
+		writeTokenCert(t, dir, "current", current, "same.example.com", "*.example.com")
+		writeTokenCert(t, dir, "443", current, "port.test")
+		writeDefaultCert(t, dir, current, "default.test")
+		soon := time.Now().Add(time.Hour)
+		writeTokenCert(t, dir, "soon", soon, "same.example.com", "exact.example.com")
+		writeTokenCert(t, dir, "new-443", soon, "port.test")
+		later := time.Now().Add(2 * time.Hour)
+		writeTokenCert(t, dir, "8443", later, "later.test")
+
+		cs := NewCertStore(dir, log)
+		serves := func(port int, name string, notBefore time.Time) {
+			t.Helper()
+			c, err := cs.Get(port, name)
+			if assert.NoError(err) {
+				assert.Equal(notBefore.Unix(), c.Leaf.NotBefore.Unix())
+			}
+		}
+		cs.Load(t.Context())
+		serves(443, "same.example.com", current)
+		serves(443, "exact.example.com", current) // By the wildcard
+		serves(443, "", current)
+		serves(8443, "", current) // By the server-wide default
+		assert.True(log.warned("soon-cert.pem"))
+		assert.True(log.warned("8443-cert.pem"))
+		assert.False(cs.ReloadIfChanged(t.Context()))
+
+		time.Sleep(time.Hour)
+		assert.True(cs.ReloadIfChanged(t.Context()))
+		serves(443, "same.example.com", soon)
+		serves(443, "exact.example.com", soon)
+		serves(443, "", soon)
+		serves(8443, "", current)
+		assert.False(cs.ReloadIfChanged(t.Context()))
+
+		time.Sleep(time.Hour)
+		assert.True(cs.ReloadIfChanged(t.Context()))
+		serves(8443, "", later)
+		assert.False(cs.ReloadIfChanged(t.Context()))
+	})
+}
+
+// A server-wide default that is not valid yet leaves a port with no certificate until it is valid, and the poll
+// picks it up.
+func TestHttpx_CertStoreWatchNotYetValid(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		assert := testarossa.For(t)
+		dir := t.TempDir()
+		writeDefaultCert(t, dir, time.Now().Add(time.Hour), "default.test")
+
+		cs := NewCertStore(dir, nil)
+		cs.Load(t.Context())
+		go func() {
+			_ = cs.Watch(t.Context())
+		}()
+		time.Sleep(time.Hour - time.Second)
+		synctest.Wait()
+		assert.False(cs.ServesPort(443))
+		time.Sleep(defaultCertPollInterval + time.Second)
+		synctest.Wait()
+		assert.True(cs.ServesPort(443))
+	})
 }
 
 func TestHttpx_CertStoreDynamicReload(t *testing.T) {
