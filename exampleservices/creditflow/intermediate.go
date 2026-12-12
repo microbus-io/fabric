@@ -256,7 +256,10 @@ func (svc *Intermediate) doSubmitCreditApplication(w http.ResponseWriter, r *htt
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.SubmitCreditApplicationIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -308,7 +311,10 @@ func (svc *Intermediate) doVerifyCredit(w http.ResponseWriter, r *http.Request) 
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.VerifyCreditIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -340,7 +346,10 @@ func (svc *Intermediate) doVerifyEmployment(w http.ResponseWriter, r *http.Reque
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.VerifyEmploymentIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -372,7 +381,10 @@ func (svc *Intermediate) doInitIdentityVerification(w http.ResponseWriter, r *ht
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.InitIdentityVerificationIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -399,7 +411,10 @@ func (svc *Intermediate) doVerifySSN(w http.ResponseWriter, r *http.Request) (er
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.VerifySSNIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -431,7 +446,10 @@ func (svc *Intermediate) doVerifyAddress(w http.ResponseWriter, r *http.Request)
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.VerifyAddressIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -463,7 +481,10 @@ func (svc *Intermediate) doVerifyPhoneNumber(w http.ResponseWriter, r *http.Requ
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.VerifyPhoneNumberIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -495,7 +516,10 @@ func (svc *Intermediate) doIdentityDecision(w http.ResponseWriter, r *http.Reque
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.IdentityDecisionIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -527,7 +551,10 @@ func (svc *Intermediate) doRunIdentityVerification(w http.ResponseWriter, r *htt
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.RunIdentityVerificationIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -559,7 +586,10 @@ func (svc *Intermediate) doRequestMoreInfo(w http.ResponseWriter, r *http.Reques
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.RequestMoreInfoIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -591,7 +621,10 @@ func (svc *Intermediate) doReviewCredit(w http.ResponseWriter, r *http.Request) 
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.ReviewCreditIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -623,7 +656,10 @@ func (svc *Intermediate) doHandleCreditError(w http.ResponseWriter, r *http.Requ
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.HandleCreditErrorIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -655,7 +691,10 @@ func (svc *Intermediate) doDecision(w http.ResponseWriter, r *http.Request) (err
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in creditflowapi.DecisionIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)

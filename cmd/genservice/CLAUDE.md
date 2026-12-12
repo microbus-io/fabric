@@ -115,6 +115,12 @@ parity). No feature may be named `OnStartup` or `OnShutdown` (`lifecycleNames`),
 and the `Mock` that the lifecycle callbacks take. That includes an outbound event, whose sinks are named after it, and
 a sink of an event of that name is told to have the source rename it, rather than to rename itself after a callback.
 
+A config may not take the name of one of the connector's own properties, such as `Plane` or `ID`
+(`connectorConfigNames`). Its generated getter and setter have the connector's signatures, so they hide the connector's
+methods without a compile error: with a config named `Plane`, the application's `SetPlane` sets the config and leaves
+the microservice on another plane. Do not extend the list to every name of the connector or of the generated code: a
+collision normally fails to compile, which tells the agent to rename the feature.
+
 ### Durations are strings
 
 `TimeBudget` and `Interval` are duration strings (`"5s"`, `"1m30s"`), string literals like `Method`, so a value cannot
@@ -234,6 +240,9 @@ resolved in the source package's own files. The mocks and the `service.go` stubs
 they render and the package that qualifies their bare types (the api package, or the source package for an inbound
 event), which they import when the rendered signature uses it.
 
+A recorder takes the metric's declared value type and records a `float64`. A `time.Duration` is recorded in seconds,
+the unit that Prometheus and OpenTelemetry expect and the one the framework's own metrics and the skill's buckets use.
+
 `intermediate.go` also renders a config getter and a metric recorder, whose value types import their packages
 through their references, and it imports `time` when it writes a time budget, a ticker interval, or a duration
 config.
@@ -296,8 +305,11 @@ for invalid input, 500 for a malformed directive - a bug in the tags, not the in
 with a plain `errors.Trace` and never branches on the error kind. Tasks are included because a workflow's state is a
 cross-service contract: its fields are populated by the workflow's caller, by LLMs, and by tasks hosted in other
 microservices, so a task's declared inputs are a boundary, and a violated contract fails the flow at the offending step
-rather than propagating garbage. Mocks inherit the validation because `Mock` routes through `NewIntermediate`. Out types
-are deliberately not validated: dv8 mutates (`default=`, `trim`), and outputs are produced by trusted code.
+rather than propagating garbage. For the same reason, a task handler, and the synthetic task of a workflow's mock,
+answer a state field that does not decode into its In field with a `400`: `json.Unmarshal` leaves such a field zero, and
+a handler that ran on it would take a mistyped value for an absent one. Mocks inherit the validation because `Mock`
+routes through `NewIntermediate`. Out types are deliberately not validated: dv8 mutates (`default=`, `trim`), and
+outputs are produced by trusted code.
 
 `NewIntermediate` also wires a `Connector.Init` that calls `dv8.Compile` over every function In type, task In
 type, and inbound event's source In type (one `// MARKER: <Feature>` per line), so a malformed directive fails
@@ -639,9 +651,13 @@ is deliberately narrow.
 - **`/* */` style.** Descriptions are multi-line prose lifted verbatim from `definition.go`; a block comment
   carries them without a per-line `//` prefix that gofmt-alignment and hand-editing would fight over. A pre-existing
   `//` doc is replaced by the block form, so re-running is idempotent (`TestGoldens` and `-check` stay stable).
+  Directives, such as `//go:noinline` and `//nolint:gocyclo`, are part of the comment group that is replaced, so they
+  are written back below the block, where they take effect and Go leaves them out of the godoc.
 - **Only changed files are emitted.** `emitServiceDocs` returns an `output` only for a file whose bytes actually
-  change, so an already-synced directory produces nothing and `-check` does not flag it. Generated files (the
-  `Code generated ... DO NOT EDIT` marker) and `_test.go` files are skipped.
+  change, so an already-synced directory produces nothing and `-check` does not flag it. Generated files and
+  `_test.go` files are skipped. A file is generated if Go's standard marker is a comment line of its own above the
+  package clause (`isGenerated`). Do not search the file's text for the marker instead: a `service.go` that holds it in
+  a string would be skipped, and its handlers stubbed again on every run.
 
 ## Scaffolding handlers
 

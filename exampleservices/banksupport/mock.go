@@ -173,13 +173,16 @@ func (svc *Mock) MockSupport(handler func(ctx context.Context, flow *workflow.Fl
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
+		err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f))
+		if err != nil {
 			return errors.Trace(err)
 		}
 		var _in banksupportapi.SupportIn
-		_f.Parse(&_in)
+		err = _f.Parse(&_in)
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
 		var _out banksupportapi.SupportOut
-		var err error
 		_out.Advice, _out.BlockCard, _out.Risk, err = handler(_r.Context(), &_f, _in.Query)
 		if err != nil {
 			return err // No trace

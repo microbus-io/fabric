@@ -127,7 +127,7 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 // ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
 // is the only thing in this fixture that requires the time import in the generated recorder.
 func (svc *Intermediate) RecordReconcileDuration(ctx context.Context, value time.Duration) (err error) { // MARKER: ReconcileDuration
-	return svc.RecordHistogram(ctx, configonlyapi.ReconcileDuration.OTelName, float64(value))
+	return svc.RecordHistogram(ctx, configonlyapi.ReconcileDuration.OTelName, value.Seconds())
 }
 
 // Threshold is a plain integer config.

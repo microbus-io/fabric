@@ -103,7 +103,7 @@ type metricView struct {
 	RecordFn     string // IncrementCounter | RecordGauge | RecordHistogram
 	OTelName     string
 	ValueType    string // recorder value parameter type
-	ValueArg     string // "value" or "float64(value)"
+	ValueArg     string // "value", "value.Seconds()" or "float64(value)"
 	Labels       []string
 	Buckets      string // rendered []float64 (histogram), or ""
 	Observable   bool
@@ -315,8 +315,11 @@ func buildMetric(svc *service, f feature) *metricView {
 		vt = "int"
 	}
 	valueArg := "float64(value)"
-	if vt == "float64" {
+	switch vt {
+	case "float64":
 		valueArg = "value"
+	case "time.Duration":
+		valueArg = "value.Seconds()"
 	}
 	verb, fn := "Record", "RecordGauge"
 	switch kind {

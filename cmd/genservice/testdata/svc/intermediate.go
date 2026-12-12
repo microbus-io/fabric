@@ -367,7 +367,10 @@ func (svc *Intermediate) doProcessStep(w http.ResponseWriter, r *http.Request) (
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in svcapi.ProcessStepIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -399,7 +402,10 @@ func (svc *Intermediate) doReviewStep(w http.ResponseWriter, r *http.Request) (e
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in svcapi.ReviewStepIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)

@@ -209,7 +209,11 @@ func scanFuncDecls(dir string, testFiles, methods bool) (map[string]bool, error)
 		if err != nil {
 			return nil, err
 		}
-		if bytes.Contains(src, []byte("Code generated")) && bytes.Contains(src, []byte("DO NOT EDIT")) {
+		generated, err := isGenerated(src)
+		if err != nil {
+			return nil, err
+		}
+		if generated {
 			continue
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), "", src, 0)

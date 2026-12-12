@@ -197,7 +197,10 @@ func (svc *Intermediate) do{{.Name}}(w http.ResponseWriter, r *http.Request) (er
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in {{$.APIPkg}}.{{.In}}
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)

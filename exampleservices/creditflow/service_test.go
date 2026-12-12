@@ -25,6 +25,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
@@ -200,6 +201,17 @@ func TestCreditFlow_VerifyCredit(t *testing.T) { // MARKER: VerifyCredit
 		if assert.NoError(err) {
 			assert.Expect(creditVerified, false)
 		}
+	})
+
+	t.Run("mistyped_state", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// A zero credit score is omitted, so the task reads the one in the state
+		var inFlow workflow.RawFlow
+		err := inFlow.Set("creditScore", "excellent")
+		assert.NoError(err)
+		_, err = exec.WithInputFlow(&inFlow).VerifyCredit(ctx, 0)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 }
 
@@ -1113,4 +1125,32 @@ func TestCreditFlow_IdentityVerification(t *testing.T) { // MARKER: IdentityVeri
 			)
 		})
 	*/
+}
+
+func TestCreditFlow_MockedWorkflowMistypedState(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	called := false
+	mock := NewMock()
+	mock.MockIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
+		called = true
+		return true, nil
+	})
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(
+		mock,
+		foreman.NewService(),
+		tester,
+	)
+	app.RunInTest(t)
+
+	outcome, err := foremanapi.NewClient(tester).Run(ctx, creditflowapi.IdentityVerification.URL(), map[string]any{"ssn": 123456789}, nil)
+	if assert.NoError(err) {
+		assert.Equal(workflow.StatusFailed, outcome.Status)
+		assert.Contains(outcome.Error, "cannot unmarshal")
+	}
+	assert.False(called)
 }

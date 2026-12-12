@@ -59,7 +59,11 @@ func emitServiceDocs(dir string, svc *service) ([]output, error) {
 		if err != nil {
 			return nil, err
 		}
-		if bytes.Contains(orig, []byte("Code generated")) && bytes.Contains(orig, []byte("DO NOT EDIT")) {
+		generated, err := isGenerated(orig)
+		if err != nil {
+			return nil, err
+		}
+		if generated {
 			continue
 		}
 		updated, err := syncHandlerDocs(orig, docs)
@@ -108,7 +112,8 @@ func withFixedFirstLine(firstLine, doc string) string {
 // syncHandlerDocs replaces the godoc of every top-level *Service method whose name is a key in docs with
 // a /* */ block comment carrying that description. It returns the rewritten source. Edits are byte
 // splices against the original text, so code outside the targeted doc comments is preserved exactly;
-// only the located comment regions change.
+// only the located comment regions change. The directives of a replaced godoc, such as //go:noinline, are
+// kept below the block.
 func syncHandlerDocs(src []byte, docs map[string]string) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ParseComments)
@@ -131,6 +136,12 @@ func syncHandlerDocs(src []byte, docs map[string]string) ([]byte, error) {
 		}
 		block := "/*\n" + doc + "\n*/"
 		if fn.Doc != nil {
+			for _, c := range fn.Doc.List {
+				_, ok := ast.ParseDirective(c.Pos(), c.Text)
+				if ok {
+					block += "\n" + c.Text
+				}
+			}
 			// Replace the existing comment group in place; the newline that separates it from the
 			// func keyword lies beyond Doc.End() and is preserved.
 			edits = append(edits, edit{
@@ -162,6 +173,16 @@ func syncHandlerDocs(src []byte, docs map[string]string) ([]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// isGenerated reports whether the Go source file carries the standard marker of generated code: a
+// "// Code generated ... DO NOT EDIT." line of its own above the package clause.
+func isGenerated(src []byte) (bool, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly|parser.ParseComments)
+	if err != nil {
+		return false, err
+	}
+	return ast.IsGenerated(f), nil
 }
 
 // isServiceReceiver reports whether fn is a method on *Service or Service.

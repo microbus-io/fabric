@@ -264,6 +264,14 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   bodies of the responses the egress relays at once, as `RequestMemoryLimit` does the ingress's requests: together they
   may take half of it. A response that does not fit, counted decoded when it is compressed, fails with a `502`. A
   deployment that relays very large responses raises it.
+- **A task refuses state of the wrong type.** A task whose input does not decode from the flow's state, such as the text
+  `"abc"` in the state for an `int` input, now fails with a `400`, which fails the flow or takes the task's `onError`
+  transition. It used to run with a zero value for that input. The mock of a workflow does the same. Fix the caller or
+  the task that writes the field with another type.
+- **A `time.Duration` metric is recorded in seconds.** The generated recorder of a `define.Metric` whose `Value` is
+  `time.Duration(0)` used to record nanoseconds. If a `definition.go` of the project has one, check that its `Buckets`
+  are in seconds, remove any conversion the code makes to compensate, and tell the user to adapt the dashboards and
+  alerts that read the metric, whose values drop by a factor of a billion.
 - **Manual subscriptions stay off the bus in TESTING.** The connector no longer activates them at startup in TESTING,
   so a test runs the same lifecycle as a deployment. A mock activates its own as it starts, so a test that calls a
   mocked endpoint over the bus needs no change, and a mock in LOCAL now serves them too. A test of the microservice
@@ -433,6 +441,10 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
 - **"rename the source event srcapi.OnStartup in its microservice"**: an inbound event whose source event is named
   `OnStartup` or `OnShutdown`. Rename the source event as the previous message says, then rename the inbound event as
   the next message says.
+- **"rename config Plane"**: a config named `Deployment`, `Description`, `Hostname`, `ID`, `IsStarted`, `Locality` or
+  `Plane`, whose getter and setter hid the microservice's own. Rename it, with its `Name`, its `MARKER` comments, its `OnChanged`
+  callback and the code that reads or sets it, and rename the property in the project's config files. Tell the user, who
+  must rename it in the configuration of each deployment too.
 - **"rename inbound event OnX1 to OnX"**: a `define.InboundEvent` named differently from its source event, the name
   after the dot in its `Source`. The source's hook names the subscription after the event, so the sink's `Name` did
   not name it. First look for a declaration named `OnX` anywhere in the microservice's api package, not only among

@@ -101,6 +101,20 @@ func TestParseServiceRejectsLifecycleNames(t *testing.T) {
 	}
 }
 
+// TestParseServiceRejectsConnectorConfigNames pins that no config's accessors hide the connector's.
+func TestParseServiceRejectsConnectorConfigNames(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, name := range []string{"Deployment", "Description", "Hostname", "ID", "IsStarted", "Locality", "Plane"} {
+		_, err := parseService(writeDefinition(t, "var "+name+" = define.Config{Name: \""+name+"\", Value: string(\"\")}"))
+		if assert.Error(err, name) {
+			assert.Contains(err.Error(), "rename config "+name)
+		}
+	}
+	// Only a config has a getter and a setter
+	_, err := parseService(writeDefinition(t, "var Plane = define.Ticker{Name: \"Plane\", Interval: \"1m\"}"))
+	assert.NoError(err)
+}
+
 // TestParseServiceRejectsBacktickGodoc pins the sibling rule for a feature's godoc.
 func TestParseServiceRejectsBacktickGodoc(t *testing.T) {
 	assert := testarossa.For(t)

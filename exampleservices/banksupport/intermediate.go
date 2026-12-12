@@ -239,7 +239,10 @@ func (svc *Intermediate) doRunSupport(w http.ResponseWriter, r *http.Request) (e
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in banksupportapi.RunSupportIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)

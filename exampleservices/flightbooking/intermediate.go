@@ -193,7 +193,10 @@ func (svc *Intermediate) doSearchFlights(w http.ResponseWriter, r *http.Request)
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in flightbookingapi.SearchFlightsIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -229,7 +232,10 @@ func (svc *Intermediate) doProposeFlight(w http.ResponseWriter, r *http.Request)
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in flightbookingapi.ProposeFlightIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -265,7 +271,10 @@ func (svc *Intermediate) doAwaitDecision(w http.ResponseWriter, r *http.Request)
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in flightbookingapi.AwaitDecisionIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -301,7 +310,10 @@ func (svc *Intermediate) doChooseSeat(w http.ResponseWriter, r *http.Request) (e
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in flightbookingapi.ChooseSeatIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -333,7 +345,10 @@ func (svc *Intermediate) doConfirmBooking(w http.ResponseWriter, r *http.Request
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in flightbookingapi.ConfirmBookingIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -373,7 +388,10 @@ func (svc *Intermediate) doNoFlights(w http.ResponseWriter, r *http.Request) (er
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in flightbookingapi.NoFlightsIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)
@@ -405,7 +423,10 @@ func (svc *Intermediate) doPickSeat(w http.ResponseWriter, r *http.Request) (err
 	// The body is fully decoded into the flow, so release it for the duration of the handler
 	r.Body = http.NoBody
 	var in flightbookingapi.PickSeatIn
-	flow.Parse(&in)
+	err = flow.Parse(&in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
 	err = dv8.Validate(r.Context(), &in)
 	if err != nil {
 		return errors.Trace(err)

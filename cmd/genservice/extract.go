@@ -144,6 +144,9 @@ func parseService(dir string) (*service, error) {
 		if lifecycleNames[ft.name] {
 			return nil, fmt.Errorf("rename %s: it is a lifecycle callback of a microservice, which no feature may be named after, including an outbound event, whose sinks are named after it; renaming an outbound event but not its Route leaves the wire unchanged", ft.name)
 		}
+		if ft.kind == "Config" && connectorConfigNames[ft.name] {
+			return nil, fmt.Errorf("rename config %s, such as to My%s: its getter %s and setter Set%s would hide the methods of the same names that every microservice has; the rename also renames the property in the config files", ft.name, ft.name, ft.name, ft.name)
+		}
 		// Code names the feature at run time by its Name, and the generated code registers it under it
 		if !isStringLit(ft.attrs["Name"]) || attrString(ft.attrs, "Name") != ft.name {
 			return nil, fmt.Errorf("set the Name field of %s to %q, the name of its var, as the first field of its literal: code names the feature at run time by it, such as svc.ActivateSubscription(%s.%s.Name)", ft.name, ft.name, svc.apiPkg, ft.name)
@@ -201,6 +204,18 @@ func parseService(dir string) (*service, error) {
 var lifecycleNames = map[string]bool{
 	"OnStartup":  true,
 	"OnShutdown": true,
+}
+
+// connectorConfigNames are the names that no config may take, since its generated getter and setter would hide the
+// connector's without a compile error.
+var connectorConfigNames = map[string]bool{
+	"Deployment":  true,
+	"Description": true,
+	"Hostname":    true,
+	"ID":          true,
+	"IsStarted":   true,
+	"Locality":    true,
+	"Plane":       true,
 }
 
 // routableKinds are the kinds of feature that subscribe to a route.

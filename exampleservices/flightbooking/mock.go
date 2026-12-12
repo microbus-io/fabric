@@ -190,13 +190,16 @@ func (svc *Mock) MockBookFlight(handler func(ctx context.Context, flow *workflow
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
+		err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f))
+		if err != nil {
 			return errors.Trace(err)
 		}
 		var _in flightbookingapi.BookFlightIn
-		_f.Parse(&_in)
+		err = _f.Parse(&_in)
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
 		var _out flightbookingapi.BookFlightOut
-		var err error
 		_out.Confirmation, _out.Airline, _out.FlightNo, _out.Seat, err = handler(_r.Context(), &_f, _in.Origin, _in.Destination, _in.SeatPreference)
 		if err != nil {
 			return err // No trace
@@ -260,13 +263,16 @@ func (svc *Mock) MockChooseSeatAgent(handler func(ctx context.Context, flow *wor
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
+		err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f))
+		if err != nil {
 			return errors.Trace(err)
 		}
 		var _in flightbookingapi.ChooseSeatAgentIn
-		_f.Parse(&_in)
+		err = _f.Parse(&_in)
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
 		var _out flightbookingapi.ChooseSeatAgentOut
-		var err error
 		_out.Seat, err = handler(_r.Context(), &_f, _in.SeatPreference, _in.AvailableSeats)
 		if err != nil {
 			return err // No trace

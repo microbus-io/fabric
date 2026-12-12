@@ -220,7 +220,7 @@ func (svc *Intermediate) doFlow(w http.ResponseWriter, r *http.Request) (err err
 
 // Lag is a gauge whose value is a duration.
 func (svc *Intermediate) RecordLag(ctx context.Context, value time.Duration) (err error) { // MARKER: Lag
-	return svc.RecordGauge(ctx, aliasedapi.Lag.OTelName, float64(value))
+	return svc.RecordGauge(ctx, aliasedapi.Lag.OTelName, value.Seconds())
 }
 
 // Timeout is a duration config.

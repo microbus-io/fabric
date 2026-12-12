@@ -104,12 +104,16 @@ func (svc *Mock) MockFlow(handler func(ctx context.Context, flow *workflow.Flow,
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
+		err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f))
+		if err != nil {
 			return errors.Trace(err)
 		}
 		var _in aliasedapi.FlowIn
-		_f.Parse(&_in)
-		err := handler(_r.Context(), &_f, _in.Addr)
+		err = _f.Parse(&_in)
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
+		err = handler(_r.Context(), &_f, _in.Addr)
 		if err != nil {
 			return err // No trace
 		}

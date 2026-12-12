@@ -46,7 +46,7 @@ For some metrics, and in particular gauges, it is enough to observe just in time
 
 #### Step 4: Determine the Value Type and Labels
 
-The value type is the type of the number being recorded: `int`, `float64`, or `time.Duration`.
+The value type is the type of the number being recorded: `int`, `float64`, or `time.Duration`. A `time.Duration` is recorded in seconds, so name its metric with the suffix `_seconds` (Step 5) and set its buckets in seconds (Step 2).
 
 The labels are the dimensions the metric is broken down by, named like Go arguments (e.g. `status`, `method`). They are recorded as strings. A metric may have no labels.
 

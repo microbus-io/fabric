@@ -42,6 +42,7 @@ A config may also be a **structured (JSON) value**: a struct, a slice (`[]int`),
 #### Step 3: Determine the Properties
 
 Determine the properties of the configuration property:
+- **Name**: in PascalCase, and not `Deployment`, `Description`, `Hostname`, `ID`, `IsStarted`, `Locality` or `Plane`, whose getters and setters every microservice already has
 - **Description**: explains the purpose of the property. It becomes the godoc on the `define.Config` var and starts with the property name
 - **Default value**: an optional default, always written as a string (it flows through the same validate-and-convert path as a configured value)
 - **Validation**: an optional validation rule (see below)

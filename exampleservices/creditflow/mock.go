@@ -296,13 +296,16 @@ func (svc *Mock) MockIdentityVerification(handler func(ctx context.Context, flow
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
+		err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f))
+		if err != nil {
 			return errors.Trace(err)
 		}
 		var _in creditflowapi.IdentityVerificationIn
-		_f.Parse(&_in)
+		err = _f.Parse(&_in)
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
 		var _out creditflowapi.IdentityVerificationOut
-		var err error
 		_out.IdentityVerified, err = handler(_r.Context(), &_f, _in.ApplicantName, _in.SSN, _in.Address, _in.Phone)
 		if err != nil {
 			return err // No trace
@@ -354,13 +357,16 @@ func (svc *Mock) MockCreditApproval(handler func(ctx context.Context, flow *work
 	}
 	err := svc.Subscribe(mockName, func(_w http.ResponseWriter, _r *http.Request) error {
 		var _f workflow.Flow
-		if err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f)); err != nil {
+		err := json.NewDecoder(_r.Body).Decode(workflow.RequestCarrier(&_f))
+		if err != nil {
 			return errors.Trace(err)
 		}
 		var _in creditflowapi.CreditApprovalIn
-		_f.Parse(&_in)
+		err = _f.Parse(&_in)
+		if err != nil {
+			return errors.Trace(err, http.StatusBadRequest)
+		}
 		var _out creditflowapi.CreditApprovalOut
-		var err error
 		_out.Approved, _out.CreditVerified, _out.EmploymentFailures, _out.IdentityVerified, err = handler(_r.Context(), &_f, _in.Applicant)
 		if err != nil {
 			return err // No trace
