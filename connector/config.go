@@ -98,34 +98,6 @@ func (c *Connector) refuseInsecureSecrets(secure bool) error {
 	return errors.New("refusing to start with secret configs over an insecure transport", "deployment", c.deployment)
 }
 
-// validateConfigValue checks a raw config value against the config's validation rule
-// and validator function, if set. It must be called without holding configLock because
-// the validator function may execute user code.
-func (c *Connector) validateConfigValue(ctx context.Context, config *cfg.Config, value string) error {
-	if value == "" && cfg.IsOptional(config.Validation) {
-		return nil // The custom validator is not asked about the empty value of an optional config
-	}
-	if !cfg.Validate(config.Validation, value) {
-		return errors.New("value doesn't validate against rule '%s'", config.Validation)
-	}
-	if config.Validator != nil {
-		err := errors.CatchPanic(func() error {
-			return config.Validator(ctx, value)
-		})
-		if err != nil {
-			if config.Secret {
-				status := http.StatusInternalServerError
-				if traced, ok := err.(*errors.TracedError); ok && traced != nil && traced.StatusCode != 0 {
-					status = traced.StatusCode
-				}
-				return errors.New("secret config value rejected by its custom validator", status)
-			}
-			return errors.Trace(err)
-		}
-	}
-	return nil
-}
-
 // SetConfig sets the value of a previously defined configuration property.
 // This action is restricted to the TESTING deployment in which the fetching of values from the configurator is disabled.
 // Before startup, when the deployment may not be known yet, the call is accepted, and Startup fails outside TESTING.
@@ -149,7 +121,7 @@ func (c *Connector) SetConfig(name string, value any) error {
 		defer func() { <-c.refreshLock }()
 	}
 	v := utils.AnyToString(value)
-	err := c.validateConfigValue(context.Background(), config, v)
+	err := config.Validate(context.Background(), v)
 	if err != nil {
 		if config.Secret {
 			v = c.printableConfigValue(v, true)
@@ -262,7 +234,7 @@ func (c *Connector) refreshConfig(ctx context.Context, callback bool) (err error
 		if fetchedValue, ok := fetchedValues[config.Name]; ok {
 			value = fetchedValue
 		}
-		err := c.validateConfigValue(ctx, config, value)
+		err := config.Validate(ctx, value)
 		if err != nil {
 			rejections = append(rejections, fmt.Sprintf("invalid value '%s' of config '%s': %s",
 				c.printableConfigValue(value, config.Secret), config.Name, err.Error()))

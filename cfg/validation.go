@@ -210,7 +210,6 @@ Whereas the following types are synonymous:
 	dur, duration
 */
 func checkRule(rule string) (ok bool) {
-	rule = strings.TrimSpace(rule)
 	rule, _ = cutOptional(rule)
 
 	// Type
@@ -269,16 +268,10 @@ func checkRule(rule string) (ok bool) {
 	}
 }
 
-// IsOptional returns whether the validation rule is prefixed with optional, which admits the empty value in addition to
-// the values that the rest of the rule admits.
-func IsOptional(rule string) bool {
-	_, optional := cutOptional(rule)
-	return optional
-}
-
-// cutOptional returns the rule without its optional prefix, and whether it had one.
+// cutOptional returns the rule without its surrounding spaces and its optional prefix, and whether it had one.
 func cutOptional(rule string) (rest string, optional bool) {
-	word, rest, _ := strings.Cut(strings.TrimSpace(rule), " ")
+	rule = strings.TrimSpace(rule)
+	word, rest, _ := strings.Cut(rule, " ")
 	if strings.ToLower(word) != "optional" {
 		return rule, false
 	}

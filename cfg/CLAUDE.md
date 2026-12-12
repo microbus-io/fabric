@@ -32,10 +32,18 @@ sets the empty value: YAML tells them apart by tag, so a file can both clear an 
 YAML reads a key written `null`, `Null`, `NULL` or `~` as null too, and decoding drops it without an error, so a config
 may not have such a name (`NewConfig`) and a microservice may not have the hostname `null` (`httpx.ValidateHostname`).
 
+### One method decides whether a value is valid
+
+`Config.Validate` checks a value against the rule and then the validator, and handles the exceptions: the empty value
+of an optional config, a validator that panics, and the error of a secret's validator. The connector calls it wherever
+it takes a value, at startup, on a refresh and in `SetConfig`. The package function `Validate` checks a rule alone, for
+the default value of a config.
+
 ### The `optional` prefix
 
-A rule prefixed with `optional` admits the empty value beside the values the rest of the rule admits, and the connector
-does not ask the config's custom validator about it, since a struct or named string config's validator would reject it.
+A rule prefixed with `optional` admits the empty value beside the values the rest of the rule admits, and
+`Config.Validate` does not ask the custom validator about it, since a struct or named string config's validator would
+reject it.
 It is a prefix because a suffix would collide with the regular expression of `str` and the members of `set`, and it
 applies to every rule, for one form to remember. The empty value reads as zero through the getter of an `int`, `float`,
 `dur` or `bool` config, and as `{}` through that of a struct config, whose `dv8` defaults then apply.

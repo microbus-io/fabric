@@ -125,6 +125,29 @@ my.service:
 	}
 }
 
+// TestConfigStore_LoadAlias pins that a YAML alias has the same value as the node it refers to.
+func TestConfigStore_LoadAlias(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, written := range []string{"01234", "1.10", "2026-12-12", "yes", "hello", `""`, "~", "[1, 2]", "{a: 1}"} {
+		s, err := LoadConfigStore([]byte("all:\n  A: &a " + written + "\n  B: *a\n"))
+		if !assert.NoError(err, written) {
+			continue
+		}
+		a, aOK := s.Value("my.host", "A")
+		b, bOK := s.Value("my.host", "B")
+		assert.Expect(
+			b, a,
+			bOK, aOK,
+		)
+	}
+	s, err := LoadConfigStore([]byte("all:\n  A: &a 01234\n  B: *a\n"))
+	assert.NoError(err)
+	b, _ := s.Value("my.host", "B")
+	assert.Equal("01234", b)
+}
+
 func TestConfigStore_Read(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

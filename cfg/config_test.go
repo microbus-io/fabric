@@ -17,8 +17,12 @@ limitations under the License.
 package cfg
 
 import (
+	"context"
+	"fmt"
+	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -50,6 +54,58 @@ func TestCfg_BadValidation(t *testing.T) {
 		Validation("invalid rule here"),
 	)
 	assert.Error(err)
+}
+
+func TestCfg_Validate(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	called := 0
+	validator := Validator(func(ctx context.Context, value string) error {
+		called++
+		switch value {
+		case "panic":
+			panic("oops")
+		case "bad":
+			return errors.New("bad value '%s'", value, http.StatusTeapot)
+		}
+		return nil
+	})
+
+	c, err := NewConfig("Plain", Validation("str ^[a-z]*$"), validator)
+	assert.NoError(err)
+	assert.NoError(c.Validate(ctx, "good"))
+	assert.NoError(c.Validate(ctx, ""))
+	assert.Equal(2, called)
+	err = c.Validate(ctx, "bad")
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "bad value 'bad'")
+		assert.Equal(http.StatusTeapot, errors.StatusCode(err))
+	}
+	assert.Error(c.Validate(ctx, "panic"))
+
+	// The validator is not asked about a value that the rule rejects
+	called = 0
+	assert.Error(c.Validate(ctx, "123"))
+	assert.Zero(called)
+
+	// Nor about the empty value of an optional config
+	c, err = NewConfig("Optional", Validation("optional str"), validator)
+	assert.NoError(err)
+	assert.NoError(c.Validate(ctx, ""))
+	assert.Zero(called)
+	assert.NoError(c.Validate(ctx, "good"))
+	assert.Equal(1, called)
+
+	// The error of a secret's validator does not quote the value
+	c, err = NewConfig("Secret", validator, Secret())
+	assert.NoError(err)
+	err = c.Validate(ctx, "bad")
+	if assert.Error(err) {
+		assert.NotContains(fmt.Sprintf("%+v", err), "bad")
+		assert.Equal(http.StatusTeapot, errors.StatusCode(err))
+	}
 }
 
 func TestCfg_NullName(t *testing.T) {

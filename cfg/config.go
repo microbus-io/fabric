@@ -56,6 +56,29 @@ func NewConfig(name string, options ...Option) (*Config, error) {
 	return c, nil
 }
 
+// Validate checks a value against the config's validation rule, and then with its validator, if set. The validator is
+// not asked about the empty value of a config whose rule is optional. The error of a secret config's validator is
+// replaced by a generic one with its status code, since it may quote the value.
+func (c *Config) Validate(ctx context.Context, value string) error {
+	_, optional := cutOptional(c.Validation)
+	if optional && value == "" {
+		return nil
+	}
+	if !Validate(c.Validation, value) {
+		return errors.New("value doesn't validate against rule '%s'", c.Validation)
+	}
+	if c.Validator == nil {
+		return nil
+	}
+	err := errors.CatchPanic(func() error {
+		return c.Validator(ctx, value)
+	})
+	if err != nil && c.Secret {
+		return errors.New("secret config value rejected by its custom validator", errors.StatusCode(err))
+	}
+	return errors.Trace(err)
+}
+
 // Apply the provided options to the config.
 func (c *Config) Apply(options ...Option) error {
 	for _, opt := range options {

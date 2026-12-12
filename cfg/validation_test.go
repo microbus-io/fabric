@@ -209,21 +209,44 @@ func TestCfg_CheckRule(t *testing.T) {
 	}
 }
 
-func TestCfg_IsOptional(t *testing.T) {
+func TestCfg_CutOptional(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	checks := map[string]bool{
-		"":                false,
-		"url":             false,
-		"optional":        true,
-		"optional url":    true,
-		" Optional  json": true,
-		"str optional":    false,
-		"optionally":      false,
+	for _, tc := range []struct {
+		rule     string
+		rest     string
+		optional bool
+	}{
+		{"", "", false},
+		{"url", "url", false},
+		{"optional", "", true},
+		{"optional url", "url", true},
+		{" Optional  json", "json", true},
+		{"str optional", "str optional", false},
+		{"optionally", "optionally", false},
+		{" int [0,10] ", "int [0,10]", false},
+	} {
+		rest, optional := cutOptional(tc.rule)
+		assert.Expect(
+			rest, tc.rest,
+			optional, tc.optional,
+		)
 	}
-	for rule, optional := range checks {
-		assert.Equal(optional, IsOptional(rule), "%v", rule)
+}
+
+// TestCfg_RuleSurroundedBySpaces pins that a rule means the same with spaces around it, rather than be read as a
+// regular expression.
+func TestCfg_RuleSurroundedBySpaces(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, rule := range []string{" int", "\tint", "int ", "\n  int [0,10]\n", " optional int"} {
+		c, err := NewConfig("Count", Validation(rule))
+		if assert.NoError(err, "%q", rule) {
+			assert.NoError(c.Validate(t.Context(), "7"), "%q", rule)
+			assert.Error(c.Validate(t.Context(), "mint"), "%q", rule)
+		}
 	}
 }
 

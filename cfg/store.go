@@ -50,7 +50,8 @@ type ConfigStore struct {
 	values map[string]map[string]string
 }
 
-// NewConfigStore creates a store holding a copy of the values, by domain and then by property name.
+// NewConfigStore creates a store holding a copy of the values, by domain and then by property name. The domains must be
+// in lowercase, and neither they nor the names surrounded by spaces, as in what Values returns. Value finds no others.
 func NewConfigStore(values map[string]map[string]string) *ConfigStore {
 	s := &ConfigStore{values: map[string]map[string]string{}}
 	for domain, names := range values {
@@ -176,8 +177,12 @@ func (s *ConfigStore) load(data []byte) error {
 }
 
 // stringifyNode converts a YAML value node to its string form: a scalar keeps its text as written, and a mapping or
-// a sequence is canonicalized to JSON text. It reports a null rather than converting it.
+// a sequence is canonicalized to JSON text. An alias has the value of the node it refers to. It reports a null rather
+// than converting it.
 func stringifyNode(node yaml.Node) (value string, null bool, err error) {
+	if node.Kind == yaml.AliasNode {
+		node = *node.Alias
+	}
 	if node.Kind == yaml.ScalarNode {
 		if node.ShortTag() == "!!null" {
 			return "", true, nil
