@@ -22,8 +22,12 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+// signingKeySectionRE matches the line that opens the section of bearer.token.core, and not a comment that names it.
+var signingKeySectionRE = regexp.MustCompile(`(?m)^["']?bearer\.token\.core["']?\s*:`)
 
 // signingKey ensures config.local.yaml carries a freshly generated Ed25519
 // signing key for bearer.token.core. Generating the key in Go avoids depending
@@ -31,7 +35,7 @@ import (
 func (g *generator) signingKey() error {
 	rel := "config.local.yaml"
 	existing := g.read(rel)
-	if strings.Contains(existing, "bearer.token.core") {
+	if signingKeySectionRE.MatchString(existing) {
 		fmt.Println("  signing key already configured: bearer.token.core")
 		return nil
 	}

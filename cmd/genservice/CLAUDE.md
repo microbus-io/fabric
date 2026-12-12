@@ -150,10 +150,12 @@ anyway, so a bad value fails before the code builds, and `sub.TimeBudget` and `S
 
 ## Generated code refers to the define var's values
 
-Generated code reads a feature's values from its `define` var, as `svcapi.X.RequiredClaims`, `.Default`,
-`.Validation` and `.OTelName`, like `.Name`, `.Method` and `.Route`, rather than copying them into Go string literals.
-A value may therefore hold any character, a quote or a backtick included, and the generated code cannot drift from
-`definition.go`. genservice still reads each value, to decide which options to write and for the manifest.
+Generated code reads a feature's values from its `define` var, as `svcapi.X.RequiredClaims`, `.LoadBalancing` (a custom
+queue), `.Tags`, `.Default`, `.Validation`, `.OTelName` and `.Buckets`, like `.Name`, `.Method` and `.Route`, rather
+than copying them into Go literals. Every replica in a process passes the same `Tags` and `Buckets` slices, so what
+receives them must not modify them. A value may therefore hold any character, a quote or a backtick included, and the
+generated code cannot drift from `definition.go`. genservice still reads each value, to decide which options to write
+and for the manifest.
 
 A feature's godoc is not in its var, so it is copied, into a raw string literal (`sub.Description(`...`)`,
 `cfg.Description(`...`)`, the metric describe calls) and into the `/* */` godoc of its handler in `service.go`. A
@@ -268,24 +270,23 @@ config.
 
 A `define.Config` value carrier is usually a scalar (`string("")`, `int(0)`, `time.Duration(0)`), but it may be an
 api-package struct (`Value: RetryPolicy{}`) for a configuration knob whose shape is structured. The config value is
-always stored as a string in the connector, so a struct config is just `cfg.Validation("json")` over a JSON-text
-value; the typed accessor does the marshaling. `configView` carries both the raw `Type` (a scalar name or the bare
-struct name - used by the scalar getter switch and the manifest signature, which documents the api-level contract
-unqualified) and `GoType`, the same type qualified for the service package via `qualifyTypes` (`RetryPolicy` ->
-`svcapi.RetryPolicy`, scalars unchanged). The generated getter (`func (svc *Intermediate) Retry() (value
-svcapi.RetryPolicy)`) reads `svc.Config`, `json.Unmarshal`s it (swallowing the error to a zero value the same way
-the scalar getters swallow parse errors), and runs `dv8.Validate` over the result to apply normalizing directives
-(`default=`, `trim`); the setter `json.Marshal`s and `errors.Trace`s a marshal failure. The registration also wires
-a `cfg.Validator` closure that unmarshals the raw string into the carrier type and runs `dv8.Validate`, so the
-connector rejects a value that is not a `RetryPolicy` (or that fails its dv8 tags or custom `Validate` method)
-before it is committed - the getter can therefore keep swallowing errors, because an invalid value never reaches
-it. A struct config's declared `Validation` may only be `json` or `optional json` (or empty); emitIntermediate rejects
-anything else. The empty value of an `optional json` config fails to decode and leaves the zero struct, which `dv8`
-fills, so the getter reads it as `{}`.
-The struct type lives in the api package, or in another package that `definition.go` imports, such as `url.URL`, but not
-in the service package, which imports the api package and would close an import cycle - which is exactly what lets a test in the service
-package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json` + `errors` + `dv8` are added to
-`intermediate.go`'s imports only when a non-scalar config is present. `mock.go` is unaffected (a config surfaces
+always stored as a string in the connector, so a struct config is just `cfg.Validation("json")` over a JSON-text value;
+the typed accessor does the marshaling. `configView` carries both the raw `Type` (a scalar name or the bare struct name
+- used by the scalar getter switch and the manifest signature, which documents the api-level contract unqualified) and
+`GoType`, the same type qualified for the service package via `qualifyTypes` (`RetryPolicy` -> `svcapi.RetryPolicy`,
+scalars unchanged). The generated getter (`func (svc *Intermediate) Retry() (value svcapi.RetryPolicy)`) reads
+`svc.Config`, `json.Unmarshal`s it (swallowing the error to a zero value the same way the scalar getters swallow parse
+errors), and runs `dv8.Validate` over the result to apply normalizing directives (`default=`, `trim`); the setter
+`json.Marshal`s and `errors.Trace`s a marshal failure. The registration also wires a `cfg.Validator` closure that
+unmarshals the raw string into the carrier type and runs `dv8.Validate`, so the connector rejects a value that is not a
+`RetryPolicy` (or that fails its dv8 tags or custom `Validate` method) before it is committed - the getter can therefore
+keep swallowing errors, because an invalid value never reaches it. A struct config's declared `Validation` may only be
+`json` or `optional json` (or empty); emitIntermediate rejects anything else. The empty value of an `optional json`
+config fails to decode and leaves the zero struct, which `dv8` fills, so the getter reads it as `{}`. The struct type
+lives in the api package, or in another package that `definition.go` imports, such as `url.URL`, but not in the service
+package, which imports the api package and would close an import cycle - which is exactly what lets a test in the
+service package name `svcapi.RetryPolicy{...}` and call the typed setter. `encoding/json` + `errors` + `dv8` are added
+to `intermediate.go`'s imports only when a non-scalar config is present. `mock.go` is unaffected (a config surfaces
 there only as its `OnChanged` callback, which carries no value type).
 
 A config whose type is an alias that the api package declares takes the type the alias stands for (`resolveAlias`), so
@@ -607,7 +608,7 @@ only describes what something else implements belongs in a microservice that doe
 for the connector's `:888` endpoints.
 
 Import paths (api package, resources, service package) are computed by walking up to the nearest `go.mod`
-(`findModule`) and doing string math against the module root (`importPathOf`, `inModuleDir`).
+(`pkgresolver.FindModule`) and doing string math against the module root (`importPathOf`, `inModuleDir`).
 
 ## Cross-package inbound events
 
@@ -621,12 +622,13 @@ intra-project event.
 
 `-check` regenerates in memory and compares against the files on disk: it writes nothing and exits 2 if any output
 is stale (a CI guard), 1 on error, 0 when current. It shares the exact `emitAll` collection path with normal
-generation, so what `-check` validates is what a write would produce.
+generation, so what `-check` validates is what a write would produce. A write leaves a file that is current alone, so
+the files it reports are the ones that changed.
 
 `genservice_test.go` runs the generators against the `testdata` fixtures in place and asserts byte equality
 against the committed output (`TestGoldens`, refreshable with `-update`); `TestManifestModifiedAtStable` pins the
 timestamp-stability property. The goldens are compared in place rather than in a temp copy, because service-
-directory generation needs `findModule`/`go.mod` resolution, which fails for a directory copied outside the module
+directory generation needs `go.mod` resolution, which fails for a directory copied outside the module
 tree. The committed fixture files therefore *are* the goldens.
 
 `TestMicroservicesAreCurrent` does the same for every microservice of the repository, which it finds by walking the
@@ -752,12 +754,13 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
   `Name` const (so it reads as a human following the skill would author), with the `OnChanged`/`OnObserve` prefix
   for callback configs and observable metrics; the marker is always the bare feature name.
 - **The scaffold compiles; the assertions are commented.** Each scaffold emits the setup a human would write (the
-  tester/client/executor for that kind, `app.Add`, `RunInTest`) and a `/* */` HINT block holding the `t.Run`
-  pattern as pseudo-code. Only the setup is live Go, so the stub compiles and passes immediately; the per-kind
-  templates therefore add `_ = client` / `_ = exec` style blank references for identifiers used only inside the
-  HINT (a few skill scaffolds omit these and would not compile as-is - the generated form always includes them).
-  Imports are computed from the compiling part only (e.g. a workflow scaffold pulls in `foreman`/`foremanapi`,
-  everything else stays in the comment).
+  tester/client/executor for that kind, `app.Add`, `RunInTest`) and a `/* */` HINT block holding the `t.Run` pattern as
+  pseudo-code, whose shape per kind is in `service_test.txt` too. gofmt does not reindent the inside of a block comment,
+  so the template writes the tabs of the pattern as they are to appear. Only the setup is live Go, so the stub compiles
+  and passes immediately; the template therefore adds `_ = client` / `_ = exec` style blank references for identifiers
+  used only inside the HINT (a few skill scaffolds omit these and would not compile as-is - the generated form always
+  includes them). Imports are computed from the compiling part only (e.g. a workflow scaffold pulls in
+  `foreman`/`foremanapi`, everything else stays in the comment).
 - **Create vs. append.** When `service_test.go` is absent, `createGoFile` writes a fresh file (package clause, the
   computed imports, the scaffolds) and gofmts it. When it exists, `appendGoDecls` appends the new functions and
   adds only the imports the file lacks, inserting them into the existing import block; the final `format.Source`

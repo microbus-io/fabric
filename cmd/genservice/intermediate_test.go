@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
@@ -73,6 +74,24 @@ func TestEmitIntermediateInboundTimeBudget(t *testing.T) {
 	}
 	assert.True(imported["time"], "intermediate.go does not import time:\n%s", out)
 	assert.Contains(string(out), "sub.TimeBudget(5 * time.Second)")
+}
+
+// TestSubOptions pins the subscription options of a feature, which read their values from its declaration.
+func TestSubOptions(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for attrs, expected := range map[string]string{
+		"": "",
+		`RequiredClaims: "roles.a", TimeBudget: "5s", LoadBalancing: "workers", Manual: true, Tags: []string{"a", "b"},`: "sub.RequiredClaims(svcapi.F.RequiredClaims), sub.TimeBudget(5 * time.Second), " +
+			"sub.Queue(svcapi.F.LoadBalancing), sub.Manual(), sub.Tag(svcapi.F.Tags...)",
+		"LoadBalancing: define.None, Tags: nil,": "sub.NoQueue()",
+		"LoadBalancing: define.Default,":         "sub.DefaultQueue()",
+	} {
+		svc, err := parseService(writeDefinition(t, `var F = define.Web{Name: "F", Host: Hostname, Method: "GET", Route: "/f", `+attrs+"}"))
+		if assert.NoError(err, attrs) {
+			assert.Equal(expected, strings.Join(subOptions(svc, svc.features[0]), ", "), attrs)
+		}
+	}
 }
 
 func TestGoDuration(t *testing.T) {

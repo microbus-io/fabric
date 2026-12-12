@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/microbus-io/fabric/cmd/internal/bundle"
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 	"github.com/microbus-io/testarossa"
 	"github.com/nats-io/jwt/v2"
@@ -120,7 +121,7 @@ func TestSignService_KitchenDecodesAndPermissionsContainExpected(t *testing.T) {
 	accountPub, _ := accountKP.PublicKey()
 
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := service{Hostname: "kitchen.fixture", Dir: dir}
+	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	cfg := config{plane: "live", signingKey: accountPath}
 
 	creds, err := signService(s, accountKP, cfg, pkgresolver.New(s.Dir))
@@ -164,7 +165,7 @@ func TestSignService_PersistUserNKeysIsStable(t *testing.T) {
 	assert := testarossa.For(t)
 	accountKP, _ := newTestAccount(t)
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := service{Hostname: "kitchen.fixture", Dir: dir}
+	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	persistDir := t.TempDir()
 	cfg := config{plane: "p", persist: persistDir, signingKey: "ignored"}
 
@@ -190,7 +191,7 @@ func TestSignService_ExpirationOmittedByDefault(t *testing.T) {
 	assert := testarossa.For(t)
 	accountKP, accountPath := newTestAccount(t)
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := service{Hostname: "kitchen.fixture", Dir: dir}
+	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	cfg := config{plane: "live", signingKey: accountPath}
 
 	creds, err := signService(s, accountKP, cfg, pkgresolver.New(s.Dir))
@@ -207,7 +208,7 @@ func TestSignService_ExpirationSetsExpClaim(t *testing.T) {
 	assert := testarossa.For(t)
 	accountKP, accountPath := newTestAccount(t)
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := service{Hostname: "kitchen.fixture", Dir: dir}
+	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	cfg := config{plane: "live", signingKey: accountPath, expiration: 24 * time.Hour}
 
 	before := time.Now().Unix()
@@ -239,9 +240,9 @@ func TestResolveBundle_ManifestList_KitchenAndWeird(t *testing.T) {
 	assert := testarossa.For(t)
 	kitchenDir := repoPath(t, "cmd/gencreds/testdata/kitchen")
 	weirdDir := repoPath(t, "cmd/gencreds/testdata/weird")
-	services, err := resolveManifestList(kitchenDir + "," + weirdDir)
+	services, err := bundle.Resolve("", kitchenDir+","+weirdDir, nil)
 	if err != nil {
-		t.Fatalf("resolveManifestList: %v", err)
+		t.Fatalf("Resolve: %v", err)
 	}
 	got := []string{}
 	for _, s := range services {
@@ -255,9 +256,9 @@ func TestResolveBundle_MainGoFixture(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 	mainGo := repoPath(t, "cmd/gencreds/testdata/bundlemain/main.go")
-	services, err := resolveMainGo(mainGo)
+	services, err := bundle.Resolve(mainGo, "", nil)
 	if err != nil {
-		t.Fatalf("resolveMainGo: %v", err)
+		t.Fatalf("Resolve: %v", err)
 	}
 	got := []string{}
 	for _, s := range services {

@@ -4,12 +4,12 @@
 
 package {{.Package}}
 
-import (
+{{if or .Imports.Std .Imports.Ext}}import (
 {{range .Imports.Std}}	{{.}}
 {{end}}{{if and .Imports.Std .Imports.Ext}}
 {{end}}{{range .Imports.Ext}}	{{.}}
 {{end}})
-
+{{end}}
 {{if .NeedResponse}}// multicastResponse packs the response of a functional multicast.
 type multicastResponse struct {
 	data         any

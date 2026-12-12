@@ -83,7 +83,9 @@ func TestTestScaffoldViews(t *testing.T) {
 	}
 	assert.Equal("TestSvc_Greet", byMarker["Greet"].FuncName)
 	assert.Equal("TestSvc_OnChangedMaxItems", byMarker["MaxItems"].FuncName)
-	assert.Equal("SetMaxItems", byMarker["MaxItems"].Handler)
+	scaffold, err := renderTestScaffolds([]scaffoldView{byMarker["MaxItems"]})
+	assert.NoError(err)
+	assert.Contains(string(scaffold), "err := svc.SetMaxItems(value)")
 	assert.Equal("TestSvc_OnObserveQueueDepth", byMarker["QueueDepth"].FuncName)
 	// The callback-less config and non-observable metric produced no scaffold.
 	_, hasKey := byMarker["APIKey"]

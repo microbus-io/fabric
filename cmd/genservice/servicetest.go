@@ -18,7 +18,6 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"go/ast"
 	"go/format"
 	"go/parser"
@@ -35,18 +34,31 @@ type serviceTestModel struct {
 }
 
 // scaffoldView drives one placeholder test function in service_test.txt. Kind selects the template
-// branch; the remaining fields fill in the feature's names. imports is Go-only (the template does not
-// read it) and lists the packages the compiling part of the scaffold references.
+// branches; the remaining fields fill in the feature's names.
 type scaffoldView struct {
-	Kind     string // function | web | task | workflow | inbound | outbound | ticker | config | metric
-	FuncName string // full test function name, e.g. TestMyService_MyFunction; also the coverage key
-	Marker   string // the feature name, emitted as the // MARKER comment for feature-code navigation
-	APIPkg   string // this service's api package alias, e.g. myserviceapi
-	SrcPkg   string // inbound only: the source event's api package alias
-	Handler  string // the method the HINT block invokes, e.g. MyFunction, SetMyConfig, OnObserveMyMetric
-	HintBody string // the fully-rendered t.Run pattern for the HINT comment, tailored to the feature's signature
+	Kind     string    // the feature's kind, such as "Function"
+	FuncName string    // full test function name, e.g. TestMyService_MyFunction; also the coverage key
+	Marker   string    // the feature name, emitted as the // MARKER comment for feature-code navigation
+	APIPkg   string    // this service's api package alias, e.g. myserviceapi
+	SrcPkg   string    // inbound only: the source event's api package alias
+	Claims   string    // the claims that the feature requires, as they can be written in a block comment
+	WebShape string    // web only: the shape of the client's method, as webShape returns it
+	Call     *mockView // the feature's signature, or nil for a kind without In and Out
 
-	imports []importRef
+	imports []importRef // the packages that the compiling part of the scaffold references
+}
+
+// UsesTester returns whether the test calls the microservice over the bus.
+func (v scaffoldView) UsesTester() bool {
+	return v.Kind != "Ticker" && v.Kind != "Config" && v.Kind != "Metric"
+}
+
+// Outputs returns the names of the feature's outputs.
+func (v scaffoldView) Outputs() []string {
+	if v.Call.RetNoErr == "" {
+		return nil
+	}
+	return strings.Split(v.Call.RetNoErr, ", ")
 }
 
 // emitServiceTests generates a placeholder test in service_test.go for each feature that does not yet
@@ -106,274 +118,47 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 	var views []scaffoldView
 	apiRef := importRef{name: svc.apiPkg, path: apiPath}
 	for _, f := range svc.features {
-		base := []importRef{pathRef(impTesting), pathRef(impApplication)}
-		v := scaffoldView{Marker: f.name, APIPkg: svc.apiPkg}
+		method, _, ok := handlerMethodName(f)
+		if !ok && f.kind != "OutboundEvent" {
+			continue
+		}
+		if f.kind == "OutboundEvent" {
+			method = f.name
+		}
+		v := scaffoldView{
+			Kind:     f.kind,
+			FuncName: testFuncName(svc, method),
+			Marker:   f.name,
+			APIPkg:   svc.apiPkg,
+			// A */ in the claims would end the block comment they are written in
+			Claims:  strings.ReplaceAll(attrString(f.attrs, "RequiredClaims"), "*/", "* /"),
+			imports: []importRef{pathRef(impTesting), pathRef(impApplication)},
+		}
+		if v.UsesTester() {
+			v.imports = append(v.imports, pathRef(impConnector))
+		}
 		switch f.kind {
-		case "Function":
-			v.Kind, v.Handler, v.FuncName = "function", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, pathRef(impConnector), apiRef)
-			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
-			v.HintBody = wrapRun(callInner(hintCaller("client", f.name, claims), mv, claims))
 		case "Web":
-			v.Kind, v.Handler, v.FuncName = "web", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, pathRef(impConnector), apiRef)
-			v.HintBody = wrapRun(webInner(f.name, attrString(f.attrs, "Method"), attrString(f.attrs, "RequiredClaims")))
-		case "Task":
-			v.Kind, v.Handler, v.FuncName = "task", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, pathRef(impConnector), apiRef)
-			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
-			v.HintBody = wrapRun(callInner(hintCaller("exec", f.name, claims), mv, claims))
-		case "Workflow":
-			v.Kind, v.Handler, v.FuncName = "workflow", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, pathRef(impConnector), apiRef, pathRef(impForeman))
-			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
-			v.HintBody = wrapRun(workflowInner(hintCaller("exec", f.name, claims), mv, claims))
-		case "InboundEvent":
-			if f.srcRef.path == "" {
-				return nil, fmt.Errorf("inbound event %q: unknown source package %q", f.name, f.srcPkg)
+			v.WebShape = webShape(attrString(f.attrs, "Method"))
+			v.imports = append(v.imports, apiRef)
+		case "Function", "Task", "Workflow", "OutboundEvent":
+			v.Call = standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
+			v.imports = append(v.imports, apiRef)
+			if f.kind == "Workflow" {
+				v.imports = append(v.imports, pathRef(impForeman))
 			}
-			v.Kind, v.Handler, v.SrcPkg, v.FuncName = "inbound", f.name, f.srcPkg, testFuncName(svc, f.name)
-			v.imports = append(base, pathRef(impConnector), f.srcRef)
+		case "InboundEvent":
 			iv, _, _, err := inboundView(svc, f, resolveSource)
 			if err != nil {
 				return nil, err
 			}
-			claims := attrString(f.attrs, "RequiredClaims")
-			mv := standardMock(f.name, f.name, f.srcPkg, "", false, iv.inFields, iv.outFields)
-			v.HintBody = wrapRun(inboundInner(hintCaller("trigger", f.name, claims), mv, claims))
-		case "OutboundEvent":
-			v.Kind, v.Handler, v.FuncName = "outbound", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, pathRef(impConnector), apiRef)
-			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
-			v.HintBody = wrapRun(outboundInner(f.name, mv))
-		case "Ticker":
-			v.Kind, v.Handler, v.FuncName = "ticker", f.name, testFuncName(svc, f.name)
-			v.imports = base
-			v.HintBody = wrapRun(noArgInner("svc." + f.name))
-		case "Config":
-			if !attrBool(f.attrs, "Callback") {
-				continue
-			}
-			v.Kind, v.Handler, v.FuncName = "config", "Set"+f.name, testFuncName(svc, "OnChanged"+f.name)
-			v.imports = base
-			v.HintBody = wrapRun(configInner("Set" + f.name))
-		case "Metric":
-			if !attrBool(f.attrs, "Observable") {
-				continue
-			}
-			v.Kind, v.Handler, v.FuncName = "metric", "OnObserve"+f.name, testFuncName(svc, "OnObserve"+f.name)
-			v.imports = base
-			v.HintBody = wrapRun(noArgInner("svc.OnObserve" + f.name))
-		default:
-			continue
+			v.SrcPkg = f.srcPkg
+			v.Call = standardMock(f.name, f.name, f.srcPkg, "", false, iv.inFields, iv.outFields)
+			v.imports = append(v.imports, f.srcRef)
 		}
 		views = append(views, v)
 	}
 	return views, nil
-}
-
-// The HINT comment sits inside the test function's /* */ block at one tab of indentation. Its rendered
-// t.Run pattern therefore starts at two tabs; deeper statements step in from there. These builders emit
-// the exact tab runs since gofmt does not reindent block-comment interiors.
-const (
-	hintI2 = "\t\t"
-	hintI3 = "\t\t\t"
-	hintI4 = "\t\t\t\t"
-	hintI5 = "\t\t\t\t\t"
-	hintI6 = "\t\t\t\t\t\t"
-)
-
-// wrapRun wraps a rendered inner body in the standard t.Run + asserter scaffold.
-func wrapRun(inner string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%st.Run(\"test_case_name\", func(t *testing.T) {\n", hintI2)
-	fmt.Fprintf(&b, "%sassert := testarossa.For(t)\n\n", hintI3)
-	b.WriteString(inner)
-	fmt.Fprintf(&b, "%s})", hintI2)
-	return b.String()
-}
-
-// hintAssertPairs emits an `out, expectedOut,` assertion line per output name.
-func hintAssertPairs(indent, retNoErr string) string {
-	var b strings.Builder
-	for _, n := range splitNames(retNoErr) {
-		fmt.Fprintf(&b, "%s%s, expected%s,\n", indent, n, upperFirst(n))
-	}
-	return b.String()
-}
-
-// splitNames splits a comma-separated identifier list, returning nil for the empty string.
-func splitNames(s string) []string {
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, ", ")
-}
-
-// upperFirst upper-cases the first rune, for deriving an expected<Output> placeholder name.
-func upperFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-// hintCaller renders the method-call receiver (e.g. "client.Greet"), wrapping it with an actor option when
-// the feature declares requiredClaims so the gated call passes the claims check in the TESTING deployment.
-func hintCaller(recv, method, claims string) string {
-	if claims == "" {
-		return recv + "." + method
-	}
-	return recv + ".WithOptions(pub.Actor(actor))." + method
-}
-
-// hintClaims renders a comment naming the requiredClaims expression the placeholder actor must satisfy, or
-// nothing when the feature is ungated.
-func hintClaims(claims string) string {
-	if claims == "" {
-		return ""
-	}
-	// The hint is inside a block comment, which a */ in the claims would end
-	return fmt.Sprintf("%s// actor's claims must satisfy: %s\n", hintI3, strings.ReplaceAll(claims, "*/", "* /"))
-}
-
-// callInner renders a direct request/response call (function, task): invoke the caller with the input
-// argument names as placeholders, and assert each output against an expected placeholder.
-func callInner(caller string, mv *mockView, claims string) string {
-	var b strings.Builder
-	b.WriteString(hintClaims(claims))
-	if mv.SingleErr {
-		fmt.Fprintf(&b, "%serr := %s(%s)\n", hintI3, caller, mv.Args)
-		fmt.Fprintf(&b, "%sassert.NoError(err)\n", hintI3)
-		return b.String()
-	}
-	fmt.Fprintf(&b, "%s%s := %s(%s)\n", hintI3, mv.LValues, caller, mv.Args)
-	fmt.Fprintf(&b, "%sassert.Expect(\n", hintI3)
-	b.WriteString(hintAssertPairs(hintI4, mv.RetNoErr))
-	fmt.Fprintf(&b, "%serr, nil,\n", hintI4)
-	fmt.Fprintf(&b, "%s)\n", hintI3)
-	return b.String()
-}
-
-// workflowInner renders a workflow run: like callInner but the executor also returns a workflow.Status.
-func workflowInner(caller string, mv *mockView, claims string) string {
-	var b strings.Builder
-	b.WriteString(hintClaims(claims))
-	if claims != "" {
-		fmt.Fprintf(&b, "%s// and carry iss \"access.token.core\" and an idp, with which the foreman mints the token of each task,\n", hintI3)
-		fmt.Fprintf(&b, "%s// which takes adding accesstoken.NewService() to the app\n", hintI3)
-	}
-	lhs := "status, err"
-	if mv.RetNoErr != "" {
-		lhs = mv.RetNoErr + ", status, err"
-	}
-	fmt.Fprintf(&b, "%s%s := %s(%s)\n", hintI3, lhs, caller, mv.Args)
-	fmt.Fprintf(&b, "%sassert.Expect(\n", hintI3)
-	fmt.Fprintf(&b, "%serr, nil,\n", hintI4)
-	fmt.Fprintf(&b, "%sstatus, workflow.StatusCompleted,\n", hintI4)
-	b.WriteString(hintAssertPairs(hintI4, mv.RetNoErr))
-	fmt.Fprintf(&b, "%s)\n", hintI3)
-	return b.String()
-}
-
-// inboundInner renders firing the source event and asserting the sink received it.
-func inboundInner(caller string, mv *mockView, claims string) string {
-	var b strings.Builder
-	b.WriteString(hintClaims(claims))
-	fmt.Fprintf(&b, "%sfor e := range %s(%s) {\n", hintI3, caller, mv.Args)
-	if mv.SingleErr {
-		fmt.Fprintf(&b, "%serr := e.Get()\n", hintI4)
-		fmt.Fprintf(&b, "%sif frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {\n", hintI4)
-		fmt.Fprintf(&b, "%sassert.NoError(err)\n", hintI5)
-		fmt.Fprintf(&b, "%s}\n", hintI4)
-	} else {
-		fmt.Fprintf(&b, "%s%s := e.Get()\n", hintI4, mv.LValues)
-		fmt.Fprintf(&b, "%sif frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {\n", hintI4)
-		fmt.Fprintf(&b, "%sassert.Expect(\n", hintI5)
-		b.WriteString(hintAssertPairs(hintI6, mv.RetNoErr))
-		fmt.Fprintf(&b, "%serr, nil,\n", hintI6)
-		fmt.Fprintf(&b, "%s)\n", hintI5)
-		fmt.Fprintf(&b, "%s}\n", hintI4)
-	}
-	fmt.Fprintf(&b, "%s}\n", hintI3)
-	return b.String()
-}
-
-// outboundInner renders hooking the event, firing it, and asserting the response, tailored to the event's
-// own handler signature.
-func outboundInner(handler string, mv *mockView) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%sunsub, err := hook.WithOptions(sub.Queue(\"UniqueQueueName\")).%s(\n", hintI3, handler)
-	fmt.Fprintf(&b, "%sfunc(%s) (%s) {\n", hintI4, mv.Sig, mv.Results)
-	fmt.Fprintf(&b, "%s// Implement event sink here...\n", hintI5)
-	if mv.SingleErr {
-		fmt.Fprintf(&b, "%sreturn nil\n", hintI5)
-	} else {
-		fmt.Fprintf(&b, "%sreturn %s, nil\n", hintI5, mv.RetNoErr)
-	}
-	fmt.Fprintf(&b, "%s},\n", hintI4)
-	fmt.Fprintf(&b, "%s)\n", hintI3)
-	fmt.Fprintf(&b, "%sif assert.NoError(err) {\n", hintI3)
-	fmt.Fprintf(&b, "%sdefer unsub()\n", hintI4)
-	fmt.Fprintf(&b, "%s}\n", hintI3)
-	fmt.Fprintf(&b, "%sfor e := range trigger.%s(%s) {\n", hintI3, handler, mv.Args)
-	fmt.Fprintf(&b, "%sif frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {\n", hintI4)
-	if mv.SingleErr {
-		fmt.Fprintf(&b, "%serr := e.Get()\n", hintI5)
-		fmt.Fprintf(&b, "%sassert.NoError(err)\n", hintI5)
-	} else {
-		fmt.Fprintf(&b, "%s%s := e.Get()\n", hintI5, mv.LValues)
-		fmt.Fprintf(&b, "%sassert.Expect(\n", hintI5)
-		b.WriteString(hintAssertPairs(hintI6, mv.RetNoErr))
-		fmt.Fprintf(&b, "%serr, nil,\n", hintI6)
-		fmt.Fprintf(&b, "%s)\n", hintI5)
-	}
-	fmt.Fprintf(&b, "%s}\n", hintI4)
-	fmt.Fprintf(&b, "%s}\n", hintI3)
-	return b.String()
-}
-
-// webInner renders a raw web call whose arity matches the endpoint's HTTP method.
-func webInner(handler, method, claims string) string {
-	recv := "client"
-	if claims != "" {
-		recv = "client.WithOptions(pub.Actor(actor))"
-	}
-	var call string
-	switch strings.ToUpper(method) {
-	case "POST", "PUT", "PATCH":
-		call = fmt.Sprintf("%s.%s(ctx, \"\", nil)", recv, handler)
-	case "ANY", "":
-		call = fmt.Sprintf("%s.%s(ctx, \"GET\", \"\", nil)", recv, handler)
-	default:
-		call = fmt.Sprintf("%s.%s(ctx, \"\")", recv, handler)
-	}
-	var b strings.Builder
-	b.WriteString(hintClaims(claims))
-	fmt.Fprintf(&b, "%sres, err := %s\n", hintI3, call)
-	fmt.Fprintf(&b, "%sif assert.NoError(err) {\n", hintI3)
-	fmt.Fprintf(&b, "%sassert.Expect(res.StatusCode, http.StatusOK)\n", hintI4)
-	fmt.Fprintf(&b, "%s}\n", hintI3)
-	return b.String()
-}
-
-// configInner renders setting the config, with the value as a placeholder.
-func configInner(handler string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%serr := svc.%s(value)\n", hintI3, handler)
-	fmt.Fprintf(&b, "%sassert.NoError(err)\n", hintI3)
-	return b.String()
-}
-
-// noArgInner renders invoking a ctx-only handler (ticker, observable metric).
-func noArgInner(caller string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%serr := %s(ctx)\n", hintI3, caller)
-	fmt.Fprintf(&b, "%sassert.NoError(err)\n", hintI3)
-	return b.String()
 }
 
 // testFuncName builds the test function name from the decorative service Name const and a suffix, e.g.

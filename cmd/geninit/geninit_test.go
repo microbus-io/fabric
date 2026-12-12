@@ -20,7 +20,9 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,6 +90,50 @@ func TestGeninit_Idempotent(t *testing.T) {
 	keyAfter := extractKey(t, readFile(t, root, "config.local.yaml"))
 	assert.Equal(keyBefore, keyAfter)
 	assert.Equal(agents, readFile(t, root, "AGENTS.md"))
+}
+
+// TestGeninit_KeyDespiteComment pins that a comment that names bearer.token.core does not count as its configuration.
+func TestGeninit_KeyDespiteComment(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, tc := range []struct {
+		config string
+		added  bool
+	}{
+		{"# bearer.token.core takes a key\nall:\n  X: bearer.token.core\n", true},
+		{"bearer.token.core:\n  PrivateKey: mine\n", false},
+		{"all:\n  X: 1\n\n\"bearer.token.core\" :\n  Other: 1\n", false},
+	} {
+		root := t.TempDir()
+		err := os.WriteFile(filepath.Join(root, "config.local.yaml"), []byte(tc.config), 0644)
+		assert.NoError(err)
+		g := &generator{root: root}
+		err = g.signingKey()
+		assert.NoError(err)
+		assert.Equal(tc.added, readFile(t, root, "config.local.yaml") != tc.config, tc.config)
+	}
+}
+
+// TestGeninit_MainCompiles builds the scaffolded main.go, placing it in this module with an overlay.
+func TestGeninit_MainCompiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go command")
+	}
+	assert := testarossa.For(t)
+	root := t.TempDir()
+	g := &generator{root: root}
+	err := g.mainPackage()
+	assert.NoError(err)
+	cwd, err := os.Getwd()
+	assert.NoError(err)
+	overlay, err := json.Marshal(map[string]any{
+		"Replace": map[string]string{filepath.Join(cwd, "scaffolded", "main.go"): filepath.Join(root, "main", "main.go")},
+	})
+	assert.NoError(err)
+	overlayPath := filepath.Join(root, "overlay.json")
+	err = os.WriteFile(overlayPath, overlay, 0644)
+	assert.NoError(err)
+	out, err := exec.Command("go", "build", "-overlay", overlayPath, "-o", os.DevNull, "./scaffolded").CombinedOutput()
+	assert.NoError(err, string(out))
 }
 
 func TestGeninit_PrependsMissingPointers(t *testing.T) {

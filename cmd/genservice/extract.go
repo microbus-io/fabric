@@ -798,9 +798,6 @@ func sourceOf(e ast.Expr) (pkg, name string) {
 
 // fieldsOf returns the fields of the named struct, or nil if the name is empty or the struct has none.
 func (svc *service) fieldsOf(name string) []fieldDef {
-	if name == "" {
-		return nil
-	}
 	if sd := svc.structs[name]; sd != nil {
 		return sd.fields
 	}
@@ -1058,34 +1055,27 @@ func qualifyTypes(typ, apiPkg string) string {
 	return sb.String()
 }
 
-// kebabCase converts a PascalCase identifier to kebab-case.
+// kebabCase converts a PascalCase or camelCase identifier to kebab-case.
 func kebabCase(s string) string {
-	var sb strings.Builder
-	for i, r := range s {
-		if r >= 'A' && r <= 'Z' {
-			if i > 0 {
-				sb.WriteByte('-')
-			}
-			sb.WriteRune(r + ('a' - 'A'))
-		} else {
-			sb.WriteRune(r)
-		}
-	}
-	return sb.String()
+	return delimitedCase(s, '-')
 }
 
 // snakeCase converts a PascalCase or camelCase identifier to snake_case.
 func snakeCase(s string) string {
+	return delimitedCase(s, '_')
+}
+
+// delimitedCase lowers the capitals of an identifier, separating each from what precedes it with delim.
+func delimitedCase(s string, delim byte) string {
 	var sb strings.Builder
 	for i, r := range s {
 		if r >= 'A' && r <= 'Z' {
 			if i > 0 {
-				sb.WriteByte('_')
+				sb.WriteByte(delim)
 			}
-			sb.WriteRune(r + ('a' - 'A'))
-		} else {
-			sb.WriteRune(r)
+			r += 'a' - 'A'
 		}
+		sb.WriteRune(r)
 	}
 	return sb.String()
 }

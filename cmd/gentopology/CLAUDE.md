@@ -68,8 +68,8 @@ The graph excludes microservices that aren't in the bundle, even if their
 bundled `*api` is a wire-dead dependency at runtime; surfacing it
 would mislead the operator.
 
-The bundle is resolved from `--bundle main.go`'s `app.Add(...)` calls
-(same shape as `cmd/gencreds` uses). Arguments whose leading selector
+The bundle is resolved from `--bundle main.go`'s `app.Add(...)` calls,
+by the code that gencreds uses (`cmd/internal/bundle`). Arguments whose leading selector
 chain doesn't root in a known import alias (variadic spreads, range-loop
 adds, factory expressions, var-bound microservices) are reported on stderr
 with the offending file:line, then skipped. The diagram excludes them;

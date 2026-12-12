@@ -79,28 +79,32 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		{{$.APIPkg}}.{{.Name}}.Name, svc.do{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
-{{end}}{{template "subopts" .}}		sub.Function({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
+{{end}}{{range .SubOptions}}		{{.}},
+{{end}}		sub.Function({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
 	)
 {{end}}{{range .Webs}}	svc.Subscribe( // MARKER: {{.Name}}
 		{{$.APIPkg}}.{{.Name}}.Name, svc.{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
-{{end}}{{template "subopts" .}}		sub.Web(),
+{{end}}{{range .SubOptions}}		{{.}},
+{{end}}		sub.Web(),
 	)
 {{end}}{{range .Tasks}}	svc.Subscribe( // MARKER: {{.Name}}
 		{{$.APIPkg}}.{{.Name}}.Name, svc.do{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
-{{end}}{{template "subopts" .}}		sub.Task({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
+{{end}}{{range .SubOptions}}		{{.}},
+{{end}}		sub.Task({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
 	)
 {{end}}{{range .Workflows}}	svc.Subscribe( // MARKER: {{.Name}}
 		{{$.APIPkg}}.{{.Name}}.Name, svc.do{{.Name}},
 		sub.At({{$.APIPkg}}.{{.Name}}.Method, {{$.APIPkg}}.{{.Name}}.Route),
 {{if .Doc}}		sub.Description(`{{.Doc}}`),
-{{end}}{{template "subopts" .}}		sub.Workflow({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
+{{end}}{{range .SubOptions}}		{{.}},
+{{end}}		sub.Workflow({{$.APIPkg}}.{{.In}}{}, {{$.APIPkg}}.{{.Out}}{}),
 	)
-{{end}}{{range .InboundEvents}}	{{.SrcPkg}}.NewHook(svc){{if .HookOptions}}.WithOptions({{.HookOptions}}){{end}}.{{.SrcEvent}}(svc.{{.Name}}) // MARKER: {{.Name}}
-{{end}}{{range .Metrics}}	svc.{{if eq .Kind "counter"}}DescribeCounter{{else if eq .Kind "gauge"}}DescribeGauge{{else}}DescribeHistogram{{end}}({{$.APIPkg}}.{{.Name}}.OTelName, `{{.Doc}}`{{if eq .Kind "histogram"}}, {{.Buckets}}{{end}}{{if .Observable}}, mtr.OnObserve(svc.OnObserve{{.Name}}){{end}}) // MARKER: {{.Name}}
+{{end}}{{range .InboundEvents}}	{{.SrcPkg}}.NewHook(svc){{if .SubOptions}}.WithOptions({{join .SubOptions ", "}}){{end}}.{{.SrcEvent}}(svc.{{.Name}}) // MARKER: {{.Name}}
+{{end}}{{range .Metrics}}	svc.{{if eq .Kind "counter"}}DescribeCounter{{else if eq .Kind "gauge"}}DescribeGauge{{else}}DescribeHistogram{{end}}({{$.APIPkg}}.{{.Name}}.OTelName, `{{.Doc}}`{{if eq .Kind "histogram"}}, {{$.APIPkg}}.{{.Name}}.Buckets{{end}}{{if .Observable}}, mtr.OnObserve(svc.OnObserve{{.Name}}){{end}}) // MARKER: {{.Name}}
 {{end}}{{range .Tickers}}	svc.StartTicker({{$.APIPkg}}.{{.Name}}.Name, {{.Interval}}, svc.{{.Name}}) // MARKER: {{.Name}}
 {{end}}{{range .Configs}}	svc.DefineConfig( // MARKER: {{.Name}}
 		{{$.APIPkg}}.{{.Name}}.Name,
@@ -287,11 +291,4 @@ func (svc *Intermediate) Set{{.Name}}(value {{.GoType}}) (err error) { // MARKER
 	return svc.SetConfig({{$.APIPkg}}.{{.Name}}.Name, string(_data))
 {{end}}}
 
-{{end}}{{define "subopts"}}{{if .ReqClaims}}		sub.RequiredClaims({{.ReqClaims}}),
-{{end}}{{if .TimeBudget}}		sub.TimeBudget({{.TimeBudget}}),
-{{end}}{{if eq .Queue "none"}}		sub.NoQueue(),
-{{else if eq .Queue "default"}}		sub.DefaultQueue(),
-{{else if .Queue}}		sub.Queue("{{.Queue}}"),
-{{end}}{{if .Manual}}		sub.Manual(),
-{{end}}{{if .TagArgs}}		sub.Tag({{.TagArgs}}),
-{{end}}{{end}}
+{{end}}

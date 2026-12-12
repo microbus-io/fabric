@@ -22,9 +22,12 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 )
 
 // workflowFn names a workflow graph builder method on *Service.
@@ -106,50 +109,17 @@ func packageName(dir string) (string, error) {
 	return "", fmt.Errorf("no .go files in %s", dir)
 }
 
-// importPathOf walks upward from dir to find go.mod, parses the module path,
-// and returns <module>/<rel-from-modroot-to-dir>.
+// importPathOf returns the import path of the package in dir.
 func importPathOf(dir string) (string, error) {
-	cur := dir
-	for {
-		mod := filepath.Join(cur, "go.mod")
-		data, err := os.ReadFile(mod)
-		if err == nil {
-			modPath, err := moduleDirective(data)
-			if err != nil {
-				return "", fmt.Errorf("%s: %w", mod, err)
-			}
-			rel, err := filepath.Rel(cur, dir)
-			if err != nil {
-				return "", err
-			}
-			rel = filepath.ToSlash(rel)
-			if rel == "." {
-				return modPath, nil
-			}
-			return modPath + "/" + rel, nil
-		}
-		if !os.IsNotExist(err) {
-			return "", err
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", fmt.Errorf("no go.mod found at or above %s", dir)
-		}
-		cur = parent
+	modPath, modRoot, err := pkgresolver.FindModule(dir)
+	if err != nil {
+		return "", err
 	}
-}
-
-// moduleDirective extracts the path from the first `module <path>` line.
-func moduleDirective(data []byte) (string, error) {
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "module ") {
-			path := strings.TrimSpace(strings.TrimPrefix(line, "module"))
-			path = strings.Trim(path, `"`)
-			return path, nil
-		}
+	rel, err := filepath.Rel(modRoot, dir)
+	if err != nil {
+		return "", err
 	}
-	return "", fmt.Errorf("no module directive")
+	return path.Join(modPath, filepath.ToSlash(rel)), nil
 }
 
 // isServiceReceiver reports whether the receiver is `(... *Service)`.

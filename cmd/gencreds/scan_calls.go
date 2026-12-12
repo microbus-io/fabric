@@ -642,16 +642,9 @@ func resolveDownstream(calls []proxyCall, raws []rawRequest, listDir string, res
 	// Raw requests: each call already carries (hostname, port, path,
 	// method); convert to a synthetic endpoint with route ":<port><path>".
 	for _, r := range raws {
-		var route string
-		switch {
-		case r.port == "*" && r.path == "*":
-			route = "*"
-		case r.port == "*":
-			route = ":*" + r.path
-		case r.path == "*":
-			route = ":" + r.port
-		default:
-			route = ":" + r.port + r.path
+		route := ":" + r.port + r.path
+		if r.port == "*" {
+			route = "*" // Any port and path: a request whose URL is out of sight
 		}
 		ep := aclEndpoint{Route: route, Method: r.method}
 		key := ep.Route + "\x00" + ep.Method + "\x00"

@@ -1,4 +1,4 @@
-{{range .Scaffolds}}{{if eq .Kind "function"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
+{{range .Scaffolds}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
 	t.Parallel()
 	ctx := t.Context()
 	_ = ctx
@@ -6,244 +6,134 @@
 	// Initialize the microservice under test
 	svc := NewService()
 
-	// Initialize the tester client
+{{if or (eq .Kind "Function") (eq .Kind "Web")}}	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := {{.APIPkg}}.NewClient(tester)
 	_ = client
 
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-{{.HintBody}}
-	*/
-}
-
-{{else if eq .Kind "web"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the tester client
-	tester := connector.New("tester.client")
-	client := {{.APIPkg}}.NewClient(tester)
-	_ = client
-
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-{{.HintBody}}
-	*/
-}
-
-{{else if eq .Kind "task"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the tester
+{{else if eq .Kind "Task"}}	// Initialize the tester
 	tester := connector.New("tester.client")
 	exec := {{.APIPkg}}.NewExecutor(tester)
 	_ = exec
 
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern.
-		Use WithOutputFlow to also verify control signals (Goto, Retry, Interrupt, Sleep) if applicable.
-
-{{.HintBody}}
-	*/
-}
-
-{{else if eq .Kind "workflow"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the testers
+{{else if eq .Kind "Workflow"}}	// Initialize the testers
 	tester := connector.New("tester.client")
 	exec := {{.APIPkg}}.NewExecutor(tester)
 	_ = exec
 
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		foreman.NewService(),
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-{{.HintBody}}
-	*/
-}
-
-{{else if eq .Kind "inbound"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the testers
+{{else if eq .Kind "InboundEvent"}}	// Initialize the testers
 	tester := connector.New("tester.client")
 	trigger := {{.SrcPkg}}.NewMulticastTrigger(tester)
 	_ = trigger
 
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-		tester,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-{{.HintBody}}
-	*/
-}
-
-{{else if eq .Kind "outbound"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Initialize the testers
+{{else if eq .Kind "OutboundEvent"}}	// Initialize the testers
 	tester := connector.New("tester.client")
 	trigger := {{.APIPkg}}.NewMulticastTrigger(tester)
 	hook := {{.APIPkg}}.NewHook(tester)
 	_ = trigger
 	_ = hook
 
-	// Run the testing app
+{{end}}	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
-		tester,
-	)
+{{if eq .Kind "Workflow"}}		foreman.NewService(),
+{{end}}{{if .UsesTester}}		tester,
+{{end}}	)
 	app.RunInTest(t)
 
 	/*
-		HINT: Fill in test cases using the following pattern.
+		HINT: Fill in test cases using the following pattern
+{{- if eq .Kind "Task"}}.
+		Use WithOutputFlow to also verify control signals (Goto, Retry, Interrupt, Sleep) if applicable.
+{{- else if eq .Kind "OutboundEvent"}}.
 		Enter distinct alphanumeric queue names in sub.Queue when hooking multiple times to simulate multiple clients.
+{{- end}}
 
-{{.HintBody}}
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+{{if .Claims}}			// actor's claims must satisfy: {{.Claims}}
+{{end}}{{if eq .Kind "Function"}}{{template "hintCall" .}}{{/*
+*/}}{{else if eq .Kind "Web"}}{{template "hintWeb" .}}{{/*
+*/}}{{else if eq .Kind "Task"}}{{template "hintCall" .}}{{/*
+*/}}{{else if eq .Kind "Workflow"}}{{template "hintWorkflow" .}}{{/*
+*/}}{{else if eq .Kind "InboundEvent"}}{{template "hintInbound" .}}{{/*
+*/}}{{else if eq .Kind "OutboundEvent"}}{{template "hintOutbound" .}}{{/*
+*/}}{{else if eq .Kind "Ticker"}}			err := svc.{{.Marker}}(ctx)
+			assert.NoError(err)
+{{else if eq .Kind "Config"}}			err := svc.Set{{.Marker}}(value)
+			assert.NoError(err)
+{{else if eq .Kind "Metric"}}			err := svc.OnObserve{{.Marker}}(ctx)
+			assert.NoError(err)
+{{end}}		})
 	*/
 }
 
-{{else if eq .Kind "ticker"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
+{{end}}
 
-	// Initialize the microservice under test
-	svc := NewService()
+{{- define "asActor"}}{{if .Claims}}.WithOptions(pub.Actor(actor)){{end}}{{end}}
 
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-{{.HintBody}}
-	*/
-}
-
-{{else if eq .Kind "config"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-{{.HintBody}}
-	*/
-}
-
-{{else if eq .Kind "metric"}}func {{.FuncName}}(t *testing.T) { // MARKER: {{.Marker}}
-	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
-
-	// Initialize the microservice under test
-	svc := NewService()
-
-	// Run the testing app
-	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-	)
-	app.RunInTest(t)
-
-	/*
-		HINT: Fill in test cases using the following pattern
-
-{{.HintBody}}
-	*/
-}
-
+{{- define "hintCall"}}{{$recv := "client"}}{{if eq .Kind "Task"}}{{$recv = "exec"}}{{end}}{{/*
+*/}}{{if .Call.SingleErr}}			err := {{$recv}}{{template "asActor" .}}.{{.Marker}}({{.Call.Args}})
+			assert.NoError(err)
+{{else}}			{{.Call.LValues}} := {{$recv}}{{template "asActor" .}}.{{.Marker}}({{.Call.Args}})
+			assert.Expect(
+{{range .Outputs}}				{{.}}, expected{{pascal .}},
+{{end}}				err, nil,
+			)
 {{end}}{{end}}
+
+{{- define "hintWeb"}}			res, err := client{{template "asActor" .}}.{{.Marker}}(ctx, {{if eq .WebShape "any"}}"GET", "", nil{{else if eq .WebShape "body"}}"", nil{{else}}""{{end}})
+			if assert.NoError(err) {
+				assert.Expect(res.StatusCode, http.StatusOK)
+			}
+{{end}}
+
+{{- define "hintWorkflow"}}{{if .Claims}}			// and carry iss "access.token.core" and an idp, with which the foreman mints the token of each task,
+			// which takes adding accesstoken.NewService() to the app
+{{end}}			{{range .Outputs}}{{.}}, {{end}}status, err := exec{{template "asActor" .}}.{{.Marker}}({{.Call.Args}})
+			assert.Expect(
+				err, nil,
+				status, workflow.StatusCompleted,
+{{range .Outputs}}				{{.}}, expected{{pascal .}},
+{{end}}			)
+{{end}}
+
+{{- define "hintInbound"}}			for e := range trigger{{template "asActor" .}}.{{.Marker}}({{.Call.Args}}) {
+{{if .Call.SingleErr}}				err := e.Get()
+				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+					assert.NoError(err)
+				}
+{{else}}				{{.Call.LValues}} := e.Get()
+				if frame.Of(e.HTTPResponse).FromHost() == svc.Hostname() {
+					assert.Expect(
+{{range .Outputs}}						{{.}}, expected{{pascal .}},
+{{end}}						err, nil,
+					)
+				}
+{{end}}			}
+{{end}}
+
+{{- define "hintOutbound"}}			unsub, err := hook.WithOptions(sub.Queue("UniqueQueueName")).{{.Marker}}(
+				func({{.Call.Sig}}) ({{.Call.Results}}) {
+					// Implement event sink here...
+					return {{range .Outputs}}{{.}}, {{end}}nil
+				},
+			)
+			if assert.NoError(err) {
+				defer unsub()
+			}
+			for e := range trigger.{{.Marker}}({{.Call.Args}}) {
+				if frame.Of(e.HTTPResponse).FromHost() == tester.Hostname() {
+{{if .Call.SingleErr}}					err := e.Get()
+					assert.NoError(err)
+{{else}}					{{.Call.LValues}} := e.Get()
+					assert.Expect(
+{{range .Outputs}}						{{.}}, expected{{pascal .}},
+{{end}}						err, nil,
+					)
+{{end}}				}
+			}
+{{end}}

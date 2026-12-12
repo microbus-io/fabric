@@ -183,29 +183,6 @@ func collectImports(dir string) ([]string, error) {
 	return out, nil
 }
 
-// findOwnAPIName finds the service's own *api subdirectory (sibling
-// directory ending in "api") and returns the directory base name (the
-// alias used in imports).
-func findOwnAPIName(serviceDir string) (string, error) {
-	entries, err := os.ReadDir(serviceDir)
-	if err != nil {
-		return "", err
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, "api") || name == "api" {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(serviceDir, name, "definition.go")); err == nil {
-			return name, nil
-		}
-	}
-	return "", nil
-}
-
 // apiUsage is what a microservice does with an *api package it imports.
 type apiUsage struct {
 	client bool // calls its endpoints, triggers its events, or runs its workflows as subgraphs
@@ -257,11 +234,11 @@ func scanAPIUsage(serviceDir string) (map[string]apiUsage, error) {
 
 // configDefaults returns the default values of the configs that the microservice declares in its *api package.
 func configDefaults(serviceDir string) ([]string, error) {
-	ownAPIName, err := findOwnAPIName(serviceDir)
-	if err != nil || ownAPIName == "" {
+	apiDir, err := pkgresolver.OwnAPIDir(serviceDir)
+	if err != nil || apiDir == "" {
 		return nil, err
 	}
-	f, err := parseFile(filepath.Join(serviceDir, ownAPIName, "definition.go"))
+	f, err := parseFile(filepath.Join(apiDir, "definition.go"))
 	if err != nil {
 		return nil, err
 	}

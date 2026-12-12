@@ -80,26 +80,9 @@ type paramDecl struct {
 	Type string
 }
 
-// emitMock renders the service package's mock.go.
-func emitMock(svc *service, pkg, apiPath, header string, resolveSource func(string) (*service, error)) ([]byte, error) {
-	m, err := buildMockModel(svc, pkg, apiPath, header, resolveSource)
-	if err != nil {
-		return nil, err
-	}
-	return renderMock(m, "mock.txt")
-}
-
-// emitMockTest renders the service package's mock_test.go.
-func emitMockTest(svc *service, pkg, apiPath, header string, resolveSource func(string) (*service, error)) ([]byte, error) {
-	m, err := buildMockModel(svc, pkg, apiPath, header, resolveSource)
-	if err != nil {
-		return nil, err
-	}
-	return renderMock(m, "mock_test.txt")
-}
-
-// renderMock executes the named template against the model and gofmts the result.
-func renderMock(m *mockModel, tmpl string) ([]byte, error) {
+// renderMock renders mock.go or mock_test.go from the named template, under the header of the existing file.
+func renderMock(m *mockModel, tmpl string, header string) ([]byte, error) {
+	m.Header = header
 	var buf bytes.Buffer
 	err := clientTemplate.ExecuteTemplate(&buf, tmpl, m)
 	if err != nil {
@@ -114,14 +97,13 @@ func renderMock(m *mockModel, tmpl string) ([]byte, error) {
 
 // buildMockModel projects the parsed service into the mock model: the mockable methods in ToDo order
 // and the two computed import sets.
-func buildMockModel(svc *service, pkg, apiPath, header string, resolveSource func(string) (*service, error)) (*mockModel, error) {
+func buildMockModel(svc *service, pkg, apiPath string, resolveSource func(string) (*service, error)) (*mockModel, error) {
 	err := validateForClient(svc)
 	if err != nil {
 		return nil, err
 	}
 	apiRef := importRef{name: svc.apiPkg, path: apiPath}
 	m := &mockModel{
-		Header:       header,
 		Package:      pkg,
 		APIPkg:       svc.apiPkg,
 		TestFuncName: "Test" + pascalCase(pkg) + "_Mock",

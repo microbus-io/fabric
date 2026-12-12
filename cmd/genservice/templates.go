@@ -18,7 +18,7 @@ package main
 
 import (
 	"embed"
-	"strconv"
+	"strings"
 	"text/template"
 )
 
@@ -30,6 +30,7 @@ var templatesFS embed.FS
 
 // clientTemplate is the parsed set of all templates, each executed by its base name, such as "client.txt".
 var clientTemplate = template.Must(template.New("genservice").Funcs(template.FuncMap{
-	"quote": strconv.Quote,
-	"snake": snakeCase,
+	"join":   strings.Join,
+	"pascal": pascalCase,
+	"snake":  snakeCase,
 }).ParseFS(templatesFS, "templates/*.txt"))

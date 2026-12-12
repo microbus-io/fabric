@@ -18,6 +18,8 @@ package pkgresolver
 
 import (
 	"go/ast"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -48,4 +50,24 @@ func APIImports(f *ast.File) map[string]string {
 // isAPIPackageName reports whether name follows the *api package naming convention.
 func isAPIPackageName(name string) bool {
 	return strings.HasSuffix(name, "api") && name != "api"
+}
+
+// OwnAPIDir returns the directory of the *api package of the microservice at serviceDir: its first subdirectory, in
+// lexical order, whose name ends in "api" and which holds a definition.go. It returns "" if there is none.
+func OwnAPIDir(serviceDir string) (string, error) {
+	entries, err := os.ReadDir(serviceDir)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !isAPIPackageName(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(serviceDir, e.Name())
+		_, err := os.Stat(filepath.Join(dir, "definition.go"))
+		if err == nil {
+			return dir, nil
+		}
+	}
+	return "", nil
 }

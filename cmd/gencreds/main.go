@@ -24,15 +24,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"go/token"
 	"os"
 	"regexp"
 	"time"
 
+	"github.com/microbus-io/fabric/cmd/internal/bundle"
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 )
 
 func main() {
-	bundle := flag.String("bundle", "", "path to main.go that lists services via app.Add(...)")
+	mainGo := flag.String("bundle", "", "path to main.go that lists services via app.Add(...)")
 	manifests := flag.String("manifests", "", "comma-separated list of service directories (alternative to --bundle)")
 	signingKey := flag.String("signing-key", "", "path to operator's account NKey seed file (private)")
 	out := flag.String("out", "./creds", "output directory for <hostname>_nats.creds files")
@@ -46,13 +48,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "gencreds: --signing-key is required")
 		os.Exit(1)
 	}
-	if *bundle == "" && *manifests == "" {
+	if *mainGo == "" && *manifests == "" {
 		fmt.Fprintln(os.Stderr, "gencreds: one of --bundle or --manifests is required")
 		os.Exit(1)
 	}
 
 	cfg := config{
-		bundle:     *bundle,
+		bundle:     *mainGo,
 		manifests:  *manifests,
 		signingKey: *signingKey,
 		out:        *out,
@@ -92,7 +94,9 @@ func run(cfg config) error {
 	if !planeRE.MatchString(cfg.plane) {
 		return fmt.Errorf("invalid plane %q: use only letters and digits", cfg.plane)
 	}
-	services, err := resolveBundle(cfg.bundle, cfg.manifests)
+	services, err := bundle.Resolve(cfg.bundle, cfg.manifests, func(pos token.Position) {
+		fmt.Fprintf(os.Stderr, "gencreds: warning: %s:%d: cannot resolve app.Add argument to a package; service will not be signed\n", pos.Filename, pos.Line)
+	})
 	if err != nil {
 		return fmt.Errorf("resolve bundle: %w", err)
 	}

@@ -67,7 +67,8 @@ deployments (prod, staging, etc.) by re-running with different
 
 ## Bundle resolution
 
-Two paths into the same downstream pipeline:
+`cmd/internal/bundle`, which gentopology uses too, has two paths into the
+same downstream pipeline:
 
 1. **`--bundle main.go`** - parses the file's AST for `app.Add(...)`
    calls, walks each call's argument expression to find the rightmost

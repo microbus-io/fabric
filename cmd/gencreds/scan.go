@@ -64,9 +64,12 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	// Locate the service's own *api package (sibling directory ending in
 	// "api"). Its definition.go has the Hostname constant and the define.*
 	// literals.
-	ownAPIDir, ownAPIName, err := findOwnAPIDir(serviceDir)
+	ownAPIDir, err := pkgresolver.OwnAPIDir(serviceDir)
 	if err != nil {
 		return aclInput{}, err
+	}
+	if ownAPIDir == "" {
+		return aclInput{}, fmt.Errorf("no *api/definition.go subdirectory in %s", serviceDir)
 	}
 	ownDefs, ownHost, err := parseAPIDefinitions(filepath.Join(ownAPIDir, "definition.go"))
 	if err != nil {
@@ -101,7 +104,7 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 
 	// Own subscribed routes. We just need each call's (Method, Route); skip
 	// the kind/signature fields the manifest cares about.
-	in.OwnRoutes, in.Warnings, err = scanOwnRoutes(serviceDir, ownDefs, ownAPIName)
+	in.OwnRoutes, in.Warnings, err = scanOwnRoutes(serviceDir, ownDefs, filepath.Base(ownAPIDir))
 	if err != nil {
 		return aclInput{}, err
 	}
@@ -172,36 +175,6 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 		return aclInput{}, err
 	}
 	return in, nil
-}
-
-// findOwnAPIDir returns the absolute path of the service's own *api
-// subdirectory and its alias (the bare directory name, e.g. "kitchenapi").
-// Convention: a service in dir/foo has its api package in dir/foo/fooapi/
-// or any subdir whose name ends in "api". Entries are inspected in
-// lexical order so the pick is deterministic when more than one
-// *api-suffixed directory exists.
-func findOwnAPIDir(serviceDir string) (apiDir, alias string, err error) {
-	entries, err := os.ReadDir(serviceDir)
-	if err != nil {
-		return "", "", err
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasSuffix(name, "api") || name == "api" {
-			continue
-		}
-		// Validate it has a definition.go.
-		ep := filepath.Join(serviceDir, name, "definition.go")
-		if _, err := os.Stat(ep); err != nil {
-			continue
-		}
-		return filepath.Join(serviceDir, name), name, nil
-	}
-	return "", "", fmt.Errorf("no *api/definition.go subdirectory in %s", serviceDir)
 }
 
 // def is the kind, Method and Route extracted from a Def literal.

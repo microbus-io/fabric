@@ -32,6 +32,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 )
 
 // output is one file the generator produces: its path and gofmt'd/serialized content.
@@ -64,12 +66,13 @@ func main() {
 			os.Exit(1)
 		}
 		for _, o := range outs {
+			existing, err := os.ReadFile(o.path)
+			if err == nil && bytes.Equal(existing, o.content) {
+				continue
+			}
 			if check {
-				existing, _ := os.ReadFile(o.path)
-				if !bytes.Equal(existing, o.content) {
-					fmt.Fprintf(os.Stderr, "genservice: %s is out of date\n", o.path)
-					stale = true
-				}
+				fmt.Fprintf(os.Stderr, "genservice: %s is out of date\n", o.path)
+				stale = true
 				continue
 			}
 			err = os.WriteFile(o.path, o.content, 0o644)
@@ -85,16 +88,6 @@ func main() {
 	}
 }
 
-// emitAll returns the files to generate for the microservice directory dir, without writing them. now is the
-// RFC 3339 timestamp used for a fresh or content-changed manifest.
-func emitAll(dir, now string) ([]output, error) {
-	apiDir, err := apiDirOf(dir)
-	if err != nil {
-		return nil, err
-	}
-	return emitAllService(dir, apiDir, now)
-}
-
 // apiDirOf returns the api package <x>/<x>api of the microservice directory <x>.
 func apiDirOf(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
@@ -108,14 +101,18 @@ func apiDirOf(dir string) (string, error) {
 	return apiDir, nil
 }
 
-// emitAllService produces the api package's client.go plus the service's intermediate.go, mock.go,
-// mock_test.go, and manifest.yaml.
-func emitAllService(dir, apiDir, now string) ([]output, error) {
+// emitAll returns the files to generate for the microservice directory dir, without writing them. now is the
+// RFC 3339 timestamp used for a fresh or content-changed manifest.
+func emitAll(dir, now string) ([]output, error) {
+	apiDir, err := apiDirOf(dir)
+	if err != nil {
+		return nil, err
+	}
 	svc, err := parseService(apiDir)
 	if err != nil {
 		return nil, err
 	}
-	modPath, modDir, err := findModule(dir)
+	modPath, modDir, err := pkgresolver.FindModule(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -126,12 +123,21 @@ func emitAllService(dir, apiDir, now string) ([]output, error) {
 	if err != nil {
 		return nil, err
 	}
+	sources := map[string]*service{}
 	resolveSource := func(importPath string) (*service, error) {
+		if src, ok := sources[importPath]; ok {
+			return src, nil
+		}
 		srcDir, ok := inModuleDir(modPath, modDir, importPath)
 		if !ok {
 			return nil, fmt.Errorf("source package %s is outside module %s", importPath, modPath)
 		}
-		return parseService(srcDir)
+		src, err := parseService(srcDir)
+		if err != nil {
+			return nil, err
+		}
+		sources[importPath] = src
+		return src, nil
 	}
 
 	clientPath := filepath.Join(apiDir, "client.go")
@@ -144,13 +150,17 @@ func emitAllService(dir, apiDir, now string) ([]output, error) {
 	if err != nil {
 		return nil, err
 	}
+	mocks, err := buildMockModel(svc, pkg, apiPath, resolveSource)
+	if err != nil {
+		return nil, err
+	}
 	mockPath := filepath.Join(dir, "mock.go")
-	mockSrc, err := emitMock(svc, pkg, apiPath, existingHeader(mockPath), resolveSource)
+	mockSrc, err := renderMock(mocks, "mock.txt", existingHeader(mockPath))
 	if err != nil {
 		return nil, err
 	}
 	mockTestPath := filepath.Join(dir, "mock_test.go")
-	mockTestSrc, err := emitMockTest(svc, pkg, apiPath, existingHeader(mockTestPath), resolveSource)
+	mockTestSrc, err := renderMock(mocks, "mock_test.txt", existingHeader(mockTestPath))
 	if err != nil {
 		return nil, err
 	}
@@ -182,31 +192,6 @@ func emitAllService(dir, apiDir, now string) ([]output, error) {
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
-}
-
-// findModule walks up from dir to the nearest go.mod and returns its module path and directory.
-func findModule(dir string) (modulePath, moduleDir string, err error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", "", err
-	}
-	for d := abs; ; {
-		data, readErr := os.ReadFile(filepath.Join(d, "go.mod"))
-		if readErr == nil {
-			for _, line := range strings.Split(string(data), "\n") {
-				rest, found := strings.CutPrefix(strings.TrimSpace(line), "module ")
-				if found {
-					return strings.TrimSpace(rest), d, nil
-				}
-			}
-			return "", "", fmt.Errorf("no module line in %s/go.mod", d)
-		}
-		parent := filepath.Dir(d)
-		if parent == d {
-			return "", "", fmt.Errorf("go.mod not found above %s", dir)
-		}
-		d = parent
-	}
 }
 
 // importPathOf computes the import path of targetDir within the module.

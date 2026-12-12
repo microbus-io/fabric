@@ -14,7 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package main
+// Package bundle resolves the microservices that a main.go adds to its
+// application, or that a list of directories names, for the cmd/* tools that
+// scan the code of a whole application.
+package bundle
 
 import (
 	"fmt"
@@ -31,27 +34,29 @@ import (
 	"github.com/microbus-io/fabric/cmd/internal/schema"
 )
 
-// service is a single service in a bundle, with everything gencreds needs to
-// sign one JWT.
-type service struct {
-	Hostname string // canonical hostname, e.g. "kitchen.fixture"
-	Dir      string // absolute path to the service's source directory
+// Service is a microservice of the bundle.
+type Service struct {
+	Hostname string           // such as "kitchen.fixture"
+	Dir      string           // absolute path of the microservice's directory
+	Manifest *schema.Manifest // the microservice's manifest.yaml
 }
 
-// resolveBundle returns the bundle's services, from --manifests (a
-// comma-separated list of service directories) if given, and otherwise from
-// --bundle (a path to a main.go that calls app.Add).
-func resolveBundle(bundle, manifests string) ([]service, error) {
+// Resolve returns the microservices of the bundle, sorted by hostname, from
+// manifests (a comma-separated list of directories) if given, and otherwise
+// from mainGo (the path of a main.go that calls app.Add). It calls unresolved
+// with the position of each argument of app.Add whose package it cannot tell,
+// and leaves that microservice out.
+func Resolve(mainGo string, manifests string, unresolved func(pos token.Position)) ([]Service, error) {
 	if manifests != "" {
 		return resolveManifestList(manifests)
 	}
-	return resolveMainGo(bundle)
+	return resolveMainGo(mainGo, unresolved)
 }
 
 // resolveManifestList parses a comma-separated list of service directories.
 // Each directory must contain manifest.yaml.
-func resolveManifestList(list string) ([]service, error) {
-	var services []service
+func resolveManifestList(list string) ([]Service, error) {
+	var services []Service
 	for _, dir := range strings.Split(list, ",") {
 		dir = strings.TrimSpace(dir)
 		if dir == "" {
@@ -75,7 +80,7 @@ func resolveManifestList(list string) ([]service, error) {
 // Init wrapping is supported: `pkg.NewService().Init(...)` resolves to `pkg`
 // the same as the bare form. The argument expression's leading selector chain
 // must root in a single import alias.
-func resolveMainGo(mainGo string) ([]service, error) {
+func resolveMainGo(mainGo string, unresolved func(pos token.Position)) ([]Service, error) {
 	abs, err := filepath.Abs(mainGo)
 	if err != nil {
 		return nil, fmt.Errorf("abs %s: %w", mainGo, err)
@@ -91,7 +96,7 @@ func resolveMainGo(mainGo string) ([]service, error) {
 	}
 
 	imports := importMap(f)
-	pkgPaths := collectAppAddPackages(fset, f, imports)
+	pkgPaths := collectAppAddPackages(fset, f, imports, unresolved)
 	if len(pkgPaths) == 0 {
 		return nil, fmt.Errorf("no app.Add(...) services found in %s", abs)
 	}
@@ -102,7 +107,7 @@ func resolveMainGo(mainGo string) ([]service, error) {
 		return nil, err
 	}
 
-	var services []service
+	var services []Service
 	seen := map[string]bool{}
 	for _, dir := range dirs {
 		s, err := serviceFromDir(dir)
@@ -151,8 +156,8 @@ func importMap(f *ast.File) map[string]string {
 //
 // Argument shapes that don't resolve to a known import alias (variadic
 // spreads, range-loop adds, factory expressions, var-bound services) are
-// reported on stderr so the operator notices a service that won't be signed.
-func collectAppAddPackages(fset *token.FileSet, f *ast.File, imports map[string]string) []string {
+// reported to unresolved.
+func collectAppAddPackages(fset *token.FileSet, f *ast.File, imports map[string]string, unresolved func(pos token.Position)) []string {
 	pkgs := map[string]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -168,10 +173,7 @@ func collectAppAddPackages(fset *token.FileSet, f *ast.File, imports map[string]
 				pkgs[pkg] = true
 				continue
 			}
-			pos := fset.Position(arg.Pos())
-			fmt.Fprintf(os.Stderr,
-				"gencreds: warning: %s:%d: cannot resolve app.Add argument to a package; service will not be signed\n",
-				pos.Filename, pos.Line)
+			unresolved(fset.Position(arg.Pos()))
 		}
 		return true
 	})
@@ -234,21 +236,16 @@ func goListDirs(workDir string, pkgPaths []string) ([]string, error) {
 	return dirs, nil
 }
 
-// serviceFromDir reads the manifest from the given directory (just for the
-// hostname) and returns the service descriptor. ACL rules are derived from
-// source at sign time, not read from a file.
-func serviceFromDir(dir string) (service, error) {
+// serviceFromDir reads the manifest of the microservice in the given directory.
+func serviceFromDir(dir string) (Service, error) {
 	manifestPath := filepath.Join(dir, "manifest.yaml")
 	m, err := schema.ReadManifest(manifestPath)
 	if err != nil {
-		return service{}, fmt.Errorf("read %s: %w", manifestPath, err)
+		return Service{}, fmt.Errorf("read %s: %w", manifestPath, err)
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return service{}, err
+		return Service{}, err
 	}
-	return service{
-		Hostname: m.General.Hostname,
-		Dir:      abs,
-	}, nil
+	return Service{Hostname: m.General.Hostname, Dir: abs, Manifest: m}, nil
 }

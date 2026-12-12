@@ -65,26 +65,11 @@ type Resolver struct {
 // shortcut is disabled and every Dir call falls through to `go list`.
 func New(startDir string) *Resolver {
 	r := &Resolver{cache: map[string]string{}}
-	dir := startDir
-	for {
-		data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-		if err == nil {
-			for _, line := range strings.Split(string(data), "\n") {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "module ") {
-					r.modulePath = strings.TrimSpace(strings.TrimPrefix(line, "module "))
-					r.moduleRoot = dir
-					return r
-				}
-			}
-			return r
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return r
-		}
-		dir = parent
+	modulePath, moduleRoot, err := FindModule(startDir)
+	if err == nil {
+		r.modulePath, r.moduleRoot = modulePath, moduleRoot
 	}
+	return r
 }
 
 // ModulePath returns the module path declared in the resolved go.mod, or "" if

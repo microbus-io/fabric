@@ -66,7 +66,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetResFS(resources.FS)
 
 	svc.DescribeHistogram(configonlyapi.ReconcileDuration.OTelName, `ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
-is the only thing in this fixture that requires the time import in the generated recorder.`, []float64{0.1, 0.5, 1, 5}) // MARKER: ReconcileDuration
+is the only thing in this fixture that requires the time import in the generated recorder.`, configonlyapi.ReconcileDuration.Buckets) // MARKER: ReconcileDuration
 	svc.DefineConfig( // MARKER: Threshold
 		configonlyapi.Threshold.Name,
 		cfg.Description(`Threshold is a plain integer config.`),

@@ -196,7 +196,7 @@ the end of a block comment.`),
 	srcapi.NewHook(svc).OnSrcEvent(svc.OnSrcEvent)                                                                                                                                      // MARKER: OnSrcEvent
 	svc.DescribeCounter(svcapi.RequestsTotal.OTelName, `RequestsTotal counts requests handled, labelled by status.`)                                                                    // MARKER: RequestsTotal
 	svc.DescribeGauge(svcapi.QueueDepth.OTelName, `QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
-	svc.DescribeHistogram(svcapi.LatencySeconds.OTelName, `LatencySeconds records request latency in seconds.`, []float64{0.1, 0.5, 1, 5})                                              // MARKER: LatencySeconds
+	svc.DescribeHistogram(svcapi.LatencySeconds.OTelName, `LatencySeconds records request latency in seconds.`, svcapi.LatencySeconds.Buckets)                                          // MARKER: LatencySeconds
 	svc.StartTicker(svcapi.Reconcile.Name, 30*time.Second, svc.Reconcile)                                                                                                               // MARKER: Reconcile
 	svc.DefineConfig(                                                                                                                                                                   // MARKER: Zone
 		svcapi.Zone.Name,

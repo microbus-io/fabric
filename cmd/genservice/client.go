@@ -87,21 +87,14 @@ func (m *clientModel) NeedResponse() bool { return m.HasFunc() || m.HasEvent() }
 
 // featureView is one feature with the fragments the templates interpolate into method bodies.
 type featureView struct {
-	Name        string
-	Doc         string // raw godoc text, or "" when undocumented
-	DocComment  string // "// ...\n" lines, or "" when undocumented
-	In          string // In struct type name
-	Out         string // Out struct type name
-	SrcPkg      string // InboundEvent only: source api package alias
-	SrcEvent    string // InboundEvent only: source outbound event name
-	HookOptions string // InboundEvent only: rendered sub.Options for Hook.WithOptions, or ""
-
-	// Endpoint subscription options (intermediate.go only).
-	ReqClaims  string // the define var's RequiredClaims field, e.g. svcapi.Foo.RequiredClaims, or "" when unset
-	TimeBudget string // rendered sub.TimeBudget duration expr, or ""
-	Queue      string // "none" | "default" | custom queue name | ""
-	Manual     bool   // sub.Manual()
-	TagArgs    string // rendered sub.Tag arguments (e.g. `"python"`), or ""
+	Name       string
+	Doc        string   // raw godoc text, or "" when undocumented
+	DocComment string   // "// ...\n" lines, or "" when undocumented
+	In         string   // In struct type name
+	Out        string   // Out struct type name
+	SrcPkg     string   // InboundEvent only: source api package alias
+	SrcEvent   string   // InboundEvent only: source outbound event name
+	SubOptions []string // the sub.Options of the feature's subscription, as Go expressions (intermediate.go only)
 
 	// Web client shape (client.go webs only): "plain" (ctx, relativeURL), "body" (ctx, relativeURL, body),
 	// or "any" (ctx, method, relativeURL, body). Selected from the endpoint's HTTP method.

@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/microbus-io/fabric/cmd/internal/bundle"
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nkeys"
@@ -78,7 +79,7 @@ func loadAccountKey(path string) (nkeys.KeyPair, error) {
 // be nil; when non-nil it is shared across services to memoize cross-
 // service package lookups and short-circuit in-module paths past
 // `go list`.
-func signService(s service, accountKP nkeys.KeyPair, cfg config, resolver *pkgresolver.Resolver) ([]byte, error) {
+func signService(s bundle.Service, accountKP nkeys.KeyPair, cfg config, resolver *pkgresolver.Resolver) ([]byte, error) {
 	in, err := scanService(s.Dir, s.Dir, resolver)
 	if err != nil {
 		return nil, fmt.Errorf("scan source: %w", err)

@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/format"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,15 +28,12 @@ import (
 )
 
 // intermediateModel is the tree handed to intermediate.txt. Unlike client.go, intermediate.go lives in
-// the service package and references the api package and resources by import path, so those paths and
-// the service package name are part of the model.
+// the service package and references the api package, so the names of both packages are part of the model.
 type intermediateModel struct {
-	Header        string
-	Package       string // service package name, e.g. "svc"
-	APIPkg        string // api package name, e.g. "svcapi"
-	APIPath       string // import path of the api package
-	ResourcesPath string // import path of the resources package
-	Imports       importLines
+	Header  string
+	Package string // service package name, e.g. "svc"
+	APIPkg  string // api package name, e.g. "svcapi"
+	Imports importLines
 
 	Funcs         []*featureView
 	Webs          []*featureView
@@ -105,7 +103,6 @@ type metricView struct {
 	ValueType    string // recorder value parameter type
 	ValueArg     string // "value", "value.Seconds()" or "float64(value)"
 	Labels       []string
-	Buckets      string // rendered []float64 (histogram), or ""
 	Observable   bool
 }
 
@@ -133,7 +130,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 	}
 	m := &intermediateModel{
 		Header: header, Package: pkg,
-		APIPkg: svc.apiPkg, APIPath: apiPath, ResourcesPath: resourcesPath,
+		APIPkg: svc.apiPkg,
 	}
 	var srcRefs []importRef
 	for _, f := range svc.features {
@@ -177,7 +174,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 		imports.addPaths(impSub)
 	}
 	for _, iv := range m.InboundEvents {
-		if iv.HookOptions != "" {
+		if len(iv.SubOptions) > 0 {
 			imports.addPaths(impSub) // Hook.WithOptions(sub....) references the sub package
 		}
 	}
@@ -242,7 +239,7 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 			imports.add(f.valueRefs...)
 		}
 	}
-	if intermediateWritesDurations(m) {
+	if intermediateWritesDurations(svc) {
 		imports.addPaths(impTime)
 	}
 	m.Imports = imports.lines()
@@ -263,22 +260,36 @@ func emitIntermediate(svc *service, pkg, apiPath, resourcesPath, header string, 
 func endpointView(svc *service, f feature) *featureView {
 	fv := newFeatureView(svc, f)
 	fv.apiPkg = svc.apiPkg
+	fv.SubOptions = subOptions(svc, f)
+	return fv
+}
+
+// subOptions returns the options of a feature's subscription, or of an inbound event's hook, as Go expressions.
+func subOptions(svc *service, f feature) []string {
+	define := svc.apiPkg + "." + f.name
+	var opts []string
 	if attrString(f.attrs, "RequiredClaims") != "" {
-		fv.ReqClaims = svc.apiPkg + "." + f.name + ".RequiredClaims"
+		opts = append(opts, "sub.RequiredClaims("+define+".RequiredClaims)")
 	}
 	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
-		fv.TimeBudget = goDuration(tb)
+		opts = append(opts, "sub.TimeBudget("+goDuration(tb)+")")
 	}
-	fv.Queue = loadBalancingValue(f.attrs["LoadBalancing"])
-	fv.Manual = attrBool(f.attrs, "Manual")
-	if tags := stringSlice(f.attrs["Tags"]); len(tags) > 0 {
-		quoted := make([]string, len(tags))
-		for i, t := range tags {
-			quoted[i] = fmt.Sprintf("%q", t)
-		}
-		fv.TagArgs = strings.Join(quoted, ", ")
+	switch loadBalancingValue(f.attrs["LoadBalancing"]) {
+	case "":
+	case "none":
+		opts = append(opts, "sub.NoQueue()")
+	case "default":
+		opts = append(opts, "sub.DefaultQueue()")
+	default:
+		opts = append(opts, "sub.Queue("+define+".LoadBalancing)")
 	}
-	return fv
+	if attrBool(f.attrs, "Manual") {
+		opts = append(opts, "sub.Manual()")
+	}
+	if len(stringSlice(f.attrs["Tags"])) > 0 {
+		opts = append(opts, "sub.Tag("+define+".Tags...)")
+	}
+	return opts
 }
 
 // buildConfig builds the view for a config property. The name time binds only the standard time package in the api
@@ -328,10 +339,6 @@ func buildMetric(svc *service, f feature) *metricView {
 	case "histogram":
 		verb, fn = "Record", "RecordHistogram"
 	}
-	buckets := ""
-	if kind == "histogram" {
-		buckets = exprSource(svc.fset, f.attrs["Buckets"])
-	}
 	return &metricView{
 		Name:         f.name,
 		Doc:          f.doc,
@@ -343,7 +350,6 @@ func buildMetric(svc *service, f feature) *metricView {
 		ValueType:    vt,
 		ValueArg:     valueArg,
 		Labels:       stringSlice(f.attrs["Labels"]),
-		Buckets:      buckets,
 		Observable:   attrBool(f.attrs, "Observable"),
 	}
 }
@@ -357,25 +363,12 @@ func buildTicker(svc *service, f feature) *tickerView {
 	}
 }
 
-// intermediateWritesDurations reports whether intermediate.go writes a duration with the time package: a time
-// budget, a ticker interval, or a duration config.
-func intermediateWritesDurations(m *intermediateModel) bool {
-	if len(m.Tickers) > 0 {
-		return true
-	}
-	for _, group := range [][]*featureView{m.Funcs, m.Webs, m.Tasks, m.Workflows, m.InboundEvents} {
-		for _, fv := range group {
-			if fv.TimeBudget != "" {
-				return true
-			}
-		}
-	}
-	for _, c := range m.Configs {
-		if c.Type == "time.Duration" {
-			return true
-		}
-	}
-	return false
+// intermediateWritesDurations returns whether intermediate.go writes a duration with the time package: a time
+// budget, a ticker's interval, or the value of a duration config.
+func intermediateWritesDurations(svc *service) bool {
+	return slices.ContainsFunc(svc.features, func(f feature) bool {
+		return f.kind == "Ticker" || attrString(f.attrs, "TimeBudget") != "" || f.kind == "Config" && buildConfig(svc, f).Type == "time.Duration"
+	})
 }
 
 // goDuration writes a duration string that validateDurations accepted as a Go expression: a count of the largest
@@ -438,50 +431,16 @@ func inboundView(svc *service, f feature, resolveSource func(string) (*service, 
 	inFields := srcSvc.fieldsOf(ev.in)
 	outFields := srcSvc.fieldsOf(ev.out)
 	refs := append([]importRef{f.srcRef}, refsOf(inFields, outFields)...)
-	timeBudget := ""
-	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
-		timeBudget = goDuration(tb)
-	}
 	return &featureView{
-		Name:        f.name,
-		Doc:         f.doc,
-		DocComment:  docComment(f.doc),
-		In:          ev.in,
-		SrcPkg:      f.srcPkg,
-		SrcEvent:    f.srcEvent,
-		HookOptions: hookOptions(svc, f),
-		TimeBudget:  timeBudget,
-		apiPkg:      f.srcPkg, // inbound handler params reference the source api package's types
-		inFields:    inFields,
-		outFields:   outFields,
+		Name:       f.name,
+		Doc:        f.doc,
+		DocComment: docComment(f.doc),
+		In:         ev.in,
+		SrcPkg:     f.srcPkg,
+		SrcEvent:   f.srcEvent,
+		SubOptions: subOptions(svc, f),
+		apiPkg:     f.srcPkg, // inbound handler params reference the source api package's types
+		inFields:   inFields,
+		outFields:  outFields,
 	}, srcPath, refs, nil
-}
-
-// hookOptions renders the sub.Options for an inbound event's Hook.WithOptions call from its
-// RequiredClaims/TimeBudget/LoadBalancing fields, comma-joined, or "" when none are set.
-func hookOptions(svc *service, f feature) string {
-	var opts []string
-	if attrString(f.attrs, "RequiredClaims") != "" {
-		opts = append(opts, fmt.Sprintf("sub.RequiredClaims(%s.%s.RequiredClaims)", svc.apiPkg, f.name))
-	}
-	if tb := attrString(f.attrs, "TimeBudget"); tb != "" {
-		opts = append(opts, fmt.Sprintf("sub.TimeBudget(%s)", goDuration(tb)))
-	}
-	switch q := loadBalancingValue(f.attrs["LoadBalancing"]); q {
-	case "none":
-		opts = append(opts, "sub.NoQueue()")
-	case "default":
-		opts = append(opts, "sub.DefaultQueue()")
-	case "":
-		// default queue, no option
-	default:
-		opts = append(opts, fmt.Sprintf("sub.Queue(%q)", q))
-	}
-	if attrBool(f.attrs, "Manual") {
-		opts = append(opts, "sub.Manual()")
-	}
-	for _, t := range stringSlice(f.attrs["Tags"]) {
-		opts = append(opts, fmt.Sprintf("sub.Tag(%q)", t))
-	}
-	return strings.Join(opts, ", ")
 }

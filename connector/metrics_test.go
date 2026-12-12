@@ -30,6 +30,21 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
+// TestConnector_HistogramBucketsNotModified pins that describing a histogram leaves the caller's buckets as they are, since
+// the replicas of a microservice all pass the slice that its definition.go declares.
+func TestConnector_HistogramBucketsNotModified(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	buckets := []float64{3, 1, 2}
+	con := New("histogram.buckets.not.modified.metrics.connector")
+	err := con.DescribeHistogram("my_histogram", "my histogram", buckets)
+	assert.Expect(
+		buckets, []float64{3, 1, 2},
+		err, nil,
+	)
+}
+
 func TestConnector_DefineMetrics(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

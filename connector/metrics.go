@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -313,6 +314,7 @@ func (c *Connector) DescribeHistogram(name string, desc string, bucketBounds []f
 	if len(bucketBounds) < 1 {
 		return c.captureInitErr(errors.New("empty buckets"))
 	}
+	bucketBounds = slices.Clone(bucketBounds) // Generated code passes the slice that its definition.go declares
 	sort.Float64s(bucketBounds)
 	for i := range len(bucketBounds) - 1 {
 		if bucketBounds[i+1] <= bucketBounds[i] {
