@@ -62,21 +62,15 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// WorkflowRunner executes a workflow by name with initial state, blocking until termination.
-// foremanapi.Client satisfies this interface.
-type WorkflowRunner interface {
-	Run(ctx context.Context, workflowName string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error)
-}
-
 // Executor runs tasks and workflows synchronously, blocking until termination.
 // It is primarily intended for integration tests.
+// A task is called directly. A workflow is run by the foreman, which must be included in the application.
 type Executor struct {
 	svc         service.Publisher
 	host        string
 	opts        []pub.Option
 	inFlow      *workflow.RawFlow
 	outFlow     *workflow.Flow
-	runner      WorkflowRunner
 	flowOptions *workflow.FlowOptions
 }
 
@@ -88,36 +82,30 @@ func NewExecutor(caller service.Publisher) Executor {
 // ForHost returns a copy of the executor with a different hostname to be applied to requests.
 // The hostname may not name a port.
 func (_c Executor) ForHost(host string) Executor {
-	return Executor{svc: _c.svc, host: host, opts: _c.opts, inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
+	return Executor{svc: _c.svc, host: host, opts: _c.opts, inFlow: _c.inFlow, outFlow: _c.outFlow, flowOptions: _c.flowOptions}
 }
 
 // WithOptions returns a copy of the executor with options to be applied to requests.
 func (_c Executor) WithOptions(opts ...pub.Option) Executor {
-	return Executor{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts), inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
+	return Executor{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts), inFlow: _c.inFlow, outFlow: _c.outFlow, flowOptions: _c.flowOptions}
 }
 
 // WithInputFlow returns a copy of the executor with an input flow to use for task execution.
 // The input flow's state is available to the task in addition to the typed input arguments.
 func (_c Executor) WithInputFlow(flow *workflow.RawFlow) Executor {
-	return Executor{svc: _c.svc, host: _c.host, opts: _c.opts, inFlow: flow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: _c.flowOptions}
+	return Executor{svc: _c.svc, host: _c.host, opts: _c.opts, inFlow: flow, outFlow: _c.outFlow, flowOptions: _c.flowOptions}
 }
 
 // WithOutputFlow returns a copy of the executor with an output flow to populate after task execution.
 // The output flow captures the full flow state including control signals (Goto, Retry, Interrupt, Sleep).
 func (_c Executor) WithOutputFlow(flow *workflow.Flow) Executor {
-	return Executor{svc: _c.svc, host: _c.host, opts: _c.opts, inFlow: _c.inFlow, outFlow: flow, runner: _c.runner, flowOptions: _c.flowOptions}
-}
-
-// WithWorkflowRunner returns a copy of the executor with a workflow runner for executing workflows.
-// foremanapi.NewClient(svc) satisfies the WorkflowRunner interface.
-func (_c Executor) WithWorkflowRunner(runner WorkflowRunner) Executor {
-	return Executor{svc: _c.svc, host: _c.host, opts: _c.opts, inFlow: _c.inFlow, outFlow: _c.outFlow, runner: runner, flowOptions: _c.flowOptions}
+	return Executor{svc: _c.svc, host: _c.host, opts: _c.opts, inFlow: _c.inFlow, outFlow: flow, flowOptions: _c.flowOptions}
 }
 
 // WithFlowOptions returns a copy of the executor that creates workflows with the given flow options
 // (priority, fairness key and weight). It has no effect on task execution.
 func (_c Executor) WithFlowOptions(flowOptions *workflow.FlowOptions) Executor {
-	return Executor{svc: _c.svc, host: _c.host, opts: _c.opts, inFlow: _c.inFlow, outFlow: _c.outFlow, runner: _c.runner, flowOptions: flowOptions}
+	return Executor{svc: _c.svc, host: _c.host, opts: _c.opts, inFlow: _c.inFlow, outFlow: _c.outFlow, flowOptions: flowOptions}
 }
 
 // Subgraph runs this microservice's workflows from inside a task body. Create it with
@@ -185,20 +173,37 @@ func marshalTask(ctx context.Context, svc service.Publisher, opts []pub.Option, 
 }
 
 // marshalWorkflow supports workflow execution via the Executor.
-func marshalWorkflow(ctx context.Context, runner WorkflowRunner, flowOptions *workflow.FlowOptions, workflowURL string, in any, out any) (status string, err error) {
-	outcome, err := runner.Run(ctx, workflowURL, in, flowOptions)
+// It calls the Run endpoint of the foreman by its URL, since foremanapi links the workflow engine and its SQL drivers.
+func marshalWorkflow(ctx context.Context, svc service.Publisher, opts []pub.Option, flowOptions *workflow.FlowOptions, workflowURL string, in any, out any) (status string, err error) {
+	body, err := json.Marshal(map[string]any{
+		"workflowURL":  workflowURL,
+		"initialState": in,
+		"opts":         flowOptions,
+	})
 	if err != nil {
-		if outcome != nil {
-			return outcome.Status, err // No trace
-		}
+		return "", errors.Trace(err)
+	}
+	httpRes, err := svc.Request(
+		ctx,
+		pub.POST("https://foreman.core:444/run"),
+		pub.Body(body),
+		pub.ContentType("application/json"),
+		pub.Options(opts...),
+		pub.Confine("POST", "foreman.core", ":444/run"),
+	)
+	if err != nil {
 		return "", err // No trace
 	}
-	if outcome == nil {
-		return "", nil
+	var result struct {
+		Outcome workflow.FlowOutcome `json:"outcome"`
 	}
-	status = outcome.Status
+	err = json.NewDecoder(httpRes.Body).Decode(&result)
+	if err != nil {
+		return "", errors.Trace(err)
+	}
+	status = result.Outcome.Status
 	if out != nil {
-		err = outcome.State.Parse(out)
+		err = result.Outcome.State.Parse(out)
 		if err != nil {
 			return status, errors.Trace(err)
 		}
@@ -309,11 +314,8 @@ func (_c Executor) PickSeat(ctx context.Context, seatPreference string, availabl
 // at a time and parking on a human accept/keep-searching decision via Interrupt. On acceptance it invokes the
 // ChooseSeatAgent child workflow as an isolated subgraph to pick a seat, then confirms the booking.
 func (_c Executor) BookFlight(ctx context.Context, origin string, destination string, seatPreference string) (confirmation string, airline string, flightNo string, seat string, status string, err error) { // MARKER: BookFlight
-	if _c.runner == nil {
-		return confirmation, airline, flightNo, seat, "", errors.New("workflow runner not set, use WithWorkflowRunner")
-	}
 	var _out BookFlightOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, BookFlight.URL(), BookFlightIn{Origin: origin, Destination: destination, SeatPreference: seatPreference}, &_out)
+	status, err = marshalWorkflow(ctx, _c.svc, _c.opts, _c.flowOptions, httpx.JoinHostAndPath(_c.host, BookFlight.Route), BookFlightIn{Origin: origin, Destination: destination, SeatPreference: seatPreference}, &_out)
 	return _out.Confirmation, _out.Airline, _out.FlightNo, _out.Seat, status, err
 }
 
@@ -332,11 +334,8 @@ func (_sg Subgraph) BookFlight(ctx context.Context, origin string, destination s
 // ChooseSeatAgent is a child workflow that selects a single seat from a flight's available seats to match a
 // natural-language preference. It is invoked as an isolated subgraph by the BookFlight workflow's ChooseSeat task.
 func (_c Executor) ChooseSeatAgent(ctx context.Context, seatPreference string, availableSeats []string) (seat string, status string, err error) { // MARKER: ChooseSeatAgent
-	if _c.runner == nil {
-		return seat, "", errors.New("workflow runner not set, use WithWorkflowRunner")
-	}
 	var _out ChooseSeatAgentOut
-	status, err = marshalWorkflow(ctx, _c.runner, _c.flowOptions, ChooseSeatAgent.URL(), ChooseSeatAgentIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &_out)
+	status, err = marshalWorkflow(ctx, _c.svc, _c.opts, _c.flowOptions, httpx.JoinHostAndPath(_c.host, ChooseSeatAgent.Route), ChooseSeatAgentIn{SeatPreference: seatPreference, AvailableSeats: availableSeats}, &_out)
 	return _out.Seat, status, err
 }
 

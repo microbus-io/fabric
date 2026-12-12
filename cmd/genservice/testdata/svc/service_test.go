@@ -8,7 +8,6 @@ import (
 	"github.com/microbus-io/fabric/cmd/genservice/testdata/svc/svcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 )
 
 func TestSvc_Greet(t *testing.T) { // MARKER: Greet
@@ -314,8 +313,7 @@ func TestSvc_MainFlow(t *testing.T) { // MARKER: MainFlow
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := svcapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := svcapi.NewExecutor(tester)
 	_ = exec
 
 	// Run the testing app

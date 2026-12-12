@@ -140,9 +140,9 @@ verified. `resolveOptions` therefore replaces any `Baggage` in the caller's opti
 no actor, and works on a copy so an in-process caller's options are not modified. Replacing it only when the caller had
 an actor let an anonymous caller plant arbitrary claims and have them signed for every task of the flow. The field
 reaches the wire at all because `Create`/`Run` take the engine's `FlowOptions` as is; a separate wire type without it
-would change `*workflow.FlowOptions` in every generated client and in the `WorkflowRunner` interface, for a field that
-is ignored anyway. Nothing else can set baggage: `flow.Subgraph` takes no options and the carrier holds none, and
-`Continue`/`Fork` inherit the baggage of their source flow.
+would change `*workflow.FlowOptions` in every generated `Executor`, for a field that is ignored anyway. Nothing else can
+set baggage: `flow.Subgraph` takes no options and the carrier holds none, and `Continue`/`Fork` inherit the baggage of
+their source flow.
 
 **Only the genesis endpoints route through `resolveOptions`.** Policy (`FlowOptions`) is authored once at
 genesis - `Create` and `Run` - so only those two inject the caller's actor claims and tenant fairness key

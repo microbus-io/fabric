@@ -8,7 +8,6 @@ import (
 	src "github.com/microbus-io/fabric/cmd/genservice/testdata/aliasedsrc/aliasedsrcapi"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 )
 
 func TestAliased_Wait(t *testing.T) { // MARKER: Wait
@@ -128,8 +127,7 @@ func TestAliased_Flow(t *testing.T) { // MARKER: Flow
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := aliasedapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := aliasedapi.NewExecutor(tester)
 	_ = exec
 
 	// Run the testing app

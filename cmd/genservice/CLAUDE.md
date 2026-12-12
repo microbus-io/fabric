@@ -395,8 +395,22 @@ Each request a generated proxy publishes (functions, web handlers, tasks, outbou
 `pub.Confine(method, host, route)` as its last option, after `pub.Options(opts...)`, so the caller's `WithOptions`
 cannot take the request to another host, port, method or path than the endpoint's.
 It must stay last, since it checks the request as the options before it left it. The marshal helpers keep the
-declared method for `Confine` (`ANY` admits any method) and send `POST` for an `ANY` function. Executor
-workflows run through the workflow runner and `Hook` subscribes, so neither publishes through it.
+declared method for `Confine` (`ANY` admits any method) and send `POST` for an `ANY` function. A workflow of the
+`Executor` publishes to the foreman, and is confined to its `Run` endpoint. `Hook` subscribes, so it has none.
+
+## The Executor runs a workflow by calling the foreman itself
+
+The `Executor`'s workflow methods post to the foreman's `Run` endpoint (`marshalWorkflow`), so that the executor's
+options, such as an actor, and its host apply to a workflow as they do to a task, and a test sets up one executor for
+both. The request is written out in `client.txt`, with the endpoint's URL and the JSON names of its `RunIn` and
+`RunOut`, rather than made with `foremanapi.Client`: `foremanapi` links the workflow engine and every SQL driver, which
+every importer of an api package with a workflow, such as each caller of `llmapi`, would then link too. A change to the
+foreman's `Run` must be made here as well; the tests of the core and example microservices that run a workflow through
+their `Executor` fail on a mismatch.
+
+Do not take a foreman client from the test instead, through an interface that the api package declares. The executor's
+options do not reach it, and the interface cannot have a `WithOptions` to pass them: `foremanapi.Client`'s returns a
+`Client`, where Go requires the return type that the interface names.
 
 ## Feature-selective emission, conditional imports, no var guards
 

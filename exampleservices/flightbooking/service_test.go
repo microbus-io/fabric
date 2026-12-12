@@ -490,8 +490,7 @@ func TestFlightBooking_BookFlight(t *testing.T) { // MARKER: BookFlight
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := flightbookingapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := flightbookingapi.NewExecutor(tester)
 	_ = exec
 
 	// Run the testing app
@@ -533,8 +532,7 @@ func TestFlightBooking_ChooseSeatAgent(t *testing.T) { // MARKER: ChooseSeatAgen
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := flightbookingapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := flightbookingapi.NewExecutor(tester)
 	_ = exec
 
 	// Run the testing app

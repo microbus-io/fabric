@@ -113,7 +113,7 @@ func TestSvc_Greet(t *testing.T) { // MARKER: Greet
 `)
 	funcs := []byte("func TestSvc_MainFlow(t *testing.T) { // MARKER: MainFlow\n}\n")
 	needed := importSet{}
-	needed.addPaths(impTesting, impApplication, impConnector, impForeman, impForemanAPI)
+	needed.addPaths(impTesting, impApplication, impConnector, impForeman)
 	out, err := appendGoDecls(orig, needed, funcs)
 	assert.NoError(err)
 
@@ -128,9 +128,30 @@ func TestSvc_Greet(t *testing.T) { // MARKER: Greet
 	assert.Contains(s, "func TestSvc_MainFlow(t *testing.T) { // MARKER: MainFlow")
 	// The missing imports were added; the pre-existing ones are not duplicated.
 	assert.Contains(s, impForeman)
-	assert.Contains(s, impForemanAPI)
 	assert.Equal(1, strings.Count(s, `"`+impConnector+`"`))
 	assert.Equal(1, strings.Count(s, `"`+impApplication+`"`))
+}
+
+// TestTestScaffoldGatedWorkflow pins that the HINT of a workflow with required claims sets the actor on the executor,
+// and says what the foreman needs to mint the token of each task.
+func TestTestScaffoldGatedWorkflow(t *testing.T) {
+	assert := testarossa.For(t)
+	claims := map[string]ast.Expr{"RequiredClaims": &ast.BasicLit{Kind: token.STRING, Value: `"roles.manager"`}}
+	svc := &service{
+		name:     "Svc",
+		apiPkg:   "svcapi",
+		features: []feature{{name: "Approve", kind: "Workflow", attrs: claims}},
+	}
+	noSource := func(string) (*service, error) { return nil, nil }
+	views, err := testScaffoldViews(svc, "example.com/svc/svcapi", noSource)
+	assert.NoError(err)
+	out, err := renderTestScaffolds(views)
+	if assert.NoError(err) {
+		assert.Contains(string(out), "exec := svcapi.NewExecutor(tester)\n")
+		assert.Contains(string(out), "status, err := exec.WithOptions(pub.Actor(actor)).Approve(ctx)")
+		assert.Contains(string(out), "// actor's claims must satisfy: roles.manager")
+		assert.Contains(string(out), "accesstoken.NewService()")
+	}
 }
 
 // TestTestScaffoldClaimsWithCommentEnd pins that claims holding */ do not end the block comment of the HINT.

@@ -33,6 +33,7 @@ import (
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 
+	"github.com/microbus-io/fabric/coreservices/accesstoken"
 	"github.com/microbus-io/fabric/coreservices/foreman"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/exampleservices/creditflow/creditflowapi"
@@ -620,8 +621,7 @@ func TestCreditFlow_CreditApproval(t *testing.T) { // MARKER: CreditApproval
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := creditflowapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := creditflowapi.NewExecutor(tester)
 
 	// Run the testing app
 	app := application.New()
@@ -1097,8 +1097,7 @@ func TestCreditFlow_IdentityVerification(t *testing.T) { // MARKER: IdentityVeri
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := creditflowapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := creditflowapi.NewExecutor(tester)
 	_ = exec
 
 	// Run the testing app
@@ -1153,4 +1152,53 @@ func TestCreditFlow_MockedWorkflowMistypedState(t *testing.T) {
 		assert.Contains(outcome.Error, "cannot unmarshal")
 	}
 	assert.False(called)
+}
+
+func TestCreditFlow_ExecutorOptionsReachWorkflow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var subject string
+	mock := NewMock()
+	mock.MockIdentityVerification(func(ctx context.Context, flow *workflow.Flow, applicantName string, ssn string, address string, phone string) (identityVerified bool, err error) {
+		var claims struct {
+			Subject string `json:"sub"`
+		}
+		_, err = frame.Of(ctx).ParseActor(&claims)
+		subject = claims.Subject
+		return true, err
+	})
+	tester := connector.New("tester.client")
+	exec := creditflowapi.NewExecutor(tester)
+	app := application.New()
+	app.Add(
+		mock,
+		foreman.NewService(),
+		accesstoken.NewService(), // Mints the token of each task
+		tester,
+	)
+	app.RunInTest(t)
+
+	// The flow runs as the actor of the call
+	actor := jwt.MapClaims{"iss": "access.token.core", "idp": "idp.example", "sub": "harry@hogwarts.edu"}
+	identityVerified, status, err := exec.WithOptions(pub.Actor(actor)).IdentityVerification(ctx, "Harry", "", "", "")
+	assert.Expect(
+		err, nil,
+		status, workflow.StatusCompleted,
+		identityVerified, true,
+		subject, "harry@hogwarts.edu",
+	)
+
+	// The options apply to that call only
+	_, status, err = exec.IdentityVerification(ctx, "Harry", "", "", "")
+	assert.Expect(
+		err, nil,
+		status, workflow.StatusCompleted,
+		subject, "",
+	)
+
+	// The workflow is looked up on the host of the executor
+	_, _, err = exec.ForHost("nosuch.example").IdentityVerification(ctx, "Harry", "", "", "")
+	assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
 }

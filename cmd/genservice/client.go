@@ -50,7 +50,6 @@ const (
 	impSub         = "github.com/microbus-io/fabric/sub"
 	impApplication = "github.com/microbus-io/fabric/application"
 	impForeman     = "github.com/microbus-io/fabric/coreservices/foreman"
-	impForemanAPI  = "github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 )
 
 // clientModel is the in-memory tree handed to client.txt: the package, computed imports, var guards,
@@ -291,7 +290,7 @@ func buildClientModel(svc *service, header string) (*clientModel, error) {
 		need(impContext, impService, impPub, impHTTPX, impErrors, impJSON, impWorkflow)
 	}
 	if m.HasWorkflow() {
-		need(impContext, impErrors, impWorkflow)
+		need(impContext, impService, impPub, impHTTPX, impErrors, impJSON, impWorkflow)
 	}
 	if m.HasWeb() {
 		need(impContext, impIter, impHTTP, impPub, impHTTPX)

@@ -15,7 +15,6 @@ import (
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/coreservices/llm"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/frame"
@@ -138,8 +137,7 @@ func TestWeather_AskAgent(t *testing.T) { // MARKER: AskAgent
 	svc := NewService()
 
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := weatherapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := weatherapi.NewExecutor(tester)
 
 	// Mock llm.core's ChatLoop so the workflow runs without a provider key. The mock stands in for the
 	// multi-step chat subgraph, capturing the offered tools and returning a canned assistant answer.

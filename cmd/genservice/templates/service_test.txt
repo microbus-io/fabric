@@ -96,8 +96,7 @@
 
 	// Initialize the testers
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := {{.APIPkg}}.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := {{.APIPkg}}.NewExecutor(tester)
 	_ = exec
 
 	// Run the testing app

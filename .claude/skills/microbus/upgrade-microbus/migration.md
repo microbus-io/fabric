@@ -48,7 +48,8 @@ metric, and `SetOnObserveMetrics` is removed (26). An error that a responder ret
 token carry named string types, which their getters return and their setters take (28). A microservice reads its config
 files as the configurator does (29). A config file's `Name: ""` sets an empty value rather than removing the entry, and
 a validation rule may be prefixed with `optional` (30). A few smaller changes to the API need an edit where a project
-uses them (31), and an api package without a microservice beside it is no longer generated on its own (32).
+uses them (31), and an api package without a microservice beside it is no longer generated on its own (32). In tests, an
+`Executor` runs a workflow without a workflow runner (33).
 
 ### Before Step 1: Check for Uncommitted Changes
 
@@ -1217,3 +1218,23 @@ package's `definition.go`. Skip the rest of that skill, such as its `CLAUDE.md`.
 for each feature, which returns zero values. Tell the user that the microservice is for its client, its mock and its
 manifest, and is not added to `main.go`, since a deployed instance would answer the calls meant for what implements the
 API.
+
+### 33. Drop the Workflow Runner of the Executors in Tests (Grep-Guided)
+
+The generated `Executor` runs a workflow without a runner: it calls the foreman itself. `WithWorkflowRunner` and the
+`WorkflowRunner` interface are removed from the generated clients. Find their uses:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'WithWorkflowRunner\(|\bWorkflowRunner\b' . \
+  | grep -v '/client.go:'
+```
+
+If nothing prints, there is nothing to do. At each match:
+
+- **`NewExecutor(tester).WithWorkflowRunner(foremanClient)`** becomes `NewExecutor(tester)`. Delete the foreman client
+  and the `foremanapi` import if nothing else in the test uses them. Keep `foreman.NewService()` in the test's app.
+- **A runner with options**, such as `WithWorkflowRunner(foremanClient.WithOptions(pub.Actor(claims)))`: set the options
+  on the executor, `exec.WithOptions(pub.Actor(claims))`. The options of an executor were ignored when it ran a
+  workflow, and now apply, so remove any that a test set there to no effect.
+- **A `WorkflowRunner` of the project's own**, such as a fake: mock the foreman with `foreman.NewMock()` and its
+  `MockRun`, or the workflow with the `Mock<Workflow>` method of its microservice's mock.

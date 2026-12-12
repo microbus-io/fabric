@@ -127,7 +127,7 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.HintBody = wrapRun(callInner(hintCaller("exec", f.name, claims), mv, claims))
 		case "Workflow":
 			v.Kind, v.Handler, v.FuncName = "workflow", f.name, testFuncName(svc, f.name)
-			v.imports = append(base, pathRef(impConnector), apiRef, pathRef(impForeman), pathRef(impForemanAPI))
+			v.imports = append(base, pathRef(impConnector), apiRef, pathRef(impForeman))
 			claims := attrString(f.attrs, "RequiredClaims")
 			mv := standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
 			v.HintBody = wrapRun(workflowInner(hintCaller("exec", f.name, claims), mv, claims))
@@ -262,6 +262,10 @@ func callInner(caller string, mv *mockView, claims string) string {
 func workflowInner(caller string, mv *mockView, claims string) string {
 	var b strings.Builder
 	b.WriteString(hintClaims(claims))
+	if claims != "" {
+		fmt.Fprintf(&b, "%s// and carry iss \"access.token.core\" and an idp, with which the foreman mints the token of each task,\n", hintI3)
+		fmt.Fprintf(&b, "%s// which takes adding accesstoken.NewService() to the app\n", hintI3)
+	}
 	lhs := "status, err"
 	if mv.RetNoErr != "" {
 		lhs = mv.RetNoErr + ", status, err"

@@ -635,15 +635,14 @@ err = foremanapi.NewClient(svc).Resume(ctx, flowID, resumeData)
 nextFlowID, err := foremanapi.NewClient(svc).Continue(ctx, flowID, additionalState)
 ```
 
-For typed workflow invocation in tests, use the generated `Executor` with a `WorkflowRunner`:
+For typed workflow invocation in tests, use the generated `Executor`. The test's app must include `foreman.NewService()`, which runs the flow:
 
 ```go
-foremanClient := foremanapi.NewClient(tester)
-exec := myworkflowapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+exec := myworkflowapi.NewExecutor(tester)
 output1, status, err := exec.MyWorkflow(ctx, input1, input2)
 ```
 
-The `WorkflowRunner` interface is defined in the API package to avoid a `foremanapi` dependency. `foremanapi.Client` satisfies it implicitly.
+To run the flow as an actor, such as for a workflow with `requiredClaims`, set the actor on the executor with `exec.WithOptions(pub.Actor(claims))`. The foreman mints an access token for each task from the actor's claims, so the claims must carry `"iss": "access.token.core"` and an `idp`, and the app must include `accesstoken.NewService()`. The typed call returns the status of the flow but not why it failed: to see the error, run the workflow with `foremanapi.NewClient(tester).Run` and read `outcome.Error`.
 
 ### Flow Options (priority, fairness, delayed start)
 
@@ -667,7 +666,6 @@ The generated per-workflow `Executor` methods keep their minimal signatures. To 
 
 ```go
 exec := myworkflowapi.NewExecutor(tester).
-    WithWorkflowRunner(foremanClient).
     WithFlowOptions(&workflow.FlowOptions{Priority: 1})
 output1, status, err := exec.MyWorkflow(ctx, input1, input2) // unchanged signature
 ```

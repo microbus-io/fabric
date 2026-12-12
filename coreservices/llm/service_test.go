@@ -43,7 +43,6 @@ import (
 	"github.com/microbus-io/fabric/coreservices/claudellm"
 	"github.com/microbus-io/fabric/coreservices/claudellm/claudellmapi"
 	"github.com/microbus-io/fabric/coreservices/foreman"
-	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/coreservices/geminillm"
 	"github.com/microbus-io/fabric/coreservices/geminillm/geminillmapi"
 	"github.com/microbus-io/fabric/coreservices/httpegress"
@@ -416,8 +415,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 	calcSvc := calculator.NewService()
 
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := llmapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := llmapi.NewExecutor(tester)
 
 	app := application.New()
 	app.Add(svc, providerMock, calcSvc, foreman.NewService(), tester)
@@ -541,8 +539,7 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 	fmn.SetTimeBudget(time.Second)
 
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := llmapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := llmapi.NewExecutor(tester)
 
 	app := application.New()
 	app.Add(svc, providerMock, fmn, tester)

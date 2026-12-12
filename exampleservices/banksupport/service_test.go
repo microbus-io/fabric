@@ -128,8 +128,7 @@ func TestBankSupport_Support(t *testing.T) { // MARKER: Support
 
 	svc := NewService()
 	tester := connector.New("tester.client")
-	foremanClient := foremanapi.NewClient(tester)
-	exec := banksupportapi.NewExecutor(tester).WithWorkflowRunner(foremanClient)
+	exec := banksupportapi.NewExecutor(tester)
 
 	// Mock the chat loop so the workflow runs without a provider key; return a structured JSON verdict.
 	llmMock := llm.NewMock()
