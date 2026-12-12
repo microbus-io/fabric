@@ -150,7 +150,7 @@ func WriteInputPayload(method string, in any) (query url.Values, body any, err e
 func ReadOutputPayload(res *http.Response, out any) (err error) {
 	_decodeTarget := any(out)
 	v := reflect.ValueOf(out)
-	if v.Kind() == reflect.Ptr && !v.IsNil() {
+	if v.Kind() == reflect.Ptr && v.Elem().Kind() == reflect.Struct {
 		if f := v.Elem().FieldByName("HTTPResponseBody"); f.IsValid() && f.CanAddr() {
 			_decodeTarget = f.Addr().Interface()
 		}

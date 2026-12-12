@@ -703,3 +703,23 @@ func TestHttpx_RequestParserOverrideFormData(t *testing.T) {
 	assert.Equal(2, data.X)
 	assert.Equal(1, data.Y)
 }
+
+func TestHttpx_ReadOutputPayloadNotStruct(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	response := func(body string) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       NewBodyReader([]byte(body)),
+		}
+	}
+	var m map[string]int
+	err := ReadOutputPayload(response(`{"a":1}`), &m)
+	assert.NoError(err)
+	assert.Equal(map[string]int{"a": 1}, m)
+	var list []string
+	err = ReadOutputPayload(response(`["a"]`), &list)
+	assert.NoError(err)
+	assert.Equal([]string{"a"}, list)
+}
