@@ -27,6 +27,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2369,6 +2370,83 @@ func TestConnector_DeliveryAfterDeactivationIsDropped(t *testing.T) {
 	// The request is dropped rather than handled
 	assert.Error(<-called)
 	assert.Zero(calls.Load())
+}
+
+// TestConnector_DeliveryOvertakenIsHandled pins that a request that the transport dispatched before shutdown or
+// Unsubscribe took its subscription off is handled, rather than lost although another replica could have taken it.
+func TestConnector_DeliveryOvertakenIsHandled(t *testing.T) {
+	t.Parallel()
+
+	for name, takeOff := range map[string]func(ctx context.Context, con *Connector) error{
+		"unsubscribe": func(ctx context.Context, con *Connector) error { return con.Unsubscribe("Late") },
+		"shutdown":    func(ctx context.Context, con *Connector) error { return con.deactivateAutoSubs(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			ctx := t.Context()
+
+			handled := make(chan bool, 10)
+			con := New(name + ".delivery.overtaken.connector")
+			err := con.Subscribe("Late",
+				func(w http.ResponseWriter, r *http.Request) error {
+					handled <- true
+					return nil
+				},
+				sub.At("GET", "late"),
+				sub.Web(),
+			)
+			assert.NoError(err)
+			err = con.Startup(ctx)
+			assert.NoError(err)
+			defer con.Shutdown(ctx)
+
+			con.seams.Break(checkpointBeforeRequestCounted("Late"))
+			defer con.seams.Resume(checkpointBeforeRequestCounted("Late"))
+			go con.GET(ctx, "https://"+name+".delivery.overtaken.connector/late")
+			assert.True(con.seams.WaitTimeout(ctx, checkpointBeforeRequestCounted("Late"), 5*time.Second))
+			err = takeOff(ctx, con)
+			assert.NoError(err)
+			con.seams.Resume(checkpointBeforeRequestCounted("Late"))
+			select {
+			case <-handled:
+			case <-time.After(5 * time.Second):
+				assert.True(false, "not handled")
+			}
+		})
+	}
+}
+
+// TestConnector_ErrorStatusWithoutBody pins that an error arrives whole also when its status is one that a response
+// cannot have a body with, or cannot have at all.
+func TestConnector_ErrorStatusWithoutBody(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("error.status.without.body.connector")
+	err := con.Subscribe("Fail",
+		func(w http.ResponseWriter, r *http.Request) error {
+			status, _ := strconv.Atoi(r.URL.Query().Get("status"))
+			return errors.New("my message", status, "[my_fault]")
+		},
+		sub.At("GET", "fail"),
+		sub.Web(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	for _, status := range []int{101, 204, 304, 404, 500, 1234} {
+		_, err = con.GET(ctx, "https://error.status.without.body.connector/fail?status="+strconv.Itoa(status))
+		if assert.Error(err, status) {
+			assert.Expect(
+				err.Error(), "my message",
+				errors.StatusCode(err), status,
+				errors.FaultCode(err), "my_fault",
+			)
+		}
+	}
 }
 
 func TestConnector_DeliveryAcrossReactivationIsDropped(t *testing.T) {

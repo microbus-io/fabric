@@ -153,13 +153,26 @@ entry is removed from the leaf node. If the leaf becomes empty (no queues, no ch
 The trim recurses up the trie until a non-empty node or the root is reached. This keeps the trie minimal under heavy
 churn - long-lived subscribers don't accumulate stale internal nodes.
 
+### Unsubscribe delivers what already arrived
+
+The NATS server hands a queue's message to one member, and forgets it. `nats.Subscription.Unsubscribe` discards the
+messages that the client received and has not dispatched yet, so they are lost though another member could have taken
+them, and their senders wait out an ack timeout. `unsubscribe` calls `nats.Subscription.Drain` instead, which stops new
+messages the same way and delivers those. In a test with 64 concurrent callers of two replicas, one of them restarting,
+`Unsubscribe` lost about 1 request in 400 and `Drain` none.
+
+`Drain` returns at once, and nats.go removes the subscription in the background once its messages are dispatched, so
+a handler can be called after `Unsubscribe` returns, as it can over the short-circuit. The connector counts and drops
+such a delivery as it needs to ("Manual subscriptions" in its notes). nats.go does not subscribe again to a draining
+subscription when it reconnects, so a drain that a reconnect interrupts leaves no interest behind on the server.
+
 ### Unsubscribe detaches locally even when NATS is gone
 
 The transport sets `nats.MaxReconnects(-1)`, so a connection survives a broker outage of any length and resumes
 when the broker returns. nats.go's default would give up after 60 attempts, 2 seconds apart, leaving every
 connector on that connection dead until restarted, because a transport keeps its connection until `Close`. nats.go
 can still close a connection for good: it stops reconnecting when the server returns the same authentication error
-twice, whatever the reconnect policy. From then on `nats.Subscription.Unsubscribe` returns `ErrConnectionClosed`,
+twice, whatever the reconnect policy. From then on `nats.Subscription.Drain` returns `ErrConnectionClosed`,
 or `ErrBadSubscription` for a subscription nats.go already closed. Either way the broker no
 longer holds the interest, so `unsubscribe` treats both as success. It always finishes the local detach - drop the
 NATS handle, remove the short-circuit route, unlink from the `Conn`'s list, mark done - and returns any other error

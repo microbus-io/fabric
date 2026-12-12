@@ -264,15 +264,11 @@ func TestTransport_LingeringSubscriptions(t *testing.T) {
 // and only the bare form of cert.pem; the resolver should pick correctly per
 // hostname and per artifact.
 func TestTransport_ResolveArtifact(t *testing.T) {
-	t.Parallel()
+	// No parallel - Changing the working directory, where other tests would find its credentials
 	assert := testarossa.For(t)
 
 	dir := t.TempDir()
-	prevWD, _ := os.Getwd()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(prevWD) })
+	t.Chdir(dir)
 
 	write := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {

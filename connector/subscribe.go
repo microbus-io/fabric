@@ -228,6 +228,7 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 	var lastErr error
 	deactivated := false
 	for _, s := range subs {
+		s.Activation.Store(0) // Drop what is delivered from here on
 		if len(s.Subs) == 0 {
 			continue
 		}
@@ -271,6 +272,7 @@ func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
 		if len(s.Subs) == 0 {
 			continue
 		}
+		s.Activation.Store(0) // Drop what is delivered from here on
 		err := c.deactivateSub(s)
 		if err != nil {
 			lastErr = errors.Trace(err)
@@ -330,8 +332,9 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 		}
 	}()
 
-	// A delivery the transport dispatched before the subscription was taken off is dropped, also when the subscription
-	// was activated again since. It is counted first, so that a drain either waits for it or it finds the activation over.
+	// A delivery the transport dispatched before DeactivateSubscription took the subscription off is dropped, also when
+	// the subscription was activated again since. It is counted first, so that the drain either waits for it or it finds
+	// the activation over. One that shutdown or Unsubscribe overtook is handled.
 	if s.Activation.Load() != activation {
 		return
 	}
@@ -532,7 +535,6 @@ func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 
 // deactivateSub unsubscribes a single subscription with the transport. The caller must hold subsLock.
 func (c *Connector) deactivateSub(s *sub.Subscription) error {
-	s.Activation.Store(0)
 	var lastErr error
 	for _, sub := range s.Subs {
 		err := sub.Unsubscribe()
@@ -783,6 +785,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 		})
 	}
 	cancel()
+	responseCode := httpRecorder.StatusCode()
 
 	if handlerErr != nil {
 		shutDown := root.Err() != nil && errors.Is(handlerErr, context.Canceled)
@@ -800,6 +803,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 		if statusCode == 0 {
 			statusCode = http.StatusInternalServerError
 		}
+		responseCode = statusCode
 		failed := statusCode >= 500 || statusCode == http.StatusRequestTimeout
 		logFunc := c.LogWarn
 		if failed {
@@ -826,7 +830,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 		// Prepare an error response instead
 		httpRecorder = httpx.NewResponseRecorder()
 		httpRecorder.Header().Set("Content-Type", "application/json")
-		httpRecorder.WriteHeader(statusCode)
+		httpRecorder.WriteHeader(errorReplyStatus(statusCode))
 		encoder := json.NewEncoder(httpRecorder)
 		if c.Deployment() == LOCAL {
 			encoder.SetIndent("", "  ")
@@ -851,7 +855,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 		"name", s.Name,
 		"port", s.Port,
 		"method", httpReq.Method,
-		"code", httpRecorder.StatusCode(),
+		"code", responseCode,
 		"type", s.Type,
 		"error", func() string {
 			if handlerErr != nil {
@@ -867,7 +871,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 		"name", s.Name,
 		"port", s.Port,
 		"method", httpReq.Method,
-		"code", httpRecorder.StatusCode(),
+		"code", responseCode,
 		"type", s.Type,
 		"error", func() string {
 			if handlerErr != nil {
@@ -920,6 +924,15 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 	}
 
 	return nil
+}
+
+// errorReplyStatus returns the status of the reply that carries an error with the given status: the same one, or 500 if
+// a response cannot have it along with a body. The caller reads the error's status from the body.
+func errorReplyStatus(statusCode int) int {
+	if statusCode < 200 || statusCode > 999 || statusCode == http.StatusNoContent || statusCode == http.StatusNotModified {
+		return http.StatusInternalServerError
+	}
+	return statusCode
 }
 
 // waitForSub waits until the transport confirms the subscription changes made so far, logging a failure. The

@@ -72,15 +72,21 @@ a model load, a database pool), and the subscriptions of a distributed cache. Us
 them off in `OnShutdown` with `DeactivateSubscription`, which drains them, so that the resource can be released once
 it returns.
 
-The drain counts each subscription's own requests in flight (`InFlight`). A transport can dispatch a delivery before
-the unsubscribe and run it after the drain has read a zero count: the short-circuit transport calls the handlers it
-looked up beforehand, and NATS can hold a message it already took off the subscription. The subscription's
-`Activation` number closes that window. Each activation stores a new number in the subscription, which its transport
-callbacks carry to `onRequest`, and deactivation stores zero. `onRequest` counts the request first and then drops it
-if the numbers differ, so that either the drain sees the count or the request sees the activation over. A number
-rather than a flag also drops a delivery dispatched before a deactivation that arrives after a reactivation, whose
-caller has given up on an ack timeout and may have retried elsewhere. A dropped request is answered by no one, as if
-the unsubscribe had reached it first.
+The drain counts each subscription's own requests in flight (`InFlight`). A transport can dispatch a delivery before the
+unsubscribe and run it after the drain has read a zero count: the short-circuit transport calls the handlers it looked
+up beforehand, and NATS can hold a message it already took off the subscription. The subscription's `Activation` number
+closes that window. Each activation stores a new number in the subscription, which its transport callbacks carry to
+`onRequest`, and `DeactivateSubscription` stores zero. `onRequest` counts the request first and then drops it if the
+numbers differ, so that either the drain sees the count or the request sees the activation over. A number rather than a
+flag also drops a delivery dispatched before a deactivation that arrives after a reactivation, whose caller has given up
+on an ack timeout and may have retried elsewhere. A dropped request is answered by no one, so its caller gets an ack
+timeout, even if another replica could have taken it.
+
+Only `DeactivateSubscription` and `deactivateLeftoverSubs` end the activation, since only there can a request find its
+resource gone. Shutdown and `Unsubscribe` take a subscription off without it, and what the transport had already
+dispatched is handled. Shutdown counts such a request in the runtime drain, and answers one that arrives after the
+drain with a `503`. Dropping those too failed requests whenever a busy microservice shut down beside another replica
+in its process: about 1 in 2,000 in a test with 64 concurrent callers.
 
 `ActivateSubscription` refuses once shutdown begins, so that a resource's late callback, such as a venv reporting it
 is ready after `OnShutdown` has closed it, cannot put the subscription back on the bus. `DeactivateSubscription` stays
@@ -326,6 +332,13 @@ not to, as they are trusted with the rest of the error.
 
 The configurator's `503` in `refreshConfig` wraps the ack timeout and inherits its fault code: the status says that
 the microservice cannot start, and the fault code why.
+
+### An error reply travels under a status that has a body
+
+An error reply carries the error, its status code included, as JSON in its body, and the caller takes everything from
+there. A response with a `1xx`, `204` or `304` status has no body, over HTTP and in `httpx.ResponseRecorder` alike, and
+one above `999` does not parse, so `handleRequest` sends an error with such a status under a `500`. The metrics record
+the error's own status.
 
 ### An error reply keeps its response
 

@@ -34,7 +34,8 @@ type Subscription struct {
 	mux               sync.Mutex // Serializes teardown
 }
 
-// Unsubscribe removes interest in the subject of the subscription.
+// Unsubscribe removes interest in the subject of the subscription. The handler can still be called after it returns,
+// for the messages that were already on their way to it.
 func (s *Subscription) Unsubscribe() (err error) {
 	err = s.conn.unsubscribe(s)
 	return errors.Trace(err)

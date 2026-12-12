@@ -265,6 +265,77 @@ func TestTransport_WaitForSubConfirmsRegistration(t *testing.T) {
 	}
 }
 
+// TestTransport_UnsubscribeDeliversPending pins that the messages that NATS delivered before an unsubscribe reach the
+// handler, since the server does not give them to another member of the queue.
+func TestTransport_UnsubscribeDeliversPending(t *testing.T) {
+	srv := startPoolTestNATS(t, nil)
+	conn := openPoolTestTransport(t)
+	publisher, err := nats.Connect(srv.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.Close()
+
+	const count = 10
+	entered := make(chan struct{}, count+1)
+	release := make(chan struct{})
+	sub, err := conn.QueueSubscribe("unsubscribe.delivers.pending", "q", func(msg *Msg) {
+		entered <- struct{}{}
+		<-release
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.WaitForSub(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The first message holds up the others, which wait in the client
+	for range count {
+		err = publisher.Publish("unsubscribe.delivers.pending", []byte("ping"))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = publisher.Flush()
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	err = conn.WaitForSub(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = sub.Unsubscribe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = conn.WaitForSub(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = publisher.Publish("unsubscribe.delivers.pending", []byte("late"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	for i := 1; i < count; i++ {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d messages were delivered", i, count)
+		}
+	}
+
+	// None that was published after the unsubscribe
+	select {
+	case <-entered:
+		t.Fatal("a message published after Unsubscribe was delivered")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 func TestTransport_WaitForSubObservesContext(t *testing.T) {
 	srv := startPoolTestNATS(t, nil)
 	conn := openPoolTestTransport(t)

@@ -624,7 +624,8 @@ func (c *Conn) WaitForSub(ctx context.Context) error {
 	return nil
 }
 
-// unsubscribe removes interest in the subject of the subscription.
+// unsubscribe removes interest in the subject of the subscription. It does not wait for the messages already received,
+// whose handler can still be called after it returns.
 // The subscription is detached locally even if NATS rejects the unsubscribe, in which case the error is returned.
 func (c *Conn) unsubscribe(sub *Subscription) (err error) {
 	sub.mux.Lock()
@@ -634,7 +635,7 @@ func (c *Conn) unsubscribe(sub *Subscription) (err error) {
 	}
 	natsSub := sub.natsSub
 	if natsSub != nil {
-		err = natsSub.Unsubscribe()
+		err = natsSub.Drain() // Messages that the server already sent are still delivered
 		if errors.Is(err, nats.ErrConnectionClosed) || errors.Is(err, nats.ErrBadSubscription) {
 			// The broker no longer holds the interest
 			err = nil
