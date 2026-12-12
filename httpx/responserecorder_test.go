@@ -197,3 +197,26 @@ func TestHttpx_CopyPartiallyRead(t *testing.T) {
 		}
 	}
 }
+
+// Writes that follow Copy leave alone the array that the copied bytes are a part of.
+func TestHttpx_WriteAfterCopy(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	page := append(make([]byte, 0, 64), "page"...)
+	endings := []string{"-alice", "-bob"}
+	recorders := make([]*ResponseRecorder, len(endings))
+	for i, ending := range endings {
+		recorders[i] = NewResponseRecorder()
+		err := Copy(recorders[i], &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: NewBodyReader(page)})
+		assert.NoError(err)
+		_, err = recorders[i].Write([]byte(ending))
+		assert.NoError(err)
+	}
+	for i, ending := range endings {
+		body, err := io.ReadAll(recorders[i].Result().Body)
+		if assert.NoError(err) {
+			assert.Equal("page"+ending, string(body))
+		}
+	}
+}

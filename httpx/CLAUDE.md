@@ -170,7 +170,9 @@ one, as `net/http` reads it, should a sender other than `Result` write one.
 When both the source `*http.Response.Body` is a `BodyReader` and the destination `http.ResponseWriter` is a
 `*ResponseRecorder` (and the recorder is empty), `Copy` constructs the recorder's buffer *directly over the BodyReader's
 unread bytes* - `bytes.NewBuffer(br.take())` - instead of copying. The comment in code calls this "somewhat risky: bytes
-are now owned by the buffer." After this transfer, mutating either side affects the other.
+are now owned by the buffer." After this transfer, mutating either side affects the other. A write to the recorder is
+not such a mutation: `take` clips the slice's capacity, so the write reallocates. Without the clip, two responses over
+one cached page would each write their own ending into the page's spare capacity, one over the other.
 
 The motivation was reducing memory churn on the request hot path - which on a busy ingress proxy or service mesh is the
 biggest source of allocator pressure. If you call `Copy` and then mutate the source's body bytes downstream, expect

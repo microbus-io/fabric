@@ -19,6 +19,7 @@ package httpx
 import (
 	"bytes"
 	"io"
+	"slices"
 )
 
 // BodyReader is used to wrap bytes in a closer+reader
@@ -63,9 +64,9 @@ func (br *BodyReader) Len() int {
 	return len(br.bytes)
 }
 
-// take returns the bytes not yet read and moves the reader to the end.
+// take returns the bytes not yet read and moves the reader to the end. Appending to them reallocates.
 func (br *BodyReader) take() []byte {
 	unread := br.bytes[len(br.bytes)-br.reader.Len():]
 	br.reader.Seek(0, io.SeekEnd)
-	return unread
+	return slices.Clip(unread)
 }
