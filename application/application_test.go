@@ -635,24 +635,22 @@ func TestApplication_StartupLateSuccess(t *testing.T) {
 	assert.False(beta.IsStarted())
 }
 
-// racedStartService reports a failed first attempt while its connector starts anyway, as when another caller
-// starts the microservice at the same time.
-type racedStartService struct {
+// failsAfterStart starts its connector and then fails, as an override of Startup can.
+type failsAfterStart struct {
 	*connector.Connector
 }
 
-func (s *racedStartService) Startup(ctx context.Context) error {
-	if s.IsStarted() {
-		return errors.New("not shut down")
-	}
+func (s *failsAfterStart) Startup(ctx context.Context) error {
 	err := s.Connector.Startup(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	return errors.New("not shut down")
+	return errors.New("failed after starting")
 }
 
-func TestApplication_RollbackSparesOthersStarts(t *testing.T) {
+// TestApplication_FailAfterStarting pins that a microservice's error fails the startup although its connector is
+// running, and that it is rolled back with the others.
+func TestApplication_FailAfterStarting(t *testing.T) {
 	// No parallel - Setting envars
 	assert := testarossa.For(t)
 	ctx := t.Context()
@@ -662,25 +660,72 @@ func TestApplication_RollbackSparesOthersStarts(t *testing.T) {
 	defer env.Pop("MICROBUS_PLANE")
 	defer env.Pop("MICROBUS_DEPLOYMENT")
 
-	alpha := &racedStartService{connector.New("alpha.raced.start.application")}
-	beta := connector.New("beta.raced.start.application")
-	beta.SetOnStartup(func(ctx context.Context) error {
-		return errors.New("oops")
+	alpha := connector.New("alpha.fail.after.starting.application")
+	beta := &failsAfterStart{connector.New("beta.fail.after.starting.application")}
+	shutDown := false
+	beta.SetOnShutdown(func(ctx context.Context) error {
+		shutDown = true
+		return nil
 	})
 	app := New()
 	app.Add(alpha)
 	app.Add(beta)
 
-	// Alpha is started by "another caller" and is not shut down when beta fails
-	shortCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	err := app.Startup(shortCtx)
-	cancel()
-	assert.Error(err)
-	assert.True(alpha.IsStarted())
+	err := app.Startup(ctx)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "failed after starting")
+	}
+	assert.False(alpha.IsStarted())
 	assert.False(beta.IsStarted())
+	assert.True(shutDown)
+}
 
-	err = alpha.Connector.Shutdown(ctx)
-	assert.NoError(err)
+// TestApplication_InterruptDoesNotBlock pins that Interrupt may be called any number of times, from any callback.
+func TestApplication_InterruptDoesNotBlock(t *testing.T) {
+	// No parallel - Setting envars
+	assert := testarossa.For(t)
+
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	for _, duringStartup := range []bool{false, true} {
+		app := New()
+		interrupt := func() {
+			for range 5 {
+				app.Interrupt()
+			}
+		}
+		con := connector.New("interrupt.does.not.block.application")
+		con.SetOnStartup(func(ctx context.Context) error {
+			if duringStartup {
+				interrupt()
+			}
+			return nil
+		})
+		con.SetOnShutdown(func(ctx context.Context) error {
+			interrupt()
+			return nil
+		})
+		app.Add(con)
+		done := make(chan error, 1)
+		go func() {
+			done <- app.Run()
+		}()
+		if !duringStartup {
+			time.Sleep(500 * time.Millisecond) // Until Run waits for the interrupt
+			assert.True(con.IsStarted())
+			go interrupt()
+		}
+		select {
+		case err := <-done:
+			assert.Equal(duringStartup, err != nil)
+		case <-time.After(10 * time.Second):
+			t.Fatal("blocked")
+		}
+		assert.False(con.IsStarted())
+	}
 }
 
 func TestApplication_StartupAgainStartsAdded(t *testing.T) {

@@ -61,6 +61,9 @@ Added microservices are not started up immediately. An explicit call to [Startup
 Microservices that are added together are started in parallel.
 Otherwise, microservices are started sequentially in order of inclusion.
 
+Add sets the plane and deployment of each microservice to those of the app, from MICROBUS_PLANE and
+MICROBUS_DEPLOYMENT, or to the defaults if they are not set, also if the microservice was given its own.
+
 In the following example, A is started first, then B1 and B2 in parallel, and finally C1 and C2 in parallel.
 
 	app := application.New()
@@ -200,9 +203,13 @@ func (app *Application) WaitForInterrupt() {
 }
 
 // Interrupt the app. A call during Run's startup cancels the startup, which then fails and rolls back, so Run
-// returns an error. A call once Run has started shuts the app down, as a SIGINT or SIGTERM does.
+// returns an error. A call once Run has started shuts the app down, as a SIGINT or SIGTERM does. Interrupt does not
+// block, and further calls have no effect.
 func (app *Application) Interrupt() {
-	app.sig <- syscall.SIGINT
+	select {
+	case app.sig <- syscall.SIGINT:
+	default: // An interrupt is already pending
+	}
 }
 
 // Run starts up all microservices included in this app, waits for interrupt, then shuts them down.
@@ -308,8 +315,8 @@ func envDurationOrDefault(name string, def time.Duration) time.Duration {
 	return d
 }
 
-// RunInTest starts up all microservices included in this app, waits for the test to finish, then shuts them down.
-// A random plane of communication is used to isolate the testing app from other apps.
+// RunInTest starts up all microservices included in this app and returns. They are shut down when the test finishes.
+// A random plane of communication is used to isolate the testing app from other apps, also if MICROBUS_PLANE is set.
 // Errors in startup or shutdown will fail the test.
 func (app *Application) RunInTest(t testing.TB) error {
 	app.plane = utils.RandomIdentifier(12)

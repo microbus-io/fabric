@@ -41,10 +41,10 @@ earlier `Startup`, are left alone.
 A group that succeeds after the context is done fails too, since a microservice can finish starting after the
 deadline, and the startup did not complete within its budget.
 
-The rollback shuts down only the microservices whose startup this call ran and saw succeed. `group.Startup` reports
-them, rather than the rollback taking every microservice that was not started when the call began, because code outside
-the application can start one of them at the same time by calling its `Startup` directly. A startup that fails because
-another caller started the microservice meanwhile is neither counted as its own nor as a failure.
+The rollback shuts down every microservice that this call left running, as `group.Startup` reports them. That includes
+one whose `Startup` started its connector and then returned an error, as an override of `Startup` can: any error fails
+the startup, whatever state the microservice is in. The application is the only one to start its microservices while
+its `Startup` runs, so one that code outside it starts at the same moment fails the startup too, and is rolled back.
 
 `Startup` and `Shutdown` hold the application's lock for their whole run, so they never overlap, and neither can
 count on a group whose startup the other might still roll back. The same lock guards the list of groups, so a
@@ -97,9 +97,11 @@ second OS signal, not the first, so the single SIGTERM of Kubernetes does not cu
 default action with `signal.Stop` instead would not be enough: any other `signal.Notify` registration in the process,
 such as an earlier `WaitForInterrupt` or a library's own handler, keeps the default action from running. `Run` reads OS
 signals from a channel of its own, separate from the one `Interrupt` writes to, so a second call to `Interrupt` does not
-end the process. `WaitForInterrupt` keeps its channel registered after it returns, so in the pattern of `Startup`,
-`WaitForInterrupt` and `Shutdown`, a later signal lands in that channel and is ignored. A runner that forwards a Ctrl-C
-the terminal already sent therefore cannot end that shutdown midway, and the process has no second-signal escape.
+end the process. Nor does it block: `Run` reads that channel once, so `Interrupt` drops a call that finds it full, which
+lets a callback call it at any time, `OnShutdown` included. `WaitForInterrupt` keeps its channel registered after it
+returns, so in the pattern of `Startup`, `WaitForInterrupt` and `Shutdown`, a later signal lands in that channel and is
+ignored. A runner that forwards a Ctrl-C the terminal already sent therefore cannot end that shutdown midway, and the
+process has no second-signal escape.
 
 ### `RunInTest` overrides plane and deployment *at run time*
 
@@ -113,7 +115,8 @@ calling `SetPlane` / `SetDeployment` on every already-added microservice. Two co
 - The deployment is forced to `connector.TESTING`, regardless of any prior setting.
 
 The override happens before `Startup`, so individual `s.SetPlane(...)` calls a test makes between `Add` and `RunInTest`
-are clobbered. If a test needs a particular plane, set it via `MICROBUS_PLANE` before `New()`.
+are clobbered, and `MICROBUS_PLANE` has no effect on a test app. A test that needs a particular plane sets
+`MICROBUS_PLANE` and calls `Startup` and `Shutdown` itself.
 
 ### Cleanup is registered *before* startup in `RunInTest`
 
@@ -143,7 +146,7 @@ microservice to two apps and it sees the second app's plane/deployment writes (l
 Each goroutine in a group is launched with an additional 1ms `time.Sleep` (microservices 0, 1, 2 start at +0ms, +1ms,
 +2ms, ...). This is a startup-thunder-mitigation hack: tens of microservices hitting NATS in the same scheduler tick
 produced bursty connect failures in practice. The stagger spreads the load enough to avoid that without meaningfully
-delaying total startup time. Same logic in `Shutdown`.
+delaying total startup time. Same logic in `Shutdown`, except once the context is done.
 
 ### `Remove` does not shut down
 
