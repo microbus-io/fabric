@@ -54,6 +54,8 @@ Set a port by prepending it to the route, e.g. `:123/my-path`. A port alone with
 
 Encase path arguments in curly braces, e.g. `/foo/{foo}/bar/{bar}`. Append a `...` to the name of the last path argument to capture the remainder of the path, e.g. `/my-path/{greedy...}`. Path arguments must span an entire segment of the route. A route such as `/x{bad}x` is not allowed.
 
+The routes of a microservice may not overlap: no request may match two of its subscriptions, or it fails to start. A path argument matches any value, so `/orders/{id}` overlaps with `/orders/search` for the same method or `ANY`. Give one of them another path, such as `/order-search`, or handle both in one endpoint. The port `:0` matches any port, so `:0/{path...}` overlaps with the built-in endpoints on `:888`: name the port instead.
+
 Start a route with `//` or `https://` to set an absolute path mapped to the root of the ingress proxy (e.g. `//my/path` becomes `https://webserver.hostname/my/path`). The special route `//root` maps to `/`.
 
 ### Ports

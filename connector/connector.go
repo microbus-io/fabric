@@ -213,6 +213,15 @@ func (c *Connector) SetHostname(hostname string) error {
 		return c.captureInitErr(errors.Trace(err))
 	}
 	c.hostname = hostname
+	// The routes of the subscriptions made so far are relative to the hostname
+	c.subsLock.Lock()
+	defer c.subsLock.Unlock()
+	for _, s := range c.subs.Values() {
+		err := s.RefreshHostname(hostname)
+		if err != nil {
+			return c.captureInitErr(errors.Trace(err))
+		}
+	}
 	return nil
 }
 

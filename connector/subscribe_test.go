@@ -248,10 +248,10 @@ func TestConnector_OverlappingGreedySubscriptions(t *testing.T) {
 
 	ctx := t.Context()
 
-	// Create the microservice with two greedy routes in its default queue
+	// Two versions of a microservice have overlapping greedy routes in the default queue
 	var broad, narrow atomic.Int32
-	con := New("overlapping.greedy.subscriptions.connector")
-	con.Subscribe("Broad",
+	v1 := New("overlapping.greedy.subscriptions.connector")
+	v1.Subscribe("Broad",
 		func(w http.ResponseWriter, r *http.Request) error {
 			broad.Add(1)
 			return nil
@@ -259,7 +259,8 @@ func TestConnector_OverlappingGreedySubscriptions(t *testing.T) {
 		sub.At("GET", "/{p...}"),
 		sub.Web(),
 	)
-	con.Subscribe("Narrow",
+	v2 := New("overlapping.greedy.subscriptions.connector")
+	v2.Subscribe("Narrow",
 		func(w http.ResponseWriter, r *http.Request) error {
 			narrow.Add(1)
 			return nil
@@ -267,16 +268,16 @@ func TestConnector_OverlappingGreedySubscriptions(t *testing.T) {
 		sub.At("GET", "/orders/{p...}"),
 		sub.Web(),
 	)
-
-	// Startup the microservice
-	err := con.Startup(ctx)
-	assert.NoError(err)
-	defer con.Shutdown(ctx)
+	for _, con := range []*Connector{v1, v2} {
+		err := con.Startup(ctx)
+		assert.NoError(err)
+		defer con.Shutdown(ctx)
+	}
 
 	// Each request runs exactly one of the handlers
 	n := 32
 	for range n {
-		_, err = con.GET(ctx, "https://overlapping.greedy.subscriptions.connector/orders/1")
+		_, err := v1.GET(ctx, "https://overlapping.greedy.subscriptions.connector/orders/1")
 		assert.NoError(err)
 	}
 	time.Sleep(100 * time.Millisecond) // Let any duplicate delivery finish running
@@ -285,12 +286,73 @@ func TestConnector_OverlappingGreedySubscriptions(t *testing.T) {
 	// Only the broad route matches outside the narrow prefix
 	broad.Store(0)
 	narrow.Store(0)
-	_, err = con.GET(ctx, "https://overlapping.greedy.subscriptions.connector/customers/1")
+	_, err := v1.GET(ctx, "https://overlapping.greedy.subscriptions.connector/customers/1")
 	assert.NoError(err)
 	assert.Expect(
 		broad.Load(), int32(1),
 		narrow.Load(), int32(0),
 	)
+}
+
+func TestConnector_SubscribeOverlap(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	noop := func(w http.ResponseWriter, r *http.Request) error {
+		return nil
+	}
+
+	t.Run("any_queue", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for name, opt := range map[string]sub.Option{"default": sub.DefaultQueue(), "named": sub.Queue("other"), "none": sub.NoQueue()} {
+			con := New("any.queue.subscribe.overlap.connector")
+			assert.NoError(con.Subscribe("Load", noop, sub.At("GET", "/orders/{id}"), sub.Web()))
+			err := con.Subscribe("Search", noop, sub.At("GET", "/orders/search"), sub.Web(), opt)
+			if assert.Error(err, name) {
+				assert.Contains(err.Error(), "'Search' overlaps with that of 'Load'")
+			}
+			assert.NoError(con.Subscribe("Create", noop, sub.At("POST", "/orders/search"), sub.Web(), opt))
+			assert.Len(con.Subscriptions(), 2)
+			assert.Error(con.Startup(ctx))
+		}
+	})
+
+	t.Run("wildcard_port", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("wildcard.port.subscribe.overlap.connector")
+		assert.NoError(con.Subscribe("CatchAll", noop, sub.At("ANY", ":0/{path...}"), sub.Web()))
+		err := con.Startup(ctx)
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "overlaps with that of 'CatchAll'")
+		}
+
+		con = New("wildcard.port.subscribe.overlap.connector")
+		assert.NoError(con.Subscribe("CatchAll", noop, sub.At("ANY", ":443/{path...}"), sub.Web()))
+		assert.NoError(con.Subscribe("AnyPort", noop, sub.At("ANY", "//other.host:0/{path...}"), sub.Web()))
+		assert.NoError(con.Startup(ctx))
+		assert.NoError(con.Shutdown(ctx))
+	})
+
+	t.Run("renamed_host", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("before.subscribe.overlap.connector")
+		assert.NoError(con.Subscribe("One", noop, sub.At("GET", "/x"), sub.Web()))
+		assert.NoError(con.SetHostname("after.subscribe.overlap.connector"))
+		assert.Error(con.Subscribe("Two", noop, sub.At("GET", "/x"), sub.Web()))
+	})
+
+	t.Run("while_running", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("while.running.subscribe.overlap.connector")
+		assert.NoError(con.Startup(ctx))
+		defer con.Shutdown(ctx)
+		assert.NoError(con.Subscribe("One", noop, sub.At("GET", "/x"), sub.Web()))
+		assert.Error(con.Subscribe("Two", noop, sub.At("GET", "/x"), sub.Web()))
+		assert.NoError(con.Unsubscribe("One"))
+		assert.NoError(con.Subscribe("Two", noop, sub.At("GET", "/x"), sub.Web()))
+		_, err := con.GET(ctx, "https://while.running.subscribe.overlap.connector/x")
+		assert.NoError(err)
+	})
 }
 
 func TestConnector_ErrorAndPanic(t *testing.T) {

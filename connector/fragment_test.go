@@ -526,3 +526,55 @@ func TestConnector_DefragExpiredTransferReachesCaller(t *testing.T) {
 		assert.Equal(1, errors.Hop(err))
 	}
 }
+
+// TestConnector_FragMulticastExpiredTransfer expires the transfer of a fragmented multicast at one of two responders,
+// and expects one error from it, and the response of the other.
+func TestConnector_FragMulticastExpiredTransfer(t *testing.T) {
+	// No parallel - drives a breakpoint
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	const host = "frag.multicast.expired.connector"
+	var cons []*Connector
+	for range 2 {
+		con := New(host)
+		con.Subscribe("Big",
+			func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			},
+			sub.At("POST", "big"), sub.Web(), sub.NoQueue(),
+		)
+		err := con.Startup(ctx)
+		assert.NoError(err)
+		defer con.Shutdown(ctx)
+		cons = append(cons, con)
+	}
+	client := New("client.frag.multicast.expired.connector")
+	err := client.Startup(ctx)
+	assert.NoError(err)
+	defer client.Shutdown(ctx)
+	client.maxFragmentSize = 128
+
+	expiring := cons[0]
+	expiring.seams.Break(checkpointAfterAck)
+	go func() {
+		if expiring.seams.WaitTimeout(ctx, checkpointAfterAck, 5*time.Second) {
+			expiring.requestDefrags.sweep(time.Now().Add(time.Hour), 0)
+		}
+		expiring.seams.Resume(checkpointAfterAck)
+	}()
+	okCount, errCount := 0, 0
+	t0 := time.Now()
+	for e := range client.Publish(ctx, pub.POST("https://"+host+"/big"), pub.Body(utils.RandomIdentifier(128*3+16)), pub.Multicast(), pub.Timeout(8*time.Second)) {
+		_, err := e.Get()
+		if err != nil {
+			errCount++
+			assert.Equal("transfer_expired", errors.FaultCode(err))
+		} else {
+			okCount++
+		}
+	}
+	assert.Equal(1, okCount)
+	assert.Equal(1, errCount)
+	assert.True(time.Since(t0) < 4*time.Second)
+}

@@ -392,6 +392,8 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			opCode := frame.Of(response).OpCode()
 			fromID := frame.Of(response).FromID()
 			queue := responderQueue(response)
+			// A responder replies once, but a transfer that expired yields an error for each fragment that arrives after it
+			duplicate := seenIDs[fromID] != "" && seenIDs[fromID] != frame.OpCodeAck
 
 			// Known responders optimization
 			if req.Multicast {
@@ -475,7 +477,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			}
 
 			// Response
-			if opCode == frame.OpCodeResponse {
+			if opCode == frame.OpCodeResponse && !duplicate {
 				soloResponse = pub.NewHTTPResponse(response)
 				if output != nil {
 					output.Push(soloResponse)
@@ -483,7 +485,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			}
 
 			// Error
-			if opCode == frame.OpCodeError {
+			if opCode == frame.OpCodeError && !duplicate {
 				err = decodeResponseError(response.Body, req.Canonical(), c.Span(ctx).TraceID())
 				soloResponse = pub.NewErrorResponse(response, err)
 				if output != nil {
@@ -492,7 +494,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			}
 
 			// Response or error (i.e. not an ack)
-			if opCode == frame.OpCodeResponse || opCode == frame.OpCodeError {
+			if (opCode == frame.OpCodeResponse || opCode == frame.OpCodeError) && !duplicate {
 				if !req.Multicast {
 					// Return the first result found immediately
 					return true

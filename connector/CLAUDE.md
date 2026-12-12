@@ -124,6 +124,22 @@ disables the cache, so that a size taken from a config can turn it off without a
 The cache's subscriptions are manual (see "Manual subscriptions"): it activates them as it is created, so that it
 joins its peers during `OnStartup`, and they stay on the bus through `OnShutdown`, where the microservice closes it.
 
+### No request matches two subscriptions of a connector
+
+`Subscribe` refuses a route that overlaps with that of another subscription of the connector (`overlappedSub`). In
+one queue, the transport gives such a request to either subscription at random rather than to the more specific one, so
+`/orders/search` would often run the handler of `/orders/{id}`. In different queues or none, both handlers run and the
+connector replies twice, while a caller takes one reply from each connector ID: a multicast completes when every
+responder that acked has replied, and drops a second reply. The fragments of a request are also addressed to a
+connector, and not to one of its subscriptions, so both would take them.
+
+The rule admits no exception for a port or a queue. A `:0/{path...}` route overlaps with the built-in `:888` endpoints
+and is refused for it. Overlaps among connectors are unaffected, such as of two versions of a microservice during a
+deployment.
+
+The check compares the new subscription with each of the others, which is quadratic over a startup. Registering 100
+subscriptions takes about 2ms in all, on an Apple M1 Pro.
+
 ### One lock guards the subscriptions' transport handles
 
 A subscription's transport handles are a plain slice, which the concurrency-safe map of subscriptions does not

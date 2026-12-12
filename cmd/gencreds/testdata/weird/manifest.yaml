@@ -35,7 +35,7 @@ functions:
     signature: PeriodInPath()
     description: PeriodInPath has a period inside its path segment.
     method: GET
-    route: :888/openapi.json
+    route: :888/schema.json
   AnyMethod:
     signature: AnyMethod()
     description: AnyMethod accepts any HTTP method.

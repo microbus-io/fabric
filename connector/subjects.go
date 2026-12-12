@@ -382,3 +382,16 @@ func subjectMatches(pattern []string, subject []string) bool {
 	}
 	return len(pattern) == len(subject)
 }
+
+// subjectsOverlap reports whether some subject matches both subscription subjects, given by their segments.
+func subjectsOverlap(a []string, b []string) bool {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i] == ">" || b[i] == ">" {
+			return true
+		}
+		if a[i] != b[i] && a[i] != "*" && b[i] != "*" {
+			return false
+		}
+	}
+	return len(a) == len(b)
+}

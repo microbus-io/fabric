@@ -606,3 +606,32 @@ func TestConnector_SubjectMatches(t *testing.T) {
 		assert.Equal(tc.match, subjectMatches(strings.Split(tc.pattern, "."), strings.Split(subject, ".")), "%s", tc.pattern)
 	}
 }
+
+func TestConnector_SubjectsOverlap(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	testCases := []struct {
+		a       string
+		b       string
+		overlap bool
+	}{
+		{"a.b", "a.b", true},
+		{"a.b", "a.c", false},
+		{"a.b", "a.b.c", false},
+		{"a.*", "a.b", true},
+		{"a.*.x", "a.y.*", true},
+		{"a.*.x", "a.y.z", false},
+		{"a.>", "a.b.c", true},
+		{"a.>", "a", false},
+		{"a.>", "a.b.>", true},
+		{"a.>", "b.>", false},
+		{"a.*", "a.b.>", false},
+		{"a.*.*", "a.b.>", true},
+	}
+	for _, tc := range testCases {
+		a, b := strings.Split(tc.a, "."), strings.Split(tc.b, ".")
+		assert.Equal(tc.overlap, subjectsOverlap(a, b), "%s %s", tc.a, tc.b)
+		assert.Equal(tc.overlap, subjectsOverlap(b, a), "%s %s", tc.b, tc.a)
+	}
+}

@@ -1187,6 +1187,13 @@ grep -rnE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir
   it is answered with a `501`, also by the HTTP ingress and on an `ANY` route. Ask the user what the endpoint is for,
   and give it another method, such as `POST`, in its declaration and in its callers. A `CONNECT` that does not go over
   the bus is unrelated.
+- **Overlapping routes** of one microservice, where a request matches two of its subscriptions, fail its startup with
+  "route of subscription ... overlaps with that of ...". Look for them in the routes of each `definition.go` and in
+  direct calls of `Subscribe`: a path argument matches any value, so `/orders/{id}` overlaps with `/orders/search` for
+  the same method or `ANY`, and `:0/{path...}` overlaps with the built-in endpoints on `:888`. Such a request used to
+  run one of the handlers at random, or both when they are in different queues or in none. Ask the user how to tell the
+  two apart, then change the path of one and its callers, handle both in one endpoint, or replace `:0` by the port that
+  the endpoint is called on.
 - **A hostname whose first segment begins with `ext-`** is reserved, as `id-` and `loc-` were, for segments that carry
   data past routing. A microservice whose hostname starts with `ext-`, such as `ext-stripe.api`, fails to start, and
   a request to such a host is routed to the host after it. Ask the user for a new hostname, and change the `Hostname`

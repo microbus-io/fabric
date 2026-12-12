@@ -102,7 +102,7 @@ type GreedyArgOut struct{}
 // PeriodInPath has a period inside its path segment.
 var PeriodInPath = define.Function{ // MARKER: PeriodInPath
 	Name: "PeriodInPath",
-	Host: Hostname, Method: "GET", Route: ":888/openapi.json",
+	Host: Hostname, Method: "GET", Route: ":888/schema.json",
 	In: PeriodInPathIn{}, Out: PeriodInPathOut{},
 }
 

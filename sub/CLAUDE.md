@@ -17,10 +17,9 @@ parsed-out `Host`, `Port`, and `Path` fields. The reason is `RefreshHostname`: w
 (e.g., testing scenarios that re-host a connector), the parsed triple can be recomputed from `specPath` against the new
 default host without re-running the user's options.
 
-This is also why the connector calls `RefreshHostname(c.hostname)` in `activateSub` - subs created before `SetHostname`
-would otherwise hold a stale `Host`. `RefreshHostname` writes `Host` only when it changes, so reactivating a
-subscription while the connector runs, when its hostname cannot change, does not write a field that request handlers and
-the OpenAPI handler read without a lock.
+The connector's `SetHostname` calls it on the subscriptions made so far, which would otherwise hold a stale `Host`. It
+is not called once the connector starts, when the hostname cannot change, since request handlers and the OpenAPI
+handler read `Host` without a lock.
 
 ### Route hostnames wrap `httpx.ValidateHostname` with a translation pre-pass
 

@@ -77,7 +77,12 @@ Defaults filled in after options are applied:
     (443 for function/web, 417 for inbound events, 428 for tasks/graphs).
   - Queue defaults to the connector's hostname.
 
-Returns an error if the name is invalid, already registered, or if the option set is malformed.
+No request may match two subscriptions of the connector, whatever their queues and whether they are active, since it
+would reach either one at random, or both. For example, "/orders/search" overlaps with "/orders/{id}" for the same
+method, and ":0/{path...}" overlaps with the built-in endpoints on port 888.
+
+Returns an error if the name is invalid or already registered, if the option set is malformed, or if the route overlaps
+with that of another subscription.
 */
 func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...sub.Option) error {
 	if c.hostname == "" {
@@ -88,7 +93,18 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 		return c.captureInitErr(errors.Trace(err))
 	}
 	c.subsLock.Lock()
-	_, loaded := c.subs.LoadOrStore(name, newSub)
+	_, loaded := c.subs.Load(name)
+	if !loaded {
+		overlapped := c.overlappedSub(newSub)
+		if overlapped != nil {
+			c.subsLock.Unlock()
+			return c.captureInitErr(errors.New("route of subscription '%s' overlaps with that of '%s'", name, overlapped.Name,
+				"route", newSub.Method+" "+newSub.Canonical(),
+				"overlapped", overlapped.Method+" "+overlapped.Canonical(),
+			))
+		}
+		c.subs.Store(name, newSub)
+	}
 	activate := !loaded && c.subsActivated && !newSub.Manual
 	if activate {
 		err = c.activateSub(newSub)
@@ -106,6 +122,21 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 	if activate {
 		c.waitForSub()
 		c.notifyOnNewSubs(newSub)
+	}
+	return nil
+}
+
+// overlappedSub returns a registered subscription that some request matches along with the new one, or nil if there is
+// none. The caller must hold subsLock.
+func (c *Connector) overlappedSub(newSub *sub.Subscription) *sub.Subscription {
+	subject := func(s *sub.Subscription) []string {
+		return strings.Split(SubjectOfRequestSub(c.plane, s.Port, s.Host, "", s.Method, s.Path), ".")
+	}
+	newSubject := subject(newSub)
+	for _, s := range c.subs.Values() {
+		if subjectsOverlap(newSubject, subject(s)) {
+			return s
+		}
 	}
 	return nil
 }
@@ -488,11 +519,6 @@ func (c *Connector) activateSubs() (err error) {
 func (c *Connector) activateSub(s *sub.Subscription) (err error) {
 	if len(s.Subs) > 0 {
 		return nil
-	}
-	// Recalculate the subscription path in case the hostname changed since it was created
-	err = s.RefreshHostname(c.hostname)
-	if err != nil {
-		return errors.Trace(err)
 	}
 	// Create the subscriptions, whose deliveries carry the number of this activation
 	activation := c.activations.Add(1)
