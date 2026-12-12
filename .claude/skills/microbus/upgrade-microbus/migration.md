@@ -1194,6 +1194,10 @@ grep -rnE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir
   run one of the handlers at random, or both when they are in different queues or in none. Ask the user how to tell the
   two apart, then change the path of one and its callers, handle both in one endpoint, or replace `:0` by the port that
   the endpoint is called on.
+- **A route that repeats the name of a path argument**, such as `/compare/{name}/with/{name}`, fails the startup of its
+  microservice with "path argument ... is repeated", and `genservice` refuses it. A client filled only the first of the
+  two, so the route did not work. Look for it in the routes of each `definition.go` and in direct calls of `Subscribe`.
+  Give each path argument its own name, and the function an argument for each.
 - **A hostname whose first segment begins with `ext-`** is reserved, as `id-` and `loc-` were, for segments that carry
   data past routing. A microservice whose hostname starts with `ext-`, such as `ext-stripe.api`, fails to start, and
   a request to such a host is routed to the host after it. Ask the user for a new hostname, and change the `Hostname`

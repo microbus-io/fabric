@@ -610,6 +610,24 @@ func TestParseServiceRequiresRouteAndMethod(t *testing.T) {
 	assert.NoError(err)
 }
 
+// TestParseServiceRejectsRepeatedPathArguments pins that a route names each of its path arguments once.
+func TestParseServiceRejectsRepeatedPathArguments(t *testing.T) {
+	assert := testarossa.For(t)
+	for route, ok := range map[string]bool{
+		"/compare/{name}/with/{name}":  false,
+		"/compare/{name}/{name...}":    false,
+		"/compare/{name}/with/{other}": true,
+		"/compare/{}/{}/{...}":         true,
+	} {
+		_, err := parseService(writeDefinition(t, `var F = define.Web{Name: "F", Host: Hostname, Method: "GET", Route: "`+route+`"}`+"\n"))
+		if ok {
+			assert.NoError(err, route)
+		} else if assert.Error(err, route) {
+			assert.Contains(err.Error(), "Route field of F repeats the path argument {name}", route)
+		}
+	}
+}
+
 // TestParseServiceRejectsUnusableFieldNames pins that a field may not become a parameter named after a Go keyword or
 // a predeclared type or constant, and may not be unexported, while a predeclared function's name is allowed.
 func TestParseServiceRejectsUnusableFieldNames(t *testing.T) {

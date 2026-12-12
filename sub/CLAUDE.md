@@ -141,6 +141,8 @@ over NATS comes out with the host `https:` and the real host in its path.
 - Path arguments that don't span an entire segment (`/x{foo}` or `/{foo}x` are illegal).
 - Greedy arguments (`{name...}`) anywhere but the last segment.
 - Brace-enclosed names that are non-empty but not lowercase Go identifiers.
+- A name that the route repeats, including the `path1`, `path2` of unnamed arguments. A function has one argument of a
+  name, so a request with two values for it has no meaning, and a client fills only the first.
 
 These are enforced at `NewSubscription` time, not at request dispatch. A malformed route fails the `Subscribe` call, not
 a later request.

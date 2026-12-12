@@ -207,6 +207,7 @@ func defaultPortForType(t string) string {
 
 func validatePathArgs(path string) error {
 	parts := strings.Split(path, "/")
+	seen := map[string]bool{}
 	for i := range parts {
 		open := strings.Index(parts[i], "{")
 		if open > 0 {
@@ -232,6 +233,13 @@ func validatePathArgs(path string) error {
 		if name != "" && !utils.IsLowerCaseIdentifier(name) {
 			return errors.New("name of path argument '%s' must be an identifier", parts[i])
 		}
+		if name == "" {
+			name = fmt.Sprintf("path%d", len(seen)+1)
+		}
+		if seen[name] {
+			return errors.New("path argument '%s' is repeated in route '%s'", name, path)
+		}
+		seen[name] = true
 	}
 	return nil
 }

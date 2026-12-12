@@ -194,3 +194,32 @@ func TestSub_PathArguments(t *testing.T) {
 	_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(":567/path/{...}/{}"), Web())
 	assert.Error(err)
 }
+
+func TestSub_RepeatedPathArguments(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		route string
+		name  string // The repeated name, or empty if none
+	}{
+		{"/compare/{name}/with/{name}", "name"},
+		{"/compare/{name}/{name...}", "name"},
+		{"/compare/{}/{path1}", "path1"},
+		{"/compare/{path2}/{...}", "path2"},
+		{"/compare/{name}/with/{other}", ""},
+		{"/compare/{name}/with/{names}", ""},
+		{"/compare/{}/{}/{...}", ""},
+		{"/name/{name}/name", ""},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.route, func(t *testing.T) {
+			assert := testarossa.For(t)
+			_, err := NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(tc.route), Web())
+			if tc.name == "" {
+				assert.NoError(err)
+			} else if assert.Error(err) {
+				assert.Contains(err.Error(), "path argument '"+tc.name+"' is repeated")
+			}
+		})
+	}
+}
