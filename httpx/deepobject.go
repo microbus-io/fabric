@@ -356,7 +356,7 @@ func deepValueError(name string, t reflect.Type) error {
 
 // normalizeDeepKey converts bracket notation a[b][c] to dot notation a.b.c.
 func normalizeDeepKey(k string) string {
-	if strings.IndexAny(k, "[]") < 0 {
+	if !strings.ContainsAny(k, "[]") {
 		return k
 	}
 	var b strings.Builder
