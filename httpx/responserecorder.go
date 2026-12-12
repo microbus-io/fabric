@@ -74,9 +74,14 @@ func (rr *ResponseRecorder) Write(b []byte) (int, error) {
 	return rr.body.Write(b)
 }
 
-// WriteHeader writes the header to the response.
+// WriteHeader sets the status code of the response.
+// An interim status, which is any 1xx but 101 Switching Protocols, is ignored, since only the final response is
+// recorded.
 // It implements the http.ResponseWriter interface.
 func (rr *ResponseRecorder) WriteHeader(statusCode int) {
+	if statusCode >= 100 && statusCode <= 199 && statusCode != http.StatusSwitchingProtocols {
+		return
+	}
 	rr.statusCode = statusCode
 }
 

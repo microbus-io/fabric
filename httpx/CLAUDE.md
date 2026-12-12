@@ -147,6 +147,10 @@ that returns 204 writes the JSON of its other outputs, and without the drop the 
 body to the caller while NATS, read as `net/http` reads it, would not. A 1xx or 204 also loses its `Content-Length`,
 which RFC 9110 forbids there, and a 304 keeps a declared one, the length of the resource.
 
+The bus carries one response per request, so `WriteHeader` ignores an interim status, as 103 Early Hints. `net/http`
+sends it ahead of the final response, whose status is still 200 unless set. Recorded as the final status, it would drop
+the body that the handler writes next. 101 Switching Protocols is the exception, since `net/http` takes it as final.
+
 ### `WriteResponse` and `ReadResponse` carry a declared length across NATS
 
 `http.Response.Write` leaves out the `Content-Length` header and frames the message by the `ContentLength` field. For

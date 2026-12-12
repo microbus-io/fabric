@@ -91,6 +91,43 @@ func TestHttpx_ResponseRecorderWithoutBody(t *testing.T) {
 	assert.Equal("", fragment.Header.Get(frame.HeaderFragment))
 }
 
+func TestHttpx_ResponseRecorderInterimStatus(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		statuses []int
+		want     int
+		body     string
+	}{
+		{"implicit_final", []int{http.StatusEarlyHints}, http.StatusOK, "hello"},
+		{"explicit_final", []int{http.StatusEarlyHints, http.StatusNotFound}, http.StatusNotFound, "hello"},
+		{"after_final", []int{http.StatusNotFound, http.StatusProcessing}, http.StatusNotFound, "hello"},
+		{"switching_protocols", []int{http.StatusSwitchingProtocols}, http.StatusSwitchingProtocols, ""},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			rr := NewResponseRecorder()
+			rr.Header().Set("Link", "</style.css>; rel=preload")
+			for _, status := range tc.statuses {
+				rr.WriteHeader(status)
+			}
+			if tc.body != "" {
+				rr.Write([]byte(tc.body))
+			}
+			res := rr.Result()
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.Expect(
+				res.StatusCode, tc.want,
+				string(body), tc.body,
+				res.Header.Get("Link"), "</style.css>; rel=preload",
+			)
+		})
+	}
+}
+
 func TestHttpx_FrameOfResponseRecorder(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
