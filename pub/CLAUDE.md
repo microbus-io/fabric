@@ -25,6 +25,13 @@ can opt out with `bytes.Clone` at its own cost.
 The receiving side has the matching rule: `httpx.BodyReader.Bytes()` may be shared with the sender and with other
 recipients, and must not be modified (`httpx/CLAUDE.md`).
 
+### Path arguments are filled once, after every option
+
+`Apply` fills the path arguments of the URL, such as `{id}`, from the query arguments once it has run every option, so
+that `QueryArg` may come before or after the URL. An option must not call `Apply` to run another: it would fill the URL
+with the arguments set so far, and empty the ones that a later option sets. `GET`, `POST` and the other method helpers
+therefore call `URL` directly.
+
 ### `RelativeURL` changes only the path, query and fragment
 
 `RelativeURL` refuses a reference with a scheme or an authority, such as `https://other.host/x` or

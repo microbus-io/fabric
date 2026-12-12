@@ -117,13 +117,14 @@ func Confine(method string, host string, route string) Option {
 		port := httpx.EffectivePort(u)
 		endpointPort := httpx.EffectivePort(endpoint)
 		portOK := port == endpointPort || (endpointPort == "0" && port != "666")
-		sameHost := strings.ToLower(u.Hostname()) == strings.ToLower(endpoint.Hostname())
-		if !sameHost || !portOK || !matchRoutePath(endpoint.Path, u.Path) {
+		// Compare the host and the method as the connector writes them, since strings.EqualFold equates more
+		sentHost, endpointHost := strings.ToLower(u.Hostname()), strings.ToLower(endpoint.Hostname())
+		if sentHost != endpointHost || !portOK || !matchRoutePath(endpoint.Path, u.Path) {
 			sent, _, _ := strings.Cut(filled, "?")
 			return errors.New("URL '%s' is outside endpoint '%s'", sent, endpointURL())
 		}
-		anyMethod := method == "" || strings.ToUpper(method) == "ANY"
-		if !anyMethod && strings.ToUpper(req.Method) != strings.ToUpper(method) {
+		sentMethod, endpointMethod := strings.ToUpper(req.Method), strings.ToUpper(method)
+		if endpointMethod != "" && endpointMethod != "ANY" && sentMethod != endpointMethod {
 			return errors.New("method '%s' is not the method '%s' of endpoint '%s'",
 				req.Method, method, endpointURL())
 		}
@@ -157,7 +158,7 @@ func matchRoutePath(routePath string, path string) bool {
 // GET sets the method and URL of the request.
 func GET(url string) Option {
 	return func(req *Request) error {
-		err := req.Apply(URL(url))
+		err := URL(url)(req)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -169,7 +170,7 @@ func GET(url string) Option {
 // DELETE sets the method and URL of the request.
 func DELETE(url string) Option {
 	return func(req *Request) error {
-		err := req.Apply(URL(url))
+		err := URL(url)(req)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -181,7 +182,7 @@ func DELETE(url string) Option {
 // HEAD sets the method and URL of the request.
 func HEAD(url string) Option {
 	return func(req *Request) error {
-		err := req.Apply(URL(url))
+		err := URL(url)(req)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -193,7 +194,7 @@ func HEAD(url string) Option {
 // POST sets the method and URL of the request.
 func POST(url string) Option {
 	return func(req *Request) error {
-		err := req.Apply(URL(url))
+		err := URL(url)(req)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -205,7 +206,7 @@ func POST(url string) Option {
 // PUT sets the method and URL of the request.
 func PUT(url string) Option {
 	return func(req *Request) error {
-		err := req.Apply(URL(url))
+		err := URL(url)(req)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -217,7 +218,7 @@ func PUT(url string) Option {
 // PATCH sets the method and URL of the request.
 func PATCH(url string) Option {
 	return func(req *Request) error {
-		err := req.Apply(URL(url))
+		err := URL(url)(req)
 		if err != nil {
 			return errors.Trace(err)
 		}

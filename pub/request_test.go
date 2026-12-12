@@ -453,3 +453,27 @@ func signTestJWT(t *testing.T, claims jwt.MapClaims) string {
 	assert.NoError(err)
 	return signed
 }
+
+// TestPub_PathArgumentsInAnyOrder checks that a path argument is filled whether its value is set before or after the URL,
+// with every option that sets the URL.
+func TestPub_PathArgumentsInAnyOrder(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for name, withURL := range map[string]func(url string) Option{
+		"URL": URL, "GET": GET, "DELETE": DELETE, "HEAD": HEAD, "POST": POST, "PUT": PUT, "PATCH": PATCH,
+	} {
+		url := withURL("https://my.host/items/{id}/{path...}")
+		id, path, q := QueryArg("id", "a b"), QueryArg("path", "x/y"), QueryArg("q", 1)
+		for _, options := range [][]Option{
+			{url, id, path, q},
+			{id, path, q, url},
+			{id, url, path, q},
+			{Options(url, id), Options(path, q)},
+		} {
+			req, err := NewRequest(options...)
+			if assert.NoError(err, name) {
+				assert.Equal("https://my.host/items/a%20b/x/y?q=1", req.URL, name)
+			}
+		}
+	}
+}
