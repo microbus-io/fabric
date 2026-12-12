@@ -40,6 +40,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,17 +101,21 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	// calls. We just need each call's (Method, Route); skip the
 	// kind/signature fields the manifest cares about.
 	intermediatePath := filepath.Join(serviceDir, "intermediate.go")
-	ownRoutes, hookCalls, err := parseIntermediateForACL(intermediatePath, ownDefs, ownAPIAlias)
+	ownRoutes, err := parseOwnRoutes(intermediatePath, ownDefs, ownAPIAlias)
 	if err != nil {
 		return aclInput{}, err
 	}
 	in.OwnRoutes = ownRoutes
 
-	// Inbound events: each Hook call resolves to a foreign *api package +
-	// event Def name. Look up the foreign package via the importing file's
-	// alias map; read its Hostname + Defs.
+	// Inbound events: each Hook call resolves to an *api package + event
+	// Def name. Read the package's Hostname + Defs. A hook on the
+	// service's own event resolves like any other.
+	hookCalls, err := scanProxyCalls(serviceDir, hookProxies)
+	if err != nil {
+		return aclInput{}, err
+	}
 	for _, h := range hookCalls {
-		ep, err := resolveHook(h, intermediatePath, fromDir, resolver)
+		ep, err := resolveHook(h, fromDir, resolver)
 		if err != nil || ep.Hostname == "" {
 			continue
 		}
@@ -125,9 +130,10 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 		}
 		return in.InboundEvents[i].Method < in.InboundEvents[j].Method
 	})
+	in.InboundEvents = slices.Compact(in.InboundEvents)
 
 	// Typed-client downstream calls.
-	clientCalls, err := scanClientCalls(serviceDir)
+	clientCalls, err := scanProxyCalls(serviceDir, clientProxies)
 	if err != nil {
 		return aclInput{}, err
 	}
@@ -303,55 +309,28 @@ func returnsTriggerOnly(fn *ast.FuncType) bool {
 	return recvTypeName(field.Type) == "MulticastTrigger"
 }
 
-// hookCall captures one detected NewHook(...).OnX(...) chain.
-type hookCall struct {
-	apiAlias  string // alias of the foreign *api package
-	eventName string // method name (the Def variable)
-}
-
-// parseIntermediateForACL walks intermediate.go and extracts (a) the
-// (Method, Route) of every svc.Subscribe(...) call and (b) every hook
-// subscription (NewHook(...).OnX(...)). Own-package hook calls (self-
-// hooks) are filtered out - they aren't inbound events.
-func parseIntermediateForACL(path string, ownDefs map[string]def, ownAPIAlias string) (own []aclOwnRoute, hooks []hookCall, err error) {
+// parseOwnRoutes walks intermediate.go and extracts the (Method, Route)
+// of every svc.Subscribe(...) call.
+func parseOwnRoutes(path string, ownDefs map[string]def, ownAPIAlias string) (own []aclOwnRoute, err error) {
 	f, err := parseFile(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	// Build alias→importPath map for this file.
-	aliasToPath := importAliases(f)
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			switch sel.Sel.Name {
-			case "Subscribe":
-				if r, ok := parseSubscribeAt(call, ownDefs, ownAPIAlias); ok {
-					own = append(own, r)
-				}
-			default:
-				// Possible hook chain: <something>.OnX(...) where the chain
-				// roots in <pkg>.NewHook(...).
-				if alias := findHookAlias(sel.X, ownAPIAlias); alias != "" {
-					if _, known := aliasToPath[alias]; known {
-						hooks = append(hooks, hookCall{apiAlias: alias, eventName: sel.Sel.Name})
-					}
-				}
-			}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
 			return true
-		})
-	}
-	return own, hooks, nil
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if ok && sel.Sel.Name == "Subscribe" {
+			r, ok := parseSubscribeAt(call, ownDefs, ownAPIAlias)
+			if ok {
+				own = append(own, r)
+			}
+		}
+		return true
+	})
+	return own, nil
 }
 
 // parseSubscribeAt extracts (Method, Route) from the sub.At(...) option of
@@ -409,39 +388,11 @@ func resolveOwnDefField(e ast.Expr, ownDefs map[string]def, ownAPIAlias, field s
 	return ""
 }
 
-// findHookAlias walks down the receiver chain of a hook subscription
-// (`<pkg>.NewHook(svc)` possibly with .ForHost/.WithOptions wrapping) and
-// returns the *api package alias if found. Returns "" if not a hook chain
-// or if it's a self-hook on the own *api package.
-func findHookAlias(expr ast.Expr, ownAPIAlias string) string {
-	for {
-		call, ok := expr.(*ast.CallExpr)
-		if !ok {
-			return ""
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return ""
-		}
-		if sel.Sel.Name == "NewHook" {
-			id, ok := sel.X.(*ast.Ident)
-			if !ok || id.Name == ownAPIAlias {
-				return ""
-			}
-			return id.Name
-		}
-		expr = sel.X
-	}
-}
-
-// resolveHook turns a detected hookCall into a populated aclInboundEvent
-// by reading the foreign *api package's Hostname + Def lookup.
-func resolveHook(h hookCall, fromFile, fromDir string, resolver *pkgresolver.Resolver) (aclInboundEvent, error) {
-	pkgPath, err := aliasImportPath(fromFile, h.apiAlias)
-	if err != nil || pkgPath == "" {
-		return aclInboundEvent{}, err
-	}
-	dir, err := resolver.Dir(pkgPath, fromDir)
+// resolveHook turns a detected hook call into a populated aclInboundEvent
+// by reading the *api package's Hostname + Def lookup. A ForHost at the
+// call site takes the place of the Hostname.
+func resolveHook(h proxyCall, fromDir string, resolver *pkgresolver.Resolver) (aclInboundEvent, error) {
+	dir, err := resolver.Dir(h.importPath, fromDir)
 	if err != nil || dir == "" {
 		return aclInboundEvent{}, err
 	}
@@ -449,9 +400,12 @@ func resolveHook(h hookCall, fromFile, fromDir string, resolver *pkgresolver.Res
 	if err != nil {
 		return aclInboundEvent{}, err
 	}
-	d, ok := defs[h.eventName]
+	d, ok := defs[h.method]
 	if !ok {
 		return aclInboundEvent{}, nil
+	}
+	if h.hostnameOverride != "" {
+		hostname = h.hostnameOverride
 	}
 	return aclInboundEvent{
 		Hostname: hostname,
@@ -486,21 +440,6 @@ func importAliases(f *ast.File) map[string]string {
 // isAPIPackageName reports whether name follows the *api package naming convention.
 func isAPIPackageName(name string) bool {
 	return strings.HasSuffix(name, "api") && name != "api"
-}
-
-// aliasImportPath looks up a single alias's import path in a file's
-// import list.
-func aliasImportPath(filePath, alias string) (string, error) {
-	f, err := parseFile(filePath)
-	if err != nil {
-		return "", err
-	}
-	for a, p := range importAliases(f) {
-		if a == alias {
-			return p, nil
-		}
-	}
-	return "", nil
 }
 
 // parseFile is a thin wrapper around go/parser that always includes

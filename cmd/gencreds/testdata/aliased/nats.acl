@@ -10,4 +10,6 @@ PUB {{plane}}.safe.888.aliased_fixture.>
 
 SUB {{plane}}.reply._.*.aliased_fixture.*
 SUB {{plane}}.safe.*.*.aliased_fixture.>
+SUB {{plane}}.safe.417.*.relay_host.*.POST.on-something
+SUB {{plane}}.safe.417.*.weird_fixture.*.POST.on-something
 SUB {{plane}}.safe.888.*.all.>

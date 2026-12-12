@@ -111,9 +111,13 @@ claims are read straight from each service's `*api/definition.go` (the
   outbound event. The candidate set is then intersected with the vars
   in `definition.go`, so any false positive without a matching var is
   harmless.
-- **Inbound events** - `pkgapi.NewHook(svc).OnX(...)` chains in
-  `intermediate.go`. Each hook's source `*api` package is loaded via
-  `go list` to resolve the event's hostname + (Method, Route).
+- **Inbound events** - `pkgapi.NewHook(svc).OnX(...)`, in every file: the
+  generated hooks are in `intermediate.go`, and a microservice may hook by
+  hand elsewhere, such as in `OnStartup`. Hooks are scanned by the same
+  code as typed-client calls (`scanProxyCalls`), so they take the same
+  chained, variable-bound and parameter-typed forms, and `ForHost` the
+  same way. Each hook's source `*api` package is loaded via `go list` to
+  resolve the event's hostname + (Method, Route).
 - **Typed-client method calls** - `pkgapi.NewClient(svc).Method(...)`
   and friends, including chained, variable-bound, parameter-typed,
   and `clientext.go` helper-expansion forms. `ForHost("literal")`

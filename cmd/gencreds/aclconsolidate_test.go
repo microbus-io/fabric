@@ -56,6 +56,10 @@ func TestSubsumes(t *testing.T) {
 		// `*` cannot stand in for "no segment" or "many segments".
 		{"a.*", "a", false},
 		{"a.*", "a.b.c", false},
+		{"a.*", "a.>", false},
+		{"a.*.*", "a.b.>", false},
+		{"a.>", "a.*", true},
+		{"*.>", "a.>", true},
 		// Mixed `*` segments still need exact length unless `>` is
 		// involved.
 		{"a.*.>", "a.b.c", true},

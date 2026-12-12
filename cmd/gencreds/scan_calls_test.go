@@ -17,6 +17,8 @@ limitations under the License.
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/microbus-io/fabric/httpx"
@@ -58,4 +60,39 @@ func TestParseInternalURL_PortMatchesConnector(t *testing.T) {
 			assert.Equal(httpx.EffectivePort(parsed), grantedPort, u)
 		}
 	}
+}
+
+// TestScanProxyCalls_HookHost pins the host of each form of hook: its source's, a literal ForHost, or any host for a
+// ForHost whose argument is not a literal.
+func TestScanProxyCalls_HookHost(t *testing.T) {
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+	src := `package svc
+
+import "example.com/app/src/srcapi"
+
+func (svc *Service) OnStartup(ctx context.Context) (err error) {
+	srcapi.NewHook(svc).OnA(svc.onA)
+	srcapi.NewHook(svc).WithOptions(sub.NoQueue()).ForHost("relay.host").OnB(svc.onB)
+	srcapi.NewHook(svc).ForHost(svc.Relay()).OnC(svc.onC)
+	srcapi.NewClient(svc).Call(ctx)
+	return nil
+}
+`
+	err := os.WriteFile(filepath.Join(dir, "service.go"), []byte(src), 0o644)
+	assert.NoError(err)
+	hooks, err := scanProxyCalls(dir, hookProxies)
+	assert.NoError(err)
+	assert.Equal([]proxyCall{
+		{importPath: "example.com/app/src/srcapi", method: "OnA"},
+		{importPath: "example.com/app/src/srcapi", method: "OnB", hostnameOverride: "relay.host"},
+		{importPath: "example.com/app/src/srcapi", method: "OnC", hostnameOverride: "*"},
+	}, hooks)
+	clients, err := scanProxyCalls(dir, clientProxies)
+	assert.NoError(err)
+	assert.Equal([]proxyCall{{importPath: "example.com/app/src/srcapi", method: "Call"}}, clients)
+
+	subject, warning := buildInboundEventSubject(aclInboundEvent{Hostname: "*", Route: ":417/on-c", Method: "POST"})
+	assert.Equal("", warning)
+	assert.Equal("{{plane}}.safe.417.*.*.*.POST.on-c", subject)
 }

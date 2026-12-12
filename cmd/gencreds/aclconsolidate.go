@@ -92,7 +92,7 @@ func subsumes(a, b string) bool {
 		bSeg := bSegs[i]
 		switch {
 		case aSeg == bSeg:
-		case aSeg == "*":
+		case aSeg == "*" && bSeg != ">": // A > spans several segments, where a * spans one
 		default:
 			return false
 		}

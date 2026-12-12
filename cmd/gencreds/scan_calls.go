@@ -16,7 +16,7 @@ limitations under the License.
 
 package main
 
-// Typed-client method-call detection + raw svc.Request detection +
+// Typed-client and hook method-call detection + raw svc.Request detection +
 // downstream resolution.
 
 import (
@@ -24,28 +24,48 @@ import (
 	"go/ast"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 )
 
-// clientCall is one invocation of an endpoint method on a typed
-// downstream client value.
-type clientCall struct {
+// proxyKind is a kind of generated *api proxy whose method calls are scanned.
+type proxyKind struct {
+	types []string // the names of the proxy types
+	ctors []string // the names of their constructors
+}
+
+var (
+	// clientProxies are the proxies that call a downstream microservice's endpoints.
+	clientProxies = proxyKind{
+		types: []string{"Client", "MulticastClient"},
+		ctors: []string{"NewClient", "NewMulticastClient"},
+	}
+	// hookProxies are the proxies that subscribe to another microservice's events.
+	hookProxies = proxyKind{
+		types: []string{"Hook"},
+		ctors: []string{"NewHook"},
+	}
+)
+
+// proxyCall is one invocation of a method named after a feature on a generated
+// *api proxy: an endpoint on a client, or an event on a hook.
+type proxyCall struct {
 	importPath       string // import path of the *api package, resolved in the call's own file
 	method           string // method name
 	hostnameOverride string // "" no ForHost, "*" ForHost(varExpr), literal otherwise
 }
 
-// scanClientCalls walks every non-test .go file at the service root and
-// returns each detected typed-client method call.
-func scanClientCalls(dir string) ([]clientCall, error) {
+// scanProxyCalls walks every non-test .go file at the service root and
+// returns each detected method call on a proxy of the kind.
+func scanProxyCalls(dir string, kind proxyKind) ([]proxyCall, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	var calls []clientCall
+	var calls []proxyCall
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -54,7 +74,7 @@ func scanClientCalls(dir string) ([]clientCall, error) {
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
 			continue
 		}
-		fileCalls, err := scanFileClientCalls(filepath.Join(dir, name))
+		fileCalls, err := scanFileProxyCalls(filepath.Join(dir, name), kind)
 		if err != nil {
 			return nil, err
 		}
@@ -63,9 +83,9 @@ func scanClientCalls(dir string) ([]clientCall, error) {
 	return calls, nil
 }
 
-// scanFileClientCalls parses one .go file and returns its typed-client
-// method calls.
-func scanFileClientCalls(path string) ([]clientCall, error) {
+// scanFileProxyCalls parses one .go file and returns its method calls on
+// proxies of the kind.
+func scanFileProxyCalls(path string, kind proxyKind) ([]proxyCall, error) {
 	f, err := parseFile(path)
 	if err != nil {
 		return nil, err
@@ -74,19 +94,19 @@ func scanFileClientCalls(path string) ([]clientCall, error) {
 	if len(aliasToPath) == 0 {
 		return nil, nil
 	}
-	var calls []clientCall
+	var calls []proxyCall
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil {
 			continue
 		}
-		bindings := collectClientBindings(fn, aliasToPath)
+		bindings := collectProxyBindings(fn, aliasToPath, kind)
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
-			if c, ok := classifyClientCall(call, aliasToPath, bindings); ok {
+			if c, ok := classifyProxyCall(call, aliasToPath, bindings, kind); ok {
 				calls = append(calls, c)
 			}
 			return true
@@ -95,23 +115,17 @@ func scanFileClientCalls(path string) ([]clientCall, error) {
 	return calls, nil
 }
 
-// clientBinding records that a local var holds a typed client of a known
-// *api package.
-type clientBinding struct {
-	alias string
-}
-
-// collectClientBindings tracks every identifier in a function (parameters,
-// named results, local var decls, := assignments) that holds a typed
-// downstream client.
-func collectClientBindings(fn *ast.FuncDecl, aliasToPath map[string]string) map[string]clientBinding {
-	bindings := map[string]clientBinding{}
+// collectProxyBindings maps every identifier in a function (parameters,
+// named results, local var decls, := assignments) that holds a proxy of
+// the kind to the alias of its *api package.
+func collectProxyBindings(fn *ast.FuncDecl, aliasToPath map[string]string, kind proxyKind) map[string]string {
+	bindings := map[string]string{}
 	addTyped := func(fl *ast.FieldList) {
 		if fl == nil {
 			return
 		}
 		for _, field := range fl.List {
-			alias := typedClientAlias(field.Type, aliasToPath)
+			alias := typedProxyAlias(field.Type, aliasToPath, kind)
 			if alias == "" {
 				continue
 			}
@@ -119,7 +133,7 @@ func collectClientBindings(fn *ast.FuncDecl, aliasToPath map[string]string) map[
 				if n.Name == "_" {
 					continue
 				}
-				bindings[n.Name] = clientBinding{alias: alias}
+				bindings[n.Name] = alias
 			}
 		}
 	}
@@ -139,8 +153,8 @@ func collectClientBindings(fn *ast.FuncDecl, aliasToPath map[string]string) map[
 					if !ok || id.Name == "_" {
 						continue
 					}
-					if alias := newClientAlias(s.Rhs[i], aliasToPath); alias != "" {
-						bindings[id.Name] = clientBinding{alias: alias}
+					if alias := newProxyAlias(s.Rhs[i], aliasToPath, kind); alias != "" {
+						bindings[id.Name] = alias
 					}
 				}
 			case *ast.DeclStmt:
@@ -154,13 +168,13 @@ func collectClientBindings(fn *ast.FuncDecl, aliasToPath map[string]string) map[
 						continue
 					}
 					if vs.Type != nil {
-						alias := typedClientAlias(vs.Type, aliasToPath)
+						alias := typedProxyAlias(vs.Type, aliasToPath, kind)
 						if alias != "" {
 							for _, n := range vs.Names {
 								if n.Name == "_" {
 									continue
 								}
-								bindings[n.Name] = clientBinding{alias: alias}
+								bindings[n.Name] = alias
 							}
 						}
 					}
@@ -168,8 +182,8 @@ func collectClientBindings(fn *ast.FuncDecl, aliasToPath map[string]string) map[
 						if i >= len(vs.Values) || n.Name == "_" {
 							continue
 						}
-						if alias := newClientAlias(vs.Values[i], aliasToPath); alias != "" {
-							bindings[n.Name] = clientBinding{alias: alias}
+						if alias := newProxyAlias(vs.Values[i], aliasToPath, kind); alias != "" {
+							bindings[n.Name] = alias
 						}
 					}
 				}
@@ -180,10 +194,9 @@ func collectClientBindings(fn *ast.FuncDecl, aliasToPath map[string]string) map[
 	return bindings
 }
 
-// typedClientAlias returns the *api alias if expr denotes
-// `<alias>.Client` or `<alias>.MulticastClient`. Pointer indirection is
-// transparent.
-func typedClientAlias(expr ast.Expr, aliasToPath map[string]string) string {
+// typedProxyAlias returns the *api alias if expr denotes a type of the
+// kind, such as `<alias>.Client`. Pointer indirection is transparent.
+func typedProxyAlias(expr ast.Expr, aliasToPath map[string]string, kind proxyKind) string {
 	if star, ok := expr.(*ast.StarExpr); ok {
 		expr = star.X
 	}
@@ -191,7 +204,7 @@ func typedClientAlias(expr ast.Expr, aliasToPath map[string]string) string {
 	if !ok {
 		return ""
 	}
-	if sel.Sel.Name != "Client" && sel.Sel.Name != "MulticastClient" {
+	if !slices.Contains(kind.types, sel.Sel.Name) {
 		return ""
 	}
 	id, ok := sel.X.(*ast.Ident)
@@ -204,10 +217,10 @@ func typedClientAlias(expr ast.Expr, aliasToPath map[string]string) string {
 	return id.Name
 }
 
-// newClientAlias inspects an expression and returns the *api alias if it
-// (after stripping chain helpers) is `<alias>.NewClient(...)` /
-// `<alias>.NewMulticastClient(...)`.
-func newClientAlias(e ast.Expr, aliasToPath map[string]string) string {
+// newProxyAlias inspects an expression and returns the *api alias if it
+// (after stripping chain helpers) calls a constructor of the kind, such as
+// `<alias>.NewClient(...)`.
+func newProxyAlias(e ast.Expr, aliasToPath map[string]string, kind proxyKind) string {
 	for {
 		call, ok := e.(*ast.CallExpr)
 		if !ok {
@@ -217,8 +230,8 @@ func newClientAlias(e ast.Expr, aliasToPath map[string]string) string {
 		if !ok {
 			return ""
 		}
-		switch sel.Sel.Name {
-		case "NewClient", "NewMulticastClient":
+		switch {
+		case slices.Contains(kind.ctors, sel.Sel.Name):
 			id, ok := sel.X.(*ast.Ident)
 			if !ok {
 				return ""
@@ -227,7 +240,7 @@ func newClientAlias(e ast.Expr, aliasToPath map[string]string) string {
 				return ""
 			}
 			return id.Name
-		case "ForHost", "WithOptions":
+		case sel.Sel.Name == "ForHost" || sel.Sel.Name == "WithOptions":
 			e = sel.X
 			continue
 		default:
@@ -236,18 +249,18 @@ func newClientAlias(e ast.Expr, aliasToPath map[string]string) string {
 	}
 }
 
-// classifyClientCall checks whether a call is an endpoint method
-// invocation on a typed downstream client. Returns the (importPath,
-// method, hostnameOverride) triple.
-func classifyClientCall(call *ast.CallExpr, aliasToPath map[string]string, bindings map[string]clientBinding) (clientCall, bool) {
+// classifyProxyCall checks whether a call is a method invocation on a
+// proxy of the kind, other than one of its chain helpers. Returns the
+// (importPath, method, hostnameOverride) triple.
+func classifyProxyCall(call *ast.CallExpr, aliasToPath map[string]string, bindings map[string]string, kind proxyKind) (proxyCall, bool) {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
-		return clientCall{}, false
+		return proxyCall{}, false
 	}
 	method := sel.Sel.Name
 	switch method {
 	case "ForHost", "WithOptions", "NewClient", "NewMulticastClient", "NewHook", "NewMulticastTrigger":
-		return clientCall{}, false
+		return proxyCall{}, false
 	}
 	override := ""
 	expr := sel.X
@@ -256,38 +269,38 @@ func classifyClientCall(call *ast.CallExpr, aliasToPath map[string]string, bindi
 		case *ast.CallExpr:
 			inner, ok := x.Fun.(*ast.SelectorExpr)
 			if !ok {
-				return clientCall{}, false
+				return proxyCall{}, false
 			}
-			switch inner.Sel.Name {
-			case "NewClient", "NewMulticastClient":
+			switch {
+			case slices.Contains(kind.ctors, inner.Sel.Name):
 				id, ok := inner.X.(*ast.Ident)
 				if !ok {
-					return clientCall{}, false
+					return proxyCall{}, false
 				}
 				if _, known := aliasToPath[id.Name]; !known {
-					return clientCall{}, false
+					return proxyCall{}, false
 				}
-				return clientCall{importPath: aliasToPath[id.Name], method: method, hostnameOverride: override}, true
-			case "ForHost":
+				return proxyCall{importPath: aliasToPath[id.Name], method: method, hostnameOverride: override}, true
+			case inner.Sel.Name == "ForHost":
 				if override == "" {
 					override = forHostValue(x)
 				}
 				expr = inner.X
 				continue
-			case "WithOptions":
+			case inner.Sel.Name == "WithOptions":
 				expr = inner.X
 				continue
 			default:
-				return clientCall{}, false
+				return proxyCall{}, false
 			}
 		case *ast.Ident:
-			b, ok := bindings[x.Name]
+			alias, ok := bindings[x.Name]
 			if !ok {
-				return clientCall{}, false
+				return proxyCall{}, false
 			}
-			return clientCall{importPath: aliasToPath[b.alias], method: method, hostnameOverride: override}, true
+			return proxyCall{importPath: aliasToPath[alias], method: method, hostnameOverride: override}, true
 		default:
-			return clientCall{}, false
+			return proxyCall{}, false
 		}
 	}
 }
@@ -534,9 +547,9 @@ func parseInternalURL(s string) (host, port, path string, ok bool) {
 // of its target's *api package; raw requests bucket by URL host. resolver
 // may be nil; when non-nil it memoizes cross-service package lookups and
 // short-circuits in-module paths past `go list`.
-func resolveDownstream(calls []clientCall, raws []rawRequest, listDir string, resolver *pkgresolver.Resolver) ([]aclDownstream, error) {
+func resolveDownstream(calls []proxyCall, raws []rawRequest, listDir string, resolver *pkgresolver.Resolver) ([]aclDownstream, error) {
 	// Group typed-client calls by the *api package each one's file imports.
-	byPath := map[string][]clientCall{}
+	byPath := map[string][]proxyCall{}
 	for _, c := range calls {
 		byPath[c.importPath] = append(byPath[c.importPath], c)
 	}
