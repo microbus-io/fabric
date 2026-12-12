@@ -87,6 +87,9 @@ func signService(s service, accountKP nkeys.KeyPair, cfg config, resolver *pkgre
 	if err != nil {
 		return nil, fmt.Errorf("build rules: %w", err)
 	}
+	for _, w := range in.Warnings {
+		fmt.Fprintf(os.Stderr, "gencreds: warning: %s: %s\n", s.Hostname, w)
+	}
 	for _, w := range warnings {
 		fmt.Fprintf(os.Stderr, "gencreds: warning: %s: %s; no rule granted\n", s.Hostname, w)
 	}

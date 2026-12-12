@@ -49,8 +49,7 @@ token carry named string types, which their getters return and their setters tak
 files as the configurator does (29). A config file's `Name: ""` sets an empty value rather than removing the entry, and
 a validation rule may be prefixed with `optional` (30). A few smaller changes to the API need an edit where a project
 uses them (31), and an api package without a microservice beside it is no longer generated on its own (32). In tests, an
-`Executor` runs a workflow without a workflow runner (33). A client, hook or trigger is called in the expression that
-creates it, which `gencreds` requires (34).
+`Executor` runs a workflow without a workflow runner (33).
 
 ### Before Step 1: Check for Uncommitted Changes
 
@@ -1245,40 +1244,3 @@ If nothing prints, there is nothing to do. At each match:
   workflow, and now apply, so remove any that a test set there to no effect.
 - **A `WorkflowRunner` of the project's own**, such as a fake: mock the foreman with `foreman.NewMock()` and its
   `MockRun`, or the workflow with the `Mock<Workflow>` method of its microservice's mock.
-
-### 34. Call Each Client in the Expression That Creates It (Grep-Guided)
-
-`gencreds` now refuses to sign a microservice that keeps a client, hook or trigger in a variable or a struct field, or
-passes it to a function. It could not tell which hostname such a client calls, or missed it, and the broker denied its
-calls. Find the kept ones, tests aside:
-
-```bash
-find . \( -path ./vendor -o -path ./.claude \) -prune -o -name '*.go' -print \
-  | grep -vE '(_test|/client|/clientext|/mock)\.go$' \
-  | xargs -r grep -HnE \
-    '\.New(Client|MulticastClient|Hook|MulticastTrigger)\([A-Za-z_.]+\)(\.(ForHost|WithOptions)\([^()]*(\([^()]*\))?[^()]*\))*[),]*$|\w+api\.(Client|MulticastClient|Hook|MulticastTrigger)\b' \
-  | grep -vE '^[^:]+:[0-9]+:\s*(_ |//)'
-```
-
-A match on a type that is not of a microservice's api package is unrelated: leave it. At each other match, create the
-client at each call in place of the variable, field or parameter:
-
-```go
-// Before
-client := foremanapi.NewClient(svc)
-flowKey, err := client.Create(ctx, myworkflowapi.MyWorkflow.URL(), in, nil)
-outcome, err := client.Await(ctx, flowKey)
-
-// After
-flowKey, err := foremanapi.NewClient(svc).Create(ctx, myworkflowapi.MyWorkflow.URL(), in, nil)
-outcome, err := foremanapi.NewClient(svc).Await(ctx, flowKey)
-```
-
-- **A client with a `ForHost` or `WithOptions`**: repeat them at each call. Where the hostname is a parameter, pass the
-  hostname to the function rather than the client.
-- **A client passed to a function**: drop the parameter and create the client in the function from `svc`, making the
-  function a method of `Service` or giving it `svc` if it has none.
-- **A client stored in a field**: delete the field.
-
-Tell the user to sign the credentials of the microservices again with `gencreds`: those changed here may have lacked a
-permission.

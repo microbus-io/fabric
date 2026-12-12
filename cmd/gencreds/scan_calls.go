@@ -24,8 +24,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,13 +54,14 @@ func isProxyConstructor(name string) bool {
 }
 
 // scanProxyCalls walks every non-test .go file at the service root and
-// returns each proxy it creates.
-func scanProxyCalls(dir string) ([]proxyCall, error) {
+// returns each proxy it creates. looseForHost tells that the code also
+// calls ForHost on something other than a proxy it creates in the same
+// expression, such as a client held in a variable.
+func scanProxyCalls(dir string) (calls []proxyCall, looseForHost bool, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var calls []proxyCall
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -67,35 +70,41 @@ func scanProxyCalls(dir string) ([]proxyCall, error) {
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
 			continue
 		}
-		fileCalls, err := scanFileProxyCalls(filepath.Join(dir, name))
+		fileCalls, fileLoose, err := scanFileProxyCalls(filepath.Join(dir, name))
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		calls = append(calls, fileCalls...)
+		looseForHost = looseForHost || fileLoose
 	}
-	return calls, nil
+	return calls, looseForHost, nil
 }
 
-// scanFileProxyCalls parses one .go file and returns the proxies it creates.
-func scanFileProxyCalls(path string) ([]proxyCall, error) {
+// scanFileProxyCalls does the work of scanProxyCalls on one .go file.
+func scanFileProxyCalls(path string) (calls []proxyCall, looseForHost bool, err error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	aliasToPath := importAliases(f)
-	if len(aliasToPath) == 0 {
-		return nil, nil
-	}
-	var calls []proxyCall
-	called := map[*ast.CallExpr]bool{} // The constructor calls whose proxy a chain calls a method on
+	called := map[*ast.CallExpr]bool{}     // The constructor calls whose proxy a chain calls a method on
+	keptHost := map[*ast.CallExpr]string{} // The ForHost of the chain that starts at a constructor call
 	ast.Inspect(f, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name == "ForHost" || sel.Sel.Name == "WithOptions" {
+		if !ok || sel.Sel.Name == "WithOptions" {
+			return true
+		}
+		if sel.Sel.Name == "ForHost" {
+			root, hostnameOverride := proxyRoot(call, aliasToPath)
+			looseForHost = looseForHost || root == nil
+			if _, ok := keptHost[root]; !ok {
+				keptHost[root] = hostnameOverride // The last one applies, which the walk reaches first
+			}
 			return true
 		}
 		// The walk reaches a chain before the constructor call at its root
@@ -103,6 +112,7 @@ func scanFileProxyCalls(path string) ([]proxyCall, error) {
 		method := sel.Sel.Name
 		if root == nil {
 			root, _ = proxyRoot(call, aliasToPath)
+			hostnameOverride = keptHost[root]
 			method = ""
 			if root == nil || called[root] {
 				return true
@@ -120,7 +130,7 @@ func scanFileProxyCalls(path string) ([]proxyCall, error) {
 		})
 		return true
 	})
-	return calls, nil
+	return calls, looseForHost, nil
 }
 
 // proxyRoot returns the constructor call at the root of an expression that creates a proxy, such as
@@ -153,25 +163,62 @@ func proxyRoot(expr ast.Expr, aliasToPath map[string]string) (root *ast.CallExpr
 	}
 }
 
-// checkProxyCalls returns an error that names each proxy that is not called in the expression that creates it.
-func checkProxyCalls(calls []proxyCall, listDir string, resolver *pkgresolver.Resolver) error {
-	var kept []string
+// expandKeptProxies replaces each client and hook that is not called in the expression that creates it with a call of
+// every feature its package declares, on any host if the code sets the host of a kept one, since what is called on it is
+// out of sight. Endpoints on the trust root port are left out. It returns a warning for each.
+func expandKeptProxies(calls []proxyCall, looseForHost bool, listDir string, resolver *pkgresolver.Resolver) (expanded []proxyCall, warnings []string, err error) {
 	for _, c := range calls {
 		if c.method != "" {
+			expanded = append(expanded, c)
 			continue
+		}
+		if c.constructor == "NewMulticastTrigger" {
+			continue // The microservice's events are granted wherever they are triggered
 		}
 		api, err := loadAPIPackage(c.importPath, listDir, resolver)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		if api != nil {
-			kept = append(kept, c.pos)
+		if api == nil {
+			continue // Another package whose name ends in api may have a constructor of the same name
 		}
+		if looseForHost {
+			c.hostnameOverride = "*"
+		}
+		what := "endpoint"
+		if c.constructor == "NewHook" {
+			what = "event"
+		}
+		host := c.hostnameOverride
+		switch host {
+		case "":
+			host = api.hostname
+		case "*":
+			host = "any hostname"
+		}
+		warning := fmt.Sprintf("%s: granting every %s of %s on %s, because its %s is not called in the expression that creates it",
+			c.pos, what, c.importPath, host, strings.TrimPrefix(c.constructor, "New"))
+		var excluded []string
+		for _, name := range slices.Sorted(maps.Keys(api.defs)) {
+			d := api.defs[name]
+			isEvent := d.Kind == "OutboundEvent"
+			if d.Kind != "Function" && d.Kind != "Web" && !isEvent || isEvent != (c.constructor == "NewHook") {
+				continue
+			}
+			_, port, _, ok := resolveACLRoute(api.hostname, d.Route)
+			if ok && port == "666" {
+				excluded = append(excluded, name)
+				continue
+			}
+			c.method = name
+			expanded = append(expanded, c)
+		}
+		if len(excluded) > 0 {
+			warning += ", except on the trust root port: " + strings.Join(excluded, ", ")
+		}
+		warnings = append(warnings, warning)
 	}
-	if len(kept) > 0 {
-		return fmt.Errorf("call each client, hook and trigger in the expression that creates it, such as otherapi.NewClient(svc).MyEndpoint(ctx), rather than keep it in a variable or a field or pass it to a function, since its permissions are derived from that expression: %s", strings.Join(kept, ", "))
-	}
-	return nil
+	return expanded, warnings, nil
 }
 
 // forHostValue returns the literal string passed to ForHost, or "*" if
@@ -196,14 +243,14 @@ type rawRequest struct {
 }
 
 // scanRawRequests walks every non-test .go file at the service root and
-// returns one entry per svc.Request / svc.Publish call carrying pub.*
-// options.
-func scanRawRequests(dir string) ([]rawRequest, error) {
+// returns the requests that its svc.Request / svc.Publish calls can send.
+// It returns a warning for each call with options that are out of sight,
+// which can send any request.
+func scanRawRequests(dir string) (reqs []rawRequest, warnings []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []rawRequest
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -212,151 +259,291 @@ func scanRawRequests(dir string) ([]rawRequest, error) {
 		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "mock.go" {
 			continue
 		}
-		f, err := parseFile(filepath.Join(dir, name))
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		pubAlias := "pub"
+		for _, imp := range f.Imports {
+			if imp.Name != nil && unquote(imp.Path.Value) == "github.com/microbus-io/fabric/pub" {
+				pubAlias = imp.Name.Name
+			}
 		}
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
 				continue
 			}
-			optsBindings := collectPubOptionsBindings(fn.Body)
+			vars := collectPubOptions(fn, pubAlias)
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
+				if !ok || (sel.Sel.Name != "Request" && sel.Sel.Name != "Publish") || len(call.Args) == 0 {
 					return true
 				}
-				if sel.Sel.Name != "Request" && sel.Sel.Name != "Publish" {
-					return true
+				opts := pubOptions{}
+				for _, arg := range call.Args[1:] {
+					opts.add(arg, vars, pubAlias)
 				}
-				if rc, ok := classifyRawRequest(call, optsBindings); ok {
-					out = append(out, rc)
+				if !opts.seen && !isOwnMethod(sel.X, fn) {
+					return true // A method of another type
+				}
+				reqs = append(reqs, opts.requests()...)
+				if opts.outOfSight {
+					warnings = append(warnings, fmt.Sprintf("%s:%d: granting a request to any URL, except on the trust root port, because the options of the %s are out of sight",
+						name, fset.Position(call.Pos()).Line, sel.Sel.Name))
 				}
 				return true
 			})
 		}
 	}
-	return out, nil
+	return reqs, warnings, nil
 }
 
-// collectPubOptionsBindings finds slice composite-literal assignments of
-// the shape `opts := []pub.Option{...}` and `opts = append(opts, ...)`
-// and returns var name → list of pub.X option calls.
-func collectPubOptionsBindings(body *ast.BlockStmt) map[string][]*ast.CallExpr {
-	out := map[string][]*ast.CallExpr{}
-	ast.Inspect(body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok || len(assign.Lhs) == 0 || len(assign.Rhs) == 0 {
-			return true
+// isOwnMethod reports whether a method selected on expr is of the microservice itself: the receiver of fn, a parameter
+// of fn that takes the microservice, or the connector or intermediate that either embeds.
+func isOwnMethod(expr ast.Expr, fn *ast.FuncDecl) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if ok && (sel.Sel.Name == "Connector" || sel.Sel.Name == "Intermediate") {
+		return isOwnMethod(sel.X, fn)
+	}
+	id, ok := expr.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	fields := slices.Clone(fn.Type.Params.List)
+	if fn.Recv != nil {
+		fields = append(fields, fn.Recv.List...)
+	}
+	for _, field := range fields {
+		named := slices.ContainsFunc(field.Names, func(n *ast.Ident) bool { return n.Name == id.Name })
+		if !named {
+			continue
 		}
-		if len(assign.Lhs) == 1 && len(assign.Rhs) == 1 {
-			id, ok := assign.Lhs[0].(*ast.Ident)
-			if ok && id.Name != "_" {
-				if cl, ok := assign.Rhs[0].(*ast.CompositeLit); ok {
-					if isPubOptionSlice(cl.Type) {
-						for _, elt := range cl.Elts {
-							if ce, ok := elt.(*ast.CallExpr); ok && isPubCall(ce) {
-								out[id.Name] = append(out[id.Name], ce)
-							}
-						}
-						return true
-					}
+		t := field.Type
+		if star, ok := t.(*ast.StarExpr); ok {
+			t = star.X
+		}
+		switch x := t.(type) {
+		case *ast.Ident:
+			return x.Name == "Service" || x.Name == "Intermediate"
+		case *ast.SelectorExpr: // service.Publisher, connector.Connector
+			pkg, ok := x.X.(*ast.Ident)
+			return ok && (pkg.Name == "service" || pkg.Name == "connector")
+		}
+	}
+	return false
+}
+
+// pubOptions is what a list of pub options can set the URL and method of a request to.
+type pubOptions struct {
+	seen       bool     // it is known to be of pub options
+	urls       []string // the literal URLs
+	anyURL     bool     // a URL that is not a literal
+	methods    []string // the literal methods
+	anyMethod  bool     // a method that is not a literal
+	outOfSight bool     // options that the function does not show, which can set anything
+}
+
+// add adds an argument that holds an option, or options to spread.
+func (o *pubOptions) add(arg ast.Expr, vars map[string]*pubOptions, pubAlias string) {
+	switch x := arg.(type) {
+	case *ast.Ident:
+		v := vars[x.Name]
+		if v == nil {
+			o.outOfSight = true
+			return
+		}
+		o.merge(*v)
+		return
+	case *ast.CompositeLit:
+		if isPubOptionType(x.Type, pubAlias) {
+			o.seen = true
+			for _, elt := range x.Elts {
+				o.add(elt, vars, pubAlias)
+			}
+			return
+		}
+	case *ast.CallExpr:
+		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "append" {
+			for _, a := range x.Args {
+				o.add(a, vars, pubAlias)
+			}
+			return
+		}
+		sel, ok := x.Fun.(*ast.SelectorExpr)
+		if !ok {
+			break
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || pkg.Name != pubAlias {
+			break
+		}
+		o.seen = true
+		switch name := sel.Sel.Name; name {
+		case "Method":
+			o.setMethod(stringArg(x, 0))
+		case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD":
+			o.setMethod(name)
+			o.setURL(stringArg(x, 0))
+		case "URL":
+			o.setURL(stringArg(x, 0))
+		case "RelativeURL":
+			o.anyURL = true
+		case "Options":
+			for _, a := range x.Args {
+				o.add(a, vars, pubAlias)
+			}
+		}
+		return
+	}
+	o.outOfSight = true
+}
+
+func (o *pubOptions) setURL(literal string) {
+	_, _, _, ok := parseInternalURL(literal)
+	if ok {
+		o.urls = append(o.urls, literal)
+	} else {
+		o.anyURL = true
+	}
+}
+
+func (o *pubOptions) setMethod(literal string) {
+	if literal != "" {
+		o.methods = append(o.methods, strings.ToUpper(literal))
+	} else {
+		o.anyMethod = true
+	}
+}
+
+// requests returns the requests that the options can make: each URL with each method, or a wildcard for what is not a
+// literal.
+func (o *pubOptions) requests() []rawRequest {
+	urls, methods := o.urls, o.methods
+	if o.anyURL || o.outOfSight || len(urls) == 0 {
+		urls = []string{""}
+	}
+	if o.anyMethod || o.outOfSight || len(methods) == 0 {
+		methods = []string{"*"}
+	}
+	var reqs []rawRequest
+	for _, u := range urls {
+		host, port, path, ok := parseInternalURL(u)
+		if !ok {
+			host, port, path = "*", "*", "*"
+		}
+		for _, m := range methods {
+			reqs = append(reqs, rawRequest{hostname: host, port: port, path: path, method: m})
+		}
+	}
+	return reqs
+}
+
+// collectPubOptions returns what each variable of fn that holds pub options can hold, over all its assignments. A
+// parameter holds options that are out of sight. A variable that is not in the result holds no options that fn shows.
+func collectPubOptions(fn *ast.FuncDecl, pubAlias string) map[string]*pubOptions {
+	vars := map[string]*pubOptions{}
+	of := func(name string) *pubOptions {
+		if vars[name] == nil {
+			vars[name] = &pubOptions{}
+		}
+		return vars[name]
+	}
+	params := func(ft *ast.FuncType) {
+		for _, field := range ft.Params.List {
+			if !isPubOptionType(field.Type, pubAlias) {
+				continue
+			}
+			for _, n := range field.Names {
+				of(n.Name).merge(pubOptions{seen: true, outOfSight: true})
+			}
+		}
+	}
+	assign := func(lhs ast.Expr, rhs ast.Expr) {
+		if ix, ok := lhs.(*ast.IndexExpr); ok {
+			lhs = ix.X
+		}
+		id, ok := lhs.(*ast.Ident)
+		if !ok || id.Name == "_" {
+			return
+		}
+		rhsOpts := pubOptions{}
+		if n, ok := rhs.(*ast.Ident); !ok || n.Name != "nil" {
+			if call, ok := rhs.(*ast.CallExpr); ok {
+				if f, ok := call.Fun.(*ast.Ident); ok && f.Name == "make" {
+					return
 				}
-				if ce, ok := assign.Rhs[0].(*ast.CallExpr); ok {
-					if fnIdent, ok := ce.Fun.(*ast.Ident); ok && fnIdent.Name == "append" {
-						for _, a := range ce.Args[1:] {
-							if pubCe, ok := a.(*ast.CallExpr); ok && isPubCall(pubCe) {
-								out[id.Name] = append(out[id.Name], pubCe)
-							}
-						}
-					}
+			}
+			rhsOpts.add(rhs, vars, pubAlias)
+		}
+		of(id.Name).merge(rhsOpts)
+	}
+	params(fn.Type)
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.FuncLit:
+			params(s.Type)
+		case *ast.ValueSpec:
+			for i, name := range s.Names {
+				if i < len(s.Values) {
+					assign(name, s.Values[i])
+				} else if s.Type != nil && isPubOptionType(s.Type, pubAlias) {
+					of(name.Name).seen = true
 				}
+			}
+		case *ast.AssignStmt:
+			for i, lhs := range s.Lhs {
+				if len(s.Lhs) == len(s.Rhs) {
+					assign(lhs, s.Rhs[i])
+				} else if id, ok := lhs.(*ast.Ident); ok {
+					of(id.Name).outOfSight = true
+				}
+			}
+		case *ast.RangeStmt:
+			if id, ok := s.Value.(*ast.Ident); ok {
+				of(id.Name).outOfSight = true
 			}
 		}
 		return true
 	})
-	return out
+	return vars
 }
 
-func isPubOptionSlice(e ast.Expr) bool {
-	arr, ok := e.(*ast.ArrayType)
-	if !ok {
-		return false
+// merge adds what another list of options can set.
+func (o *pubOptions) merge(other pubOptions) {
+	o.seen = o.seen || other.seen
+	o.anyURL = o.anyURL || other.anyURL
+	o.anyMethod = o.anyMethod || other.anyMethod
+	o.outOfSight = o.outOfSight || other.outOfSight
+	for _, u := range other.urls {
+		if !slices.Contains(o.urls, u) {
+			o.urls = append(o.urls, u)
+		}
 	}
-	sel, ok := arr.Elt.(*ast.SelectorExpr)
-	if !ok {
-		return false
+	for _, m := range other.methods {
+		if !slices.Contains(o.methods, m) {
+			o.methods = append(o.methods, m)
+		}
 	}
-	id, ok := sel.X.(*ast.Ident)
-	return ok && id.Name == "pub" && sel.Sel.Name == "Option"
 }
 
-func isPubCall(ce *ast.CallExpr) bool {
-	sel, ok := ce.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return false
+// isPubOptionType reports whether e is pub.Option, a slice of it, or a variadic parameter of it.
+func isPubOptionType(e ast.Expr, pubAlias string) bool {
+	switch t := e.(type) {
+	case *ast.ArrayType:
+		return isPubOptionType(t.Elt, pubAlias)
+	case *ast.Ellipsis:
+		return isPubOptionType(t.Elt, pubAlias)
+	case *ast.SelectorExpr:
+		id, ok := t.X.(*ast.Ident)
+		return ok && id.Name == pubAlias && t.Sel.Name == "Option"
 	}
-	id, ok := sel.X.(*ast.Ident)
-	return ok && id.Name == "pub"
-}
-
-// classifyRawRequest reads the argument list of a svc.Request/.Publish
-// call and resolves the (hostname, port, path, method) tuple. Inline
-// pub.X(...) options are read directly; spread of a slice variable
-// (`opts...`) folds in the options collected for that variable.
-func classifyRawRequest(call *ast.CallExpr, optsBindings map[string][]*ast.CallExpr) (rawRequest, bool) {
-	rc := rawRequest{hostname: "*", port: "*", path: "*", method: "*"}
-	sawPub := false
-	apply := func(ce *ast.CallExpr) {
-		s, ok := ce.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return
-		}
-		pkg, ok := s.X.(*ast.Ident)
-		if !ok || pkg.Name != "pub" {
-			return
-		}
-		sawPub = true
-		switch s.Sel.Name {
-		case "Method":
-			if v := stringArg(ce, 0); v != "" {
-				rc.method = strings.ToUpper(v)
-			}
-		case "URL":
-			if v := stringArg(ce, 0); v != "" {
-				if h, p, path, ok := parseInternalURL(v); ok {
-					rc.hostname, rc.port, rc.path = h, p, path
-				}
-			}
-		case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
-			rc.method = s.Sel.Name
-			if v := stringArg(ce, 0); v != "" {
-				if h, p, path, ok := parseInternalURL(v); ok {
-					rc.hostname, rc.port, rc.path = h, p, path
-				}
-			}
-		}
-	}
-	for _, arg := range call.Args {
-		if ce, ok := arg.(*ast.CallExpr); ok {
-			apply(ce)
-			continue
-		}
-		if id, ok := arg.(*ast.Ident); ok {
-			for _, ce := range optsBindings[id.Name] {
-				apply(ce)
-			}
-		}
-	}
-	if !sawPub {
-		return rawRequest{}, false
-	}
-	return rc, true
+	return false
 }
 
 // stringArg returns the i-th argument of a call as a Go string literal,

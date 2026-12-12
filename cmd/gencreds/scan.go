@@ -21,10 +21,11 @@ package main
 // every call pattern that produces a NATS PUB or SUB rule:
 //
 //   - Typed-client method calls (`pkgapi.NewClient(svc).Method(...)`),
-//     including ForHost variants. A client, hook or trigger that is not
-//     called in the expression that creates it is an error.
+//     including ForHost variants. A client that is not called in the
+//     expression that creates it is granted every endpoint of its api.
 //   - Raw svc.Request / svc.Publish with `pub.X(...)` options (literal
-//     URL, variable URL, slice composite, append-built).
+//     URL, variable URL, slice composite, append-built). One whose options
+//     are out of sight is granted any URL.
 //   - Inbound event hooks (`pkgapi.NewHook(svc).OnX(...)`).
 //   - Outbound event triggers (declared in *api/client.go as methods
 //     on the MulticastTrigger receiver).
@@ -108,11 +109,11 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	}
 	in.OwnRoutes = ownRoutes
 
-	proxyCalls, err := scanProxyCalls(serviceDir)
+	proxyCalls, looseForHost, err := scanProxyCalls(serviceDir)
 	if err != nil {
 		return aclInput{}, err
 	}
-	err = checkProxyCalls(proxyCalls, fromDir, resolver)
+	proxyCalls, in.Warnings, err = expandKeptProxies(proxyCalls, looseForHost, fromDir, resolver)
 	if err != nil {
 		return aclInput{}, err
 	}
@@ -163,10 +164,11 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	in.InboundEvents = slices.Compact(in.InboundEvents)
 
 	// Typed-client downstream calls.
-	rawReqs, err := scanRawRequests(serviceDir)
+	rawReqs, warnings, err := scanRawRequests(serviceDir)
 	if err != nil {
 		return aclInput{}, err
 	}
+	in.Warnings = append(in.Warnings, warnings...)
 	in.Downstream, err = resolveDownstream(clientCalls, rawReqs, fromDir, resolver)
 	if err != nil {
 		return aclInput{}, err
@@ -204,8 +206,9 @@ func findOwnAPIDir(serviceDir string) (apiDir, alias string, err error) {
 	return "", "", fmt.Errorf("no *api/definition.go subdirectory in %s", serviceDir)
 }
 
-// def is a (Method, Route) pair extracted from a Def literal.
+// def is the kind, Method and Route extracted from a Def literal.
 type def struct {
+	Kind   string // such as "Function"
 	Method string
 	Route  string
 }
@@ -256,7 +259,7 @@ func parseAPIDefinitions(path string) (defs map[string]def, hostname string, err
 				if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "define" {
 					continue
 				}
-				d := def{}
+				d := def{Kind: sel.Sel.Name}
 				for _, elt := range cl.Elts {
 					kv, ok := elt.(*ast.KeyValueExpr)
 					if !ok {

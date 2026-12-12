@@ -19,6 +19,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,8 +86,9 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 `
 	err := os.WriteFile(filepath.Join(dir, "service.go"), []byte(src), 0o644)
 	assert.NoError(err)
-	calls, err := scanProxyCalls(dir)
+	calls, looseForHost, err := scanProxyCalls(dir)
 	assert.NoError(err)
+	assert.False(looseForHost)
 	path := "example.com/app/src/srcapi"
 	assert.Equal([]proxyCall{
 		{importPath: path, constructor: "NewHook", method: "OnA", pos: "service.go:6"},
@@ -100,43 +102,126 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	assert.Equal("{{plane}}.safe.417.*.*.*.POST.on-c", subject)
 }
 
-// TestScanProxyCalls_KeptProxy pins that a client, hook or trigger that is not called in the expression that creates it
-// is refused, with its position.
-func TestScanProxyCalls_KeptProxy(t *testing.T) {
+// scanSnippet returns the rules and the broad-grant warnings of a microservice whose service.go has the given functions.
+// The first line of the functions is line 12.
+func scanSnippet(t *testing.T, functions string) (rules []string, warnings []string) {
+	t.Helper()
 	assert := testarossa.For(t)
-	for _, stmt := range []string{
-		"c := weirdapi.NewClient(svc); c.Plain(ctx)",
-		"c := weirdapi.NewClient(svc).ForHost(host); c.Plain(ctx)",
-		"svc.weird = weirdapi.NewMulticastClient(svc)",
-		"svc.call(weirdapi.NewClient(svc))",
-		"return weirdapi.NewClient(svc)",
-		"plain := weirdapi.NewClient(svc).Plain; plain(ctx)",
-		"hook := weirdapi.NewHook(svc); hook.OnSomething(nil)",
-		"trigger := weirdapi.NewMulticastTrigger(svc); trigger.OnSomething(ctx)",
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"svcapi/definition.go": "package svcapi\n\nconst Hostname = \"svc.example\"\n",
+		"intermediate.go":      "package svc\n",
+		"service.go": "package svc\n\nimport (\n\t\"context\"\n\n\t\"github.com/microbus-io/fabric/pub\"\n" +
+			"\t\"github.com/microbus-io/fabric/service\"\n\n\t\"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi\"\n)\n\n" +
+			functions + "\n",
 	} {
-		dir := t.TempDir()
-		src := "package svc\n\nimport \"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi\"\n\n" +
-			"func (svc *Service) do() {\n\tweirdapi.NewClient(svc).Plain(ctx)\n\t" + stmt + "\n}\n"
-		err := os.WriteFile(filepath.Join(dir, "service.go"), []byte(src), 0o644)
+		path := filepath.Join(dir, name)
+		err := os.MkdirAll(filepath.Dir(path), 0o755)
 		assert.NoError(err)
-		calls, err := scanProxyCalls(dir)
+		err = os.WriteFile(path, []byte(content), 0o644)
 		assert.NoError(err)
-		err = checkProxyCalls(calls, repoPath(t, "cmd/gencreds"), pkgresolver.New(repoPath(t, "cmd/gencreds")))
-		if assert.Error(err, stmt) {
-			assert.True(strings.HasSuffix(err.Error(), ": service.go:7"), err.Error())
+	}
+	repo := repoPath(t, "cmd/gencreds")
+	in, err := scanService(dir, repo, pkgresolver.New(repo))
+	if !assert.NoError(err, functions) {
+		return nil, nil
+	}
+	all, refused, err := buildACLRules(in)
+	assert.NoError(err)
+	assert.Len(refused, 0)
+	for _, r := range subsumptionDedup(all) {
+		if strings.Contains(r.Subject, ".safe.888.") || strings.Contains(r.Subject, ".reply.") || strings.HasSuffix(r.Subject, ".svc_example.>") {
+			continue // Every microservice has these
+		}
+		rules = append(rules, r.Verb+" "+strings.TrimPrefix(r.Subject, "{{plane}}."))
+	}
+	slices.Sort(rules)
+	return rules, in.Warnings
+}
+
+// TestScanService_KeptProxies pins that a client or a hook that is not called in the expression that creates it is
+// granted all that its package declares, apart from the trust root port, with a warning.
+func TestScanService_KeptProxies(t *testing.T) {
+	assert := testarossa.For(t)
+	everyEndpoint := func(host string) (rules []string) {
+		rules, _ = scanSnippet(t, "func (svc *Service) do(ctx context.Context, h string) {\n"+
+			strings.Join([]string{
+				"weirdapi.NewClient(svc)" + host + ".Plain(ctx)", "weirdapi.NewClient(svc)" + host + ".PathArg(ctx, h)",
+				"weirdapi.NewClient(svc)" + host + ".GreedyArg(ctx, h)", "weirdapi.NewClient(svc)" + host + ".PeriodInPath(ctx)",
+				"weirdapi.NewClient(svc)" + host + ".AnyMethod(ctx)", "weirdapi.NewClient(svc)" + host + ".InternalPort(ctx)",
+				"weirdapi.NewClient(svc)" + host + ".SlashHostRoot(ctx)", "weirdapi.NewClient(svc)" + host + ".SlashHostPort(ctx)",
+				"weirdapi.NewClient(svc)" + host + ".SlashHostPathArg(ctx, h)", "weirdapi.NewClient(svc)" + host + ".SpecialHostRoute(ctx)",
+				"weirdapi.NewClient(svc)" + host + ".UpperCasePath(ctx)",
+			}, "\n")+"\n}")
+		return rules
+	}
+	own := everyEndpoint("")
+	assert.Len(own, 10)
+	for _, tc := range []struct {
+		code  string
+		rules []string
+		host  string
+	}{
+		{"func (svc *Service) do(ctx context.Context) { c := weirdapi.NewClient(svc); c.Plain(ctx) }", own, "weird.fixture"},
+		{"func (svc *Service) do(ctx context.Context) { svc.weird = weirdapi.NewMulticastClient(svc) }", own, "weird.fixture"},
+		{"func (svc *Service) do(ctx context.Context) { svc.call(ctx, weirdapi.NewClient(svc)) }", own, "weird.fixture"},
+		{"func (svc *Service) do(ctx context.Context) { f := weirdapi.NewClient(svc).Plain; f(ctx) }", own, "weird.fixture"},
+		{"func (svc *Service) do(ctx context.Context) { c := weirdapi.NewClient(svc).ForHost(\"x.host\"); c.Plain(ctx) }", everyEndpoint(".ForHost(\"x.host\")"), "x.host"},
+		{"func (svc *Service) do(ctx context.Context, h string) { c := weirdapi.NewClient(svc).ForHost(h); c.Plain(ctx) }", everyEndpoint(".ForHost(h)"), "any hostname"},
+		{"func (svc *Service) do(ctx context.Context) { c := weirdapi.NewClient(svc); c.ForHost(\"x.host\").Plain(ctx) }", everyEndpoint(".ForHost(h)"), "any hostname"},
+	} {
+		rules, warnings := scanSnippet(t, tc.code)
+		assert.Equal(tc.rules, rules, tc.code)
+		if assert.Len(warnings, 1, tc.code) {
+			assert.Contains(warnings[0], "service.go:12: granting every endpoint of github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi on "+tc.host+",", tc.code)
+			assert.Contains(warnings[0], "except on the trust root port: TrustRoot", tc.code)
 		}
 	}
 
-	// The constructor of a package that is not a microservice's api is not a proxy
-	dir := t.TempDir()
-	src := "package svc\n\nimport stripeapi \"net/http\"\n\nvar c = stripeapi.NewClient(key)\n"
-	err := os.WriteFile(filepath.Join(dir, "service.go"), []byte(src), 0o644)
-	assert.NoError(err)
-	calls, err := scanProxyCalls(dir)
-	assert.NoError(err)
-	assert.Len(calls, 1)
-	err = checkProxyCalls(calls, repoPath(t, "cmd/gencreds"), pkgresolver.New(repoPath(t, "cmd/gencreds")))
-	assert.NoError(err)
+	// A hook is granted every event, and a trigger needs no grant of its own
+	rules, warnings := scanSnippet(t, "func (svc *Service) do(ctx context.Context) { hook := weirdapi.NewHook(svc); hook.OnSomething(nil) }")
+	assert.Equal([]string{"SUB safe.417.*.weird_fixture.*.POST.on-something"}, rules)
+	assert.Len(warnings, 1)
+	rules, warnings = scanSnippet(t, "func (svc *Service) do(ctx context.Context) { trigger := weirdapi.NewMulticastTrigger(svc); trigger.OnSomething(ctx) }")
+	assert.Len(rules, 0)
+	assert.Len(warnings, 0)
+}
+
+// TestScanService_RawRequests pins what is granted for each way to build the options of a request.
+func TestScanService_RawRequests(t *testing.T) {
+	assert := testarossa.For(t)
+	const a, b = "PUB safe.443.svc_example.a_host.*.GET.x", "PUB safe.444.svc_example.b_host.*.POST.y"
+	const anything = "PUB safe.*.svc_example.*.*.*.>"
+	const fn = "func (svc *Service) do(ctx context.Context, u string, extra ...pub.Option) "
+	for _, tc := range []struct {
+		code     string
+		rules    []string
+		warnings int
+	}{
+		{fn + "{ svc.Request(ctx, pub.GET(\"https://a.host/x\"), pub.Body(u)) }", []string{a}, 0},
+		{fn + "{ svc.Request(ctx, pub.GET(\"https://\" + u)) }", []string{"PUB safe.*.svc_example.*.*.GET.>"}, 0},
+		{fn + "{ svc.Request(ctx, pub.Options(pub.Method(\"GET\"), pub.URL(\"https://a.host/x\"))) }", []string{a}, 0},
+		{fn + "{ var opts []pub.Option; opts = append(opts, pub.GET(\"https://a.host/x\")); svc.Publish(ctx, opts...) }", []string{a}, 0},
+		{fn + "{ opt := pub.GET(\"https://a.host/x\"); svc.Connector.Request(ctx, opt) }", []string{a}, 0},
+		// Each branch can set the URL and the method
+		{fn + "{ opts := []pub.Option{}; if u == \"\" { opts = append(opts, pub.GET(\"https://a.host/x\")) } else { opts = append(opts, pub.POST(\"https://b.host:444/y\")) }; svc.Request(ctx, opts...) }",
+			[]string{a, "PUB safe.443.svc_example.a_host.*.POST.x", "PUB safe.444.svc_example.b_host.*.GET.y", b}, 0},
+		{fn + "{ svc.Request(ctx, pub.GET(\"https://a.host/x\"), pub.RelativeURL(u)) }", []string{"PUB safe.*.svc_example.*.*.GET.>"}, 0},
+		// Options that the function does not show can set anything
+		{fn + "{ svc.Request(ctx, extra...) }", []string{anything}, 1},
+		{fn + "{ svc.Request(ctx, pub.GET(\"https://a.host/x\"), pub.Options(extra...)) }", []string{anything}, 1},
+		{fn + "{ extra = append(extra, pub.GET(\"https://a.host/x\")); svc.Request(ctx, extra...) }", []string{anything}, 1},
+		{fn + "{ svc.Request(ctx, buildOptions(u)...) }", []string{anything}, 1},
+		{fn + "{ opts, err := buildOptions(u); svc.Request(ctx, opts...) }", []string{anything}, 1},
+		{fn + "{ opts := []pub.Option{pub.GET(\"https://a.host/x\")}; opts[0] = other; svc.Request(ctx, opts...) }", []string{anything}, 1},
+		{"func send(ctx context.Context, svc service.Publisher, opts ...pub.Option) { svc.Request(ctx, opts...) }", []string{anything}, 1},
+		// A method of another type is not a request of the microservice
+		{fn + "{ data := []byte(u); svc.nats.Publish(u, data); http.Request(u) }", nil, 0},
+	} {
+		rules, warnings := scanSnippet(t, tc.code)
+		assert.Equal(tc.rules, rules, tc.code)
+		assert.Len(warnings, tc.warnings, tc.code)
+	}
 }
 
 // TestScanService_LookupErrors pins that a call or a hook that cannot be resolved fails the scan, rather than leave its

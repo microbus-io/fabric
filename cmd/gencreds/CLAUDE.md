@@ -134,18 +134,37 @@ claims are read straight from each service's `*api/definition.go` (the
   fails to resolve, a refused `ForHost` literal) is reported on
   stderr when signing, naming the microservice.
 - **Raw `svc.Request` / `svc.Publish`** - inline `pub.X(...)` options,
-  `[]pub.Option{...}` slice composites, and `append(opts, ...)` builds.
-  Non-literal URLs collapse to wildcard hostname/port/path.
+  `[]pub.Option{...}` slice composites, `append(opts, ...)` builds and
+  `pub.Options(...)`. Non-literal URLs collapse to wildcard
+  hostname/port/path.
 
-A client, hook or trigger must be called in the expression that creates
-it (`checkProxyCalls`). One kept in a variable or a field, or passed to a
-function, is an error that names its file and line. Do not follow it
-through the code instead. Its calls are then often out of sight of the
-constructor and of its `ForHost`, and a scan that misses a form grants
-nothing, or the wrong host, which shows only as a denied call in
-production. The check looks for a constructor whose result is not called
-at once, so it needs no list of the ways to keep one. Options may come
-from anywhere, since `pub.Confine` keeps them from moving a request.
+### What is out of sight is granted broadly
+
+gencreds grants exactly what it sees a call do. What it cannot see, it
+grants broadly, with a warning on stderr that names the file and line
+(`aclInput.Warnings`). It does not refuse the code, whose style is the
+project's own, and it does not leave the rule out, which shows only as a
+denied call in production.
+
+- **A client or hook that is not called in the expression that creates
+  it**, such as one kept in a variable or a field or passed to a function,
+  is granted every endpoint or event that its package declares
+  (`expandKeptProxies`). If the code calls `ForHost` on anything but a
+  constructor's result, every kept one is granted any host. Do not follow
+  a client through the code to narrow this: the scan looks for a
+  constructor whose result is not called at once, so it needs no list of
+  the ways to keep one, and cannot miss a way.
+- **Endpoints on `:666` are left out of the broad grant**, and the warning
+  names them. A kept client of a token service must not turn into the
+  right to mint: a trust-root call is granted only where it is in sight.
+- **Options of a raw request that the function does not show**, such as a
+  parameter or the result of another function, can set any URL and method,
+  so the request is granted any URL of the `safe` tier (`pubOptions`).
+  Options that a variable collects over several branches are granted every
+  literal URL with every literal method among them.
+
+The options of a typed client may come from anywhere, since `pub.Confine`
+keeps them from moving a request.
 
 Import aliases are scoped to a file, so each typed-client call carries
 the import path resolved in its own file rather than its alias. Go lets

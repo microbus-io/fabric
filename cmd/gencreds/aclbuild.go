@@ -45,6 +45,7 @@ type aclInput struct {
 	OutboundEvents []aclEventDef     // events this service triggers
 	InboundEvents  []aclInboundEvent // events this service hooks
 	OwnRoutes      []aclOwnRoute     // webs + functions + tasks + workflows
+	Warnings       []string          // what is granted broadly, and why
 }
 
 // aclDownstream is one downstream service with the per-call endpoints
