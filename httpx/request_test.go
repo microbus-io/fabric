@@ -337,3 +337,67 @@ func TestHttpx_FragRequestContentLengthFraming(t *testing.T) {
 		}
 	}
 }
+
+func TestHttpx_RequestBodyResentOnRedirect(t *testing.T) {
+	t.Parallel()
+
+	// The first request is redirected with its method and body
+	newClient := func(received *[]string) *http.Client {
+		return &http.Client{
+			Transport: redirectOnce(func(r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				*received = append(*received, string(body))
+			}),
+		}
+	}
+	t.Run("new", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, body := range []any{"hello", []byte("hello"), strings.NewReader("hello")} {
+			r, err := NewRequest(http.MethodPost, "https://example.com/", body)
+			if !assert.NoError(err) {
+				continue
+			}
+			var received []string
+			res, err := newClient(&received).Do(r)
+			if assert.NoError(err) {
+				assert.Equal(http.StatusOK, res.StatusCode)
+				assert.Equal([]string{"hello", "hello"}, received)
+			}
+		}
+	})
+	t.Run("replaced", func(t *testing.T) {
+		assert := testarossa.For(t)
+		r, err := http.NewRequest(http.MethodPost, "https://example.com/", strings.NewReader("old"))
+		if !assert.NoError(err) {
+			return
+		}
+		err = SetRequestBody(r, "new")
+		if !assert.NoError(err) {
+			return
+		}
+		var received []string
+		_, err = newClient(&received).Do(r)
+		if assert.NoError(err) {
+			assert.Equal([]string{"new", "new"}, received)
+		}
+	})
+}
+
+// redirectOnce is a transport that answers each request with a 307 until it is redirected. It is called with every
+// request.
+type redirectOnce func(r *http.Request)
+
+func (f redirectOnce) RoundTrip(r *http.Request) (*http.Response, error) {
+	f(r)
+	res := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       http.NoBody,
+		Request:    r,
+	}
+	if r.URL.Path != "/redirected" {
+		res.StatusCode = http.StatusTemporaryRedirect
+		res.Header.Set("Location", "/redirected")
+	}
+	return res, nil
+}

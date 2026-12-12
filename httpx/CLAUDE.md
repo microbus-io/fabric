@@ -419,6 +419,11 @@ of silently rewriting the declared size or double-counting `arrived` (which woul
 genuinely missing). `DefragResponse.Add` enforces the same. A rejection is the connector's cue to tombstone the whole
 transfer.
 
+### `SetRequestBody` sets `GetBody`
+
+Go's HTTP client calls `GetBody` to send the body again when a 307 or a 308 redirects the request. Replacing the body
+without it would resend the old one, and a request that never had it would get the redirect as its response.
+
 ### `SetRequestBody` closes the reader it reads, the reassemblers close nothing
 
 `SetRequestBody` reads an `io.Reader` body to its end and closes it if it is an `io.Closer`, whether or not the read

@@ -35,7 +35,8 @@ import (
 // A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
 // [url.Values] and [QArgs] are serialized as form data.
 // All other types are serialized as JSON.
-// The Content-Type Content-Length headers will be set to match the body if they can be determined and unless already set.
+// The Content-Type header is set to match the body unless already set, and the Content-Length header to its length.
+// GetBody is set too, so that an HTTP client can send the body again when it follows a redirect.
 func SetRequestBody(r *http.Request, body any) error {
 	if utils.IsNil(body) {
 		return nil
@@ -55,8 +56,9 @@ func SetRequestBody(r *http.Request, body any) error {
 			return errors.Trace(err)
 		}
 		return SetRequestBody(r, b)
+	case string:
+		return SetRequestBody(r, []byte(v))
 	case []byte:
-		r.Body = NewBodyReader(v)
 		if !hasContentType {
 			detected := ""
 			if len(v) >= 2 && v[0] == '{' && v[len(v)-1] == '}' {
@@ -76,61 +78,38 @@ func SetRequestBody(r *http.Request, body any) error {
 			}
 			r.Header.Set("Content-Type", detected)
 		}
-		r.Header.Set("Content-Length", strconv.Itoa(len(v)))
-		r.ContentLength = int64(len(v))
-	case string:
-		b := []byte(v)
-		r.Body = NewBodyReader(b)
-		if !hasContentType {
-			detected := ""
-			if len(b) >= 2 && b[0] == '{' && b[len(b)-1] == '}' {
-				err := json.Unmarshal(b, &map[string]any{})
-				if err == nil {
-					detected = "application/json"
-				}
-			}
-			if len(b) >= 2 && b[0] == '[' && b[len(b)-1] == ']' {
-				err := json.Unmarshal(b, &[]any{})
-				if err == nil {
-					detected = "application/json"
-				}
-			}
-			if detected == "" {
-				detected = http.DetectContentType(b)
-			}
-			r.Header.Set("Content-Type", detected)
-		}
-		r.Header.Set("Content-Length", strconv.Itoa(len(b)))
-		r.ContentLength = int64(len(b))
+		setBufferedBody(r, v)
 	case url.Values:
-		b := []byte(v.Encode())
-		r.Body = NewBodyReader(b)
 		if !hasContentType {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
-		r.Header.Set("Content-Length", strconv.Itoa(len(b)))
-		r.ContentLength = int64(len(b))
+		setBufferedBody(r, []byte(v.Encode()))
 	case QArgs:
-		b := []byte(v.Encode())
-		r.Body = NewBodyReader(b)
 		if !hasContentType {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
-		r.Header.Set("Content-Length", strconv.Itoa(len(b)))
-		r.ContentLength = int64(len(b))
+		setBufferedBody(r, []byte(v.Encode()))
 	default:
 		j, err := json.Marshal(body)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		r.Body = NewBodyReader(j)
 		if !hasContentType {
 			r.Header.Set("Content-Type", "application/json")
 		}
-		r.Header.Set("Content-Length", strconv.Itoa(len(j)))
-		r.ContentLength = int64(len(j))
+		setBufferedBody(r, j)
 	}
 	return nil
+}
+
+// setBufferedBody sets the body of the request to the bytes, with the fields that describe it.
+func setBufferedBody(r *http.Request, b []byte) {
+	r.Body = NewBodyReader(b)
+	r.GetBody = func() (io.ReadCloser, error) {
+		return NewBodyReader(b), nil
+	}
+	r.Header.Set("Content-Length", strconv.Itoa(len(b)))
+	r.ContentLength = int64(len(b))
 }
 
 // NewRequestWithContext returns a new [http.Request] given a method, URL, and optional body.
