@@ -35,7 +35,7 @@ Usage:
 	u := "https://example.com/path?"+QArgs{
 		"hello": "World",
 		"number": 6,
-		"id", key
+		"id": key,
 	}.Encode()
 */
 type QArgs map[string]any

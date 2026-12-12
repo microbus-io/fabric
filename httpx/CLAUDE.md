@@ -4,10 +4,11 @@
 
 `httpx.ValidateHostname` is the single source of truth for what a canonical Microbus identity hostname looks like:
 lowercase letters, digits, dots, and hyphens only (`^[a-z0-9-]+(\.[a-z0-9-]+)*$`), length at most 252, no leading or
-trailing dot, no consecutive dots, no `id-`, `loc-` or `ext-` first segment, not equal to `all`, no `.all` suffix.
-Callers are responsible for normalization - the validator does not trim or lowercase, and errors on non-canonical input.
+trailing dot, no consecutive dots, no `id-`, `loc-` or `ext-` first segment, not equal to `all` or `null`, no `.all`
+suffix. Callers are responsible for normalization - the validator does not trim or lowercase, and errors on
+non-canonical input.
 
-The strict rules exist to keep the wire format unambiguous:
+All but one of the strict rules exist to keep the wire format unambiguous:
 
 - **No underscore.** `_` is reserved as the flat-form encoding of `.` inside NATS subject segments (see
   `connector/CLAUDE.md`'s "Subject encoding" section). Allowing `_` in identity hostnames would silently collide on
@@ -19,6 +20,7 @@ The strict rules exist to keep the wire format unambiguous:
   while a later segment may use them.
 - **No `all` or `*.all`.** `all` is the broadcast hostname used by the control plane; `<id>.all` is how broadcast
   addressing routes to a specific instance.
+- **No `null`.** This one is for config files, where YAML reads such a key as null (see `cfg/CLAUDE.md`).
 - **Lowercase only.** Keeps the canonical identity form unambiguous. The framework already lowercases hostnames in
   subject construction, so accepting mixed case at registration time would just delay the normalization to a
   less-obvious place.
@@ -29,8 +31,9 @@ Higher-level packages (notably `sub` for subscription route hostnames) sometimes
 they handle that with their own preprocessing on top of this validator. See `sub/CLAUDE.md` for how subscription routes
 wrap a translation step around the strict check.
 
-The HTTP ingress proxy, by contrast, performs no hostname validation at all - it lowercases the host segment of an
-incoming URL and lets `Publish` fail naturally when an unrecognized hostname produces no responders.
+The HTTP ingress proxy, by contrast, does not validate the internal hostname in the path of an external URL - it
+lowercases it and lets `Publish` fail naturally when an unrecognized hostname produces no responders. The external
+`Host` is another matter, which the ingress checks against its `AllowedHosts` config.
 
 ### Three magic field names drive reflection-based payload routing
 
@@ -76,8 +79,8 @@ because the framework needs to:
 
 `Close()` is a no-op - there's nothing to close, but the type satisfies `io.ReadCloser` for `http.Request.Body` /
 `http.Response.Body`. The connector substitutes `BodyReader` into incoming requests when it has a buffered body to give
-them; user handlers can therefore depend on `Reset()` working on inbound requests but should not depend on it on
-arbitrary `io.ReadCloser` bodies.
+them. Handlers should not depend on it: the body of a request that arrived in fragments reads from one fragment after
+the other and cannot be rewound, and a request without a body may carry `http.NoBody`.
 
 The bytes behind `Bytes()` are shared, and read-only by contract. The short-circuit transport hands a single
 in-process recipient the sender's own `*http.Request`, so its `BodyReader` wraps the caller's bytes, which
