@@ -126,12 +126,13 @@ joins its peers during `OnStartup`, and they stay on the bus through `OnShutdown
 
 ### No request matches two subscriptions of a connector
 
-`Subscribe` refuses a route that overlaps with that of another subscription of the connector (`overlappedSub`). In
-one queue, the transport gives such a request to either subscription at random rather than to the more specific one, so
-`/orders/search` would often run the handler of `/orders/{id}`. In different queues or none, both handlers run and the
-connector replies twice, while a caller takes one reply from each connector ID: a multicast completes when every
-responder that acked has replied, and drops a second reply. The fragments of a request are also addressed to a
-connector, and not to one of its subscriptions, so both would take them.
+`Subscribe` refuses a route that overlaps with that of another subscription of the connector (`checkSubOverlap`), and
+`SetHostname` a hostname that makes two of them overlap. In one queue, the transport gives such a request to either
+subscription at random rather than to the more specific one, so `/orders/search` would often run the handler of
+`/orders/{id}`. In different queues or none, both handlers run and the connector replies twice, while a caller takes one
+reply from each connector ID: a multicast completes when every responder that acked has replied, and drops a second
+reply. The fragments of a request are also addressed to a connector, and not to one of its subscriptions, so both would
+take them.
 
 The rule admits no exception for a port or a queue. A `:0/{path...}` route overlaps with the built-in `:888` endpoints
 and is refused for it. Overlaps among connectors are unaffected, such as of two versions of a microservice during a
@@ -532,8 +533,8 @@ to find the longest common prefix between the caller's locality and the responde
 `localResponder` LRU keyed by canonical URL (sans query). Subsequent unicasts wrap the cached prefix in slot form and
 inject it as a single hostname segment before publishing (e.g. `https://example.com/foo` becomes
 `https://loc-us-west.example.com/foo`). If a locality-prefixed request times out waiting for an ack (the slot has no
-responders), `Publish` falls back to the original URL once, within what is left of the request's timeout, and clears the
-cache entry. Over a few requests the publisher converges on the most specific slot whose subscribers actually answer.
+responders), `Publish` falls back to the original URL once, within what is left of the request's time budget, and clears
+the cache entry. Over a few requests the publisher converges on the most specific slot whose subscribers actually answer.
 
 Only an ack timeout of the request itself triggers the fallback. A `404` returned by a handler is the handler's
 answer, and retrying it would run the handler a second time, repeating whatever it did. `Publish` recognizes the ack
@@ -753,10 +754,11 @@ its time budget.
 
 A request that is still arriving when its subscription goes off the bus cannot arrive in full, since its other fragments
 are addressed to that subscription. Its sender was acked and would wait out its whole time budget, so
-`rejectPartialRequests` drops the transfer and answers with a `503` wherever a subscription is taken off. The handler
-never runs, so the request is safe to send again. A first fragment that the transport dispatched before that and that
-arrives after it is rejected by `onRequest`. The drains do not wait for such requests instead: the subscription would
-have to stay on the bus for them, and a large body can take longer to arrive than a shutdown has.
+`rejectPartialRequests` drops the transfer and answers with a `503` wherever a subscription is taken off. It drops those
+of the activation that ended, since the subscription can be activated again by then. The handler never runs, so the
+request is safe to send again. A first fragment that the transport dispatched before that and that arrives after it is
+rejected by `onRequest`. The drains do not wait for such requests instead: the subscription would have to stay on the
+bus for them, and a large body can take longer to arrive than a shutdown has.
 
 Each `defragCache` owns its sweeper goroutine and **runs it lazily** - started on the first admit, self-stopping on the
 first tick that finds the cache empty. The laziness is load-bearing, not tidiness: an always-on per-connector sweeper,

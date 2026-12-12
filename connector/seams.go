@@ -55,6 +55,7 @@ const (
 	checkpointAckTimerFired         = "ackTimerFired"         // makeRequest, when the ack timer fires, after the messages already delivered are handled
 	checkpointBeforeRelease         = "beforeRelease"         // makeRequest, after the request stops awaiting messages, before its registration is released
 	checkpointBeforeStartedUp       = "beforeStartedUp"       // Startup, before the connector is marked started
+	checkpointSubsOff               = "subsOff"               // DeactivateSubscription, after the subscriptions are off, before the requests still arriving are rejected
 	checkpointGoCounted             = "goCounted"             // Go, after it counts the goroutine, before it checks the runtime context
 )
 

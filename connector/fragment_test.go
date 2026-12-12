@@ -309,7 +309,7 @@ func TestConnector_DefragRequest(t *testing.T) {
 	deliver := func(r *http.Request) (*http.Request, error) {
 		index, fragMax := frame.Of(r).Fragment()
 		if fragMax > 1 && index == 1 {
-			con.admitFirstFragment(r, nil)
+			con.admitFirstFragment(r, nil, 0)
 		}
 		return con.defragRequest(r)
 	}
@@ -468,7 +468,7 @@ func TestConnector_DefragSweepExpiresStalledTransfer(t *testing.T) {
 
 	// Admit the first fragment, as onRequest does.
 	r := makeChunk(1, 3, strings.Repeat("1", 1024))
-	assert.True(con.admitFirstFragment(r, nil))
+	assert.True(con.admitFirstFragment(r, nil, 0))
 	_, err := con.defragRequest(r)
 	assert.NoError(err)
 	assert.Equal(1, con.requestDefrags.len())

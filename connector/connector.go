@@ -200,11 +200,9 @@ func (c *Connector) ID() string {
 	return c.id
 }
 
-// SetHostname sets the hostname of the microservice.
-// The hostname must be a canonical Microbus identity per [httpx.ValidateHostname]:
-// lowercase letters, digits, dots, and hyphens; no underscores, no "id-" or "loc-"
-// first segment, not "all" or "*.all", no leading/trailing whitespace.
-// For example, this.is.a.valid.host-name.123.local
+// SetHostname sets the hostname of the microservice, such as my.service.example, which must be valid per
+// [httpx.ValidateHostname]. It must be called before the microservice starts. The relative routes of the subscriptions
+// made so far move to the new hostname, and it returns an error if one of them then overlaps with another.
 func (c *Connector) SetHostname(hostname string) error {
 	if !c.isPhase(notStarted) {
 		return c.captureInitErr(errors.New("already started"))
@@ -218,6 +216,12 @@ func (c *Connector) SetHostname(hostname string) error {
 	defer c.subsLock.Unlock()
 	for _, s := range c.subs.Values() {
 		err := s.RefreshHostname(hostname)
+		if err != nil {
+			return c.captureInitErr(errors.Trace(err))
+		}
+	}
+	for _, s := range c.subs.Values() {
+		err := c.checkSubOverlap(s)
 		if err != nil {
 			return c.captureInitErr(errors.Trace(err))
 		}

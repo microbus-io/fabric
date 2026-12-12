@@ -95,13 +95,10 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 	c.subsLock.Lock()
 	_, loaded := c.subs.Load(name)
 	if !loaded {
-		overlapped := c.overlappedSub(newSub)
-		if overlapped != nil {
+		err = c.checkSubOverlap(newSub)
+		if err != nil {
 			c.subsLock.Unlock()
-			return c.captureInitErr(errors.New("route of subscription '%s' overlaps with that of '%s'", name, overlapped.Name,
-				"route", newSub.Method+" "+newSub.Canonical(),
-				"overlapped", overlapped.Method+" "+overlapped.Canonical(),
-			))
+			return c.captureInitErr(errors.Trace(err))
 		}
 		c.subs.Store(name, newSub)
 	}
@@ -126,16 +123,19 @@ func (c *Connector) Subscribe(name string, handler sub.HTTPHandler, options ...s
 	return nil
 }
 
-// overlappedSub returns a registered subscription that some request matches along with the new one, or nil if there is
-// none. The caller must hold subsLock.
-func (c *Connector) overlappedSub(newSub *sub.Subscription) *sub.Subscription {
+// checkSubOverlap returns an error if some request matches both the subscription and another that is registered. The
+// caller must hold subsLock.
+func (c *Connector) checkSubOverlap(s *sub.Subscription) error {
 	subject := func(s *sub.Subscription) []string {
 		return strings.Split(SubjectOfRequestSub(c.plane, s.Port, s.Host, "", s.Method, s.Path), ".")
 	}
-	newSubject := subject(newSub)
-	for _, s := range c.subs.Values() {
-		if subjectsOverlap(newSubject, subject(s)) {
-			return s
+	sSubject := subject(s)
+	for _, other := range c.subs.Values() {
+		if other != s && subjectsOverlap(sSubject, subject(other)) {
+			return errors.New("route of subscription '%s' overlaps with that of '%s'", s.Name, other.Name,
+				"route", s.Method+" "+s.Canonical(),
+				"overlapped", other.Method+" "+other.Canonical(),
+			)
 		}
 	}
 	return nil
@@ -265,9 +265,10 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 		subs = append(subs, s)
 	}
 	var lastErr error
+	var activations []uint64
 	deactivated := false
 	for _, s := range subs {
-		s.Activation.Store(0) // Drop what is delivered from here on
+		activations = append(activations, s.Activation.Swap(0)) // Drop what is delivered from here on
 		if len(s.Subs) == 0 {
 			continue
 		}
@@ -281,7 +282,8 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 	if deactivated {
 		c.waitForSubCtx(ctx)
 	}
-	c.rejectPartialRequests(subs...)
+	c.seams.Checkpoint(ctx, checkpointSubsOff)
+	c.rejectPartialRequests(activations...)
 	reactivated := func() string {
 		for _, s := range subs {
 			if s.Activation.Load() != 0 {
@@ -335,24 +337,23 @@ func (c *Connector) DeactivateSubscription(ctx context.Context, names ...string)
 func (c *Connector) deactivateLeftoverSubs(ctx context.Context) error {
 	var lastErr error
 	var leftovers []string
-	var subs []*sub.Subscription
+	var activations []uint64
 	c.subsLock.Lock()
 	for _, s := range c.subs.Values() {
 		if len(s.Subs) == 0 {
 			continue
 		}
-		s.Activation.Store(0) // Drop what is delivered from here on
+		activations = append(activations, s.Activation.Swap(0)) // Drop what is delivered from here on
 		err := c.deactivateSub(s)
 		if err != nil {
 			lastErr = errors.Trace(err)
 		}
 		leftovers = append(leftovers, s.Name)
-		subs = append(subs, s)
 	}
 	c.subsLock.Unlock()
 	if len(leftovers) > 0 {
 		c.waitForSubCtx(ctx)
-		c.rejectPartialRequests(subs...)
+		c.rejectPartialRequests(activations...)
 		c.LogWarn(ctx, "Subscriptions left active after OnShutdown",
 			"subs", strings.Join(leftovers, ","),
 		)
@@ -376,7 +377,7 @@ func (c *Connector) Unsubscribe(name string) error {
 	if c.isPhase(startedUp) {
 		c.waitForSub()
 	}
-	c.rejectPartialRequests(s)
+	c.rejectPartialRequests(s.Activation.Load())
 	return errors.Trace(err)
 }
 
@@ -437,7 +438,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 	// Create the reassembly entry synchronously before the ack so fragments 2..N don't race it
 	index, fragmentMax := frame.Of(msg.Request).Fragment()
 	if fragmentMax > 1 && index == 1 {
-		if !c.admitFirstFragment(msg.Request, s) {
+		if !c.admitFirstFragment(msg.Request, s, activation) {
 			// A duplicate first fragment, which a well-behaved sender never emits.
 			// An error would fail the transfer, so tolerate.
 			c.LogWarn(c.Lifetime(), "Duplicate first fragment",
@@ -451,7 +452,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 		c.subsLock.Unlock()
 		if off {
 			// The subscription was taken off while this fragment was on its way, so the others cannot arrive
-			c.rejectPartialRequests(s)
+			c.rejectPartialRequests(activation)
 			return
 		}
 	}
@@ -585,7 +586,7 @@ func (c *Connector) subjectsOfSub(s *sub.Subscription) []string {
 // those it leaves active are taken off by deactivateLeftoverSubs after OnShutdown returns.
 func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 	var lastErr error
-	var deactivated []*sub.Subscription
+	var deactivated []uint64
 	c.subsLock.Lock()
 	c.subsActivated = false
 	for _, s := range c.subs.Values() {
@@ -596,7 +597,7 @@ func (c *Connector) deactivateAutoSubs(ctx context.Context) error {
 		if err != nil {
 			lastErr = errors.Trace(err)
 		}
-		deactivated = append(deactivated, s)
+		deactivated = append(deactivated, s.Activation.Load())
 	}
 	c.subsLock.Unlock()
 	if len(deactivated) > 0 {

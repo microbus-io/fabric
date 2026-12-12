@@ -46,9 +46,12 @@ func (grp group) Startup(ctx context.Context) (started group, err error) {
 		wg.Add(1)
 		go func(s service.Service, delay time.Duration) {
 			defer wg.Done()
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
+			}
 			err := ctx.Err()
 			if err == nil {
-				time.Sleep(delay)
 				err = s.Startup(ctx)
 			}
 			if err != nil {

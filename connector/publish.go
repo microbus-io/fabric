@@ -152,7 +152,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	}
 
 	// Make the request
-	startTime := time.Now()
+	requestDeadline := time.Now().Add(c.requestTimeBudget(ctx, req))
 	queue := c.makeRequest(ctx, req)
 
 	// Locality-aware routing
@@ -171,12 +171,8 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 			lastKnownLocality = ""
 			req.URL = origURL
 			req.Body = retryBody
-			if req.Timeout > 0 {
-				// The first attempt spent part of it
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, startTime.Add(req.Timeout))
-				defer cancel()
-			}
+			ctx, cancel := context.WithDeadline(ctx, requestDeadline) // The first attempt spent part of the time budget
+			defer cancel()
 			queue = c.makeRequest(ctx, req)
 			res, _ = firstResponse(queue).Get()
 		}
@@ -200,6 +196,22 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 
 	// Return the iterator
 	return queue
+}
+
+// requestTimeBudget returns the time that a request may take: its timeout or what remains of the context's deadline,
+// whichever is shorter, or the default if it has neither, up to the maximum.
+func (c *Connector) requestTimeBudget(ctx context.Context, req *pub.Request) time.Duration {
+	budget := req.Timeout
+	deadline, ok := ctx.Deadline()
+	if ok {
+		remaining := time.Until(deadline)
+		if budget <= 0 || remaining < budget {
+			budget = remaining
+		}
+	} else if budget <= 0 {
+		budget = c.defaultTimeBudget
+	}
+	return min(budget, c.maxTimeBudget)
 }
 
 // makeRequest makes an HTTP request over NATS, then awaits and pushes the responses to the output channel.
@@ -236,22 +248,11 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	if len(httpReq.Header.Values("User-Agent")) == 0 {
 		httpReq.Header.Set("User-Agent", "")
 	}
-	var timeout time.Duration
-	deadline, deadlineOK := ctx.Deadline()
-	if deadlineOK {
-		timeout = time.Until(deadline)
-		if timeout <= c.networkRoundtrip {
-			err = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
-			return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
-		}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.networkRoundtrip {
+		err = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
-	if req.Timeout > 0 && (timeout == 0 || req.Timeout < timeout) {
-		timeout = req.Timeout
-	}
-	if timeout <= 0 {
-		timeout = c.defaultTimeBudget
-	}
-	timeout = min(timeout, c.maxTimeBudget)
+	timeout := c.requestTimeBudget(ctx, req)
 	frame.Of(httpReq).SetTimeBudget(timeout)
 
 	// Fragment large requests

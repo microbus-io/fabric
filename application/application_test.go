@@ -358,6 +358,39 @@ func TestApplication_ReportsAllStartupFailures(t *testing.T) {
 	}
 }
 
+// countStartupService counts the calls to Startup whose context was already done.
+type countStartupService struct {
+	*connector.Connector
+	late *atomic.Int32
+}
+
+func (s *countStartupService) Startup(ctx context.Context) error {
+	if ctx.Err() != nil {
+		s.late.Add(1)
+	}
+	return errors.Trace(ctx.Err())
+}
+
+// TestApplication_NoStartupPastDeadline pins that a microservice whose turn comes after the startup's deadline is not
+// started, since it can start only once.
+func TestApplication_NoStartupPastDeadline(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var late atomic.Int32
+	var grp group
+	for range 200 {
+		grp = append(grp, &countStartupService{connector.New("no.startup.past.deadline.application"), &late})
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	t0 := time.Now()
+	_, err := grp.Startup(ctx)
+	assert.Error(err)
+	assert.True(time.Since(t0) < 150*time.Millisecond)
+	assert.True(late.Load() <= 2, "%d late", late.Load()) // The deadline can pass just before the call
+}
+
 func TestApplication_ShutdownContinuesPastFailures(t *testing.T) {
 	// No parallel - Setting envars
 	assert := testarossa.For(t)

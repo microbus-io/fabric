@@ -341,6 +341,18 @@ func TestConnector_SubscribeOverlap(t *testing.T) {
 		assert.Error(con.Subscribe("Two", noop, sub.At("GET", "/x"), sub.Web()))
 	})
 
+	t.Run("renamed_host_onto_another", func(t *testing.T) {
+		assert := testarossa.For(t)
+		con := New("before.onto.subscribe.overlap.connector")
+		assert.NoError(con.Subscribe("Relative", noop, sub.At("GET", "/x"), sub.Web()))
+		assert.NoError(con.Subscribe("Absolute", noop, sub.At("GET", "//after.onto.subscribe.overlap.connector/x"), sub.Web()))
+		err := con.SetHostname("after.onto.subscribe.overlap.connector")
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "overlaps with that of")
+		}
+		assert.Error(con.Startup(ctx))
+	})
+
 	t.Run("while_running", func(t *testing.T) {
 		assert := testarossa.For(t)
 		con := New("while.running.subscribe.overlap.connector")
@@ -2784,6 +2796,70 @@ func TestConnector_PartialRequestOvertaken(t *testing.T) {
 		assert.NotEqual(http.StatusRequestTimeout, errors.StatusCode(err))
 	}
 	assert.Zero(con.requestDefrags.len())
+}
+
+// TestConnector_PartialRequestOfReactivation pins that a deactivation does not reject a request that started to arrive
+// after the subscription was activated again.
+func TestConnector_PartialRequestOfReactivation(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("partial.request.of.reactivation.connector")
+	err := con.Subscribe("Big",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("POST", "big"),
+		sub.Web(),
+		sub.Manual(),
+	)
+	assert.NoError(err)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	err = con.ActivateSubscription("Big")
+	assert.NoError(err)
+	client := New("partial.request.of.reactivation.client")
+	err = client.Startup(ctx)
+	assert.NoError(err)
+	defer client.Shutdown(ctx)
+	client.maxFragmentSize = 1024
+
+	// The deactivation is held up before it rejects the requests still arriving
+	con.seams.Break(checkpointSubsOff)
+	defer con.seams.Resume(checkpointSubsOff)
+	deactivated := make(chan error, 1)
+	go func() {
+		deactivated <- con.DeactivateSubscription(ctx, "Big")
+	}()
+	assert.True(con.seams.WaitTimeout(ctx, checkpointSubsOff, 5*time.Second))
+	err = con.ActivateSubscription("Big")
+	assert.NoError(err)
+
+	// The client is held up before it sends the second fragment
+	client.seams.Break(checkpointAwaitingResponses)
+	defer client.seams.Resume(checkpointAwaitingResponses)
+	called := make(chan error, 1)
+	go func() {
+		_, err := client.Request(ctx,
+			pub.POST("https://partial.request.of.reactivation.connector/big"),
+			pub.Body(bytes.Repeat([]byte("x"), 4096)),
+			pub.Timeout(20*time.Second),
+		)
+		called <- err
+	}()
+	for range 500 {
+		if con.requestDefrags.len() == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	assert.Equal(1, con.requestDefrags.len())
+	con.seams.Resume(checkpointSubsOff)
+	assert.Equal(http.StatusConflict, errors.StatusCode(<-deactivated))
+	client.seams.Resume(checkpointAwaitingResponses)
+	assert.NoError(<-called)
 }
 
 func TestConnector_DeliveryAfterDeactivationIsDropped(t *testing.T) {

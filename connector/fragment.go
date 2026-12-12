@@ -27,16 +27,16 @@ import (
 	"github.com/microbus-io/fabric/sub"
 )
 
-// admitFirstFragment creates the reassembly entry for a multi-fragment request that arrives on a subscription, carrying
-// the lifetime deadline. It returns false if an entry for the key already exists (a duplicate first fragment).
-func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription) (admitted bool) {
+// admitFirstFragment creates the reassembly entry for a multi-fragment request that arrives on an activation of a
+// subscription, carrying the lifetime deadline. It returns false if an entry for the key already exists (a duplicate first fragment).
+func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription, activation uint64) (admitted bool) {
 	fromID := frame.Of(r).FromID()
 	msgID := frame.Of(r).MessageID()
 	key := fromID + "|" + msgID
 	d := httpx.NewDefragRequest()
 	deadline := time.Now().Add(frame.Of(r).TimeBudget())
 	origin := r.Header.Clone() // Handling the fragment changes its headers
-	return c.requestDefrags.admit(key, d, deadline, s, func(err error) {
+	return c.requestDefrags.admit(key, d, deadline, activation, func(err error) {
 		err = c.rejectRequest(&transport.Msg{Request: &http.Request{Header: origin}}, s, err)
 		if err != nil {
 			c.LogError(c.Lifetime(), "Rejecting request", "error", errors.Trace(err))
@@ -44,13 +44,13 @@ func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription) (ad
 	})
 }
 
-// rejectPartialRequests answers the requests that are still arriving in fragments on subscriptions that were taken off
+// rejectPartialRequests answers the requests that are still arriving in fragments on activations that were taken off
 // the bus, since their other fragments cannot arrive. Their senders, which were acked, would otherwise wait out their
 // time budget.
-func (c *Connector) rejectPartialRequests(subs ...*sub.Subscription) {
-	for _, s := range subs {
+func (c *Connector) rejectPartialRequests(activations ...uint64) {
+	for _, activation := range activations {
 		err := errors.New("endpoint went off before the request arrived in full", http.StatusServiceUnavailable)
-		c.requestDefrags.rejectOwned(s, err)
+		c.requestDefrags.rejectActivation(activation, err)
 	}
 }
 
@@ -108,7 +108,7 @@ func (c *Connector) defragResponse(r *http.Response) (integrated *http.Response,
 		d := httpx.NewDefragResponse()
 		deadline := time.Now().Add(c.maxTimeBudget)
 		origin := r.Header.Clone()
-		admitted := c.responseDefrags.admit(key, d, deadline, nil, func(err error) {
+		admitted := c.responseDefrags.admit(key, d, deadline, 0, func(err error) {
 			c.deliverResponseError(origin, err)
 		})
 		if !admitted {

@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/sub"
 )
 
 // defraggable is the shared surface of the two fragment assemblers the connector holds, so one cache and one
@@ -33,10 +32,10 @@ type defraggable interface {
 
 // defragEntry is one in-progress transfer.
 type defragEntry[T defraggable] struct {
-	defragger T
-	deadline  time.Time
-	owner     *sub.Subscription // the subscription that a request arrives on, nil for a response
-	reject    func(err error)   // tells the sender of a request, or the caller awaiting a response, of an error
+	defragger  T
+	deadline   time.Time
+	activation uint64          // the activation of a subscription that a request arrives on, 0 for a response
+	reject     func(err error) // tells the sender of a request, or the caller awaiting a response, of an error
 }
 
 // defragCache holds in-progress fragment reassemblies keyed by fromID|msgID. Entries are created only by
@@ -95,18 +94,18 @@ func (dc *defragCache[T]) len() int {
 
 // admit registers a new transfer under key, carrying the lifetime deadline, and lazily starts the sweeper. It
 // returns false if an entry already exists for the key. reject is called, at most once, if the transfer is dropped
-// before it completes: by the sweeper, by fail, or by rejectOwned if a request's subscription goes off the bus.
-func (dc *defragCache[T]) admit(key string, d T, deadline time.Time, owner *sub.Subscription, reject func(err error)) (admitted bool) {
+// before it completes: by the sweeper, by fail, or by rejectActivation if a request's subscription goes off the bus.
+func (dc *defragCache[T]) admit(key string, d T, deadline time.Time, activation uint64, reject func(err error)) (admitted bool) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	if _, exists := dc.entries[key]; exists {
 		return false
 	}
 	dc.entries[key] = &defragEntry[T]{
-		defragger: d,
-		deadline:  deadline,
-		owner:     owner,
-		reject:    reject,
+		defragger:  d,
+		deadline:   deadline,
+		activation: activation,
+		reject:     reject,
 	}
 	dc.maybeStartSweeperLocked()
 	return true
@@ -181,12 +180,13 @@ func (dc *defragCache[T]) fail(key string, err error) {
 	}
 }
 
-// rejectOwned drops the transfers of the requests that arrive on a subscription, and answers their senders with err.
-func (dc *defragCache[T]) rejectOwned(owner *sub.Subscription, err error) {
+// rejectActivation drops the transfers of the requests that arrive on an activation of a subscription, and answers their
+// senders with err.
+func (dc *defragCache[T]) rejectActivation(activation uint64, err error) {
 	var rejects []func(err error)
 	dc.mu.Lock()
 	for key, entry := range dc.entries {
-		if entry.owner == owner {
+		if entry.activation == activation {
 			rejects = append(rejects, entry.reject)
 			delete(dc.entries, key)
 		}

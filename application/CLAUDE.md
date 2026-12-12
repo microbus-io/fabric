@@ -143,10 +143,12 @@ microservice to two apps and it sees the second app's plane/deployment writes (l
 
 ### Stagger on parallel start/shutdown
 
-Each goroutine in a group is launched with an additional 1ms `time.Sleep` (microservices 0, 1, 2 start at +0ms, +1ms,
+Each goroutine in a group is launched with an additional 1ms of delay (microservices 0, 1, 2 start at +0ms, +1ms,
 +2ms, ...). This is a startup-thunder-mitigation hack: tens of microservices hitting NATS in the same scheduler tick
 produced bursty connect failures in practice. The stagger spreads the load enough to avoid that without meaningfully
 delaying total startup time. Same logic in `Shutdown`, except once the context is done.
+`Startup` checks the context after the delay: a microservice starts only once, so one whose turn comes past the deadline
+is left unstarted.
 
 ### `Remove` does not shut down
 

@@ -2810,10 +2810,22 @@ func TestConnector_LocalityRetryTimeout(t *testing.T) {
 	// No one responds in the cached locality, so the first attempt takes an ack timeout
 	const url = "https://beta.locality.retry.timeout.connector/budget"
 	alpha.ackTimeout = 500 * time.Millisecond
-	alpha.localResponder.Store(url, "us-west-dc2-az1")
-	_, err = alpha.Request(ctx, pub.GET(url), pub.Timeout(5*time.Second))
-	assert.NoError(err)
-	assert.True(budget > 0 && budget <= 4500*time.Millisecond, "budget of %v", budget)
+	alpha.defaultTimeBudget = 6 * time.Second
+	alpha.maxTimeBudget = 7 * time.Second
+	for timeout, available := range map[time.Duration]time.Duration{
+		5 * time.Second: 5 * time.Second,
+		0:               alpha.defaultTimeBudget,
+		time.Minute:     alpha.maxTimeBudget,
+	} {
+		alpha.localResponder.Store(url, "us-west-dc2-az1")
+		options := []pub.Option{pub.GET(url)}
+		if timeout > 0 {
+			options = append(options, pub.Timeout(timeout))
+		}
+		_, err = alpha.Request(ctx, options...)
+		assert.NoError(err)
+		assert.True(budget > 0 && budget <= available-alpha.ackTimeout, "budget of %v for a timeout of %v", budget, timeout)
+	}
 }
 
 func TestConnector_LocalityNoRetryOnHandlerNotFound(t *testing.T) {
