@@ -30,6 +30,7 @@ allowedOrigin decides for a request with an Origin header. It returns the value 
 Access-Control-Allow-Origin, whether the origin is trusted to make credentialed requests, and whether to refuse the
 request with a 403. The literal "*" value allows any origin; it is never credentialed. An empty value that is not
 refused passes the request on with no CORS headers, so browsers allow only same-origin reads of its response.
+The CORS headers replace those that the rest of the chain set. Every response varies by Origin.
 */
 func Cors(
 	allowedOrigin func(r *http.Request, origin string) (allowed string, credentialed bool, refuse bool),
@@ -37,59 +38,59 @@ func Cors(
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
 			// https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
+			w.Header().Add("Vary", "Origin")
 			origin := r.Header.Get("Origin")
-			if origin != "" {
-				allowed, credentialed, refuse := allowedOrigin(r, origin)
-				if refuse {
-					return errors.New("disallowed origin '%s'", origin, http.StatusForbidden)
-				}
-				preflight := r.Method == "OPTIONS" && r.Header.Get("Access-Control-Request-Method") != ""
-				if allowed == "" {
-					if preflight {
-						// A preflight without CORS headers fails in the browser
-						w.WriteHeader(http.StatusNoContent)
-						return nil
-					}
-					return next(w, r) // No trace
-				}
-				// https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers
-				h := w.Header()
-				h.Set("Access-Control-Allow-Origin", allowed)
-				if allowed != "*" {
-					// A reflected origin varies by request; a shared cache must not serve it across origins
-					h.Add("Vary", "Origin")
-				}
-				if credentialed && allowed != "*" {
-					// Credentialed mode: a * is taken literally rather than as a wildcard,
-					// so the preflight's requested method and headers are reflected instead
-					h.Set("Access-Control-Allow-Credentials", "true")
-					if r.Method == "OPTIONS" {
-						reqMethod := r.Header.Get("Access-Control-Request-Method")
-						if reqMethod != "" {
-							h.Set("Access-Control-Allow-Methods", reqMethod)
-							h.Add("Vary", "Access-Control-Request-Method")
-						}
-						reqHeaders := r.Header.Get("Access-Control-Request-Headers")
-						if reqHeaders != "" {
-							h.Set("Access-Control-Allow-Headers", reqHeaders)
-							h.Add("Vary", "Access-Control-Request-Headers")
-						}
-					}
-				} else {
-					// Uncredentialed mode: the browser blocks credentials, and the * values below act
-					// as true wildcards.
-					// Authorization is carved out of the Allow-Headers wildcard by spec and must be named.
-					h.Set("Access-Control-Allow-Methods", "*")
-					h.Set("Access-Control-Allow-Headers", "*, Authorization")
-					h.Set("Access-Control-Expose-Headers", "*")
-				}
-				if preflight {
-					// CORS preflight requests are returned empty
-					w.WriteHeader(http.StatusNoContent)
-					return nil
-				}
+			if origin == "" {
+				return next(w, r) // No trace
 			}
-			return next(w, r) // No trace
+			allowed, credentialed, refuse := allowedOrigin(r, origin)
+			if refuse {
+				return errors.New("disallowed origin '%s'", origin, http.StatusForbidden)
+			}
+			if r.Method == "OPTIONS" && r.Header.Get("Access-Control-Request-Method") != "" {
+				// CORS preflight requests are returned empty. One without CORS headers fails in the browser.
+				setCorsHeaders(w.Header(), r, allowed, credentialed)
+				w.WriteHeader(http.StatusNoContent)
+				return nil
+			}
+			err := next(w, r)
+			setCorsHeaders(w.Header(), r, allowed, credentialed)
+			return err // No trace
 		}
 	}
+}
+
+// setCorsHeaders sets the CORS headers of the response to a request whose origin is allowed, in place of any that the
+// response has. An empty allowed value leaves the response as it is.
+func setCorsHeaders(h http.Header, r *http.Request, allowed string, credentialed bool) {
+	if allowed == "" {
+		return
+	}
+	// https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers
+	h.Set("Access-Control-Allow-Origin", allowed)
+	if credentialed && allowed != "*" {
+		// Credentialed mode: a * is taken literally rather than as a wildcard,
+		// so the preflight's requested method and headers are reflected instead
+		h.Set("Access-Control-Allow-Credentials", "true")
+		if r.Method == "OPTIONS" {
+			reqMethod := r.Header.Get("Access-Control-Request-Method")
+			if reqMethod != "" {
+				h.Set("Access-Control-Allow-Methods", reqMethod)
+				h.Add("Vary", "Access-Control-Request-Method")
+			}
+			reqHeaders := r.Header.Get("Access-Control-Request-Headers")
+			if reqHeaders != "" {
+				h.Set("Access-Control-Allow-Headers", reqHeaders)
+				h.Add("Vary", "Access-Control-Request-Headers")
+			}
+		}
+		return
+	}
+	// Uncredentialed mode: the browser blocks credentials, and the * values below act
+	// as true wildcards.
+	// Authorization is carved out of the Allow-Headers wildcard by spec and must be named.
+	h.Del("Access-Control-Allow-Credentials")
+	h.Set("Access-Control-Allow-Methods", "*")
+	h.Set("Access-Control-Allow-Headers", "*, Authorization")
+	h.Set("Access-Control-Expose-Headers", "*")
 }

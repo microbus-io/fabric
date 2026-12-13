@@ -252,10 +252,20 @@ wildcards (`Allow-Methods: *`, `Allow-Headers: *, Authorization` - the `Authoriz
 wildcard by the Fetch spec and must be named, `Expose-Headers: *`). Credentialed responses cannot use wildcards
 (a `*` is matched literally in credentialed mode), so the preflight's own `Access-Control-Request-Method` and
 `Access-Control-Request-Headers` are reflected instead - safe because the origin gate has already passed and the
-connector enforces methods and `requiredClaims` downstream. Every reflected (non-`*`) origin adds `Vary: Origin` so
-a shared cache never serves one origin's ACAO to another. A preflight, answered with `204` and nothing else, is an
+connector enforces methods and `requiredClaims` downstream. A preflight, answered with `204` and nothing else, is an
 `OPTIONS` request with both `Origin` and `Access-Control-Request-Method`; any other `OPTIONS` goes on to its
 endpoint.
+
+Every response carries `Vary: Origin`, one to a request without an `Origin` included. A page can load a file with a
+plain tag, which sends no `Origin`, and then with `fetch`, which does. Without the `Vary`, the browser's own cache would
+answer the second with the response to the first, which has no CORS headers, and the read would fail. The middleware
+cannot tell from its callback whether the policy depends on the origin, so it does not try to leave the header out when
+it does not.
+
+The headers are set after the rest of the chain returns, in place of those of a microservice that sets its own: browsers
+refuse a response with two `Access-Control-Allow-Origin` values, and an `Access-Control-Allow-Credentials` of a
+microservice must not grant credentials to an origin that the config lists as uncredentialed. An origin that gets no
+CORS headers from the ingress, as all do when both lists are empty, gets those of the microservice.
 
 When both lists are empty, the callback answers with no CORS headers and refuses nothing. Browsers allow same-origin
 reads, which never consult `Access-Control-Allow-Origin`, and block every cross-origin read. A fixed value would not

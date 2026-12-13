@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -120,6 +121,64 @@ func TestCors_NoOriginPassesThrough(t *testing.T) {
 	assert.NoError(err)
 	assert.True(called)
 	assert.Equal("", w.Header().Get("Access-Control-Allow-Origin"))
+	// A cache must not serve this response, which has no CORS headers, to a request with an Origin
+	assert.Contains(w.Header().Values("Vary"), "Origin")
+}
+
+func TestCors_ReplacesHeadersOfResponse(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	respond := func(allowed string, credentialed bool) http.Header {
+		mw := Cors(func(r *http.Request, origin string) (string, bool, bool) { return allowed, credentialed, false })
+		w := httpx.NewResponseRecorder()
+		r, _ := http.NewRequest("GET", "http://ingress.example/x", nil)
+		r.Header.Set("Origin", "https://app.example")
+		err := mw(func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Add("Access-Control-Allow-Origin", "https://app.example")
+			w.Header().Add("Access-Control-Allow-Credentials", "true")
+			w.Header().Add("Access-Control-Expose-Headers", "X-Custom")
+			return nil
+		})(w, r)
+		assert.NoError(err)
+		return w.Header()
+	}
+
+	// The policy of the middleware wins, so an uncredentialed origin does not gain credentials
+	h := respond("*", false)
+	assert.Equal([]string{"*"}, h.Values("Access-Control-Allow-Origin"))
+	assert.Len(h.Values("Access-Control-Allow-Credentials"), 0)
+	assert.Equal([]string{"*"}, h.Values("Access-Control-Expose-Headers"))
+	h = respond("https://app.example", false)
+	assert.Equal([]string{"https://app.example"}, h.Values("Access-Control-Allow-Origin"))
+	assert.Len(h.Values("Access-Control-Allow-Credentials"), 0)
+
+	// A credentialed origin keeps the list of exposed headers, which the middleware does not set
+	h = respond("https://app.example", true)
+	assert.Equal([]string{"https://app.example"}, h.Values("Access-Control-Allow-Origin"))
+	assert.Equal([]string{"true"}, h.Values("Access-Control-Allow-Credentials"))
+	assert.Equal([]string{"X-Custom"}, h.Values("Access-Control-Expose-Headers"))
+
+	// With no policy for the origin, the headers of the response stand
+	h = respond("", false)
+	assert.Equal([]string{"https://app.example"}, h.Values("Access-Control-Allow-Origin"))
+	assert.Equal([]string{"true"}, h.Values("Access-Control-Allow-Credentials"))
+}
+
+func TestCors_ErrorCarriesHeaders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	mw := Cors(func(r *http.Request, origin string) (string, bool, bool) { return origin, true, false })
+	w := httpx.NewResponseRecorder()
+	r, _ := http.NewRequest("GET", "http://ingress.example/x", nil)
+	r.Header.Set("Origin", "https://app.example")
+	err := ErrorPrinter(func() bool { return true })(mw(func(w http.ResponseWriter, r *http.Request) error {
+		return errors.New("no such object", http.StatusNotFound)
+	}))(w, r)
+	assert.NoError(err)
+	assert.Equal(http.StatusNotFound, w.StatusCode())
+	assert.Equal("https://app.example", w.Header().Get("Access-Control-Allow-Origin"))
 }
 
 func TestCors_PassThroughWithoutHeaders(t *testing.T) {
@@ -141,7 +200,7 @@ func TestCors_PassThroughWithoutHeaders(t *testing.T) {
 	assert.True(called)
 	assert.Len(w.Header().Values("Access-Control-Allow-Origin"), 0)
 	assert.Len(w.Header().Values("Access-Control-Allow-Methods"), 0)
-	assert.Len(w.Header().Values("Vary"), 0)
+	assert.Contains(w.Header().Values("Vary"), "Origin")
 
 	// A preflight is answered without CORS headers, so it fails in the browser
 	w = httpx.NewResponseRecorder()
