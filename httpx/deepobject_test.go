@@ -663,6 +663,104 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 	})
 }
 
+func TestHttpx_DeepObjectEmptyLiterals(t *testing.T) {
+	t.Parallel()
+
+	type Point struct {
+		X int `json:"x,omitzero"`
+	}
+	type In struct {
+		Text  string            `json:"text,omitzero"`
+		Texts []string          `json:"texts,omitzero"`
+		Map   map[string]string `json:"map,omitzero"`
+		Inner deepTestInner     `json:"inner,omitzero"`
+		Any   any               `json:"any,omitzero"`
+		Anys  []any             `json:"anys,omitzero"`
+	}
+
+	t.Run("text_outside_a_list", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, text := range []string{"[]", "{}", `"[]"`} {
+			sent := In{
+				Text:  text,
+				Map:   map[string]string{"0": text},
+				Inner: deepTestInner{Name: text},
+				Any:   text,
+				Anys:  []any{map[string]any{"a": text}},
+			}
+			values, err := EncodeDeepObject(sent)
+			assert.NoError(err)
+			for name, vals := range values {
+				assert.Equal(text, vals[0], name) // Not quoted, so that any receiver takes it as it is
+			}
+			var received In
+			err = DecodeDeepObject(values, &received)
+			if assert.NoError(err) {
+				assert.Equal(sent, received)
+			}
+		}
+	})
+
+	t.Run("element_of_a_list", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, text := range []string{"[]", "{}", `"[]"`, `""{}""`, "[ ]", "[1]"} {
+			sent := In{
+				Texts: []string{text, "a"},
+				Anys:  []any{text, []any{}, map[string]any{}, nil, []any{text}},
+			}
+			values, err := EncodeDeepObject(sent)
+			assert.NoError(err)
+			var received In
+			err = DecodeDeepObject(values, &received)
+			if assert.NoError(err) {
+				assert.Equal(sent, received)
+			}
+		}
+	})
+
+	t.Run("plain_in_a_list", func(t *testing.T) {
+		assert := testarossa.For(t)
+		var in struct {
+			Texts  []string `json:"texts"`
+			Points []*Point `json:"points"`
+			Grid   [][]int  `json:"grid"`
+			Pair   [2]Point `json:"pair"`
+			Any    any      `json:"any"`
+		}
+		err := DecodeDeepObject(url.Values{
+			"texts[0]": {"[]"}, "points[0]": {"{}"}, "grid[0]": {"[]"}, "pair[1]": {"{}"}, "any[0]": {"{}"}, "any[1]": {"[]"},
+		}, &in)
+		if assert.NoError(err) {
+			assert.Equal([]string{"[]"}, in.Texts) // A string is never an empty list
+			assert.Equal([]*Point{{}}, in.Points)
+			assert.Equal([][]int{{}}, in.Grid)
+			assert.Equal([]any{map[string]any{}, []any{}}, in.Any)
+		}
+	})
+
+	t.Run("plain_where_text_does_not_fit", func(t *testing.T) {
+		assert := testarossa.For(t)
+		var in struct {
+			List  []int          `json:"list"`
+			Map   map[string]int `json:"map"`
+			Point *Point         `json:"point"`
+			Count int            `json:"count"`
+		}
+		err := DecodeDeepObject(url.Values{"list": {"[]"}, "map": {"{}"}, "point": {"{}"}}, &in)
+		if assert.NoError(err) {
+			assert.Equal([]int{}, in.List)
+			assert.Equal(map[string]int{}, in.Map)
+			assert.Equal(&Point{}, in.Point)
+		}
+		for name, val := range map[string]string{"list": "{}", "map": "[]", "point": "[]", "count": "[]"} {
+			err := DecodeDeepObject(url.Values{name: {val}}, &in)
+			if assert.Error(err, name) {
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			}
+		}
+	})
+}
+
 // deepTestColor is a string type that takes only one text.
 type deepTestColor string
 
@@ -1098,6 +1196,14 @@ func decodeDeepObjectReference(values url.Values, obj any) error {
 		s := make([]any, len(m))
 		for i := range s {
 			s[i] = m[strconv.Itoa(i)]
+			switch s[i] {
+			case "[]":
+				s[i] = []any{}
+			case "{}":
+				s[i] = map[string]any{}
+			case `"[]"`, `"{}"`:
+				s[i] = s[i].(string)[1:3]
+			}
 		}
 		return s
 	}
@@ -1112,6 +1218,7 @@ func FuzzHttpx_DeepObject(f *testing.F) {
 	for _, seed := range []string{
 		"a=1&b=x",
 		"a[b]=1&a.c=2&a[d][e]=null",
+		"a=[]&b={}&c[0]=[]&c[1]={}&c[2]=\"[]\"&c[3]=\"{}\"&c[4][x]=[]",
 		"a=\"null\"&b=\"\"null\"\"&c=\"x\"&d=\"null&e=\"",
 		"x[0]=a&x[1]=b&x[2]=c",
 		"x.1=a&x.0=b&x.10=c",

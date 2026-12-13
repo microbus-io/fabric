@@ -39,7 +39,8 @@ For example, color[R]=100&color[G]=200&color[B]=150 . The elements of a list are
 tags[0]=a&tags[1]=b .
 
 A nil value, and an empty list, map or struct, are left out, unless they are an element of a list, where a nil is
-written as null. The text "null" is written in double quotes, to tell it from a nil.
+written as null, and the others as [] or {}. The text "null" is written in double quotes, to tell it from a nil, and so
+are the texts "[]" and "{}" in a list.
 */
 func EncodeDeepObject(obj any) (url.Values, error) {
 	buf, err := json.Marshal(obj)
@@ -54,26 +55,26 @@ func EncodeDeepObject(obj any) (url.Values, error) {
 		return nil, errors.Trace(err)
 	}
 	result := make(url.Values)
-	encodeOne("", m, result)
+	encodeOne("", m, false, result)
 	return result, nil
 }
 
-// encodeOne sets the arguments of a value decoded from JSON.
-func encodeOne(prefix string, obj any, values url.Values) {
+// encodeOne sets the arguments of a value decoded from JSON. Element marks an element of a list.
+func encodeOne(prefix string, obj any, element bool, values url.Values) {
 	switch v := obj.(type) {
 	case map[string]any:
 		for k, child := range v {
 			if prefix == "" {
-				encodeOne(k, child, values)
+				encodeOne(k, child, false, values)
 			} else {
-				encodeOne(prefix+"["+k+"]", child, values)
+				encodeOne(prefix+"["+k+"]", child, false, values)
 			}
 		}
 	case []any:
 		for i, child := range v {
 			name := prefix + "[" + strconv.Itoa(i) + "]"
 			before := len(values)
-			encodeOne(name, child, values)
+			encodeOne(name, child, true, values)
 			if len(values) == before {
 				// The decoder refuses a list with a gap, so an empty element is written as a JSON literal
 				switch child.(type) {
@@ -87,7 +88,7 @@ func encodeOne(prefix string, obj any, values url.Values) {
 			}
 		}
 	case string:
-		if isNullWord(v) {
+		if isDeepWord(v, element) {
 			v = `"` + v + `"`
 		}
 		values.Set(prefix, v)
@@ -98,12 +99,21 @@ func encodeOne(prefix string, obj any, values url.Values) {
 	}
 }
 
-// isNullWord reports whether s is the word null, in any number of pairs of double quotes.
-func isNullWord(s string) bool {
+// isDeepWord reports whether s is a word that has a meaning of its own as a value, in any number of pairs of double
+// quotes: null, and in an element of a list also [] and {}.
+func isDeepWord(s string, element bool) bool {
 	for len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
 		s = s[1 : len(s)-1]
 	}
-	return s == "null"
+	return s == "null" || (element && (s == "[]" || s == "{}"))
+}
+
+// unquoteDeepWord strips one pair of double quotes from a quoted word, and returns any other value as it is.
+func unquoteDeepWord(val string, element bool) string {
+	if strings.HasPrefix(val, `"`) && isDeepWord(val, element) {
+		return val[1 : len(val)-1]
+	}
+	return val
 }
 
 // maxDeepNesting is the most segments that the name of an argument may have.
@@ -131,7 +141,9 @@ JSON string. Only the last value of a repeated argument is used.
 
 The value null is the null of a JSON body, which sets a pointer, map, slice or interface to nil and a map element to its
 zero value, and leaves any other value unchanged. In a string, which cannot be nil, it is the text "null". The word in
-double quotes, "null", is the text in any type that holds text. No other value is stripped of its quotes.
+double quotes, "null", is the text in any type that holds text. The values [] and {} are an empty list and object in a
+type that cannot hold text, and in an element of a list other than a string, where the text is in double quotes. No
+other value is stripped of its quotes.
 
 Keys that name the same field in different notations, or a field that another key nests into, are rejected with a Bad
 Request error, and so is a key that nests more than 64 levels deep.
@@ -197,7 +209,7 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 				if !ok {
 					return deepValueError(entries[i].key[:end], v.Type())
 				}
-				err := setDeepChild(fv, entries[i:j], end, f.quoted)
+				err := setDeepChild(fv, entries[i:j], end, f.quoted, false)
 				if err != nil {
 					return err
 				}
@@ -223,7 +235,7 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 			if cur.IsValid() && !nulled {
 				elem.Set(cur)
 			}
-			err := setDeepChild(elem, entries[i:j], end, false)
+			err := setDeepChild(elem, entries[i:j], end, false, false)
 			if err != nil {
 				return err
 			}
@@ -243,7 +255,7 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 			}
 			// Like encoding/json, an array ignores the elements beyond its length
 			if index < v.Len() {
-				err := setDeepChild(v.Index(index), entries[i:j], end, false)
+				err := setDeepChild(v.Index(index), entries[i:j], end, false, true)
 				if err != nil {
 					return err
 				}
@@ -281,17 +293,17 @@ func setDeepLevel(v reflect.Value, entries []deepEntry, pos int) error {
 }
 
 // setDeepChild sets the entries whose segment ending at end leads to v: a single value, or the entries under it.
-// Quoted marks a struct field with the string option.
-func setDeepChild(v reflect.Value, entries []deepEntry, end int, quoted bool) error {
+// Quoted marks a struct field with the string option, and element an element of a list.
+func setDeepChild(v reflect.Value, entries []deepEntry, end int, quoted bool, element bool) error {
 	if end == len(entries[0].key) {
-		return setDeepValue(v, &entries[0], quoted)
+		return setDeepValue(v, &entries[0], quoted, element)
 	}
 	return setDeepLevel(v, entries, end+1)
 }
 
 // setDeepValue parses the value of an entry into v by the type of v. Quoted marks a struct field with the string
-// option, whose string value arrives as a JSON string.
-func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
+// option, whose string value arrives as a JSON string. Element marks an element of a list.
+func setDeepValue(v reflect.Value, e *deepEntry, quoted bool, element bool) error {
 	if e.val == "null" && (v.Kind() != reflect.String || v.Type() == jsonNumberType) {
 		// As in a JSON body: null leaves a value unchanged, and sets a pointer, map, slice or interface to nil
 		err := json.Unmarshal([]byte("null"), v.Addr().Interface())
@@ -306,7 +318,7 @@ func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
 		}
 		v = v.Elem()
 	}
-	text := unquoteNullWord(e.val)
+	text := unquoteDeepWord(e.val, element)
 	if !hasOwnDecoder(v.Type()) {
 		switch v.Kind() {
 		case reflect.String:
@@ -354,7 +366,8 @@ func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
 	}
 	// encoding/json decodes any other type, from a fresh buffer that its unmarshalers may keep
 	target := v.Addr().Interface()
-	if isDeepLiteral(e.val) {
+	holdsText := v.Kind() == reflect.Interface || hasOwnDecoder(v.Type())
+	if isDeepLiteral(e.val, element || !holdsText) {
 		err := json.Unmarshal([]byte(e.val), target)
 		if err == nil {
 			return nil
@@ -365,14 +378,6 @@ func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
 		return deepValueError(e.key, v.Type())
 	}
 	return nil
-}
-
-// unquoteNullWord strips one pair of double quotes from the word null, and returns any other value as it is.
-func unquoteNullWord(val string) string {
-	if len(val) > len("null") && isNullWord(val) {
-		return val[1 : len(val)-1]
-	}
-	return val
 }
 
 // deepValueError reports a value that the type at the path of an argument does not accept.
@@ -516,7 +521,7 @@ func appendDeepLevel(buf []byte, entries []deepEntry, pos int) []byte {
 			buf = append(buf, ':')
 		}
 		if end == len(entries[i].key) {
-			buf = appendDeepValue(buf, &entries[i])
+			buf = appendDeepValue(buf, &entries[i], array)
 		} else {
 			buf = appendDeepLevel(buf, entries[i:j], end+1)
 		}
@@ -529,16 +534,18 @@ func appendDeepLevel(buf []byte, entries []deepEntry, pos int) []byte {
 }
 
 // appendDeepValue writes a leaf value: one that can be a JSON literal as it is, and any other value as a JSON string.
-func appendDeepValue(buf []byte, e *deepEntry) []byte {
-	if e.val == "null" || isDeepLiteral(e.val) {
+// Element marks an element of a list.
+func appendDeepValue(buf []byte, e *deepEntry, element bool) []byte {
+	if e.val == "null" || isDeepLiteral(e.val, element) {
 		return append(buf, e.val...)
 	}
-	return appendJSONString(buf, unquoteNullWord(e.val))
+	return appendJSONString(buf, unquoteDeepWord(e.val, element))
 }
 
-// isDeepLiteral reports whether v can be written as a JSON true, false, number, empty object or empty array.
-func isDeepLiteral(v string) bool {
-	return v == "true" || v == "false" || v == "{}" || v == "[]" || isJSONNumber(v)
+// isDeepLiteral reports whether v can be written as a JSON true, false or number, or, if empties is set, as an empty
+// array or object.
+func isDeepLiteral(v string, empties bool) bool {
+	return v == "true" || v == "false" || (empties && (v == "[]" || v == "{}")) || isJSONNumber(v)
 }
 
 var (

@@ -236,7 +236,8 @@ A list is written by index, the one form that also holds a list of structs. An e
 such as a struct whose fields are all omitted as zero, is written as `{}` or `[]`, since the decoder refuses a list with
 a gap. Not as `null`, which would give a list of pointers a nil element. Elsewhere, an empty list, map or struct is left
 out, and a field that tells it from nil gets nil. A nil value is left out too, except that a nil element of a list is
-written as `null`.
+written as `null`. The texts `[]` and `{}` are written in double quotes in a list, where they would be taken for these,
+and as they are elsewhere, since a v1.51 receiver would keep the quotes.
 
 ### Sequential integer keys index a slice, and make an empty interface a slice
 
@@ -293,6 +294,10 @@ Null, and neither a browser nor a v1.51 client adds quotes. The word in double q
 already, and the decoder strips one pair, so every text survives. No other value is stripped: the quotes of
 `?q="red shoes"` are the caller's.
 
+`[]` and `{}` are an empty list and object where text does not fit, as in a list or a map, and a v1.51 client sends
+`tags=[]` for an empty list. An `any` and a type that decodes itself may hold them as text, so there they are the text,
+other than in an element of a list, where the encoder quotes the text.
+
 The `,string` tag option matters only to a string field. A number or bool field parses its value either way, but
 `encoding/json` writes a string field with the option as a quoted JSON string, so a generated client's GET request
 carries `code="94110"`, quotes included. A string field with the option therefore takes a value that is a JSON
@@ -307,7 +312,7 @@ the document's replacement of map values and slices, and took five decodes for a
 
 A type that decodes itself cannot be walked into. When arguments continue below one, such as `price[amount]=5` and
 `price[currency]=USD` for a `Money` type with its own `UnmarshalJSON`, they are written as one JSON object, `true`,
-`false`, `null` and numbers as literals and anything else as strings, and decoded into it.
+`false`, `null` and numbers as literals, `[]` and `{}` too in a list, and anything else as strings, and decoded into it.
 
 Each value that `encoding/json` decodes, and each object written for a type that decodes itself, gets a buffer of its
 own. `UnmarshalJSON` and `UnmarshalText` receive slices of it, and a method that keeps its input breaks their contract
