@@ -30,9 +30,8 @@ OnRoute returns a middleware that applies the conditional middleware only for UR
 The path of a request starts with the internal hostname, in lowercase and without the default port, such as
 /my.example/path, however the client wrote it.
 
-Do not rely on a match for access control. A client can reach some endpoints by more than one path: an endpoint on port
-:0 also by naming another port that the ingress allows, such as /my.example:8443/path, and any endpoint by a path with
-a segment in braces that its query fills, such as /my.example/%7Bp%7D?p=path. Protect an endpoint with requiredClaims.
+Do not rely on a match for access control. A client can reach an endpoint on port :0 also by naming another port that
+the ingress allows, such as /my.example:8443/path. Protect an endpoint with requiredClaims.
 */
 func OnRoute(applyToPath func(path string) bool, conditional Middleware) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {

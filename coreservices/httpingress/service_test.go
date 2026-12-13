@@ -1952,7 +1952,8 @@ func TestHTTPIngress_InvalidStatusCode(t *testing.T) {
 	assert.Equal(http.StatusConflict, sendWithHost("GET", base+"/error/409", "app.example"))
 }
 
-// TestHTTPIngress_EncodedBraces pins what the ingress forwards for an external URL whose path has encoded braces.
+// TestHTTPIngress_EncodedBraces verifies that an external URL with a path segment that publishing the request would
+// fill from its query is refused, and that other braces are forwarded as they are.
 func TestHTTPIngress_EncodedBraces(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -1984,15 +1985,23 @@ func TestHTTPIngress_EncodedBraces(t *testing.T) {
 		status int
 		body   string
 	}{
-		// The query fills the path argument
-		{"/braces.example/items/%7Bid%7D?id=x", http.StatusOK, "Item /items/x"},
-		// A filled .. stays on the subscription the path names, as a plain one does
-		{"/braces.example/files/%7Bp...%7D?p=a/../../secret", http.StatusOK, "Files /files/a/../../secret"},
+		// A path argument is refused, whether or not the query has its value
+		{"/braces.example/items/%7Bid%7D?id=x", http.StatusBadRequest, ""},
+		{"/braces.example/items/%7bid%7d?id=x", http.StatusBadRequest, ""},
+		{"/braces.example/items/{id}?id=x", http.StatusBadRequest, ""},
+		{"/braces.example/items/%7Bid%7D", http.StatusBadRequest, ""},
+		{"/braces.example/files/%7Bp...%7D?p=a/../../secret", http.StatusBadRequest, ""},
+		{"/braces.example/%7Ba%2Fb%7D?a%252Fb=secret", http.StatusBadRequest, ""},
+		{"/braces.example/%7Bp%7D?p=%7Bq%7D&q=secret", http.StatusBadRequest, ""},
+		// Other braces are forwarded as they are, with the arguments of the query sorted
+		{"/braces.example/items/a%7Bid%7D?id=x&a=1", http.StatusOK, "Item /items/a%7Bid%7D?a=1&id=x"},
+		{"/braces.example/items/%7Bid?id=x&a=1", http.StatusOK, "Item /items/%7Bid?a=1&id=x"},
+		{"/braces.example/items/1?id=%7Bx%7D", http.StatusOK, "Item /items/1?id=%7Bx%7D"},
+		// A .. stays on the subscription the path names
 		{"/braces.example/files/a/../../secret", http.StatusOK, "Files /files/a/../../secret"},
 		// The host cannot be filled
 		{"/%7Bh%7D/secret?h=braces.example", http.StatusNotFound, ""},
 		// A query that cannot be parsed is the client's error
-		{"/braces.example/items/%7Bid%7D?id=x&q=%zz", http.StatusBadRequest, ""},
 		{"/braces.example/secret?q=1;j=%7B%7D", http.StatusBadRequest, ""},
 	}
 	for _, tc := range testCases {

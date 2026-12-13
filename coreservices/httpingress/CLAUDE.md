@@ -44,27 +44,24 @@ and dots, with an optional port, as a hostname that no microservice has is. So a
   more spellings of the hostname after them. They address a replica, a locality, or something inside a microservice, and
   are for calls between microservices.
 
-### Encoded braces in an external URL are filled as path arguments
+### A path argument in an external URL is refused
 
-`resolveInternalURL` keeps the external URL's escapes, and `pub.URL` turns `%7B` and `%7D` back into braces, so
-`Publish` fills a `{x}` segment from the query argument `x`, or empties it, as it does for any URL a microservice
-publishes: `/svc.host/items/%7Bid%7D?id=x` reaches `https://svc.host/items/x`. The ingress leaves this in place because
-it reaches nothing the client could not reach directly:
+`Publish` fills a path segment such as `{name}` from the query argument `name`, or empties it, and `pub.URL` turns `%7B`
+and `%7D` back into braces, so `/svc.host/%7Bp%7D?p=secret` would reach `https://svc.host/secret` after the middleware,
+`BlockedPaths`, the log and the span saw `{p}`. `resolveInternalURL` answers a `400` for a path with such a segment
+(`TestHTTPIngress_EncodedBraces`). It asks `httpx.FillPathArguments`, which `Publish` uses, whether it would change the
+path, so the two agree on what a path argument is. Other braces, as in `/svc.host/a%7Bb%7D`, reach the microservice as
+the client wrote them.
 
-- The host and port cannot be filled. `url.Parse` rejects an escape in either, so the request is a 404, and the
-  internal-port firewall reads them before any filling.
-- A value is path-escaped as it is filled, so it cannot add query arguments, and the result is a URL the client could
-  have sent. The microservice checks it against its `requiredClaims` as it would that URL.
-- A `..` filled into a greedy argument adds nothing. The ingress serves through no `ServeMux`, so `net/http` does not
-  clean the path, and a plain `..` reaches the microservice too. Routing does not resolve it either: each path segment
-  is escaped into the subject, so the request stays on the subscription its path names.
-- `BlockedPaths` and middleware applied by route match the external path, before the filling, so
-  `/svc.host/%7Bp%7D?p=secret` gets past one on `/svc.host/secret`. Neither is access control, as the godoc of `OnRoute`
-  says.
+Do not fill the path here instead: a filled value can be a path argument itself, as in `?p=%7Bq%7D&q=secret`, which
+`Publish` would fill in turn.
 
-A query that the filling cannot parse is a 400 rather than a 500, since a 5xx forces a trace
-(`TestHTTPIngress_EncodedBraces`). What the filling does change is the query: in a URL that holds a brace, it is
-re-encoded with its arguments sorted, so a microservice that checks a signature over the raw query sees it reordered.
+In a URL that holds a brace anywhere, `Publish` re-encodes the query with its arguments sorted, so a microservice that
+checks a signature over the raw query sees it reordered, and a query that cannot be parsed is a `400`, rather than a
+`500`, which would force a trace.
+
+A `..` in a path is not cleaned, since the ingress serves through no `ServeMux`. Routing does not resolve it: each path
+segment is escaped into the subject, so the request stays on the subscription its path names.
 
 ### TLS certificates come from `httpx.CertStore`
 
