@@ -34,19 +34,11 @@ func RootPath(rootPath string) Middleware {
 				r.URL.Path = rootPath
 			}
 			err = next(w, r)
-			if loc := w.Header().Get("Location"); loc != "" && strings.Contains(loc, rootPath) {
-				loc, _, _ = strings.Cut(loc, "?")
-				loc, _, _ = strings.Cut(loc, "#")
-				if strings.HasSuffix(loc, rootPath) {
-					loc = strings.Replace(loc, "://", ":::", 1)
-					firstSlash := strings.Index(loc, "/")
-					p := strings.Index(loc, rootPath)
-					if firstSlash >= 0 && p >= 0 && p == firstSlash {
-						loc = w.Header().Get("Location")
-						loc = strings.Replace(loc, rootPath, "/", 1)
-						w.Header().Set("Location", loc)
-					}
-				}
+			// Only a redirect within the site is to the root path: one that names a host may be to another site
+			loc := w.Header().Get("Location")
+			suffix, ok := strings.CutPrefix(loc, rootPath)
+			if ok && (suffix == "" || suffix[0] == '?' || suffix[0] == '#') {
+				w.Header().Set("Location", "/"+suffix)
 			}
 			return err // No trace
 		}

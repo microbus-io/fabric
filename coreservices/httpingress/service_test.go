@@ -1836,6 +1836,55 @@ func TestHTTPIngress_PanicAnswers500(t *testing.T) {
 	assert.Contains(string(body), "middleware exploded")
 }
 
+// TestHTTPIngress_InvalidStatusCode verifies that a status that a final response cannot have is answered with a 500,
+// whether it was written or returned with an error.
+func TestHTTPIngress_InvalidStatusCode(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := "22085"
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port))
+	svc.Middleware().Append("Status1000", func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			if strings.HasSuffix(r.URL.Path, "/middleware/1000") {
+				w.WriteHeader(1000) // Not a status that a response can have over NATS
+				return nil
+			}
+			return next(w, r) // No trace
+		}
+	})
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("status.example").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Write", func(w http.ResponseWriter, r *http.Request) error {
+				statusCode, _ := strconv.Atoi(r.PathValue("code"))
+				w.WriteHeader(statusCode)
+				return nil
+			}, sub.At("GET", "/write/{code}"), sub.Web())
+			c.Subscribe("Error", func(w http.ResponseWriter, r *http.Request) error {
+				statusCode, _ := strconv.Atoi(r.PathValue("code"))
+				return errors.New("failed", statusCode)
+			}, sub.At("GET", "/error/{code}"), sub.Web())
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	base := "http://127.0.0.1:" + port + "/status.example"
+	assert.Equal(http.StatusInternalServerError, sendWithHost("GET", base+"/middleware/1000", "app.example"))
+	for _, code := range []string{"0", "50", "99"} {
+		assert.Equal(http.StatusInternalServerError, sendWithHost("GET", base+"/write/"+code, "app.example"), code)
+	}
+	for _, code := range []string{"50", "99", "100", "103", "199"} {
+		assert.Equal(http.StatusInternalServerError, sendWithHost("GET", base+"/error/"+code, "app.example"), code)
+	}
+	assert.Equal(299, sendWithHost("GET", base+"/write/299", "app.example"))
+	assert.Equal(http.StatusConflict, sendWithHost("GET", base+"/error/409", "app.example"))
+}
+
 // TestHTTPIngress_EncodedBraces pins what the ingress forwards for an external URL whose path has encoded braces.
 func TestHTTPIngress_EncodedBraces(t *testing.T) {
 	t.Parallel()

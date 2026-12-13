@@ -36,9 +36,9 @@ func Authorization(exchange func(ctx context.Context, bearerToken string) (acces
 			if c, _ := r.Cookie("Authorization"); c != nil {
 				bearerToken = c.Value
 			}
-			authorizationHeader := r.Header.Get("Authorization")
-			if strings.HasPrefix(authorizationHeader, "Bearer ") {
-				bearerToken = authorizationHeader[7:]
+			scheme, credentials, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+			if ok && strings.EqualFold(scheme, "Bearer") {
+				bearerToken = strings.TrimSpace(credentials)
 			}
 			if bearerToken != "" {
 				// Validate the token and mint an internal JWT

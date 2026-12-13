@@ -53,6 +53,20 @@ func TestAuthorization_Validation(t *testing.T) {
 		assert.True(received)
 	}
 
+	// The name of the scheme is not case-sensitive
+	w = httpx.NewResponseRecorder()
+	r, _ = http.NewRequest("GET", "/page", nil)
+	r.Header.Set("Authorization", "bearer "+mintBearerToken(jwt.MapClaims{"sub": "foo@example.com", "ok": true}))
+
+	received = false
+	err = mw(func(w http.ResponseWriter, r *http.Request) (err error) {
+		received, _ = frame.Of(r).IfActor(`sub=="foo@example.com"`)
+		return nil
+	})(w, r)
+	if assert.NoError(err) {
+		assert.True(received)
+	}
+
 	// Invalid token
 	w = httpx.NewResponseRecorder()
 	r, _ = http.NewRequest("GET", "/page", nil)

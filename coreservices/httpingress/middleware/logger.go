@@ -46,7 +46,7 @@ func Logger(logger service.Logger) Middleware {
 			err = next(w, r) // No trace
 			if err != nil {
 				statusCode := errors.StatusCode(err)
-				if statusCode <= 0 || statusCode >= 1000 {
+				if statusCode < 200 || statusCode >= 1000 {
 					statusCode = http.StatusInternalServerError
 				}
 				logFunc := logger.LogError

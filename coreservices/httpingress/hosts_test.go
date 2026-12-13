@@ -339,6 +339,10 @@ func TestHttpingress_ValidHost(t *testing.T) {
 		".:443",
 		"a!b..example",
 		".a!b.example",
+		"evil.example/b.app.example",
+		"evil.example?b.app.example",
+		"evil.example#b.app.example",
+		"user@app.example",
 	} {
 		assert.False(validHost(host), host)
 	}

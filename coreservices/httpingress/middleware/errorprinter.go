@@ -82,7 +82,7 @@ func ErrorPrinter(redact func() bool) Middleware {
 
 			// Status code
 			statusCode := tracedError.StatusCode
-			if statusCode <= 0 || statusCode >= 1000 {
+			if statusCode < 200 || statusCode >= 1000 {
 				statusCode = http.StatusInternalServerError
 			}
 			var printedError *errors.TracedError

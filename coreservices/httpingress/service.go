@@ -575,6 +575,12 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			svc.LogError(ctx, "Serving request", "error", err)
 			ww.Clear()
 			printError(err)
+		} else if statusCode := ww.StatusCode(); statusCode < 200 || statusCode > 999 {
+			// Not a status of a final response, or one that net/http panics on
+			invalid := errors.New("invalid status code %d", statusCode)
+			svc.LogError(ctx, "Serving request", "error", invalid)
+			ww.Clear()
+			printError(invalid)
 		}
 	}
 	if err != nil {

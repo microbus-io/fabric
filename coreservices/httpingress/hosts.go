@@ -231,6 +231,9 @@ func isPlainHost(host string) bool {
 
 // isWellFormedHost reports whether the non-empty host is well formed, as validHost describes.
 func isWellFormedHost(host string) bool {
+	if strings.ContainsAny(host, "/?#@") {
+		return false // The URL parser would take only a part of it for the host
+	}
 	// The URL parser checks the escapes
 	_, err := url.Parse("http://" + host + "/")
 	if err != nil {

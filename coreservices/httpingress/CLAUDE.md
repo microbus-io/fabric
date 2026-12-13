@@ -391,6 +391,11 @@ and the `Logger` middleware, so `ServeHTTP` logs it and writes the `500` itself,
 the purpose, so the client gets the same JSON and the same redaction as for any other error, rather than an empty
 `200`. It writes only when its own call panicked: an error that the chain returns has already been answered.
 
+It also replaces a response whose status is outside 200 to 999 with a `500`, such as the `0` of a failed call that a
+microservice passed on. `net/http` panics on most of those, after the point where `ServeHTTP` recovers one, so the
+client would get a closed connection and the metrics would miss the request (`TestHTTPIngress_InvalidStatusCode`).
+`ErrorPrinter` does the same for the status of an error.
+
 The trace is forced on a panic and on any 5xx from the middleware chain, which covers the server errors the ingress
 answers itself, such as a failed token exchange. It is not forced on a 4xx: the ingress's requests come from outside,
 and a client could otherwise set off a broadcast to every microservice at will, for instance with ack timeouts to
