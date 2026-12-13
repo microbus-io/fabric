@@ -104,7 +104,8 @@ Resolution order on every TLS handshake:
  5. With no match, the handshake fails rather than serve an arbitrary default.
 
 A certificate that is not valid yet is skipped with a warning until it is, so that one installed ahead of time does not
-take the place of the current one.
+take the place of the current one. Install it under file names of its own: written over the files of the current one, it
+leaves the store with neither until it is valid.
 
 The active index is swapped atomically so resolution stays lock-free on the handshake path. Watch
 checks the directory periodically, once a minute by default, and reloads it when the contents of
@@ -135,10 +136,11 @@ type certLog struct {
 
 // certReload is the outcome of one reload.
 type certReload struct {
-	published  bool // A new index was published
-	newFailure bool // The listing failed where the previous one had not
-	unsettled  bool // The published index skipped a pair, or the listing failed
-	renewed    bool // For the poll: an index was published or a listing newly failed since its previous check
+	published  bool      // A new index was published
+	newFailure bool      // The listing failed where the previous one had not
+	unsettled  bool      // The published index skipped a pair, or the listing failed
+	renewed    bool      // For the poll: an index was published or a listing newly failed since its previous check
+	nextValid  time.Time // When the index is next due for a rebuild, or zero, also when the listing failed
 }
 
 // NewCertStore creates a store scanning dir (empty means the working directory). A nil log is
@@ -231,9 +233,9 @@ func (cs *CertStore) ReloadIfChanged(ctx context.Context) bool {
 }
 
 // Watch checks the certificate directory periodically and reloads the index when the contents of the
-// cert/key files change or a certificate that was not valid yet becomes valid. While a pair cannot be
-// loaded or the directory cannot be listed, it checks again sooner, from every two seconds backing off
-// to the poll interval. Watch runs until ctx is cancelled.
+// cert/key files change, and as soon as a certificate that was not valid yet becomes valid. While a pair
+// cannot be loaded or the directory cannot be listed, it checks again sooner, from every two seconds
+// backing off to the poll interval. Watch runs until ctx is cancelled.
 func (cs *CertStore) Watch(ctx context.Context) (err error) {
 	interval := cs.pollInterval
 	var retry time.Duration
@@ -244,6 +246,9 @@ func (cs *CertStore) Watch(ctx context.Context) (err error) {
 		}
 		var wait time.Duration
 		wait, retry = nextCertCheck(interval, retry, res.unsettled, res.renewed)
+		if !res.nextValid.IsZero() {
+			wait = min(wait, max(0, time.Until(res.nextValid)))
+		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -327,14 +332,14 @@ func (cs *CertStore) reloadLocked(force bool, logs *[]certLog) certReload {
 	files := cs.readFiles(entries)
 	cur := cs.idx.Load()
 	if !force && cur != nil && cur.fp == fingerprint(files) && !cur.due() {
-		return certReload{unsettled: cur.skipped}
+		return certReload{unsettled: cur.skipped, nextValid: cur.nextValid}
 	}
 	idx := cs.build(files, logs)
 	cs.idx.Store(idx)
 	if !force {
 		*logs = append(*logs, certLog{msg: "Reloaded TLS certificates"})
 	}
-	return certReload{published: true, unsettled: idx.skipped}
+	return certReload{published: true, unsettled: idx.skipped, nextValid: idx.nextValid}
 }
 
 // certSource is a file the store read, with its contents or the error that kept it from being read.

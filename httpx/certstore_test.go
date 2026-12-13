@@ -351,24 +351,70 @@ func TestHttpx_CertStoreNotYetValid(t *testing.T) {
 	})
 }
 
-// A server-wide default that is not valid yet leaves a port with no certificate until it is valid, and the poll
-// picks it up.
+// Watch serves the replacement of a certificate as soon as it is valid, between two checks of the directory, since the
+// one it replaces may expire at that moment.
 func TestHttpx_CertStoreWatchNotYetValid(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		assert := testarossa.For(t)
 		dir := t.TempDir()
-		writeDefaultCert(t, dir, time.Now().Add(time.Hour), "default.test")
+		changeover := time.Now().Add(defaultCertPollInterval * 3 / 2)
+		writeTokenCert(t, dir, "old", changeover.Add(-24*time.Hour), "app.test") // Expires at the changeover
+		writeTokenCert(t, dir, "new", changeover, "app.test")
 
 		cs := NewCertStore(dir, nil)
 		cs.Load(t.Context())
 		go func() {
 			_ = cs.Watch(t.Context())
 		}()
-		time.Sleep(time.Hour - time.Second)
+		time.Sleep(time.Until(changeover) - time.Millisecond)
 		synctest.Wait()
+		c, err := cs.Get(443, "app.test")
+		if assert.NoError(err) {
+			assert.True(c.Leaf.NotBefore.Before(changeover))
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		c, err = cs.Get(443, "app.test")
+		if assert.NoError(err) {
+			assert.True(c.Leaf.NotBefore.Equal(changeover))
+		}
+	})
+}
+
+// Watch keeps to the retry interval when a certificate becomes valid while the directory cannot be listed.
+func TestHttpx_CertStoreWatchNotYetValidUnlistable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		assert := testarossa.For(t)
+		dir := t.TempDir()
+		writeDefaultCert(t, dir, time.Now().Add(time.Second), "app.test")
+
+		cs := NewCertStore(dir, nil)
+		cs.Load(t.Context())
+		var lists atomic.Int32
+		var listable atomic.Bool
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cs.readDir = func(name string) ([]os.DirEntry, error) {
+			if lists.Add(1) > 100 {
+				cancel() // Let the test end
+			}
+			if !listable.Load() {
+				return nil, fs.ErrPermission
+			}
+			return os.ReadDir(name)
+		}
+		go func() {
+			_ = cs.Watch(ctx)
+		}()
+		time.Sleep(defaultCertPollInterval)
+		synctest.Wait()
+		assert.True(lists.Load() < 10, "%d listings in a minute", lists.Load())
 		assert.False(cs.ServesPort(443))
-		time.Sleep(defaultCertPollInterval + time.Second)
+
+		listable.Store(true)
+		time.Sleep(defaultCertPollInterval)
 		synctest.Wait()
 		assert.True(cs.ServesPort(443))
 	})

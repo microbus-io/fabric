@@ -463,9 +463,11 @@ store loads it with a warning naming the file rather than silently.
 A certificate that is not valid yet is left out of the index, with a warning, rather than only losing the tiebreak to a
 valid one: an exact SAN is matched before a wildcard, and a port's default before the server-wide one, so a certificate
 installed ahead of time would hide a valid one that it never shares a key with. Since no file changes when it becomes
-valid, the index records the earliest such time, and the first check after it rebuilds. It does not count as a skipped
-pair below, which would have the store check sooner for nothing. Where it is the only certificate that could serve a
-port, the port has none, and the ingresses refuse to open it.
+valid, the index records the earliest such time, which `Watch` wakes for rather than leave to its next check: where
+certificates are issued back to back, the old one expires at that moment. A listing that failed does not report the
+time, or a time already past would have `Watch` check without a pause until the directory is back. The certificate does
+not count as a skipped pair below, which would have the store check sooner for nothing. Where it is the only
+certificate that could serve a port, the port has none, and the ingresses refuse to open it.
 
 ### `CertStore` checks its directory periodically
 
