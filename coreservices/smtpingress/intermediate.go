@@ -47,7 +47,6 @@ type ToDo interface {
 	OnChangedMaxSize(ctx context.Context) (err error)       // MARKER: MaxSize
 	OnChangedMaxClients(ctx context.Context) (err error)    // MARKER: MaxClients
 	OnChangedWorkers(ctx context.Context) (err error)       // MARKER: Workers
-	OnChangedMemoryLimit(ctx context.Context) (err error)   // MARKER: MemoryLimit
 	OnChangedMaxLineLength(ctx context.Context) (err error) // MARKER: MaxLineLength
 }
 
@@ -134,7 +133,6 @@ down and at least one per port. Defaults to 128.`),
 in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.`),
 		cfg.DefaultValue(smtpingressapi.MemoryLimit.Default),
 		cfg.Validation(smtpingressapi.MemoryLimit.Validation),
-		cfg.OnChanged(svc.OnChangedMemoryLimit),
 	)
 	svc.DefineConfig( // MARKER: MaxHeaderSize
 		smtpingressapi.MaxHeaderSize.Name,

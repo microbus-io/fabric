@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-13T18:45:08Z"
+  modifiedAt: "2026-12-13T18:55:05Z"
 
 configs:
   Ports:
@@ -65,7 +65,6 @@ configs:
       in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
     validation: int [1,]
     default: "256"
-    callback: true
   MaxHeaderSize:
     signature: MaxHeaderSize() (value int)
     description: |-

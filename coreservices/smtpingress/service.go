@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,9 +54,10 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	servers []*smtpServer
-	serving sync.WaitGroup
+	workers chan struct{} // A slot for each message processed at once, shared by the servers of every port
 	stopped bool
 	mux     sync.Mutex
+	memUsed atomic.Int64 // The bytes held of the messages being received
 
 	certs       *httpx.CertStore
 	certsCancel context.CancelFunc
@@ -77,7 +79,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
-	err = svc.startServer(ctx)
+	err = svc.updateServers()
 	return errors.Trace(err)
 }
 
@@ -85,7 +87,10 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	svc.mux.Lock()
 	svc.stopped = true
-	svc.stopServer(ctx)
+	for _, s := range svc.servers {
+		s.stop()
+	}
+	svc.servers = nil
 	svc.mux.Unlock()
 
 	if svc.certsCancel != nil {
@@ -101,35 +106,58 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 
 // smtpServer is the SMTP server of one port.
 type smtpServer struct {
+	settings serverSettings
 	server   *smtp.Server
 	listener *trackingListener
+	done     chan struct{} // Closed when the server no longer serves
 }
 
-// startServer listens on the ports and starts serving SMTP on them, unless the server is disabled. A port that cannot
-// start does not keep the others from starting. svc.mux must be held.
-func (svc *Service) startServer(_ context.Context) (err error) {
-	if !svc.Enabled() {
-		return nil
+// serverSettings are what a server is started with. A server whose settings change is replaced.
+type serverSettings struct {
+	entry         smtpingressapi.PortEntry
+	maxClients    int
+	maxSize       int64 // In bytes
+	maxLineLength int   // In bytes
+	workers       chan struct{}
+}
+
+// updateServers brings the servers in line with the configs: it stops those that are not wanted or whose settings
+// changed, and starts those that are missing. A port that cannot start does not keep the others from starting. svc.mux
+// must be held.
+func (svc *Service) updateServers() (err error) {
+	var wanted []serverSettings
+	if svc.Enabled() {
+		entries, err := svc.Ports().Entries()
+		if err != nil {
+			return errors.Trace(err)
+		}
+		if cap(svc.workers) != svc.Workers() {
+			svc.workers = make(chan struct{}, svc.Workers())
+		}
+		for _, entry := range entries {
+			wanted = append(wanted, serverSettings{
+				entry:         entry,
+				maxClients:    max(1, svc.MaxClients()/len(entries)),
+				maxSize:       int64(svc.MaxSize()) << 20,
+				maxLineLength: svc.MaxLineLength() << 10,
+				workers:       svc.workers,
+			})
+		}
 	}
-	entries, err := svc.Ports().Entries()
-	if err != nil {
-		return errors.Trace(err)
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	domain, err := os.Hostname()
-	if err != nil || domain == "" {
-		domain = "localhost"
-	}
-	shared := &limits{
-		workers:  make(chan struct{}, svc.Workers()),
-		memLimit: int64(svc.MemoryLimit()) << 20,
-	}
-	maxClients := max(1, svc.MaxClients()/len(entries))
+	svc.servers = slices.DeleteFunc(svc.servers, func(s *smtpServer) bool {
+		if slices.Contains(wanted, s.settings) {
+			return false
+		}
+		s.stop()
+		return true
+	})
 	var failures []error
-	for _, entry := range entries {
-		err := svc.startPort(entry, domain, maxClients, shared)
+	for _, settings := range wanted {
+		running := slices.ContainsFunc(svc.servers, func(s *smtpServer) bool { return s.settings == settings })
+		if running {
+			continue
+		}
+		err := svc.startServer(settings)
 		if err != nil {
 			failures = append(failures, err)
 		}
@@ -137,9 +165,14 @@ func (svc *Service) startServer(_ context.Context) (err error) {
 	return errors.Join(failures...)
 }
 
-// startPort listens on a port and starts serving SMTP on it, with STARTTLS if the port is marked "tls". svc.mux must
+// startServer listens on a port and starts serving SMTP on it, with STARTTLS if the port is marked "tls". svc.mux must
 // be held.
-func (svc *Service) startPort(entry smtpingressapi.PortEntry, domain string, maxClients int, shared *limits) error {
+func (svc *Service) startServer(settings serverSettings) error {
+	entry := settings.entry
+	domain, err := os.Hostname()
+	if err != nil || domain == "" {
+		domain = "localhost"
+	}
 	var tlsConfig *tls.Config
 	if entry.TLS {
 		// Many senders send no SNI, so the port needs a certificate that a client without SNI is served
@@ -155,33 +188,37 @@ func (svc *Service) startPort(entry smtpingressapi.PortEntry, domain string, max
 	if err != nil {
 		return errors.Trace(err)
 	}
-	maxSize := int64(svc.MaxSize()) << 20
 	be := &backend{
 		svc:     svc,
 		domain:  domain,
 		port:    strconv.Itoa(entry.Port),
-		maxSize: maxSize,
-		limits:  shared,
+		maxSize: settings.maxSize,
+		workers: settings.workers,
 	}
 	server := smtp.NewServer(be)
 	server.Domain = domain
 	// go-smtp refuses a DATA message of exactly its limit, and takes 0 for no limit, so it gets one byte more, and
 	// the session enforces the limit itself
-	server.MaxMessageBytes = maxSize + 1
-	server.MaxLineLength = svc.MaxLineLength() << 10
+	server.MaxMessageBytes = settings.maxSize + 1
+	server.MaxLineLength = settings.maxLineLength
 	server.MaxRecipients = maxRecipients
 	server.WriteTimeout = connTimeout
 	server.TLSConfig = tlsConfig
 	server.ErrorLog = errorLog{svc: svc}
 	tracking := &trackingListener{
-		Listener:    netutil.LimitListener(listener, maxClients),
+		Listener:    netutil.LimitListener(listener, settings.maxClients),
 		readTimeout: connTimeout,
 		conns:       map[*trackedConn]bool{},
 	}
-	svc.servers = append(svc.servers, &smtpServer{server: server, listener: tracking})
-	svc.serving.Add(1)
+	done := make(chan struct{})
+	svc.servers = append(svc.servers, &smtpServer{
+		settings: settings,
+		server:   server,
+		listener: tracking,
+		done:     done,
+	})
 	go func() {
-		defer svc.serving.Done()
+		defer close(done)
 		err := server.Serve(tracking)
 		if err != nil && !errors.Is(err, net.ErrClosed) {
 			svc.LogError(svc.Lifetime(), "Serving SMTP", "error", err, "port", entry.Port)
@@ -190,32 +227,27 @@ func (svc *Service) startPort(entry smtpingressapi.PortEntry, domain string, max
 	return nil
 }
 
-// stopServer stops accepting connections and closes every connection, including those of messages in progress,
-// whose senders retry them. svc.mux must be held.
-func (svc *Service) stopServer(_ context.Context) {
-	for _, s := range svc.servers {
-		s.listener.Close()
-		// Close the raw connections first, including those go-smtp accepted but had yet to register, so that closing
-		// a TLS connection does not wait to send its close_notify
-		s.listener.closeConns()
-		s.server.Close()
-	}
-	svc.serving.Wait()
-	svc.servers = nil
+// stop stops accepting connections and closes every connection, including those of messages in progress, whose senders
+// retry them.
+func (s *smtpServer) stop() {
+	s.listener.Close()
+	// Close the raw connections first, including those go-smtp accepted but had yet to register, so that closing a TLS
+	// connection does not wait to send its close_notify
+	s.listener.closeConns()
+	s.server.Close()
+	<-s.done
 }
 
-// restartServer stops the server and starts it again with the current configs, unless the microservice has shut it
-// down. It refreshes the certificate store first, so that a certificate added since the store's last check is served
-// at once.
-func (svc *Service) restartServer(ctx context.Context) (err error) {
+// applyConfigs updates the servers after a config change, unless the microservice has shut them down. It refreshes the
+// certificate store first, so that a port whose certificate was added since the store's last check can start.
+func (svc *Service) applyConfigs(ctx context.Context) (err error) {
 	svc.certs.ReloadIfChanged(ctx)
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
 	if svc.stopped {
 		return nil
 	}
-	svc.stopServer(ctx)
-	err = svc.startServer(ctx)
+	err = svc.updateServers()
 	return errors.Trace(err)
 }
 
@@ -324,7 +356,7 @@ OnChangedEnabled is called when the Enabled config property changes.
 Enabled determines whether the email server is started.
 */
 func (svc *Service) OnChangedEnabled(ctx context.Context) (err error) { // MARKER: Enabled
-	err = svc.restartServer(ctx)
+	err = svc.applyConfigs(ctx)
 	return errors.Trace(err)
 }
 
@@ -335,7 +367,7 @@ MaxSize is the maximum size of messages that will be accepted, in megabytes, and
 to 10 megabytes.
 */
 func (svc *Service) OnChangedMaxSize(ctx context.Context) (err error) { // MARKER: MaxSize
-	err = svc.restartServer(ctx)
+	err = svc.applyConfigs(ctx)
 	return errors.Trace(err)
 }
 
@@ -346,7 +378,7 @@ MaxClients controls how many client connections can be opened in parallel, divid
 down and at least one per port. Defaults to 128.
 */
 func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MARKER: MaxClients
-	err = svc.restartServer(ctx)
+	err = svc.applyConfigs(ctx)
 	return errors.Trace(err)
 }
 
@@ -356,18 +388,7 @@ OnChangedWorkers is called when the Workers config property changes.
 Workers controls how many messages are processed at once, across all ports. Defaults to 8.
 */
 func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
-	err = svc.restartServer(ctx)
-	return errors.Trace(err)
-}
-
-/*
-OnChangedMemoryLimit is called when the MemoryLimit config property changes.
-
-MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
-*/
-func (svc *Service) OnChangedMemoryLimit(ctx context.Context) (err error) { // MARKER: MemoryLimit
-	err = svc.restartServer(ctx)
+	err = svc.applyConfigs(ctx)
 	return errors.Trace(err)
 }
 
@@ -379,7 +400,7 @@ Ports is a comma-separated list of the TCP ports to listen to, each a plain numb
 one. Defaults to 25.
 */
 func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
-	err = svc.restartServer(ctx)
+	err = svc.applyConfigs(ctx)
 	return errors.Trace(err)
 }
 
@@ -390,6 +411,6 @@ MaxLineLength is the maximum length of a line, whether of a message or a command
 line is refused for good. Defaults to 100 kilobytes.
 */
 func (svc *Service) OnChangedMaxLineLength(ctx context.Context) (err error) { // MARKER: MaxLineLength
-	err = svc.restartServer(ctx)
+	err = svc.applyConfigs(ctx)
 	return errors.Trace(err)
 }

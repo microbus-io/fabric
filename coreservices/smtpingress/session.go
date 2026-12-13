@@ -22,7 +22,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/emersion/go-smtp"
@@ -58,24 +57,17 @@ type backend struct {
 	domain  string
 	port    string
 	maxSize int64
-	limits  *limits
+	workers chan struct{}
 }
 
-// limits are shared by the servers of every port.
-type limits struct {
-	workers  chan struct{} // A slot for each message processed at once
-	memLimit int64         // The bytes of the messages being received that the servers hold at most
-	memUsed  atomic.Int64  // The bytes of the messages being received that the servers hold
-}
-
-// reserve takes bytes from the memory for the messages being received, and reports whether they fit.
-func (l *limits) reserve(n int64) bool {
+// reserveMemory takes bytes from the memory for the messages being received, and reports whether they fit in the limit.
+func (svc *Service) reserveMemory(n int64, limit int64) bool {
 	for {
-		used := l.memUsed.Load()
-		if used+n > l.memLimit {
+		used := svc.memUsed.Load()
+		if used+n > limit {
 			return false
 		}
-		if l.memUsed.CompareAndSwap(used, used+n) {
+		if svc.memUsed.CompareAndSwap(used, used+n) {
 			return true
 		}
 	}
@@ -85,7 +77,8 @@ func (l *limits) reserve(n int64) bool {
 // they do not fit.
 type budgetReader struct {
 	r        io.Reader
-	backend  *backend
+	svc      *Service
+	limit    int64
 	reserved int64
 }
 
@@ -93,7 +86,7 @@ type budgetReader struct {
 func (br *budgetReader) Read(p []byte) (n int, err error) {
 	n, err = br.r.Read(p)
 	if n > 0 {
-		if !br.backend.limits.reserve(int64(n)) {
+		if !br.svc.reserveMemory(int64(n), br.limit) {
 			return 0, replyInsufficientStorage
 		}
 		br.reserved += int64(n)
@@ -147,7 +140,8 @@ func (s *session) Mail(from string, opts *smtp.MailOptions) error {
 	if s.backend.maxSize == 0 {
 		return smtp.ErrDataTooLarge
 	}
-	if opts != nil && opts.Size > s.backend.limits.memLimit-s.backend.limits.memUsed.Load() {
+	svc := s.backend.svc
+	if opts != nil && opts.Size > int64(svc.MemoryLimit())<<20-svc.memUsed.Load() {
 		// The declared size does not fit in what remains of the memory for messages being received
 		return replyInsufficientStorage
 	}
@@ -164,8 +158,12 @@ func (s *session) Rcpt(to string, opts *smtp.RcptOptions) error {
 // Data implements smtp.Session. It returns an [smtp.SMTPError], or nil to accept the message.
 func (s *session) Data(r io.Reader) error {
 	svc := s.backend.svc
-	br := &budgetReader{r: r, backend: s.backend}
-	defer func() { s.backend.limits.memUsed.Add(-br.reserved) }()
+	br := &budgetReader{
+		r:     r,
+		svc:   svc,
+		limit: int64(svc.MemoryLimit()) << 20,
+	}
+	defer func() { svc.memUsed.Add(-br.reserved) }()
 	timer := time.AfterFunc(svc.ReadTimeout(), func() {
 		if s.conn != nil {
 			s.conn.Close()
@@ -189,21 +187,22 @@ func (s *session) Data(r io.Reader) error {
 		}
 		return replyTemporaryFailure
 	}
-	if s.conn != nil && s.conn.failed.Load() {
-		// The data ended because the client went away, such as within the last chunk of a BDAT transfer, or timed out
-		return replyTemporaryFailure
-	}
 	if int64(len(data)) > s.backend.maxSize {
 		return smtp.ErrDataTooLarge
 	}
 
 	// Limit the messages processed at once
 	select {
-	case s.backend.limits.workers <- struct{}{}:
+	case s.backend.workers <- struct{}{}:
 	case <-svc.Lifetime().Done():
 		return replyTemporaryFailure
 	}
-	defer func() { <-s.backend.limits.workers }()
+	defer func() { <-s.backend.workers }()
+	if s.conn != nil && s.conn.failed.Load() {
+		// The client went away before its data was complete, such as within the last chunk of a BDAT transfer, or the
+		// server was stopped while the message waited
+		return replyTemporaryFailure
+	}
 
 	// OpenTelemetry: create the root span
 	ctx, span := svc.StartSpan(svc.Lifetime(), ":"+s.backend.port, trc.Server())

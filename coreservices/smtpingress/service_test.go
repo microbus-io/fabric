@@ -194,7 +194,110 @@ func TestSMTPIngress_OnChangedMaxClients(t *testing.T) { // MARKER: MaxClients
 }
 
 func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
-	t.Skip("requires an SMTP daemon")
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := 21029
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	svc.SetWorkers(1)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	entered := make(chan string, 10)
+	release := make(chan struct{})
+	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			entered <- email.Headers.Subject
+			<-release
+			return nil
+		},
+	)
+	if assert.NoError(err) {
+		defer unsub()
+	}
+	// waitQueued waits until the bytes of more messages are held
+	waitQueued := func(more int64) {
+		for range 500 {
+			if svc.memUsed.Load() >= more {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("message not received")
+	}
+
+	// The first message holds the only slot, and the second waits for it
+	go sendMail(port, "Processing")
+	assert.Equal("Processing", <-entered)
+	one := svc.memUsed.Load()
+	go sendMail(port, "Queued")
+	waitQueued(one + 1)
+
+	// A server that replaces theirs counts the message still being processed, and its memory
+	assert.NoError(svc.SetMaxSize(5))
+	assert.True(svc.memUsed.Load() > one)
+	after := make(chan error, 1)
+	go func() { after <- sendMail(port, "After") }()
+	select {
+	case subject := <-entered:
+		close(release)
+		t.Fatal("processed beyond the limit", subject)
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	// The message that waited when its connection was closed is not delivered, as its sender retries it
+	close(release)
+	assert.NoError(<-after)
+	assert.Equal("After", <-entered)
+	assert.Len(entered, 0)
+	for range 100 {
+		if svc.memUsed.Load() == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.Zero(svc.memUsed.Load())
+}
+
+func TestSMTPIngress_FailedPortLeavesOthers(t *testing.T) { // MARKER: Ports
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	healthy, failing := 21030, 21031
+	inUse, err := net.Listen("tcp", ":"+strconv.Itoa(failing))
+	if !assert.NoError(err) {
+		return
+	}
+	defer inUse.Close()
+	svc := NewService()
+	svc.SetPorts(portsOf(healthy))
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+	err = svc.SetPorts(smtpingressapi.PortsStr(strconv.Itoa(healthy) + ", " + strconv.Itoa(failing)))
+	assert.Error(err)
+
+	// The connector calls the failed callback again at each refresh, which keeps the connections of the healthy port
+	conn := openTransaction(t, healthy)
+	defer conn.Close()
+	err = svc.OnChangedPorts(ctx)
+	assert.Error(err)
+	conn.PrintfLine("NOOP")
+	_, _, err = conn.ReadResponse(250)
+	assert.NoError(err)
+
+	// And starts the port once it is free
+	inUse.Close()
+	err = svc.OnChangedPorts(ctx)
+	assert.NoError(err)
+	assert.NoError(sendMail(failing, "Recovered"))
+	conn.PrintfLine("NOOP")
+	_, _, err = conn.ReadResponse(250)
+	assert.NoError(err)
 }
 
 func TestSMTPIngress_IdleClientDoesNotHoldStop(t *testing.T) {
@@ -667,11 +770,6 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 	if testarossa.NoError(t, err) {
 		defer unsub()
 	}
-	memUsed := func() int64 {
-		svc.mux.Lock()
-		defer svc.mux.Unlock()
-		return svc.servers[0].server.Backend.(*backend).limits.memUsed.Load()
-	}
 	const chunk = "From: sender@example.com\r\nTo: rcpt@example.com\r\n\r\nHello\r\n"
 
 	// keepSending sends a line repeatedly until the connection is closed, and returns how long it took
@@ -697,7 +795,7 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 		_, _, err := conn.ReadResponse(354)
 		assert.NoError(err)
 		assert.True(keepSending(t, conn, "Hello") < 5*time.Second)
-		assert.Zero(memUsed())
+		assert.Zero(svc.memUsed.Load())
 	})
 
 	t.Run("commands_between_chunks", func(t *testing.T) {
@@ -710,9 +808,9 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 		conn.W.Flush()
 		_, _, err := conn.ReadResponse(250)
 		assert.NoError(err)
-		assert.Equal(int64(len(chunk)), memUsed())
+		assert.Equal(int64(len(chunk)), svc.memUsed.Load())
 		assert.True(keepSending(t, conn, "NOOP") < 5*time.Second)
-		assert.Zero(memUsed())
+		assert.Zero(svc.memUsed.Load())
 	})
 
 	t.Run("connection_outlives_the_timeout_between_messages", func(t *testing.T) {
@@ -937,7 +1035,7 @@ func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 	})
 }
 
-func TestSMTPIngress_OnChangedMemoryLimit(t *testing.T) { // MARKER: MemoryLimit
+func TestSMTPIngress_MemoryLimit(t *testing.T) { // MARKER: MemoryLimit
 	t.Parallel()
 	ctx := t.Context()
 	_ = ctx

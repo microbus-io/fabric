@@ -19,15 +19,15 @@ on each port itself and hands the listener to `Server.Serve`, so a port in use i
 from `OnStartup` or from the config callback that changed the ports, and the process lives on
 (`TestSMTPIngress_PortInUseAtStartup`, `TestSMTPIngress_OnChangedPorts`). A port that cannot start does not keep the
 others from starting. `Serve` runs on a goroutine of its own rather than one launched with `svc.Go`, which shutdown
-drains and cancels before `OnShutdown`, while the server must accept mail until `OnShutdown` stops it. `stopServer`
-waits for those goroutines.
+drains and cancels before `OnShutdown`, while the server must accept mail until `OnShutdown` stops it. `stop` waits for
+that goroutine.
 
 The limits are the microservice's, whatever the number of ports, but for rounding. `MaxClients` is divided evenly among
 the ports, rounded down and at least one per port, each listener wrapped in `netutil.LimitListener` with its share: a
 connection beyond it waits in the listen backlog until one closes, rather than being refused. `Workers` limits the
-messages processed at once, and `MemoryLimit` the memory they hold, with one budget shared by every port, so a slow
-`OnIncomingEmail` handler holds back the parsing of more messages, not their reception. A message takes at most 100
-recipients (`MaxRecipients`, the minimum RFC 5321 asks a server to accept), since the session and go-smtp hold every
+messages processed at once, and `MemoryLimit` the memory they hold, both counted by the microservice for every port, so
+a slow `OnIncomingEmail` handler holds back the parsing of more messages, not their reception. A message takes at most
+100 recipients (`MaxRecipients`, the minimum RFC 5321 asks a server to accept), since the session and go-smtp hold every
 recipient in memory, and a client can keep a transaction open by sending a command now and then.
 
 ### The messages being received share a memory budget
@@ -96,35 +96,48 @@ multipart, and cannot end the parse.
 The defaults are far above ordinary mail, and an application that receives more raises them. They are read for each
 message, so a change needs no restart of the server.
 
-### A restart does not outlive the shutdown
+### A config change does not outlive the shutdown
 
-The config callbacks restart the server under `mux`, and `OnShutdown` takes `mux` and marks the server stopped, so a
-callback that runs after it returns without starting a server that nothing would stop. The connector cancels a refresh
-before `OnShutdown`, but a callback that does not return once its context is cancelled can outlast the drain
+The config callbacks update the servers under `mux`, and `OnShutdown` takes `mux` and marks them stopped, so a callback
+that runs after it returns without starting a server that nothing would stop. The connector cancels a refresh before
+`OnShutdown`, but a callback that does not return once its context is cancelled can outlast the drain
 (`TestSMTPIngress_RestartAgainstShutdown`).
 
 ### A server that fails to start is retried by the connector, not by a loop
 
-A config change that restarts the server onto a port in use leaves the SMTP ingress without a server, and the callback
-returns the error. The connector calls a failed callback again at the next refresh, which the configurator sends
-within minutes of a failed one, and that is the retry: the ingress does not run a background retry, as the HTTP
-ingress does for its listeners. Mail is delivered by servers that retry for days, so minutes without a listener cost
-a delay, not a message.
+A port that a config change cannot start is left without a server, and the callback returns the error. The connector
+calls a failed callback again at the next refresh, which the configurator sends within minutes of a failed one, and that
+is the retry: the ingress does not run a background retry, as the HTTP ingress does for its listeners. Mail is delivered
+by servers that retry for days, so minutes without a listener cost a delay, not a message.
 
 ### Each server has its own backend
 
-A config change restarts the server, and every server gets a new `backend`, holding its worker slots and size limit,
-whose sessions call back into the `Service` that created them. Nothing is registered process-wide, so two SMTP ingresses
-in one process, or two tests, keep their mail apart, and the package's tests run in parallel
-(`TestSMTPIngress_TwoIngressesInOneProcess`).
+Every server gets a `backend` of its own, whose sessions call back into the `Service` that created them. Nothing is
+registered process-wide, so two SMTP ingresses in one process, or two tests, keep their mail apart, and the package's
+tests run in parallel (`TestSMTPIngress_TwoIngressesInOneProcess`).
+
+### A config change replaces only the servers it affects
+
+Replacing a server cuts off its connections, so `updateServers` compares the settings that each server was started with
+to those the configs call for, and leaves a server whose settings are the same. The retry of a port that cannot start
+depends on it: the connector repeats it within minutes for as long as the port fails, and would otherwise disconnect the
+healthy ports each time (`TestSMTPIngress_FailedPortLeavesOthers`). A change to `Ports` that changes how many there are
+does replace every server, unless each port's share of `MaxClients` stays the same. Configs that are not settings of a
+server, such as `MemoryLimit`, are read for each message and need no callback.
+
+The messages being processed run on when their server is stopped. The worker slots and the count of the memory held
+therefore belong to the `Service`, and outlive the servers, or each change would allow `Workers` more messages at once.
+Only a change to `Workers` itself makes a new set of slots, beside which the messages that hold the old ones finish. A
+message that waits for a slot when its server is stopped is dropped once it gets one, since its sender saw the
+connection close and retries it, and the ingress may be disabled by then (`TestSMTPIngress_OnChangedWorkers`).
 
 ### Stopping closes every connection at once
 
-`stopServer` closes the listener that the microservice owns, so nothing new is accepted even when `Serve` has not yet
+`stop` closes the listener that the microservice owns, so nothing new is accepted even when `Serve` has not yet
 registered it, which it does only once its goroutine runs, and then closes every connection with `Server.Close`
 (`TestSMTPIngress_IdleClientDoesNotHoldStop`, `TestSMTPIngress_ShutdownClosesIdleConnection`). go-smtp registers a
 connection on the goroutine that serves it, after `Accept` returns it, so `Server.Close` can miss one it accepted just
-before. The listener therefore keeps the connections it returned that are still open, and `stopServer` closes them too,
+before. The listener therefore keeps the connections it returned that are still open, and `stop` closes them too,
 including any that an `Accept` in progress returns after. It closes them before `Server.Close`, since closing a TLS
 connection sends a `close_notify` with a write deadline of 5 seconds, which a client that stopped reading would make
 `Server.Close` wait out, one connection at a time; on a closed raw connection, the write fails at once. Each read from a
@@ -188,8 +201,8 @@ advertise `STARTTLS` and fail every handshake (`TestSMTPIngress_TLSPortWithoutCe
 that a client without SNI is served, named for the port or the server-wide default: many senders send no SNI, Postfix
 and Exim among them, and a certificate matched only by its SAN fails their handshakes
 (`TestSMTPIngress_TLSPortWithOnlySANCertificate`). The ingress reads no certificate file names itself; the naming
-convention belongs to the store. A certificate added later is served by the next restart of the server, which refreshes
-the store before it takes `mux`, rather than at the next poll.
+convention belongs to the store. A `tls` port whose certificate is added later starts at the next config change or
+retry, which refreshes the store before it takes `mux`.
 
 ### Replies say whether to retry, never why
 
