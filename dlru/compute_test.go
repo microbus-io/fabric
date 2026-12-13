@@ -982,3 +982,67 @@ func TestDLRU_ComputeFollowsDatabaseAfterCutOffs(t *testing.T) {
 	}
 	t.Logf("%d of %d loads hit after the replicas converged", hits, rounds*keys*replicas)
 }
+
+// unansweredLoadsTransport has the loads that its replica sends go unanswered, while its writes are.
+type unansweredLoadsTransport struct {
+	*connector.Connector
+}
+
+func (s *unansweredLoadsTransport) Request(ctx context.Context, opts ...pub.Option) (*http.Response, error) {
+	u, err := protocolRequestURL(opts)
+	if err == nil && u.Query().Get("do") == "load" {
+		return nil, errors.New("ack timeout", http.StatusNotFound, "[ack_timeout]")
+	}
+	return s.Connector.Request(ctx, opts...)
+}
+
+// TestDLRU_ComputeNotJoinedAfterOwnWrite checks that once a write returns, a caller on the same replica does not join a
+// computation that began before that, whether it began before the write was sent or while it was under way, also if the
+// owner of the key does not answer loads.
+func TestDLRU_ComputeNotJoinedAfterOwnWrite(t *testing.T) {
+	t.Parallel()
+	for name, duringWrite := range map[string]bool{"before": false, "during": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			ctx := boundedContext(t)
+			host := "compute-not-joined-own-write-" + name + ".dlru"
+			alpha := startConn(t, ctx, host)
+			defer alpha.Shutdown(context.Background())
+			a := newProtocolTestCache(t, &unansweredLoadsTransport{Connector: alpha})
+			beta := startConn(t, ctx, host)
+			defer beta.Shutdown(context.Background())
+			b := newProtocolTestCache(t, beta)
+			converge(t, a, b)
+			key := keyOwnedBy(a, "key", beta.ID())
+
+			held := newHeldMaker("old")
+			var first <-chan computeResult
+			if !duringWrite {
+				first = computeInBackground(ctx, a, key, held.make)
+				<-held.entered
+			}
+			a.Seams().Break(dlru.CheckpointBeforeSend)
+			defer a.Seams().Resume(dlru.CheckpointBeforeSend)
+			deleted := make(chan error, 1)
+			go func() { deleted <- a.Delete(ctx, key) }()
+			assert.True(a.Seams().Wait(ctx, dlru.CheckpointBeforeSend))
+			if duringWrite {
+				first = computeInBackground(ctx, a, key, held.make)
+				<-held.entered
+			}
+			a.Seams().Resume(dlru.CheckpointBeforeSend)
+			assert.NoError(<-deleted)
+
+			later := computeInBackground(ctx, a, key, valueMaker("new"))
+			select {
+			case result := <-later:
+				assert.Equal(computeResult{"new", nil}, result)
+			case <-time.After(2 * time.Second):
+				t.Error("the later caller waits for the earlier computation")
+			}
+			close(held.release)
+			assert.Equal(computeResult{"old", nil}, <-first)
+		})
+	}
+}

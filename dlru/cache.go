@@ -509,9 +509,6 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	ownerAttempt := c.members[owner]
 	q := c.queryLocked(action)
 	c.mux.RUnlock()
-	if run == nil {
-		c.revisions.raise(key, 0, func() {}) // For callers that miss without hearing from the owner
-	}
 	q.Set("key", key)
 	q.Set("to", strconv.FormatUint(ownerAttempt, 10))
 	if rev != 0 {
@@ -542,6 +539,10 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 			}
 		}
 		return c.invalidate(ctx, key)
+	}
+	if run == nil {
+		// For callers that miss without hearing from the owner. The other outcomes are broadcast, to this replica too
+		c.revisions.raise(key, 0, func() {})
 	}
 	return nil
 }
