@@ -70,7 +70,8 @@ Last write wins. The path names the resource that the request is for, in logs, t
 An empty path argument is not given rather than empty, and leaves what the body set. The generated clients depend on
 it: they send the arguments of a method with a body in the body alone, and request `/items/`. Do not refuse an empty
 one, nor have the clients fill the path from the input: a value with a slash, or a long one, works in the body and is
-refused in a path.
+refused in a path. A bare `null` in the path likewise leaves what the body set where the type cannot be nil, such as a
+number, as it does in the query.
 
 The query overrides the body one path at a time. Each argument sets only the value it names, so `m[k][y]=2` changes
 `y` in the body's `m["k"]` and keeps its other fields, and `tags[1]=b` replaces one element of the body's slice.
