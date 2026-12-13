@@ -723,23 +723,10 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 	// Delegate the request over the bus
 	internalRes, err := svc.Request(ctx, options...)
 	if err != nil {
-		return gatewayTimeout(err) // No trace
+		return err // No trace
 	}
 	err = httpx.Copy(w, internalRes)
 	return errors.Trace(err)
-}
-
-// gatewayTimeout returns a 408 that the framework raised when a time budget or a transfer ran out behind the ingress as
-// a 504, and any other error as is.
-func gatewayTimeout(err error) error {
-	if errors.StatusCode(err) != http.StatusRequestTimeout {
-		return err
-	}
-	switch errors.FaultCode(err) {
-	case "time_budget", "transfer_expired":
-		return errors.Trace(err, http.StatusGatewayTimeout)
-	}
-	return err
 }
 
 /*
@@ -948,7 +935,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 		return "", nil
 	}
 	if err != nil {
-		return "", errors.Trace(gatewayTimeout(err))
+		return "", errors.Trace(err)
 	}
 
 	// Verify the JWT signature
@@ -966,7 +953,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 	// Mint an internal access token JWT with the validated claims
 	accessToken, err = accesstokenapi.NewClient(svc).Mint(ctx, map[string]any(verifiedClaims))
 	if err != nil {
-		return "", errors.Trace(gatewayTimeout(err))
+		return "", errors.Trace(err)
 	}
 	return accessToken, nil
 }

@@ -396,8 +396,10 @@ microservice's further in, and when a fragmented transfer expires between two mi
 a `408` means that the server did not receive the complete request in time, which is the client's doing, and RFC 9110
 lets the client send the request again. So the ingress answers a `408` that carries the framework's fault code
 `time_budget` or `transfer_expired` with a `504`, as a gateway whose upstream did not answer in time
-(`gatewayTimeout`, `TestHTTPIngress_DownstreamTimeoutIs504`), and leaves the `408` for a request the client was slow
-to send. That covers the token exchange's wait for keys too. As a 5xx, the `504` forces the trace, which covers the one
+(`TestHTTPIngress_DownstreamTimeoutIs504`), and leaves the `408` for a request the client was slow to send. The
+`GatewayErrors` middleware does it. It runs right after `Logger`, so the log and the response have the `504`, and it
+covers the middleware after it, such as the token exchange's wait for keys in `Authorization`, as well as the request
+over the bus. The middleware after it sees the `408`. As a 5xx, the `504` forces the trace, which covers the one
 timeout that no microservice forces: a microservice that ignores its context and answers after the ingress has given
 up.
 
@@ -574,9 +576,10 @@ the store's refresh before each key's max age that evicts the dropped key
 The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
 a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid
 signature does, so endpoints that require claims reject it and public ones serve it. Any other failure is returned
-with its status, including a 504 when the request's deadline passes while it waits for the keys; reporting it as
-anonymous would hide an outage behind a stream of 401s. The fetch timeout is a fixed 2s: the ingress cannot read the
-connector's round-trip time, and a bearer fetch is a single round trip with no multicast behind it.
+with its status, including the 408 of a request whose deadline passes while it waits for the keys, which
+`GatewayErrors` answers with a 504; reporting it as anonymous would hide an outage behind a stream of 401s. The fetch
+timeout is a fixed 2s: the ingress cannot read the connector's round-trip time, and a bearer fetch is a single round
+trip with no multicast behind it.
 
 ### The ingress trusts no proxy, except to attribute the client IP
 

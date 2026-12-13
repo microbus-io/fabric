@@ -1695,7 +1695,9 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 		shortCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
 		_, err := svc.exchangeToken(shortCtx, bearerToken)
-		assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
+		// The GatewayErrors middleware answers it with a 504
+		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.Equal("time_budget", errors.FaultCode(err))
 	})
 }
 
