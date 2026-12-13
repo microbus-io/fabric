@@ -86,6 +86,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.SetOnShutdown(svc.doOnShutdown)
 	svc.SetResFS(resources.FS)
 
+	svc.DescribeCounter(smtpingressapi.RefusedEmails.OTelName, `RefusedEmails counts the messages that are refused for good because of what they hold. The reason is malformed for a
+message that cannot be parsed, or the config whose limit the message exceeds: max_line_length, max_header_size,
+max_parts or max_nesting. A message over the MaxSize is not counted.`) // MARKER: RefusedEmails
 	svc.DefineConfig( // MARKER: Ports
 		smtpingressapi.Ports.Name,
 		cfg.Description(`Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by
@@ -203,6 +206,15 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 		}
 	}
 	return svc.OnShutdown(ctx) // No trace
+}
+
+// RefusedEmails counts the messages that are refused for good because of what they hold. The reason is malformed for a
+// message that cannot be parsed, or the config whose limit the message exceeds: max_line_length, max_header_size,
+// max_parts or max_nesting. A message over the MaxSize is not counted.
+func (svc *Intermediate) IncrementRefusedEmails(ctx context.Context, value int, reason string) (err error) { // MARKER: RefusedEmails
+	return svc.IncrementCounter(ctx, smtpingressapi.RefusedEmails.OTelName, float64(value),
+		"reason", reason,
+	)
 }
 
 // Ports is a comma-separated list of the TCP ports to listen to, each a plain number listed once. A port followed by

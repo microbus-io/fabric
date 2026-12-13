@@ -163,6 +163,8 @@ func (_res *OnIncomingEmailResponse) Get() (err error) { // MARKER: OnIncomingEm
 // OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
 // to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
 // delivered twice, and a sink that refuses a message for good logs it and returns no error.
+// An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
+// an empty Address.
 func (_c MulticastTrigger) OnIncomingEmail(ctx context.Context, email *Email) iter.Seq[*OnIncomingEmailResponse] { // MARKER: OnIncomingEmail
 	_in := OnIncomingEmailIn{Email: email}
 	_out := OnIncomingEmailOut{}
@@ -181,6 +183,8 @@ func (_c MulticastTrigger) OnIncomingEmail(ctx context.Context, email *Email) it
 // OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
 // to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
 // delivered twice, and a sink that refuses a message for good logs it and returns no error.
+// An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
+// an empty Address.
 func (c Hook) OnIncomingEmail(handler func(ctx context.Context, email *Email) (err error)) (unsub func() error, err error) { // MARKER: OnIncomingEmail
 	doOnIncomingEmail := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnIncomingEmailIn

@@ -79,9 +79,9 @@ returns the `554`. It reads the raw connection, beneath TLS, as nothing reads th
 `letters` bounds neither the parts of a message nor how deep they nest, and its cost grows with the square of both: 1 MB
 of one-letter parts takes it 5.5 seconds, and 0.3 MB of 5,000 nested multiparts 2.4. The client can disconnect at once
 while its message holds a worker. Each nested level is also a recursive call, and a stack that passes Go's limit of 1 GB
-ends the process, which no `recover` catches; `MaxNesting` is capped at 1,000 for that reason. `checkStructure`
-therefore walks the parts first and stops at the first one past `MaxParts` or `MaxNesting`. `MaxHeaderSize` bounds the
-header section, of which 10 MB takes some 175 MB to parse.
+ends the process, which no `recover` catches; `MaxNesting` is capped at 1,000 for that reason. `exceededLimit` therefore
+walks the parts first and stops at the first one past `MaxParts` or `MaxNesting`. `MaxHeaderSize` bounds the header
+section, of which 10 MB takes some 175 MB to parse.
 
 The walk must see a message as `letters` does, or a message can pass it and still be costly to parse:
 
@@ -193,6 +193,15 @@ chooses to close its own session in order, it can shorten only its own message, 
 and a network failure or a crashed client still fails the raw read. Closing it would take go-smtp checking that a
 chunk arrived whole, which is a fix for go-smtp itself.
 
+### Address headers need not be well-formed
+
+`letters` refuses the whole message for one address that it cannot parse, and real senders write such addresses: a
+display name that holds an unquoted `@`, `root`, or `undisclosed-recipients` without its `:;`. The parsers in
+`address.go` take over only when those of `letters` fail, and parse the entries of the list one by one. An entry that
+ends with an address in angle brackets keeps it, and any other that is malformed becomes a name with an empty address,
+so a handler must not assume that `From` holds one. `letters` offers no such option for the headers of the parts, so a
+malformed `Content-Type` or an unknown charset still has the message refused.
+
 ### What the parser leaves is corrected before the handlers see it
 
 `normalizeEmail` corrects two things that `letters` gets wrong. It trims the last `\n` of a body before it turns CRLF
@@ -229,12 +238,16 @@ Any other failure, an error from an `OnIncomingEmail` handler or a recovered pan
 sender keeps the message and tries again later. A permanent reply to a temporary failure would make the sender bounce
 mail that a retry could deliver, and a handler that failed tells nothing about whether the failure lasts. The reply
 texts are fixed and carry no internal detail; the error goes to the log and the span. A message that cannot be parsed is
-the sender's to choose, so it is only counted, with the `ERROR` label of the request metrics: it neither marks the span
-as failed nor forces the trace, a broadcast to every microservice that any client on the internet could otherwise set
-off with each message. One whose lines or structure exceed a limit is also logged, at the info level, with the name of
-the config to raise. A handler's failure does both, and gets the `451` whatever status the handler returned. `Data`
-returns only an `*smtp.SMTPError` or nil, because go-smtp builds a `554` that carries the error's text from any other
-error.
+the sender's to choose, so it is only logged, at the info level, and counted: it neither marks the span as failed nor
+forces the trace, a broadcast to every microservice that any client on the internet could otherwise set off with each
+message. A handler's failure does both, and gets the `451` whatever status the handler returned. `Data` returns only an
+`*smtp.SMTPError` or nil, because go-smtp builds a `554` that carries the error's text from any other error.
+
+The sender learns only that its message is refused, so `recordRefusal` tells the operator why: a log line and the
+`RefusedEmails` counter carry the reason, which for a limit is the config to raise, in snake_case, such as `max_parts`.
+The errors of `letters` quote the header at fault, which can be as long as `MaxHeaderSize`, so the log gets the two ends
+of a long one, what was being parsed and why it failed. The reason is one of a fixed set, so that a sender cannot add
+series to the metric.
 
 No replies at all is not a failure: an event without subscribers completes with no responses, which can simply mean
 there are no consumers, so the message is accepted with `250`.

@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-13T19:07:41Z"
+  modifiedAt: "2026-12-13T19:18:02Z"
 
 configs:
   Ports:
@@ -106,6 +106,16 @@ configs:
     default: "100"
     callback: true
 
+metrics:
+  RefusedEmails:
+    signature: RefusedEmails(value int, reason string)
+    description: |-
+      RefusedEmails counts the messages that are refused for good because of what they hold. The reason is malformed for a
+      message that cannot be parsed, or the config whose limit the message exceeds: max_line_length, max_header_size,
+      max_parts or max_nesting. A message over the MaxSize is not counted.
+    kind: counter
+    otelName: microbus_smtp_refused_emails
+
 outboundEvents:
   OnIncomingEmail:
     signature: OnIncomingEmail(email *Email)
@@ -113,5 +123,7 @@ outboundEvents:
       OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
       to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
       delivered twice, and a sink that refuses a message for good logs it and returns no error.
+      An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
+      an empty Address.
     method: POST
     route: :417/on-incoming-email

@@ -23,8 +23,6 @@ import (
 	"mime/multipart"
 	"net/mail"
 	"strings"
-
-	"github.com/microbus-io/errors"
 )
 
 // structureLimits bound the structure of a message.
@@ -34,43 +32,43 @@ type structureLimits struct {
 	maxNesting    int
 }
 
-// checkStructure returns an error if the message exceeds the limits. The delivery header is not counted. A message that
-// is malformed in another way is left for the parser to refuse.
-func checkStructure(deliveryHeader string, data []byte, limits structureLimits) error {
+// exceededLimit returns the snake_case name of the config whose limit the structure of the message exceeds, or an empty
+// string if there is none. The delivery header is not counted. A malformed message is left for the parser to refuse.
+func exceededLimit(deliveryHeader string, data []byte, limits structureLimits) string {
 	if headerSize(data) > limits.maxHeaderSize {
-		return errors.New("header section exceeds MaxHeaderSize")
+		return "max_header_size"
 	}
 	msg, err := mail.ReadMessage(messageReader(deliveryHeader, data))
 	if err != nil {
-		return nil
+		return ""
 	}
 	parts := 0
-	err = limits.checkParts(msg.Body, msg.Header.Get("Content-Type"), 1, &parts)
-	return errors.Trace(err)
+	return limits.exceededByParts(msg.Body, msg.Header.Get("Content-Type"), 1, &parts)
 }
 
-// checkParts counts the parts of a body of the content type, and of the multiparts nested in it, toward the limits.
-func (l structureLimits) checkParts(body io.Reader, contentType string, nesting int, parts *int) error {
+// exceededByParts counts the parts of a body of the content type, and of the multiparts nested in it, toward the
+// limits, and returns the snake_case name of the config whose limit they exceed, if any.
+func (l structureLimits) exceededByParts(body io.Reader, contentType string, nesting int, parts *int) string {
 	mediaType, params, _ := mime.ParseMediaType(contentType)
 	if !strings.HasPrefix(mediaType, "multipart/") {
-		return nil
+		return ""
 	}
 	if nesting > l.maxNesting {
-		return errors.New("multiparts exceed MaxNesting")
+		return "max_nesting"
 	}
 	reader := multipart.NewReader(body, params["boundary"])
 	for {
 		part, err := reader.NextPart()
 		if err != nil {
-			return nil // The end of the multipart, or an error that the parser runs into too
+			return "" // The end of the multipart, or an error that the parser runs into too
 		}
 		*parts++
 		if *parts > l.maxParts {
-			return errors.New("parts exceed MaxParts")
+			return "max_parts"
 		}
-		err = l.checkParts(part, part.Header.Get("Content-Type"), nesting+1, parts)
-		if err != nil {
-			return err // No trace, which would grow with the nesting
+		exceeded := l.exceededByParts(part, part.Header.Get("Content-Type"), nesting+1, parts)
+		if exceeded != "" {
+			return exceeded
 		}
 	}
 }

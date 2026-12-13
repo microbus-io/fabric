@@ -191,7 +191,7 @@ func (s *session) Data(r io.Reader) error {
 		if s.conn != nil {
 			s.conn.drain()
 		}
-		svc.LogInfo(svc.Lifetime(), "Refused email", "error", "line exceeds MaxLineLength")
+		svc.recordRefusal(svc.Lifetime(), "max_line_length", nil)
 		return replyUnparseable
 	}
 	timer.Stop()
@@ -293,25 +293,48 @@ func normalizeEmail(email *letters.Email) {
 	}
 }
 
+// recordRefusal logs and counts a message that is refused for good, with the error of the parser if it is malformed.
+func (svc *Service) recordRefusal(ctx context.Context, reason string, err error) {
+	args := []any{"reason", reason}
+	if err != nil {
+		args = append(args, "error", abridge(err.Error()))
+	}
+	svc.LogInfo(ctx, "Refused email", args...)
+	_ = svc.IncrementRefusedEmails(ctx, 1, reason)
+}
+
+// abridge cuts the middle out of a long text. An error of the parser quotes the header at fault, which the sender
+// chooses, between what was being parsed and why it failed.
+func abridge(text string) string {
+	const half = 200
+	if len(text) <= 2*half {
+		return text
+	}
+	return strings.ToValidUTF8(text[:half]+" ... "+text[len(text)-half:], "")
+}
+
 // processMessage parses the message and fires OnIncomingEmail. A message that exceeds the limits on its structure, or
 // cannot be parsed, is an error with a 400 status, and a failure of a sink is an error with a 500 status, whatever the
 // sink returned.
 func (svc *Service) processMessage(ctx context.Context, port string, deliveryHeader string, data []byte) (subject string, err error) {
 	startTime := time.Now()
 	var parsed letters.Email
-	err = checkStructure(deliveryHeader, data, structureLimits{
+	exceeded := exceededLimit(deliveryHeader, data, structureLimits{
 		maxHeaderSize: svc.MaxHeaderSize() << 10,
 		maxParts:      svc.MaxParts(),
 		maxNesting:    svc.MaxNesting(),
 	})
-	if err != nil {
-		svc.LogInfo(ctx, "Refused email", "error", err)
+	if exceeded != "" {
+		svc.recordRefusal(ctx, exceeded, nil)
+		err = errors.New("message exceeds %s", exceeded, http.StatusBadRequest)
 	} else {
-		parsed, err = letters.ParseEmail(messageReader(deliveryHeader, data))
+		parsed, err = emailParser.Parse(messageReader(deliveryHeader, data))
+		if err != nil {
+			svc.recordRefusal(ctx, "malformed", err)
+			err = errors.Trace(err, http.StatusBadRequest)
+		}
 	}
-	if err != nil {
-		err = errors.Trace(err, http.StatusBadRequest)
-	} else {
+	if err == nil {
 		normalizeEmail(&parsed)
 		subject = parsed.Headers.Subject
 		svc.LogInfo(

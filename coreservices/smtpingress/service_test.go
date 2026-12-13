@@ -30,6 +30,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"os"
@@ -39,12 +40,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	gosmtp "github.com/emersion/go-smtp"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
+	"github.com/microbus-io/fabric/env"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 )
@@ -1342,6 +1346,22 @@ func TestSMTPIngress_EmailAsDelivered(t *testing.T) { // MARKER: OnIncomingEmail
 		}
 	})
 
+	t.Run("malformed_address_headers", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		email := deliver(t, "rcpt@example.com", "From: a@b.c <a@b.c>\r\nSender: root\r\nTo: undisclosed-recipients\r\n"+
+			"Cc: \"Doe, Jane\" <jane@b.c>, root,\r\n =?utf-8?q?J=C3=BCrgen?= @ home <j@b.c>,, x@b.c\r\n\r\nHello\r\n")
+		assert.Equal([]*mail.Address{{Name: "a@b.c", Address: "a@b.c"}}, email.Headers.From)
+		assert.Equal(&mail.Address{Name: "root"}, email.Headers.Sender)
+		assert.Equal([]*mail.Address{{Name: "undisclosed-recipients"}}, email.Headers.To)
+		assert.Equal([]*mail.Address{
+			{Name: "Doe, Jane", Address: "jane@b.c"},
+			{Name: "root"},
+			{Name: "J\u00fcrgen @ home", Address: "j@b.c"},
+			{Address: "x@b.c"},
+		}, email.Headers.Cc)
+	})
+
 	t.Run("recipient_with_control_character_is_refused", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -1354,6 +1374,71 @@ func TestSMTPIngress_EmailAsDelivered(t *testing.T) { // MARKER: OnIncomingEmail
 		_, _, err = conn.ReadResponse(250)
 		assert.NoError(err)
 	})
+}
+
+func TestSMTPIngress_RefusedEmails(t *testing.T) { // MARKER: RefusedEmails
+	// No parallel - sets an environment variable
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+	assert := testarossa.For(t)
+
+	port := 21033
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	svc.SetMaxHeaderSize(1)
+	svc.SetMaxParts(1)
+	svc.SetMaxNesting(1)
+	svc.SetMaxLineLength(10)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	const header = "From: sender@example.com\r\nTo: rcpt@example.com\r\n"
+	const mixed = header + "Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+	messages := map[string]string{
+		"max_line_length": header + "\r\n" + strings.Repeat("x", 11<<10) + "\r\n",
+		"max_header_size": header + "X-Pad: " + strings.Repeat("x", 1<<10) + "\r\n\r\nHello\r\n",
+		"max_parts":       mixed + "--b\r\n\r\nHello\r\n--b\r\n\r\nHello\r\n--b--\r\n",
+		"max_nesting":     mixed + "--b\r\nContent-Type: multipart/mixed; boundary=c\r\n\r\n--c\r\n\r\nHello\r\n",
+		"malformed":       header + "Content-Transfer-Encoding: bogus\r\n\r\nHello\r\n",
+	}
+	for _, msg := range messages {
+		err := smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+		assert.Error(err)
+	}
+	assert.NoError(sendMail(port, "Accepted"))
+
+	res, err := tester.Request(t.Context(), pub.GET("https://"+Hostname+":888/metrics"))
+	if !assert.NoError(err) {
+		return
+	}
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	counted := 0
+	for line := range strings.Lines(string(body)) {
+		if strings.HasPrefix(line, "microbus_smtp_refused_emails_total{") {
+			counted++
+			assert.True(strings.HasSuffix(line, " 1\n"), line)
+		}
+	}
+	assert.Equal(len(messages), counted)
+	for reason := range messages {
+		assert.Contains(string(body), `reason="`+reason+`"`)
+	}
+}
+
+func TestSMTPIngress_Abridge(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	assert.Equal("short", abridge("short"))
+	long := abridge("cannot parse: " + strings.Repeat("\u00fc", 50000) + ": no angle-addr")
+	assert.True(len(long) < 500)
+	assert.True(utf8.ValidString(long))
+	assert.True(strings.HasPrefix(long, "cannot parse: "))
+	assert.True(strings.HasSuffix(long, ": no angle-addr"))
 }
 
 func TestSMTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
