@@ -117,7 +117,8 @@ type Cache struct {
 	memberIDs    []string           // The members' IDs, sorted
 	digest       string             // The digest of the members and their attempts
 	goodbyes     map[string]goodbye // The members that said goodbye recently
-	dropped      map[string]uint64  // The attempts of members dropped for failing their probes
+	dropped      map[string]uint64  // The attempts of members that may be alive but are out of the view
+	known        map[string]uint64  // The attempts of members known before this replica activates, its earlier views included
 	activated    chan struct{}      // Closed when the current attempt activates
 	soloUntil    time.Time          // Until when a replica that activated alone takes a joiner as a split
 	joinCancel   context.CancelFunc
@@ -160,6 +161,7 @@ func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
 		members:      map[string]uint64{},
 		goodbyes:     map[string]goodbye{},
 		dropped:      map[string]uint64{},
+		known:        map[string]uint64{},
 		revisions:    revisions{seed: maphash.MakeSeed()},
 		computing:    map[string]*computation{},
 	}
@@ -425,21 +427,13 @@ const entryOverhead = 160
 // storeLocal puts an element in this replica's shard, which takes over the key and value. If rev is not zero, the value
 // was computed, and is ignored if the key is no longer at that revision.
 func (c *Cache) storeLocal(key string, value []byte, rev uint64) {
-	store := func() {
-		c.localCache.Store(key, value, lru.Weight(len(key)+len(value)+entryOverhead))
-	}
-	if rev != 0 {
-		c.revisions.ifAt(key, rev, store)
-		return
-	}
-	c.revisions.raise(key)
-	store()
+	weight := lru.Weight(len(key) + len(value) + entryOverhead)
+	c.revisions.raise(key, rev, func() { c.localCache.Store(key, value, weight) })
 }
 
 // deleteLocal deletes an element from this replica's shard.
 func (c *Cache) deleteLocal(key string) {
-	c.revisions.raise(key)
-	c.localCache.Delete(key)
+	c.revisions.raise(key, 0, func() { c.localCache.Delete(key) })
 }
 
 // store puts an element in the cache. If run is not nil, the value is the result of that computation, and is stored
@@ -490,9 +484,6 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	}
 	var rev uint64
 	if run != nil {
-		if !c.isCurrent(key, run) {
-			return nil
-		}
 		rev = run.rev
 	}
 	self := c.svc.ID()
@@ -500,6 +491,10 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	owner := ownerOfIn(key, c.memberIDs)
 	if owner == self {
 		applied := c.state == stateActive
+		if applied && run != nil && !c.isCurrent(key, run) {
+			c.mux.RUnlock()
+			return nil
+		}
 		if applied && action == "store" {
 			c.storeLocal(strings.Clone(key), slices.Clone(value), rev)
 		} else if applied {
@@ -514,6 +509,9 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	ownerAttempt := c.members[owner]
 	q := c.queryLocked(action)
 	c.mux.RUnlock()
+	if run == nil {
+		c.revisions.raise(key, 0, func() {}) // For callers that miss without hearing from the owner
+	}
 	q.Set("key", key)
 	q.Set("to", strconv.FormatUint(ownerAttempt, 10))
 	if rev != 0 {
@@ -523,6 +521,9 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	wctx, cancel := detached(ctx, c.delays().minWrite)
 	defer cancel()
 	c.seams.Checkpoint(ctx, checkpointBeforeSend)
+	if run != nil && !c.isCurrent(key, run) {
+		return nil
+	}
 	method := "PUT"
 	if action == "delete" {
 		method = "DELETE"
@@ -982,6 +983,10 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 	}
 	if ok {
 		return value, nil
+	}
+	if rev == 0 {
+		// Go by the writes that this replica made, or heard of since their owner refused or did not answer them
+		rev = c.revisions.at(key)
 	}
 	compute := func(run *computation) (value []byte, cached bool, err error) {
 		// Another caller may have stored the value since it was missed, which the miss above already counted

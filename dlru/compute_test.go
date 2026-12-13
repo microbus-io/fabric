@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
+	"iter"
 	mathrand "math/rand/v2"
 	"net/http"
 	"strconv"
@@ -673,8 +674,8 @@ func TestDLRU_ComputeLateAtOwner(t *testing.T) {
 }
 
 // TestDLRU_ComputeFollowsDatabase computes keys on every replica from a stand-in for a database, while the database
-// changes, with a store or a delete of the key that changed, and a replica joins and leaves. Once all is quiet, every
-// value in the cache must be that of the database.
+// changes, with a store or a delete of the key that changed, or neither, and a replica joins and leaves. No load may
+// return an earlier value than one that a load returned before it, nor than one that a write stored or deleted.
 func TestDLRU_ComputeFollowsDatabase(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -683,7 +684,26 @@ func TestDLRU_ComputeFollowsDatabase(t *testing.T) {
 	_, caches := startCluster(t, ctx, host, 3)
 
 	const keys = 20
-	var database [keys]atomic.Int64
+	var database, floor [keys]atomic.Int64 // The current value of each row, and the earliest that a load may return
+	raiseFloor := func(k int, row int64) {
+		for {
+			was := floor[k].Load()
+			if row <= was || floor[k].CompareAndSwap(was, row) {
+				return
+			}
+		}
+	}
+	load := func(c *dlru.Cache, k int) {
+		atLeast := floor[k].Load()
+		value, ok, err := c.Load(ctx, strconv.Itoa(k))
+		assert.NoError(err)
+		if ok {
+			row, err := strconv.ParseInt(string(value), 10, 64)
+			assert.NoError(err)
+			assert.True(row >= atLeast, "key %d returned %d after %d", k, row, atLeast)
+			raiseFloor(k, row)
+		}
+	}
 	var rowLocks [keys]sync.Mutex
 	done := make(chan struct{})
 	time.AfterFunc(1500*time.Millisecond, func() { close(done) })
@@ -706,6 +726,7 @@ func TestDLRU_ComputeFollowsDatabase(t *testing.T) {
 					return []byte(strconv.FormatInt(row, 10)), nil
 				})
 				assert.NoError(err)
+				load(caches[mathrand.IntN(3)], mathrand.IntN(keys))
 			}
 		})
 	}
@@ -716,10 +737,13 @@ func TestDLRU_ComputeFollowsDatabase(t *testing.T) {
 				rowLocks[k].Lock()
 				row := database[k].Add(1)
 				var err error
-				if mathrand.IntN(2) == 0 {
+				switch mathrand.IntN(3) {
+				case 0:
 					err = caches[w].Delete(ctx, strconv.Itoa(k))
-				} else {
+					raiseFloor(k, row)
+				case 1:
 					err = caches[w].Store(ctx, strconv.Itoa(k), []byte(strconv.FormatInt(row, 10)))
+					raiseFloor(k, row)
 				}
 				rowLocks[k].Unlock()
 				assert.NoError(err)
@@ -743,10 +767,218 @@ func TestDLRU_ComputeFollowsDatabase(t *testing.T) {
 	workers.Wait()
 
 	for k := range keys {
-		value, ok, err := caches[0].Load(ctx, strconv.Itoa(k))
+		load(caches[0], k)
+	}
+}
+
+// TestDLRU_ComputeSlowerOfTwo checks that of two values computed on two replicas after the same miss, with no write of
+// the key in between, the one that comes last does not replace the first, which may have been read already.
+func TestDLRU_ComputeSlowerOfTwo(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	cons, caches := startCluster(t, ctx, "compute-slower-of-two.dlru", 3)
+	key := keyOwnedBy(caches[0], "key", cons[1].ID())
+
+	slower, faster := newHeldMaker("v1"), newHeldMaker("v2")
+	first := computeInBackground(ctx, caches[0], key, slower.make)
+	<-slower.entered
+	second := computeInBackground(ctx, caches[2], key, faster.make)
+	<-faster.entered
+	close(faster.release)
+	assert.Equal(computeResult{"v2", nil}, <-second)
+	close(slower.release)
+	assert.Equal(computeResult{"v1", nil}, <-first)
+	value, ok, err := caches[1].Load(ctx, key)
+	assert.NoError(err)
+	assert.True(ok)
+	assert.Equal("v2", string(value))
+}
+
+// TestDLRU_ComputeNotJoinedAfterWrite checks that a caller that comes after a write does not join a computation that
+// began before it, also while the owner of the key is pending, so that neither caller learns the revision of the key.
+func TestDLRU_ComputeNotJoinedAfterWrite(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	a, b, _, beta := pairOfCaches(t, "compute-not-joined-after-write.dlru")
+	key := keyOwnedBy(a, "key", beta.ID())
+	b.Seams().Break(dlru.CheckpointBeforeTally)
+	defer b.Seams().Resume(dlru.CheckpointBeforeTally)
+	b.Reset(ctx, false)
+	assert.True(b.Seams().Wait(ctx, dlru.CheckpointBeforeTally))
+
+	held := newHeldMaker("old")
+	first := computeInBackground(ctx, a, key, held.make)
+	<-held.entered
+	joined := computeInBackground(ctx, a, key, valueMaker("second"))
+	assert.True(eventually(2*time.Second, func() bool { return a.Waiters(key) == 1 }))
+	err := a.Delete(ctx, key)
+	assert.NoError(err)
+	value, err := a.LoadOrCompute(ctx, key, valueMaker("new"))
+	assert.NoError(err)
+	assert.Equal("new", string(value))
+	close(held.release)
+	assert.Equal(computeResult{"old", nil}, <-first)
+	assert.Equal(computeResult{"old", nil}, <-joined)
+}
+
+// TestDLRU_ComputeBulkDeletedBeforeSend checks that a computed value is not sent to the owner of its key once a bulk
+// delete of the key has completed.
+func TestDLRU_ComputeBulkDeletedBeforeSend(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	a, b, _, beta := pairOfCaches(t, "compute-bulk-deleted-before-send.dlru")
+	key := keyOwnedBy(a, "key", beta.ID())
+	a.Seams().Break(dlru.CheckpointBeforeSend)
+	defer a.Seams().Resume(dlru.CheckpointBeforeSend)
+	first := computeInBackground(ctx, a, key, valueMaker("old"))
+	assert.True(a.Seams().Wait(ctx, dlru.CheckpointBeforeSend))
+	err := b.DeletePrefix(ctx, "key")
+	assert.NoError(err)
+	a.Seams().Resume(dlru.CheckpointBeforeSend)
+	assert.Equal(computeResult{"old", nil}, <-first)
+	_, ok, err := a.Load(ctx, key)
+	assert.NoError(err)
+	assert.False(ok)
+}
+
+// lateAnnounceTransport delivers each announce of its replica once more, a while later, as one that was held up is.
+type lateAnnounceTransport struct {
+	*cutOffTransport
+	late sync.WaitGroup
+}
+
+func (s *lateAnnounceTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
+	u, err := protocolRequestURL(opts)
+	if err == nil && u.Query().Get("do") == "announce" {
+		s.late.Go(func() {
+			time.Sleep(time.Duration(mathrand.IntN(400)) * time.Millisecond)
+			lateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			for r := range s.cutOffTransport.Publish(lateCtx, opts...) {
+				r.Get()
+			}
+		})
+	}
+	return s.cutOffTransport.Publish(ctx, opts...)
+}
+
+// TestDLRU_ComputeFollowsDatabaseAfterCutOffs computes keys from a stand-in for a database, while the database changes
+// and replicas are cut off, some for long enough to be dropped, and announces are delivered late. The contract does not
+// cover what a replica serves while it is cut off, so the loads are checked each time that the replicas have converged,
+// before anything is computed again: none may return an earlier value than one that a load returned, or a write stored
+// or deleted.
+func TestDLRU_ComputeFollowsDatabaseAfterCutOffs(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	const replicas, keys, rounds = 4, 20, 3
+	var transports []*lateAnnounceTransport
+	var caches []*dlru.Cache
+	for range replicas {
+		con := startConn(t, ctx, "compute-after-cut-offs.dlru")
+		defer con.Shutdown(context.Background())
+		transport := &lateAnnounceTransport{cutOffTransport: &cutOffTransport{Connector: con}}
+		defer transport.late.Wait()
+		cache := newProtocolTestCache(t, transport)
+		cache.SetTiming(100*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
+		err := cache.SetPingInterval(100 * time.Millisecond)
 		assert.NoError(err)
-		if ok {
-			assert.Equal(strconv.FormatInt(database[k].Load(), 10), string(value), "key %d", k)
+		transports, caches = append(transports, transport), append(caches, cache)
+	}
+	converge(t, caches...)
+
+	var database, floor [keys]atomic.Int64
+	var rowLocks [keys]sync.Mutex
+	raiseFloor := func(k int, row int64) {
+		for {
+			was := floor[k].Load()
+			if row <= was || floor[k].CompareAndSwap(was, row) {
+				return
+			}
 		}
 	}
+	hits := 0
+	for round := range rounds {
+		var stopped atomic.Bool
+		var workers sync.WaitGroup
+		for w := range 2 * replicas {
+			workers.Go(func() {
+				for !stopped.Load() {
+					k := mathrand.IntN(keys)
+					cache := caches[w%replicas]
+					cache.LoadOrCompute(ctx, strconv.Itoa(k), func(ctx context.Context) ([]byte, error) {
+						row := database[k].Load()
+						time.Sleep(time.Duration(mathrand.IntN(3000)) * time.Microsecond)
+						return []byte(strconv.FormatInt(row, 10)), nil
+					})
+					value, ok, err := cache.Load(ctx, strconv.Itoa(k))
+					if err == nil && ok {
+						row, _ := strconv.ParseInt(string(value), 10, 64)
+						raiseFloor(k, row)
+					}
+				}
+			})
+			workers.Go(func() {
+				for !stopped.Load() {
+					k := mathrand.IntN(keys)
+					rowLocks[k].Lock()
+					row := database[k].Add(1)
+					err := errors.New("not written")
+					switch mathrand.IntN(3) {
+					case 0:
+						err = caches[w%replicas].Delete(ctx, strconv.Itoa(k))
+					case 1:
+						err = caches[w%replicas].Store(ctx, strconv.Itoa(k), []byte(strconv.FormatInt(row, 10)))
+					}
+					if err == nil { // The outcome is unknown otherwise
+						raiseFloor(k, row)
+					}
+					rowLocks[k].Unlock()
+					time.Sleep(time.Duration(mathrand.IntN(4000)) * time.Microsecond)
+				}
+			})
+		}
+		for range 3 {
+			transport := transports[mathrand.IntN(replicas)]
+			transport.setCutOff(t, true)
+			time.Sleep(time.Duration(mathrand.IntN(400)) * time.Millisecond)
+			transport.setCutOff(t, false)
+			time.Sleep(time.Duration(mathrand.IntN(200)) * time.Millisecond)
+		}
+		stopped.Store(true)
+		workers.Wait()
+		for _, transport := range transports {
+			transport.late.Wait()
+		}
+		if !eventually(15*time.Second, func() bool {
+			for _, c := range caches {
+				c.TriggerDiscover()
+				for i, peer := range caches {
+					if c.State() != dlru.StateActive || len(c.Members()) != replicas ||
+						c.AttemptOf(transports[i].ID()) != peer.Attempt() {
+						return false
+					}
+				}
+			}
+			return true
+		}) {
+			t.Fatal("the replicas did not converge")
+		}
+		for k := range keys {
+			for i, c := range caches {
+				value, ok, err := c.Load(ctx, strconv.Itoa(k))
+				assert.NoError(err)
+				if ok {
+					hits++
+					row, _ := strconv.ParseInt(string(value), 10, 64)
+					assert.True(row >= floor[k].Load(), "round %d: key %d at replica %d returned %d after %d", round, k, i, row, floor[k].Load())
+				}
+			}
+		}
+	}
+	t.Logf("%d of %d loads hit after the replicas converged", hits, rounds*keys*replicas)
 }

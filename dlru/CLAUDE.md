@@ -75,9 +75,8 @@ interval whatever the join's state, so a long join does not hold up a microservi
 Every member in the joiner's view must answer this attempt, even one whose own announce the joiner has processed: that
 announce may have been delivered after its sender activated, so its sender is not necessarily waiting for the joiner. A
 member of the joiner's view that leaves the last few broadcasts unanswered is taken to be gone and removed from the
-view, as a broadcast takes a silent member to be gone, though a later answer still counts. Without this, a crashed
-replica that the joiner had learned of would stay in its view, which pending replicas do not rediscover, and keep it
-pending forever.
+view, as a broadcast takes a silent member to be gone. Without this, a crashed replica that the joiner had learned of
+would stay in its view, which pending replicas do not rediscover, and keep it pending forever.
 
 A member refuses an announce of an attempt that has ended, as its sender's goodbye or a later announce shows, and one
 of a member that it dropped, unless the announce clears the cache ("One way back", below). Either refusal makes the
@@ -106,12 +105,14 @@ answers. The whole cache starts over.
 
 A member that fails its probes is dropped, and remembered in `dropped`, since it may be alive. From then on, the two
 come together only with a join that clears the cache, whichever of them announces: a member refuses any other announce
-of one it dropped, and a joiner that hears from one it dropped starts over as a rejoin. Without this, a replica that
-was cut off, and is prompted to reset before it finds that its peers no longer list it, would come back with an
-announce that clears nothing. Every view would then agree, and the values superseded in the meantime would be served
-again. The record is deleted once the member says goodbye, or a join has cleared both shards. It does not expire, since
-a replica can be cut off for any length of time, and a member that crashed leaves its ID behind, which no later replica
-has.
+of one it dropped, and a clearing one of the attempt that it dropped, which is a late one whose sender has not cleared
+its shard since, and a joiner that hears from one it dropped starts over as a rejoin. Without this, a replica that was
+cut off, and is prompted to reset before it finds that its peers no longer list it, would come back with an announce
+that clears nothing. Every view would then agree, and the values superseded in the meantime would be served again. A
+replica that activates also records the members that it knew before, in this join or an earlier view, and that are
+neither in its view nor said goodbye: it may have been cut off while it was joining, and have activated alone. The
+record is deleted once the member says goodbye, or a join has cleared both shards. It does not expire, since a replica
+can be cut off for any length of time, and a member that crashed leaves its ID behind, which no later replica has.
 
 A crash therefore clears nothing: a replica that crashed never comes back, and the survivors keep their keys. Nor does
 a slow reply: a write that is not answered resets its owner alone. Do not clear the whole cache on a timeout. A system
@@ -324,15 +325,22 @@ request that shutdown drains already, and whose panic the connector catches.
 A maker may have read what a later write replaces, so a computed value is stored only if its key has not been written
 since the miss that its maker followed. The owner is the judge, since every write of a key reaches it: a miss carries
 the revision of the key (`revisions`), a write raises it, and the value comes back with the revision of its miss, which
-the owner compares and stores under one lock. An owner that did not serve the load gives no revision, and the value is
-then not sent. A caller joins a run in progress only if it missed at the same revision, so one that comes after a write
-starts a run of its own.
+the owner compares and stores under one lock. Storing it raises the revision too, so of two values computed after the
+same miss the first one wins, which a load may have returned already. To look whether the key is still absent instead
+would not do, since the first value may have been evicted by then. A caller joins a run in progress only if it missed
+at the same revision, so one that comes after a write starts a run of its own. An owner that did not serve the load
+gives no revision, and the value is then not sent. Callers then go by the revision of their own replica, which is
+raised by the writes that it makes, and by those that their owner refuses or does not answer, as they are broadcast. A
+caller can then join a run that began before the write of another replica, and get its value, which is not stored. Not
+to share such a run would have every caller compute the keys of an owner that crashed, until it is dropped: 200 callers
+at once ran the maker 200 times rather than once.
 
 The revisions are a table of counters that keys hash to, apart from the shard. A revision kept with the element, and a
 tombstone for a deleted one, would be lost to eviction, and a tombstone would have to outlast the slowest maker. Keys
 that share a counter now and then keep each other's computed values from being stored, which only costs another
 computation. A single counter would do so at every write: at 50 writes a second and makers of 200ms, next to nothing
-would be stored, where with 1,024 about 1% is not.
+would be stored. The table has 8,192, or 64KB, for the sake of a cold cache, where many keys are computed at once: of
+500 computed at the same time on one replica, 16 were not stored, and 99 were not with 1,024.
 
 The counters add to a random base, drawn again when the shard is cleared or a replica joins. So a revision of another
 owner, or of an earlier attempt, never matches, nor does one from before the key moved to a joiner, whose writes this
@@ -341,9 +349,9 @@ replica did not see, and back.
 A predicate delete does not raise the revisions. Its owner cannot tell which of the keys being computed match, and to
 raise them all would keep every other value from being stored: with an unrelated `DeletePrefix` ten times a second and
 makers of 50ms, 54 of 60 values were not. Every replica hears a predicate delete, so each detaches its own runs that
-match instead (`supersede`), and checks that its run is still attached once the value is compressed, which takes long
-enough for a delete to slip in. A value that is on its way to the owner at that moment can still be cached, for as long
-as the max age.
+match instead (`supersede`), and checks that its run is still attached right before it stores or sends the value, after
+it compressed it, which takes long enough for a delete to slip in. A value that is on its way to the owner at that
+moment can still be cached, for as long as the max age.
 
 A caller that misses loads the key once more when its run begins, which costs a second round trip for a key that a peer
 owns. It catches a value that another caller stored while the first load was under way. Without it, a burst of callers

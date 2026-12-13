@@ -150,7 +150,7 @@ func (c *Cache) supersede(match func(key string) bool) {
 
 // revisionSlots is how many revisions a shard tells apart. Keys that share one only keep each other's computed values
 // from being stored now and then.
-const revisionSlots = 1024
+const revisionSlots = 8192
 
 // revisions tells whether a key of a shard may have been written since an earlier time. The revision of a key changes
 // when it is written, and that of every key when the shard is cleared or may have lost keys to another owner. The
@@ -169,25 +169,22 @@ func (r *revisions) at(key string) uint64 {
 	return r.base + r.raised[maphash.String(r.seed, key)%revisionSlots]
 }
 
-// raise changes the revision of a key. Call it before the key is written.
-func (r *revisions) raise(key string) {
+// raise changes the revision of a key, along with f, which writes it. If rev is not zero, it does neither unless the
+// key is at that revision.
+func (r *revisions) raise(key string, rev uint64, f func()) {
 	r.mux.Lock()
 	defer r.mux.Unlock()
-	r.raised[maphash.String(r.seed, key)%revisionSlots]++
+	slot := maphash.String(r.seed, key) % revisionSlots
+	if rev == 0 || rev == r.base+r.raised[slot] {
+		r.raised[slot]++
+		f()
+	}
 }
 
-// raiseAll changes the revision of every key.
-func (r *revisions) raiseAll() {
+// raiseAll changes the revision of every key, along with f, which clears the shard or a part of it.
+func (r *revisions) raiseAll(f func()) {
 	r.mux.Lock()
 	defer r.mux.Unlock()
 	r.base = rand.Uint64()
-}
-
-// ifAt runs f if a key is at a revision, which does not change while it runs.
-func (r *revisions) ifAt(key string, rev uint64, f func()) {
-	r.mux.Lock()
-	defer r.mux.Unlock()
-	if r.base+r.raised[maphash.String(r.seed, key)%revisionSlots] == rev {
-		f()
-	}
+	f()
 }

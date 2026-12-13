@@ -196,9 +196,9 @@ func (c *Cache) resetLocked() (attempt uint64) {
 		c.joinCancel()
 		c.joinCancel = nil
 	}
-	c.revisions.raiseAll()
-	c.localCache.Clear()
+	c.revisions.raiseAll(c.localCache.Clear)
 	self := c.svc.ID()
+	maps.Copy(c.known, c.members)
 	c.attempt = nextAttempt()
 	c.state = statePending
 	c.members = map[string]uint64{self: c.attempt}
@@ -344,6 +344,7 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool) {
 			}
 			switch {
 			case round-last > silentRepeats:
+				c.known[id] = c.members[id]
 				c.removeMemberLocked(id)
 				delete(digests, id)
 				dropped = true
@@ -419,6 +420,13 @@ func (c *Cache) activate(ctx context.Context, attempt uint64, suspect bool) {
 		return
 	}
 	c.state = stateActive
+	for id, a := range c.known {
+		_, member := c.members[id]
+		if !member && !c.saidGoodbyeLocked(id, a) {
+			c.dropped[id] = a // It may be alive, and accept writes that this replica does not hear of
+		}
+	}
+	clear(c.known)
 	activated := c.activated
 	c.joinCancel = nil
 	members := len(c.members)

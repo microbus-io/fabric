@@ -217,8 +217,7 @@ func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 	case "invalidate":
 		return c.handleInvalidate(w, r)
 	case "clear":
-		c.revisions.raiseAll()
-		c.localCache.Clear()
+		c.revisions.raiseAll(c.localCache.Clear)
 		return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 	case "deletePredicate":
 		return c.handleDeletePredicate(w, r)
@@ -260,7 +259,8 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 			c.refuse(w, refusedLeaving)
 			return nil
 		}
-		added := attempt >= c.members[from] && !c.saidGoodbyeLocked(from, attempt) && (clear || c.dropped[from] == 0)
+		added := attempt >= c.members[from] && !c.saidGoodbyeLocked(from, attempt) &&
+			(c.dropped[from] == 0 || clear && attempt > c.dropped[from])
 		repeat := added && c.members[from] == attempt
 		split := false
 		disagree := false
@@ -270,13 +270,14 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 			disagree = dig != "" && dig != c.digest
 		} else if added {
 			c.setMemberLocked(from, attempt)
-			c.revisions.raiseAll() // The keys that move to the joiner may come back
 			if clear {
 				delete(c.dropped, from)
-				c.localCache.Clear()
+				c.revisions.raiseAll(c.localCache.Clear)
 			} else {
-				c.localCache.DeletePredicate(func(key string) bool {
-					return outranks(key, from, self)
+				c.revisions.raiseAll(func() { // The keys that move to the joiner may come back
+					c.localCache.DeletePredicate(func(key string) bool {
+						return outranks(key, from, self)
+					})
 				})
 			}
 			split = c.state == stateActive && time.Now().Before(c.soloUntil)
@@ -355,7 +356,9 @@ func (c *Cache) handleDeletePredicate(w http.ResponseWriter, r *http.Request) er
 		}
 		return strings.Contains(key, contains)
 	}
+	c.mux.Lock() // A computed value is stored under the read lock, so either it is deleted below or its run is detached
 	c.supersede(match)
+	c.mux.Unlock()
 	c.localCache.DeletePredicate(match)
 	return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 }

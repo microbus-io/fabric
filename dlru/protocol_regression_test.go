@@ -1529,3 +1529,99 @@ func TestDLRU_WriteAppliedOnlyOnOK(t *testing.T) {
 		t.Errorf("a store that was not applied left %q to be read", value)
 	}
 }
+
+// TestDLRU_LateClearingAnnounceOfDroppedAttempt checks that a clearing announce that is delivered late, after its
+// sender was dropped at that very attempt, does not bring the sender back: it has not cleared its shard since, so it
+// may hold what was superseded in the meantime.
+func TestDLRU_LateClearingAnnounceOfDroppedAttempt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	a, b, alpha, beta := pairOfCaches(t, "late-clearing-announce.cache.dlru")
+	for _, c := range []*dlru.Cache{a, b} {
+		c.Seams().Break(dlru.CheckpointBeforeDiscover)
+		defer c.Seams().Resume(dlru.CheckpointBeforeDiscover)
+	}
+	b.Reset(ctx, true)
+	if !eventually(4*time.Second, func() bool {
+		return b.State() == dlru.StateActive && a.AttemptOf(beta.ID()) == b.Attempt()
+	}) {
+		t.Fatal("the rejoin did not converge")
+	}
+	key := keyOwnedBy(a, "key", beta.ID())
+	if err := a.Store(ctx, key, []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	if !a.RemoveAsProbed(beta.ID()) {
+		t.Fatal("the peer was not dropped")
+	}
+	if err := a.Store(ctx, key, []byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+
+	u := "https://" + alpha.ID() + "." + alpha.Hostname() + ":888/dcache/testcache/one?do=announce&st=pending&clear=true&ver=2"
+	_, err := beta.Request(ctx, pub.POST(u+"&att="+strconv.FormatUint(b.Attempt(), 10)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.AttemptOf(beta.ID()) != 0 {
+		t.Error("the late announce brought the dropped peer back")
+	}
+	value, ok, err := a.Load(ctx, key, dlru.NoBump())
+	if err != nil || (ok && string(value) != "v2") {
+		t.Errorf("a superseded value came back: value=%q hit=%v err=%v", value, ok, err)
+	}
+}
+
+// TestDLRU_CutOffWhileJoiningClearsTheCache checks that a replica that is cut off before its join is over, activates
+// alone and accepts writes, clears the cache when it comes back, also if it comes back with a reset that it was
+// prompted to, which clears only its own shard otherwise.
+func TestDLRU_CutOffWhileJoiningClearsTheCache(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const host = "cut-off-while-joining.cache.dlru"
+	var caches []*dlru.Cache
+	var transports []*cutOffTransport
+	for range 3 {
+		con := startConn(t, ctx, host)
+		t.Cleanup(func() { con.Shutdown(context.Background()) })
+		transport := &cutOffTransport{Connector: con}
+		transports = append(transports, transport)
+		caches = append(caches, newProtocolTestCache(t, transport))
+	}
+	converge(t, caches...)
+	for _, c := range caches {
+		c.Seams().Break(dlru.CheckpointBeforeDiscover)
+		defer c.Seams().Resume(dlru.CheckpointBeforeDiscover)
+	}
+	owner, cut := caches[0], caches[2]
+	key := keyOwnedBy(owner, "key", transports[0].ID())
+	if err := owner.Store(ctx, key, []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+
+	transports[2].setCutOff(t, true)
+	cut.Reset(ctx, true)
+	if !eventually(4*time.Second, func() bool { return cut.State() == dlru.StateActive }) {
+		t.Fatal("the cut-off replica did not activate alone")
+	}
+	if err := cut.Store(ctx, key, []byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+	transports[2].setCutOff(t, false)
+	attempt := cut.Attempt()
+	owner.PromptReset(ctx, cut)
+	if !eventually(5*time.Second, func() bool {
+		for _, c := range caches {
+			if c.State() != dlru.StateActive || len(c.Members()) != 3 {
+				return false
+			}
+		}
+		return cut.Attempt() != attempt
+	}) {
+		t.Fatal("the replicas did not converge")
+	}
+	value, ok, err := owner.Load(ctx, key, dlru.NoBump())
+	if err != nil || (ok && string(value) != "v2") {
+		t.Errorf("a value superseded during the cut-off came back: value=%q hit=%v err=%v", value, ok, err)
+	}
+}
