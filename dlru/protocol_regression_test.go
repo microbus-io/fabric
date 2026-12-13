@@ -163,7 +163,6 @@ func TestDLRU_LostWriteResetEventuallyFencesLateStore(t *testing.T) {
 	sender.dropReset.Store(true)
 	b.Seams().Break(dlru.CheckpointWriteReceived)
 	defer b.Seams().Resume(dlru.CheckpointWriteReceived)
-	// The write may return an unknown outcome or complete after retrying the fence.
 	_ = a.Store(ctx, key, []byte("v1"))
 	if sender.dropReset.Load() {
 		t.Fatal("the test did not lose the first reset request")
@@ -331,7 +330,7 @@ func (s *fallbackFailureTransport) Request(ctx context.Context, opts ...pub.Opti
 	return s.protocolTestTransport.Request(ctx, opts...)
 }
 
-func TestDLRU_FailedInvalidationKeepsResetOwed(t *testing.T) {
+func TestDLRU_FailedInvalidationFencesLateStore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	const host = "failed-invalidation-followup.cache.dlru"
@@ -359,7 +358,6 @@ func TestDLRU_FailedInvalidationKeepsResetOwed(t *testing.T) {
 	sender.dropReset.Store(true)
 	b.Seams().Break(dlru.CheckpointWriteReceived)
 	defer b.Seams().Resume(dlru.CheckpointWriteReceived)
-	// The write may return an unknown outcome or complete after retrying the fence.
 	if err := a.Store(ctx, key, []byte("v1")); err == nil {
 		t.Fatal("wanted the invalidation to report its injected failure")
 	}
@@ -807,9 +805,9 @@ func (s *cutOffTransport) setCutOff(t *testing.T, cut bool) {
 
 // TestDLRU_PromptedResetAfterCutOffClearsTheCache checks that a replica that was cut off, removed its peers and
 // accepted their keys, and is then prompted to reset the attempt of a write it left unanswered, clears the whole
-// cache, also once the records of its removals have expired. A reset that cleared only its own shard dropped the
-// writes it accepted, and the values they superseded at their owners came back. Every rediscovery is held, except
-// where the test runs one, so that only the prompt can reset the cut-off replica.
+// cache, also long after. A reset that cleared only its own shard dropped the writes it accepted, and the values they
+// superseded at their owners came back. Every rediscovery is held, except where the test runs one, so that only the
+// prompt can reset the cut-off replica.
 func TestDLRU_PromptedResetAfterCutOffClearsTheCache(t *testing.T) {
 	t.Parallel()
 	for _, expire := range []bool{false, true} {
@@ -849,8 +847,8 @@ func TestDLRU_PromptedResetAfterCutOffClearsTheCache(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			// alpha's write to the cut-off replica goes unanswered, so alpha owes it a reset prompt. Each side then
-			// removes the other, as their failed probes would.
+			// alpha's write to the cut-off replica goes unanswered. Each side then drops the other, as their failed
+			// probes would.
 			transports[2].setCutOff(t, true)
 			err = alpha.Store(ctx, cutKey, []byte("unanswered"))
 			if err == nil {
@@ -866,7 +864,7 @@ func TestDLRU_PromptedResetAfterCutOffClearsTheCache(t *testing.T) {
 				t.Fatal(err)
 			}
 			if expire {
-				// The cut-off replica rediscovers alone until the records of its removals expire
+				// The cut-off replica rediscovers alone for longer than the records of goodbyes are kept
 				err = cut.SetPingInterval(10 * time.Millisecond)
 				if err != nil {
 					t.Fatal(err)
@@ -887,8 +885,7 @@ func TestDLRU_PromptedResetAfterCutOffClearsTheCache(t *testing.T) {
 			// Once reconnected, only alpha's prompt can reset it
 			transports[2].setCutOff(t, false)
 			attempt := cut.Attempt()
-			alpha.Seams().Resume(dlru.CheckpointBeforeDiscover)
-			alpha.TriggerDiscover()
+			alpha.PromptReset(ctx, cut)
 			if !eventually(3*time.Second, func() bool { return cut.Attempt() != attempt }) {
 				t.Fatal("the prompt did not reach the cut-off replica")
 			}
@@ -1012,12 +1009,6 @@ func TestDLRU_UnreachableOwnerKeepsRecoveryRecord(t *testing.T) {
 			}
 
 			transport.setCutOff(t, true)
-			// The cut-off replica still lists alpha, and owes it a reset after an unanswered write.
-			if !afterClear {
-				if err := owner.Store(ctx, keyOwnedBy(owner, "unanswered", alphaID), []byte("unknown")); err == nil {
-					t.Fatal("wanted an unknown outcome")
-				}
-			}
 			if !alpha.RemoveAsProbed(ownerID) || !beta.RemoveAsProbed(ownerID) {
 				t.Fatal("the reachable replicas did not remove the owner")
 			}
@@ -1048,8 +1039,7 @@ func TestDLRU_UnreachableOwnerKeepsRecoveryRecord(t *testing.T) {
 			if afterClear {
 				alpha.Reset(ctx, false)
 			} else {
-				owner.Seams().Resume(dlru.CheckpointBeforeDiscover)
-				owner.TriggerDiscover()
+				owner.PromptReset(ctx, alpha) // It still lists alpha
 			}
 			if !eventually(3*time.Second, func() bool {
 				return alpha.Attempt() != attempt && alpha.State() == dlru.StateActive && len(alpha.Members()) == 2

@@ -140,7 +140,7 @@ func (c *Cache) SetTiming(retry, probe, settle time.Duration) {
 func (c *Cache) RemoveAsProbed(id string) bool {
 	c.mux.Lock()
 	defer c.mux.Unlock()
-	return c.removeMemberLocked(id, c.members[id], false)
+	return c.dropMemberLocked(id, c.members[id])
 }
 
 // Reset clears the local shard and announces this replica again under a new attempt. Test-only.
@@ -162,4 +162,9 @@ func (c *Cache) Waiters(key string) int {
 		return 0
 	}
 	return run.waiters
+}
+
+// PromptReset prompts a peer to reset its current attempt, as a write that it does not answer does. Test-only.
+func (c *Cache) PromptReset(ctx context.Context, peer *Cache) bool {
+	return c.promptReset(ctx, peer.svc.ID(), peer.Attempt(), false)
 }

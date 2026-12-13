@@ -45,7 +45,7 @@ const (
 	refusedRoute   = "route"   // The recipient does not own the key in its view
 	refusedAttempt = "attempt" // The write names an attempt other than the recipient's current one
 	refusedUnknown = "unknown" // The sender is not on the recipient's list
-	refusedEnded   = "ended"   // The announce names an attempt that the recipient knows to have ended
+	refusedEnded   = "ended"   // The announce names an attempt that has ended, or the recipient dropped its sender
 	refusedExpired = "expired" // The write reached the recipient after its sender stopped waiting for it
 )
 
@@ -239,7 +239,7 @@ func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 // handleAnnounce adds a joiner, drops the keys that move to it, or the whole shard if the announce asks to clear it,
 // and answers. A replica that is leaving refuses it, so that a joiner that missed its goodbye does not take it into its
 // view. An announce of an attempt earlier than the joiner's latest known one, or of an attempt that has since said
-// goodbye or been removed, changes nothing and is refused, so that its joiner takes a new attempt. A repeated
+// goodbye, changes nothing and is refused, and so is one of a dropped member that does not clear the cache. A repeated
 // announce is only answered, and makes this replica rediscover if its view differs from the joiner's. The first
 // joiner of a replica that recently activated alone makes that replica rejoin, since both may have activated alone.
 func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
@@ -257,7 +257,7 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 			c.refuse(w, refusedLeaving)
 			return nil
 		}
-		added := attempt >= c.members[from] && !c.departedLocked(from, attempt)
+		added := attempt >= c.members[from] && !c.saidGoodbyeLocked(from, attempt) && (clear || c.dropped[from] == 0)
 		repeat := added && c.members[from] == attempt
 		split := false
 		disagree := false
@@ -268,6 +268,7 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 		} else if added {
 			c.setMemberLocked(from, attempt)
 			if clear {
+				delete(c.dropped, from)
 				c.supersedeAll()
 				c.localCache.Clear()
 			} else {
@@ -299,18 +300,18 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 }
 
 // handleGoodbye removes a departing member, if the goodbye names its latest known attempt or a later one. A goodbye
-// from a member that is no longer in the view, such as one removed for failing its probes, is recorded too, as it
+// from a member that is no longer in the view, such as one dropped for failing its probes, is recorded too, as it
 // confirms that the member's attempt ended.
 func (c *Cache) handleGoodbye(w http.ResponseWriter, r *http.Request) error {
 	from, attempt, _ := senderOf(r)
 	c.seams.Checkpoint(c.lifetime, checkpointGoodbyeReceived)
 	c.mux.Lock()
-	known, ok := c.members[from]
-	switch {
-	case ok && attempt >= known:
-		c.removeMemberLocked(from, attempt, true)
-	case !ok && from != "" && from != c.svc.ID() && attempt > 0:
-		c.recordGoodbyeLocked(from, attempt)
+	if from != "" && from != c.svc.ID() && attempt >= c.members[from] && !c.saidGoodbyeLocked(from, attempt) {
+		c.removeMemberLocked(from)
+		c.goodbyes[from] = goodbye{attempt: attempt, at: time.Now()}
+		if attempt >= c.dropped[from] {
+			delete(c.dropped, from)
+		}
 	}
 	c.mux.Unlock()
 	return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
@@ -323,20 +324,7 @@ func (c *Cache) handleReset(r *http.Request) error {
 	if err != nil {
 		return errors.New("invalid attempt", http.StatusBadRequest)
 	}
-	rejoin := r.URL.Query().Get("rejoin") == "true"
-	c.mux.Lock()
-	if to != c.attempt || c.state == stateLeaving || c.state == stateClosed {
-		c.mux.Unlock()
-		return nil
-	}
-	attempt, known := c.resetLocked()
-	c.mux.Unlock()
-	c.svc.LogInfo(r.Context(), "Cache resetting",
-		"reason", "prompted",
-		"rejoin", rejoin,
-		"attempt", attempt,
-	)
-	c.startJoin(attempt, rejoin, known)
+	c.reset(r.Context(), to, r.URL.Query().Get("rejoin") == "true", "prompted")
 	return nil
 }
 

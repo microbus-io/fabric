@@ -20,17 +20,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"iter"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/lru"
-	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/seamster"
 )
 
@@ -97,79 +94,41 @@ func TestDLRU_Outranks(t *testing.T) {
 	}
 }
 
-// retirementService is a stand-in for a microservice whose addressed requests all succeed and whose broadcasts reach
-// no one.
-type retirementService struct {
+// idStub is a stand-in for a microservice that only has an ID.
+type idStub struct {
 	Service
-	resetPrompts int
 }
 
-func (*retirementService) ID() string { return "id-self" }
+func (idStub) ID() string { return "id-self" }
 
-func (s *retirementService) Request(context.Context, ...pub.Option) (*http.Response, error) {
-	s.resetPrompts++
-	return &http.Response{StatusCode: http.StatusOK}, nil
-}
-
-func (*retirementService) Publish(context.Context, ...pub.Option) iter.Seq[*pub.Response] {
-	return func(func(*pub.Response) bool) {}
-}
-
-// newRetirementCache returns an active cache whose view holds only itself, which has just removed "id-owner" at
-// attempt 2 for failing its probes, and owes it a reset at that attempt.
-func newRetirementCache() (*Cache, *retirementService) {
-	svc := &retirementService{}
-	members := map[string]uint64{"id-self": 1}
-	return &Cache{
-		svc:          svc,
-		localCache:   lru.New[string, []byte](1024, time.Hour),
-		state:        stateActive,
-		lifetime:     context.Background(),
-		seams:        seamster.New(false),
-		pingInterval: time.Minute,
-		basePath:     "https://test.cache.dlru:888/dcache/testcache",
-		members:      members,
-		memberIDs:    []string{"id-self"},
-		attempt:      1,
-		digest:       digestOf(members),
-		departed:     map[string]attemptAt{"id-owner": {attempt: 2, at: time.Now()}},
-		owed:         map[string]owedReset{"id-owner": {attempt: 2}},
-	}, svc
-}
-
-// TestDLRU_OwedResetSurvivesRecentProbeRemoval checks that the grace period of a reset owed to an owner removed for
-// failing its probes counts from when the owner left the view, not from when the reset became owed.
-func TestDLRU_OwedResetSurvivesRecentProbeRemoval(t *testing.T) {
-	c, svc := newRetirementCache()
-	c.discoverPeers(t.Context())
-	if svc.resetPrompts != 1 {
-		t.Errorf("a reset owed to an owner removed just now was dropped, prompts=%d", svc.resetPrompts)
+// TestDLRU_GoodbyeOfDroppedMember checks that a goodbye from a member that was dropped for failing its probes confirms
+// that its attempt ended, and that one of an earlier attempt does not.
+func TestDLRU_GoodbyeOfDroppedMember(t *testing.T) {
+	c := &Cache{
+		svc:       idStub{},
+		state:     stateActive,
+		lifetime:  context.Background(),
+		seams:     seamster.New(false),
+		members:   map[string]uint64{"id-self": 1, "id-owner": 2},
+		memberIDs: []string{"id-owner", "id-self"},
+		attempt:   1,
+		goodbyes:  map[string]goodbye{},
+		dropped:   map[string]uint64{},
 	}
-
-	// Once the owner has been out of the view for longer than the grace period, the reset expires
-	c, svc = newRetirementCache()
-	c.owed["id-owner"] = owedReset{attempt: 2, absentSince: time.Now().Add(-3 * time.Minute)}
-	c.discoverPeers(t.Context())
-	if svc.resetPrompts != 0 {
-		t.Errorf("a reset owed past its grace period was prompted, prompts=%d", svc.resetPrompts)
+	if !c.dropMemberLocked("id-owner", 2) {
+		t.Fatal("the member was not dropped")
 	}
-}
-
-// TestDLRU_GoodbyeConfirmsEarlierProbeRemoval checks that a goodbye from a member already removed for failing its
-// probes confirms that its attempt ended.
-func TestDLRU_GoodbyeConfirmsEarlierProbeRemoval(t *testing.T) {
-	c, _ := newRetirementCache()
-	r := httptest.NewRequest(http.MethodPost, "/all?do=goodbye&att=2", nil)
-	frame.Of(r).SetFromID("id-owner")
-	err := c.handleGoodbye(httptest.NewRecorder(), r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.mux.RLock()
-	moved := c.movedOnLocked("id-owner", 2)
-	c.mux.RUnlock()
-	if !moved {
-		t.Error("the later goodbye did not confirm that the probe-removed attempt ended")
+	for _, attempt := range []int{1, 2} {
+		r := httptest.NewRequest(http.MethodPost, "/all?do=goodbye&att="+strconv.Itoa(attempt), nil)
+		frame.Of(r).SetFromID("id-owner")
+		err := c.handleGoodbye(httptest.NewRecorder(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ended := attempt == 2
+		if c.saidGoodbyeLocked("id-owner", 2) != ended || (c.dropped["id-owner"] == 0) != ended {
+			t.Errorf("after a goodbye of attempt %d, attempt 2 is taken to have ended: %v", attempt, !ended)
+		}
 	}
 }
 

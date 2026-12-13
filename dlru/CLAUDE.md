@@ -30,14 +30,13 @@ slowly, or uses an external cache.
 
 ### Views, attempts and states
 
-A replica's view maps each member's ID to the member's latest known attempt. An attempt is a number from a counter
-that only increases within a process, taken anew by every announce. A replica's ID is its connector's, which a cache
-closed and created again under the same name on the same connector shares, in the same process, so a later announce
-under an ID always carries a higher attempt, and a message about an earlier attempt (an announce, a goodbye, a probe
-result, a reset prompt) is recognized and ignored. Random attempts would not do: a replica that sees two attempts of
-one ID could not tell which came later. A member removed by a goodbye or by rediscovery leaves its attempt behind for
-two ping intervals, so that an announce of that attempt delivered late does not bring it back, nor, after a goodbye, a
-late answer from it to a joiner's announce.
+A replica's view maps each member's ID to the member's latest known attempt. An attempt is a number from a counter that
+only increases within a process, taken anew by every announce. A replica's ID is its connector's, which a cache closed
+and created again under the same name on the same connector shares, in the same process, so a later announce under an
+ID always carries a higher attempt, and a message about an earlier attempt (an announce, a goodbye, a probe result, a
+reset prompt) is recognized and ignored. Random attempts would not do: a replica that sees two attempts of one ID could
+not tell which came later. The attempt of a member that said goodbye is remembered for two ping intervals, so that
+neither a late announce of that attempt nor a late answer from it to a joiner brings it back.
 
 A replica is pending from its announce until it activates, active after that, and leaving from the start of `Close`.
 Only an active replica serves or accepts, and only the keys it owns in its own view.
@@ -73,44 +72,17 @@ made every view agree, nothing would be left for rediscovery to find, so the sta
 survive. A pending joiner only costs misses on the keys that move to it, and `NewCache` returns after one retry
 interval whatever the join's state, so a long join does not hold up a microservice's startup.
 
-Every member in the joiner's view must answer this attempt, even one whose own announce the joiner has processed:
-that announce may have been delivered after its sender activated, so its sender is not necessarily waiting for the
-joiner. A member of the joiner's view that leaves the last few broadcasts unanswered is taken to be gone and dropped
-from the view, as a broadcast takes a silent member to be gone; it records no departure, so a later answer still
-counts. Without this, a crashed replica that the joiner had learned of would stay in its view, which pending
-replicas do not rediscover, and keep it pending forever. A joiner that hears from no peer at all waits a few repeats
-for the members it knew before a reset, so that a reset replica whose announce went unheard does not activate alone
-beside them.
+Every member in the joiner's view must answer this attempt, even one whose own announce the joiner has processed: that
+announce may have been delivered after its sender activated, so its sender is not necessarily waiting for the joiner. A
+member of the joiner's view that leaves the last few broadcasts unanswered is taken to be gone and removed from the
+view, as a broadcast takes a silent member to be gone, though a later answer still counts. Without this, a crashed
+replica that the joiner had learned of would stay in its view, which pending replicas do not rediscover, and keep it
+pending forever.
 
-Answers from members known to have said goodbye are ignored, but not from members removed for failing their probes.
-An answer echoes the joiner's attempt, so its sender was alive after the attempt began, and a failed probe, unlike a
-goodbye, does not show that the member's attempt ended. A replica that was cut off removes every peer it could not
-probe, and once their lists lack it, it rejoins. Its departure records outlive the reset, and a pending replica does
-not expire them, since only an active one rediscovers. Do not ignore those peers' answers: they report views that
-list them, so a joiner that ignored them would never activate, nor would the joiners waiting on its answer, as the
-stress tests showed.
-
-Such an answer also shows that the view the joiner had before its reset left a live member out. While that view was
-active, the joiner owned that member's keys, and may have accepted writes to them, which its reset dropped; the
-values those writes superseded are still at the member. A rejoin clears them, but a reset prompted for an unanswered
-write does not, and it can reach a replica that was cut off before the replica's own rediscovery finds that its peers
-no longer list it. Its announce then puts it back in every view, nothing is left to disagree, and the superseded
-values are served again. So a join that does not clear the cache, and hears from a member it removed for failing its
-probes, starts over as a rejoin. A join that hears only from members it never removed has no such evidence, and a
-member that really crashed never answers, so neither costs a clear.
-
-The evidence is a record of its own, each member removed for failing its probes and the attempt it was removed at.
-The record is retired when that peer confirms a clearing announce, says goodbye at that attempt or later, or is
-learned at a newer attempt that started with an empty shard. Each of those events confirms that the peer's old shard
-can no longer serve. The reachable replicas can agree on a view while the omitted replica still holds its old values.
-A clearing announce can miss that replica too. Records for replicas that disappear without confirming a departure
-remain for the life of the cache unless the replica later provides one of these confirmations.
-
-A member refuses an announce of an attempt it knows to have ended, such as one it removed after its probes failed
-while the joiner was still pending, since a late announce cannot be told from a repeated one. The refusal is an answer
-the joiner cannot count: that member will never confirm the attempt, so the joiner resets and announces a new one,
-which the member accepts like any join. Answering the refused announce as if it had been applied would let the joiner
-activate while that member still owns the keys that move to it.
+A member refuses an announce of an attempt that has ended, as its sender's goodbye or a later announce shows, and one
+of a member that it dropped, unless the announce clears the cache ("One way back", below). Either refusal makes the
+joiner rejoin. Answering a refused announce as if it had been applied would let the joiner activate while that member
+still owns the keys that move to it.
 
 A join that heard from no peer at all, or dropped a silent member, may have left a live replica out. Outside a
 testing app, whose replicas all share one transport, such a joiner rediscovers a few seconds after it activates.
@@ -124,6 +96,26 @@ joiner, so when a second replica joins one that started alone shortly before, th
 A recipient that has not processed a pending joiner's announce handles the joiner's requests normally: the joiner
 routes a key to the recipient only when the recipient outranks it for that key, so adding the joiner changes nothing
 about that key.
+
+### One way back: a rejoin clears the cache
+
+Two replicas that are alive but have been apart, since one dropped the other or never learned of it, may both have
+owned the same keys, so any replica may hold a value that another superseded. Nothing tells which, so the one way back
+together is a rejoin: the replica that was left out resets, and its announce has every member clear its shard before it
+answers. The whole cache starts over.
+
+A member that fails its probes is dropped, and remembered in `dropped`, since it may be alive. From then on, the two
+come together only with a join that clears the cache, whichever of them announces: a member refuses any other announce
+of one it dropped, and a joiner that hears from one it dropped starts over as a rejoin. Without this, a replica that
+was cut off, and is prompted to reset before it finds that its peers no longer list it, would come back with an
+announce that clears nothing. Every view would then agree, and the values superseded in the meantime would be served
+again. The record is deleted once the member says goodbye, or a join has cleared both shards. It does not expire, since
+a replica can be cut off for any length of time, and a member that crashed leaves its ID behind, which no later replica
+has.
+
+A crash therefore clears nothing: a replica that crashed never comes back, and the survivors keep their keys. Nor does
+a slow reply: a write that is not answered resets its owner alone. Do not clear the whole cache on a timeout. A system
+that is overloaded times out, and the misses that follow add to its load.
 
 ### Leave: refuse, goodbye, unsubscribe
 
@@ -148,13 +140,9 @@ its peers treat it as crashed.
   recipient to reset the attempt the write named. The reset fences the write: a write already applied is cleared with
   the shard, and one applied later names the old attempt and is refused. The write returns as evicted if the prompt is
   answered with a 200, which confirms that the attempt has ended, or if the recipient has since said goodbye or reset,
-  since then the write can no longer take effect. A recipient removed for failing its probes does not count, since it
-  may be alive and still on that attempt, until a goodbye of that attempt arrives after all; nor does one that is
-  merely missing from the sender's view, such as after the sender's own reset. Otherwise the write returns an error and
-  the sender records the reset as owed, even if its invalidation failed too, since the reset alone fences the write.
-  Its rediscovery prompts again until the recipient confirms or moves on. An owed reset whose recipient is out of the
-  view expires two ping intervals after the sender finds it out, not after the reset became owed, so an owner removed
-  long after the write still gets the full grace period.
+  since then the write can no longer take effect. Otherwise it returns an error, and the sender rediscovers. The prompt
+  is not repeated: it is lost only when the recipient is cut off, and one that is cut off for long enough to be dropped
+  comes back with a rejoin, on a new attempt.
 
 A recipient also refuses a write that reaches the point of applying it after its own deadline, which the time budget
 puts no later than its sender's: the sender has stopped waiting and treats the write as unanswered, so the write is
@@ -226,15 +214,15 @@ lists.
 - **A live replica removed from a view**, after it failed two probes (a stall, or a slow answer), accepts and serves
   its keys alongside their new owner until the disagreement is found and the cache cleared.
 - **A replica cut off from NATS** serves its own process values superseded elsewhere: once its probes fail, it removes
-  its peers and owns every key. Its peers are not misled: their requests to it go unacked, so they rediscover and remove
-  it within seconds. On a disconnect the replica should stop serving and accepting, and rejoin when it reconnects; that
-  needs the connector to fan its reconnect events out to every cache, which it does not do yet. Even then, it learns of
-  a connection that died silently only when nats.go declares it stale, about six minutes with the transport's defaults.
-  Until reconnect events reach the cache, the reconnected replica is found by rediscovery: its peers' lists lack it, so
-  it rejoins and the cache is cleared. When a peer's prompt to reset an unanswered write reaches it first, its join
-  hears the peers it removed, and starts over as a rejoin (Join, above), which clears the cache too. A replica cut off
-  only long enough to miss a broadcast, and back before its peers removed it, is not found that way, since the views
-  agree: it keeps what the broadcast removed elsewhere, until reconnect handling makes it rejoin.
+  its peers and owns every key. Its peers are not misled: their requests to it go unacked, so they rediscover and
+  remove it within seconds. On a disconnect the replica should stop serving and accepting, and rejoin when it
+  reconnects; that needs the connector to fan its reconnect events out to every cache, which it does not do yet. Even
+  then, it learns of a connection that died silently only when nats.go declares it stale, about six minutes with the
+  transport's defaults. Until reconnect events reach the cache, the reconnected replica is found by rediscovery: its
+  peers' lists lack it, so it rejoins and the cache is cleared. When a peer's prompt to reset an unanswered write
+  reaches it first, its join becomes a rejoin too (One way back, above). A replica cut off only long enough to miss a
+  broadcast, and back before its peers removed it, is not found that way, since the views agree: it keeps what the
+  broadcast removed elsewhere, until reconnect handling makes it rejoin.
 - **Replicas that start together with no existing member** can each activate alone: on different NATS servers, each
   can announce before the other's subscription interest arrives, and on any server, each can handle the other's
   announce too late for its answer to count. Until the views meet, both serve every key. The rediscovery that follows

@@ -272,7 +272,8 @@ func TestDLRU_ReplacedJoinDoesNotReset(t *testing.T) {
 		t.Fatal("the join did not announce again")
 	}
 
-	replacement := resetAttempt(t, beta, alpha.Connector, a)
+	a.Reset(ctx, true)
+	replacement := a.Attempt()
 	if !eventually(4*time.Second, func() bool { return seams.Visits(dlru.CheckpointBeforeTally) >= base+3 }) {
 		t.Fatal("the new attempt did not announce")
 	}

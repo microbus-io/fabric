@@ -112,14 +112,13 @@ type Cache struct {
 	timing       timing
 	state        string
 	attempt      uint64
-	members      map[string]uint64    // Each member's latest known attempt, this replica's included
-	memberIDs    []string             // The members' IDs, sorted
-	digest       string               // The digest of the members and their attempts
-	departed     map[string]attemptAt // The attempt at which each removed member was removed
-	owed         map[string]owedReset // The attempt of each owner whose reset prompt went unanswered
-	leftOut      map[string]uint64    // The attempt of each member removed for failing its probes, until resolved
-	activated    chan struct{}        // Closed when the current attempt activates
-	soloUntil    time.Time            // Until when a replica that activated alone takes a joiner as a split
+	members      map[string]uint64  // Each member's latest known attempt, this replica's included
+	memberIDs    []string           // The members' IDs, sorted
+	digest       string             // The digest of the members and their attempts
+	goodbyes     map[string]goodbye // The members that said goodbye recently
+	dropped      map[string]uint64  // The attempts of members dropped for failing their probes
+	activated    chan struct{}      // Closed when the current attempt activates
+	soloUntil    time.Time          // Until when a replica that activated alone takes a joiner as a split
 	joinCancel   context.CancelFunc
 	pingInterval time.Duration
 
@@ -157,9 +156,8 @@ func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
 		seams:        seamster.New(underTest),
 		timing:       defaultTiming,
 		members:      map[string]uint64{},
-		departed:     map[string]attemptAt{},
-		owed:         map[string]owedReset{},
-		leftOut:      map[string]uint64{},
+		goodbyes:     map[string]goodbye{},
+		dropped:      map[string]uint64{},
 		computing:    map[string]*computation{},
 	}
 	err := c.start(ctx)
@@ -252,7 +250,7 @@ func (c *Cache) start(ctx context.Context) error {
 	c.oneSubName = "Dcache" + strings.ToUpper(c.name[:1]) + c.name[1:] + "One"
 	c.lifetime, c.stop = context.WithCancel(context.Background())
 	c.mux.Lock()
-	attempt, _ := c.resetLocked()
+	attempt := c.resetLocked()
 	activated := c.activated
 	c.mux.Unlock()
 
@@ -297,7 +295,7 @@ func (c *Cache) start(ctx context.Context) error {
 
 	c.loopDone = make(chan struct{})
 	go c.pingLoop(c.lifetime)
-	c.startJoin(attempt, false, nil)
+	c.startJoin(attempt, false)
 	t := time.NewTimer(c.delays().retry)
 	defer t.Stop()
 	select {
@@ -560,22 +558,17 @@ func (c *Cache) invalidate(ctx context.Context, key string) error {
 // unanswered handles a write that the owner did not answer, whose outcome is therefore unknown. It invalidates the
 // key on every replica and prompts the owner to reset the attempt the write named, which fences the write: a write
 // already applied is cleared, and one applied later names the old attempt and is refused. If the owner does not
-// confirm the reset, but has since left or reset, the write can no longer take effect. Otherwise the reset is owed,
-// even if the invalidation failed too, rediscovery prompts the owner again until it confirms, and the write returns
-// an error.
+// confirm the reset, but has since left or reset, the write can no longer take effect. Otherwise the write returns an
+// error.
 func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerAttempt uint64, cause error) error {
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.delays().fallback)
 	defer cancel()
 	reset := c.promptReset(fctx, owner, ownerAttempt, false)
 	err := c.invalidate(fctx, key)
 	if !reset {
-		// Owe the reset whatever the invalidation's outcome, since it alone fences the write
-		c.mux.Lock()
-		moved := c.movedOnLocked(owner, ownerAttempt)
-		if !moved && ownerAttempt > c.owed[owner].attempt {
-			c.owed[owner] = owedReset{attempt: ownerAttempt}
-		}
-		c.mux.Unlock()
+		c.mux.RLock()
+		moved := c.members[owner] > ownerAttempt || c.saidGoodbyeLocked(owner, ownerAttempt)
+		c.mux.RUnlock()
 		if !moved {
 			c.triggerDiscover()
 			return errors.New("outcome of cache write unknown", http.StatusServiceUnavailable, cause)
