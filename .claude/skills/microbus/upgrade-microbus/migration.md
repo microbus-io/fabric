@@ -198,6 +198,12 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   that used the other spelling gets a `404` ack timeout. The NATS subjects of a route with an underscore in its hostname
   changed, so regenerate the credentials of the microservices that serve or call it with `gencreds`, and upgrade them
   together.
+- **The ingress refuses some URLs that it used to forward.** It answers a `404` for a hostname, the first segment of the
+  path, with a character other than a letter, a digit, a hyphen, an underscore or a dot, so an endpoint on a route such
+  as `//my$.xml` is no longer reachable from outside. So it does for one that addresses a replica or a locality, such as
+  `/id-<id>.my.example/path` or `/loc-us.my.example/path`. A path segment such as `{name}` or `%7Bname%7D`, which the
+  ingress filled from the query argument `name`, is a `400`: the client puts the value in the path. Calls between
+  microservices are not affected. If an external client of the project uses such a URL, change it, or rename the route.
 - **The ingress `Ports` config** rejects a malformed value as invalid, where the ingress used to drop its listeners.
 - **Token keys expire.** Verifiers trust each key a token service publishes for its `JWKSMaxAge` config (15m by
   default), refreshing it before then, so a bearer key removed from `PrivateKey` or `AltPrivateKey` stops verifying
@@ -757,7 +763,7 @@ The HTTP ingress no longer trusts or forwards `X-Forwarded-*`, `Forwarded` or th
 built on them change. Some uses fail to compile, which `go vet` reports, and others change silently. Find them:
 
 ```bash
-grep -rniE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir=.claude 'ExternalizeURL|XForwarded|IsLocalhostAddress|IsPrivateIPAddress|TrustedProxyHops|InternalHeaders|X-Forwarded|X-Real-IP|Client-IP|CF-Connecting-IP|X-AppEngine-User-IP|X-Envoy-External-Address|X-Original-Forwarded-For|X-Original-Host|X-Host|"Forwarded|middleware\.Cors\(' .
+grep -rniE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir=.claude 'ExternalizeURL|XForwarded|IsLocalhostAddress|IsPrivateIPAddress|TrustedProxyHops|InternalHeaders|X-Forwarded|X-Real-IP|Client-IP|CF-Connecting-IP|X-AppEngine-User-IP|X-Envoy-External-Address|X-Original-Forwarded-For|X-Original-Host|X-Host|"Forwarded|middleware\.Cors\(|middleware\.OnRoute(Regex)?\(' .
 ```
 
 For each match, by what it is:
@@ -785,12 +791,10 @@ For each match, by what it is:
   BlockedPaths -> ...`), and `XForwarded` now deletes the forwarding headers. A middleware anchored to either now runs
   before `Hosts` and CORS, and after `XForwarded` it sees no forwarding headers. Ask the user where it belongs, and
   anchor it to another name if needed, such as `Enter` or `CORS`.
-- **Middleware applied by route** with `OnRoute` or `OnRouteRegex`, or that reads `r.URL.Path` itself: the first segment
-  of the path, the internal host, is now always in lowercase and without `:443`, as in `/my.example/path`. Write the
-  host in the predicate or the regular expression in that form, or it no longer matches. `OnRoutePrefix` and the
-  `BlockedPaths` config do so themselves.
-- **A URL of the ingress that addresses a replica or a locality,** such as `/id-<id>.my.example/path` or
-  `/loc-us.my.example/path`, is now a `404`. The two prefixes are for calls between microservices.
+- **Middleware applied by route** with `OnRoute` or `OnRouteRegex`: the first segment of the path, the internal host, is
+  now always in lowercase and without `:443`, as in `/my.example/path`. Write the host in the predicate or the regular
+  expression in that form, or it silently no longer matches. Do the same in a middleware of the project that compares
+  `r.URL.Path` itself, which the grep does not find. `OnRoutePrefix` and the `BlockedPaths` config need no change.
 - **`middleware.Cors(...)`** with a custom callback fails to compile: the callback returns a third value, whether to
   refuse. Return `true` for it where the callback returned an empty value to refuse, and `false` elsewhere. An empty
   value with `false` now passes the request on with no CORS headers.
