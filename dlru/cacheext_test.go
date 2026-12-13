@@ -18,6 +18,7 @@ package dlru
 
 import (
 	"context"
+	"hash/maphash"
 	"slices"
 	"time"
 
@@ -167,4 +168,10 @@ func (c *Cache) Waiters(key string) int {
 // PromptReset prompts a peer to reset its current attempt, as a write that it does not answer does. Test-only.
 func (c *Cache) PromptReset(ctx context.Context, peer *Cache) bool {
 	return c.promptReset(ctx, peer.svc.ID(), peer.Attempt(), false)
+}
+
+// ShareRevision reports whether two keys share a revision, so that a write of one counts as a write of the other.
+// Test-only.
+func (c *Cache) ShareRevision(a, b string) bool {
+	return maphash.String(c.revisions.seed, a)%revisionSlots == maphash.String(c.revisions.seed, b)%revisionSlots
 }

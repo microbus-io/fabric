@@ -20,8 +20,11 @@ import (
 	"context"
 	"crypto/rand"
 	"io"
+	mathrand "math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -269,7 +272,11 @@ func TestDLRU_ComputeSuperseded(t *testing.T) {
 		held := newHeldMaker("v")
 		first := computeInBackground(ctx, cache, "key", held.make)
 		<-held.entered
-		err := cache.Delete(ctx, "another")
+		other := "another"
+		for cache.ShareRevision("key", other) {
+			other += "x"
+		}
+		err := cache.Delete(ctx, other)
 		assert.NoError(err)
 		err = cache.DeletePrefix(ctx, "another")
 		assert.NoError(err)
@@ -612,4 +619,134 @@ func TestDLRU_ComputeWaitersSkipStore(t *testing.T) {
 	assert.NoError(err)
 	assert.True(ok)
 	assert.Equal("v", string(value))
+}
+
+// TestDLRU_ComputeLateAtOwner checks that a value that a peer computed before its key was written is not cached by the
+// owner of the key, whoever wrote it, nor once the key has moved to another owner and back.
+func TestDLRU_ComputeLateAtOwner(t *testing.T) {
+	t.Parallel()
+	ctx := boundedContext(t)
+	cons, caches := startCluster(t, ctx, "compute-late-at-owner.dlru", 3)
+	a, owner, other := caches[0], caches[1], caches[2]
+
+	for name, tc := range map[string]struct {
+		write func(key string) error
+		want  string
+	}{
+		"owner_stores":  {func(key string) error { return owner.Store(ctx, key, []byte("new")) }, "new"},
+		"other_stores":  {func(key string) error { return other.Store(ctx, key, []byte("new")) }, "new"},
+		"other_deletes": {func(key string) error { return other.Delete(ctx, key) }, ""},
+		"owner_computes": {func(key string) error {
+			err := owner.Delete(ctx, key)
+			if err != nil {
+				return err
+			}
+			_, err = owner.LoadOrCompute(ctx, key, valueMaker("new"))
+			return err
+		}, "new"},
+		"owner_changes_and_returns": {func(key string) error {
+			con := startConn(t, ctx, "compute-late-at-owner.dlru")
+			defer con.Shutdown(context.Background())
+			joiner := newProtocolTestCache(t, con)
+			converge(t, append([]*dlru.Cache{joiner}, caches...)...)
+			err := joiner.Close(ctx)
+			converge(t, caches...)
+			return err
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			key := keyOwnedBy(a, name, cons[1].ID())
+			held := newHeldMaker("old")
+			first := computeInBackground(ctx, a, key, held.make)
+			<-held.entered
+			err := tc.write(key)
+			assert.NoError(err)
+			close(held.release)
+			assert.Equal(computeResult{"old", nil}, <-first)
+			value, ok, err := other.Load(ctx, key)
+			assert.NoError(err)
+			assert.Equal(tc.want != "", ok)
+			assert.Equal(tc.want, string(value))
+		})
+	}
+}
+
+// TestDLRU_ComputeFollowsDatabase computes keys on every replica from a stand-in for a database, while the database
+// changes, with a store or a delete of the key that changed, and a replica joins and leaves. Once all is quiet, every
+// value in the cache must be that of the database.
+func TestDLRU_ComputeFollowsDatabase(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	const host = "compute-follows-database.dlru"
+	_, caches := startCluster(t, ctx, host, 3)
+
+	const keys = 20
+	var database [keys]atomic.Int64
+	var rowLocks [keys]sync.Mutex
+	done := make(chan struct{})
+	time.AfterFunc(1500*time.Millisecond, func() { close(done) })
+	running := func() bool {
+		select {
+		case <-done:
+			return false
+		default:
+			return true
+		}
+	}
+	var workers sync.WaitGroup
+	for w := range 9 {
+		workers.Go(func() {
+			for running() {
+				k := mathrand.IntN(keys)
+				_, err := caches[w%3].LoadOrCompute(ctx, strconv.Itoa(k), func(ctx context.Context) ([]byte, error) {
+					row := database[k].Load()
+					time.Sleep(time.Duration(mathrand.IntN(3000)) * time.Microsecond)
+					return []byte(strconv.FormatInt(row, 10)), nil
+				})
+				assert.NoError(err)
+			}
+		})
+	}
+	for w := range 3 {
+		workers.Go(func() {
+			for running() {
+				k := mathrand.IntN(keys)
+				rowLocks[k].Lock()
+				row := database[k].Add(1)
+				var err error
+				if mathrand.IntN(2) == 0 {
+					err = caches[w].Delete(ctx, strconv.Itoa(k))
+				} else {
+					err = caches[w].Store(ctx, strconv.Itoa(k), []byte(strconv.FormatInt(row, 10)))
+				}
+				rowLocks[k].Unlock()
+				assert.NoError(err)
+				time.Sleep(time.Duration(mathrand.IntN(2000)) * time.Microsecond)
+			}
+		})
+	}
+	con := startConn(t, ctx, host)
+	defer con.Shutdown(context.Background())
+	workers.Go(func() {
+		for running() {
+			joiner, err := dlru.NewCache(ctx, con, protocolTestCacheName)
+			if !assert.NoError(err) {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+			err = joiner.Close(ctx)
+			assert.NoError(err)
+		}
+	})
+	workers.Wait()
+
+	for k := range keys {
+		value, ok, err := caches[0].Load(ctx, strconv.Itoa(k))
+		assert.NoError(err)
+		if ok {
+			assert.Equal(strconv.FormatInt(database[k].Load(), 10), string(value), "key %d", k)
+		}
+	}
 }

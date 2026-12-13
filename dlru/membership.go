@@ -196,7 +196,7 @@ func (c *Cache) resetLocked() (attempt uint64) {
 		c.joinCancel()
 		c.joinCancel = nil
 	}
-	c.supersedeAll()
+	c.revisions.raiseAll()
 	c.localCache.Clear()
 	self := c.svc.ID()
 	c.attempt = nextAttempt()

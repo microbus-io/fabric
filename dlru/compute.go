@@ -18,8 +18,10 @@ package dlru
 
 import (
 	"context"
+	"hash/maphash"
+	"math/rand/v2"
 	"slices"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -30,8 +32,10 @@ type computation struct {
 	done      chan struct{} // Closed when the value is ready, or the run failed
 	value     []byte        // Set before done is closed, as are the next two
 	err       error
-	abandoned bool // Whether the run failed because the caller that ran it was cancelled or ran out of time
-	waiters   int  // How many callers joined the run
+	abandoned bool   // Whether the run failed because the caller that ran it was cancelled or ran out of time
+	waiters   int    // How many callers joined the run
+	missedAt  uint64 // The revision of the key that its caller missed at, which later callers must match to join
+	rev       uint64 // The revision of the key right before the maker ran
 }
 
 // computeOnce runs compute on the goroutine of its caller, unless a run for the key is in progress. It then waits for
@@ -39,8 +43,8 @@ type computation struct {
 // out of time, one of the callers that waited takes over with a run of its own. A value that compute did not find in
 // the cache is passed to store, which only the caller that ran it waits for. Each caller gets its own copy of the
 // value.
-func (c *Cache) computeOnce(ctx context.Context, key string, compute func() (value []byte, cached bool, err error),
-	store func(value []byte, run *computation),
+func (c *Cache) computeOnce(ctx context.Context, key string, missedAt uint64,
+	compute func(run *computation) (value []byte, cached bool, err error), store func(run *computation),
 ) ([]byte, error) {
 	err := ctx.Err()
 	if err != nil {
@@ -49,8 +53,8 @@ func (c *Cache) computeOnce(ctx context.Context, key string, compute func() (val
 	c.computeMux.Lock()
 	for {
 		run, ok := c.computing[key]
-		if !ok {
-			break
+		if !ok || run.missedAt != missedAt {
+			break // The key was written since that run began, so its value may be outdated
 		}
 		run.waiters++
 		c.computeMux.Unlock()
@@ -67,7 +71,10 @@ func (c *Cache) computeOnce(ctx context.Context, key string, compute func() (val
 		}
 		c.computeMux.Lock()
 	}
-	run := &computation{done: make(chan struct{})}
+	run := &computation{
+		done:     make(chan struct{}),
+		missedAt: missedAt,
+	}
 	c.computing[key] = run
 	c.computeMux.Unlock()
 
@@ -84,13 +91,13 @@ func (c *Cache) computeOnce(ctx context.Context, key string, compute func() (val
 			}
 		}()
 		var cached bool
-		run.value, cached, run.err = compute()
+		run.value, cached, run.err = compute(run)
 		run.abandoned = run.err != nil && outOfTime(ctx, run.err)
 		if run.err == nil {
 			released = true
 			close(run.done)
 			if !cached {
-				store(run.value, run)
+				store(run)
 			}
 		}
 	}()
@@ -121,39 +128,16 @@ func (c *Cache) endComputation(key string, run *computation) (shared bool) {
 	return run.waiters > 0
 }
 
-// storeComputed puts the result of a run in this replica's shard, if the run is still current. It checks and stores
-// under one lock, which a write of the key takes before it applies, so that the result never replaces what was written
-// since.
-func (c *Cache) storeComputed(key string, value []byte, run *computation) {
-	ownKey, ownValue := strings.Clone(key), slices.Clone(value) // Before the lock, since a value can be large
-	c.computeMux.Lock()
-	defer c.computeMux.Unlock()
-	if c.computing[key] == run {
-		c.adoptLocal(ownKey, ownValue)
-	}
-}
-
-// adoptComputed puts the result of a peer's run in this replica's shard, which takes over the key and value, unless
-// this replica has a run of its own in progress for the key. That one is the better of the two: the owner of a key
-// detaches its runs at every write of the key, while a peer does not hear of them all.
-func (c *Cache) adoptComputed(key string, value []byte) {
-	c.computeMux.Lock()
-	defer c.computeMux.Unlock()
-	if c.computing[key] == nil {
-		c.adoptLocal(key, value)
-	}
-}
-
-// isCurrent reports whether callers that miss on the key still join the run, so whether the key has not been written
-// since the run began.
+// isCurrent reports whether a run is still the one of its key, so whether neither supersede nor a run that began after
+// a write has replaced it.
 func (c *Cache) isCurrent(key string, run *computation) bool {
 	c.computeMux.Lock()
 	defer c.computeMux.Unlock()
 	return c.computing[key] == run
 }
 
-// supersede detaches the runs in progress of the keys that match from later callers, since the keys are being written.
-// A run that began earlier may have read what the write replaces.
+// supersede detaches the runs in progress of the keys that match, for a bulk delete, which every replica hears. To
+// raise every revision instead would keep the values of all other keys that are being computed from being stored too.
 func (c *Cache) supersede(match func(key string) bool) {
 	c.computeMux.Lock()
 	defer c.computeMux.Unlock()
@@ -164,16 +148,46 @@ func (c *Cache) supersede(match func(key string) bool) {
 	}
 }
 
-// supersedeAll detaches all the runs in progress from later callers, since the shard is being cleared.
-func (c *Cache) supersedeAll() {
-	c.computeMux.Lock()
-	defer c.computeMux.Unlock()
-	clear(c.computing)
+// revisionSlots is how many revisions a shard tells apart. Keys that share one only keep each other's computed values
+// from being stored now and then.
+const revisionSlots = 1024
+
+// revisions tells whether a key of a shard may have been written since an earlier time. The revision of a key changes
+// when it is written, and that of every key when the shard is cleared or may have lost keys to another owner. The
+// revisions of two shards differ.
+type revisions struct {
+	mux    sync.Mutex
+	seed   maphash.Seed
+	base   uint64 // Random, so that no revision is seen again once it is replaced
+	raised [revisionSlots]uint64
 }
 
-// supersedeKey detaches the run in progress of a key from later callers, since the key is being written.
-func (c *Cache) supersedeKey(key string) {
-	c.computeMux.Lock()
-	defer c.computeMux.Unlock()
-	delete(c.computing, key)
+// at returns the revision of a key.
+func (r *revisions) at(key string) uint64 {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+	return r.base + r.raised[maphash.String(r.seed, key)%revisionSlots]
+}
+
+// raise changes the revision of a key. Call it before the key is written.
+func (r *revisions) raise(key string) {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+	r.raised[maphash.String(r.seed, key)%revisionSlots]++
+}
+
+// raiseAll changes the revision of every key.
+func (r *revisions) raiseAll() {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+	r.base = rand.Uint64()
+}
+
+// ifAt runs f if a key is at a revision, which does not change while it runs.
+func (r *revisions) ifAt(key string, rev uint64, f func()) {
+	r.mux.Lock()
+	defer r.mux.Unlock()
+	if r.base+r.raised[maphash.String(r.seed, key)%revisionSlots] == rev {
+		f()
+	}
 }

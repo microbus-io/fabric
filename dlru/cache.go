@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"hash/maphash"
 	"io"
 	"net/http"
 	"net/url"
@@ -130,6 +131,7 @@ type Cache struct {
 	background  sync.WaitGroup
 	computeMux  sync.Mutex
 	computing   map[string]*computation // The run in progress of each key, which later callers join
+	revisions   revisions               // The revisions of the keys of this shard
 	recordMux   sync.Mutex              // Orders the samples of the gauges, so that a closed cache's zero is the last
 }
 
@@ -158,6 +160,7 @@ func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
 		members:      map[string]uint64{},
 		goodbyes:     map[string]goodbye{},
 		dropped:      map[string]uint64{},
+		revisions:    revisions{seed: maphash.MakeSeed()},
 		computing:    map[string]*computation{},
 	}
 	err := c.start(ctx)
@@ -409,11 +412,6 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = ctx.Err()
-	if err != nil {
-		return errors.Trace(err)
-	}
-	c.supersedeKey(key)
 	err = c.store(ctx, key, value, nil, options...)
 	if err != nil {
 		return errors.Trace(err)
@@ -424,19 +422,28 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 // entryOverhead is about how many bytes of memory an element takes beyond its key and value.
 const entryOverhead = 160
 
-// storeLocal puts an element in this replica's shard. It stores copies, so that the shard neither changes with the
-// slice of the caller nor keeps in memory the larger buffers that the key and value may be parts of.
-func (c *Cache) storeLocal(key string, value []byte) {
-	c.adoptLocal(strings.Clone(key), slices.Clone(value))
+// storeLocal puts an element in this replica's shard, which takes over the key and value. If rev is not zero, the value
+// was computed, and is ignored if the key is no longer at that revision.
+func (c *Cache) storeLocal(key string, value []byte, rev uint64) {
+	store := func() {
+		c.localCache.Store(key, value, lru.Weight(len(key)+len(value)+entryOverhead))
+	}
+	if rev != 0 {
+		c.revisions.ifAt(key, rev, store)
+		return
+	}
+	c.revisions.raise(key)
+	store()
 }
 
-// adoptLocal puts an element in this replica's shard, which takes over the key and value.
-func (c *Cache) adoptLocal(key string, value []byte) {
-	c.localCache.Store(key, value, lru.Weight(len(key)+len(value)+entryOverhead))
+// deleteLocal deletes an element from this replica's shard.
+func (c *Cache) deleteLocal(key string) {
+	c.revisions.raise(key)
+	c.localCache.Delete(key)
 }
 
-// store puts an element in the cache, without superseding the computation in progress of the key. If run is not nil,
-// the value is the result of that computation, and is not stored once the key has been written since the run began.
+// store puts an element in the cache. If run is not nil, the value is the result of that computation, and is stored
+// only if the key has not been written since the run began.
 func (c *Cache) store(ctx context.Context, key string, value []byte, run *computation, options ...StoreOption) error {
 	opts := cacheOptions{}
 	for _, opt := range options {
@@ -465,11 +472,6 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = ctx.Err()
-	if err != nil {
-		return errors.Trace(err)
-	}
-	c.supersedeKey(key)
 	err = c.write(ctx, "delete", key, nil, nil)
 	if err != nil {
 		return errors.Trace(err)
@@ -480,23 +482,28 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 
 // write sends a store or delete to the key's owner. Once sent, the write resolves on a budget of its own, so a caller
 // with little time left still learns its outcome or fences it. If run is not nil, the write stores the result of that
-// computation, and does nothing once the key has been written since the run began.
+// computation, and is ignored if the key has been written since the run began.
 func (c *Cache) write(ctx context.Context, action string, key string, value []byte, run *computation) error {
 	err := ctx.Err()
 	if err != nil {
 		return errors.Trace(err)
+	}
+	var rev uint64
+	if run != nil {
+		if !c.isCurrent(key, run) {
+			return nil
+		}
+		rev = run.rev
 	}
 	self := c.svc.ID()
 	c.mux.RLock()
 	owner := ownerOfIn(key, c.memberIDs)
 	if owner == self {
 		applied := c.state == stateActive
-		if applied && run != nil {
-			c.storeComputed(key, value, run)
-		} else if applied && action == "store" {
-			c.storeLocal(key, value)
+		if applied && action == "store" {
+			c.storeLocal(strings.Clone(key), slices.Clone(value), rev)
 		} else if applied {
-			c.localCache.Delete(key)
+			c.deleteLocal(key)
 		}
 		c.mux.RUnlock()
 		if applied {
@@ -509,16 +516,13 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	c.mux.RUnlock()
 	q.Set("key", key)
 	q.Set("to", strconv.FormatUint(ownerAttempt, 10))
-	if run != nil {
-		q.Set("computed", "true")
+	if rev != 0 {
+		q.Set("rev", strconv.FormatUint(rev, 10))
 	}
 
 	wctx, cancel := detached(ctx, c.delays().minWrite)
 	defer cancel()
 	c.seams.Checkpoint(ctx, checkpointBeforeSend)
-	if run != nil && !c.isCurrent(key, run) {
-		return nil
-	}
 	method := "PUT"
 	if action == "delete" {
 		method = "DELETE"
@@ -594,23 +598,34 @@ func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (va
 	for _, opt := range options {
 		opt(&opts)
 	}
-	value, hit, err := c.load(ctx, key, opts)
+	value, ok, _, err = c.countedLoad(ctx, key, opts)
 	if err != nil {
 		return nil, false, errors.Trace(err)
+	}
+	return value, ok, nil
+}
+
+// countedLoad gets an element from the replica that owns the key, and counts the hit or the miss. A miss has the
+// revision of the key, as load returns it.
+func (c *Cache) countedLoad(ctx context.Context, key string, opts cacheOptions) (value []byte, ok bool, rev uint64, err error) {
+	value, hit, rev, err := c.load(ctx, key, opts)
+	if err != nil {
+		return nil, false, 0, errors.Trace(err)
 	}
 	if hit == "" {
 		c.misses.Add(1)
 		c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "load", "hit", "miss")
-		return nil, false, nil
+		return nil, false, rev, nil
 	}
 	c.hits.Add(1)
 	c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "load", "hit", hit)
-	return value, true, nil
+	return value, true, 0, nil
 }
 
 // load gets an element from the replica that owns the key, without counting it. It returns whether the owner is
-// "local" or "remote", or "" if the element is not found.
-func (c *Cache) load(ctx context.Context, key string, opts cacheOptions) (value []byte, hit string, err error) {
+// "local" or "remote", or "" if the element is not found, with the revision of the key at the owner, or zero if the
+// owner did not serve the load.
+func (c *Cache) load(ctx context.Context, key string, opts cacheOptions) (value []byte, hit string, rev uint64, err error) {
 	ok := false
 	self := c.svc.ID()
 	hit = "remote"
@@ -619,6 +634,7 @@ func (c *Cache) load(ctx context.Context, key string, opts cacheOptions) (value 
 	if owner == self {
 		hit = "local"
 		if c.state == stateActive {
+			rev = c.revisions.at(key)
 			value, ok = c.localCache.Load(key, lru.Bump(opts.Bump), lru.MaxAge(opts.MaxAge))
 			// Clone so a caller mutating the loaded slice cannot corrupt the cached value, matching the
 			// value semantics the remote path gets from serialization.
@@ -631,47 +647,48 @@ func (c *Cache) load(ctx context.Context, key string, opts cacheOptions) (value 
 		q.Set("key", key)
 		q.Set("bump", strconv.FormatBool(opts.Bump))
 		q.Set("ttl", opts.MaxAge.String())
-		value, ok, err = c.loadFrom(ctx, owner, q)
+		value, ok, rev, err = c.loadFrom(ctx, owner, q)
 		if err != nil {
-			return nil, "", errors.Trace(err)
+			return nil, "", 0, errors.Trace(err)
 		}
 	}
 	if !ok {
-		return nil, "", nil
+		return nil, "", rev, nil
 	}
 	value, err = decompress(value)
 	if err != nil {
-		return nil, "", errors.Trace(err)
+		return nil, "", 0, errors.Trace(err)
 	}
-	return value, hit, nil
+	return value, hit, rev, nil
 }
 
-// loadFrom loads a key from a remote owner. An owner that does not ack, or refuses the load, is a miss, and this
-// replica rediscovers.
-func (c *Cache) loadFrom(ctx context.Context, owner string, q url.Values) (value []byte, ok bool, err error) {
+// loadFrom loads a key from a remote owner. An owner that does not ack, or refuses the load, is a miss with no
+// revision, and this replica rediscovers.
+func (c *Cache) loadFrom(ctx context.Context, owner string, q url.Values) (value []byte, ok bool, rev uint64, err error) {
 	res, err := c.svc.Request(ownFrame(ctx), pub.GET(c.ownerURL(owner)+"/one?"+q.Encode()))
 	if err != nil {
 		if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
 			c.triggerDiscover()
-			return nil, false, nil
+			return nil, false, 0, nil
 		}
-		return nil, false, errors.Trace(err)
+		return nil, false, 0, errors.Trace(err)
 	}
 	if res.StatusCode == http.StatusConflict {
 		switch res.Header.Get(refusedHeader) {
 		case refusedRoute, refusedUnknown:
 			c.triggerDiscover()
 		}
-		return nil, false, nil
+		return nil, false, 0, nil
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, false, nil
+		rev, _ = strconv.ParseUint(res.Header.Get(revisionHeader), 10, 64)
+		return nil, false, rev, nil
 	}
 	value, err = readBody(res.Body, res.ContentLength)
 	if err != nil {
-		return nil, false, errors.Trace(err)
+		return nil, false, 0, errors.Trace(err)
 	}
-	return value, true, nil
+	return value, true, 0, nil
 }
 
 // Clear empties the cache on every replica. A replica that does not ack is taken to be gone. Clear sends nothing if
@@ -946,39 +963,44 @@ func (c *Cache) Has(ctx context.Context, key string, options ...LoadOption) (fou
 // the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
 // ends first returns its error.
 //
-// A value whose key is written while the maker runs, with Store, Delete or a bulk delete, is returned to the
-// callers that were waiting for it but not cached, since the maker may have read what the write replaces. That
-// covers the writes that this replica makes or hears of. A peer may delete the key without this replica hearing
-// of it, which leaves an outdated value in the cache, for as long as its max age.
+// A value whose key is written while the maker runs, by any replica, is returned to the callers that were waiting
+// for it but not cached, since the maker may have read what the write replaces. In contrast, a Store that follows a
+// Load always applies, so prefer LoadOrCompute to the two when the key may be written in between. A value that is
+// being stored at the moment of a DeletePrefix or DeleteContains may still be cached, for as long as its max age.
 func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx context.Context) ([]byte, error), options ...StoreOption) (value []byte, err error) {
-	if key == "" {
-		return nil, errors.New("missing key")
+	err = checkKey(key)
+	if err != nil {
+		return nil, errors.Trace(err)
 	}
 	if maker == nil {
 		return nil, errors.New("missing maker")
 	}
-	value, ok, err := c.Load(ctx, key)
+	opts := cacheOptions{Bump: true, MaxAge: c.MaxAge()}
+	value, ok, rev, err := c.countedLoad(ctx, key, opts)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	if ok {
 		return value, nil
 	}
-	compute := func() (value []byte, cached bool, err error) {
+	compute := func(run *computation) (value []byte, cached bool, err error) {
 		// Another caller may have stored the value since it was missed, which the miss above already counted
-		value, hit, err := c.load(ctx, key, cacheOptions{Bump: true, MaxAge: c.MaxAge()})
+		value, hit, rev, err := c.load(ctx, key, opts)
 		if err != nil {
 			return nil, false, errors.Trace(err)
 		}
 		if hit != "" {
 			return value, true, nil
 		}
+		run.rev = rev
 		value, err = maker(ctx)
 		return value, false, err // No trace
 	}
-	store := func(value []byte, run *computation) {
-		// Not stored if the key was written while the maker ran, since the value may then be outdated
-		err := c.store(ctx, key, value, run, options...)
+	store := func(run *computation) {
+		if run.rev == 0 {
+			return // The owner did not serve the load, nor would it take the value
+		}
+		err := c.store(ctx, key, run.value, run, options...)
 		if err != nil && ctx.Err() == nil && errors.FaultCode(err) != "ack_timeout" {
 			// An owner that does not ack has most likely crashed, which the cache recovers from by itself
 			c.svc.LogWarn(ctx, "Computed value not cached",
@@ -987,7 +1009,7 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 			)
 		}
 	}
-	return c.computeOnce(ctx, key, compute, store) // No trace
+	return c.computeOnce(ctx, key, rev, compute, store) // No trace
 }
 
 // GetOrCompute retrieves the value for key from the cache. On miss, maker is called to produce the

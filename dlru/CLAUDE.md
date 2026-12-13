@@ -301,8 +301,8 @@ from a user, who can choose its bytes, could fail every load of its key, or expa
 
 `maxMemory` bounds memory, so an element counts for its key, its value and `entryOverhead`, the list node, the map
 entry and the rounding of the allocations, measured at 140 to 200 bytes on arm64. For a value of a few bytes that is
-nearly all of it. The shard stores copies of the key and the value of a caller (`storeLocal`). Those of a request it
-takes over (`adoptLocal`), the value read into a buffer of its exact size (`readBody`) and the key cloned: `io.ReadAll`
+nearly all of it. The shard takes over the key and the value that it stores (`storeLocal`), so a caller's are copied
+first. Of a request, the value is read into a buffer of its exact size (`readBody`) and the key is cloned: `io.ReadAll`
 returns a buffer of at least 512 bytes, and the key is a part of the query string, which it would keep in memory whole.
 Without the copies, an element of 8 bytes took about 800.
 
@@ -321,20 +321,29 @@ does not let a caller stop waiting. Its `DoChan` does, but runs the maker on a g
 would have to drain, and on which a panic ends the process. On the goroutine of the caller, the maker is part of a
 request that shutdown drains already, and whose panic the connector catches.
 
-A maker may have read what a later write replaces. So a write of a key detaches the run in progress (`supersede`):
-later callers start a run of their own, and the detached one is returned to those that waited for it but not cached. A
-replica detaches for the writes that it makes, that it receives as the owner, and that are broadcast, and for a clear
-of its shard, by a reset of its own or the rejoin of a peer. Where the replica owns the key, it stores the result under
-the lock that detaches (`storeComputed`), so that the result never replaces a later write. The value is compressed
-before that, since it takes long enough for a delete to slip in: checked before the compression, the stale value of 1MB
-came back after 29 of 30 deletes.
+A maker may have read what a later write replaces, so a computed value is stored only if its key has not been written
+since the miss that its maker followed. The owner is the judge, since every write of a key reaches it: a miss carries
+the revision of the key (`revisions`), a write raises it, and the value comes back with the revision of its miss, which
+the owner compares and stores under one lock. An owner that did not serve the load gives no revision, and the value is
+then not sent. A caller joins a run in progress only if it missed at the same revision, so one that comes after a write
+starts a run of its own.
 
-An outdated value can still be cached, for as long as the max age. A replica does not hear of a peer's write to a key
-that a third replica owns, and a store that was sent to the owner can arrive after a later write. Closing that would
-take a token that the owner hands out with a miss and withdraws with a write, as memcached's leases do. An owner hears
-of every write to its keys, so the value of a run of its own is at least as recent as one that a peer computed. It
-ignores a computed value from a peer, which the request marks, while it has a run in progress for the key. A value
-taken for a write would detach that run, and the outdated value would outlive the recent one.
+The revisions are a table of counters that keys hash to, apart from the shard. A revision kept with the element, and a
+tombstone for a deleted one, would be lost to eviction, and a tombstone would have to outlast the slowest maker. Keys
+that share a counter now and then keep each other's computed values from being stored, which only costs another
+computation. A single counter would do so at every write: at 50 writes a second and makers of 200ms, next to nothing
+would be stored, where with 1,024 about 1% is not.
+
+The counters add to a random base, drawn again when the shard is cleared or a replica joins. So a revision of another
+owner, or of an earlier attempt, never matches, nor does one from before the key moved to a joiner, whose writes this
+replica did not see, and back.
+
+A predicate delete does not raise the revisions. Its owner cannot tell which of the keys being computed match, and to
+raise them all would keep every other value from being stored: with an unrelated `DeletePrefix` ten times a second and
+makers of 50ms, 54 of 60 values were not. Every replica hears a predicate delete, so each detaches its own runs that
+match instead (`supersede`), and checks that its run is still attached once the value is compressed, which takes long
+enough for a delete to slip in. A value that is on its way to the owner at that moment can still be cached, for as long
+as the max age.
 
 A caller that misses loads the key once more when its run begins, which costs a second round trip for a key that a peer
 owns. It catches a value that another caller stored while the first load was under way. Without it, a burst of callers

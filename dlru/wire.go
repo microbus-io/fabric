@@ -38,6 +38,9 @@ import (
 // refusedHeader names the reason a recipient refused a request.
 const refusedHeader = "Dlru-Refused"
 
+// revisionHeader has the revision of a key that was not found.
+const revisionHeader = "Dlru-Revision"
+
 // The reasons a recipient refuses a request.
 const (
 	refusedPending = "pending" // The recipient is a pending joiner
@@ -214,7 +217,7 @@ func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 	case "invalidate":
 		return c.handleInvalidate(w, r)
 	case "clear":
-		c.supersedeAll()
+		c.revisions.raiseAll()
 		c.localCache.Clear()
 		return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 	case "deletePredicate":
@@ -267,9 +270,9 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 			disagree = dig != "" && dig != c.digest
 		} else if added {
 			c.setMemberLocked(from, attempt)
+			c.revisions.raiseAll() // The keys that move to the joiner may come back
 			if clear {
 				delete(c.dropped, from)
-				c.supersedeAll()
 				c.localCache.Clear()
 			} else {
 				c.localCache.DeletePredicate(func(key string) bool {
@@ -334,8 +337,7 @@ func (c *Cache) handleInvalidate(w http.ResponseWriter, r *http.Request) error {
 	if key == "" {
 		return errors.New("missing key", http.StatusBadRequest)
 	}
-	c.supersedeKey(key)
-	c.localCache.Delete(key)
+	c.deleteLocal(key)
 	return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 }
 
@@ -432,15 +434,11 @@ func (c *Cache) handleWrite(w http.ResponseWriter, r *http.Request) error {
 		reason = refusedExpired
 	}
 	if reason == "" {
-		key = strings.Clone(key) // It is a part of the query string
-		if q.Get("computed") == "true" {
-			c.adoptComputed(key, value)
-		} else if store {
-			c.supersedeKey(key)
-			c.adoptLocal(key, value)
+		if store {
+			rev, _ := strconv.ParseUint(q.Get("rev"), 10, 64)
+			c.storeLocal(strings.Clone(key), value, rev) // The key is a part of the query string
 		} else {
-			c.supersedeKey(key)
-			c.localCache.Delete(key)
+			c.deleteLocal(key)
 		}
 	}
 	c.mux.RUnlock()
@@ -473,7 +471,9 @@ func (c *Cache) handleLoad(w http.ResponseWriter, r *http.Request) error {
 	reason := c.refusalLocked(key, from, attempt, state)
 	var value []byte
 	var ok bool
+	var rev uint64
 	if reason == "" {
+		rev = c.revisions.at(key)
 		value, ok = c.localCache.Load(key, lru.Bump(bump), lru.MaxAge(ttl))
 	}
 	c.mux.RUnlock()
@@ -482,6 +482,7 @@ func (c *Cache) handleLoad(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	if !ok {
+		w.Header().Set(revisionHeader, strconv.FormatUint(rev, 10))
 		w.WriteHeader(http.StatusNotFound)
 		return nil
 	}
