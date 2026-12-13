@@ -59,6 +59,56 @@ func TestHttpx_RequestParserOverrideJSON(t *testing.T) {
 	assert.Equal(1, data.Y)
 }
 
+// An argument is taken from the path, else from the query, else from the body, and an empty path argument is not given,
+// as in the requests of a generated client, which sends it in the body.
+func TestHttpx_ReadInputPayloadPrecedence(t *testing.T) {
+	t.Parallel()
+
+	const bodyJSON = `{"name":"body","category":"body","price":1}`
+	for _, tc := range []struct {
+		name     string
+		target   string
+		category string
+		item     string
+		price    int
+	}{
+		{"all_given", "/path/items/path?name=query&category=query&price=2", "path", "path", 2},
+		{"path_and_body", "/path/items/path", "path", "path", 1},
+		{"query_and_body", "//items/?name=query", "body", "query", 1},
+		{"body_alone", "//items/", "body", "body", 1},
+		{"one_path_argument", "//items/path", "body", "path", 1},
+	} {
+		for contentType, body := range map[string]string{
+			"application/json":                  bodyJSON,
+			"application/x-www-form-urlencoded": "name=body&category=body&price=1",
+		} {
+			t.Run(tc.name+"/"+contentType, func(t *testing.T) {
+				assert := testarossa.For(t)
+
+				const route = "/{category}/items/{name}"
+				var in struct {
+					Category string `json:"category"`
+					Name     string `json:"name"`
+					Price    int    `json:"price"`
+				}
+				r, err := http.NewRequest("PUT", "https://host"+tc.target, strings.NewReader(body))
+				assert.NoError(err)
+				r.Header.Set("Content-Type", contentType)
+				err = SetPathValues(r, route)
+				assert.NoError(err)
+				err = ReadInputPayload(r, route, &in)
+				if assert.NoError(err) {
+					assert.Expect(
+						in.Category, tc.category,
+						in.Name, tc.item,
+						in.Price, tc.price,
+					)
+				}
+			})
+		}
+	}
+}
+
 func TestHttpx_WriteInputPayload(t *testing.T) {
 	t.Parallel()
 

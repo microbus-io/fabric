@@ -56,16 +56,21 @@ typed-endpoint signatures are function arguments - there is no syntactic surface
 The magic names are the only available channel for expressing this contract in pure Go signatures. Renaming any of these
 fields silently disables the magic; there is no compile-time check.
 
-### Input payload precedence: path < body < query
+### Input payload precedence: body < query < path
 
 `ReadInputPayload` populates the input struct in this order:
 
-1. Path arguments via `DecodeDeepObject` (so path args set the initial values).
-2. Body via `ParseRequestBody` (JSON or form, overwriting path values where they collide).
-3. Query string via `DecodeDeepObject` (overwriting both).
+1. Body via `ParseRequestBody` (JSON or form).
+2. Query string via `DecodeDeepObject` (overwriting the body where they collide).
+3. Path arguments via `DecodeDeepObject` (overwriting both).
 
-Last write wins. So a query-string argument can override a body field, which can override a path arg. This is deliberate
-but easy to forget when debugging "why did the query value take effect?"
+Last write wins. The path names the resource that the request is for, in logs, traces and NATS ACLs, so a `PUT` to
+`/items/A` whose body names `B` acts on `A`.
+
+An empty path argument is not given rather than empty, and leaves what the body set. The generated clients depend on
+it: they send the arguments of a method with a body in the body alone, and request `/items/`. Do not refuse an empty
+one, nor have the clients fill the path from the input: a value with a slash, or a long one, works in the body and is
+refused in a path.
 
 The query overrides the body one path at a time. Each argument sets only the value it names, so `m[k][y]=2` changes
 `y` in the body's `m["k"]` and keeps its other fields, and `tags[1]=b` replaces one element of the body's slice.
@@ -218,7 +223,7 @@ resolved by precedence. The keys come from a Go map, so any overwrite rule would
 the same request differently from one call to the next, and a proxy or WAF in front may already have resolved the
 duplicate its own way. Once sorted, a key sits next to its extensions, so comparing neighbors catches every colliding
 pair. A repeated identical key (`a=1&a=2`) is not a conflict: `url.Values` holds its values in order and the last one
-wins, unlike `url.Values.Get`, which returns the first. The check runs within one source, so the path < body < query
+wins, unlike `url.Values.Get`, which returns the first. The check runs within one source, so the body < query < path
 precedence of `ReadInputPayload` is unchanged.
 
 Keys that differ only in case (`S=1&s=2`) are not conflicts either, though both reach the same struct field, since

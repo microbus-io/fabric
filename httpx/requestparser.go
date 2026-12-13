@@ -63,15 +63,8 @@ func ParseRequestBody(r *http.Request, data any) error {
 // ReadInputPayload parses the body, path arguments, and query arguments of an incoming request and populates them into an object.
 // The body can contain a JSON payload or URL-encoded form data. Use JSON tags to designate the name of the argument to map to each field.
 // An argument name can be hierarchical using either notation "a[b][c]" or "a.b.c", in which case it is read into the corresponding nested field.
+// An argument given in more than one place is taken from the path, else from the query, else from the body. An empty path argument is not given.
 func ReadInputPayload(r *http.Request, route string, in any) (err error) {
-	pathValues, err := PathValues(r, JoinHostAndPath("host", route))
-	if err != nil {
-		return errors.Trace(err)
-	}
-	err = DecodeDeepObject(pathValues, in)
-	if err != nil {
-		return errors.Trace(err, http.StatusBadRequest)
-	}
 	// If body has an HTTPRequestBody field, parse into that field instead
 	bodyTarget := in
 	v := reflect.ValueOf(in)
@@ -89,6 +82,14 @@ func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 		return errors.Trace(err)
 	}
 	err = DecodeDeepObject(r.URL.Query(), in)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
+	pathValues, err := PathValues(r, JoinHostAndPath("host", route))
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = DecodeDeepObject(pathValues, in)
 	if err != nil {
 		return errors.Trace(err, http.StatusBadRequest)
 	}
