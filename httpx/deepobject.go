@@ -21,6 +21,7 @@ import (
 	"cmp"
 	"encoding"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -549,22 +550,19 @@ func isDeepLiteral(v string, empties bool) bool {
 }
 
 var (
-	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
-	jsonNumberType      = reflect.TypeFor[json.Number]()
-	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
-	deepAnyMapType      = reflect.TypeFor[map[string]any]()
-	deepAnySliceType    = reflect.TypeFor[[]any]()
+	jsonUnmarshalerType     = reflect.TypeFor[json.Unmarshaler]()
+	jsonUnmarshalerFromType = reflect.TypeFor[jsonv2.UnmarshalerFrom]()
+	jsonNumberType          = reflect.TypeFor[json.Number]()
+	textUnmarshalerType     = reflect.TypeFor[encoding.TextUnmarshaler]()
+	deepAnyMapType          = reflect.TypeFor[map[string]any]()
+	deepAnySliceType        = reflect.TypeFor[[]any]()
 )
 
-// hasOwnDecoder reports whether a pointer to t implements json.Unmarshaler, encoding.TextUnmarshaler or
-// the UnmarshalerFrom of encoding/json/v2. The last is found by its method, since v2 does not build in every toolchain.
+// hasOwnDecoder reports whether a pointer to t implements json.Unmarshaler, jsonv2.UnmarshalerFrom or
+// encoding.TextUnmarshaler.
 func hasOwnDecoder(t reflect.Type) bool {
 	pt := reflect.PointerTo(t)
-	if pt.Implements(jsonUnmarshalerType) || pt.Implements(textUnmarshalerType) {
-		return true
-	}
-	_, ok := pt.MethodByName("UnmarshalJSONFrom")
-	return ok
+	return pt.Implements(jsonUnmarshalerType) || pt.Implements(jsonUnmarshalerFromType) || pt.Implements(textUnmarshalerType)
 }
 
 // validDeepString replaces the invalid UTF-8 in s as encoding/json does, so a string set directly matches the one a
@@ -620,16 +618,6 @@ type deepField struct {
 	order  int
 }
 
-// deepCaseStrict reports whether encoding/json honors the case:strict option. Its v2 engine does, and the legacy
-// engine ignores the option.
-var deepCaseStrict = func() bool {
-	var probe struct {
-		A int `json:"a,case:strict"`
-	}
-	_ = json.Unmarshal([]byte(`{"A":1}`), &probe)
-	return probe.A == 0
-}()
-
 // deepFields are the fields of a struct type, in breadth-first order.
 type deepFields struct {
 	fields []deepField
@@ -646,7 +634,7 @@ func (df *deepFields) lookup(name string) *deepField {
 		return f
 	}
 	for i := range df.fields {
-		if strings.EqualFold(df.fields[i].name, name) && !(df.fields[i].strict && deepCaseStrict) {
+		if strings.EqualFold(df.fields[i].name, name) && !df.fields[i].strict {
 			return &df.fields[i]
 		}
 	}

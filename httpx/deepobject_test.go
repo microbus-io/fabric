@@ -18,6 +18,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -932,7 +933,7 @@ func TestHttpx_DeepObjectMatchesBody(t *testing.T) {
 	assert.Equal("", ambiguousQuery.deepTestSharedA.Code)
 	assert.Equal("y", ambiguousQuery.Other)
 
-	// A field tagged case:strict matches regardless of case only on an engine that ignores the option
+	// A field tagged case:strict does not match regardless of case
 	type Strict struct {
 		Name string `json:"name,case:strict"`
 	}
@@ -942,6 +943,7 @@ func TestHttpx_DeepObjectMatchesBody(t *testing.T) {
 	err = json.Unmarshal([]byte(`{"NAME":"Ada"}`), &strictBody)
 	assert.NoError(err)
 	assert.Equal(strictBody, strictQuery)
+	assert.Equal("", strictQuery.Name)
 
 	// A json.Number takes only a number
 	var num struct {
@@ -1278,5 +1280,64 @@ func BenchmarkHttpx_DecodeDeepObject(b *testing.B) {
 				_ = DecodeDeepObject(bench.values, &in)
 			}
 		})
+	}
+}
+
+// streamedID decodes itself only through the streaming method of encoding/json/v2.
+type streamedID string
+
+func (id *streamedID) UnmarshalJSONFrom(decoder *jsontext.Decoder) error {
+	token, err := decoder.ReadToken()
+	if err != nil {
+		return err
+	}
+	value, ok := strings.CutPrefix(token.String(), "d")
+	if !ok {
+		return errors.New("invalid ID")
+	}
+	*id = streamedID("D" + value)
+	return nil
+}
+
+func TestHttpx_DeepObjectStreamingDecoder(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type In struct {
+		ID  streamedID            `json:"id"`
+		IDs []*streamedID         `json:"ids"`
+		Map map[string]streamedID `json:"map"`
+	}
+	var body, query In
+	err := json.Unmarshal([]byte(`{"id":"d1","ids":["d2"],"map":{"a":"d3"}}`), &body)
+	assert.NoError(err)
+	err = DecodeDeepObject(url.Values{"id": {"d1"}, "ids[0]": {"d2"}, "map[a]": {"d3"}}, &query)
+	assert.NoError(err)
+	assert.Equal(streamedID("D1"), query.ID)
+	assert.Equal(body, query)
+
+	err = DecodeDeepObject(url.Values{"id": {"x1"}}, &query)
+	assert.Error(err)
+}
+
+// streamedElsewhere has a method by the name of the streaming decoder's that is not one.
+type streamedElsewhere struct {
+	Zip string `json:"zip"`
+}
+
+func (s *streamedElsewhere) UnmarshalJSONFrom(path string) error {
+	return errors.New("not a decoder")
+}
+
+func TestHttpx_DeepObjectStreamingDecoderNameOnly(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var query struct {
+		Address streamedElsewhere `json:"address"`
+	}
+	err := DecodeDeepObject(url.Values{"address[zip]": {"94110"}}, &query)
+	if assert.NoError(err) {
+		assert.Equal("94110", query.Address.Zip)
 	}
 }

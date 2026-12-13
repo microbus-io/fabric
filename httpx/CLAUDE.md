@@ -266,11 +266,10 @@ The walk allocates nil pointers and creates nil maps on the way. Struct fields a
 the members of a body: by json tag or name, exactly and then regardless of case, including fields promoted from
 embedded structs and embedded non-struct types, with the shallowest field winning. A field promoted through a struct
 embedded twice at the same depth is ambiguous and is not set, and unknown fields are ignored. A field tagged
-`case:strict` matches only exactly when the engine honors that option: v2 does and the legacy engine does not, so
-the decoder asks the engine once, at startup, with a probe decode. Matching the body matters because the query
-overrides the same struct the body filled, and a field that only one of them can reach would surprise. A map value
-is not addressable, so the arguments under it are set in a copy that is stored back. A pointer held by an interface
-is followed, so `val[zip]=94110` sets the field of the struct the pointer leads to.
+`case:strict` matches only exactly. Matching the body matters because the query overrides the same struct the body
+filled, and a field that only one of them can reach would surprise. A map value is not addressable, so the arguments
+under it are set in a copy that is stored back. A pointer held by an interface is followed, so `val[zip]=94110` sets the
+field of the struct the pointer leads to.
 
 A key of more than 64 segments is a 400. The walk recurses once or more per segment, and a goroutine that overflows its
 stack ends the process, past any `recover`. Without a limit, a form of 900KB with one key nested into a `map[string]any`
