@@ -458,6 +458,11 @@ without parsing the message. Read it with `errors.FaultCode(err)`. It survives w
 external clients outside `LOCAL` and `TESTING`. The framework marks the errors it raises with fault codes of its own:
 `ack_timeout`, `time_budget`, `loop_detected` and `transfer_expired`.
 
+A request that no microservice answers fails with a `404` and the fault code `ack_timeout`. A handler that returns that
+error replies to its own caller with a `502` and the same fault code, so a `404` from a microservice is always its own
+answer, such as a record that does not exist. To answer otherwise when a dependency is missing, give the error another
+status, or return a new error.
+
 ### Caching
 
 A distributed cache lets the replicas of a microservice share one cache, each replica holding a shard of it. Create it

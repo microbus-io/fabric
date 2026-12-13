@@ -408,6 +408,19 @@ budget that ran out further down passes on its fault code too, and its `408` bec
 returns as its own answer, whether as an error without either fault code or as a response it writes, passes through to
 the client.
 
+### A missing microservice is a `404` only when the client addressed it
+
+A request of the ingress that no microservice acks stays a `404`: nothing is at the URL that the client requested. The
+ingress cannot tell a hostname that does not exist from a microservice that is down, nor from a path that a running one
+does not serve. Do not answer it with a 5xx for the sake of the second: a client could then cause one, and with it a
+forced trace, with any made-up URL.
+
+A microservice missing further in arrives as a `502`, with which the connector of its caller replies
+(`connector/CLAUDE.md`). `exchangeToken` gives the ack timeout of its call to `Mint` the `502` itself, since the ingress
+makes that call, and the client did not choose its URL. Left a `404`, it would tell the client that the resource does
+not exist, and show it the internal URL, as `ErrorPrinter` prints the message of a 4xx in every deployment. A middleware
+of a project that calls a microservice does the same for its own calls (`TestHTTPIngress_MissingMicroservice`).
+
 ### The body is read before the time budget starts
 
 The chain reads `... -> RootPath -> RequestEncoding -> RequestBody -> Timeout -> Authorization -> Ready -> ...`.

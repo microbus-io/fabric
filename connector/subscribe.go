@@ -895,6 +895,10 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activ
 			// The microservice is shutting down
 			convertedErr.StatusCode = http.StatusServiceUnavailable
 		}
+		if convertedErr.FaultCode == "ack_timeout" && convertedErr.StatusCode == http.StatusNotFound {
+			// No one acked a request that the handler sent, which is not a 404 of the URL that its caller requested
+			convertedErr.StatusCode = http.StatusBadGateway
+		}
 		if convertedErr.Error() == "http: request body too large" || // https://go.dev/src/net/http/request.go#L1150
 			convertedErr.Error() == "http: POST too large" { // https://go.dev/src/net/http/request.go#L1240
 			convertedErr.StatusCode = http.StatusRequestEntityTooLarge

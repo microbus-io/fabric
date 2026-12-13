@@ -188,6 +188,11 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   not a number, now gets a 401.
 - **Error statuses.** An error that wraps a `TracedError`, for example through `fmt.Errorf("...: %w", err)`, now
   returns the wrapped error's status code rather than a 500. A test that expected the 500 may fail.
+- **A missing dependency is a `502` to the callers further up.** A request that no microservice answers is still a `404`
+  to the microservice that sent it. When its handler returns that error, its own caller now gets a `502`, where it got
+  the `404` too, and so does an external client of the HTTP ingress. Code that relied on such a `404`, for example to
+  treat an optional microservice that is not deployed as an empty result two calls away, checks
+  `errors.FaultCode(err) == "ack_timeout"` instead.
 - **The ingress `Ports` config** rejects a malformed value as invalid, where the ingress used to drop its listeners.
 - **Token keys expire.** Verifiers trust each key a token service publishes for its `JWKSMaxAge` config (15m by
   default), refreshing it before then, so a bearer key removed from `PrivateKey` or `AltPrivateKey` stops verifying

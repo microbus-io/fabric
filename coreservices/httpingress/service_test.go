@@ -1751,6 +1751,60 @@ func TestHTTPIngress_DownstreamTimeoutIs504(t *testing.T) {
 	}
 }
 
+// TestHTTPIngress_MissingMicroservice verifies that a microservice that does not answer is a 404 when it is the one
+// that the client addressed, and a 502 when it is one that the addressed microservice, or the token exchange, called.
+func TestHTTPIngress_MissingMicroservice(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := "22084"
+
+	pubKey, privKey, err := ed25519.GenerateKey(rand.Reader)
+	assert.NoError(err)
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": "https://" + bearertokenapi.Hostname,
+		"sub": "harry@hogwarts.edu",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	token.Header["kid"] = "kid1"
+	bearerToken, err := token.SignedString(privKey)
+	assert.NoError(err)
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port))
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("present.example").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("OK", func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			}, sub.At("GET", "/ok"), sub.Web())
+			c.Subscribe("Relay", func(w http.ResponseWriter, r *http.Request) error {
+				_, err := c.Request(r.Context(), pub.GET("https://missing.example/x"))
+				return errors.Trace(err)
+			}, sub.At("GET", "/relay"), sub.Web())
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+	svc.bearerKeys = keystore.New(
+		func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		},
+		svc.Go,
+	)
+
+	base := "http://127.0.0.1:" + port
+	authorization := "Bearer " + bearerToken
+	assert.Equal(http.StatusOK, sendWithHost("GET", base+"/present.example/ok", "app.example"))
+	assert.Equal(http.StatusNotFound, sendWithHost("GET", base+"/missing.example/x", "app.example"))
+	assert.Equal(http.StatusNotFound, sendWithHost("GET", base+"/present.example/typo", "app.example"))
+	assert.Equal(http.StatusBadGateway, sendWithHost("GET", base+"/present.example/relay", "app.example"))
+	// The access token service is not running
+	assert.Equal(http.StatusBadGateway,
+		sendWithHost("GET", base+"/present.example/ok", "app.example", "Authorization", authorization))
+}
+
 // TestHTTPIngress_PanicAnswers500 verifies that a panic in the middleware chain is answered with a 500, printed as
 // any other error is, rather than with an empty 200.
 func TestHTTPIngress_PanicAnswers500(t *testing.T) {

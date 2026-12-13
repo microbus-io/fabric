@@ -2928,7 +2928,7 @@ func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
 	// The ack timeout of the handler's own downstream call is its answer, so it is returned without a retry
 	_, err = alpha.GET(ctx, "https://"+betaHost+"/relay")
 	assert.Error(err)
-	assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+	assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
 	assert.Equal("ack_timeout", errors.FaultCode(err))
 	assert.Equal(1, errors.Hop(err))
 	mux.Lock()
@@ -2936,6 +2936,76 @@ func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
 		assert.True(strings.HasPrefix(hosts[0], "loc-us-west-dc2-az1."), "%s", hosts[0])
 	}
 	mux.Unlock()
+}
+
+// TestConnector_AckTimeoutPastFirstHop verifies that a request that no one acks is a 404 to the microservice that sent
+// it, and a 502 to those up the call chain, unless a handler gives the error a status of its own.
+func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	// Create the microservices
+	alpha := New("alpha.ack.timeout.past.first.hop.connector")
+	beta := New("beta.ack.timeout.past.first.hop.connector")
+	gamma := New("gamma.ack.timeout.past.first.hop.connector")
+
+	beta.Subscribe("Relay",
+		func(w http.ResponseWriter, r *http.Request) error {
+			_, err := beta.GET(r.Context(), "https://gamma.ack.timeout.past.first.hop.connector/relay")
+			assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+			assert.Equal("ack_timeout", errors.FaultCode(err))
+			assert.Equal(1, errors.Hop(err))
+			return errors.Trace(err)
+		},
+		sub.At("GET", "relay"),
+		sub.Web(),
+	)
+	gamma.Subscribe("Relay",
+		func(w http.ResponseWriter, r *http.Request) error {
+			_, err := gamma.GET(r.Context(), "https://delta.ack.timeout.past.first.hop.connector/x")
+			assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+			assert.Equal("ack_timeout", errors.FaultCode(err))
+			assert.Equal(0, errors.Hop(err))
+			return errors.Trace(err)
+		},
+		sub.At("GET", "relay"),
+		sub.Web(),
+	)
+	gamma.Subscribe("OwnStatus",
+		func(w http.ResponseWriter, r *http.Request) error {
+			_, err := gamma.GET(r.Context(), "https://delta.ack.timeout.past.first.hop.connector/x")
+			return errors.Trace(err, http.StatusConflict)
+		},
+		sub.At("GET", "own-status"),
+		sub.Web(),
+	)
+	gamma.Subscribe("NotFound",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return errors.New("no such object", http.StatusNotFound)
+		},
+		sub.At("GET", "not-found"),
+		sub.Web(),
+	)
+
+	// Startup the microservices
+	for _, con := range []*Connector{alpha, beta, gamma} {
+		err := con.Startup(ctx)
+		assert.NoError(err)
+		defer con.Shutdown(ctx)
+	}
+
+	_, err := alpha.GET(ctx, "https://beta.ack.timeout.past.first.hop.connector/relay")
+	assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+	assert.Equal("ack_timeout", errors.FaultCode(err))
+	assert.Equal(2, errors.Hop(err))
+
+	_, err = alpha.GET(ctx, "https://gamma.ack.timeout.past.first.hop.connector/own-status")
+	assert.Equal(http.StatusConflict, errors.StatusCode(err))
+
+	_, err = alpha.GET(ctx, "https://gamma.ack.timeout.past.first.hop.connector/not-found")
+	assert.Equal(http.StatusNotFound, errors.StatusCode(err))
 }
 
 func TestConnector_LocalityRetryIndependentBody(t *testing.T) {

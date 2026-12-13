@@ -349,6 +349,14 @@ fallback, `refreshConfig`, the distributed cache's load from an owner and the fo
 `ack_timeout` only at hop 0, while the HTTP ingress answers a `408` marked `time_budget` or `transfer_expired` with a
 `504` at any hop.
 
+An `ack_timeout` is a `404` only to the caller whose request no one acked, since only that caller chose the URL that
+nothing answers at. When its handler returns the error, `handleRequest` replies with a `502` that keeps the fault code,
+so a caller further up does not take a missing dependency for a missing record, and the failure is logged as an error
+and traced as any other 5xx is (`TestConnector_AckTimeoutPastFirstHop`). It is not a `503`, which suggests that a retry
+will succeed: the hostname may be a mistake in the code that called it. An error to which the handler gave another
+status keeps it. The `408` of a time budget needs no such change, since the budget is the whole call chain's, so it
+ran out for every caller in it.
+
 The codes are written out as strings where they are raised and where they are checked, with no constants. They are
 values on the wire, which code that does not import the connector, such as Dwarf's, matches as strings too, and a
 raise site has to write the code in brackets anyway. Each check is a single expression,
@@ -539,7 +547,7 @@ the cache entry. Over a few requests the publisher converges on the most specifi
 Only an ack timeout of the request itself triggers the fallback. A `404` returned by a handler is the handler's
 answer, and retrying it would run the handler a second time, repeating whatever it did. `Publish` recognizes the ack
 timeout by its `ack_timeout` fault code at hop 0, as the foreman does. An ack timeout that the handler ran into on a
-downstream call of its own, and returned, arrives at hop 1 or more, and is returned as it is
+downstream call of its own, and returned, arrives as a `502` at hop 1 or more, and is returned as it is
 (`TestConnector_LocalityNoRetryOnHandlerAckTimeout`).
 
 A request whose host already carries a slot skips locality optimization: an instance ID (`https://id-<id>.host/...`)
