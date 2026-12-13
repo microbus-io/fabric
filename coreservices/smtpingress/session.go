@@ -166,7 +166,13 @@ func (s *session) Data(r io.Reader) error {
 	svc := s.backend.svc
 	br := &budgetReader{r: r, backend: s.backend}
 	defer func() { s.backend.limits.memUsed.Add(-br.reserved) }()
+	timer := time.AfterFunc(svc.ReadTimeout(), func() {
+		if s.conn != nil {
+			s.conn.Close()
+		}
+	})
 	data, err := io.ReadAll(br)
+	timer.Stop()
 	if err != nil {
 		var smtpErr *smtp.SMTPError
 		if errors.As(err, &smtpErr) {
@@ -175,7 +181,7 @@ func (s *session) Data(r io.Reader) error {
 		return replyTemporaryFailure
 	}
 	if s.conn != nil && s.conn.failed.Load() {
-		// The data ended because the client went away, such as within the last chunk of a BDAT transfer
+		// The data ended because the client went away, such as within the last chunk of a BDAT transfer, or timed out
 		return replyTemporaryFailure
 	}
 	if int64(len(data)) > s.backend.maxSize {

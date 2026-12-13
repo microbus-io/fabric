@@ -17,6 +17,8 @@ limitations under the License.
 package smtpingressapi
 
 import (
+	"time"
+
 	"github.com/microbus-io/fabric/define"
 )
 
@@ -31,7 +33,7 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 188
+const Version = 189
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
@@ -130,6 +132,18 @@ var MaxNesting = define.Config{ // MARKER: MaxNesting
 	Value:      int(0),
 	Default:    "10",
 	Validation: "int [1,1000]",
+}
+
+/*
+ReadTimeout specifies the timeout for fully reading a message, from the start of its transfer. The connection of a
+message that takes longer is closed, and its sender retries it. A client that sends nothing for 30 seconds is
+disconnected regardless. Defaults to 5 minutes.
+*/
+var ReadTimeout = define.Config{ // MARKER: ReadTimeout
+	Name:       "ReadTimeout",
+	Value:      time.Duration(0),
+	Default:    "5m",
+	Validation: "dur [1s,24h]",
 }
 
 /*

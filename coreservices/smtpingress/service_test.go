@@ -36,6 +36,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -560,6 +561,146 @@ func TestSMTPIngress_Chunking(t *testing.T) {
 	assert.True(subjects["Chunked"])
 	assert.True(subjects["After truncated"])
 	assert.False(subjects["Truncated"])
+}
+
+func TestSMTPIngress_ReadDeadlinePerRead(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	inner, err := net.Listen("tcp", "127.0.0.1:21023")
+	if !assert.NoError(err) {
+		return
+	}
+	listener := &trackingListener{
+		Listener:    inner,
+		readTimeout: 500 * time.Millisecond,
+		conns:       map[*trackedConn]bool{},
+	}
+	defer listener.Close()
+	client, err := net.Dial("tcp", "127.0.0.1:21023")
+	if !assert.NoError(err) {
+		return
+	}
+	defer client.Close()
+	conn, err := listener.Accept()
+	if !assert.NoError(err) {
+		return
+	}
+	defer conn.Close()
+
+	// A client that is never silent for the timeout is served for longer than it
+	go func() {
+		for range 10 {
+			time.Sleep(100 * time.Millisecond)
+			client.Write([]byte("x"))
+		}
+	}()
+	buf := make([]byte, 1)
+	for range 10 {
+		_, err = conn.Read(buf)
+		assert.NoError(err)
+	}
+
+	// One that falls silent is not
+	_, err = conn.Read(buf)
+	var netErr net.Error
+	if assert.True(errors.As(err, &netErr), err) {
+		assert.True(netErr.Timeout())
+	}
+}
+
+func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
+	t.Parallel()
+
+	port := 21024
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	svc.SetReadTimeout(time.Second)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	var delivered atomic.Int32
+	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			delivered.Add(1)
+			return nil
+		},
+	)
+	if testarossa.NoError(t, err) {
+		defer unsub()
+	}
+	memUsed := func() int64 {
+		svc.mux.Lock()
+		defer svc.mux.Unlock()
+		return svc.servers[0].server.Backend.(*backend).limits.memUsed.Load()
+	}
+	const chunk = "From: sender@example.com\r\nTo: rcpt@example.com\r\n\r\nHello\r\n"
+
+	// keepSending sends a line repeatedly until the connection is closed, and returns how long it took
+	keepSending := func(t *testing.T, conn *textproto.Conn, line string) time.Duration {
+		start := time.Now()
+		go io.Copy(io.Discard, conn.R)
+		for time.Since(start) < 10*time.Second {
+			err := conn.PrintfLine("%s", line)
+			if err != nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return time.Since(start)
+	}
+
+	t.Run("slow_data", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		conn.PrintfLine("DATA")
+		_, _, err := conn.ReadResponse(354)
+		assert.NoError(err)
+		assert.True(keepSending(t, conn, "Hello") < 5*time.Second)
+		assert.Zero(memUsed())
+	})
+
+	t.Run("commands_between_chunks", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		conn.PrintfLine("BDAT %d", len(chunk))
+		conn.W.WriteString(chunk)
+		conn.W.Flush()
+		_, _, err := conn.ReadResponse(250)
+		assert.NoError(err)
+		assert.Equal(int64(len(chunk)), memUsed())
+		assert.True(keepSending(t, conn, "NOOP") < 5*time.Second)
+		assert.Zero(memUsed())
+	})
+
+	t.Run("connection_outlives_the_timeout_between_messages", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		time.Sleep(700 * time.Millisecond)
+		for range 2 {
+			conn.PrintfLine("BDAT %d LAST", len(chunk))
+			conn.W.WriteString(chunk)
+			conn.W.Flush()
+			_, _, err := conn.ReadResponse(250)
+			assert.NoError(err)
+			time.Sleep(700 * time.Millisecond)
+			conn.PrintfLine("MAIL FROM:<sender@example.com>")
+			_, _, err = conn.ReadResponse(250)
+			assert.NoError(err)
+			conn.PrintfLine("RCPT TO:<rcpt@example.com>")
+			_, _, err = conn.ReadResponse(250)
+			assert.NoError(err)
+		}
+		assert.Equal(int32(2), delivered.Load())
+	})
 }
 
 func TestSMTPIngress_TwoIngressesInOneProcess(t *testing.T) {

@@ -28,7 +28,7 @@ connection beyond it waits in the listen backlog until one closes, rather than b
 messages processed at once, and `MemoryLimit` the memory they hold, with one budget shared by every port, so a slow
 `OnIncomingEmail` handler holds back the parsing of more messages, not their reception. A message takes at most 100
 recipients (`MaxRecipients`, the minimum RFC 5321 asks a server to accept), since the session and go-smtp hold every
-recipient in memory, and the read deadline resets with each command.
+recipient in memory, and a client can keep a transaction open by sending a command now and then.
 
 ### The messages being received share a memory budget
 
@@ -41,6 +41,21 @@ that matters, since senders retry for days. The budget counts the bytes received
 `io.ReadAll` grows to hold them, which can be up to twice as large, nor what parsing them takes, which the limits on
 the structure of a message bound. It does not stop a client from keeping the budget full: that takes limits at the
 network's edge. Limits by client IP were considered and dropped, since a distributed attack circumvents them.
+
+### One deadline bounds a silence, another the message
+
+`trackedConn.Read` gives each read a deadline of 30 seconds, so a client that goes silent is dropped, and a slow one
+that keeps sending is served. Do not set go-smtp's `ReadTimeout` in its place: go-smtp sets its deadline only when it
+reads a command, so a whole message would have to arrive within it, and one of 10 MB would need 2.8 Mbit/s.
+
+The `ReadTimeout` config bounds the whole message instead, since a client that trickles its message would otherwise hold
+its share of `MemoryLimit` for days. It is a timer that closes the connection, rather than a check in the reader of the
+data, because that reader does not run when no data arrives: between the chunks of a `BDAT` transfer, a client can send
+a `NOOP` now and then for as long as it likes. The sender sees the connection drop without a reply, which has it retry.
+Time spent before the transfer does not count (`TestSMTPIngress_ReadTimeout`).
+
+Neither keeps a client from holding a connection open, which takes only a command every 30 seconds. `MaxClients` bounds
+those.
 
 ### The structure of a message is checked before it is parsed
 
@@ -95,8 +110,8 @@ connection on the goroutine that serves it, after `Accept` returns it, so `Serve
 before. The listener therefore keeps the connections it returned that are still open, and `stopServer` closes them too,
 including any that an `Accept` in progress returns after. It closes them before `Server.Close`, since closing a TLS
 connection sends a `close_notify` with a write deadline of 5 seconds, which a client that stopped reading would make
-`Server.Close` wait out, one connection at a time; on a closed raw connection, the write fails at once. Reads and
-writes of a connection are bounded by 30 seconds.
+`Server.Close` wait out, one connection at a time; on a closed raw connection, the write fails at once. Each read from a
+connection, and each reply written to it, is bounded by 30 seconds.
 
 The tradeoff is a message in progress at a stop, on shutdown or on a config change. Its connection is closed before its
 reply, so the sender retries it, and if the handlers had already received it, they receive it again. They must tolerate

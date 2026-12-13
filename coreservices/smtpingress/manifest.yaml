@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-13T18:13:31Z"
+  modifiedAt: "2026-12-13T18:30:22Z"
 
 configs:
   Ports:
@@ -88,6 +88,14 @@ configs:
       no other. A message that nests deeper is refused for good. Defaults to 10.
     validation: int [1,1000]
     default: "10"
+  ReadTimeout:
+    signature: ReadTimeout() (value time.Duration)
+    description: |-
+      ReadTimeout specifies the timeout for fully reading a message, from the start of its transfer. The connection of a
+      message that takes longer is closed, and its sender retries it. A client that sends nothing for 30 seconds is
+      disconnected regardless. Defaults to 5 minutes.
+    validation: dur [1s,24h]
+    default: 5m
 
 outboundEvents:
   OnIncomingEmail:

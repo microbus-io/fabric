@@ -21,6 +21,7 @@ package smtpingress
 import (
 	"context"
 	"strconv"
+	"time"
 
 	"github.com/microbus-io/dv8"
 	"github.com/microbus-io/errors"
@@ -155,6 +156,14 @@ for good. Defaults to 100.`),
 no other. A message that nests deeper is refused for good. Defaults to 10.`),
 		cfg.DefaultValue(smtpingressapi.MaxNesting.Default),
 		cfg.Validation(smtpingressapi.MaxNesting.Validation),
+	)
+	svc.DefineConfig( // MARKER: ReadTimeout
+		smtpingressapi.ReadTimeout.Name,
+		cfg.Description(`ReadTimeout specifies the timeout for fully reading a message, from the start of its transfer. The connection of a
+message that takes longer is closed, and its sender retries it. A client that sends nothing for 30 seconds is
+disconnected regardless. Defaults to 5 minutes.`),
+		cfg.DefaultValue(smtpingressapi.ReadTimeout.Default),
+		cfg.Validation(smtpingressapi.ReadTimeout.Validation),
 	)
 
 	return svc
@@ -299,4 +308,18 @@ func (svc *Intermediate) MaxNesting() (value int) { // MARKER: MaxNesting
 // SetMaxNesting sets the value of the configuration property.
 func (svc *Intermediate) SetMaxNesting(value int) (err error) { // MARKER: MaxNesting
 	return svc.SetConfig(smtpingressapi.MaxNesting.Name, strconv.Itoa(value))
+}
+
+// ReadTimeout specifies the timeout for fully reading a message, from the start of its transfer. The connection of a
+// message that takes longer is closed, and its sender retries it. A client that sends nothing for 30 seconds is
+// disconnected regardless. Defaults to 5 minutes.
+func (svc *Intermediate) ReadTimeout() (value time.Duration) { // MARKER: ReadTimeout
+	_val := svc.Config(smtpingressapi.ReadTimeout.Name)
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetReadTimeout sets the value of the configuration property.
+func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MARKER: ReadTimeout
+	return svc.SetConfig(smtpingressapi.ReadTimeout.Name, value.String())
 }

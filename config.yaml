@@ -38,6 +38,7 @@ http.ingress.core:
   # TrustedProxies:
 
 smtp.ingress.core:
+  # ReadTimeout: 5m
   # MaxHeaderSize: 100
   # MaxParts: 100
   # MaxNesting: 10

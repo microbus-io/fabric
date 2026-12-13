@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	// connTimeout bounds each read and write of a connection.
+	// connTimeout bounds each read from a connection and each reply written to it.
 	connTimeout = 30 * time.Second
 	// maxRecipients is the most recipients a message may have, the minimum that RFC 5321 asks a server to accept.
 	maxRecipients = 100
@@ -167,13 +167,13 @@ func (svc *Service) startPort(entry smtpingressapi.PortEntry, domain string, max
 	// the session enforces the limit itself
 	server.MaxMessageBytes = maxSize + 1
 	server.MaxRecipients = maxRecipients
-	server.ReadTimeout = connTimeout
 	server.WriteTimeout = connTimeout
 	server.TLSConfig = tlsConfig
 	server.ErrorLog = errorLog{svc: svc}
 	tracking := &trackingListener{
-		Listener: netutil.LimitListener(listener, maxClients),
-		conns:    map[*trackedConn]bool{},
+		Listener:    netutil.LimitListener(listener, maxClients),
+		readTimeout: connTimeout,
+		conns:       map[*trackedConn]bool{},
 	}
 	svc.servers = append(svc.servers, &smtpServer{server: server, listener: tracking})
 	svc.serving.Add(1)
@@ -219,9 +219,10 @@ func (svc *Service) restartServer(ctx context.Context) (err error) {
 // trackingListener wraps each connection it accepts in a trackedConn, and keeps those that are open.
 type trackingListener struct {
 	net.Listener
-	mux    sync.Mutex
-	conns  map[*trackedConn]bool
-	closed bool
+	readTimeout time.Duration // Bounds each read from a connection
+	mux         sync.Mutex
+	conns       map[*trackedConn]bool
+	closed      bool
 }
 
 // Accept implements net.Listener.
@@ -253,7 +254,8 @@ func (l *trackingListener) closeConns() {
 	}
 }
 
-// trackedConn records that a read from the connection failed, such as when the client went away or timed out.
+// trackedConn gives each read from the connection a deadline of its own, and records that a read failed, such as when
+// the client went away or timed out, or that the connection was closed.
 type trackedConn struct {
 	net.Conn
 	listener *trackingListener
@@ -262,6 +264,11 @@ type trackedConn struct {
 
 // Read implements net.Conn.
 func (c *trackedConn) Read(b []byte) (int, error) {
+	err := c.Conn.SetReadDeadline(time.Now().Add(c.listener.readTimeout))
+	if err != nil {
+		c.failed.Store(true)
+		return 0, err
+	}
 	n, err := c.Conn.Read(b)
 	if err != nil {
 		c.failed.Store(true)
@@ -271,6 +278,7 @@ func (c *trackedConn) Read(b []byte) (int, error) {
 
 // Close implements net.Conn.
 func (c *trackedConn) Close() error {
+	c.failed.Store(true)
 	c.listener.mux.Lock()
 	delete(c.listener.conns, c)
 	c.listener.mux.Unlock()
