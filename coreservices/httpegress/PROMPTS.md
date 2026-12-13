@@ -13,7 +13,7 @@ Expose one endpoint:
 ### MakeRequest Logic
 
 1. Refuse with a 500 a request whose context has no deadline; the outbound call is bounded only by the caller's deadline.
-2. Read the proxied request from `r.Body` using `http.ReadRequest(bufio.NewReaderSize(r.Body, 64))`, clear `req.RequestURI` (required by Go's HTTP client), and attach the caller's context. When the request is not a `HEAD` and sets neither `Accept-Encoding` nor `Range`, set `Accept-Encoding: br;q=1.0,gzip;q=0.8,deflate;q=0.6` and decode the response; otherwise leave the request as it is and return the response as the server sent it.
+2. Read the proxied request from the bytes of `r.Body` using `http.ReadRequest`, set its `GetBody` to parse the same bytes again when it has a body, so that a `307` or `308` is followed with the body, clear `req.RequestURI` (required by Go's HTTP client), and attach the caller's context. When the request is not a `HEAD` and sets neither `Accept-Encoding` nor `Range`, set `Accept-Encoding: br;q=1.0,gzip;q=0.8,deflate;q=0.6` and decode the response; otherwise leave the request as it is and return the response as the server sent it.
 3. Create a client span named after `req.URL.Hostname()` with `trc.Client()` and `trc.Request(req)`.
 4. Execute the request with the client of the current lifetime, and defer closing the response body as soon as the round trip succeeds. A refusal from the destination guard is a `TracedError` with a 403 inside the client's error, which `errors.Trace` keeps.
 5. Write the response with `writeResponse`:

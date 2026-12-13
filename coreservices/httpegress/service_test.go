@@ -1165,3 +1165,108 @@ func TestHttpegress_ConnectionHeader(t *testing.T) { // MARKER: MakeRequest
 		}
 	}
 }
+
+// roundTripperFunc is a function that implements http.RoundTripper.
+type roundTripperFunc func(req *http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// TestHttpegress_RedirectWithBody checks that the egress follows a redirect that keeps the method and the body, with a
+// body of any framing, and that it does not send the body to a destination it refuses.
+func TestHttpegress_RedirectWithBody(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	var reached atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
+		if err == nil {
+			http.Redirect(w, r, "/final", status)
+			return
+		}
+		reached.Add(1)
+		w.Header().Set("X-Method", r.Method)
+		w.Header().Set("X-Length", strconv.FormatInt(r.ContentLength, 10))
+		io.Copy(w, r.Body)
+	}))
+	defer server.Close()
+
+	small := "hello"
+	large := strings.Repeat("0123456789abcdef", 3<<16) // 3MB, which arrives at the egress in fragments
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		chunked bool
+		method  string // At the final destination
+	}{
+		{"307", http.StatusTemporaryRedirect, small, false, "POST"},
+		{"308", http.StatusPermanentRedirect, small, false, "POST"},
+		{"307_fragmented", http.StatusTemporaryRedirect, large, false, "POST"},
+		{"307_chunked", http.StatusTemporaryRedirect, small, true, "POST"},
+		{"307_without_body", http.StatusTemporaryRedirect, "", false, "POST"},
+		{"303", http.StatusSeeOther, small, false, "GET"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			req, err := http.NewRequest("POST", server.URL+"/"+strconv.Itoa(tc.status), strings.NewReader(tc.body))
+			assert.NoError(err)
+			length := strconv.Itoa(len(tc.body))
+			if tc.chunked {
+				req.ContentLength = -1
+				length = "-1"
+			}
+			expected := tc.body
+			if tc.method == "GET" {
+				expected, length = "", "0"
+			}
+			res, err := client.Do(ctx, req)
+			if assert.NoError(err) {
+				body, err := io.ReadAll(res.Body)
+				assert.NoError(err)
+				assert.Expect(
+					res.StatusCode, http.StatusOK,
+					res.Header.Get("X-Method"), tc.method,
+					res.Header.Get("X-Length"), length,
+					string(body) == expected, true,
+				)
+			}
+		})
+	}
+
+	t.Run("refused_destination", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The transport of an internet-reachable deployment, with a public site that redirects to an internal address
+		guarded := newEgressClient(newEgressTransport(true, &httpproxy.Config{}))
+		transport := guarded.Transport
+		guarded.Transport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Hostname() != "public.example" {
+				return transport.RoundTrip(req)
+			}
+			return &http.Response{
+				StatusCode: http.StatusTemporaryRedirect,
+				Header:     http.Header{"Location": []string{server.URL + "/final"}},
+				Body:       http.NoBody,
+				Request:    req,
+			}, nil
+		})
+		svc.client = guarded
+		reached.Store(0)
+		_, err := client.Post(ctx, "http://public.example/", "", small)
+		if assert.Error(err) {
+			assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+		}
+		assert.Equal(int32(0), reached.Load())
+	})
+}

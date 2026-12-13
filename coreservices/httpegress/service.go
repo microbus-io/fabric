@@ -18,6 +18,7 @@ package httpegress
 
 import (
 	"bufio"
+	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
@@ -30,6 +31,7 @@ import (
 	"github.com/andybalholm/brotli"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/trc"
 	"golang.org/x/net/http/httpproxy"
 )
@@ -94,7 +96,7 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	if _, ok := ctx.Deadline(); !ok {
 		return errors.New("request context has no deadline", http.StatusInternalServerError)
 	}
-	req, err := http.ReadRequest(bufio.NewReaderSize(r.Body, 64))
+	req, err := readProxiedRequest(r.Body)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -128,6 +130,37 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		span.SetOK(http.StatusOK)
 	}
 	return errors.Trace(err)
+}
+
+// readProxiedRequest reads the binary form of a request. The body of the request can be sent again, such as to follow a
+// redirect.
+func readProxiedRequest(body io.Reader) (req *http.Request, err error) {
+	var data []byte
+	if br, ok := body.(*httpx.BodyReader); ok {
+		data = br.Bytes()
+	} else {
+		data, err = io.ReadAll(body)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+	}
+	parse := func() (*http.Request, error) {
+		return http.ReadRequest(bufio.NewReaderSize(bytes.NewReader(data), 64))
+	}
+	req, err = parse()
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	if req.Body != http.NoBody {
+		req.GetBody = func() (io.ReadCloser, error) {
+			again, err := parse()
+			if err != nil {
+				return nil, errors.Trace(err)
+			}
+			return again.Body, nil
+		}
+	}
+	return req, nil
 }
 
 // writeResponse writes the response to w, with its body decoded, if decode is set, when it is compressed in a coding

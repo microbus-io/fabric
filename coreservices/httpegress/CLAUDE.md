@@ -39,6 +39,14 @@ to be closed, failing its response part way. A request that acquires the client 
 and finds only live connections or dials new ones. The tracked connections are the raw dialed sockets, with TLS layered
 above them, so closing them under the lock does not block on the network.
 
+### Redirects are followed with the body
+
+Go's HTTP client follows a `307` or a `308` of a request with a body only if the request has a `GetBody`, and returns
+the redirect itself otherwise. `http.ReadRequest` sets none, so `readProxiedRequest` adds one that parses the proxied
+request again from its bytes, which happens only when a redirect needs it. A request that arrived in fragments is first
+read into one buffer. `httpx.ReadRequest` would hand back a body that can be read again, but it refuses trailers and
+gives a chunked body a length, and the egress sends a request as its caller framed it.
+
 ### Compressed responses are decoded
 
 The egress asks for `br`, `gzip` and `deflate`, in that order of preference, and decodes a response sent in any of them,
