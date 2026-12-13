@@ -425,7 +425,7 @@ func (c *Cache) handleWrite(w http.ResponseWriter, r *http.Request) error {
 	if reason == "" {
 		c.supersedeKey(key)
 		if store {
-			c.localCache.Store(key, value, lru.Weight(len(key)+len(value)))
+			c.storeLocal(key, value)
 		} else {
 			c.localCache.Delete(key)
 		}

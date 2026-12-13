@@ -298,8 +298,18 @@ release that changes the protocol increments `protocolVersion`.
 ### Compressed values carry a magic word
 
 `Compress` stores a value brotli-compressed behind a four-byte magic-word prefix, so that compressed and uncompressed
-values coexist. The scheme has a known collision: an uncompressed value that begins with the prefix bytes is misread
-as compressed and fails to decode, at roughly 2^-32 per arbitrary binary value.
+values coexist. A value that begins with the word by itself is compressed too, whether or not the caller asked for it,
+so that every stored value that begins with the word is one that the cache compressed. Without that, a value that comes
+from a user, who can choose its bytes, could fail every load of its key, or expand without limit: 41KB that decode to
+64MB.
+
+### An element counts for the memory that it takes
+
+`maxMemory` bounds memory, so an element counts for its key, its value and `entryOverhead`, the list node, the map
+entry and the rounding of the allocations, measured at 140 to 200 bytes on arm64. For a value of a few bytes that is
+nearly all of it. The shard stores copies of the key and the value (`storeLocal`): a value read from a request comes in
+a buffer of at least 512 bytes, and its key is a part of the query string, which it would keep in memory whole. Without
+the copies, an element of 8 bytes took about 800.
 
 ### One computation per key, run by the caller that missed first
 

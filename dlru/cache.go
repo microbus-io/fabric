@@ -185,7 +185,8 @@ func (c *Cache) MaxAge() time.Duration {
 	return c.localCache.MaxAge()
 }
 
-// SetMaxMemory limits the memory used by the cache.
+// SetMaxMemory limits the memory used by this replica's shard of the cache, in bytes. An element counts for its key and
+// value, and for about 160 bytes more that it takes to keep it.
 func (c *Cache) SetMaxMemory(bytes int) error {
 	err := c.localCache.SetMaxWeight(bytes)
 	if err != nil {
@@ -194,7 +195,7 @@ func (c *Cache) SetMaxMemory(bytes int) error {
 	return nil
 }
 
-// SetMaxMemoryMB limits the memory used by the cache.
+// SetMaxMemoryMB limits the memory used by this replica's shard of the cache, in megabytes.
 func (c *Cache) SetMaxMemoryMB(megaBytes int) error {
 	err := c.SetMaxMemory(megaBytes << 20)
 	if err != nil {
@@ -203,7 +204,7 @@ func (c *Cache) SetMaxMemoryMB(megaBytes int) error {
 	return nil
 }
 
-// MaxMemory returns the memory limit of the cache.
+// MaxMemory returns the memory limit of this replica's shard of the cache, in bytes.
 func (c *Cache) MaxMemory() int {
 	return c.localCache.MaxWeight()
 }
@@ -395,13 +396,24 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 	return nil
 }
 
+// entryOverhead is about how many bytes of memory an element takes beyond its key and value.
+const entryOverhead = 160
+
+// storeLocal puts an element in this replica's shard. It stores copies, so that the shard neither changes with the
+// slice of the caller nor keeps in memory the larger buffers that the key and value may be parts of.
+func (c *Cache) storeLocal(key string, value []byte) {
+	weight := len(key) + len(value) + entryOverhead
+	c.localCache.Store(strings.Clone(key), slices.Clone(value), lru.Weight(weight))
+}
+
 // store puts an element in the cache, without superseding the computation that it may come from.
 func (c *Cache) store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
 	opts := cacheOptions{}
 	for _, opt := range options {
 		opt(&opts)
 	}
-	if opts.Compress {
+	if opts.Compress || bytes.HasPrefix(value, brotliMagicWord) {
+		// A value that happens to begin with the magic word would be taken for a compressed one when it is loaded
 		compressed, err := compress(value)
 		if err != nil {
 			return errors.Trace(err)
@@ -445,9 +457,7 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	if owner == self {
 		applied := c.state == stateActive
 		if applied && action == "store" {
-			// Clone so a caller mutating its slice after the store cannot corrupt the cached value, matching
-			// the value semantics the remote path gets from serialization.
-			c.localCache.Store(key, slices.Clone(value), lru.Weight(len(key)+len(value)))
+			c.storeLocal(key, value)
 		} else if applied {
 			c.localCache.Delete(key)
 		}
@@ -693,7 +703,7 @@ func (c *Cache) deletePredicate(ctx context.Context, kind string, match string) 
 	return nil
 }
 
-// Weight is the total memory used by all the shards of the cache. Each key lives on a single owner,
+// Weight is about how many bytes of memory all the shards of the cache use. Each key lives on a single owner,
 // so the broadcast sums disjoint local weights into the cluster-wide total.
 func (c *Cache) Weight(ctx context.Context) (int, error) {
 	total, err := c.sum(ctx, "weight")

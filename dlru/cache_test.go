@@ -370,7 +370,40 @@ func TestDLRU_WeightCountsKeys(t *testing.T) {
 
 	err = c.Store(ctx, "key", []byte("value"))
 	assert.NoError(err)
-	assert.Equal(len("key")+len("value"), c.LocalCache().Weight())
+	overhead := c.LocalCache().Weight() - len("key") - len("value")
+	assert.True(overhead >= 100 && overhead <= 200, "overhead of %d bytes", overhead)
+	err = c.Store(ctx, "longer key", []byte("longer value"))
+	assert.NoError(err)
+	assert.Equal(len("key")+len("value")+len("longer key")+len("longer value")+2*overhead, c.LocalCache().Weight())
+}
+
+// TestDLRU_WeightMatchesMemory checks that the elements of a shard take about as much memory as they count for, whether
+// they are stored by the replica itself or by a peer. It does not run in parallel, so as to measure only itself.
+func TestDLRU_WeightMatchesMemory(t *testing.T) {
+	assert := testarossa.For(t)
+	ctx := t.Context()
+	heap := func() int {
+		runtime.GC()
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		return int(stats.HeapAlloc)
+	}
+	a, b, _, _ := pairOfCaches(t, "weight-matches-memory.dlru")
+	before := heap()
+	for i := range 20000 {
+		err := a.Store(ctx, "key"+strconv.Itoa(i), []byte("12345678"))
+		if !assert.NoError(err) {
+			return
+		}
+	}
+	grown := heap() - before
+	weight := a.LocalCache().Weight() + b.LocalCache().Weight()
+	assert.Equal(20000, a.LocalCache().Len()+b.LocalCache().Len())
+	assert.True(grown < 2*weight, "heap grew by %d bytes for a weight of %d", grown, weight)
+	assert.True(grown > weight/2, "heap grew by %d bytes for a weight of %d", grown, weight)
+	runtime.KeepAlive(a)
+	runtime.KeepAlive(b)
 }
 
 func TestDLRU_LoadOrCompute(t *testing.T) {
@@ -1430,24 +1463,45 @@ func TestDLRU_ActivationFailureCleanup(t *testing.T) {
 	assert.NoError(err)
 }
 
-// TestDLRU_MagicWordCollision pins the documented trade-off of the compressed/uncompressed
-// coexistence scheme: a raw value that begins with the brotli magic word is misread as compressed on
-// load and fails to decode.
+// TestDLRU_MagicWordCollision checks that a value that begins with the magic word of compressed values comes back as it
+// was stored, whatever follows the word.
 func TestDLRU_MagicWordCollision(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
-	con := startConn(t, ctx, "magicword.cache.dlru")
-	defer con.Shutdown(ctx)
-	cache := newCache(t, ctx, con)
-	defer cache.Close(ctx)
+	a, _, alpha, beta := pairOfCaches(t, "magic-word.dlru")
+	magicWord := []byte{0x91, 0x19, 0x62, 0x66}
 
-	raw := append([]byte{0x91, 0x19, 0x62, 0x66}, []byte("not brotli")...)
-	err := cache.Store(ctx, "collision", raw)
+	// The form in which the cache keeps a compressed value, which would expand if it were taken for one
+	zeros := make([]byte, 1<<20)
+	key := keyOwnedBy(a, "zeros", alpha.ID())
+	err := a.Store(ctx, key, zeros, dlru.Compress(true))
 	assert.NoError(err)
-	_, _, err = cache.Load(ctx, "collision")
-	assert.Error(err)
+	compressed, ok := a.LocalCache().Load(key)
+	assert.True(ok)
+	assert.True(bytes.HasPrefix(compressed, magicWord))
+	assert.True(len(compressed) < len(zeros)/100)
+
+	for name, value := range map[string][]byte{
+		"not_brotli": append(slices.Clone(magicWord), "not brotli"...),
+		"word_alone": magicWord,
+		"compressed": slices.Clone(compressed),
+		"part":       magicWord[:3],
+		"not_first":  append([]byte("x"), magicWord...),
+	} {
+		for _, owner := range []string{alpha.ID(), beta.ID()} {
+			for _, compress := range []bool{false, true} {
+				key := keyOwnedBy(a, name, owner)
+				err := a.Store(ctx, key, value, dlru.Compress(compress))
+				assert.NoError(err)
+				loaded, ok, err := a.Load(ctx, key)
+				assert.NoError(err)
+				assert.True(ok)
+				assert.True(bytes.Equal(value, loaded), "%s came back as %d bytes rather than %d", name, len(loaded), len(value))
+			}
+		}
+	}
 }
 
 func TestDLRU_CloseWhenDoneSkipsDeparture(t *testing.T) {
