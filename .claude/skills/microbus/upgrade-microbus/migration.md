@@ -312,21 +312,22 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   sender retries, rather than a permanent `554`, and every sink receives the message again: tell the user that the sinks
   must tolerate a message delivered twice, and that a sink that means to refuse a message for good logs it and returns
   nil. A new `MemoryLimit` config (256 MB by default) bounds the memory of the messages being received, and a message
-  that does not fit, or whose declared `SIZE` does not, is deferred with a transient `452`. Three more new configs bound
-  the structure of a message: `MaxHeaderSize` (100 KB by default), `MaxParts` (100) and `MaxNesting` (10). A message
-  past one of them is refused with a permanent `554`, and logged with the name of the config: tell the user to raise
-  them if the application receives mail with more than 100 attachments and inline images. A message now has 5 minutes to
-  arrive, which the new `ReadTimeout` config sets, rather than 30 seconds, and a client that sends nothing for 30
-  seconds is disconnected. A port in use now fails its startup, or the config change, with an error, where it could
-  crash the process, and two SMTP ingresses in one process no longer share their mail. A `MaxSize` of 0 now refuses
-  every message, where it meant the default of 10 MB. Stopping it, on shutdown or a config change, closes every
-  connection at once, so the sender of a message in progress retries it. The `Received` header it prepends no longer
-  carries an `id`, and names the protocol `ESMTP` even for a client that greeted with `HELO`. It advertises `CHUNKING`,
-  and go-guerrilla's log lines are replaced by warnings for the errors of the SMTP server. Its `STARTTLS` serves
-  certificates from the same certificate store as the HTTP ingress: it reloads a renewed certificate without a restart,
-  matches a certificate to the name the client asks for, falls back to the server-wide `cert.pem`, and also takes a pair
-  named `{port}-cert.pem` and `{port}-key.pem`. A pair that does not load is skipped with a warning, and a `tls` port
-  left with no certificate that a sender without SNI is served does not start.
+  that does not fit, or whose declared `SIZE` does not, is deferred with a transient `452`. Four more new configs bound
+  the lines and the structure of a message: `MaxLineLength` (100 KB by default), `MaxHeaderSize` (100 KB), `MaxParts`
+  (100) and `MaxNesting` (10). A message past one of them is refused with a permanent `554`, and logged with the name of
+  the config: tell the user to raise them if the application receives mail with more than 100 attachments and inline
+  images, or with HTML on one line of more than 100 KB. A message now has 5 minutes to arrive, which the new
+  `ReadTimeout` config sets, rather than 30 seconds, and a client that sends nothing for 30 seconds is disconnected. A
+  port in use now fails its startup, or the config change, with an error, where it could crash the process, and two SMTP
+  ingresses in one process no longer share their mail. A `MaxSize` of 0 now refuses every message, where it meant the
+  default of 10 MB. Stopping it, on shutdown or a config change, closes every connection at once, so the sender of a
+  message in progress retries it. The `Received` header it prepends no longer carries an `id`, and names the protocol
+  `ESMTP` even for a client that greeted with `HELO`. It advertises `CHUNKING`, and go-guerrilla's log lines are
+  replaced by warnings for the errors of the SMTP server. Its `STARTTLS` serves certificates from the same certificate
+  store as the HTTP ingress: it reloads a renewed certificate without a restart, matches a certificate to the name the
+  client asks for, falls back to the server-wide `cert.pem`, and also takes a pair named `{port}-cert.pem` and
+  `{port}-key.pem`. A pair that does not load is skipped with a warning, and a `tls` port left with no certificate that
+  a sender without SNI is served does not start.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 

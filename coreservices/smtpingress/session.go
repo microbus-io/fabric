@@ -171,7 +171,16 @@ func (s *session) Data(r io.Reader) error {
 			s.conn.Close()
 		}
 	})
+	defer timer.Stop()
 	data, err := io.ReadAll(br)
+	if errors.Is(err, smtp.ErrTooLongLine) {
+		// The SMTP server reads no further, and closes the connection after the reply
+		if s.conn != nil {
+			s.conn.drain()
+		}
+		svc.LogInfo(svc.Lifetime(), "Refused email", "error", "line exceeds MaxLineLength")
+		return replyUnparseable
+	}
 	timer.Stop()
 	if err != nil {
 		var smtpErr *smtp.SMTPError

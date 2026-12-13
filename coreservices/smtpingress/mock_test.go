@@ -131,4 +131,17 @@ func TestSmtpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
+	t.Run("on_changed_max_line_length", func(t *testing.T) { // MARKER: MaxLineLength
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockOnChangedMaxLineLength(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.OnChangedMaxLineLength(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
 }

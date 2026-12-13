@@ -40,6 +40,7 @@ import (
 	"testing"
 	"time"
 
+	gosmtp "github.com/emersion/go-smtp"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
@@ -609,6 +610,41 @@ func TestSMTPIngress_ReadDeadlinePerRead(t *testing.T) {
 	}
 }
 
+func TestSMTPIngress_StalledChunkIsNotRefused(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	svc.SetPorts(portsOf(21025))
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// Serve the same backend on a listener with a short timeout
+	port := 21028
+	inner, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if !assert.NoError(err) {
+		return
+	}
+	svc.mux.Lock()
+	server := gosmtp.NewServer(svc.servers[0].server.Backend)
+	svc.mux.Unlock()
+	go server.Serve(&trackingListener{
+		Listener:    inner,
+		readTimeout: 500 * time.Millisecond,
+		conns:       map[*trackedConn]bool{},
+	})
+	defer server.Close()
+
+	// A permanent reply would have the sender bounce the message, and a closed connection has it retry
+	conn := openTransaction(t, port)
+	defer conn.Close()
+	conn.PrintfLine("BDAT 1000 LAST")
+	conn.PrintfLine("From: sender@example.com")
+	_, err = conn.ReadLine()
+	assert.Equal(io.EOF, err)
+}
+
 func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 	t.Parallel()
 
@@ -1155,5 +1191,127 @@ func TestSMTPIngress_TLSPortWithOnlySANCertificate(t *testing.T) {
 		assert.Contains(err.Error(), "without SNI")
 	} else {
 		app.Shutdown(t.Context())
+	}
+}
+
+func TestSMTPIngress_OnChangedMaxLineLength(t *testing.T) { // MARKER: MaxLineLength
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	port := 21026
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := svc.SetMaxLineLength(value)
+			assert.NoError(err)
+		})
+	*/
+
+	// messageWithLine returns a message with a line of the length
+	messageWithLine := func(length int) string {
+		return "From: sender@example.com\r\nTo: rcpt@example.com\r\n\r\n" + strings.Repeat("x", length) + "\r\n"
+	}
+	send := func(msg string) error {
+		return smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+	}
+
+	t.Run("line_within_limit", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		assert.NoError(send(messageWithLine(5000)))
+		assert.NoError(send(messageWithLine(100<<10 - 2)))
+	})
+
+	t.Run("sender_of_longer_line_gets_the_reply", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The sender writes the whole message before it reads the reply
+		err := send(messageWithLine(5 << 20))
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(554, reply.Code)
+		}
+	})
+
+	t.Run("chunk_in_one_segment_with_its_command", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		msg := messageWithLine(3000)
+		fmt.Fprintf(conn.W, "BDAT %d LAST\r\n%s", len(msg), msg)
+		conn.W.Flush()
+		_, _, err := conn.ReadResponse(250)
+		assert.NoError(err)
+	})
+
+	t.Run("long_command", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		conn.PrintfLine("NOOP %s", strings.Repeat("x", 100<<10))
+		_, _, err := conn.ReadResponse(500)
+		assert.NoError(err)
+	})
+
+	t.Run("change_limit", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		assert.Error(svc.SetMaxLineLength(9))
+		assert.NoError(svc.SetMaxLineLength(200))
+		assert.NoError(send(messageWithLine(150 << 10)))
+	})
+}
+
+func TestSMTPIngress_LongLineOverTLS(t *testing.T) { // MARKER: MaxLineLength
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+
+	port := 21027
+	roots := x509.NewCertPool()
+	roots.AddCert(writeCert(t, strconv.Itoa(port), 1, "localhost"))
+	svc := NewService()
+	svc.SetPorts(portsOf(port, "tls"))
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(port))
+	if !assert.NoError(err) {
+		return
+	}
+	defer client.Close()
+	assert.NoError(client.StartTLS(&tls.Config{ServerName: "localhost", RootCAs: roots}))
+	assert.NoError(client.Mail("sender@example.com"))
+	assert.NoError(client.Rcpt("rcpt@example.com"))
+	w, err := client.Data()
+	if !assert.NoError(err) {
+		return
+	}
+	_, err = w.Write([]byte("From: sender@example.com\r\n\r\n" + strings.Repeat("x", 5<<20) + "\r\n"))
+	assert.NoError(err)
+	err = w.Close()
+	var reply *textproto.Error
+	if assert.True(errors.As(err, &reply), err) {
+		assert.Equal(554, reply.Code)
 	}
 }

@@ -57,6 +57,23 @@ Time spent before the transfer does not count (`TestSMTPIngress_ReadTimeout`).
 Neither keeps a client from holding a connection open, which takes only a command every 30 seconds. `MaxClients` bounds
 those.
 
+A read that fails closes the connection. Left open, it would have go-smtp answer a `BDAT` chunk that stalled with a
+permanent `554` that carries the text of the error, the server's internal address included, and the sender would bounce
+a message that a retry could deliver (`TestSMTPIngress_StalledChunkIsNotRefused`). After a stalled `DATA`, go-smtp would
+go on to read the rest of the message as commands. The cost is that a client that goes silent is disconnected without
+go-smtp's `421`.
+
+### A line is limited, and its sender gets the reply
+
+go-smtp applies one limit to the lines of `DATA` and to commands, and its default of 2,000 bytes refuses the HTML that
+some software writes on one line. `MaxLineLength` raises it. It cannot be lifted, since `MemoryLimit` does not count a
+command line, which every client could otherwise grow without end.
+
+Past the limit, go-smtp reads nothing more, and closes the connection after the reply. Closing a connection whose client
+is still sending resets it, and the client loses the reply: it sees a broken pipe and retries for days a message that
+can never be accepted. `Data` therefore discards what the client sends, until it has been silent for a second, before it
+returns the `554`. It reads the raw connection, beneath TLS, as nothing reads the TLS stream after.
+
 ### The structure of a message is checked before it is parsed
 
 `letters` bounds neither the parts of a message nor how deep they nest, and its cost grows with the square of both: 1 MB
@@ -177,16 +194,17 @@ the store before it takes `mux`, rather than at the next poll.
 ### Replies say whether to retry, never why
 
 The session's reply tells the sending server one thing: whether to retry. A message that cannot be parsed gets a
-permanent `554 5.6.0`, as does one whose structure exceeds the limits, since a retry would fail the same way. Any other
-failure, an error from an `OnIncomingEmail` handler or a recovered panic, gets a transient `451 4.3.0`, so the sender
-keeps the message and tries again later. A permanent reply to a temporary failure would make the sender bounce mail that
-a retry could deliver, and a handler that failed tells nothing about whether the failure lasts. The reply texts are
-fixed and carry no internal detail; the error goes to the log and the span. A message that cannot be parsed is the
-sender's to choose, so it is only counted, with the `ERROR` label of the request metrics: it neither marks the span as
-failed nor forces the trace, a broadcast to every microservice that any client on the internet could otherwise set off
-with each message. One whose structure exceeds a limit is also logged, at the info level, with the name of the config to
-raise. A handler's failure does both, and gets the `451` whatever status the handler returned. `Data` returns only an
-`*smtp.SMTPError` or nil, because go-smtp builds a `554` that carries the error's text from any other error.
+permanent `554 5.6.0`, as does one whose lines or structure exceed the limits, since a retry would fail the same way.
+Any other failure, an error from an `OnIncomingEmail` handler or a recovered panic, gets a transient `451 4.3.0`, so the
+sender keeps the message and tries again later. A permanent reply to a temporary failure would make the sender bounce
+mail that a retry could deliver, and a handler that failed tells nothing about whether the failure lasts. The reply
+texts are fixed and carry no internal detail; the error goes to the log and the span. A message that cannot be parsed is
+the sender's to choose, so it is only counted, with the `ERROR` label of the request metrics: it neither marks the span
+as failed nor forces the trace, a broadcast to every microservice that any client on the internet could otherwise set
+off with each message. One whose lines or structure exceed a limit is also logged, at the info level, with the name of
+the config to raise. A handler's failure does both, and gets the `451` whatever status the handler returned. `Data`
+returns only an `*smtp.SMTPError` or nil, because go-smtp builds a `554` that carries the error's text from any other
+error.
 
 No replies at all is not a failure: an event without subscribers completes with no responses, which can simply mean
 there are no consumers, so the message is accepted with `250`.

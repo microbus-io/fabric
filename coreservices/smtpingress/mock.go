@@ -28,12 +28,13 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockOnChangedPorts       func(ctx context.Context) (err error) // MARKER: Ports
-	mockOnChangedEnabled     func(ctx context.Context) (err error) // MARKER: Enabled
-	mockOnChangedMaxSize     func(ctx context.Context) (err error) // MARKER: MaxSize
-	mockOnChangedMaxClients  func(ctx context.Context) (err error) // MARKER: MaxClients
-	mockOnChangedWorkers     func(ctx context.Context) (err error) // MARKER: Workers
-	mockOnChangedMemoryLimit func(ctx context.Context) (err error) // MARKER: MemoryLimit
+	mockOnChangedPorts         func(ctx context.Context) (err error) // MARKER: Ports
+	mockOnChangedEnabled       func(ctx context.Context) (err error) // MARKER: Enabled
+	mockOnChangedMaxSize       func(ctx context.Context) (err error) // MARKER: MaxSize
+	mockOnChangedMaxClients    func(ctx context.Context) (err error) // MARKER: MaxClients
+	mockOnChangedWorkers       func(ctx context.Context) (err error) // MARKER: Workers
+	mockOnChangedMemoryLimit   func(ctx context.Context) (err error) // MARKER: MemoryLimit
+	mockOnChangedMaxLineLength func(ctx context.Context) (err error) // MARKER: MaxLineLength
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -137,6 +138,20 @@ func (svc *Mock) MockOnChangedMemoryLimit(handler func(ctx context.Context) (err
 func (svc *Mock) OnChangedMemoryLimit(ctx context.Context) (err error) { // MARKER: MemoryLimit
 	if svc.mockOnChangedMemoryLimit != nil {
 		err = svc.mockOnChangedMemoryLimit(ctx)
+	}
+	return errors.Trace(err)
+}
+
+// MockOnChangedMaxLineLength sets up a mock handler for OnChangedMaxLineLength.
+func (svc *Mock) MockOnChangedMaxLineLength(handler func(ctx context.Context) (err error)) *Mock { // MARKER: MaxLineLength
+	svc.mockOnChangedMaxLineLength = handler
+	return svc
+}
+
+// OnChangedMaxLineLength executes the mock handler.
+func (svc *Mock) OnChangedMaxLineLength(ctx context.Context) (err error) { // MARKER: MaxLineLength
+	if svc.mockOnChangedMaxLineLength != nil {
+		err = svc.mockOnChangedMaxLineLength(ctx)
 	}
 	return errors.Trace(err)
 }

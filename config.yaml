@@ -39,6 +39,7 @@ http.ingress.core:
 
 smtp.ingress.core:
   # ReadTimeout: 5m
+  # MaxLineLength: 100
   # MaxHeaderSize: 100
   # MaxParts: 100
   # MaxNesting: 10

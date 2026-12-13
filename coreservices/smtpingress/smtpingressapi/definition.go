@@ -33,7 +33,7 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 189
+const Version = 190
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
@@ -144,6 +144,18 @@ var ReadTimeout = define.Config{ // MARKER: ReadTimeout
 	Value:      time.Duration(0),
 	Default:    "5m",
 	Validation: "dur [1s,24h]",
+}
+
+/*
+MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
+line is refused for good. Defaults to 100 kilobytes.
+*/
+var MaxLineLength = define.Config{ // MARKER: MaxLineLength
+	Name:       "MaxLineLength",
+	Value:      int(0),
+	Default:    "100",
+	Validation: "int [10,]",
+	Callback:   true,
 }
 
 /*

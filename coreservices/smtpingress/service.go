@@ -38,6 +38,8 @@ import (
 const (
 	// connTimeout bounds each read from a connection and each reply written to it.
 	connTimeout = 30 * time.Second
+	// drainSilence is how long a client must send nothing for drain to take its upload as finished.
+	drainSilence = time.Second
 	// maxRecipients is the most recipients a message may have, the minimum that RFC 5321 asks a server to accept.
 	maxRecipients = 100
 )
@@ -166,6 +168,7 @@ func (svc *Service) startPort(entry smtpingressapi.PortEntry, domain string, max
 	// go-smtp refuses a DATA message of exactly its limit, and takes 0 for no limit, so it gets one byte more, and
 	// the session enforces the limit itself
 	server.MaxMessageBytes = maxSize + 1
+	server.MaxLineLength = svc.MaxLineLength() << 10
 	server.MaxRecipients = maxRecipients
 	server.WriteTimeout = connTimeout
 	server.TLSConfig = tlsConfig
@@ -255,7 +258,7 @@ func (l *trackingListener) closeConns() {
 }
 
 // trackedConn gives each read from the connection a deadline of its own, and records that a read failed, such as when
-// the client went away or timed out, or that the connection was closed.
+// the client went away or timed out, or that the connection was closed. A read that fails closes the connection.
 type trackedConn struct {
 	net.Conn
 	listener *trackingListener
@@ -265,15 +268,30 @@ type trackedConn struct {
 // Read implements net.Conn.
 func (c *trackedConn) Read(b []byte) (int, error) {
 	err := c.Conn.SetReadDeadline(time.Now().Add(c.listener.readTimeout))
-	if err != nil {
-		c.failed.Store(true)
-		return 0, err
+	n := 0
+	if err == nil {
+		n, err = c.Conn.Read(b)
 	}
-	n, err := c.Conn.Read(b)
 	if err != nil {
-		c.failed.Store(true)
+		c.Close()
 	}
 	return n, err
+}
+
+// drain discards what the client is still sending, until it falls silent or the connection is closed, so that closing
+// the connection after a reply does not reset it before the client reads the reply.
+func (c *trackedConn) drain() {
+	buf := make([]byte, 32<<10)
+	for {
+		err := c.Conn.SetReadDeadline(time.Now().Add(drainSilence))
+		if err != nil {
+			return
+		}
+		_, err = c.Conn.Read(buf)
+		if err != nil {
+			return
+		}
+	}
 }
 
 // Close implements net.Conn.
@@ -361,6 +379,17 @@ Ports is a comma-separated list of the TCP ports to listen to, each a plain numb
 one. Defaults to 25.
 */
 func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
+	err = svc.restartServer(ctx)
+	return errors.Trace(err)
+}
+
+/*
+OnChangedMaxLineLength is called when the MaxLineLength config property changes.
+
+MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
+line is refused for good. Defaults to 100 kilobytes.
+*/
+func (svc *Service) OnChangedMaxLineLength(ctx context.Context) (err error) { // MARKER: MaxLineLength
 	err = svc.restartServer(ctx)
 	return errors.Trace(err)
 }

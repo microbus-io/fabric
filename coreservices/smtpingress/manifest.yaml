@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-13T18:30:22Z"
+  modifiedAt: "2026-12-13T18:45:08Z"
 
 configs:
   Ports:
@@ -96,6 +96,14 @@ configs:
       disconnected regardless. Defaults to 5 minutes.
     validation: dur [1s,24h]
     default: 5m
+  MaxLineLength:
+    signature: MaxLineLength() (value int)
+    description: |-
+      MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
+      line is refused for good. Defaults to 100 kilobytes.
+    validation: int [10,]
+    default: "100"
+    callback: true
 
 outboundEvents:
   OnIncomingEmail:

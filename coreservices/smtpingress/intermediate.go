@@ -42,12 +42,13 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	OnChangedPorts(ctx context.Context) (err error)       // MARKER: Ports
-	OnChangedEnabled(ctx context.Context) (err error)     // MARKER: Enabled
-	OnChangedMaxSize(ctx context.Context) (err error)     // MARKER: MaxSize
-	OnChangedMaxClients(ctx context.Context) (err error)  // MARKER: MaxClients
-	OnChangedWorkers(ctx context.Context) (err error)     // MARKER: Workers
-	OnChangedMemoryLimit(ctx context.Context) (err error) // MARKER: MemoryLimit
+	OnChangedPorts(ctx context.Context) (err error)         // MARKER: Ports
+	OnChangedEnabled(ctx context.Context) (err error)       // MARKER: Enabled
+	OnChangedMaxSize(ctx context.Context) (err error)       // MARKER: MaxSize
+	OnChangedMaxClients(ctx context.Context) (err error)    // MARKER: MaxClients
+	OnChangedWorkers(ctx context.Context) (err error)       // MARKER: Workers
+	OnChangedMemoryLimit(ctx context.Context) (err error)   // MARKER: MemoryLimit
+	OnChangedMaxLineLength(ctx context.Context) (err error) // MARKER: MaxLineLength
 }
 
 // NewService creates a new instance of the microservice.
@@ -164,6 +165,14 @@ message that takes longer is closed, and its sender retries it. A client that se
 disconnected regardless. Defaults to 5 minutes.`),
 		cfg.DefaultValue(smtpingressapi.ReadTimeout.Default),
 		cfg.Validation(smtpingressapi.ReadTimeout.Validation),
+	)
+	svc.DefineConfig( // MARKER: MaxLineLength
+		smtpingressapi.MaxLineLength.Name,
+		cfg.Description(`MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
+line is refused for good. Defaults to 100 kilobytes.`),
+		cfg.DefaultValue(smtpingressapi.MaxLineLength.Default),
+		cfg.Validation(smtpingressapi.MaxLineLength.Validation),
+		cfg.OnChanged(svc.OnChangedMaxLineLength),
 	)
 
 	return svc
@@ -322,4 +331,17 @@ func (svc *Intermediate) ReadTimeout() (value time.Duration) { // MARKER: ReadTi
 // SetReadTimeout sets the value of the configuration property.
 func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MARKER: ReadTimeout
 	return svc.SetConfig(smtpingressapi.ReadTimeout.Name, value.String())
+}
+
+// MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
+// line is refused for good. Defaults to 100 kilobytes.
+func (svc *Intermediate) MaxLineLength() (value int) { // MARKER: MaxLineLength
+	_val := svc.Config(smtpingressapi.MaxLineLength.Name)
+	_i, _ := strconv.ParseInt(_val, 10, 64)
+	return int(_i)
+}
+
+// SetMaxLineLength sets the value of the configuration property.
+func (svc *Intermediate) SetMaxLineLength(value int) (err error) { // MARKER: MaxLineLength
+	return svc.SetConfig(smtpingressapi.MaxLineLength.Name, strconv.Itoa(value))
 }
