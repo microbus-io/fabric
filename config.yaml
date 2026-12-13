@@ -37,6 +37,11 @@ http.ingress.core:
   # AllowedHosts:
   # TrustedProxies:
 
+smtp.ingress.core:
+  # MaxHeaderSize: 100
+  # MaxParts: 100
+  # MaxNesting: 10
+
 http.egress.core:
   # ResponseMemoryLimit: 4096
 

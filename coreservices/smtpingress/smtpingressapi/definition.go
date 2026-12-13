@@ -31,7 +31,7 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 187
+const Version = 188
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
@@ -96,6 +96,40 @@ var MemoryLimit = define.Config{ // MARKER: MemoryLimit
 	Default:    "256",
 	Validation: "int [1,]",
 	Callback:   true,
+}
+
+/*
+MaxHeaderSize is the maximum size of the header section of a message, in kilobytes. A message with a larger one is
+refused for good. Defaults to 100 kilobytes.
+*/
+var MaxHeaderSize = define.Config{ // MARKER: MaxHeaderSize
+	Name:       "MaxHeaderSize",
+	Value:      int(0),
+	Default:    "100",
+	Validation: "int [1,]",
+}
+
+/*
+MaxParts is the maximum number of MIME parts of a message, counting its texts, its attachments and the multiparts that
+group them. A message attached to another counts as one part, whatever it holds. A message with more parts is refused
+for good. Defaults to 100.
+*/
+var MaxParts = define.Config{ // MARKER: MaxParts
+	Name:       "MaxParts",
+	Value:      int(0),
+	Default:    "100",
+	Validation: "int [1,]",
+}
+
+/*
+MaxNesting is the maximum depth to which the multiparts of a message may nest, where 1 allows a multipart that holds
+no other. A message that nests deeper is refused for good. Defaults to 10.
+*/
+var MaxNesting = define.Config{ // MARKER: MaxNesting
+	Name:       "MaxNesting",
+	Value:      int(0),
+	Default:    "10",
+	Validation: "int [1,1000]",
 }
 
 /*

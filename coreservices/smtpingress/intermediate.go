@@ -134,6 +134,28 @@ in what remains of it is refused with a transient 452, which its sender retries 
 		cfg.Validation(smtpingressapi.MemoryLimit.Validation),
 		cfg.OnChanged(svc.OnChangedMemoryLimit),
 	)
+	svc.DefineConfig( // MARKER: MaxHeaderSize
+		smtpingressapi.MaxHeaderSize.Name,
+		cfg.Description(`MaxHeaderSize is the maximum size of the header section of a message, in kilobytes. A message with a larger one is
+refused for good. Defaults to 100 kilobytes.`),
+		cfg.DefaultValue(smtpingressapi.MaxHeaderSize.Default),
+		cfg.Validation(smtpingressapi.MaxHeaderSize.Validation),
+	)
+	svc.DefineConfig( // MARKER: MaxParts
+		smtpingressapi.MaxParts.Name,
+		cfg.Description(`MaxParts is the maximum number of MIME parts of a message, counting its texts, its attachments and the multiparts that
+group them. A message attached to another counts as one part, whatever it holds. A message with more parts is refused
+for good. Defaults to 100.`),
+		cfg.DefaultValue(smtpingressapi.MaxParts.Default),
+		cfg.Validation(smtpingressapi.MaxParts.Validation),
+	)
+	svc.DefineConfig( // MARKER: MaxNesting
+		smtpingressapi.MaxNesting.Name,
+		cfg.Description(`MaxNesting is the maximum depth to which the multiparts of a message may nest, where 1 allows a multipart that holds
+no other. A message that nests deeper is refused for good. Defaults to 10.`),
+		cfg.DefaultValue(smtpingressapi.MaxNesting.Default),
+		cfg.Validation(smtpingressapi.MaxNesting.Validation),
+	)
 
 	return svc
 }
@@ -237,4 +259,44 @@ func (svc *Intermediate) MemoryLimit() (value int) { // MARKER: MemoryLimit
 // SetMemoryLimit sets the value of the configuration property.
 func (svc *Intermediate) SetMemoryLimit(value int) (err error) { // MARKER: MemoryLimit
 	return svc.SetConfig(smtpingressapi.MemoryLimit.Name, strconv.Itoa(value))
+}
+
+// MaxHeaderSize is the maximum size of the header section of a message, in kilobytes. A message with a larger one is
+// refused for good. Defaults to 100 kilobytes.
+func (svc *Intermediate) MaxHeaderSize() (value int) { // MARKER: MaxHeaderSize
+	_val := svc.Config(smtpingressapi.MaxHeaderSize.Name)
+	_i, _ := strconv.ParseInt(_val, 10, 64)
+	return int(_i)
+}
+
+// SetMaxHeaderSize sets the value of the configuration property.
+func (svc *Intermediate) SetMaxHeaderSize(value int) (err error) { // MARKER: MaxHeaderSize
+	return svc.SetConfig(smtpingressapi.MaxHeaderSize.Name, strconv.Itoa(value))
+}
+
+// MaxParts is the maximum number of MIME parts of a message, counting its texts, its attachments and the multiparts that
+// group them. A message attached to another counts as one part, whatever it holds. A message with more parts is refused
+// for good. Defaults to 100.
+func (svc *Intermediate) MaxParts() (value int) { // MARKER: MaxParts
+	_val := svc.Config(smtpingressapi.MaxParts.Name)
+	_i, _ := strconv.ParseInt(_val, 10, 64)
+	return int(_i)
+}
+
+// SetMaxParts sets the value of the configuration property.
+func (svc *Intermediate) SetMaxParts(value int) (err error) { // MARKER: MaxParts
+	return svc.SetConfig(smtpingressapi.MaxParts.Name, strconv.Itoa(value))
+}
+
+// MaxNesting is the maximum depth to which the multiparts of a message may nest, where 1 allows a multipart that holds
+// no other. A message that nests deeper is refused for good. Defaults to 10.
+func (svc *Intermediate) MaxNesting() (value int) { // MARKER: MaxNesting
+	_val := svc.Config(smtpingressapi.MaxNesting.Name)
+	_i, _ := strconv.ParseInt(_val, 10, 64)
+	return int(_i)
+}
+
+// SetMaxNesting sets the value of the configuration property.
+func (svc *Intermediate) SetMaxNesting(value int) (err error) { // MARKER: MaxNesting
+	return svc.SetConfig(smtpingressapi.MaxNesting.Name, strconv.Itoa(value))
 }

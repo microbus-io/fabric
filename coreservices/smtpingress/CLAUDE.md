@@ -36,11 +36,33 @@ recipient in memory, and the read deadline resets with each command.
 bound, `MaxClients` connections could hold `MaxSize` each. `MemoryLimit` bounds the bytes of all the messages being
 received together: `Data` reserves each chunk as it reads it, and refuses a message that does not fit with a transient
 `452 4.3.1`, which its sender retries later, and `Mail` refuses one whose declared `SIZE` does not fit in what remains,
-before any data is sent. An attack then delays mail rather than exhaust memory, which for SMTP is the outcome that
-matters, since senders retry for days. The budget counts the bytes received, not the capacity of the buffer that
-`io.ReadAll` grows to hold them, which can be up to twice as large. It does not stop a client from keeping the budget
-full: that takes limits at the network's edge. Limits by client IP were considered and dropped, since a distributed
-attack circumvents them.
+before any data is sent. A flood of messages then delays mail rather than exhaust memory, which for SMTP is the outcome
+that matters, since senders retry for days. The budget counts the bytes received, not the capacity of the buffer that
+`io.ReadAll` grows to hold them, which can be up to twice as large, nor what parsing them takes, which the limits on
+the structure of a message bound. It does not stop a client from keeping the budget full: that takes limits at the
+network's edge. Limits by client IP were considered and dropped, since a distributed attack circumvents them.
+
+### The structure of a message is checked before it is parsed
+
+`letters` bounds neither the parts of a message nor how deep they nest, and its cost grows with the square of both: 1 MB
+of one-letter parts takes it 5.5 seconds, and 0.3 MB of 5,000 nested multiparts 2.4. The client can disconnect at once
+while its message holds a worker. Each nested level is also a recursive call, and a stack that passes Go's limit of 1 GB
+ends the process, which no `recover` catches; `MaxNesting` is capped at 1,000 for that reason. `checkStructure`
+therefore walks the parts first and stops at the first one past `MaxParts` or `MaxNesting`. `MaxHeaderSize` bounds the
+header section, of which 10 MB takes some 175 MB to parse.
+
+The walk must see a message as `letters` does, or a message can pass it and still be costly to parse:
+
+- It uses the same `mime/multipart` reader, and descends into at least every part that `letters` descends into.
+- It reads the message with the delivery header prepended. A message that starts with a space continues that header, and
+  is malformed without it.
+
+Do not replace the walk with a count of `multipart/` in the data: a message that forwards 60 ordinary ones as
+attachments holds it 121 times, with one level of nesting. Nor with the filters of `letters`, which are not called for a
+multipart, and cannot end the parse.
+
+The defaults are far above ordinary mail, and an application that receives more raises them. They are read for each
+message, so a change needs no restart of the server.
 
 ### A restart does not outlive the shutdown
 
@@ -140,15 +162,16 @@ the store before it takes `mux`, rather than at the next poll.
 ### Replies say whether to retry, never why
 
 The session's reply tells the sending server one thing: whether to retry. A message that cannot be parsed gets a
-permanent `554 5.6.0`, since a retry would fail the same way. Any other failure, an error from an `OnIncomingEmail`
-handler or a recovered panic, gets a transient `451 4.3.0`, so the sender keeps the message and tries again later. A
-permanent reply to a temporary failure would make the sender bounce mail that a retry could deliver, and a handler that
-failed tells nothing about whether the failure lasts. The reply texts are fixed and carry no internal detail; the error
-goes to the log and the span. A message that cannot be parsed is the sender's to choose, so it is only counted, with the
-`ERROR` label of the request metrics: it neither marks the span as failed nor forces the trace, a broadcast to every
-microservice that any client on the internet could otherwise set off with each message. A handler's failure does both,
-and gets the `451` whatever status the handler returned. `Data` returns only an `*smtp.SMTPError` or nil, because
-go-smtp builds a `554` that carries the error's text from any other error.
+permanent `554 5.6.0`, as does one whose structure exceeds the limits, since a retry would fail the same way. Any other
+failure, an error from an `OnIncomingEmail` handler or a recovered panic, gets a transient `451 4.3.0`, so the sender
+keeps the message and tries again later. A permanent reply to a temporary failure would make the sender bounce mail that
+a retry could deliver, and a handler that failed tells nothing about whether the failure lasts. The reply texts are
+fixed and carry no internal detail; the error goes to the log and the span. A message that cannot be parsed is the
+sender's to choose, so it is only counted, with the `ERROR` label of the request metrics: it neither marks the span as
+failed nor forces the trace, a broadcast to every microservice that any client on the internet could otherwise set off
+with each message. One whose structure exceeds a limit is also logged, at the info level, with the name of the config to
+raise. A handler's failure does both, and gets the `451` whatever status the handler returned. `Data` returns only an
+`*smtp.SMTPError` or nil, because go-smtp builds a `554` that carries the error's text from any other error.
 
 No replies at all is not a failure: an event without subscribers completes with no responses, which can simply mean
 there are no consumers, so the message is accepted with `250`.

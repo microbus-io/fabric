@@ -17,7 +17,6 @@ limitations under the License.
 package smtpingress
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"net"
@@ -246,11 +245,22 @@ func (s *session) deliveryHeader() string {
 	return b.String()
 }
 
-// processMessage parses the message and fires OnIncomingEmail. A message that cannot be parsed is an error with a 400
-// status, and a failure of a sink is an error with a 500 status, whatever the sink returned.
+// processMessage parses the message and fires OnIncomingEmail. A message that exceeds the limits on its structure, or
+// cannot be parsed, is an error with a 400 status, and a failure of a sink is an error with a 500 status, whatever the
+// sink returned.
 func (svc *Service) processMessage(ctx context.Context, port string, deliveryHeader string, data []byte) (subject string, err error) {
 	startTime := time.Now()
-	parsed, err := letters.ParseEmail(io.MultiReader(strings.NewReader(deliveryHeader), bytes.NewReader(data)))
+	var parsed letters.Email
+	err = checkStructure(deliveryHeader, data, structureLimits{
+		maxHeaderSize: svc.MaxHeaderSize() << 10,
+		maxParts:      svc.MaxParts(),
+		maxNesting:    svc.MaxNesting(),
+	})
+	if err != nil {
+		svc.LogInfo(ctx, "Refused email", "error", err)
+	} else {
+		parsed, err = letters.ParseEmail(messageReader(deliveryHeader, data))
+	}
 	if err != nil {
 		err = errors.Trace(err, http.StatusBadRequest)
 	} else {

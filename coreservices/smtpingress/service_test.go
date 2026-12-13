@@ -841,6 +841,106 @@ func TestSMTPIngress_OnChangedMemoryLimit(t *testing.T) { // MARKER: MemoryLimit
 	})
 }
 
+func TestSMTPIngress_MessageStructure(t *testing.T) { // MARKER: MaxHeaderSize MaxParts MaxNesting
+	t.Parallel()
+
+	port := 21022
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	svc.SetMaxHeaderSize(1)
+	svc.SetMaxParts(5)
+	svc.SetMaxNesting(3)
+
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	const header = "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Structure\r\n"
+	// withHeader returns a message with a header section of the size
+	withHeader := func(size int) string {
+		return header + "X-Pad: " + strings.Repeat("x", size-len(header)-len("X-Pad: \r\n")) + "\r\n\r\nHello\r\n"
+	}
+	// withParts returns a message with parts of the content type and body
+	withParts := func(n int, contentType string, body string) string {
+		return header + "Content-Type: multipart/mixed; boundary=b\r\n\r\n" +
+			strings.Repeat("--b\r\nContent-Type: "+contentType+"\r\n\r\n"+body+"\r\n", n) + "--b--\r\n"
+	}
+	// withNesting returns a message with nested multiparts, whose content types are in mixed case
+	withNesting := func(depth int) string {
+		var b strings.Builder
+		b.WriteString(header + "Content-Type: Multipart/Mixed; boundary=b1\r\n\r\n")
+		for i := 2; i <= depth; i++ {
+			fmt.Fprintf(&b, "--b%d\r\nContent-Type: Multipart/Mixed; boundary=b%d\r\n\r\n", i-1, i)
+		}
+		fmt.Fprintf(&b, "--b%d\r\n\r\nHello\r\n", depth)
+		return b.String()
+	}
+	send := func(msg string) error {
+		return smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(msg))
+	}
+	accepted := func(t *testing.T, msg string) {
+		testarossa.NoError(t, send(msg))
+	}
+	refused := func(t *testing.T, msg string) {
+		assert := testarossa.For(t)
+		err := send(msg)
+		var reply *textproto.Error
+		if assert.True(errors.As(err, &reply), err) {
+			assert.Equal(554, reply.Code)
+			assert.NotContains(reply.Msg, "Max")
+		}
+	}
+
+	t.Run("header_size", func(t *testing.T) {
+		accepted(t, withHeader(1024))
+		refused(t, withHeader(1025))
+		// The body does not count, even when the message has no header section
+		accepted(t, header+"\r\n"+strings.Repeat("Hello\r\n", 1000))
+		accepted(t, "\r\n"+strings.Repeat("Hello\r\n", 1000))
+	})
+
+	t.Run("parts", func(t *testing.T) {
+		for _, contentType := range []string{"text/plain", "text/html", "application/pdf", "multipart/mixed; boundary=c"} {
+			accepted(t, withParts(5, contentType, "Hello"))
+			refused(t, withParts(6, contentType, "Hello"))
+		}
+	})
+
+	t.Run("nesting", func(t *testing.T) {
+		accepted(t, withNesting(3))
+		refused(t, withNesting(4))
+	})
+
+	t.Run("attached_messages_count_as_one_part", func(t *testing.T) {
+		accepted(t, withParts(5, "message/rfc822", withNesting(10)))
+	})
+
+	t.Run("message_that_continues_the_delivery_header", func(t *testing.T) {
+		accepted(t, " x\r\n"+withNesting(3))
+		refused(t, " x\r\n"+withNesting(4))
+	})
+
+	t.Run("change_applies_to_the_next_message", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		msg := withNesting(4)
+		refused(t, msg)
+		err := svc.SetMaxNesting(4)
+		assert.NoError(err)
+		accepted(t, msg)
+	})
+
+	t.Run("invalid_limits_are_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		assert.Error(svc.SetMaxHeaderSize(0))
+		assert.Error(svc.SetMaxParts(0))
+		assert.Error(svc.SetMaxNesting(0))
+		assert.Error(svc.SetMaxNesting(1001))
+	})
+}
+
 func TestSMTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	t.Parallel()
 	assert := testarossa.For(t)

@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-11T14:37:48Z"
+  modifiedAt: "2026-12-13T18:13:31Z"
 
 configs:
   Ports:
@@ -66,6 +66,28 @@ configs:
     validation: int [1,]
     default: "256"
     callback: true
+  MaxHeaderSize:
+    signature: MaxHeaderSize() (value int)
+    description: |-
+      MaxHeaderSize is the maximum size of the header section of a message, in kilobytes. A message with a larger one is
+      refused for good. Defaults to 100 kilobytes.
+    validation: int [1,]
+    default: "100"
+  MaxParts:
+    signature: MaxParts() (value int)
+    description: |-
+      MaxParts is the maximum number of MIME parts of a message, counting its texts, its attachments and the multiparts that
+      group them. A message attached to another counts as one part, whatever it holds. A message with more parts is refused
+      for good. Defaults to 100.
+    validation: int [1,]
+    default: "100"
+  MaxNesting:
+    signature: MaxNesting() (value int)
+    description: |-
+      MaxNesting is the maximum depth to which the multiparts of a message may nest, where 1 allows a multipart that holds
+      no other. A message that nests deeper is refused for good. Defaults to 10.
+    validation: int [1,1000]
+    default: "10"
 
 outboundEvents:
   OnIncomingEmail:
