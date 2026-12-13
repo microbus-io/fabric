@@ -34,7 +34,8 @@ func NoBump() LoadOption {
 	}
 }
 
-// Bump controls whether a loaded element is bumped to the head of the cache.
+// Bump controls whether a loaded element is bumped to the head of the cache, where it is the last to be evicted when
+// memory runs out. It does not extend the life of the element.
 // The default behavior is to bump.
 func Bump(bump bool) LoadOption {
 	return func(opts *cacheOptions) {
@@ -42,7 +43,8 @@ func Bump(bump bool) LoadOption {
 	}
 }
 
-// MaxAge indicates to discard elements that have not been inserted or bumped recently.
+// MaxAge indicates to discard elements that were stored longer ago than this. It can shorten the cache's max age but
+// not extend it.
 func MaxAge(ttl time.Duration) LoadOption {
 	return func(opts *cacheOptions) {
 		opts.MaxAge = ttl

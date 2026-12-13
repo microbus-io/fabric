@@ -168,8 +168,8 @@ func (c *Cache) LocalCache() *lru.Cache[string, []byte] {
 	return c.localCache
 }
 
-// SetMaxAge sets the age limit of elements in this cache.
-// Elements that are bumped have their life span reset and will therefore survive longer.
+// SetMaxAge sets the age limit of elements in this cache, counted from when they were stored.
+// Loading an element does not extend its life.
 func (c *Cache) SetMaxAge(ttl time.Duration) error {
 	err := c.localCache.SetMaxAge(ttl)
 	if err != nil {
@@ -178,8 +178,7 @@ func (c *Cache) SetMaxAge(ttl time.Duration) error {
 	return nil
 }
 
-// MaxAge returns the age limit of elements in this cache.
-// Elements that are bumped have their life span reset and will therefore survive longer.
+// MaxAge returns the age limit of elements in this cache, counted from when they were stored.
 func (c *Cache) MaxAge() time.Duration {
 	return c.localCache.MaxAge()
 }

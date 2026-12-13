@@ -240,10 +240,9 @@ takes longer than the budget to answer it counts as failed, which is the stall "
   a write, for longer than the sender's ack timeout, the write's deadline counts from its late arrival, so only the
   reset prompt fences it. If the sender dies between giving up and sending the prompt, or the owner is cut off when
   it is sent, and a later write of the key lands first, the late write replaces it. Its value survives until it is
-  rewritten, evicted, or unread for a full max age, and reads that bump it keep it alive. Closing this would take
-  tracking each entry's last writer and purging a crashed sender's entries when it is removed, which is not worth it
-  for a coincidence of three failures. A caller that cannot tolerate it loads with `NoBump()` and a short `MaxAge`,
-  which bounds how long such a value survives.
+  rewritten, evicted, or reaches the max age. Closing this would take tracking each entry's last writer and purging a
+  crashed sender's entries when it is removed, which is not worth it for a coincidence of three failures. A shorter
+  `maxAge`, or `MaxAge` on a load, bounds how long such a value survives.
 - **A broadcast whose multicast misses a live member's answer** ("Broadcasts complete on explicit answers", above).
   The member applies it after the operation reported success, and a load in between can read the old value from it.
 - **A split between NATS servers** is not handled: each side forms its own cache.

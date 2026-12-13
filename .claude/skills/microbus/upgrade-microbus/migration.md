@@ -975,6 +975,9 @@ For each microservice with a match:
      the default for the other: `32<<20` or `time.Hour`.
    - None: pass the sizes the cache had by default, `32<<20` and `time.Hour`.
    - A call outside `OnStartup`, such as one that resizes the cache when a config changes: keep it, on `svc.cache`.
+   Max age now counts from when an element was stored, where loading an element used to renew it. If the microservice
+   relies on loads to keep an element, such as a session that expires when it is idle, tell the user: it either needs a
+   longer max age, or has to store the element again when it uses it. The same goes for an `lru.Cache` of its own.
 3. In `OnShutdown`, close it: `if svc.cache != nil { err = svc.cache.Close(ctx) ... }`, with the usual error check.
 4. Replace every other `svc.DistribCache()` with `svc.cache`. Code that held the method as a value, such as
    `getCache := svc.DistribCache`, reads the field instead.

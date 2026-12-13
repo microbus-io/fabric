@@ -381,9 +381,10 @@ func (c *Connector) Locality() string {
 }
 
 // NewDistribCache creates a cache that stores data among all the replicas of the microservice. Each replica holds at
-// most maxMemory bytes of it, and each element is kept for at most maxAge. A maxMemory or maxAge of zero or less
-// disables the cache, which then stores nothing, so that a config can turn it off. The name tells the microservice's
-// caches apart: a letter followed by letters or digits, used once per startup, regardless of case.
+// most maxMemory bytes of it, and each element is kept for at most maxAge from when it was stored, however often it is
+// loaded. A maxMemory or maxAge of zero or less disables the cache, which then stores nothing, so that a config can
+// turn it off. The name tells the microservice's caches apart: a letter followed by letters or digits, used once per
+// startup, regardless of case.
 // Create the cache in OnStartup and close it in OnShutdown. A cache left open when OnShutdown returns is taken off the
 // bus and reported.
 //

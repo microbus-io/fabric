@@ -7,7 +7,7 @@ cover the decisions that are not obvious from the code.
 ### `Load` takes the exclusive lock because a read is a write
 
 An LRU read is not read-only. The default `Load` bumps: it unlinks the entry and relinks it at the front of the
-recency list, renews its `inserted` timestamp, and updates the hit/miss counters. All of that mutates shared state,
+recency list, and updates the hit/miss counters. All of that mutates shared state,
 so `Load` takes the plain `sync.Mutex` exclusively, exactly like `Store` and `Delete`. There is deliberately **no**
 `RWMutex`: an `RLock` on the read path would be wrong, since the read writes. Only a `NoBump()` load (used by
 `Exists`) is genuinely read-only, and it is the minority. Consequently the way to add read concurrency is not to
@@ -16,23 +16,24 @@ reference bit), which is a larger change and unnecessary at the volumes a roundt
 single mutex sustains millions of loads/sec (see `BenchmarkLRU_LoadBumpParallel`), orders of magnitude above real
 request rates, so it is not sharded and not an `RWMutex` on purpose.
 
-### TTL expiry is reaped proactively from the tail, exploiting an insertion-order invariant
+### The age of an entry counts from its store
 
-Every `store` and every bump stamps the current time on the node **and** moves it to the front of the list. Nodes
-only drift toward the tail as newer ones are inserted or bumped ahead of them. Therefore the list is ordered by
-`inserted` descending from front to tail, and `c.oldest` always holds the **minimum** `inserted` - it is always the
-entry closest to expiry. That makes a single O(1) tail check a complete expiry oracle: **if the tail is not expired,
-nothing is.** `maybeTrimOldest` uses this to reap expired entries from the tail without ever scanning.
+A bump decides what the weight limit evicts, and nothing else. It does not renew the entry's `inserted` time, so
+`maxAge` bounds how stale a value can be, however often it is read. If reads renewed it, the values that are read the
+most would never be refreshed. An expired entry is deleted by the load that finds it, before the bump.
 
-This matters because of the *under-the-weight-limit* case. `diet` (weight eviction) already removes from the tail,
-so under memory pressure the most-expired entries go first and dead data never outranks live data. The gap was a
-cache that is **not** full: `diet` never fires, so an expired entry that is never read again would linger forever,
-pinning memory and inflating the reported weight. `maybeTrimOldest` closes exactly that gap - it runs on ordinary
-activity regardless of weight pressure.
+### Expired entries are reaped from the tail
 
-It is bounded (`maybeTrimOldest(k)`, currently `k == 2` at each call site) so a single operation never stalls
-reaping a large backlog; the remainder is caught by later operations. It is called from the internal `load`,
-`store`, **and** `delete`, so any activity - including read-heavy workloads with few stores - keeps the tail clean.
+An entry that expires and is not read again has to leave the cache even when it is under its weight limit, where `diet`
+never fires, or it would pin memory and inflate the reported weight. `maybeTrimOldest` checks the tail on every `load`,
+`store` and `delete`, so any activity reaps, including that of a read-heavy workload with few stores. It reaps at most
+two entries per call, so that a single operation never stalls on a large backlog.
+
+The list is ordered by recency of use, so the tail is not always the oldest. An expired entry that was bumped can sit
+ahead of entries that have not expired, and waits for them. New entries and bumped ones only ever move to the front, so
+everything behind it was stored before it expired, and expires at most one `maxAge` later. A dead entry is never
+returned, and it keeps its weight for at most that long in a cache that is in use. A second list, ordered by age, would
+reap it at once, for two more pointers per entry and more surgery in every store and delete, which is not worth it.
 
 ### List surgery goes through `unlink` and `pushNewest`
 
@@ -41,8 +42,8 @@ through the two shared helpers, and `pushNewest` is the single place that sets `
 list. A hand-rolled push that skips that case breaks on exactly one input: bumping the only entry, which empties the
 list mid-move and leaves `oldest` nil. The next `store` then makes itself the tail, and `diet`'s tail fixup cuts the
 bumped entry off from both ends while it stays mapped and weighed. Neither `diet` nor the expiry reaper can reach it
-again, so it lingers and its weight keeps counting against capacity. A bump of the node that is already newest skips
-the relink entirely and only renews `inserted`. The tail pops in `diet` and `maybeTrimOldest` stay inlined because
+again, so it lingers and its weight keeps counting against capacity. A bump of the node that is already newest does
+nothing. The tail pops in `diet` and `maybeTrimOldest` stay inlined because
 they operate only on `oldest`.
 
 ### `maybeTrimOldest` must not call `delete`
@@ -65,7 +66,7 @@ it is always safe.
 
 Each public operation reads the clock exactly once via `c.now()` and threads that `now` snapshot through the
 internal `load`/`store`/`delete`/`maybeTrimOldest`. This is both a performance and a correctness choice. Performance:
-the bump path would otherwise call `time.Now` up to three times (reaper check, expiry check, bump renewal); a single
+the bump path would otherwise call `time.Now` twice (reaper check, expiry check); a single
 read makes the reaper's cost effectively nil and leaves the bump path faster than before the reaper existed.
 Correctness: every sub-step of one operation observes the same instant, rather than a clock that can advance
 mid-operation. `now()` also folds in `timeOffset`, the test-only clock control that lets tests advance time

@@ -472,7 +472,7 @@ func TestDLRU_Options(t *testing.T) {
 	assert.True(ok)
 	assert.Equal(string(payload), string(got))
 
-	// MaxAge: a tiny max-age on load discards a value not bumped within the window, yielding a miss
+	// MaxAge: a tiny max-age on load discards a value stored before the window, yielding a miss
 	// even though the owner still holds it.
 	ageKey := ""
 	for i := 0; i < 100; i++ {
@@ -1663,5 +1663,47 @@ func TestDLRU_SumCarriesVersion(t *testing.T) {
 		ver, ok := versions.Load(action)
 		assert.True(ok, action)
 		assert.NotEqual("", ver, action)
+	}
+}
+
+// TestDLRU_MaxAgeCountsFromStore checks that an element that is loaded all the time is still computed again once it
+// reaches the max age, whether this replica owns it or a peer does.
+func TestDLRU_MaxAgeCountsFromStore(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	alpha := startConn(t, ctx, "max-age-from-store.dlru")
+	defer alpha.Shutdown(context.Background())
+	beta := startConn(t, ctx, "max-age-from-store.dlru")
+	defer beta.Shutdown(context.Background())
+	a := newCache(t, ctx, alpha)
+	defer a.Close(context.Background())
+	b := newCache(t, ctx, beta)
+	defer b.Close(context.Background())
+	converge(t, a, b)
+
+	const maxAge = 400 * time.Millisecond
+	a.SetMaxAge(maxAge)
+	b.SetMaxAge(maxAge)
+	for _, owner := range []string{alpha.ID(), beta.ID()} {
+		key := keyOwnedBy(a, "k", owner)
+		var computed []time.Time
+		start := time.Now()
+		for time.Since(start) < 4*maxAge {
+			var value string
+			err := a.GetOrCompute(ctx, key, &value, func(ctx context.Context) (any, error) {
+				computed = append(computed, time.Now())
+				return "v", nil
+			})
+			if !assert.NoError(err) {
+				return
+			}
+			time.Sleep(maxAge / 20)
+		}
+		assert.True(len(computed) >= 3, "computed %d times in 4 max ages", len(computed))
+		for i := 1; i < len(computed); i++ {
+			assert.True(computed[i].Sub(computed[i-1]) >= maxAge-50*time.Millisecond, "computed again before the max age")
+		}
 	}
 }

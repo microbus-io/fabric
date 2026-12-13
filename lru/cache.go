@@ -32,6 +32,7 @@ type node[K comparable, V any] struct {
 }
 
 // Cache is an LRU cache that enforces a maximum weight capacity and age limit for its elements.
+// The weight limit evicts the least recently used elements first. The age limit counts from when an element was stored.
 // The LRU cache performs locking internally and is thread-safe.
 // It also keeps track of the hit/miss statistics.
 type Cache[K comparable, V any] struct {
@@ -161,12 +162,12 @@ func (c *Cache[K, V]) now() time.Time {
 	return time.Now().Add(c.timeOffset)
 }
 
-// maybeTrimOldest reaps up to k expired entries from the oldest (tail) end of the cache. Store and bump stamp the
-// current time and move the node to the front, so the list is ordered by insertion time with the oldest at the tail:
-// if the oldest entry has not exceeded the cache's max age, none have, and the scan stops. Expiry is measured against
-// the cache-wide max age only - an item read with a shorter per-call max age is treated as expired by that read but
-// not physically reclaimed until it exceeds the max age. k bounds the work so a single operation never stalls on a
-// large backlog; the rest is reaped by later operations. Must not call delete, which calls this.
+// maybeTrimOldest reaps up to k expired entries from the least recently used (tail) end of the cache. An expired entry
+// that was bumped ahead of one that has not expired is reaped once that one expires too, at most a max age later.
+// Expiry is measured against the cache-wide max age only - an item read with a shorter per-call max age is treated as
+// expired by that read but not physically reclaimed until it exceeds the max age. k bounds the work so a single
+// operation never stalls on a large backlog; the rest is reaped by later operations. Must not call delete, which calls
+// this.
 func (c *Cache[K, V]) maybeTrimOldest(k int, now time.Time) {
 	if c.maxAge <= 0 {
 		return
@@ -234,12 +235,10 @@ func (c *Cache[K, V]) load(key K, opts cacheOptions, now time.Time) (value V, ok
 		c.misses = 0
 	}
 
-	if opts.Bump {
-		if nd != c.newest {
-			c.unlink(nd)
-			c.pushNewest(nd)
-		}
-		nd.inserted = now // Bumping renews the life of the element
+	if opts.Bump && nd != c.newest {
+		// Bumping protects the element from eviction by weight. It does not extend its life
+		c.unlink(nd)
+		c.pushNewest(nd)
 	}
 	return nd.value, true
 }
@@ -361,8 +360,8 @@ func (c *Cache[K, V]) MaxWeight() int {
 	return weight
 }
 
-// SetMaxAge sets the age limit of elements in this cache.
-// Elements that are bumped have their life span reset and will therefore survive longer.
+// SetMaxAge sets the age limit of elements in this cache, counted from when they were stored.
+// Loading an element does not extend its life.
 func (c *Cache[K, V]) SetMaxAge(ttl time.Duration) error {
 	c.lock.Lock()
 	c.maxAge = ttl
@@ -373,8 +372,7 @@ func (c *Cache[K, V]) SetMaxAge(ttl time.Duration) error {
 	return nil
 }
 
-// MaxAge returns the age limit of elements in this cache.
-// Elements that are bumped have their life span reset and will therefore survive longer.
+// MaxAge returns the age limit of elements in this cache, counted from when they were stored.
 func (c *Cache[K, V]) MaxAge() time.Duration {
 	c.lock.Lock()
 	ttl := c.maxAge

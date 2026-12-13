@@ -28,7 +28,8 @@ type cacheOptions struct {
 // Option is used to customize cache operations.
 type Option func(opts *cacheOptions)
 
-// Bump indicates whether or not a loaded element is bumped to the head of the cache.
+// Bump indicates whether or not a loaded element is bumped to the head of the cache, where it is the last to be evicted
+// by weight. It does not extend the life of the element.
 // Bumping is the default behavior.
 // This option is applicable to load operations.
 func Bump(bump bool) Option {
@@ -43,7 +44,7 @@ func NoBump() Option {
 	return Bump(false)
 }
 
-// MaxAge indicates to ignore elements that have not been inserted or bumped recently.
+// MaxAge indicates to ignore elements that were stored longer ago than this.
 // It can shorten the cache's max age but not extend it.
 // This option is applicable to load operations.
 func MaxAge(maxAge time.Duration) Option {

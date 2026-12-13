@@ -415,6 +415,7 @@ func TestLRU_TrimOldestUsesMaxAge(t *testing.T) {
 	assert.NoError(integrity(cache))
 }
 
+// TestLRU_BumpMaxAge checks that loading an element, however often, does not extend its life.
 func TestLRU_BumpMaxAge(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -422,12 +423,92 @@ func TestLRU_BumpMaxAge(t *testing.T) {
 	cache := New[int, string](1024, time.Second*30)
 
 	cache.Store(0, "X")
-	cache.timeOffset += time.Second * 20
+	for range 3 {
+		cache.timeOffset += time.Second * 9 // t=9, 18, 27
+		_, ok := cache.Load(0, Bump(true))
+		assert.True(ok)
+	}
+	cache.timeOffset += time.Second * 9 // t=36
 	_, ok := cache.Load(0, Bump(true))
+	assert.False(ok)
+
+	// Storing it again does
+	cache.Store(0, "Y")
+	cache.timeOffset += time.Second * 20
+	_, ok = cache.Load(0)
 	assert.True(ok)
 	cache.timeOffset += time.Second * 20
-	_, ok = cache.Load(0, Bump(true))
-	assert.True(ok)
+	value, found := cache.LoadOrStore(0, "Z")
+	assert.False(found)
+	assert.Equal("Z", value)
+}
+
+// TestLRU_ExpiredNotBumped checks that a load that finds an element expired removes it, rather than move it to the
+// front, where it would outlive elements that have not expired.
+func TestLRU_ExpiredNotBumped(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cache := New[int, string](3, time.Second*30)
+	cache.Store(1, "X")
+	cache.timeOffset += time.Second * 20
+	cache.Store(2, "X")
+	cache.Load(1) // head> 1 2 <tail
+	cache.timeOffset += time.Second * 20
+	assert.Equal(2, cache.Len()) // 1 has expired, behind the live 2 in the order of reaping
+
+	_, ok := cache.Load(1)
+	assert.False(ok)
+	assert.Equal(1, cache.Len())
+	assert.Equal(1, cache.Weight())
+	assert.NoError(integrity(cache))
+
+	// Also when it is older only than what the load asks for
+	_, ok = cache.Load(2, MaxAge(time.Second*10))
+	assert.False(ok)
+	assert.Equal(0, cache.Len())
+	assert.NoError(integrity(cache))
+}
+
+// TestLRU_ExpiredReapedBehindLive checks that an element that was bumped, expired and is not loaded again leaves the
+// cache within a max age of expiring.
+func TestLRU_ExpiredReapedBehindLive(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cache := New[int, string](1024, time.Second*30)
+	cache.Store(1, "X") // Expires at t=30
+	cache.timeOffset += time.Second * 29
+	cache.Store(2, "X") // Expires at t=59
+	cache.Load(1)       // head> 1 2 <tail
+
+	cache.timeOffset += time.Second * 11 // t=40
+	cache.Store(3, "X")
+	assert.Equal(3, cache.Len())
+	cache.timeOffset += time.Second * 20 // t=60
+	cache.Store(4, "X")
+	assert.Equal(2, cache.Len())
+	assert.NoError(integrity(cache))
+	assert.True(cache.Exists(3))
+	assert.True(cache.Exists(4))
+}
+
+// TestLRU_BumpProtectsFromEviction checks that loading an element keeps it when the weight limit evicts.
+func TestLRU_BumpProtectsFromEviction(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cache := New[int, string](3, time.Minute)
+	cache.Store(1, "X")
+	for i := 2; i < 20; i++ {
+		_, ok := cache.Load(1)
+		assert.True(ok)
+		cache.Store(i, "X")
+	}
+	assert.True(cache.Exists(1))
+	assert.True(cache.Exists(18))
+	assert.True(cache.Exists(19))
+	assert.Equal(3, cache.Len())
 }
 
 func TestLRU_ReduceMaxAge(t *testing.T) {
@@ -629,16 +710,16 @@ func TestLRU_BumpOldest(t *testing.T) {
 	assert.Equal(3, cache.Len())
 	assert.Equal(3, cache.Weight())
 
-	// Bumping the oldest entry renews it, so expiry reaps the others from the tail
+	// Bumping the oldest entry does not renew it, so it expires with the others
 	// head> 3 4 2 <tail
 	cache.timeOffset += time.Second * 40 // t=40
 	_, ok = cache.Load(3)
 	assert.True(ok)
 	assert.NoError(integrity(cache))
 	cache.timeOffset += time.Second * 30 // t=70
-	assert.True(cache.Exists(3))
-	assert.Equal(1, cache.Len())
-	assert.Equal(1, cache.Weight())
+	assert.False(cache.Exists(3))
+	assert.Equal(0, cache.Len())
+	assert.Equal(0, cache.Weight())
 	assert.NoError(integrity(cache))
 }
 
@@ -796,9 +877,6 @@ func integrity[K comparable, V any](c *Cache[K, V]) error {
 		}
 		if nd.older != nil && nd.older.newer != nd {
 			return fmt.Errorf("older neighbor of %v does not link back to it", nd.key)
-		}
-		if nd.older != nil && nd.older.inserted.After(nd.inserted) {
-			return fmt.Errorf("older neighbor of %v was inserted after it", nd.key)
 		}
 		nodes = append(nodes, nd)
 		weight += nd.weight

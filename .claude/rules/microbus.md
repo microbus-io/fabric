@@ -460,12 +460,13 @@ external clients outside `LOCAL` and `TESTING`. The framework marks the errors i
 
 ### Caching
 
-A distributed cache lets the replicas of a microservice share one cache, each replica holding a shard of it. Create
-it in `OnStartup` with `svc.NewDistribCache(ctx, name, maxMemory, maxAge)`, keep it in a field of the `Service`
-struct, and close it in `OnShutdown`. The name tells the microservice's caches apart: a letter followed by letters or
-digits, used once regardless of case. `maxMemory` is the bytes each replica holds and `maxAge` how long an element is
-kept; choose them for the data, or take them from configs. Zero or less disables the cache, which then stores nothing.
-A cache left open when `OnShutdown` returns is taken off the bus and logged.
+A distributed cache lets the replicas of a microservice share one cache, each replica holding a shard of it. Create it
+in `OnStartup` with `svc.NewDistribCache(ctx, name, maxMemory, maxAge)`, keep it in a field of the `Service` struct,
+and close it in `OnShutdown`. The name tells the microservice's caches apart: a letter followed by letters or digits,
+used once regardless of case. `maxMemory` is the bytes each replica holds and `maxAge` how long an element is kept from
+when it was stored; choose them for the data, or take them from configs. Loading an element protects it from eviction
+when memory runs out, and does not extend its life, so `maxAge` bounds how stale a value can be. Zero or less disables
+the cache, which then stores nothing. A cache left open when `OnShutdown` returns is taken off the bus and logged.
 
 ```go
 type Service struct {
