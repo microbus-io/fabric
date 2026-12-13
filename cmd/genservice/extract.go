@@ -224,6 +224,10 @@ func parseService(dir string) (*service, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = validateMagicFields(svc, ft)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return svc, nil
 }
@@ -576,6 +580,26 @@ func isSliceLitOf(e ast.Expr, elem func(ast.Expr) bool) bool {
 		}
 	}
 	return true
+}
+
+// validateMagicFields rejects a magic HTTP field of a function or an event that is not tagged json:"-", since it would
+// also be sent among the other arguments.
+func validateMagicFields(svc *service, ft feature) error {
+	if ft.kind != "Function" && ft.kind != "OutboundEvent" {
+		return nil
+	}
+	for _, magic := range []struct{ typ, goName string }{
+		{ft.in, "HTTPRequestBody"},
+		{ft.out, "HTTPResponseBody"},
+		{ft.out, "HTTPStatusCode"},
+	} {
+		for _, x := range svc.fieldsOf(magic.typ) {
+			if x.goName == magic.goName && x.jsonName != "" {
+				return fmt.Errorf("magic field %s of %s must be tagged json:\"-\"", x.goName, ft.name)
+			}
+		}
+	}
+	return nil
 }
 
 // jsonName returns the name encoding/json marshals a field under: the json tag's name, else the Go name. It

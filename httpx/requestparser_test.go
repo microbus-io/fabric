@@ -400,50 +400,6 @@ func TestHttpx_InputPayloadRequestBodyKinds(t *testing.T) {
 	})
 }
 
-func TestHttpx_InputPayloadRequestBodyOnlyInBody(t *testing.T) {
-	t.Parallel()
-
-	type Point struct {
-		X int `json:"x,omitzero"`
-	}
-	type untagged[T any] struct {
-		HTTPRequestBody  T
-		HTTPRequestBodyX string
-		Q                int `json:"q"`
-	}
-	type tagged[T any] struct {
-		HTTPRequestBody  T      `json:"httpRequestBody,omitzero"`
-		HTTPRequestBodyX string `json:"httpRequestBodyX"`
-		Q                int    `json:"q"`
-	}
-	type ignored struct {
-		HTTPRequestBody  []string `json:"-"`
-		HTTPRequestBodyX string
-		Q                int `json:"q"`
-	}
-	for name, in := range map[string]any{
-		"untagged_list":    &untagged[[]string]{[]string{"a", "b"}, "x", 1},
-		"untagged_structs": &untagged[[]Point]{[]Point{{X: 1}}, "x", 1},
-		"untagged_map":     &untagged[map[string]int]{map[string]int{"a": 1}, "x", 1},
-		"untagged_struct":  &untagged[*Point]{&Point{X: 1}, "x", 1},
-		"untagged_string":  &untagged[string]{"a", "x", 1},
-		"tagged_list":      &tagged[[]string]{[]string{"a", "b"}, "x", 1},
-		"tagged_map":       &tagged[map[string]int]{map[string]int{"a": 1}, "x", 1},
-		"tagged_string":    &tagged[string]{"a", "x", 1},
-		"ignored_list":     &ignored{[]string{"a"}, "x", 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert := testarossa.For(t)
-			query, body, err := WriteInputPayload(http.MethodPost, in)
-			if assert.NoError(err) {
-				assert.Equal(2, len(query), query.Encode())
-				assert.Equal("1", query.Get("q"))
-				assert.NotNil(body)
-			}
-		})
-	}
-}
-
 func TestHttpx_InputPayloadPathArguments(t *testing.T) {
 	t.Parallel()
 

@@ -18,7 +18,6 @@ package httpx
 
 import (
 	"encoding/json"
-	"maps"
 	"mime"
 	"net/http"
 	"net/url"
@@ -107,7 +106,7 @@ func MethodWithBody(method string) bool {
 }
 
 // WriteInputPayload determines how to deliver the input payload, via query arguments or the body of the request.
-// It enables the HTTPRequestBody magic argument.
+// It enables the HTTPRequestBody magic argument, which must be tagged json:"-" to stay out of the query.
 func WriteInputPayload(method string, in any) (query url.Values, body any, err error) {
 	if MethodWithBody(method) {
 		bodySource := in
@@ -122,15 +121,6 @@ func WriteInputPayload(method string, in any) (query url.Values, body any, err e
 				if err != nil {
 					return nil, nil, errors.Trace(err)
 				}
-				// A field without a json:"-" tag is encoded with the others
-				sf, _ := v.Type().FieldByName("HTTPRequestBody")
-				name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
-				if name == "" {
-					name = sf.Name
-				}
-				maps.DeleteFunc(query, func(k string, _ []string) bool {
-					return k == name || strings.HasPrefix(k, name+"[")
-				})
 				switch bodySource.(type) {
 				case string, []byte, url.Values, QArgs:
 					// Sent as JSON like any other type, rather than as raw bytes or a form

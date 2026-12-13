@@ -465,6 +465,9 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   the user. The choices are to rename the other declaration, which changes the microservice's API for its callers or
   sinks if it is not an inbound event, or to move this sink to another microservice that fires the event again under
   another name.
+- **"must be tagged json:"-""** on `HTTPRequestBody`, `HTTPResponseBody` or `HTTPStatusCode`: a magic HTTP field without
+  the tag was also sent among the other arguments, in the URL or in the response body. Replace its `json` tag with
+  `json:"-"`, or add it, and keep its other tags, such as `jsonschema_description`. The generated clients need no change.
 - **"must be a positive duration"** or **"must be a duration string literal"**: a `TimeBudget` or `Interval` that
   step 7 missed, or that does not parse. Write it as a duration string.
 - **"Interval field of ... is required"**: a ticker without an `Interval`, which failed with an opaque gofmt error

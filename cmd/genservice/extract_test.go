@@ -668,6 +668,40 @@ func TestParseServiceRejectsUnusableFieldNames(t *testing.T) {
 	assert.NoError(err, "a parameter may be named after a predeclared function")
 }
 
+// TestParseServiceRejectsTaggedMagicFields pins that a magic HTTP field of a function or an event is tagged json:"-", so
+// that it is not also sent among the other arguments. The same name elsewhere is a field like any other.
+func TestParseServiceRejectsTaggedMagicFields(t *testing.T) {
+	assert := testarossa.For(t)
+	parse := func(kind, in, out string) error {
+		body := `var F = define.` + kind + `{Name: "F", Host: Hostname, Method: "POST", Route: "/f", In: FIn{}, Out: FOut{}}` + "\n" +
+			"type FIn struct {\n" + in + "}\ntype FOut struct {\n" + out + "}\n"
+		_, err := parseService(writeDefinition(t, body))
+		return err
+	}
+	const (
+		reqBody = "\tHTTPRequestBody []string"
+		resBody = "\tHTTPResponseBody []string"
+		status  = "\tHTTPStatusCode int"
+		ignored = " `json:\"-\"`\n"
+	)
+	for _, kind := range []string{"Function", "OutboundEvent"} {
+		assert.NoError(parse(kind, reqBody+ignored, resBody+ignored+status+ignored), kind)
+		for _, tag := range []string{"\n", " `json:\"body,omitzero\"`\n", " `json:\",omitzero\"`\n", " `json:\"-,\"`\n", " `jsonschema:\"x\"`\n"} {
+			for _, err := range []error{
+				parse(kind, reqBody+tag, ""),
+				parse(kind, "", resBody+tag),
+				parse(kind, "", status+tag),
+			} {
+				if assert.Error(err, kind+tag) {
+					assert.Contains(err.Error(), `must be tagged json:"-"`, kind+tag)
+				}
+			}
+		}
+	}
+	assert.NoError(parse("Function", "\tHTTPStatusCode int `json:\"httpStatusCode\"`\n", ""))
+	assert.NoError(parse("Task", "", "\tHTTPStatusCode int `json:\"httpStatusCode\"`\n"))
+}
+
 // TestParseServiceRejectsUnusableMetricLabels pins that a metric's label becomes a parameter of its recorder, so it is
 // an identifier that is not a keyword or a name the recorder uses, listed once.
 func TestParseServiceRejectsUnusableMetricLabels(t *testing.T) {

@@ -44,7 +44,8 @@ well-known *string* names that the reflection layer matches against:
 - **`HTTPRequestBody`** on an input struct reroutes body parsing into that field instead of the parent struct, and on
   the outbound side reroutes only that field into the body (other fields go into the query string).
   The client sends it as JSON whatever its type, a `string` or `[]byte` included: the receiver decodes it as JSON, and
-  ignores the `text/plain` that `SetRequestBody` would label raw bytes with.
+  ignores the `text/plain` that `SetRequestBody` would label raw bytes with. Only its `json:"-"` tag keeps it out of the
+  query, which `genservice` requires.
 - **`HTTPResponseBody`** on an output struct reroutes response-body decoding into that field instead of the parent.
 - **`HTTPStatusCode`** on an output struct receives the response status code (read side) or sets the response status
   code (write side) via `Int` semantics, so the field type must be a signed integer; any other type is an error on
