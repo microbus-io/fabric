@@ -299,6 +299,9 @@ func (svc *Service) applyHTTPServers(ctx context.Context) (err error) {
 	return nil
 }
 
+// maxRequestHeaderBytes limits the headers of a request. Go allows 4KB more, and answers a 431 past that.
+const maxRequestHeaderBytes = 32 << 10 // Same for all ingress and egress microservices
+
 // startHTTPServer starts an HTTP server listening on the port of the spec.
 func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *httpListener, err error) {
 	// https://pkg.go.dev/net/http?utm_source=godoc#Server
@@ -308,6 +311,7 @@ func (svc *Service) startHTTPServer(ctx context.Context, spec listenerSpec) (l *
 		ReadHeaderTimeout: spec.readHeaderTimeout,
 		ReadTimeout:       spec.readTimeout,
 		WriteTimeout:      spec.writeTimeout,
+		MaxHeaderBytes:    maxRequestHeaderBytes,
 		ErrorLog:          newHTTPLogger(svc),
 	}
 	if spec.tls {

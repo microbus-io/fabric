@@ -1557,14 +1557,14 @@ func TestHttpegress_LargeResponseHeaders(t *testing.T) { // MARKER: MakeRequest
 			t.Run(url+"_"+strconv.Itoa(body), func(t *testing.T) {
 				assert := testarossa.For(t)
 
-				res, err := client.Get(ctx, url+"?headers=45000&body="+strconv.Itoa(body))
+				res, err := client.Get(ctx, url+"?headers=28000&body="+strconv.Itoa(body))
 				if assert.NoError(err) {
 					received, err := io.ReadAll(res.Body)
 					assert.NoError(err)
 					assert.Len(received, body)
-					assert.Len(res.Header.Get("X-Large-42"), 1000)
+					assert.Len(res.Header.Get("X-Large-26"), 1000)
 				}
-				_, err = client.Get(ctx, url+"?headers=70000&body="+strconv.Itoa(body))
+				_, err = client.Get(ctx, url+"?headers=40000&body="+strconv.Itoa(body))
 				assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
 			})
 		}

@@ -31,9 +31,8 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// maxResponseHeaderBytes limits the headers of a response. It leaves room for the headers that the connector adds, and
-// for longer separators, within the 64KB that the connector sets aside for headers in each message.
-const maxResponseHeaderBytes = 48 << 10
+// maxResponseHeaderBytes limits the headers of a response.
+const maxResponseHeaderBytes = 32 << 10 // Same for all ingress and egress microservices
 
 // newEgressTransport creates the transport of an egress client, which sends each request through the proxy that the
 // proxy config selects for it, if any.

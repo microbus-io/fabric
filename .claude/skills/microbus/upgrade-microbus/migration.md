@@ -205,6 +205,9 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   that used the other spelling gets a `404` ack timeout. The NATS subjects of a route with an underscore in its hostname
   changed, so regenerate the credentials of the microservices that serve or call it with `gencreds`, and upgrade them
   together.
+- **The ingress refuses a request with more than 32 KB of headers**, with a `431`, where it took up to 1 MB. One above
+  about 64 KB already failed over NATS if it had a large body. Tell the user, in case a client sends very large cookies
+  or tokens.
 - **The ingress refuses some URLs that it used to forward.** It answers a `404` for a hostname, the first segment of the
   path, with a character other than a letter, a digit, a hyphen, an underscore or a dot, so an endpoint on a route such
   as `//my$.xml` is no longer reachable from outside. So it does for one that addresses a replica or a locality, such as
@@ -301,7 +304,7 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   its `Host` rather than to the URL. Code that changes the host of `req.URL` after `http.NewRequest` also sets `req.Host`
   to it, or to the empty string. The client also sends the user and password of a URL as basic authentication, where it
   dropped them.
-- **The egress refuses responses that the bus cannot carry**, with a `502`: one with more than 48 KB of headers, and a
+- **The egress refuses responses that the bus cannot carry**, with a `502`: one with more than 32 KB of headers, and a
   `101 Switching Protocols`. Over NATS, both used to time out.
 - **The egress keeps the headers of the bus to itself.** It removes the headers that begin with `Microbus-`,
   `Traceparent` and `Tracestate` from the requests it sends and the responses it returns. A project that passed

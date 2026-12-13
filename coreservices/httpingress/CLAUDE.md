@@ -519,6 +519,14 @@ Three other designs were tried and dropped:
   `Mint` got the connector's default budget of 20s, and the token expired during an upload of more than a few seconds,
   or during the request after it.
 
+### Request headers fit a message
+
+The connector sets aside 64KB of each message for headers, and repeats a request's headers in each of its fragments.
+With Go's default limit of 1MB, a request with a 100KB header and a 2MB body fails to publish over NATS and is answered
+with a `500`, so anyone could set off error logs and forced traces at will. The ingress limits the headers it reads to
+32KB, whatever the transport, and Go answers a `431` past that, before the request reaches the ingress. The other half
+is for what is added after the check: 4KB of slack that Go allows, the actor's token, and the headers of the bus.
+
 ### A declared length goes out only in response to `HEAD`
 
 `ResponseRecorder.Result` keeps a `Content-Length` that a handler set without writing a body, so a microservice's

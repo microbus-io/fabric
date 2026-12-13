@@ -3381,3 +3381,62 @@ func TestHTTPIngress_TLSPortStartedByRetry(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 }
+
+// TestHttpingress_LargeRequestHeaders checks that a request is refused when its headers do not fit the messages of the
+// bus, and that one just below the limit arrives whole, also when its body takes several messages.
+func TestHttpingress_LargeRequestHeaders(t *testing.T) {
+	t.Parallel()
+
+	svc := NewService()
+	svc.SetPorts("22041") // Avoid contention on the default port with parallel tests
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("large.headers").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Echo",
+				func(w http.ResponseWriter, r *http.Request) error {
+					n, err := io.Copy(io.Discard, r.Body)
+					if err != nil {
+						return errors.Trace(err)
+					}
+					fmt.Fprintf(w, "%d %d", len(r.Header.Get("X-Large")), n)
+					return nil
+				},
+				sub.At("POST", "echo"),
+				sub.Web(),
+			)
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	httpClient := http.Client{Timeout: 8 * time.Second}
+	for _, bodySize := range []int{2, 3 << 20} {
+		for headerSize, status := range map[int]int{
+			30 << 10: http.StatusOK,
+			40 << 10: http.StatusRequestHeaderFieldsTooLarge,
+		} {
+			t.Run(fmt.Sprintf("%d_%d", headerSize, bodySize), func(t *testing.T) {
+				assert := testarossa.For(t)
+
+				// The body is sent only once the headers are accepted
+				body := strings.NewReader(strings.Repeat("x", bodySize))
+				req, err := http.NewRequest("POST", "http://localhost:22041/large.headers/echo", body)
+				assert.NoError(err)
+				req.Header.Set("Expect", "100-continue")
+				req.Header.Set("X-Large", strings.Repeat("x", headerSize))
+				res, err := httpClient.Do(req)
+				if !assert.NoError(err) {
+					return
+				}
+				defer res.Body.Close()
+				assert.Equal(status, res.StatusCode)
+				if status == http.StatusOK {
+					received, err := io.ReadAll(res.Body)
+					assert.NoError(err)
+					assert.Equal(fmt.Sprintf("%d %d", headerSize, bodySize), string(received))
+				}
+			})
+		}
+	}
+}

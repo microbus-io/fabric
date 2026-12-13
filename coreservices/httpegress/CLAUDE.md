@@ -77,7 +77,8 @@ another. It also leaves out the user and password of the URL, which the client t
 
 The connector sets aside 64KB of each message for headers, and repeats a response's headers in each of its fragments. A
 response with more would fail to publish over NATS, and its caller would wait out its time budget. The egress limits the
-headers it reads to less than that, over either transport, so that the caller gets a `502` at once. A `101` is refused
+headers it reads to 32KB, over either transport, so that the caller gets a `502` at once. The HTTP ingress has the same
+limit for requests, so headers that came in through one can go out through the other. A `101` is refused
 for the same reason: the bus cannot relay the connection, which would be read until the deadline.
 
 ### Redirects are followed with the body
