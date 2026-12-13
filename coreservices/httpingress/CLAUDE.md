@@ -18,21 +18,31 @@ service's claims transformers), so its claims are not a subset of the bearer's. 
 application policy - the authenticator's mint call and the registered transformers - not something the ingress or the
 framework enforces. The exchange is therefore not a safer mint than a direct `:666` call.
 
-### `resolveInternalURL` lowercases the hostname and checks its characters
+### The internal host is written in one form before the middleware runs
 
-The hostname segment of an external URL is lowercased before publishing because Microbus identities are canonical
-lowercase, but external URLs may arrive with uppercase characters (browsers don't always preserve case in path
-segments). Without normalization, requests for `/MyService/path` would fail to route despite a perfectly valid
-`myservice` subscription on the bus.
+The first segment of an external path is the internal host, which a client can write in several ways:
+`/MyService/path` and `/myservice:443/path` are both the `myservice` microservice, whose identity is in lowercase, and
+browsers do not always preserve case in a path. `ServeHTTP` writes it in lowercase, without an empty port or `:443`
+(`normalizeInternalHost`), before the checks, the span and the middleware see the path. Do not leave it to
+`resolveInternalURL`, at the end of the chain: middleware that a project applies by route, such as a rate limit, would
+then match only the spelling it was written for, and a client would get around it by another
+(`TestHTTPIngress_InternalHostSpellings`). The hosts of `BlockedPaths` and of the prefix of `OnRoutePrefix` are written
+in the same form, so an entry such as `/CSS/Miniweb.css` still matches. A port other than 443 stays in the path, since
+it names another endpoint.
 
-A segment that is not a hostname of letters, digits, hyphens, underscores and dots, with an optional port, is a `404`,
-as a hostname that no microservice has is. So is one with user info. Do not leave these to `Publish`: some fail there
-with an error that has no status, such as `/%7D@x`, whose brace `pub.URL` decodes, or `/%EF%BF%BD/a`, which cannot be
-written as a `Host` over NATS. A client could then cause a `500` at will, and with it a forced trace, a broadcast to
-every microservice (`TestHTTPIngress_InvalidInternalHostname`). The characters are fewer than a route's absolute
-hostname may hold, such as `$` or `~`, and the ingress does not reach an endpoint on such a hostname. The check is not
-`httpx.ValidateHostname`, the rule for a microservice's own hostname, which refuses the `id-` and `loc-` prefixes that
-address a replica or a locality.
+`resolveInternalURL` answers `404` for any host that is not a lowercase name of letters, digits, hyphens, underscores
+and dots, with an optional port, as a hostname that no microservice has is. So are these:
+
+- A host with user info, and names that cannot be published. Some fail in `Publish` with an error that has no status,
+  such as `/%7D@x`, whose brace `pub.URL` decodes, or `/%EF%BF%BD/a`, which cannot be written as a `Host` over NATS. A
+  client could then cause a `500` at will, and with it a forced trace, a broadcast to every microservice
+  (`TestHTTPIngress_InvalidInternalHostname`). The characters are fewer than a route's absolute hostname may hold, such
+  as `$` or `~`, and the ingress does not reach an endpoint on such a hostname.
+- A host with an escape, which the normalization leaves as it is. Do not lowercase it here: a letter such as the Kelvin
+  sign becomes an ASCII one in lowercase, so the host would change after the middleware saw it.
+- A host that starts with `id-`, `loc-` or `ext-`. The connector drops these segments to route a request, so they are
+  more spellings of the hostname after them. They address a replica, a locality, or something inside a microservice, and
+  are for calls between microservices.
 
 ### Encoded braces in an external URL are filled as path arguments
 
@@ -48,8 +58,9 @@ it reaches nothing the client could not reach directly:
 - A `..` filled into a greedy argument adds nothing. The ingress serves through no `ServeMux`, so `net/http` does not
   clean the path, and a plain `..` reaches the microservice too. Routing does not resolve it either: each path segment
   is escaped into the subject, so the request stays on the subscription its path names.
-- `BlockedPaths` matches the external path, which the filling, the host's case and an explicit `:443` all change. It
-  turns away scanners and is not access control.
+- `BlockedPaths` and middleware applied by route match the external path, before the filling, so
+  `/svc.host/%7Bp%7D?p=secret` gets past one on `/svc.host/secret`. Neither is access control, as the godoc of `OnRoute`
+  says.
 
 A query that the filling cannot parse is a 400 rather than a 500, since a 5xx forces a trace
 (`TestHTTPIngress_EncodedBraces`). What the filling does change is the query: in a URL that holds a brace, it is

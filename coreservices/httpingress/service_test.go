@@ -1836,6 +1836,73 @@ func TestHTTPIngress_PanicAnswers500(t *testing.T) {
 	assert.Contains(string(body), "middleware exploded")
 }
 
+// TestHTTPIngress_InternalHostSpellings verifies that a middleware applied to a route sees every request to it, however
+// the client writes the hostname.
+func TestHTTPIngress_InternalHostSpellings(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := "22086"
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port))
+	refuse := func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			return errors.New("guarded", http.StatusForbidden)
+		}
+	}
+	svc.Middleware().InsertAfter(Enter, "Guard", middleware.OnRoutePrefix("/Guarded.example/", refuse))
+	handler := func(w http.ResponseWriter, r *http.Request) error {
+		w.Write([]byte(r.URL.EscapedPath()))
+		return nil
+	}
+	guarded := connector.New("guarded.example")
+	guarded.SetLocality("west.us")
+	guarded.Subscribe("Any", handler, sub.At("GET", "/any/{p...}"), sub.Web())
+	open := connector.New("open.example")
+	open.Subscribe("Any", handler, sub.At("GET", "/any/{p...}"), sub.Web())
+	app := application.New()
+	app.Add(svc, guarded, open)
+	app.RunInTest(t)
+
+	for _, host := range []string{
+		"guarded.example",
+		"Guarded.Example",
+		"guarded.example:443",
+		"guarded.example:",
+		"GUARDED.example:443",
+	} {
+		assert.Equal(http.StatusForbidden, sendTarget(port, "/"+host+"/any/x"), host)
+		assert.Equal(http.StatusForbidden, sendTarget(port, "/"+host+"/any/a%2Fb"), host)
+	}
+	for _, host := range []string{
+		"guarded_example",
+		"guarded.example.",
+		"guarded.example:0443",
+		"u:p@guarded.example",
+		"ext-a.guarded.example",
+		"Ext-a.guarded.example",
+		"loc-us.guarded.example",
+		guarded.ID() + ".guarded.example",
+		"%47uarded.example",
+	} {
+		assert.Equal(http.StatusNotFound, sendTarget(port, "/"+host+"/any/x"), host)
+		assert.Equal(http.StatusNotFound, sendTarget(port, "/"+host+"/any/a%2Fb"), host)
+	}
+
+	// The rest of the path is left as the client wrote it
+	res, err := http.Get("http://127.0.0.1:" + port + "/Open.Example:443/any/A%2FB:443/")
+	if assert.NoError(err) {
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		assert.Equal("/any/A%2FB:443/", string(body))
+	}
+
+	// A blocked path is blocked whatever the case of its first segment
+	assert.True(svc.isPathBlocked(utils.NormalizeExternalPath("/Autodiscover/Autodiscover.xml")))
+	assert.True(svc.isPathBlocked(utils.NormalizeExternalPath("/AUTODISCOVER/Autodiscover.xml")))
+}
+
 // TestHTTPIngress_InvalidStatusCode verifies that a status that a final response cannot have is answered with a 500,
 // whether it was written or returned with an error.
 func TestHTTPIngress_InvalidStatusCode(t *testing.T) {

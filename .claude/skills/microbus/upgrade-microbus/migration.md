@@ -785,6 +785,12 @@ For each match, by what it is:
   BlockedPaths -> ...`), and `XForwarded` now deletes the forwarding headers. A middleware anchored to either now runs
   before `Hosts` and CORS, and after `XForwarded` it sees no forwarding headers. Ask the user where it belongs, and
   anchor it to another name if needed, such as `Enter` or `CORS`.
+- **Middleware applied by route** with `OnRoute` or `OnRouteRegex`, or that reads `r.URL.Path` itself: the first segment
+  of the path, the internal host, is now always in lowercase and without `:443`, as in `/my.example/path`. Write the
+  host in the predicate or the regular expression in that form, or it no longer matches. `OnRoutePrefix` and the
+  `BlockedPaths` config do so themselves.
+- **A URL of the ingress that addresses a replica or a locality,** such as `/id-<id>.my.example/path` or
+  `/loc-us.my.example/path`, is now a `404`. The two prefixes are for calls between microservices.
 - **`middleware.Cors(...)`** with a custom callback fails to compile: the callback returns a third value, whether to
   refuse. Return `true` for it where the callback returned an empty value to refuse, and `false` elsewhere. An empty
   value with `false` now passes the request on with no CORS headers.

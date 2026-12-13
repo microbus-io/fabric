@@ -518,6 +518,7 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.URL.Path, "/") {
 		r.URL.Path = "/" + r.URL.Path
 	}
+	normalizeInternalHost(r.URL)
 	r.Method = strings.ToUpper(r.Method)
 
 	// Normalize method and port
@@ -627,6 +628,20 @@ func (svc *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"feature", "ingress",
 		"error", errLabel,
 	)
+}
+
+// normalizeInternalHost writes the internal host in the path of an external URL in one form, so that the middleware
+// sees the same path however the client wrote the host. A host with an escape is left as it is, for resolveInternalURL
+// to refuse.
+func normalizeInternalHost(externalURL *url.URL) {
+	if externalURL.RawPath != "" {
+		host, _, _ := strings.Cut(strings.TrimPrefix(externalURL.RawPath, "/"), "/")
+		if strings.Contains(host, "%") {
+			return
+		}
+		externalURL.RawPath = utils.NormalizeExternalPath(externalURL.RawPath)
+	}
+	externalURL.Path = utils.NormalizeExternalPath(externalURL.Path)
 }
 
 // listenerPort returns the port of the listener the request arrived on, or 0 if it is not known.
@@ -806,8 +821,9 @@ func (svc *Service) isInternalPortAllowed(port int) bool {
 	return loadSet(&svc.allowedInternalPorts)[port]
 }
 
-// resolveInternalURL extracts the internal NATS URL from the external URL. A first segment that is not a hostname, with
-// an optional port, is a 404.
+// resolveInternalURL extracts the internal NATS URL from the external URL. A first segment that is not a lowercase
+// hostname, with an optional port, is a 404, and so is a hostname with a prefix that addresses a replica (id-), a
+// locality (loc-) or something inside a microservice (ext-), which only microservices may use.
 func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 	externalURI := externalURL.RequestURI()
 	if !strings.HasPrefix(externalURI, "/") {
@@ -821,10 +837,14 @@ func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 	if err != nil {
 		return nil, errors.New("", http.StatusNotFound)
 	}
-	internalURL.Host = strings.ToLower(internalURL.Host)
 	hostname, _, _ := strings.Cut(internalURL.Host, ":")
 	if internalURL.User != nil || !validHostname(hostname) {
 		return nil, errors.New("", http.StatusNotFound)
+	}
+	for _, reserved := range []string{"id-", "loc-", "ext-"} {
+		if strings.HasPrefix(hostname, reserved) {
+			return nil, errors.New("", http.StatusNotFound)
+		}
 	}
 	return internalURL, nil
 }
@@ -871,7 +891,7 @@ func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // 
 	for _, path := range strings.Split(value, "\n") {
 		path = strings.TrimSpace(path)
 		if path != "" {
-			newPaths[path] = true
+			newPaths[utils.NormalizeExternalPath(path)] = true
 		}
 	}
 	svc.blockedPaths.Store(&newPaths)

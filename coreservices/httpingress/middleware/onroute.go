@@ -22,9 +22,18 @@ import (
 	"strings"
 
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
-// OnRoute returns a middleware that applies the conditional middleware only for URL paths that match the predicate.
+/*
+OnRoute returns a middleware that applies the conditional middleware only for URL paths that match the predicate.
+The path of a request starts with the internal hostname, in lowercase and without the default port, such as
+/my.example/path, however the client wrote it.
+
+Do not rely on a match for access control. A client can reach some endpoints by more than one path: an endpoint on port
+:0 also by naming another port that the ingress allows, such as /my.example:8443/path, and any endpoint by a path with
+a segment in braces that its query fills, such as /my.example/%7Bp%7D?p=path. Protect an endpoint with requiredClaims.
+*/
 func OnRoute(applyToPath func(path string) bool, conditional Middleware) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		nextOnRoute := conditional(next)
@@ -40,6 +49,7 @@ func OnRoute(applyToPath func(path string) bool, conditional Middleware) Middlew
 
 /*
 OnRoutePrefix returns a middleware that applies the conditional middleware only for URL paths that start with the prefix.
+As with [OnRoute], do not rely on a match for access control.
 
 	httpIngress.Middleware().Append(middleware.OnRoutePrefix("/images/", middleware.CacheControl("private")))
 */
@@ -47,12 +57,14 @@ func OnRoutePrefix(pathPrefix string, conditional Middleware) Middleware {
 	if !strings.HasPrefix(pathPrefix, "/") {
 		pathPrefix = "/" + pathPrefix
 	}
+	pathPrefix = utils.NormalizeExternalPath(pathPrefix)
 	return OnRoute(func(path string) bool {
 		return strings.HasPrefix(path, pathPrefix)
 	}, conditional)
 }
 
 // OnRouteRegex returns a middleware that applies the conditional middleware only for URL paths that match the regexp.
+// As with [OnRoute], do not rely on a match for access control.
 func OnRouteRegex(re *regexp.Regexp, conditional Middleware) Middleware {
 	return OnRoute(func(path string) bool {
 		return re.MatchString(path)
