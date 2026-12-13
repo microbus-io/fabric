@@ -138,7 +138,7 @@ func (svc *Service) updateServers() (err error) {
 			wanted = append(wanted, serverSettings{
 				entry:         entry,
 				maxClients:    max(1, svc.MaxClients()/len(entries)),
-				maxSize:       int64(svc.MaxSize()) << 20,
+				maxSize:       int64(min(svc.MaxSize(), svc.MemoryLimit())) << 20,
 				maxLineLength: svc.MaxLineLength() << 10,
 				workers:       svc.workers,
 			})
@@ -388,6 +388,18 @@ OnChangedWorkers is called when the Workers config property changes.
 Workers controls how many messages are processed at once, across all ports. Defaults to 8.
 */
 func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
+	err = svc.applyConfigs(ctx)
+	return errors.Trace(err)
+}
+
+/*
+OnChangedMemoryLimit is called when the MemoryLimit config property changes.
+
+MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
+in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
+is accepted, whatever the MaxSize. Defaults to 256 megabytes.
+*/
+func (svc *Service) OnChangedMemoryLimit(ctx context.Context) (err error) { // MARKER: MemoryLimit
 	err = svc.applyConfigs(ctx)
 	return errors.Trace(err)
 }

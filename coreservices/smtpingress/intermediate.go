@@ -47,6 +47,7 @@ type ToDo interface {
 	OnChangedMaxSize(ctx context.Context) (err error)       // MARKER: MaxSize
 	OnChangedMaxClients(ctx context.Context) (err error)    // MARKER: MaxClients
 	OnChangedWorkers(ctx context.Context) (err error)       // MARKER: Workers
+	OnChangedMemoryLimit(ctx context.Context) (err error)   // MARKER: MemoryLimit
 	OnChangedMaxLineLength(ctx context.Context) (err error) // MARKER: MaxLineLength
 }
 
@@ -130,9 +131,11 @@ down and at least one per port. Defaults to 128.`),
 	svc.DefineConfig( // MARKER: MemoryLimit
 		smtpingressapi.MemoryLimit.Name,
 		cfg.Description(`MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.`),
+in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
+is accepted, whatever the MaxSize. Defaults to 256 megabytes.`),
 		cfg.DefaultValue(smtpingressapi.MemoryLimit.Default),
 		cfg.Validation(smtpingressapi.MemoryLimit.Validation),
+		cfg.OnChanged(svc.OnChangedMemoryLimit),
 	)
 	svc.DefineConfig( // MARKER: MaxHeaderSize
 		smtpingressapi.MaxHeaderSize.Name,
@@ -265,7 +268,8 @@ func (svc *Intermediate) SetWorkers(value int) (err error) { // MARKER: Workers
 }
 
 // MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-// in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
+// in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
+// is accepted, whatever the MaxSize. Defaults to 256 megabytes.
 func (svc *Intermediate) MemoryLimit() (value int) { // MARKER: MemoryLimit
 	_val := svc.Config(smtpingressapi.MemoryLimit.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

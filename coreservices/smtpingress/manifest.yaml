@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-13T18:55:05Z"
+  modifiedAt: "2026-12-13T19:07:41Z"
 
 configs:
   Ports:
@@ -62,9 +62,11 @@ configs:
     signature: MemoryLimit() (value int)
     description: |-
       MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-      in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
+      in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
+      is accepted, whatever the MaxSize. Defaults to 256 megabytes.
     validation: int [1,]
     default: "256"
+    callback: true
   MaxHeaderSize:
     signature: MaxHeaderSize() (value int)
     description: |-

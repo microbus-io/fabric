@@ -1035,7 +1035,7 @@ func TestSMTPIngress_OnIncomingEmail(t *testing.T) { // MARKER: OnIncomingEmail
 	})
 }
 
-func TestSMTPIngress_MemoryLimit(t *testing.T) { // MARKER: MemoryLimit
+func TestSMTPIngress_OnChangedMemoryLimit(t *testing.T) { // MARKER: MemoryLimit
 	t.Parallel()
 	ctx := t.Context()
 	_ = ctx
@@ -1066,43 +1066,77 @@ func TestSMTPIngress_MemoryLimit(t *testing.T) { // MARKER: MemoryLimit
 		})
 	*/
 
-	t.Run("message_over_the_memory_is_deferred", func(t *testing.T) {
+	replyCode := func(err error) int {
+		var reply *textproto.Error
+		if errors.As(err, &reply) {
+			return reply.Code
+		}
+		return 0
+	}
+	declare := func(size int) error {
+		conn, err := textproto.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		conn.ReadResponse(220)
+		conn.PrintfLine("EHLO localhost")
+		conn.ReadResponse(250)
+		conn.PrintfLine("MAIL FROM:<sender@example.com> SIZE=%d", size)
+		_, _, err = conn.ReadResponse(250)
+		return err
+	}
+	send := func(size int) error {
+		const header = "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Large\r\n\r\n"
+		body := strings.Repeat("0123456789\r\n", (size-len(header))/12)
+		return smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
+			"sender@example.com", []string{"rcpt@example.com"}, []byte(header+body))
+	}
+
+	t.Run("message_over_the_whole_memory_is_refused", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		large := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Large\r\n\r\n" +
-			strings.Repeat("0123456789\r\n", 120000)
-		err := smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil,
-			"sender@example.com", []string{"rcpt@example.com"}, []byte(large))
-		var reply *textproto.Error
-		if assert.True(errors.As(err, &reply), err) {
-			assert.Equal(452, reply.Code)
-		}
+		assert.Equal(552, replyCode(send(3<<19)))
+		assert.Equal(552, replyCode(declare(3<<19)))
+		assert.Equal(552, replyCode(declare(1<<20+1)))
+		assert.NoError(declare(1 << 20))
 
-		// The memory is released, so a small message fits
-		assert.NoError(sendMail(port, "Small"))
+		client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(port))
+		if assert.NoError(err) {
+			defer client.Close()
+			_, size := client.Extension("SIZE")
+			assert.Equal(strconv.Itoa(1<<20+1), size)
+		}
 	})
 
-	t.Run("declared_size_over_the_memory_is_deferred", func(t *testing.T) {
+	t.Run("message_over_the_memory_left_is_deferred", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		c, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(port))
-		if !assert.NoError(err) {
-			return
-		}
-		defer c.Close()
-		err = c.Hello("localhost")
+		// Another message holds over half of the memory
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		const held = 600 << 10
+		conn.PrintfLine("BDAT %d", held)
+		conn.W.WriteString(strings.Repeat("x", held))
+		conn.W.Flush()
+		_, _, err := conn.ReadResponse(250)
 		assert.NoError(err)
-		id, err := c.Text.Cmd("MAIL FROM:<sender@example.com> SIZE=%d", 2<<20)
-		if !assert.NoError(err) {
-			return
+
+		assert.Equal(452, replyCode(send(600<<10)))
+		assert.Equal(452, replyCode(declare(600<<10)))
+		assert.NoError(sendMail(port, "Small"))
+
+		// The memory is released with it
+		conn.PrintfLine("RSET")
+		_, _, err = conn.ReadResponse(250)
+		assert.NoError(err)
+		for range 100 {
+			if svc.memUsed.Load() == 0 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
-		c.Text.StartResponse(id)
-		_, _, err = c.Text.ReadResponse(250)
-		c.Text.EndResponse(id)
-		var reply *textproto.Error
-		if assert.True(errors.As(err, &reply), err) {
-			assert.Equal(452, reply.Code)
-		}
+		assert.NoError(send(600 << 10))
 	})
 
 	t.Run("invalid_limit_is_rejected", func(t *testing.T) {
@@ -1213,6 +1247,112 @@ func TestSMTPIngress_MessageStructure(t *testing.T) { // MARKER: MaxHeaderSize M
 		assert.Error(svc.SetMaxParts(0))
 		assert.Error(svc.SetMaxNesting(0))
 		assert.Error(svc.SetMaxNesting(1001))
+	})
+}
+
+func TestSMTPIngress_EmailAsDelivered(t *testing.T) { // MARKER: OnIncomingEmail
+	t.Parallel()
+
+	port := 21032
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	received := make(chan *smtpingressapi.Email, 1)
+	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			received <- email
+			return nil
+		},
+	)
+	if testarossa.NoError(t, err) {
+		defer unsub()
+	}
+	deliver := func(t *testing.T, rcpt string, msg string) *smtpingressapi.Email {
+		t.Helper()
+		client, err := smtp.Dial("127.0.0.1:" + strconv.Itoa(port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		for _, step := range []func() error{
+			func() error { return client.Mail("sender@example.com") },
+			func() error { return client.Rcpt(rcpt) },
+			func() error {
+				w, err := client.Data()
+				if err != nil {
+					return err
+				}
+				w.Write([]byte(msg))
+				return w.Close()
+			},
+		} {
+			err = step()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return <-received
+	}
+	const header = "From: sender@example.com\r\nTo: rcpt@example.com\r\n"
+
+	t.Run("text_has_no_trailing_line_end", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, body := range []string{"one\r\ntwo", "one\r\ntwo\r\n", "one\r\ntwo\r\n\r\n\r\n"} {
+			assert.Equal("one\ntwo", deliver(t, "rcpt@example.com", header+"\r\n"+body).Text)
+			assert.Equal("one\ntwo", deliver(t, "rcpt@example.com", header+"Content-Type: text/html\r\n\r\n"+body).HTML)
+			assert.Equal("one\ntwo", deliver(t, "rcpt@example.com", header+"Content-Type: text/enriched\r\n\r\n"+body).EnrichedText)
+		}
+		assert.Equal("", deliver(t, "rcpt@example.com", header+"\r\n\r\n\r\n").Text)
+	})
+
+	t.Run("date_that_json_cannot_encode", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, date := range []string{"Mon, 2 Jan 2006 15:04:05 +2400", "Fri, 31 Dec 9999 23:59:59 -2400"} {
+			email := deliver(t, "rcpt@example.com", "Date: "+date+"\r\nResent-Date: "+date+"\r\n"+header+"\r\nHello\r\n")
+			assert.True(email.Headers.Date.IsZero())
+			assert.True(email.Headers.ResentDate.IsZero())
+			assert.Equal("Hello", email.Text)
+		}
+		email := deliver(t, "rcpt@example.com", "Date: Mon, 2 Jan 2006 15:04:05 +0200\r\n"+header+"\r\nHello\r\n")
+		assert.Equal("2006-01-02T15:04:05+02:00", email.Headers.Date.Format(time.RFC3339))
+	})
+
+	t.Run("recipient_in_delivery_headers", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		host, _ := os.Hostname()
+		for _, tc := range []struct{ rcpt, local, domain string }{
+			{"first.last+tag@example.org", "first.last+tag", "example.org"},
+			{`"sales@east"@example.org`, `"sales@east"`, "example.org"},
+			{`"a \" b"@example.org`, `"a \" b"`, "example.org"},
+			{`"plain"@example.org`, "plain", "example.org"},
+			{"postmaster", "postmaster", host},
+		} {
+			email := deliver(t, tc.rcpt, header+"\r\nHello\r\n")
+			assert.Equal([]string{tc.local + "@" + host}, email.Headers.ExtraHeaders["Delivered-To"], tc.rcpt)
+			if assert.Len(email.Headers.ExtraHeaders["Received"], 1) {
+				assert.Contains(email.Headers.ExtraHeaders["Received"][0], "by "+tc.domain+" with ESMTP;")
+			}
+		}
+	})
+
+	t.Run("recipient_with_control_character_is_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		conn.PrintfLine("RCPT TO:<\"a\rX: 1\"@example.org>")
+		_, _, err := conn.ReadResponse(501)
+		assert.NoError(err)
+		conn.PrintfLine("RCPT TO:<rcpt@example.org>")
+		_, _, err = conn.ReadResponse(250)
+		assert.NoError(err)
 	})
 }
 

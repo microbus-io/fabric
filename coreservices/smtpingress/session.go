@@ -21,8 +21,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/emersion/go-smtp"
 	"github.com/go-letters/letters"
@@ -38,6 +40,11 @@ var (
 		Code:         554,
 		EnhancedCode: smtp.EnhancedCode{5, 6, 0},
 		Message:      "Error: message could not be parsed",
+	}
+	replyBadRecipient = &smtp.SMTPError{
+		Code:         501,
+		EnhancedCode: smtp.EnhancedCode{5, 1, 3},
+		Message:      "Error: malformed recipient address",
 	}
 	replyTemporaryFailure = &smtp.SMTPError{
 		Code:         451,
@@ -74,10 +81,11 @@ func (svc *Service) reserveMemory(n int64, limit int64) bool {
 }
 
 // budgetReader reserves the bytes it reads from the memory for the messages being received, and fails with a 452 once
-// they do not fit.
+// they do not fit, or with a 552 once they exceed the size limit, which no retry can change.
 type budgetReader struct {
 	r        io.Reader
 	svc      *Service
+	maxSize  int64
 	limit    int64
 	reserved int64
 }
@@ -86,6 +94,9 @@ type budgetReader struct {
 func (br *budgetReader) Read(p []byte) (n int, err error) {
 	n, err = br.r.Read(p)
 	if n > 0 {
+		if br.reserved+int64(n) > br.maxSize {
+			return 0, smtp.ErrDataTooLarge
+		}
 		if !br.svc.reserveMemory(int64(n), br.limit) {
 			return 0, replyInsufficientStorage
 		}
@@ -137,7 +148,7 @@ func (s *session) Logout() error {
 
 // Mail implements smtp.Session.
 func (s *session) Mail(from string, opts *smtp.MailOptions) error {
-	if s.backend.maxSize == 0 {
+	if s.backend.maxSize == 0 || opts != nil && opts.Size > s.backend.maxSize {
 		return smtp.ErrDataTooLarge
 	}
 	svc := s.backend.svc
@@ -151,6 +162,9 @@ func (s *session) Mail(from string, opts *smtp.MailOptions) error {
 
 // Rcpt implements smtp.Session.
 func (s *session) Rcpt(to string, opts *smtp.RcptOptions) error {
+	if strings.ContainsFunc(to, unicode.IsControl) {
+		return replyBadRecipient
+	}
 	s.rcptTo = append(s.rcptTo, to)
 	return nil
 }
@@ -159,9 +173,10 @@ func (s *session) Rcpt(to string, opts *smtp.RcptOptions) error {
 func (s *session) Data(r io.Reader) error {
 	svc := s.backend.svc
 	br := &budgetReader{
-		r:     r,
-		svc:   svc,
-		limit: int64(svc.MemoryLimit()) << 20,
+		r:       r,
+		svc:     svc,
+		maxSize: s.backend.maxSize,
+		limit:   int64(svc.MemoryLimit()) << 20,
 	}
 	defer func() { svc.memUsed.Add(-br.reserved) }()
 	timer := time.AfterFunc(svc.ReadTimeout(), func() {
@@ -186,9 +201,6 @@ func (s *session) Data(r io.Reader) error {
 			return smtpErr
 		}
 		return replyTemporaryFailure
-	}
-	if int64(len(data)) > s.backend.maxSize {
-		return smtp.ErrDataTooLarge
 	}
 
 	// Limit the messages processed at once
@@ -243,20 +255,42 @@ func (s *session) deliveryHeader() string {
 	if len(s.rcptTo) == 0 {
 		return ""
 	}
-	user, toHost, ok := strings.Cut(s.rcptTo[0], "@")
-	if !ok || toHost == "" {
-		toHost = s.backend.domain
+	// The SMTP server removes the quotes of a local part, which may hold an @
+	user, toHost := s.rcptTo[0], s.backend.domain
+	at := strings.LastIndex(user, "@")
+	if at >= 0 {
+		user, toHost = user[:at], user[at+1:]
 	}
+	deliveredTo := mail.Address{Address: user + "@" + s.backend.domain} // Quotes the local part if needed
 	protocol := "ESMTP"
 	if s.tls {
 		protocol = "ESMTPS"
 	}
 	var b strings.Builder
-	b.WriteString("Delivered-To: " + strings.TrimSpace(user) + "@" + s.backend.domain + "\r\n")
+	b.WriteString("Delivered-To: " + strings.Trim(deliveredTo.String(), "<>") + "\r\n")
 	b.WriteString("Received: from " + s.remoteIP + " ([" + s.remoteIP + "])\r\n")
 	b.WriteString("\tby " + toHost + " with " + protocol + ";\r\n")
 	b.WriteString("\t" + time.Now().Format(time.RFC1123Z) + "\r\n")
 	return b.String()
+}
+
+// normalizeEmail corrects what the parser leaves in an email that its sinks should not see.
+func normalizeEmail(email *letters.Email) {
+	// The parser trims the last \n of a text but not the \r before it, which keeps any blank lines before it too
+	for _, text := range []*string{&email.Text, &email.EnrichedText, &email.HTML} {
+		trimmed, ok := strings.CutSuffix(*text, "\r")
+		if ok {
+			*text = strings.TrimRight(trimmed, "\n ")
+		}
+	}
+	// A date that JSON cannot encode, such as one with an offset of +2400, would keep the email from its sinks. It is
+	// left zero, as the parser leaves one that it cannot parse
+	for _, date := range []*time.Time{&email.Headers.Date, &email.Headers.ResentDate} {
+		_, err := date.MarshalJSON()
+		if err != nil {
+			*date = time.Time{}
+		}
+	}
 }
 
 // processMessage parses the message and fires OnIncomingEmail. A message that exceeds the limits on its structure, or
@@ -278,6 +312,7 @@ func (svc *Service) processMessage(ctx context.Context, port string, deliveryHea
 	if err != nil {
 		err = errors.Trace(err, http.StatusBadRequest)
 	} else {
+		normalizeEmail(&parsed)
 		subject = parsed.Headers.Subject
 		svc.LogInfo(
 			ctx,

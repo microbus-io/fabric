@@ -123,7 +123,7 @@ to those the configs call for, and leaves a server whose settings are the same. 
 depends on it: the connector repeats it within minutes for as long as the port fails, and would otherwise disconnect the
 healthy ports each time (`TestSMTPIngress_FailedPortLeavesOthers`). A change to `Ports` that changes how many there are
 does replace every server, unless each port's share of `MaxClients` stays the same. Configs that are not settings of a
-server, such as `MemoryLimit`, are read for each message and need no callback.
+server, such as `MaxParts`, are read for each message and need no callback.
 
 The messages being processed run on when their server is stopped. The worker slots and the count of the memory held
 therefore belong to the `Service`, and outlive the servers, or each change would allow `Workers` more messages at once.
@@ -156,12 +156,16 @@ ingress. Once `Server.Shutdown` has begun, `Server.Close` does not close connect
 ### `MaxSize` is the limit, including 0
 
 `MaxSize` is the largest message accepted, in megabytes, and its default is 10. A message of exactly that size is
-accepted, and a larger one is refused with go-smtp's `552 5.3.4` as it streams in. go-smtp refuses a message of
-exactly its `MaxMessageBytes`: once the allowance is used up, its next read fails before it looks for the end of the
-data. The server is therefore given one byte more than `MaxSize`, so `SIZE` is advertised one byte high. That also
-keeps a `MaxSize` of 0 from reaching go-smtp as 0, which it reads as no limit; the session enforces 0 itself, by
-refusing `MAIL FROM` with the same `552`, before any data is read. go-smtp checks a `BDAT` transfer against its own
-limit only, the one byte higher, so the session also refuses data longer than `MaxSize` with the same `552`.
+accepted, and a larger one is refused with go-smtp's `552 5.3.4` as it streams in. go-smtp refuses a message of exactly
+its `MaxMessageBytes`: once the allowance is used up, its next read fails before it looks for the end of the data. The
+server is therefore given one byte more than `MaxSize`, so `SIZE` is advertised one byte high. That also keeps a
+`MaxSize` of 0 from reaching go-smtp as 0, which it reads as no limit; the session enforces 0 itself, by refusing `MAIL
+FROM` with the same `552`, before any data is read. go-smtp checks a `BDAT` transfer against its own limit only, the one
+byte higher, so the session also refuses data longer than `MaxSize` with the same `552`.
+
+A `MemoryLimit` below `MaxSize` takes its place, since a message larger than all of the memory can never fit: it gets
+the `552` and the smaller `SIZE` is advertised, rather than a `452` that has its sender retry for days. The `452` is for
+a message that the others being received leave no room for.
 
 ### The message gets the headers of its delivery
 
@@ -170,6 +174,10 @@ that accepts a message. `Delivered-To` is the user of the first recipient at the
 the client's address, the first recipient's domain, the protocol and the time. It carries no `id`, and the protocol is
 `ESMTP`, or `ESMTPS` over TLS, even for a client that greeted with `HELO`, since go-smtp does not tell the session which
 greeting it got. The log and span record neither header, nor any other.
+
+go-smtp removes the quotes of a recipient's local part, so `"sales@east"@example.org` reaches the session with two `@`.
+`deliveryHeader` splits it at the last one, and quotes the local part again, or a handler would read another address in
+`Delivered-To`. `Rcpt` refuses a recipient with a control character, which go-smtp accepts within the quotes.
 
 go-smtp advertises `CHUNKING` and accepts `BDAT`, and it cannot be turned off. The session
 sees the same data either way, and the size limit applies to both. go-smtp does not check that a chunk arrived whole:
@@ -184,6 +192,15 @@ within the last chunk: the TLS stream ends without a failed read underneath. Tha
 chooses to close its own session in order, it can shorten only its own message, which it could have sent short anyway,
 and a network failure or a crashed client still fails the raw read. Closing it would take go-smtp checking that a
 chunk arrived whole, which is a fix for go-smtp itself.
+
+### What the parser leaves is corrected before the handlers see it
+
+`normalizeEmail` corrects two things that `letters` gets wrong. It trims the last `\n` of a body before it turns CRLF
+into LF, so a message with CRLF line ends, as go-smtp passes them on, would reach the handlers with a stray `\r` at the
+end of its text. And it accepts a `Date` that JSON cannot encode, such as one with an offset of `+2400`, with which
+`OnIncomingEmail` fails before it reaches any handler. That would count as a failure of a handler, so any client could
+set off the retry, the error in the log and the forced trace. Such a date is left zero, as `letters` leaves one it
+cannot parse (`TestSMTPIngress_EmailAsDelivered`).
 
 ### Certificates come from `httpx.CertStore`
 

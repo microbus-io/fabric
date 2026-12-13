@@ -33,7 +33,7 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 191
+const Version = 192
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
@@ -90,13 +90,15 @@ var Workers = define.Config{ // MARKER: Workers
 
 /*
 MemoryLimit is the memory capacity used to hold the messages being received, in megabytes. A message that does not fit
-in what remains of it is refused with a transient 452, which its sender retries later. Defaults to 256 megabytes.
+in what remains of it is refused with a transient 452, which its sender retries later. No message larger than all of it
+is accepted, whatever the MaxSize. Defaults to 256 megabytes.
 */
 var MemoryLimit = define.Config{ // MARKER: MemoryLimit
 	Name:       "MemoryLimit",
 	Value:      int(0),
 	Default:    "256",
 	Validation: "int [1,]",
+	Callback:   true,
 }
 
 /*
