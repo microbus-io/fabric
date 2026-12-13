@@ -83,6 +83,9 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 // routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
 // localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
 // connects to every other destination, and is responsible for enforcing the policy on them.
+//
+// The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
+// Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
 func (_c Client) MakeRequest(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: MakeRequest
 	return _c.svc.Request(
 		ctx,
@@ -103,6 +106,9 @@ func (_c Client) MakeRequest(ctx context.Context, relativeURL string, body any) 
 // routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
 // localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
 // connects to every other destination, and is responsible for enforcing the policy on them.
+//
+// The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
+// Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
 func (_c MulticastClient) MakeRequest(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: MakeRequest
 	return _c.svc.Publish(
 		ctx,

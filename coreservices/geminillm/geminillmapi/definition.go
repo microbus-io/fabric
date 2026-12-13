@@ -32,7 +32,7 @@ const Hostname = "gemini.llm.core"
 const Name = "GeminiLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Gemini LLM provider microservice implements the Turn endpoint for the Google Gemini API.`

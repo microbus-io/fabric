@@ -90,7 +90,10 @@ In PROD and LAB deployments, a request to a non-public destination is refused wi
 link-local (including the cloud metadata endpoint) and other non-public addresses. A request that the environment
 routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
 localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
-connects to every other destination, and is responsible for enforcing the policy on them.`),
+connects to every other destination, and is responsible for enforcing the policy on them.
+
+The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
+Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: ResponseMemoryLimit

@@ -49,7 +49,8 @@ token carry named string types, which their getters return and their setters tak
 files as the configurator does (29). A config file's `Name: ""` sets an empty value rather than removing the entry, and
 a validation rule may be prefixed with `optional` (30). A few smaller changes to the API need an edit where a project
 uses them (31), and an api package without a microservice beside it is no longer generated on its own (32). In tests, an
-`Executor` runs a workflow without a workflow runner (33).
+`Executor` runs a workflow without a workflow runner (33). A microservice that the `import-openapi-microservice` skill
+generated passed the cookies of its callers to the remote API (34).
 
 ### Before Step 1: Check for Uncommitted Changes
 
@@ -187,9 +188,9 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   fetch its config from it (step 31 fixes the calls of its removed client methods). A microservice that finds no
   configurator now fails its startup with a `503`, `no response from configurator`.
 - **The egress guard** in PROD and LAB also refuses `100.64.0.0/10` (carrier-grade NAT, and Tailscale addresses),
-  reserved ranges, and IPv6 addresses that embed a refused IPv4 address. With `HTTP_PROXY` or `HTTPS_PROXY` set, a
-  request through the proxy is checked by the host in its URL and the proxy must enforce the rest, and the egress
-  fails to start if the setting cannot be parsed.
+  `168.63.129.16` (Azure's platform endpoint), reserved ranges, and IPv6 addresses that embed a refused IPv4 address.
+  With `HTTP_PROXY` or `HTTPS_PROXY` set, a request through the proxy is checked by the host in its URL and the proxy
+  must enforce the rest, and the egress fails to start if the setting cannot be parsed.
 - **TESTING tokens.** A test that calls with `pub.Actor` claims whose `exp` is in the past, or whose `exp` or `nbf` is
   not a number, now gets a 401.
 - **Error statuses.** An error that wraps a `TracedError`, for example through `fmt.Errorf("...: %w", err)`, now
@@ -287,6 +288,20 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   bodies of the responses the egress relays at once, as `RequestMemoryLimit` does the ingress's requests: together they
   may take half of it. A response that does not fit, counted decoded when it is compressed, fails with a `502`. A
   deployment that relays very large responses raises it.
+- **A failed request through the egress is a `502`.** A destination that cannot be resolved or connected to, or that
+  sends no valid response, used to fail with a `500`. An unsupported URL scheme is a `400`. In LAB and PROD,
+  the error names only the hostname of the URL, where it quoted all of it, with any key in its query, and the egress's
+  trace span leaves out the path, in case a dashboard groups by it. Code that tells such failures apart by the status or
+  the message needs to change.
+- **The egress client refuses a request whose `Host` is not that of its URL**, with a `400`. The request used to go to
+  its `Host` rather than to the URL. Code that changes the host of `req.URL` after `http.NewRequest` also sets `req.Host`
+  to it, or to the empty string. The client also sends the user and password of a URL as basic authentication, where it
+  dropped them.
+- **The egress refuses responses that the bus cannot carry**, with a `502`: one with more than 48 KB of headers, and a
+  `101 Switching Protocols`. Over NATS, both used to time out.
+- **The egress keeps the headers of the bus to itself.** It removes the headers that begin with `Microbus-`,
+  `Traceparent` and `Tracestate` from the requests it sends and the responses it returns. A project that passed
+  `Traceparent` to a system of its own, to continue its traces there, can no longer do so.
 - **A task refuses state of the wrong type.** A task whose input does not decode from the flow's state, such as the text
   `"abc"` in the state for an `int` input, now fails with a `400`, which fails the flow or takes the task's `onError`
   transition. It used to run with a zero value for that input. The mock of a workflow does the same. Fix the caller or
@@ -1317,3 +1332,39 @@ If nothing prints, there is nothing to do. At each match:
   workflow, and now apply, so remove any that a test set there to no effect.
 - **A `WorkflowRunner` of the project's own**, such as a fake: mock the foreman with `foreman.NewMock()` and its
   `MockRun`, or the workflow with the `Mock<Workflow>` method of its microservice's mock.
+
+### 34. Keep Callers' Credentials From Remote APIs (Grep-Guided)
+
+The `import-openapi-microservice` skill generated a `makeWebRequest` that copied every header of the incoming request to
+the request for the remote API. The remote API got the cookies of the application's users, and their access token. The
+egress now removes the access token, but it cannot tell a cookie that was meant for the remote API from one that was
+not. Find the copies, and code of the project's own that does the same:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'Header *= *[A-Za-z0-9_.]+\.Header(\.Clone\(\))?$' .
+```
+
+Ignore a match that does not copy the headers of an incoming request to one that is sent outside the application. If
+nothing else prints, there is nothing to do. At each other match, replace the line with a loop that copies only the
+headers that the remote API needs, and declare the list beside the function:
+
+```go
+// forwardedHeaders are the headers of a web call that makeWebRequest passes to the remote API. They must not
+// include headers that carry the caller's credentials to this application, such as Cookie or Authorization.
+var forwardedHeaders = []string{
+	"Accept", "Accept-Language", "Content-Disposition", "Content-Encoding", "Content-Language", "Content-Type",
+	"If-Match", "If-Modified-Since", "If-None-Match", "If-Range", "If-Unmodified-Since", "Range",
+}
+```
+
+```go
+	for _, h := range forwardedHeaders {
+		for _, v := range r.Header.Values(h) {
+			req.Header.Add(h, v)
+		}
+	}
+```
+
+Add to the list the header parameters of the web endpoints in the microservice's `openapispecs.json`. If a caller sets
+another header on purpose for the remote API, ask the user whether to add it. Tell the user which remote APIs received
+the cookies and tokens of the application's users, so that they can decide whether to end those sessions.

@@ -51,12 +51,13 @@ func (svc *Service) countInputTokens(ctx context.Context, model string, reqBody 
 	if err != nil {
 		return 0, errors.Trace(err)
 	}
-	apiURL := svc.ModelsURL() + "/" + model + ":countTokens?key=" + svc.APIKey()
+	apiURL := svc.ModelsURL() + "/" + model + ":countTokens"
 	httpReq, err := http.NewRequest("POST", apiURL, bytes.NewReader(body))
 	if err != nil {
 		return 0, errors.Trace(err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("X-Goog-Api-Key", svc.APIKey())
 	httpResp, err := httpegressapi.NewClient(svc).Do(ctx, httpReq)
 	if err != nil {
 		return 0, errors.Trace(err)
@@ -264,11 +265,12 @@ func buildGeminiAliases(models []listedModel) map[string]string {
 
 // listModels fetches the current model catalog from the Gemini models-list API.
 func (svc *Service) listModels(ctx context.Context) ([]listedModel, error) {
-	apiURL := svc.ModelsURL() + "?pageSize=1000&key=" + svc.APIKey()
+	apiURL := svc.ModelsURL() + "?pageSize=1000"
 	httpReq, err := http.NewRequest("GET", apiURL, nil)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	httpReq.Header.Set("X-Goog-Api-Key", svc.APIKey())
 	httpResp, err := httpegressapi.NewClient(svc).Do(ctx, httpReq)
 	if err != nil {
 		return nil, errors.Trace(err)
@@ -474,12 +476,13 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
 
-	apiURL := svc.ModelsURL() + "/" + model + ":generateContent?key=" + svc.APIKey()
+	apiURL := svc.ModelsURL() + "/" + model + ":generateContent"
 	httpReq, err := http.NewRequest("POST", apiURL, bytes.NewReader(body))
 	if err != nil {
 		return nil, "", llmapi.Usage{}, errors.Trace(err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("X-Goog-Api-Key", svc.APIKey())
 
 	httpResp, err := httpegressapi.NewClient(svc).Do(ctx, httpReq)
 	if err != nil {

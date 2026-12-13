@@ -31,6 +31,10 @@ import (
 	"golang.org/x/net/idna"
 )
 
+// maxResponseHeaderBytes limits the headers of a response. It leaves room for the headers that the connector adds, and
+// for longer separators, within the 64KB that the connector sets aside for headers in each message.
+const maxResponseHeaderBytes = 48 << 10
+
 // newEgressTransport creates the transport of an egress client, which sends each request through the proxy that the
 // proxy config selects for it, if any.
 //
@@ -38,7 +42,9 @@ import (
 // the host in the URL of every request it sends through a proxy, which then resolves and connects to the
 // destination and is trusted to enforce the rest of the policy. It also refuses a direct request to a proxy itself.
 func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := defaultTransport()
+	transport.MaxIdleConnsPerHost = transport.MaxIdleConns
+	transport.MaxResponseHeaderBytes = maxResponseHeaderBytes
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	selectProxy := proxy.ProxyFunc()
 	if !guarded {
@@ -66,7 +72,7 @@ func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 			if err != nil {
 				return nil, errors.Trace(err)
 			}
-			// A proxy receives the Host header of an http request, which can name another host than the URL
+			// A proxy receives the Host header of an http request
 			if host := hostOf(req.Host); req.URL.Scheme == "http" && host != "" && host != req.URL.Hostname() {
 				err = checkProxiedHost(host)
 				if err != nil {
@@ -100,6 +106,22 @@ func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 		return guardedDialer.DialContext(ctx, network, address)
 	}
 	return transport
+}
+
+// defaultTransport returns a copy of Go's default transport, or one with its settings if the application replaced it
+// with a round tripper of another type.
+func defaultTransport() *http.Transport {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if ok {
+		return transport.Clone()
+	}
+	return &http.Transport{
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
 }
 
 // parseProxyURL parses a proxy address the way the proxy config does, assuming the http scheme when it has none. It
@@ -253,15 +275,16 @@ func isNumericLabel(label string) bool {
 	return true
 }
 
-// blockedPrefixes are the non-public IP ranges that the net.IP predicates do not cover.
+// blockedPrefixes are the IP ranges to refuse that the net.IP predicates do not cover.
 var blockedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),      // This network
-	netip.MustParsePrefix("100.64.0.0/10"),  // Shared address space (carrier-grade NAT)
-	netip.MustParsePrefix("192.0.0.0/24"),   // IETF protocol assignments
-	netip.MustParsePrefix("198.18.0.0/15"),  // Benchmarking
-	netip.MustParsePrefix("240.0.0.0/4"),    // Reserved, including the limited broadcast address
-	netip.MustParsePrefix("fec0::/10"),      // Site-local (deprecated)
-	netip.MustParsePrefix("64:ff9b:1::/48"), // Local-use NAT64, whose IPv4 embedding the operator chooses
+	netip.MustParsePrefix("0.0.0.0/8"),        // This network
+	netip.MustParsePrefix("100.64.0.0/10"),    // Shared address space (carrier-grade NAT)
+	netip.MustParsePrefix("168.63.129.16/32"), // Azure's platform endpoint
+	netip.MustParsePrefix("192.0.0.0/24"),     // IETF protocol assignments
+	netip.MustParsePrefix("198.18.0.0/15"),    // Benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),      // Reserved, including the limited broadcast address
+	netip.MustParsePrefix("fec0::/10"),        // Site-local (deprecated)
+	netip.MustParsePrefix("64:ff9b:1::/48"),   // Local-use NAT64, whose IPv4 embedding the operator chooses
 }
 
 // Prefixes of IPv6 addresses that embed an IPv4 address.

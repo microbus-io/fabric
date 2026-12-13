@@ -1,6 +1,7 @@
 package petstore
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 
+	"github.com/microbus-io/fabric/coreservices/httpegress"
 	"github.com/microbus-io/fabric/exampleservices/petstore/petstoreapi"
 )
 
@@ -198,4 +200,51 @@ func TestPetstore_UploadFile(t *testing.T) { // MARKER: UploadFile
 			}
 		})
 	*/
+}
+
+func TestPetstore_UploadFileHeaders(t *testing.T) { // MARKER: UploadFile
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var received *http.Request
+	var body []byte
+	egressMock := httpegress.NewMock()
+	egressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		received, err = http.ReadRequest(bufio.NewReader(r.Body))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		body, err = io.ReadAll(received.Body)
+		return errors.Trace(err)
+	})
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, egressMock, tester)
+	app.RunInTest(t)
+	svc.SetBearerToken("remote-token")
+
+	// The remote API gets the content and its credential, but not the credentials of the caller
+	_, err := tester.Request(ctx,
+		pub.POST("https://"+petstoreapi.Hostname+"/pet/5/uploadImage?additionalMetadata=x"),
+		pub.Body([]byte("image")),
+		pub.Header("Content-Type", "application/octet-stream"),
+		pub.Header("Accept", "application/json"),
+		pub.Header("Cookie", "session=caller"),
+		pub.Header("Authorization", "Bearer caller"),
+		pub.Actor(jwt.MapClaims{"sub": "caller"}),
+	)
+	if assert.NoError(err) {
+		assert.Expect(
+			received.URL.Query().Get("additionalMetadata"), "x",
+			string(body), "image",
+			received.Header.Get("Content-Type"), "application/octet-stream",
+			received.Header.Get("Accept"), "application/json",
+			received.Header.Get("Authorization"), "Bearer remote-token",
+			received.Header.Get("Cookie"), "",
+			received.Header.Get("Microbus-Actor"), "",
+		)
+	}
 }

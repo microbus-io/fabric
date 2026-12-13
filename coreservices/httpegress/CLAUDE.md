@@ -13,9 +13,12 @@ closed.
 
 ### A retired client closes every connection it dialed
 
-`OnStartup` builds the client, on a transport cloned from Go's default, so that its pooling and timeouts are Go's and
-the transport is the egress's to extend with the dial guard and the proxy check. It sets no `Client.Timeout`: a request
-is bounded by its caller's deadline, which `MakeRequest` attaches.
+`OnStartup` builds the client, on a transport cloned from Go's default, unless the application replaced it, so that its
+timeouts are Go's and the transport is the egress's to extend with the dial guard and the proxy check. It sets no
+`Client.Timeout`: a request is bounded by its caller's deadline, which `MakeRequest` attaches. Go keeps only 2 idle
+connections per host, which suits a client of many hosts. The egress is the one client of the whole application, and is
+often busy with one host, so it lets a host take all the idle connections: with 2, and 80 concurrent HTTP/1.1 requests,
+45% of the requests dialed.
 
 The connector drains the handlers in flight, and cancels those that outlast the drain, before it calls `OnShutdown`. A
 canceled request's connection can still be busy when `OnShutdown` runs, and a handler that ignores the cancellation can
@@ -39,13 +42,51 @@ to be closed, failing its response part way. A request that acquires the client 
 and finds only live connections or dials new ones. The tracked connections are the raw dialed sockets, with TLS layered
 above them, so closing them under the lock does not block on the network.
 
+### Errors leave out the URL in LAB and PROD
+
+An error of Go's HTTP client quotes the URL of the request, whose query, and sometimes path, carries a credential in
+many APIs. The error is logged, recorded on spans and returned to the caller, from where it can leave the application,
+such as in the reply of a failed tool. In LAB and PROD, errors therefore name only the hostname, and the span of the
+request leaves out the path. In LOCAL and TESTING they keep the URL, which a developer needs to see what failed.
+
+The errors of parsing a proxied request or the `Location` of a redirect quote them too, so `readProxiedRequest` and
+`upstreamError` follow the same rule. Only the text of Go's error tells the latter apart, and
+`TestHttpegress_FailedRequest` fails if Go rewords it. The client does not follow it: a URL that does not parse fails in
+the caller's own code, as it does with `http.NewRequest`.
+
+A request that fails before there is a response is a `502`, as is a body that fails to read, so that a caller can tell
+an upstream that is down from a failure of the egress. An error with a status of its own, such as the `403` of a
+refusal, keeps it, and one that ends the request's context stays without a status, so that the connector gives it the
+`408` of a time budget that ran out.
+
+### The headers of the bus stay on the bus
+
+A microservice that forwards the headers of its incoming request would send the caller's access token, in
+`Microbus-Actor`, to the remote party. In the other direction, an upstream that sends `Microbus-Fragment` would have the
+caller's connector wait for fragments that never come. `MakeRequest` removes the headers of the bus from both. It cannot
+do the same for `Cookie` or `Authorization`, which a caller also sets on purpose for the remote party.
+
+### The client refuses what it cannot pass on
+
+`Do` serializes a request with `WriteProxy`, which loses two things that `http.Client` honors. It writes the request's
+`Host` in place of the URL's, so the egress would connect to another server than the one the URL names, with the
+request's credentials. The client returns an error for such a request: it has no way to reach one host while naming
+another. It also leaves out the user and password of the URL, which the client therefore sends as basic authentication.
+
+### Response headers fit a message
+
+The connector sets aside 64KB of each message for headers, and repeats a response's headers in each of its fragments. A
+response with more would fail to publish over NATS, and its caller would wait out its time budget. The egress limits the
+headers it reads to less than that, over either transport, so that the caller gets a `502` at once. A `101` is refused
+for the same reason: the bus cannot relay the connection, which would be read until the deadline.
+
 ### Redirects are followed with the body
 
 Go's HTTP client follows a `307` or a `308` of a request with a body only if the request has a `GetBody`, and returns
 the redirect itself otherwise. `http.ReadRequest` sets none, so `readProxiedRequest` adds one that parses the proxied
 request again from its bytes, which happens only when a redirect needs it. A request that arrived in fragments is first
-read into one buffer. `httpx.ReadRequest` would hand back a body that can be read again, but it refuses trailers and
-gives a chunked body a length, and the egress sends a request as its caller framed it.
+read into one buffer of its size. `httpx.ReadRequest` would hand back a body that can be read again, but it refuses
+trailers and gives a chunked body a length, and the egress sends a request as its caller framed it.
 
 ### Compressed responses are decoded
 
@@ -75,7 +116,8 @@ and a destination is not trusted to keep its responses small. `ResponseMemoryLim
 `RequestMemoryLimit` bounds request bodies: the bodies of the responses being read may together take half of it, since
 publishing a response copies it once more. `writeResponse` counts each body's bytes as it reads them, decoded when the
 response is compressed, so a few megabytes of gzip that decode to gigabytes are refused once they reach the limit, and
-a response that declares a length that would not fit is refused before it is read. A response to a `HEAD` request, a
+a response that declares a length that would not fit is refused before it is read, unless it is to be decoded, since its
+length is then the compressed one. A response to a `HEAD` request, a
 `204` and a `304` have no body, so the length they declare is not checked. A refusal is a `502`, as from a gateway
 whose upstream answered with a response it could not relay; a `413` would tell the caller its own request was too
 large.
@@ -99,7 +141,8 @@ IP being dialed, which also covers DNS rebinding and redirect targets.
 
 Which addresses count as non-public goes beyond the `net.IP` predicates (loopback, private, link-local, multicast,
 unspecified). `isBlockedIP` adds the shared address space of carrier-grade NAT (`100.64.0.0/10`), which Tailscale and
-some cloud and Kubernetes networks use internally, and reserved ranges that are never public destinations. It also reads
+some cloud and Kubernetes networks use internally, and reserved ranges that are never public destinations. It adds
+`168.63.129.16` too, a public address by its range, at which Azure serves each machine its platform agent. It also reads
 the IPv4 address that some IPv6 addresses carry, and judges the IPv6 address by it: NAT64 under `64:ff9b::/96`, 6to4
 under `2002::/16`, and the deprecated IPv4-compatible form `::a.b.c.d`. On an IPv6-only network with NAT64,
 `64:ff9b::a9fe:a9fe` reaches the metadata endpoint, yet blocking NAT64 outright would cut such a network off from every
@@ -120,13 +163,13 @@ The check on a proxied request refuses what can be decided without resolving the
 public, `localhost` and names under it, and any host that is not a standard IP address or hostname. That last rule
 closes the alternative IPv4 spellings that a proxy or its resolver may accept, such as `2852039166`, `0177.0.0.1` or
 `0x7f.0.0.1`: a hostname whose last label is a decimal or `0x` number is read as an IPv4 address by URL parsers, and is
-refused. An `http` request also carries its `Host` header to the proxy, which a caller can set to another host than the
-URL's, and a proxy that routes by it rather than by the URL could be steered to an internal name behind a public URL, so
-a `Host` that names another host is checked the same way. An `https` request sends the proxy only its `CONNECT` target,
-and its `Host` header travels inside the tunnel. A hostname that resolves to an internal address passes, and is the
-proxy's to refuse. Resolving it here first was considered and rejected: the proxy resolves on its own and can get a
-different answer, through split DNS or a record changed between the two lookups, so the check would cost a lookup per
-request and guarantee nothing.
+refused. An `http` request also carries its `Host` header to the proxy, and a proxy that routes by it rather than by the
+URL could be steered to an internal name behind a public URL, so a `Host` that names another host is checked the same
+way. This is a precaution: `http.ReadRequest` gives a proxied request the host of its URL, so the two do not differ. An
+`https` request sends the proxy only its `CONNECT` target, and its `Host` header travels inside the tunnel. A hostname
+that resolves to an internal address passes, and is the proxy's to refuse. Resolving it here first was considered and
+rejected: the proxy resolves on its own and can get a different answer, through split DNS or a record changed between
+the two lookups, so the check would cost a lookup per request and guarantee nothing.
 
 The proxy config never proxies loopback destinations, and a sidecar proxy often listens on loopback. Because the dial to
 a proxy skips the dial check, a direct request to the proxy's own address would reach it unchecked, so the `Proxy`

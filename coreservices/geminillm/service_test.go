@@ -83,6 +83,10 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 
 		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
 			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			assert.Expect(
+				req.Header.Get("X-Goog-Api-Key"), "test-key",
+				req.URL.RawQuery, "",
+			)
 			if strings.Contains(req.URL.String(), "generateContent") {
 				w.Header().Set("Content-Type", "application/json")
 				w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"Hello from Gemini!"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.0-flash","usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5}}`))

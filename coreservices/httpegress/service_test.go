@@ -24,9 +24,11 @@ import (
 	"compress/zlib"
 	"context"
 	"io"
+	"math/rand"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -134,6 +136,17 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 		compressor := zlib.NewWriter(w)
 		compressor.Write([]byte("The quick brown fox jumps over the lazy dog"))
 		compressor.Close()
+	})
+	incompressible := make([]byte, 512<<10) // Slightly longer in gzip
+	rand.New(rand.NewSource(1)).Read(incompressible)
+	mux.HandleFunc("/incompressible-gzip", func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		compressor := gzip.NewWriter(&buf)
+		compressor.Write(incompressible)
+		compressor.Close()
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+		w.Write(buf.Bytes())
 	})
 	mux.HandleFunc("/sized", func(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(r.URL.Query().Get("n"))
@@ -396,6 +409,13 @@ func TestHttpegress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 			raw, _ := io.ReadAll(resp.Body)
 			assert.Len(raw, 400000)
 		}
+
+		// A compressed response is measured by its decoded length, whatever length it declares
+		resp, err = client.Get(ctx, ts.URL+"/incompressible-gzip")
+		if assert.NoError(err) {
+			raw, _ := io.ReadAll(resp.Body)
+			assert.True(bytes.Equal(incompressible, raw))
+		}
 	})
 
 	t.Run("error", func(t *testing.T) {
@@ -462,6 +482,7 @@ func TestHttpegress_IsBlockedIP(t *testing.T) { // MARKER: MakeRequest
 		"::ffff:127.0.0.1",              // IPv4-mapped loopback
 		"100.64.0.1", "100.127.255.254", // shared address space (carrier-grade NAT)
 		"0.1.2.3", "192.0.0.1", "198.18.0.1", "198.19.255.255", "240.0.0.1", "255.255.255.255", // reserved
+		"168.63.129.16", "64:ff9b::a83f:8110", // Azure's platform endpoint, and its NAT64
 		"fec0::1",                              // IPv6 site-local
 		"64:ff9b::a9fe:a9fe", "64:ff9b::a00:1", // NAT64 of the metadata endpoint and of 10.0.0.1
 		"64:ff9b:1::808:808",                // local-use NAT64
@@ -474,8 +495,8 @@ func TestHttpegress_IsBlockedIP(t *testing.T) { // MARKER: MakeRequest
 
 	allowed := []string{
 		"8.8.8.8", "1.1.1.1", "93.184.216.34", // public IPv4
-		"2001:4860:4860::8888",                                          // public IPv6
-		"100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1", // just outside the blocked ranges
+		"2001:4860:4860::8888",                                                                            // public IPv6
+		"100.63.255.255", "100.128.0.1", "198.17.255.255", "198.20.0.1", "168.63.129.15", "168.63.129.17", // just outside the blocked ranges
 		"64:ff9b::808:808", "2002:808:808::1", // NAT64 and 6to4 of 8.8.8.8
 	}
 	for _, s := range allowed {
@@ -1164,6 +1185,443 @@ func TestHttpegress_ConnectionHeader(t *testing.T) { // MARKER: MakeRequest
 			)
 		}
 	}
+}
+
+// TestHttpegress_FailedRequest checks the status of a request that fails before there is a response, and that its error
+// quotes the URL in TESTING, but no more than its hostname in LAB and PROD.
+func TestHttpegress_FailedRequest(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/stall"):
+			<-release
+		case strings.HasPrefix(r.URL.Path, "/loop"):
+			http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+		case r.URL.Path == "/malformed":
+			w.Header().Set("Location", "http://%zz/s3cret?key=s3cret")
+			w.WriteHeader(http.StatusFound)
+		default:
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+	refusing := httptest.NewServer(nil)
+	refusing.Close()
+
+	for _, tc := range []struct {
+		name   string
+		url    string
+		status int
+		quoted bool // In TESTING
+	}{
+		{"connection_refused", refusing.URL + "/s3cret?key=s3cret", http.StatusBadGateway, true},
+		{"connection_dropped", server.URL + "/s3cret?key=s3cret", http.StatusBadGateway, true},
+		{"redirect_loop", server.URL + "/loop/s3cret?key=s3cret", http.StatusBadGateway, true},
+		{"time_budget", server.URL + "/stall/s3cret?key=s3cret", http.StatusRequestTimeout, true},
+		{"unsupported_scheme", "ftp://example.com/s3cret?key=s3cret", http.StatusBadRequest, false},
+		{"space_in_query", server.URL + "/s3cret?key=s3cret s3cret", http.StatusBadRequest, true},
+		{"malformed_redirect", server.URL + "/malformed", http.StatusBadGateway, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			timeout := 10 * time.Second
+			if tc.name == "time_budget" {
+				timeout = time.Second
+			}
+
+			t.Run("TESTING", func(t *testing.T) {
+				assert := testarossa.For(t)
+				callCtx, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+				_, err := client.Get(callCtx, tc.url)
+				if assert.Error(err) {
+					assert.Equal(tc.status, errors.StatusCode(err))
+					assert.Equal(tc.quoted, strings.Contains(err.Error(), "s3cret"), err.Error())
+				}
+			})
+
+			for _, deployment := range []string{connector.LAB, connector.PROD} {
+				t.Run(deployment, func(t *testing.T) {
+					assert := testarossa.For(t)
+
+					// Call the handler of a microservice of the deployment, with a transport that reaches loopback
+					hiding := NewService()
+					hiding.SetDeployment(deployment)
+					hiding.client = newEgressClient(newEgressTransport(false, &httpproxy.Config{}))
+					callCtx, cancel := context.WithTimeout(ctx, timeout)
+					defer cancel()
+					err := callMakeRequest(callCtx, hiding, httptest.NewRecorder(), tc.url)
+					if assert.Error(err) {
+						if tc.name == "time_budget" {
+							assert.True(errors.Is(err, context.DeadlineExceeded)) // A 408 once it leaves the connector
+						} else {
+							assert.Equal(tc.status, errors.StatusCode(err))
+						}
+						assert.NotContains(err.Error(), "s3cret")
+						assert.NotContains(err.Error(), "://")
+					}
+				})
+			}
+		})
+	}
+
+	t.Run("invalid_url", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, err := client.Get(ctx, server.URL+"/\n")
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		_, err = client.Post(ctx, server.URL+"/\n", "", nil)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	})
+}
+
+// TestHttpegress_BusHeaders checks that the headers that the bus adds to a message do not pass between the bus and the
+// upstream, in either direction.
+func TestHttpegress_BusHeaders(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	var received http.Header
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received = r.Header.Clone()
+		w.Header().Set("Microbus-Fragment", "1/3")
+		w.Header().Set("Microbus-Actor", "upstream")
+		w.Header().Set("Traceparent", "upstream")
+		w.Header().Set("Tracestate", "upstream")
+		w.Header().Set("X-Other", "kept")
+		w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, server.URL, nil)
+	req.Header.Set("Microbus-Actor", "caller")
+	req.Header["microbus-baggage-x"] = []string{"caller"}
+	req.Header.Set("Traceparent", "caller")
+	req.Header.Set("Tracestate", "caller")
+	req.Header.Set("X-Other", "kept")
+	res, err := client.Do(ctx, req)
+	if !assert.NoError(err) {
+		return
+	}
+	body, err := io.ReadAll(res.Body)
+	assert.Expect(
+		err, nil,
+		string(body), "ok",
+		res.Header.Get("X-Other"), "kept",
+		res.Header.Values("Microbus-Actor"), []string(nil),
+		res.Header.Get("Traceparent") != "upstream", true,
+		res.Header.Get("Tracestate") != "upstream", true,
+		received.Get("X-Other"), "kept",
+	)
+	for k := range received {
+		assert.False(isBusHeader(k), k)
+	}
+}
+
+// TestHttpegress_RequestHost checks that the client refuses a request whose Host is not that of its URL, which would
+// reach another server than the one the URL names.
+func TestHttpegress_RequestHost(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+
+	var reached string
+	egressMock := NewMock()
+	egressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, err := http.ReadRequest(bufio.NewReader(r.Body))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		reached = req.URL.Hostname()
+		return nil
+	})
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(egressMock, tester)
+	app.RunInTest(t)
+
+	for _, tc := range []struct {
+		url  string
+		host string
+		ok   bool
+	}{
+		{"https://a.example/x", "", true},
+		{"https://a.example/x", "a.example", true},
+		{"https://a.example/x", "A.Example:443", true},
+		{"http://a.example:80/x", "a.example", true},
+		{"https://a.example/x", "b.example", false},
+		{"https://a.example/x", "a.example:444", false},
+		{"http://a.example/x", "a.example:443", false},
+	} {
+		t.Run(tc.url+"_"+tc.host, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			reached = ""
+			req, err := http.NewRequest(http.MethodGet, tc.url, nil)
+			assert.NoError(err)
+			req.Host = tc.host
+			_, err = client.Do(ctx, req)
+			if tc.ok {
+				assert.NoError(err)
+				assert.Equal("a.example", strings.ToLower(reached))
+			} else {
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+				assert.Equal("", reached)
+			}
+		})
+	}
+
+	t.Run("no_url", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, err := client.Do(ctx, &http.Request{})
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	})
+}
+
+// TestHttpegress_URLCredentials checks that the user and password of a URL are sent as basic authentication, as
+// http.Client sends them.
+func TestHttpegress_URLCredentials(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(r.Header.Get("Authorization")))
+	}))
+	defer server.Close()
+
+	received := func(res *http.Response, err error) string {
+		if !assert.NoError(err) {
+			return ""
+		}
+		body, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		return string(body)
+	}
+
+	for _, userInfo := range []string{"user:p%40ss", "user", ":pass"} {
+		url := strings.Replace(server.URL, "://", "://"+userInfo+"@", 1)
+		expected := received(http.Get(url))
+		assert.True(strings.HasPrefix(expected, "Basic "), userInfo)
+		assert.Equal(expected, received(client.Get(ctx, url)), userInfo)
+		assert.Equal(expected, received(client.Post(ctx, url, "text/plain", "x")), userInfo)
+
+		// The request of the caller is left as it is
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		assert.Equal(expected, received(client.Do(ctx, req)), userInfo)
+		assert.Len(req.Header, 0, userInfo)
+
+		// A header that the caller set is kept
+		req.Header.Set("Authorization", "Bearer token")
+		assert.Equal("Bearer token", received(client.Do(ctx, req)), userInfo)
+	}
+}
+
+// TestHttpegress_ReusesConnections checks that the connections of concurrent requests to one host are kept for the
+// requests that follow.
+func TestHttpegress_ReusesConnections(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	const concurrent = 10
+	var arrived sync.WaitGroup // Holds the requests of a round until all have arrived, each on a connection of its own
+	var mu sync.Mutex
+	conns := map[string]bool{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		conns[r.RemoteAddr] = true
+		mu.Unlock()
+		arrived.Done()
+		arrived.Wait()
+		w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for range 3 {
+		arrived.Add(concurrent)
+		var done sync.WaitGroup
+		for range concurrent {
+			done.Go(func() {
+				assert.NoError(callMakeRequest(reqCtx, svc, httptest.NewRecorder(), server.URL))
+			})
+		}
+		done.Wait()
+	}
+	assert.Equal(concurrent, len(conns))
+}
+
+// TestHttpegress_ProtocolUpgrade checks that a response that switches protocols is refused, rather than read until the
+// deadline of the request.
+func TestHttpegress_ProtocolUpgrade(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	closed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.Write([]byte("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"))
+		io.Copy(io.Discard, conn) // Until the egress closes the connection
+		close(closed)
+	}))
+	defer server.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, server.URL, nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	_, err := client.Do(ctx, req)
+	assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		assert.True(false, "connection left open")
+	}
+}
+
+// TestHttpegress_LargeResponseHeaders checks that a response is refused when its headers do not fit the messages of the
+// bus, and that one just below the limit arrives whole.
+func TestHttpegress_LargeResponseHeaders(t *testing.T) { // MARKER: MakeRequest
+	t.Parallel()
+	ctx := t.Context()
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		size, _ := strconv.Atoi(r.URL.Query().Get("headers"))
+		for i := range size / 1024 {
+			w.Header().Set("X-Large-"+strconv.Itoa(i), strings.Repeat("x", 1000))
+		}
+		length, _ := strconv.Atoi(r.URL.Query().Get("body"))
+		w.Write(make([]byte, length))
+	})
+	http1 := httptest.NewServer(handler)
+	defer http1.Close()
+	http2 := httptest.NewUnstartedServer(handler)
+	http2.EnableHTTP2 = true
+	http2.StartTLS()
+	defer http2.Close()
+	trusting := newEgressTransport(false, &httpproxy.Config{})
+	trusting.TLSClientConfig = http2.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	svc.client = newEgressClient(trusting)
+
+	for _, url := range []string{http1.URL, http2.URL} {
+		for _, body := range []int{2, 3 << 20} {
+			t.Run(url+"_"+strconv.Itoa(body), func(t *testing.T) {
+				assert := testarossa.For(t)
+
+				res, err := client.Get(ctx, url+"?headers=45000&body="+strconv.Itoa(body))
+				if assert.NoError(err) {
+					received, err := io.ReadAll(res.Body)
+					assert.NoError(err)
+					assert.Len(received, body)
+					assert.Len(res.Header.Get("X-Large-42"), 1000)
+				}
+				_, err = client.Get(ctx, url+"?headers=70000&body="+strconv.Itoa(body))
+				assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+			})
+		}
+	}
+}
+
+// TestHttpegress_FragmentedRequestBuffer checks that a request that is not in one buffer is copied into one of its size.
+func TestHttpegress_FragmentedRequestBuffer(t *testing.T) { // MARKER: MakeRequest
+	assert := testarossa.For(t)
+
+	body := strings.Repeat("0123456789abcdef", 1<<20) // 16MB
+	proxied := "POST http://example.com/x HTTP/1.1\r\nHost: example.com\r\nContent-Length: " +
+		strconv.Itoa(len(body)) + "\r\n\r\n" + body
+	for _, length := range []int64{int64(len(proxied)), -1} {
+		r := httptest.NewRequest(http.MethodPost, "/make-request", io.NopCloser(strings.NewReader(proxied)))
+		r.ContentLength = length
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		req, err := NewService().readProxiedRequest(r)
+		runtime.ReadMemStats(&after)
+		if !assert.NoError(err) {
+			return
+		}
+		if length > 0 {
+			assert.True(after.TotalAlloc-before.TotalAlloc < uint64(len(proxied))*5/4)
+		}
+		for range 2 {
+			received, err := io.ReadAll(req.Body)
+			assert.NoError(err)
+			assert.True(string(received) == body)
+			req.Body, err = req.GetBody()
+			assert.NoError(err)
+		}
+	}
+}
+
+// TestHttpegress_ReplacedDefaultTransport checks that the egress has a transport of its own when the application replaced
+// Go's default with a round tripper of another type.
+func TestHttpegress_ReplacedDefaultTransport(t *testing.T) { // MARKER: MakeRequest
+	// No parallel - Replaces http.DefaultTransport
+	assert := testarossa.For(t)
+
+	original := http.DefaultTransport.(*http.Transport)
+	http.DefaultTransport = roundTripperFunc(original.RoundTrip)
+	defer func() { http.DefaultTransport = original }()
+
+	transport := newEgressTransport(true, &httpproxy.Config{})
+	expected := original.Clone()
+	assert.Expect(
+		transport.ForceAttemptHTTP2, expected.ForceAttemptHTTP2,
+		transport.MaxIdleConns, expected.MaxIdleConns,
+		transport.IdleConnTimeout, expected.IdleConnTimeout,
+		transport.TLSHandshakeTimeout, expected.TLSHandshakeTimeout,
+		transport.ExpectContinueTimeout, expected.ExpectContinueTimeout,
+		transport.DialContext != nil, true,
+		transport.Proxy != nil, true,
+	)
 }
 
 // roundTripperFunc is a function that implements http.RoundTripper.

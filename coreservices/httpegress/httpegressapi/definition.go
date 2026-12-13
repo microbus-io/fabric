@@ -31,7 +31,7 @@ const Hostname = "http.egress.core"
 const Name = "HTTPEgress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 166
+const Version = 167
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP egress microservice relays HTTP requests to the internet.`
@@ -55,6 +55,9 @@ link-local (including the cloud metadata endpoint) and other non-public addresse
 routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
 localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
 connects to every other destination, and is responsible for enforcing the policy on them.
+
+The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
+Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
 */
 var MakeRequest = define.Web{ // MARKER: MakeRequest
 	Name: "MakeRequest",

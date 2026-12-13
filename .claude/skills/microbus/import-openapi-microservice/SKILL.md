@@ -144,7 +144,14 @@ func (svc *Service) makeFunctionRequest(ctx context.Context, method, rawURL stri
 	return resp.StatusCode, nil
 }
 
-// makeWebRequest forwards a raw web call (caller's query string and body included) and relays the
+// forwardedHeaders are the headers of a web call that makeWebRequest passes to the remote API. They must not
+// include headers that carry the caller's credentials to this application, such as Cookie or Authorization.
+var forwardedHeaders = []string{
+	"Accept", "Accept-Language", "Content-Disposition", "Content-Encoding", "Content-Language", "Content-Type",
+	"If-Match", "If-Modified-Since", "If-None-Match", "If-Range", "If-Unmodified-Since", "Range",
+}
+
+// makeWebRequest forwards a raw web call (its query string, body and forwardedHeaders) and relays the
 // remote response to w unchanged. httpx.Copy transfers the body buffer without copying its bytes.
 func (svc *Service) makeWebRequest(w http.ResponseWriter, r *http.Request, method, rawURL string) (err error) {
 	req, err := http.NewRequest(method, rawURL, r.Body)
@@ -152,7 +159,11 @@ func (svc *Service) makeWebRequest(w http.ResponseWriter, r *http.Request, metho
 		return errors.Trace(err)
 	}
 	req.URL.RawQuery = r.URL.RawQuery
-	req.Header = r.Header.Clone()
+	for _, h := range forwardedHeaders {
+		for _, v := range r.Header.Values(h) {
+			req.Header.Add(h, v)
+		}
+	}
 	svc.authenticate(req)
 	resp, err := httpegressapi.NewClient(svc).Do(r.Context(), req)
 	if err != nil {
@@ -162,6 +173,9 @@ func (svc *Service) makeWebRequest(w http.ResponseWriter, r *http.Request, metho
 	return errors.Trace(httpx.Copy(w, resp))
 }
 ```
+
+`makeWebRequest` does not pass on every header of the incoming request, which can hold the cookies and tokens of the
+user of this application. If a web endpoint in the specs takes a header parameter, add its name to `forwardedHeaders`.
 
 The status code is passed through unchanged. Do not add retries, caching, or reshaping; cross-cutting
 concerns belong in the caller.

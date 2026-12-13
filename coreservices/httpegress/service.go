@@ -25,12 +25,14 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 
 	"github.com/andybalholm/brotli"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/trc"
 	"golang.org/x/net/http/httpproxy"
@@ -88,6 +90,9 @@ link-local (including the cloud metadata endpoint) and other non-public addresse
 routes through an HTTP proxy (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) is refused if its URL names such an address,
 localhost or a name under it, or a host that is not a standard hostname or IP address. The proxy resolves and
 connects to every other destination, and is responsible for enforcing the policy on them.
+
+The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
+Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
 */
 func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: MakeRequest
 	ctx := r.Context()
@@ -96,11 +101,19 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	if _, ok := ctx.Deadline(); !ok {
 		return errors.New("request context has no deadline", http.StatusInternalServerError)
 	}
-	req, err := readProxiedRequest(r.Body)
+	req, err := svc.readProxiedRequest(r)
 	if err != nil {
 		return errors.Trace(err)
 	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return errors.New("unsupported URL scheme '%s'", req.URL.Scheme, http.StatusBadRequest)
+	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
+	for k := range req.Header {
+		if isBusHeader(k) {
+			req.Header.Del(k)
+		}
+	}
 	// Ask for a compressed response, and decode it, unless the caller asked for a coding or a range of its own
 	decode := req.Method != http.MethodHead && req.Header.Get("Accept-Encoding") == "" && req.Header.Get("Range") == ""
 	if decode {
@@ -109,9 +122,17 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	req = req.WithContext(ctx) // Attach the caller's context
 
 	// OpenTelemetry: create a child span
+	traced := req
+	if svc.hidesURLs() {
+		traced = &http.Request{
+			Method:        req.Method,
+			URL:           &url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host},
+			ContentLength: req.ContentLength,
+		}
+	}
 	_, span := svc.StartSpan(ctx, req.URL.Hostname(),
 		trc.Client(),
-		trc.Request(req),
+		trc.Request(traced),
 	)
 	defer span.End()
 
@@ -121,6 +142,8 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	if err == nil {
 		defer resp.Body.Close()
 		err = svc.writeResponse(w, resp, decode)
+	} else {
+		err = svc.upstreamError(ctx, err)
 	}
 	if err != nil {
 		// OpenTelemetry: record the error
@@ -132,24 +155,65 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	return errors.Trace(err)
 }
 
-// readProxiedRequest reads the binary form of a request. The body of the request can be sent again, such as to follow a
-// redirect.
-func readProxiedRequest(body io.Reader) (req *http.Request, err error) {
+// isBusHeader reports whether the header, given by its canonical name, is one that the bus adds to a message, and must
+// not pass between the bus and the upstream.
+func isBusHeader(h string) bool {
+	return strings.HasPrefix(h, frame.HeaderPrefix) || h == "Traceparent" || h == "Tracestate"
+}
+
+// hidesURLs reports whether errors and spans leave out the URLs of requests, which can carry credentials in their path
+// and query. They do other than in LOCAL and TESTING.
+func (svc *Service) hidesURLs() bool {
+	return svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING
+}
+
+// upstreamError prepares an error of the HTTP client to be returned. It sets a 502 on an error that has no status of
+// its own, unless the request's context ended, and leaves only the hostname of the URL in the message if URLs are
+// hidden.
+func (svc *Service) upstreamError(ctx context.Context, err error) error {
+	var urlErr *url.Error
+	if svc.hidesURLs() && errors.As(err, &urlErr) {
+		hostname := ""
+		u, parseErr := url.Parse(urlErr.URL)
+		if parseErr == nil {
+			hostname = u.Hostname()
+		}
+		urlErr.URL = hostname
+		if strings.HasPrefix(urlErr.Err.Error(), "failed to parse Location header") {
+			urlErr.Err = errors.New("failed to parse Location header") // The original quotes the header
+		}
+	}
+	ended := ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+	if !ended && errors.StatusCode(err) == http.StatusInternalServerError {
+		return errors.Trace(err, http.StatusBadGateway)
+	}
+	return errors.Trace(err)
+}
+
+// readProxiedRequest reads a request from its binary form in the body of r. Its own body can be sent again, such as to
+// follow a redirect.
+func (svc *Service) readProxiedRequest(r *http.Request) (req *http.Request, err error) {
 	var data []byte
-	if br, ok := body.(*httpx.BodyReader); ok {
+	if br, ok := r.Body.(*httpx.BodyReader); ok {
 		data = br.Bytes()
 	} else {
-		data, err = io.ReadAll(body)
+		size := max(r.ContentLength, 0) + bytes.MinRead // ReadFrom grows a buffer with less than MinRead to spare
+		buf := bytes.NewBuffer(make([]byte, 0, size))
+		_, err = buf.ReadFrom(r.Body)
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
+		data = buf.Bytes()
 	}
 	parse := func() (*http.Request, error) {
 		return http.ReadRequest(bufio.NewReaderSize(bytes.NewReader(data), 64))
 	}
 	req, err = parse()
 	if err != nil {
-		return nil, errors.Trace(err)
+		if svc.hidesURLs() {
+			return nil, errors.New("malformed request", http.StatusBadRequest) // The original can quote the URL
+		}
+		return nil, errors.Trace(err, http.StatusBadRequest)
 	}
 	if req.Body != http.NoBody {
 		req.GetBody = func() (io.ReadCloser, error) {
@@ -168,13 +232,13 @@ func readProxiedRequest(body io.Reader) (req *http.Request, err error) {
 // The bodies of the responses being written share the memory that ResponseMemoryLimit sets, and a response that does
 // not fit is refused with a 502, as is a body that fails to read or to decode.
 func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, decode bool) (err error) {
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		return errors.New("protocol upgrades are not supported", http.StatusBadGateway)
+	}
 	limit := int64(svc.ResponseMemoryLimit()) * 1024 * 1024
 	limit /= 2 // Publishing the response copies it once more
 	bodiless := resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified ||
 		(resp.Request != nil && resp.Request.Method == http.MethodHead)
-	if !bodiless && resp.ContentLength > 0 && svc.respMemoryUsed.Load()+resp.ContentLength > limit {
-		return errors.New("insufficient memory", http.StatusBadGateway)
-	}
 	var body io.Reader = resp.Body
 	coding := ""
 	if codings := resp.Header.Values("Content-Encoding"); decode && len(codings) == 1 && !bodiless {
@@ -188,10 +252,18 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 		}
 		defer decoded.Close()
 		body = decoded
+	default:
+		// The length of a body to be decoded is not what counts against the limit
+		if !bodiless && resp.ContentLength > 0 && svc.respMemoryUsed.Load()+resp.ContentLength > limit {
+			return errors.New("insufficient memory", http.StatusBadGateway)
+		}
 	}
 	for k, vv := range resp.Header {
 		if k == "Connection" || k == "Keep-Alive" {
 			continue // They are about the connection to the upstream
+		}
+		if isBusHeader(k) {
+			continue // Only the bus sets them
 		}
 		if body != resp.Body && (k == "Content-Encoding" || k == "Content-Length") {
 			continue // The body is written decoded, and its length is set when it is published

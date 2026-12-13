@@ -20,17 +20,41 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// Get makes a GET request to a URL, respecting the timeout set in the context.
-func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, errors.Trace(err)
+// send has the egress make the request.
+func (c Client) send(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
+	if req.URL == nil {
+		return nil, errors.New("request has no URL", http.StatusBadRequest)
+	}
+	// WriteProxy would send the request to its Host rather than to the host of its URL
+	if req.Host != "" {
+		host := &url.URL{
+			Scheme: req.URL.Scheme,
+			Host:   req.Host,
+		}
+		if !strings.EqualFold(host.Hostname(), req.URL.Hostname()) ||
+			httpx.EffectivePort(host) != httpx.EffectivePort(req.URL) {
+			return nil, errors.New("host '%s' of request differs from host '%s' of its URL", req.Host, req.URL.Host,
+				http.StatusBadRequest,
+			)
+		}
+	}
+	// WriteProxy leaves out the user and password of the URL
+	if user := req.URL.User; user != nil && req.Header.Get("Authorization") == "" {
+		req = req.WithContext(req.Context()) // Leave the caller's request as it is
+		req.Header = req.Header.Clone()
+		if req.Header == nil {
+			req.Header = http.Header{}
+		}
+		password, _ := user.Password()
+		req.SetBasicAuth(user.Username(), password)
 	}
 	var buf bytes.Buffer
 	err = req.WriteProxy(&buf)
@@ -41,11 +65,21 @@ func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err e
 	return resp, errors.Trace(err)
 }
 
+// Get makes a GET request to a URL, respecting the timeout set in the context.
+func (c Client) Get(ctx context.Context, url string) (resp *http.Response, err error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, errors.Trace(err, http.StatusBadRequest)
+	}
+	resp, err = c.send(ctx, req)
+	return resp, errors.Trace(err)
+}
+
 // Post makes a POST request to a URL, respecting the timeout set in the context.
 func (c Client) Post(ctx context.Context, url string, contentType string, body any) (resp *http.Response, err error) {
 	req, err := http.NewRequest(http.MethodPost, url, nil)
 	if err != nil {
-		return nil, errors.Trace(err)
+		return nil, errors.Trace(err, http.StatusBadRequest)
 	}
 	err = httpx.SetRequestBody(req, body)
 	if err != nil {
@@ -54,12 +88,7 @@ func (c Client) Post(ctx context.Context, url string, contentType string, body a
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	var buf bytes.Buffer
-	err = req.WriteProxy(&buf)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	resp, err = c.MakeRequest(ctx, "", &buf)
+	resp, err = c.send(ctx, req)
 	return resp, errors.Trace(err)
 }
 
@@ -67,13 +96,9 @@ func (c Client) Post(ctx context.Context, url string, contentType string, body a
 // As with [http.Client], the ContentLength of the response to a HEAD request is the length that its Content-Length
 // header declares, that of the representation the server selected, compressed if its Content-Encoding says so, or -1
 // when it declares none.
+// Unlike with [http.Client], the Host of the request must be empty or that of its URL.
 func (c Client) Do(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
-	var buf bytes.Buffer
-	err = req.WriteProxy(&buf)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	resp, err = c.MakeRequest(ctx, "", &buf)
+	resp, err = c.send(ctx, req)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
