@@ -19,6 +19,7 @@ package openapiportal
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -739,15 +740,44 @@ func pathPort(path string) string {
 	return port
 }
 
-// claimsDigest returns a short, stable digest of the caller's actor token to use as a cache
-// key component. Anonymous callers map to a single shared key.
+// claimsDigest returns a digest of the claims of the caller to use as a cache key component. Two tokens with the same
+// claims share a digest, though each has an ID and times of its own. Anonymous callers map to a single shared key.
 func claimsDigest(r *http.Request) string {
 	actor := r.Header.Get(frame.HeaderActor)
 	if actor == "" {
 		return "anon"
 	}
-	sum := sha256.Sum256([]byte(actor))
-	return hex.EncodeToString(sum[:8])
+	canonical, err := lastingClaims(actor)
+	if err != nil {
+		canonical = []byte(actor)
+	}
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:])
+}
+
+// lastingClaims returns the claims of a JWT in a fixed order, without those that differ in each token that is issued.
+func lastingClaims(token string) ([]byte, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("malformed token")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	var claims map[string]json.RawMessage // Raw, since large numbers lose digits when decoded
+	err = json.Unmarshal(payload, &claims)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	for _, name := range []string{"jti", "iat", "nbf", "exp"} {
+		delete(claims, name)
+	}
+	canonical, err := json.Marshal(claims)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	return canonical, nil
 }
 
 // writeJSON writes the body as application/json with Cache-Control: private, no-store.

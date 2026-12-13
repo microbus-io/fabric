@@ -20,6 +20,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,4 +173,58 @@ func TestOpenAPIPortal_Explorer(t *testing.T) { // MARKER: Explorer
 			}
 		})
 	*/
+}
+
+// TestOpenAPIPortal_DocumentCachedByClaims checks that the requests of a caller share a cached document, though each
+// has a token of its own, and that a caller with other claims gets another.
+func TestOpenAPIPortal_DocumentCachedByClaims(t *testing.T) { // MARKER: Document
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	guarded := connector.New("guarded.example").Init(func(c *connector.Connector) (err error) {
+		return c.Subscribe("AdminPage",
+			func(w http.ResponseWriter, r *http.Request) error { return nil },
+			sub.At("GET", "/admin-page"),
+			sub.Web(),
+			sub.RequiredClaims("roles.admin"),
+		)
+	})
+	app := application.New()
+	app.Add(svc, tester, guarded)
+	app.RunInTest(t)
+
+	now := time.Now()
+	request := func(n int, claims jwt.MapClaims) (listsAdminPage bool) {
+		claims["jti"] = "token" + strconv.Itoa(n)
+		claims["iat"] = now.Unix() - int64(n)
+		claims["nbf"] = now.Unix() - int64(n)
+		claims["exp"] = now.Add(time.Hour).Unix() + int64(n)
+		res, err := tester.Request(ctx, pub.GET("https://openapi.json/"), pub.Actor(claims))
+		if !assert.NoError(err) {
+			return false
+		}
+		body, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		return strings.Contains(string(body), "admin-page")
+	}
+	cached := func() int {
+		n, err := svc.cache.Len(ctx)
+		assert.NoError(err)
+		return n
+	}
+	for n := range 3 {
+		assert.True(request(n, jwt.MapClaims{"sub": "alice", "roles": []string{"admin"}}))
+	}
+	assert.Equal(1, cached())
+	for n := range 3 {
+		assert.False(request(n, jwt.MapClaims{"sub": "alice", "roles": []string{"user"}}))
+	}
+	assert.Equal(2, cached())
+	// Numbers that are the same as a float64
+	request(1, jwt.MapClaims{"tid": int64(9007199254740992)})
+	request(2, jwt.MapClaims{"tid": int64(9007199254740993)})
+	assert.Equal(4, cached())
 }

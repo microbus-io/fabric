@@ -31,7 +31,7 @@ const Hostname = "openapi.core"
 const Name = "OpenAPIPortal"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 168
+const Version = 169
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The OpenAPI portal serves an aggregated OpenAPI 3.1 document covering every microservice on the bus,
