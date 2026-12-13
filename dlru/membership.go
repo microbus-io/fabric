@@ -378,9 +378,13 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 	// the view. It then reports whether a member in the view last answered with a view other than the joiner's, and
 	// whether a member in the view has not answered yet, or, when no peer has answered at all and the repeats are not
 	// used up, a member known before a reset that has not departed since.
-	tally := func() (conflict bool, silent bool, dropped bool) {
+	// It changes nothing, and reports that the join is over, once a reset has started another attempt.
+	tally := func() (conflict bool, silent bool, dropped bool, over bool) {
 		c.mux.Lock()
 		defer c.mux.Unlock()
+		if c.attempt != attempt || c.state != statePending {
+			return false, false, false, true
+		}
 		for id := range c.members {
 			if id == self {
 				continue
@@ -411,7 +415,7 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 				}
 			}
 		}
-		return conflict, silent, dropped
+		return conflict, silent, dropped, false
 	}
 
 	alone := false
@@ -456,7 +460,11 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 		}
 		// A joiner never activates beside a member that reports another view, since one of the two would be left out
 		// of the other's, and keeps repeating instead
-		conflict, silent, dropped := tally()
+		c.seams.Checkpoint(c.lifetime, checkpointBeforeTally)
+		conflict, silent, dropped, over := tally()
+		if over {
+			return
+		}
 		droppedAny = droppedAny || dropped
 		if !conflict && !silent {
 			c.activate(ctx, attempt, alone || droppedAny)
@@ -539,10 +547,9 @@ func (c *Cache) triggerDiscover() {
 }
 
 // discoverPeers pings every replica and compares their member lists with this replica's. A replica that a peer no
-// longer lists rejoins. A peer that this replica does not list is prompted to
-// rejoin. A member that does not answer is probed again after a delay, and removed if it fails that too. Before the
-// ping, it prompts again each owner whose reset it owes and forgets departures older than two ping intervals. Last,
-// the local shard sheds the keys this replica does not own.
+// longer lists rejoins. A peer that this replica does not list is prompted to rejoin. A member that does not answer is
+// probed again after a delay, and removed if it fails that too. Before the ping, it prompts again each owner whose reset
+// it owes and forgets departures older than two ping intervals.
 func (c *Cache) discoverPeers(ctx context.Context) {
 	c.seams.Checkpoint(ctx, checkpointBeforeDiscover)
 	self := c.svc.ID()
@@ -613,11 +620,20 @@ func (c *Cache) discoverPeers(ctx context.Context) {
 		if id == self || info.State != stateActive || info.Members == nil {
 			continue
 		}
+		// A rejoin clears the whole cache, so check that the disagreement still stands: either replica may have reset
+		// and rejoined since the view was taken
+		c.mux.RLock()
+		resetSince := c.attempt != attempt
+		known := c.members[id]
+		c.mux.RUnlock()
+		if resetSince {
+			return
+		}
 		if info.Members[self] < attempt {
 			c.reset(ctx, true, "a peer does not list this replica")
 			return
 		}
-		if view[id] < info.Attempt {
+		if known < info.Attempt {
 			c.promptReset(ctx, id, info.Attempt, true)
 		}
 	}
@@ -652,7 +668,8 @@ func (c *Cache) discoverPeers(ctx context.Context) {
 	}
 }
 
-// promptReset asks a replica to reset its given attempt, and to rejoin if so asked, and reports whether it answered.
+// promptReset asks a replica to reset its given attempt, and to rejoin if so asked, and reports whether it confirmed
+// that the attempt ended. A replica that does not understand the prompt answers it with another status than 200.
 func (c *Cache) promptReset(ctx context.Context, id string, attempt uint64, rejoin bool) bool {
 	c.mux.RLock()
 	q := c.queryLocked("reset")
@@ -661,8 +678,8 @@ func (c *Cache) promptReset(ctx context.Context, id string, attempt uint64, rejo
 	if rejoin {
 		q.Set("rejoin", "true")
 	}
-	_, err := c.request(ctx, pub.POST(c.ownerURL(id)+"/one?"+q.Encode()))
-	return err == nil
+	res, err := c.request(ctx, pub.POST(c.ownerURL(id)+"/one?"+q.Encode()))
+	return err == nil && res.StatusCode == http.StatusOK
 }
 
 // sleep waits for the duration, or until ctx is done, in which case it returns ctx's error.

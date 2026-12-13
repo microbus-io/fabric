@@ -36,6 +36,9 @@ const CheckpointAnnounceReceived = checkpointAnnounceReceived
 // CheckpointGoodbyeReceived fires when a member receives a goodbye, before it removes the leaver. Test-only.
 const CheckpointGoodbyeReceived = checkpointGoodbyeReceived
 
+// CheckpointBeforeTally fires when a joiner has heard the answers to an announce, before it acts on them. Test-only.
+const CheckpointBeforeTally = checkpointBeforeTally
+
 // CheckpointWriteReceived fires when an owner receives a store or delete, before it decides to apply it. Test-only.
 const CheckpointWriteReceived = checkpointWriteReceived
 

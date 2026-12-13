@@ -66,6 +66,9 @@ const checkpointAnnounceReceived = "announceReceived"
 // checkpointGoodbyeReceived fires when a member receives a goodbye, before it removes the leaver.
 const checkpointGoodbyeReceived = "goodbyeReceived"
 
+// checkpointBeforeTally fires when a joiner has heard the answers to an announce, before it acts on them.
+const checkpointBeforeTally = "beforeTally"
+
 // checkpointWriteReceived fires when an owner receives a store or delete, before it decides to apply it.
 const checkpointWriteReceived = "writeReceived"
 
@@ -309,8 +312,8 @@ func (c *Cache) recordShard(ctx context.Context) {
 }
 
 // Close takes this replica off the cache. It drops its local shard and stops accepting writes, announces its
-// departure, and unsubscribes. The goodbye is bounded by ctx, and skipped if ctx is already done; peers then find
-// out by rediscovery. Close waits for a rediscovery in flight to end no longer than ctx allows.
+// departure, and unsubscribes. The goodbye is bounded by ctx and by two seconds, and skipped if ctx is already done;
+// peers then find out by rediscovery. Close waits for a rediscovery in flight to end no longer than ctx allows.
 func (c *Cache) Close(ctx context.Context) error {
 	if c.stop != nil {
 		c.stop()
@@ -334,7 +337,7 @@ func (c *Cache) Close(ctx context.Context) error {
 	c.mux.Unlock()
 
 	if ctx.Err() == nil && !c.seams.IsFault(faultSkipGoodbye) {
-		for r := range c.svc.Publish(ownFrame(ctx), pub.POST(c.basePath+"/all?"+q.Encode())) {
+		for r := range c.publish(ctx, pub.POST(c.basePath+"/all?"+q.Encode())) {
 			_, _ = r.Get()
 		}
 	}

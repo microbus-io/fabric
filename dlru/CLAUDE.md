@@ -146,15 +146,15 @@ its peers treat it as crashed.
 - **Unanswered.** A write that gets no ack, or no answer within its budget, has an unknown outcome, because a recipient
   runs a handler whether or not its caller is still waiting. The sender broadcasts an invalidation and prompts the
   recipient to reset the attempt the write named. The reset fences the write: a write already applied is cleared with
-  the shard, and one applied later names the old attempt and is refused. The write returns as evicted if the prompt
-  is answered, or if the recipient has since said goodbye or reset, since then the write can no longer take effect.
-  A recipient removed for failing its probes does not count, since it may be alive and still on that attempt, until
-  a goodbye of that attempt arrives after all; nor does one that is merely missing from the sender's view, such as
-  after the sender's own reset. Otherwise the write returns an error and the sender records the reset as owed, even
-  if its invalidation failed too, since the reset alone fences the write. Its rediscovery prompts again until the
-  recipient confirms or moves on. An owed reset whose recipient is out of the view expires two ping intervals after
-  the sender finds it out, not after the reset became owed, so an owner removed long after the write still gets the
-  full grace period.
+  the shard, and one applied later names the old attempt and is refused. The write returns as evicted if the prompt is
+  answered with a 200, which confirms that the attempt has ended, or if the recipient has since said goodbye or reset,
+  since then the write can no longer take effect. A recipient removed for failing its probes does not count, since it
+  may be alive and still on that attempt, until a goodbye of that attempt arrives after all; nor does one that is
+  merely missing from the sender's view, such as after the sender's own reset. Otherwise the write returns an error and
+  the sender records the reset as owed, even if its invalidation failed too, since the reset alone fences the write.
+  Its rediscovery prompts again until the recipient confirms or moves on. An owed reset whose recipient is out of the
+  view expires two ping intervals after the sender finds it out, not after the reset became owed, so an owner removed
+  long after the write still gets the full grace period.
 
 A recipient also refuses a write that reaches the point of applying it after its own deadline, which the time budget
 puts no later than its sender's: the sender has stopped waiting and treats the write as unanswered, so the write is
@@ -199,10 +199,12 @@ sender, a request from an unknown peer). A member that does not answer gets an a
 and is removed only if that fails too, and only if its attempt is still the one probed. Rediscovery never adds a
 member: a replica joins only by announcing.
 
-When the lists of two active replicas disagree about one of them, the replica that its peer's list lacks rejoins:
-it resets, and its announce asks every member to clear its whole shard before answering. A disagreement means a live
-replica was left out of a view, and both sides, and any third replica that accepted a write from one of them, may
-hold values the others superseded, so the whole cache is cleared.
+When the lists of two active replicas disagree about one of them, the replica that its peer's list lacks rejoins: it
+resets, and its announce asks every member to clear its whole shard before answering. A disagreement means a live
+replica was left out of a view, and both sides, and any third replica that accepted a write from one of them, may hold
+values the others superseded, so the whole cache is cleared. The view that rediscovery took before its ping can be
+behind by the time the answers are in, if either replica reset and rejoined in between, so it looks again at the
+current view before it asks for a rejoin.
 
 A replica that no peer answers is treated like any other: each silent member is probed, and removed only if the probe
 fails. Rejoining at once when no peer answered the broadcast ping would spare a cut-off replica's own process the
@@ -211,11 +213,12 @@ subscription interest has not reached the pinging replica's NATS server: the rej
 middle of another replica's join, whose answers can then agree on a view that lacks the deaf member, and both own its
 keys. The stress tests reproduced this. The survivor of a two-replica cache also keeps its keys when the other crashes.
 
-Membership messages (announces and their repeats, pings, probes and reset prompts) each run on the
-fallback budget, two seconds, rather than on the cache's lifetime, which has no deadline. `Publish` does not observe
-cancellation once a peer has acked, so a member that acks and then crashes would otherwise hold a join, or the whole
-rediscovery, for the connector's default time budget of 20 seconds. The cost is that a member that acks a probe but
-takes longer than the budget to answer it counts as failed, which is the stall "Where the guarantee ends" lists.
+Membership messages (announces and their repeats, goodbyes, pings, probes and reset prompts) each run on the fallback
+budget, two seconds, rather than on the cache's lifetime, which has no deadline. `Publish` does not observe
+cancellation once a peer has acked, so a member that acks and then crashes would otherwise hold a join, a `Close`, or
+the whole rediscovery, for the connector's default time budget of 20 seconds. The cost is that a member that acks a
+probe but takes longer than the budget to answer it counts as failed, which is the stall "Where the guarantee ends"
+lists.
 
 ### Where the guarantee ends
 
@@ -342,8 +345,9 @@ Each key lives on one owner, so `Weight` and `Len` broadcast and sum each replic
 
 The cache embeds a `seamster.Seamster`, inert in production. Faults: `skipGoodbye` makes `Close` skip its goodbye, and
 `mute` makes the handler fail every request, as a stalled replica would. Checkpoints: `announceReceived`,
-`goodbyeReceived` and `writeReceived` fire in the handlers before they act, `beforeSend` before a write is sent, and
-`beforeDiscover` when a rediscovery starts, so a test can hold every rediscovery but the one it runs.
+`goodbyeReceived` and `writeReceived` fire in the handlers before they act, `beforeSend` before a write is sent,
+`beforeTally` when a joiner has heard the answers to an announce, and `beforeDiscover` when a rediscovery starts, so a
+test can hold every rediscovery but the one it runs.
 The handler checkpoints wait on the cache's lifetime rather than the request's context, so a test can hold a request
 past its sender's deadline and deliver it late; a write held that long is refused. `SetTiming` shortens the protocol's
 delays in tests.
