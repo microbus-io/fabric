@@ -3119,3 +3119,42 @@ func TestConnector_MakeRequestExpiredDeadline(t *testing.T) {
 		assert.Equal("time_budget", errors.FaultCode(err), "remaining %v", remaining)
 	}
 }
+
+// TestConnector_PublishPortRange checks that a request to a port that does not exist is refused before it is sent, also
+// when a subscription to every port would take it.
+func TestConnector_PublishPortRange(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("publish.port.range.connector")
+	con.Subscribe("AnyPort",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Write([]byte(r.URL.Port()))
+			return nil
+		},
+		sub.At("GET", ":0/any"),
+		sub.Web(),
+	)
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(context.Background())
+
+	for _, port := range []string{"1", "65535"} {
+		res, err := con.GET(ctx, "https://publish.port.range.connector:"+port+"/any")
+		if assert.NoError(err, port) {
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.Equal(port, string(body))
+		}
+	}
+	for _, port := range []string{"65536", "99999999999999999999"} {
+		_, err := con.GET(ctx, "https://publish.port.range.connector:"+port+"/any")
+		if assert.Error(err, port) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			assert.Contains(err.Error(), "out of range")
+		}
+	}
+}

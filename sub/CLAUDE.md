@@ -140,12 +140,17 @@ over NATS comes out with the host `https:` and the real host in its path.
 
 - Path arguments that don't span an entire segment (`/x{foo}` or `/{foo}x` are illegal).
 - Greedy arguments (`{name...}`) anywhere but the last segment.
-- Brace-enclosed names that are non-empty but not lowercase Go identifiers.
-- A name that the route repeats, including the `path1`, `path2` of unnamed arguments. A function has one argument of a
-  name, so a request with two values for it has no meaning, and a client fills only the first.
+- Arguments without a name (`{}`, `{...}`), and names that are not lowercase Go identifiers. A handler reads an argument
+  by its name, so one without a name would need a made-up one that its developer has to know.
+- A name that the route repeats. A function has one argument of a name, so a request with two values for it has no
+  meaning, and a client fills only the first.
+
+`NewSubscription` also refuses a route with a query or a fragment. Neither takes part in matching, so `/a?x=1` would
+take every request to `/a`, whatever its query. Its port is between 0 and 65535, where 0 stands for every port.
 
 These are enforced at `NewSubscription` time, not at request dispatch. A malformed route fails the `Subscribe` call, not
-a later request.
+a later request. `genservice` creates a subscription of each route in `definition.go`, so that it refuses what would
+fail the startup, with no checks of its own to keep in step.
 
 ### `TimeBudget` is endpoint self-protection, not upstream propagation
 

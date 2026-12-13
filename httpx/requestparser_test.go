@@ -450,8 +450,6 @@ func TestHttpx_InputPayloadPathArguments(t *testing.T) {
 	type In struct {
 		Category int    `json:"category,omitzero"`
 		Name     string `json:"name,omitzero"`
-		Path1    string `json:"path1,omitzero"`
-		Path2    string `json:"path2,omitzero"`
 	}
 	tests := []struct {
 		route string
@@ -461,8 +459,7 @@ func TestHttpx_InputPayloadPathArguments(t *testing.T) {
 		{"/load/{category}/{name...}", In{Category: 5, Name: "a/b/c"}, "/load/5/a/b/c"},
 		{"/load/{category}/{name...}", In{Category: 5, Name: "a b"}, "/load/5/a%20b"},
 		{"/load/{category}/{name}", In{Category: 5, Name: "a"}, "/load/5/a"},
-		{"/load/{category}/{...}", In{Category: 5, Path2: "a/b"}, "/load/5/a/b"},
-		{"/{}/{...}", In{Path1: "a", Path2: "b/c"}, "/a/b/c"},
+		{"/{category}/{name...}", In{Category: 5, Name: "b/c"}, "/5/b/c"},
 		{"//other.example:444/{name...}", In{Name: "a/b"}, "/a/b"},
 	}
 	for _, tt := range tests {

@@ -610,20 +610,36 @@ func TestParseServiceRequiresRouteAndMethod(t *testing.T) {
 	assert.NoError(err)
 }
 
-// TestParseServiceRejectsRepeatedPathArguments pins that a route names each of its path arguments once.
-func TestParseServiceRejectsRepeatedPathArguments(t *testing.T) {
+// TestParseServiceRejectsInvalidRoutes pins that a route that fails the startup of the microservice is refused, and one
+// that does not is accepted.
+func TestParseServiceRejectsInvalidRoutes(t *testing.T) {
 	assert := testarossa.For(t)
-	for route, ok := range map[string]bool{
-		"/compare/{name}/with/{name}":  false,
-		"/compare/{name}/{name...}":    false,
-		"/compare/{name}/with/{other}": true,
-		"/compare/{}/{}/{...}":         true,
+	for route, want := range map[string]string{
+		"/compare/{name}/with/{name}":  "path argument 'name' is repeated",
+		"/compare/{name}/{name...}":    "path argument 'name' is repeated",
+		"/compare/{}/{path1}":          "must have a name",
+		"/files/{...}":                 "must have a name",
+		"/x{id}":                       "must span entire section",
+		"/{path...}/edit":              "must end path",
+		"/{Name}":                      "must be an identifier",
+		"/compare?left={a}&right={a}":  "must not have a query or a fragment",
+		"/page#top":                    "must not have a query or a fragment",
+		"//all.hosts.all/x":            "invalid hostname",
+		":65536/x":                     "must be between 0 and 65535",
+		":port/x":                      "Route field of F is not valid",
+		"/compare/{name}/with/{other}": "",
+		"//other.host:1080/{path...}":  "",
+		":0/any":                       "",
+		"//root":                       "",
+		"https://other.host/x":         "",
+		"//my_route.xml/x":             "",
 	} {
 		_, err := parseService(writeDefinition(t, `var F = define.Web{Name: "F", Host: Hostname, Method: "GET", Route: "`+route+`"}`+"\n"))
-		if ok {
+		if want == "" {
 			assert.NoError(err, route)
 		} else if assert.Error(err, route) {
-			assert.Contains(err.Error(), "Route field of F repeats the path argument {name}", route)
+			assert.Contains(err.Error(), "Route field of F is not valid", route)
+			assert.Contains(err.Error(), want, route)
 		}
 	}
 }

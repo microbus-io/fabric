@@ -125,6 +125,9 @@ func NewSubscription(name string, defaultHost string, handler HTTPHandler, optio
 	if s.specPath == "" {
 		s.specPath = ":" + defaultPortForType(s.Type) + "/" + utils.ToKebabCase(name)
 	}
+	if strings.ContainsAny(s.specPath, "?#") {
+		return nil, errors.New("route '%s' must not have a query or a fragment", s.specPath)
+	}
 	joined := httpx.JoinHostAndPath(defaultHost, s.specPath)
 	u, err := httpx.ParseURL(joined)
 	if err != nil {
@@ -135,8 +138,9 @@ func NewSubscription(name string, defaultHost string, handler HTTPHandler, optio
 		return nil, errors.Trace(err)
 	}
 	port := httpx.EffectivePort(u)
-	if _, err := strconv.Atoi(port); err != nil {
-		return nil, errors.Trace(err)
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 0 || portNumber > 65535 {
+		return nil, errors.New("port '%s' of route '%s' must be between 0 and 65535", port, s.specPath)
 	}
 	if err := validatePathArgs(u.Path); err != nil {
 		return nil, errors.Trace(err)
@@ -230,11 +234,11 @@ func validatePathArgs(path string) error {
 			return errors.New("greedy path argument '%s' must end path", parts[i])
 		}
 		name = strings.TrimSuffix(name, "...")
-		if name != "" && !utils.IsLowerCaseIdentifier(name) {
-			return errors.New("name of path argument '%s' must be an identifier", parts[i])
-		}
 		if name == "" {
-			name = fmt.Sprintf("path%d", len(seen)+1)
+			return errors.New("path argument '%s' must have a name, such as {id} or {path...}", parts[i])
+		}
+		if !utils.IsLowerCaseIdentifier(name) {
+			return errors.New("name of path argument '%s' must be an identifier", parts[i])
 		}
 		if seen[name] {
 			return errors.New("path argument '%s' is repeated in route '%s'", name, path)

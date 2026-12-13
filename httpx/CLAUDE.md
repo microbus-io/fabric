@@ -328,16 +328,16 @@ that value alone. `TestHttpx_DeepObjectValueParsing` bounds the calls to a type'
 
 ### `SetPathValues` / `PathValues` round-trip uses Go 1.22 `r.PathValue`
 
-`SetPathValues(r, routePath)` parses the request's actual path against the parameterized route (`/obj/{id}/{}`) and
-stores values via `r.SetPathValue(name, value)`. `PathValues(r, routePath)` reads them back into `url.Values` for
+`SetPathValues(r, routePath)` parses the request's actual path against the parameterized route (`/obj/{id}/{path...}`)
+and stores values via `r.SetPathValue(name, value)`. `PathValues(r, routePath)` reads them back into `url.Values` for
 downstream merging into the input struct. The framework relies on Go 1.22's first-class path values for storage rather
 than maintaining a side map.
 
 `pathArgument` parses a route's segment for both, and for `FillPathArguments`, so that the three agree on the name of an
 argument. One that reads a name the others do not write leaves the argument empty, with no error.
 
-Unnamed path arguments - bare `{}` - are auto-named `path1`, `path2`, ... in left-to-right declaration order. Greedy
-arguments `{name...}` capture the entire path tail.
+Greedy arguments `{name...}` capture the entire path tail. An argument without a name, `{}`, is not one: `sub` refuses
+it in a route.
 
 ### `JoinHostAndPath` lets the route's port override the host's
 

@@ -42,7 +42,7 @@ func TestSub_NewSubscription(t *testing.T) {
 		{":555", "www.example.com", "555", ""},
 		{":555/", "www.example.com", "555", "/"},
 		{":0/", "www.example.com", "0", "/"},
-		{":99999/", "www.example.com", "99999", "/"},
+		{":65535/", "www.example.com", "65535", "/"},
 		{"/path/with/slash", "www.example.com", "443", "/path/with/slash"},
 		{"path/with/no/slash", "www.example.com", "443", "/path/with/no/slash"},
 		{"https://good.example.com", "good.example.com", "443", ""},
@@ -160,12 +160,21 @@ func TestSub_PathArguments(t *testing.T) {
 
 	_, err := NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(":567/path/{named}/{suffix...}"), Web())
 	assert.NoError(err)
-	_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(":567/path/{}/{...}"), Web())
+	_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(":567/path/{named}"), Web())
 	assert.NoError(err)
-	_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(":567/path/{}"), Web())
-	assert.NoError(err)
-	_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(":567/path/{...}"), Web())
-	assert.NoError(err)
+
+	for _, route := range []string{":567/path/{}", ":567/path/{...}", ":567/path/{}/{named}", "/{}", "//other.host/{...}"} {
+		_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(route), Web())
+		if assert.Error(err, route) {
+			assert.Contains(err.Error(), "must have a name", route)
+		}
+	}
+	for _, route := range []string{"/path?x=1", "/path?", "?x=1", "/path/{named}?x={y}", "/path#top", "//other.host/path?x=1"} {
+		_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(route), Web())
+		if assert.Error(err, route) {
+			assert.Contains(err.Error(), "must not have a query or a fragment", route)
+		}
+	}
 
 	_, err = NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(":567/path/x{x}x"), Web())
 	assert.Error(err)
@@ -195,6 +204,29 @@ func TestSub_PathArguments(t *testing.T) {
 	assert.Error(err)
 }
 
+func TestSub_PortRange(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for route, ok := range map[string]bool{
+		":0/path":                  true, // Any port
+		":1/path":                  true,
+		":65535/path":              true,
+		":65536/path":              false,
+		":99999999999999999999":    false,
+		":-1/path":                 false,
+		"//other.host:65536/path":  false,
+		"https://other.host:0/any": true,
+	} {
+		_, err := NewSubscription("Test", "www.example.com", noopHandler, Method("GET"), Route(route), Web())
+		if ok {
+			assert.NoError(err, route)
+		} else {
+			assert.Error(err, route)
+		}
+	}
+}
+
 func TestSub_RepeatedPathArguments(t *testing.T) {
 	t.Parallel()
 
@@ -204,11 +236,9 @@ func TestSub_RepeatedPathArguments(t *testing.T) {
 	}{
 		{"/compare/{name}/with/{name}", "name"},
 		{"/compare/{name}/{name...}", "name"},
-		{"/compare/{}/{path1}", "path1"},
-		{"/compare/{path2}/{...}", "path2"},
 		{"/compare/{name}/with/{other}", ""},
 		{"/compare/{name}/with/{names}", ""},
-		{"/compare/{}/{}/{...}", ""},
+		{"/compare/{path1}/{path2}/{rest...}", ""},
 		{"/name/{name}/name", ""},
 	}
 	for _, tc := range testCases {

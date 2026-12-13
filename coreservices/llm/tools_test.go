@@ -83,24 +83,6 @@ func TestCanonicalizeToolURL(t *testing.T) {
 			docKey:   "/files.example:443/load/{category}/{name}",
 		},
 		{
-			name:     "anonymous path arg gets implicit name",
-			raw:      "https://svc.example:443/path/{}",
-			hostPort: "svc.example:443",
-			docKey:   "/svc.example:443/path/{path1}",
-		},
-		{
-			name:     "multiple anonymous path args numbered in order",
-			raw:      "https://svc.example:443/path/{}/sub/{}",
-			hostPort: "svc.example:443",
-			docKey:   "/svc.example:443/path/{path1}/sub/{path2}",
-		},
-		{
-			name:     "anonymous index counts all path args",
-			raw:      "https://svc.example:443/a/{x}/b/{}/c/{y}/d/{}",
-			hostPort: "svc.example:443",
-			docKey:   "/svc.example:443/a/{x}/b/{path2}/c/{y}/d/{path4}",
-		},
-		{
 			name:     "empty path becomes root",
 			raw:      "https://svc.example:443",
 			hostPort: "svc.example:443",

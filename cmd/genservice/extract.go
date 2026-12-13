@@ -24,16 +24,17 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/fabric/sub"
 )
 
 // service is the model extracted from a microservice's api package definition.go (+ sibling files).
@@ -435,16 +436,15 @@ func validateAttrs(svc *service, ft feature) error {
 		if route == "" {
 			return fmt.Errorf("Route field of %s is required: set it to the path it serves, such as \":443/%s\"", ft.name, kebabCase(ft.name))
 		}
-		seen := map[string]bool{}
-		for _, match := range pathArgumentRegexp.FindAllStringSubmatch(route, -1) {
-			if seen[match[1]] {
-				return fmt.Errorf("Route field of %s repeats the path argument {%s}, so the microservice would fail to start: give each its own name, such as \"/compare/{left}/with/{right}\"", ft.name, match[1])
-			}
-			seen[match[1]] = true
-		}
 		method := attrString(ft.attrs, "Method")
 		if !knownMethods[strings.ToUpper(method)] {
 			return fmt.Errorf("Method field of %s must be an HTTP method other than CONNECT, such as \"GET\" or \"POST\", or \"ANY\", not %q", ft.name, method)
+		}
+		// A subscription refuses the same routes when the microservice starts
+		noop := func(w http.ResponseWriter, r *http.Request) error { return nil }
+		_, err := sub.NewSubscription(ft.name, "any.host", noop, sub.At(method, route), sub.Web())
+		if err != nil {
+			return fmt.Errorf("Route field of %s is not valid, so the microservice would fail to start: %w", ft.name, err)
 		}
 	}
 	if ft.kind == "Metric" {
@@ -468,9 +468,6 @@ func validateAttrs(svc *service, ft feature) error {
 	}
 	return nil
 }
-
-// pathArgumentRegexp matches a named path argument of a route, such as {id} or {path...}.
-var pathArgumentRegexp = regexp.MustCompile(`\{([^{}.]+)(?:\.\.\.)?\}`)
 
 // isNumericType returns whether name is one of Go's predeclared integer or floating point types.
 func isNumericType(name string) bool {

@@ -1198,6 +1198,12 @@ grep -rnE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir
   microservice with "path argument ... is repeated", and `genservice` refuses it. A client filled only the first of the
   two, so the route did not work. Look for it in the routes of each `definition.go` and in direct calls of `Subscribe`.
   Give each path argument its own name, and the function an argument for each.
+- **A path argument without a name**, `{}` or `{...}`, is refused in the same two places, with "must have a name". Such
+  an argument was named `path1`, `path2` and so on, by its position among the path arguments of the route. Give it a
+  name in the route, and use that name in place of `path1` in the In struct, in `r.PathValue("path1")` and in the
+  callers.
+- **A query or a fragment in a route**, such as `/search?q=x` or `/page#top`, is refused in the same two places. It was
+  dropped, and the endpoint took every request to the path. Remove it from the route.
 - **A hostname whose first segment begins with `ext-`** is reserved, as `id-` and `loc-` were, for segments that carry
   data past routing. A microservice whose hostname starts with `ext-`, such as `ext-stripe.api`, fails to start, and
   a request to such a host is routed to the host after it. Ask the user for a new hostname, and change the `Hostname`

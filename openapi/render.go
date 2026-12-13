@@ -17,7 +17,6 @@ limitations under the License.
 package openapi
 
 import (
-	"fmt"
 	"mime"
 	"reflect"
 	"regexp"
@@ -109,10 +108,8 @@ func Render(s *Service) *Document {
 		pathArgsOrder := []string{}
 		pathArgs := map[string]*Parameter{}
 		parts := strings.Split(path, "/")
-		argIndex := 0
 		for i := range parts {
 			if strings.HasPrefix(parts[i], "{") && strings.HasSuffix(parts[i], "}") {
-				argIndex++
 				name := parts[i]
 				name = strings.TrimPrefix(name, "{")
 				name = strings.TrimSuffix(name, "}")
@@ -123,9 +120,6 @@ func Render(s *Service) *Document {
 				// the parameter name. Substitution still works because consumers fill {name}
 				// with a value that may contain slashes.
 				name = strings.TrimSuffix(name, "...")
-				if name == "" {
-					name = fmt.Sprintf("path%d", argIndex)
-				}
 				parts[i] = "{" + name + "}"
 				pathArgs[name] = &Parameter{
 					In:   "path",

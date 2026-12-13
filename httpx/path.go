@@ -17,7 +17,6 @@ limitations under the License.
 package httpx
 
 import (
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -119,20 +118,16 @@ func defaultPort(scheme string) string {
 	return "443"
 }
 
-// pathArgument parses a segment of a route that is a path argument, such as {name}, {name...} or {}, and returns false
-// for any other segment. An argument without a name is named by its ordinal among the path arguments of the route,
-// which starts at 1.
-func pathArgument(segment string, ordinal int) (name string, greedy bool, ok bool) {
+// pathArgument parses a segment of a route that is a path argument, such as {name} or {name...}, and returns false for
+// any other segment.
+func pathArgument(segment string) (name string, greedy bool, ok bool) {
 	if !strings.HasPrefix(segment, "{") || !strings.HasSuffix(segment, "}") {
 		return "", false, false
 	}
 	name = strings.TrimSuffix(strings.TrimPrefix(segment, "{"), "}")
 	name, greedy = strings.CutSuffix(name, "...")
 	name = strings.TrimSpace(name)
-	if name == "" {
-		name = fmt.Sprintf("path%d", ordinal)
-	}
-	return name, greedy, true
+	return name, greedy, name != ""
 }
 
 // FillPathArguments transfers query arguments into path arguments, if present.
@@ -150,13 +145,11 @@ func FillPathArguments(u string) (resolved string, err error) {
 		}
 	}
 	parts := strings.Split(u, "/")
-	argIndex := 0
 	for i := range parts {
-		name, greedy, ok := pathArgument(parts[i], argIndex+1)
+		name, greedy, ok := pathArgument(parts[i])
 		if !ok {
 			continue
 		}
-		argIndex++
 		if vv, ok := query[name]; ok && len(vv) > 0 {
 			delete(query, name)
 			v := vv[len(vv)-1]
@@ -176,23 +169,21 @@ func FillPathArguments(u string) (resolved string, err error) {
 	return u, nil
 }
 
-// SetPathValues compares the request's actual path against a parameterized route path such as /obj/{id}/{},
+// SetPathValues compares the request's actual path against a parameterized route path such as /obj/{id}/{path...},
 // and sets the path values of the request appropriately.
 func SetPathValues(r *http.Request, routePath string) error {
 	if !strings.Contains(routePath, "{") {
 		return nil
 	}
-	argIndex := 0
 	actualParts := strings.Split(r.URL.Path, "/")
 	for i, segment := range strings.Split(routePath, "/") {
 		if i >= len(actualParts) {
 			break
 		}
-		name, greedy, ok := pathArgument(segment, argIndex+1)
+		name, greedy, ok := pathArgument(segment)
 		if !ok {
 			continue
 		}
-		argIndex++
 		if greedy {
 			r.SetPathValue(name, strings.Join(actualParts[i:], "/"))
 		} else {
@@ -202,19 +193,17 @@ func SetPathValues(r *http.Request, routePath string) error {
 	return nil
 }
 
-// PathValues pulls the path values from the request given a parameterized route path such as /obj/{id}/{}.
+// PathValues pulls the path values from the request given a parameterized route path such as /obj/{id}/{path...}.
 // The path values should have been previously set on the request with SetPathValue.
 func PathValues(r *http.Request, routePath string) (result url.Values, err error) {
 	if !strings.Contains(routePath, "{") {
 		return nil, nil
 	}
-	argIndex := 0
 	for segment := range strings.SplitSeq(routePath, "/") {
-		name, _, ok := pathArgument(segment, argIndex+1)
+		name, _, ok := pathArgument(segment)
 		if !ok {
 			continue
 		}
-		argIndex++
 		val := r.PathValue(name)
 		if val != "" {
 			if result == nil {

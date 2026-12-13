@@ -23,6 +23,7 @@ import (
 	"iter"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -227,6 +228,12 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		err = errors.Trace(err, c.Span(ctx).TraceID())
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
+	port := httpx.EffectivePort(httpReq.URL)
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber > 65535 {
+		err = errors.New("port '%s' is out of range", port, http.StatusBadRequest, c.Span(ctx).TraceID())
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
+	}
 	if req.Body == nil {
 		req.Body = http.NoBody
 	}
@@ -287,7 +294,6 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	c.seams.Checkpoint(ctx, checkpointReqRegistered)
 
 	// Send the message
-	port := httpx.EffectivePort(httpReq.URL)
 	host := httpReq.URL.Hostname()
 	host, idOrLocality := routingHost(host)
 	subject := SubjectOfRequest(c.plane, port, c.hostname, host, idOrLocality, httpReq.Method, httpReq.URL.Path)
