@@ -21,6 +21,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -704,6 +705,65 @@ func TestConnector_PartialResponseFails(t *testing.T) {
 				assert.True(false, "still waiting")
 			}
 			assert.Zero(client.responseDefrags.len())
+		})
+	}
+}
+
+// TestConnector_LateFragmentedResponse checks that the fragments of a response are not collected once its request is
+// over, whether it ended before the first or among them, and that the response counts as one late response.
+func TestConnector_LateFragmentedResponse(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		awaited int // Fragments that arrive while the request awaits the response
+	}{
+		{"before_the_first", 0},
+		{"among_them", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			ctx := t.Context()
+
+			con := New("late.fragmented.response.connector")
+			err := con.Startup(ctx)
+			assert.NoError(err)
+			defer con.Shutdown(ctx)
+			var buf lockedBuffer
+			con.logger.Store(slog.New(&logHandler{c: con, console: slog.NewTextHandler(&buf, nil)}))
+
+			const msgID = "late"
+			con.postRequestData.Store("timeout:"+msgID, "subject")
+			rec := httpx.NewResponseRecorder()
+			rec.Write(bytes.Repeat([]byte("x"), 4*1024))
+			res := rec.Result()
+			f := frame.Of(res)
+			f.SetMessageID(msgID)
+			f.SetFromID("responder")
+			f.SetOpCode(frame.OpCodeResponse)
+			fragger, err := httpx.NewFragResponse(res, 1024)
+			assert.NoError(err)
+
+			con.reqs.Store(msgID, newInbox())
+			for index := 1; index <= fragger.N(); index++ {
+				if index == tc.awaited+1 {
+					con.reqs.Delete(msgID)
+				}
+				fragment, err := fragger.Fragment(index)
+				assert.NoError(err)
+				err = con.handleResponse(&transport.Msg{
+					Subject:  subjectOfResponse(con.plane, "responder.connector", con.hostname, con.id),
+					Response: fragment,
+				})
+				assert.NoError(err)
+				expected := 0
+				if index <= tc.awaited {
+					expected = 1
+				}
+				assert.Equal(expected, con.responseDefrags.len())
+			}
+			assert.Equal(1, strings.Count(buf.String(), "Response received after timeout"))
 		})
 	}
 }

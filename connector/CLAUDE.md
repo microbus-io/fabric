@@ -772,6 +772,10 @@ fragment, which may never arrive. The sender of a request gets an error reply, a
 gets the error in its inbox, as if the responder had sent it (`deliverResponseError`). Either would otherwise wait out
 its time budget.
 
+A response is assembled only while its request awaits it. `handleResponse` looks the request up for every fragment, and
+drops the transfer of one that is over, so that what late responses hold does not grow with their size and number. The
+first fragment found to be late stands for the response in `handleLateResponse`, which reads only its headers.
+
 A request that is still arriving when its subscription goes off the bus cannot arrive in full, since its other fragments
 are addressed to that subscription. Its sender was acked and would wait out its whole time budget, so
 `rejectPartialRequests` drops the transfer and answers with a `503` wherever a subscription is taken off. It drops those

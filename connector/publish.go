@@ -874,6 +874,19 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 	_, _, _, src, _, _ := splitSubject(msg.Subject)
 	frame.Of(response).SetFromHost(src)
 
+	// Find the inbox of the request matching the message ID
+	msgID := frame.Of(response).MessageID()
+	box, ok := c.reqs.Load(msgID)
+	if !ok {
+		// Do not collect the fragments of a late response, and handle only the first that is found to be late
+		index, _ := frame.Of(response).Fragment()
+		dropped := c.responseDefrags.remove(responseTransferKey(response))
+		if dropped || index == 1 {
+			c.handleLateResponse(msgID, response)
+		}
+		return nil
+	}
+
 	// Integrate fragments together
 	response, err = c.defragResponse(response)
 	if err != nil {
@@ -881,14 +894,6 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 	}
 	if response == nil {
 		// Not all fragments arrived yet
-		return nil
-	}
-
-	// Push it to the inbox of the request matching the message ID
-	msgID := frame.Of(response).MessageID()
-	box, ok := c.reqs.Load(msgID)
-	if !ok {
-		c.handleLateResponse(msgID, response)
 		return nil
 	}
 	if c.seams.Enabled() {

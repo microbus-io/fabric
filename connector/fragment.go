@@ -98,15 +98,19 @@ func (c *Connector) addRequestFragment(key string, d *httpx.DefragRequest, r *ht
 	return integrated, errors.Trace(err)
 }
 
+// responseTransferKey identifies the transfer that a fragment of a response belongs to.
+func responseTransferKey(r *http.Response) string {
+	frm := frame.Of(r)
+	return frm.FromID() + "|" + frm.MessageID()
+}
+
 // defragResponse assembles the fragments of an incoming response, mirroring defragRequest.
 func (c *Connector) defragResponse(r *http.Response) (integrated *http.Response, err error) {
 	index, fragmentMax := frame.Of(r).Fragment()
 	if fragmentMax <= 1 {
 		return r, nil
 	}
-	fromID := frame.Of(r).FromID()
-	msgID := frame.Of(r).MessageID()
-	key := fromID + "|" + msgID
+	key := responseTransferKey(r)
 
 	if index == 1 {
 		d := httpx.NewDefragResponse()
