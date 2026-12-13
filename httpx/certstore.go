@@ -25,6 +25,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,15 +78,36 @@ type loadedCert struct {
 	file string
 }
 
-// certIndex is an immutable snapshot of the loaded certificates, indexed for SNI resolution.
+// certIndex is an immutable snapshot of the loaded certificates, indexed for SNI resolution. The certificates under one
+// key are in order of preference, the latest NotBefore first, and pickCert picks among them by their dates.
 type certIndex struct {
-	exact         map[string]*loadedCert // lowercased SAN DNS name -> cert
-	wildcard      map[string]*loadedCert // parent domain of a "*.parent" SAN -> cert
-	byPort        map[int]*loadedCert    // numeric-token cert -> that listener's default
-	serverDefault *loadedCert            // cert.pem -> server-wide fallback
-	fp            string                 // fingerprint of the source files' contents, for change detection
-	skipped       bool                   // whether a pair among the source files could not be loaded
-	nextValid     time.Time              // when the earliest of the certs that are not valid yet becomes valid, or zero
+	exact         map[string][]*loadedCert // lowercased SAN DNS name -> certs
+	wildcard      map[string][]*loadedCert // parent domain of a "*.parent" SAN -> certs
+	byPort        map[int][]*loadedCert    // numeric-token certs -> that listener's default
+	serverDefault []*loadedCert            // cert.pem -> server-wide fallback
+	fp            string                   // fingerprint of the source files' contents, for change detection
+	skipped       bool                     // whether a pair among the source files could not be loaded
+}
+
+// pickCert returns the first of the certificates that is valid now, or else the first that has expired, or nil. One
+// that is not valid yet is never picked.
+func pickCert(preferences ...[]*loadedCert) *loadedCert {
+	now := time.Now()
+	var expired *loadedCert
+	for _, certs := range preferences {
+		for _, lc := range certs {
+			if now.Before(lc.cert.Leaf.NotBefore) {
+				continue
+			}
+			if !now.After(lc.cert.Leaf.NotAfter) {
+				return lc
+			}
+			if expired == nil {
+				expired = lc
+			}
+		}
+	}
+	return expired
 }
 
 /*
@@ -103,15 +125,15 @@ Resolution order on every TLS handshake:
  4. The server-wide default (cert.pem / key.pem).
  5. With no match, the handshake fails rather than serve an arbitrary default.
 
-A certificate that is not valid yet is skipped with a warning until it is, so that one installed ahead of time does not
-take the place of the current one. Install it under file names of its own: written over the files of the current one, it
-leaves the store with neither until it is valid.
+Dates are checked on every handshake. A certificate is served from the moment it becomes valid, so one can be installed
+ahead of time, under file names of its own: written over the files of the current one, it leaves the store with neither
+until it is valid. An expired certificate gives way to a valid one, the exact match to the wildcard and the port's
+default to the server-wide one, and is served only where there is none.
 
 The active index is swapped atomically so resolution stays lock-free on the handshake path. Watch
 checks the directory periodically, once a minute by default, and reloads it when the contents of
 the files changed, which picks up any kind of rotation: a rewritten file, a new file renamed over
-an old one, or a swap of a directory the files link through, as a Kubernetes Secret volume does. It
-also reloads when a certificate that it skipped becomes valid.
+an old one, or a swap of a directory the files link through, as a Kubernetes Secret volume does.
 */
 type CertStore struct {
 	dir          string
@@ -136,11 +158,10 @@ type certLog struct {
 
 // certReload is the outcome of one reload.
 type certReload struct {
-	published  bool      // A new index was published
-	newFailure bool      // The listing failed where the previous one had not
-	unsettled  bool      // The published index skipped a pair, or the listing failed
-	renewed    bool      // For the poll: an index was published or a listing newly failed since its previous check
-	nextValid  time.Time // When the index is next due for a rebuild, or zero, also when the listing failed
+	published  bool // A new index was published
+	newFailure bool // The listing failed where the previous one had not
+	unsettled  bool // The published index skipped a pair, or the listing failed
+	renewed    bool // For the poll: an index was published or a listing newly failed since its previous check
 }
 
 // NewCertStore creates a store scanning dir (empty means the working directory). A nil log is
@@ -180,20 +201,13 @@ func (cs *CertStore) Get(port int, serverName string) (*tls.Certificate, error) 
 	}
 	name := strings.ToLower(strings.TrimSuffix(serverName, "."))
 	if name != "" {
-		if c := idx.exact[name]; c != nil {
+		_, parent, _ := strings.Cut(name, ".")
+		if c := pickCert(idx.exact[name], idx.wildcard[parent]); c != nil {
 			return c.cert, nil
 		}
-		if _, parent, ok := strings.Cut(name, "."); ok {
-			if c := idx.wildcard[parent]; c != nil {
-				return c.cert, nil
-			}
-		}
 	}
-	if c := idx.byPort[port]; c != nil {
+	if c := pickCert(idx.byPort[port], idx.serverDefault); c != nil {
 		return c.cert, nil
-	}
-	if idx.serverDefault != nil {
-		return idx.serverDefault.cert, nil
 	}
 	return nil, errors.New("no certificate for server name '%s'", serverName)
 }
@@ -202,14 +216,24 @@ func (cs *CertStore) Get(port int, serverName string) (*tls.Certificate, error) 
 // or not it names a host: one named for the port, or the server-wide default.
 func (cs *CertStore) ServesPort(port int) bool {
 	idx := cs.idx.Load()
-	return idx != nil && (idx.byPort[port] != nil || idx.serverDefault != nil)
+	return idx != nil && pickCert(idx.byPort[port], idx.serverDefault) != nil
 }
 
 // ServesNames reports whether the store holds a certificate matched by its SAN, which a client that names a host it
 // covers is served, on any port.
 func (cs *CertStore) ServesNames() bool {
 	idx := cs.idx.Load()
-	return idx != nil && (len(idx.exact) > 0 || len(idx.wildcard) > 0)
+	if idx == nil {
+		return false
+	}
+	for _, byName := range []map[string][]*loadedCert{idx.exact, idx.wildcard} {
+		for _, certs := range byName {
+			if pickCert(certs) != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // GetCertificate returns a callback bound to a listener port, suitable for tls.Config.GetCertificate.
@@ -226,16 +250,15 @@ func (cs *CertStore) Load(ctx context.Context) {
 }
 
 // ReloadIfChanged rebuilds and atomically swaps the index when the contents of the source files have
-// changed since the last load, or a certificate that was not valid yet has become valid, logging an info
-// record when it does. It returns true if a reload occurred.
+// changed since the last load, logging an info record when it does. It returns true if a reload occurred.
 func (cs *CertStore) ReloadIfChanged(ctx context.Context) bool {
 	return cs.reload(ctx, false, false).published
 }
 
 // Watch checks the certificate directory periodically and reloads the index when the contents of the
-// cert/key files change, and as soon as a certificate that was not valid yet becomes valid. While a pair
-// cannot be loaded or the directory cannot be listed, it checks again sooner, from every two seconds
-// backing off to the poll interval. Watch runs until ctx is cancelled.
+// cert/key files change. While a pair cannot be loaded or the directory cannot be listed, it checks
+// again sooner, from every two seconds backing off to the poll interval. Watch runs until ctx is
+// cancelled.
 func (cs *CertStore) Watch(ctx context.Context) (err error) {
 	interval := cs.pollInterval
 	var retry time.Duration
@@ -246,9 +269,6 @@ func (cs *CertStore) Watch(ctx context.Context) (err error) {
 		}
 		var wait time.Duration
 		wait, retry = nextCertCheck(interval, retry, res.unsettled, res.renewed)
-		if !res.nextValid.IsZero() {
-			wait = min(wait, max(0, time.Until(res.nextValid)))
-		}
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -275,10 +295,10 @@ func nextCertCheck(interval, retry time.Duration, unsettled, renewed bool) (wait
 	return retry, retry
 }
 
-// reload lists the directory, reads the pairs in it and publishes a new index when their contents changed or a skipped
-// certificate became valid, or always when forced. The poll's reload skips a cancelled context and reports whether any
-// reload renewed the damage since its previous one. Records it collects are logged after the lock is released, so a
-// logger that calls back into the store cannot deadlock it.
+// reload lists the directory, reads the pairs in it and publishes a new index when their contents changed, or
+// always when forced. The poll's reload skips a cancelled context and reports whether any reload renewed the damage
+// since its previous one. Records it collects are logged after the lock is released, so a logger that calls back
+// into the store cannot deadlock it.
 func (cs *CertStore) reload(ctx context.Context, force bool, poll bool) certReload {
 	var logs []certLog
 	var res certReload
@@ -331,15 +351,15 @@ func (cs *CertStore) reloadLocked(force bool, logs *[]certLog) certReload {
 	}
 	files := cs.readFiles(entries)
 	cur := cs.idx.Load()
-	if !force && cur != nil && cur.fp == fingerprint(files) && !cur.due() {
-		return certReload{unsettled: cur.skipped, nextValid: cur.nextValid}
+	if !force && cur != nil && cur.fp == fingerprint(files) {
+		return certReload{unsettled: cur.skipped}
 	}
 	idx := cs.build(files, logs)
 	cs.idx.Store(idx)
 	if !force {
 		*logs = append(*logs, certLog{msg: "Reloaded TLS certificates"})
 	}
-	return certReload{published: true, unsettled: idx.skipped, nextValid: idx.nextValid}
+	return certReload{published: true, unsettled: idx.skipped}
 }
 
 // certSource is a file the store read, with its contents or the error that kept it from being read.
@@ -427,9 +447,9 @@ func fingerprint(files map[string]certSource) string {
 // contents it parsed. A pair that cannot be read or parsed is skipped with a warning and never aborts the build.
 func (cs *CertStore) build(files map[string]certSource, logs *[]certLog) *certIndex {
 	idx := &certIndex{
-		exact:    map[string]*loadedCert{},
-		wildcard: map[string]*loadedCert{},
-		byPort:   map[int]*loadedCert{},
+		exact:    map[string][]*loadedCert{},
+		wildcard: map[string][]*loadedCert{},
+		byPort:   map[int][]*loadedCert{},
 		fp:       fingerprint(files),
 	}
 	var certFiles []string
@@ -448,9 +468,6 @@ func (cs *CertStore) build(files map[string]certSource, logs *[]certLog) *certIn
 			idx.skipped = true
 			continue
 		}
-		if skipNotYetValid(idx, lc, logs) {
-			continue
-		}
 		// Token is the substring after the last "-", or the whole prefix if no "-". This is what
 		// covers backward-compat: "httpingress-443-cert.pem" and "443-cert.pem" both yield "443".
 		token := strings.TrimSuffix(filepath.Base(certFile), certFileSuffix)
@@ -461,7 +478,7 @@ func (cs *CertStore) build(files map[string]certSource, logs *[]certLog) *certIn
 		port, err := strconv.Atoi(token)
 		forPort := err == nil && port >= 1 && port <= 65535
 		if forPort {
-			putByPort(idx, port, lc, logs)
+			put(idx.byPort, port, lc, "Shadowed TLS port-default certificate", "port", logs)
 		}
 		named := indexSANs(idx, lc, logs)
 		if !forPort && !named {
@@ -476,8 +493,8 @@ func (cs *CertStore) build(files map[string]certSource, logs *[]certLog) *certIn
 		lc := loadPair(files, defaultCertFile, defaultKeyFile, logs)
 		if lc == nil {
 			idx.skipped = true
-		} else if !skipNotYetValid(idx, lc, logs) {
-			idx.serverDefault = lc
+		} else {
+			idx.serverDefault = []*loadedCert{lc}
 			indexSANs(idx, lc, logs)
 		}
 	}
@@ -504,27 +521,11 @@ func loadPair(files map[string]certSource, certFile, keyFile string, logs *[]cer
 			args: []any{"file", certFile, "error", err}})
 		return nil
 	}
+	if pair.Leaf.NotBefore.After(time.Now()) {
+		*logs = append(*logs, certLog{warn: true, msg: "TLS certificate is not valid yet",
+			args: []any{"file", certFile, "notBefore", pair.Leaf.NotBefore}})
+	}
 	return &loadedCert{cert: &pair, file: certFile}
-}
-
-// skipNotYetValid reports whether lc is not valid yet, in which case it logs a warning and has the index rebuilt once
-// it is.
-func skipNotYetValid(idx *certIndex, lc *loadedCert, logs *[]certLog) bool {
-	notBefore := lc.cert.Leaf.NotBefore
-	if !notBefore.After(time.Now()) {
-		return false
-	}
-	if idx.nextValid.IsZero() || notBefore.Before(idx.nextValid) {
-		idx.nextValid = notBefore
-	}
-	*logs = append(*logs, certLog{warn: true, msg: "Skipping TLS certificate that is not valid yet",
-		args: []any{"file", lc.file, "notBefore", notBefore}})
-	return true
-}
-
-// due reports whether a certificate that the index skipped as not valid yet has become valid.
-func (idx *certIndex) due() bool {
-	return !idx.nextValid.IsZero() && !idx.nextValid.After(time.Now())
 }
 
 // indexSANs registers lc under its parsed DNS names, splitting exact and wildcard SANs, and reports whether it
@@ -537,46 +538,31 @@ func indexSANs(idx *certIndex, lc *loadedCert, logs *[]certLog) (indexed bool) {
 			continue
 		}
 		if parent, ok := strings.CutPrefix(name, "*."); ok {
-			put(idx.wildcard, parent, lc, logs)
+			put(idx.wildcard, parent, lc, "Shadowed TLS certificate", "name", logs)
 		} else {
-			put(idx.exact, name, lc, logs)
+			put(idx.exact, name, lc, "Shadowed TLS certificate", "name", logs)
 		}
 		indexed = true
 	}
 	return indexed
 }
 
-// put inserts lc under key in a SAN map, resolving a collision deterministically: the certificate
-// with the later NotBefore wins and the shadowed file is logged.
-func put(m map[string]*loadedCert, key string, lc *loadedCert, logs *[]certLog) {
-	cur, ok := m[key]
-	if !ok {
-		m[key] = lc
+// put inserts lc under key in order of preference, the later NotBefore first. Unless one of the two is not valid yet,
+// it logs which file now shadows the other.
+func put[K comparable](m map[K][]*loadedCert, key K, lc *loadedCert, msg string, keyLabel string, logs *[]certLog) {
+	before := pickCert(m[key])
+	at := 0
+	for at < len(m[key]) && m[key][at].cert.Leaf.NotBefore.After(lc.cert.Leaf.NotBefore) {
+		at++
+	}
+	m[key] = slices.Insert(m[key], at, lc)
+	if before == nil || lc.cert.Leaf.NotBefore.After(time.Now()) {
 		return
 	}
-	keep, drop := lc, cur
-	if cur.cert.Leaf.NotBefore.After(lc.cert.Leaf.NotBefore) {
-		keep, drop = cur, lc
+	keep, drop := pickCert(m[key]), lc
+	if keep == lc {
+		drop = before
 	}
-	m[key] = keep
-	*logs = append(*logs, certLog{warn: true, msg: "Shadowed TLS certificate",
-		args: []any{"name", key, "kept", keep.file, "shadowed", drop.file}})
-}
-
-// putByPort inserts lc as the per-port default for port, mirroring put's newest-NotBefore tiebreak.
-// This matters when both "443-cert.pem" and a prefixed "httpingress-443-cert.pem" coexist; the
-// shared token would otherwise race silently.
-func putByPort(idx *certIndex, port int, lc *loadedCert, logs *[]certLog) {
-	cur, ok := idx.byPort[port]
-	if !ok {
-		idx.byPort[port] = lc
-		return
-	}
-	keep, drop := lc, cur
-	if cur.cert.Leaf.NotBefore.After(lc.cert.Leaf.NotBefore) {
-		keep, drop = cur, lc
-	}
-	idx.byPort[port] = keep
-	*logs = append(*logs, certLog{warn: true, msg: "Shadowed TLS port-default certificate",
-		args: []any{"port", port, "kept", keep.file, "shadowed", drop.file}})
+	*logs = append(*logs, certLog{warn: true, msg: msg,
+		args: []any{keyLabel, key, "kept", keep.file, "shadowed", drop.file}})
 }

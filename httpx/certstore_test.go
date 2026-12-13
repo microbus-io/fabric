@@ -41,8 +41,14 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// writePEMPair generates a self-signed certificate and writes it to certPath/keyPath.
+// writePEMPair generates a self-signed certificate that is valid for a day and writes it to certPath/keyPath.
 func writePEMPair(t *testing.T, certPath, keyPath string, notBefore time.Time, dnsNames ...string) {
+	t.Helper()
+	writePEMPairUntil(t, certPath, keyPath, notBefore, notBefore.Add(24*time.Hour), dnsNames...)
+}
+
+// writePEMPairUntil generates a self-signed certificate and writes it to certPath/keyPath.
+func writePEMPairUntil(t *testing.T, certPath, keyPath string, notBefore, notAfter time.Time, dnsNames ...string) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -56,7 +62,7 @@ func writePEMPair(t *testing.T, certPath, keyPath string, notBefore time.Time, d
 		SerialNumber:          big.NewInt(notBefore.UnixNano()),
 		Subject:               pkix.Name{CommonName: commonName},
 		NotBefore:             notBefore,
-		NotAfter:              notBefore.Add(24 * time.Hour),
+		NotAfter:              notAfter,
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:              dnsNames,
@@ -302,7 +308,8 @@ func TestHttpx_CertStorePortDefaultTiebreak(t *testing.T) {
 	}
 }
 
-// A certificate that is not valid yet neither replaces nor hides a valid one, and is served once it is valid.
+// A certificate that is not valid yet neither replaces nor hides a valid one, and is served from the moment that it is
+// valid, with no reload.
 func TestHttpx_CertStoreNotYetValid(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -312,14 +319,17 @@ func TestHttpx_CertStoreNotYetValid(t *testing.T) {
 		current := time.Now().Add(-time.Hour)
 		writeTokenCert(t, dir, "current", current, "same.example.com", "*.example.com")
 		writeTokenCert(t, dir, "443", current, "port.test")
-		writeDefaultCert(t, dir, current, "default.test")
-		soon := time.Now().Add(time.Hour)
-		writeTokenCert(t, dir, "soon", soon, "same.example.com", "exact.example.com")
-		writeTokenCert(t, dir, "new-443", soon, "port.test")
-		later := time.Now().Add(2 * time.Hour)
-		writeTokenCert(t, dir, "8443", later, "later.test")
-
 		cs := NewCertStore(dir, log)
+		cs.Load(t.Context())
+
+		soon := time.Now().Add(time.Hour)
+		writeTokenCert(t, dir, "soon", soon, "same.example.com", "exact.example.com", "new.test")
+		writeTokenCert(t, dir, "new-443", soon, "port.test")
+		writeTokenCert(t, dir, "8443", soon)
+		assert.True(cs.ReloadIfChanged(t.Context()))
+		assert.True(log.warned("soon-cert.pem"))
+		assert.False(log.warned("Shadowed"), log.all())
+
 		serves := func(port int, name string, notBefore time.Time) {
 			t.Helper()
 			c, err := cs.Get(port, name)
@@ -327,96 +337,88 @@ func TestHttpx_CertStoreNotYetValid(t *testing.T) {
 				assert.Equal(notBefore.Unix(), c.Leaf.NotBefore.Unix())
 			}
 		}
-		cs.Load(t.Context())
+		time.Sleep(time.Hour - time.Nanosecond)
 		serves(443, "same.example.com", current)
 		serves(443, "exact.example.com", current) // By the wildcard
 		serves(443, "", current)
-		serves(8443, "", current) // By the server-wide default
-		assert.True(log.warned("soon-cert.pem"))
-		assert.True(log.warned("8443-cert.pem"))
-		assert.False(cs.ReloadIfChanged(t.Context()))
+		assert.False(cs.ServesPort(8443))
+		_, err := cs.Get(8443, "new.test")
+		assert.Error(err)
 
-		time.Sleep(time.Hour)
-		assert.True(cs.ReloadIfChanged(t.Context()))
+		time.Sleep(time.Nanosecond)
 		serves(443, "same.example.com", soon)
 		serves(443, "exact.example.com", soon)
 		serves(443, "", soon)
-		serves(8443, "", current)
+		assert.True(cs.ServesPort(8443))
+		serves(8443, "new.test", soon)
 		assert.False(cs.ReloadIfChanged(t.Context()))
+	})
+}
 
+// A store whose only named certificate is not valid yet serves no names until it is.
+func TestHttpx_CertStoreNotYetValidServesNames(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		assert := testarossa.For(t)
+		dir := t.TempDir()
+		writeTokenCert(t, dir, "app", time.Now().Add(time.Hour), "*.app.test")
+		cs := NewCertStore(dir, nil)
+		cs.Load(t.Context())
+		assert.False(cs.ServesNames())
 		time.Sleep(time.Hour)
-		assert.True(cs.ReloadIfChanged(t.Context()))
-		serves(8443, "", later)
-		assert.False(cs.ReloadIfChanged(t.Context()))
+		assert.True(cs.ServesNames())
 	})
 }
 
-// Watch serves the replacement of a certificate as soon as it is valid, between two checks of the directory, since the
-// one it replaces may expire at that moment.
-func TestHttpx_CertStoreWatchNotYetValid(t *testing.T) {
+// An expired certificate gives way to a valid one that matches as well or less closely, with no reload, and is served
+// where there is none.
+func TestHttpx_CertStoreExpired(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		assert := testarossa.For(t)
 		dir := t.TempDir()
-		changeover := time.Now().Add(defaultCertPollInterval * 3 / 2)
-		writeTokenCert(t, dir, "old", changeover.Add(-24*time.Hour), "app.test") // Expires at the changeover
-		writeTokenCert(t, dir, "new", changeover, "app.test")
+		write := func(token string, lifetime time.Duration, notBefore time.Time, dnsNames ...string) {
+			writePEMPairUntil(t,
+				filepath.Join(dir, token+certFileSuffix),
+				filepath.Join(dir, token+keyFileSuffix),
+				notBefore, notBefore.Add(lifetime), dnsNames...)
+		}
+		older := time.Now().Add(-2 * time.Hour)
+		newer := time.Now().Add(-time.Hour)
+		write("exact", 2*time.Hour, newer, "app.example.com", "same.example.com", "alone.test")
+		write("wildcard", 24*time.Hour, older, "*.example.com", "same.example.com")
+		write("443", 2*time.Hour, newer)
+		write("8443", 2*time.Hour, newer)
+		writeDefaultCert(t, dir, older)
 
 		cs := NewCertStore(dir, nil)
 		cs.Load(t.Context())
-		go func() {
-			_ = cs.Watch(t.Context())
-		}()
-		time.Sleep(time.Until(changeover) - time.Millisecond)
-		synctest.Wait()
-		c, err := cs.Get(443, "app.test")
-		if assert.NoError(err) {
-			assert.True(c.Leaf.NotBefore.Before(changeover))
-		}
-		time.Sleep(time.Millisecond)
-		synctest.Wait()
-		c, err = cs.Get(443, "app.test")
-		if assert.NoError(err) {
-			assert.True(c.Leaf.NotBefore.Equal(changeover))
-		}
-	})
-}
-
-// Watch keeps to the retry interval when a certificate becomes valid while the directory cannot be listed.
-func TestHttpx_CertStoreWatchNotYetValidUnlistable(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		assert := testarossa.For(t)
-		dir := t.TempDir()
-		writeDefaultCert(t, dir, time.Now().Add(time.Second), "app.test")
-
-		cs := NewCertStore(dir, nil)
-		cs.Load(t.Context())
-		var lists atomic.Int32
-		var listable atomic.Bool
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		cs.readDir = func(name string) ([]os.DirEntry, error) {
-			if lists.Add(1) > 100 {
-				cancel() // Let the test end
+		serves := func(port int, name string, notBefore time.Time) {
+			t.Helper()
+			c, err := cs.Get(port, name)
+			if assert.NoError(err) {
+				assert.Equal(notBefore.Unix(), c.Leaf.NotBefore.Unix())
 			}
-			if !listable.Load() {
-				return nil, fs.ErrPermission
-			}
-			return os.ReadDir(name)
 		}
-		go func() {
-			_ = cs.Watch(ctx)
-		}()
-		time.Sleep(defaultCertPollInterval)
-		synctest.Wait()
-		assert.True(lists.Load() < 10, "%d listings in a minute", lists.Load())
-		assert.False(cs.ServesPort(443))
+		time.Sleep(time.Hour) // A certificate is valid through its NotAfter
+		serves(443, "app.example.com", newer)
+		serves(443, "same.example.com", newer)
+		serves(443, "", newer)
 
-		listable.Store(true)
-		time.Sleep(defaultCertPollInterval)
-		synctest.Wait()
+		time.Sleep(time.Second)
+		serves(443, "app.example.com", older)  // By the wildcard
+		serves(443, "same.example.com", older) // By the older certificate of the same name
+		serves(443, "", older)                 // By the server-wide default
+		serves(443, "alone.test", newer)       // Rather than a valid certificate of another name
 		assert.True(cs.ServesPort(443))
+
+		// With all of them expired, the closest match is served
+		time.Sleep(24 * time.Hour)
+		serves(443, "app.example.com", newer)
+		serves(8443, "", newer)
+		serves(9443, "", older)
+		assert.True(cs.ServesPort(9443))
+		assert.True(cs.ServesNames())
 	})
 }
 
