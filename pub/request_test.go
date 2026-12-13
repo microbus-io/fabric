@@ -286,6 +286,43 @@ func TestPub_QueryArgs(t *testing.T) {
 	assert.Equal("https://zzz.example.com:123/newpath?b=2&a=3&m=5&n=6&x=33&y=66", httpReq.URL.String())
 }
 
+// Whitespace in the query of a URL would break the request line over NATS, so it is refused whichever transport the
+// request takes. In a path it is escaped.
+func TestPub_WhitespaceInURL(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	const u = "https://x.example/search"
+	for name, options := range map[string][]Option{
+		"URL":                    {GET(u + "?q=red shoes")},
+		"QueryString":            {GET(u), QueryString("q=red shoes")},
+		"QueryString before URL": {QueryString("q=red shoes"), GET(u)},
+		"RelativeURL":            {GET(u), RelativeURL("?q=red shoes")},
+		"tab":                    {GET(u), QueryString("q=red\tshoes")},
+		"line break":             {GET(u), QueryString("q=red\r\nshoes")},
+		"hand-written option":    {func(req *Request) error { req.URL = u + "?q=red shoes"; return nil }},
+	} {
+		_, err := NewRequest(options...)
+		if assert.Error(err, name) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err), name)
+			assert.Contains(err.Error(), "whitespace", name)
+		}
+	}
+	for want, options := range map[string][]Option{
+		u + "?q=red%20shoes":              {GET(u + "?q=red%20shoes")},
+		u + "?q=red+shoes":                {GET(u), QueryArg("q", "red shoes")},
+		u + "/red%20shoes":                {GET(u + "/red shoes")},
+		u + "/red%20shoes/":               {GET(u + "/{q}/"), QueryArg("q", "red shoes")},
+		u + "/red%20shoes?size=a%20b":     {GET(u), RelativeURL("/search/red shoes?size=a%20b")},
+		u + "?redirect=https%3A%2F%2Fa+b": {GET(u), QueryArg("redirect", "https://a b")},
+	} {
+		req, err := NewRequest(options...)
+		if assert.NoError(err, want) {
+			assert.Equal(want, req.URL)
+		}
+	}
+}
+
 func TestPub_RelativeURL(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

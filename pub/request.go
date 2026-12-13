@@ -54,7 +54,8 @@ func NewRequest(options ...Option) (*Request, error) {
 	return req, nil
 }
 
-// Apply the provided options to the request, in order.
+// Apply the provided options to the request, in order. A URL left with whitespace in its query is an error with
+// status 400.
 func (req *Request) Apply(options ...Option) error {
 	for _, opt := range options {
 		err := opt(req)
@@ -67,6 +68,9 @@ func (req *Request) Apply(options ...Option) error {
 		return errors.Trace(err)
 	}
 	req.URL = filled
+	if strings.ContainsAny(req.URL, " \t\r\n") {
+		return errors.New("URL has whitespace in its query: escape it, or use pub.QueryArg", http.StatusBadRequest)
+	}
 	return nil
 }
 
