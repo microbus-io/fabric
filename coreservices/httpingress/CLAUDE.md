@@ -592,10 +592,13 @@ The chain begins `CharsetUTF8 -> ErrorPrinter -> InternalHeaders -> ClientIP -> 
 
 - `InternalHeaders` runs right after `ErrorPrinter`. It strips inbound `Microbus-` headers, so the client cannot send
   `Microbus-Client-Ip`, and runs before anything that sets one: `ClientIP`, project middleware at `Enter` setting
-  baggage, and `Authorization` setting the actor. It also strips `Connection` and `Keep-Alive` both ways, as a
-  proxy must (RFC 9110, section 7.6.1). `net/http` closes the client's connection over a response's `Connection: close`,
-  or sends a `GOAWAY` on HTTP/2, and that connection carries the client's requests to every microservice, so one of them
-  must not end it. HTTP/2 allows neither header in a response, and `net/http` removes only `Connection`.
+  baggage, and `Authorization` setting the actor. It also strips `Connection` and `Keep-Alive` both ways, since
+  they are about one connection. `net/http` closes the client's connection over a response's `Connection: close`, or
+  sends a `GOAWAY` on HTTP/2, and that connection carries the client's requests to every microservice, so one of them
+  must not end it. HTTP/2 allows neither header in a response, and `net/http` removes only `Connection`. Do not strip the
+  headers that `Connection` names, which RFC 9110, section 7.6.1, asks of a proxy: the client writes that list, and with
+  `Connection: X-Forwarded-For` it would have the ingress drop what a trusted proxy recorded, which leaves its IP
+  unknown to `ClientIP`.
 - `ClientIP` resolves the client IP, before `BlockedPaths`, `Hosts` and CORS, so requests they refuse are attributed
   too.
 - `XForwarded` deletes the forwarding headers right after `ClientIP` has read `X-Forwarded-For`. Nothing after it,
