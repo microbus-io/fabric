@@ -50,6 +50,7 @@ var ErrUnknownKey = errors.New("unknown key ID")
 
 // Fetcher fetches the current public keys of an issuer by key ID, and the number of seconds they may be trusted.
 // A complete result holds every key of the issuer, so the cached keys it omits are dropped.
+// It must return once ctx is done, since the issuer's next fetch waits for it.
 type Fetcher func(ctx context.Context, issuer string) (
 	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
 )
