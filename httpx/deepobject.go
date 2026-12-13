@@ -38,7 +38,8 @@ EncodeDeepObject encodes an object into string representation with bracketed nes
 For example, color[R]=100&color[G]=200&color[B]=150 . The elements of a list are named by their index, as in
 tags[0]=a&tags[1]=b .
 
-A nil value, and an empty list, map or struct, are left out, unless they are an element of a list.
+A nil value, and an empty list, map or struct, are left out, unless they are an element of a list, where a nil is
+written as null. The text "null" is written in double quotes, to tell it from a nil.
 */
 func EncodeDeepObject(obj any) (url.Values, error) {
 	buf, err := json.Marshal(obj)
@@ -86,12 +87,23 @@ func encodeOne(prefix string, obj any, values url.Values) {
 			}
 		}
 	case string:
+		if isNullWord(v) {
+			v = `"` + v + `"`
+		}
 		values.Set(prefix, v)
 	case json.Number:
 		values.Set(prefix, v.String())
 	case bool:
 		values.Set(prefix, strconv.FormatBool(v))
 	}
+}
+
+// isNullWord reports whether s is the word null, in any number of pairs of double quotes.
+func isNullWord(s string) bool {
+	for len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		s = s[1 : len(s)-1]
+	}
+	return s == "null"
 }
 
 // maxDeepNesting is the most segments that the name of an argument may have.
@@ -117,9 +129,9 @@ A value is parsed by the type it sets. Strings, numbers and bools are parsed dir
 its own UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom, is decoded by encoding/json, as a JSON literal and then as a
 JSON string. Only the last value of a repeated argument is used.
 
-The value null is the text "null" in a string, a pointer to a string or an empty interface. Elsewhere it is the null of
-a JSON body, which sets a pointer, map or slice to nil and a map element to its zero value, and leaves any other value
-unchanged.
+The value null is the null of a JSON body, which sets a pointer, map, slice or interface to nil and a map element to its
+zero value, and leaves any other value unchanged. In a string, which cannot be nil, it is the text "null". The word in
+double quotes, "null", is the text in any type that holds text. No other value is stripped of its quotes.
 
 Keys that name the same field in different notations, or a field that another key nests into, are rejected with a Bad
 Request error, and so is a key that nests more than 64 levels deep.
@@ -280,8 +292,8 @@ func setDeepChild(v reflect.Value, entries []deepEntry, end int, quoted bool) er
 // setDeepValue parses the value of an entry into v by the type of v. Quoted marks a struct field with the string
 // option, whose string value arrives as a JSON string.
 func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
-	if e.val == "null" && !holdsText(v.Type()) {
-		// As in a JSON body: null leaves a value unchanged, and sets a pointer, map or slice to nil
+	if e.val == "null" && (v.Kind() != reflect.String || v.Type() == jsonNumberType) {
+		// As in a JSON body: null leaves a value unchanged, and sets a pointer, map, slice or interface to nil
 		err := json.Unmarshal([]byte("null"), v.Addr().Interface())
 		if err != nil {
 			return deepValueError(e.key, v.Type())
@@ -294,10 +306,11 @@ func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
 		}
 		v = v.Elem()
 	}
+	text := unquoteNullWord(e.val)
 	if !hasOwnDecoder(v.Type()) {
 		switch v.Kind() {
 		case reflect.String:
-			val := e.val
+			val := text
 			if quoted && len(val) >= 2 && val[0] == '"' {
 				var unquoted string
 				err := json.Unmarshal([]byte(val), &unquoted)
@@ -347,11 +360,19 @@ func setDeepValue(v reflect.Value, e *deepEntry, quoted bool) error {
 			return nil
 		}
 	}
-	err := json.Unmarshal(appendJSONString(nil, e.val), target)
+	err := json.Unmarshal(appendJSONString(nil, text), target)
 	if err != nil {
 		return deepValueError(e.key, v.Type())
 	}
 	return nil
+}
+
+// unquoteNullWord strips one pair of double quotes from the word null, and returns any other value as it is.
+func unquoteNullWord(val string) string {
+	if len(val) > len("null") && isNullWord(val) {
+		return val[1 : len(val)-1]
+	}
+	return val
 }
 
 // deepValueError reports a value that the type at the path of an argument does not accept.
@@ -512,7 +533,7 @@ func appendDeepValue(buf []byte, e *deepEntry) []byte {
 	if e.val == "null" || isDeepLiteral(e.val) {
 		return append(buf, e.val...)
 	}
-	return appendJSONString(buf, e.val)
+	return appendJSONString(buf, unquoteNullWord(e.val))
 }
 
 // isDeepLiteral reports whether v can be written as a JSON true, false, number, empty object or empty array.
@@ -537,17 +558,6 @@ func hasOwnDecoder(t reflect.Type) bool {
 	}
 	_, ok := pt.MethodByName("UnmarshalJSONFrom")
 	return ok
-}
-
-// holdsText reports whether a value of type t, or one that t points to, is text, so that the word null is its value.
-func holdsText(t reflect.Type) bool {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() == reflect.Interface {
-		return t.NumMethod() == 0
-	}
-	return t.Kind() == reflect.String && t != jsonNumberType
 }
 
 // validDeepString replaces the invalid UTF-8 in s as encoding/json does, so a string set directly matches the one a

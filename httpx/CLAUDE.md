@@ -235,8 +235,8 @@ arrive as another ID, with no error.
 A list is written by index, the one form that also holds a list of structs. An element that has no arguments of its own,
 such as a struct whose fields are all omitted as zero, is written as `{}` or `[]`, since the decoder refuses a list with
 a gap. Not as `null`, which would give a list of pointers a nil element. Elsewhere, an empty list, map or struct is left
-out, and a field that tells it from nil gets nil. A nil value is left out too, so that a `null` that is sent is the
-text. Only a nil element of a list is written as `null`, which a list of text reads as the word.
+out, and a field that tells it from nil gets nil. A nil value is left out too, except that a nil element of a list is
+written as `null`.
 
 ### Sequential integer keys index a slice, and make an empty interface a slice
 
@@ -285,12 +285,13 @@ or `UnmarshalJSONFrom`, is decoded by `encoding/json` from the value alone, as a
 That covers `time.Time`, `[]byte`, `json.RawMessage`, an interface, and a custom ID type whose `UnmarshalJSON` takes
 only a string. Apart from `null`, a query argument therefore means the same as the same field in the body.
 
-`null` has no quotes to tell the word from the JSON null, so the type decides here as well (`holdsText`). Where text
-fits, a string, a pointer to one or an empty interface, it is the word: a person can be named Null, and the argument
-would otherwise arrive empty with no error. Elsewhere it cannot be text, and it is decoded by `encoding/json` as in a
-body: it sets a pointer, map or slice to nil, sets a map element to its zero value, and leaves any other value
-unchanged, such as one the body set. Do not refuse it there: v1.51 clients send `null` for a nil field without
-`omitzero`. A `[]byte` is not text for this purpose, since `null` is valid base64 and would decode to three bytes.
+`null` can be the word or the JSON null. In a type that can be nil, it is the null, decoded by `encoding/json` as in a
+body: it sets a pointer, map, slice or interface to nil, sets a map element to its zero value, and leaves any other
+value unchanged, such as one the body set. In a string, which cannot be nil, it is the word: a person can be named
+Null, and neither a browser nor a v1.51 client adds quotes. The word in double quotes is always the word, which is how
+`EncodeDeepObject` writes it, whatever the type. It puts a pair of quotes around a text that is the word in quotes
+already, and the decoder strips one pair, so every text survives. No other value is stripped: the quotes of
+`?q="red shoes"` are the caller's.
 
 The `,string` tag option matters only to a string field. A number or bool field parses its value either way, but
 `encoding/json` writes a string field with the option as a quoted JSON string, so a generated client's GET request

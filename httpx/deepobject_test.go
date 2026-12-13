@@ -340,9 +340,7 @@ func TestHttpx_DeepObjectTypeDetection(t *testing.T) {
 		assert.Equal(42, data.I)
 		assert.Equal(3.14, data.F)
 		assert.Equal(true, data.B)
-		if assert.NotNil(data.Null) {
-			assert.Equal("null", *data.Null)
-		}
+		assert.Nil(data.Null)
 		assert.Equal("", data.E)
 		assert.Equal(10000000, data.LI)
 		assert.Equal(float32(8.9e+23), data.LF)
@@ -483,9 +481,7 @@ func TestHttpx_DeepObjectTargetTypes(t *testing.T) {
 	var nulls In
 	err = DecodeDeepObject(url.Values{"ptr": {"null"}, "zip": {"null"}}, &nulls)
 	if assert.NoError(err) {
-		if assert.NotNil(nulls.Ptr) {
-			assert.Equal("null", *nulls.Ptr)
-		}
+		assert.Nil(nulls.Ptr)
 		assert.Equal("null", nulls.Zip)
 	}
 
@@ -503,12 +499,18 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		X int `json:"x"`
 	}
 	type In struct {
-		Text    string            `json:"text"`
-		PText   *string           `json:"ptext"`
-		ID      deepTestID        `json:"id"`
-		Any     any               `json:"any"`
-		Texts   []string          `json:"texts"`
-		TextMap map[string]string `json:"textMap"`
+		Text     string            `json:"text"`
+		Code     string            `json:"code,string"`
+		ID       deepTestID        `json:"id"`
+		Texts    []string          `json:"texts"`
+		TextMap  map[string]string `json:"textMap"`
+		PText    *string           `json:"ptext"`
+		PTexts   []*string         `json:"ptexts"`
+		PColor   *deepTestColor    `json:"pcolor"`
+		StructID deepTestStructID  `json:"structID"`
+		Inner    deepTestInner     `json:"inner"`
+		Any      any               `json:"any"`
+		Anys     []any             `json:"anys"`
 
 		List   []string       `json:"list"`
 		Map    map[string]int `json:"map"`
@@ -520,63 +522,180 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		PPoint *Point         `json:"ppoint"`
 		PTime  *time.Time     `json:"ptime"`
 	}
+	word := "null"
 
-	t.Run("text", func(t *testing.T) {
+	t.Run("word_where_never_nil", func(t *testing.T) {
 		assert := testarossa.For(t)
-		var in In
-		err := DecodeDeepObject(url.Values{
-			"text": {"null"}, "ptext": {"null"}, "id": {"null"}, "any": {"null"},
-			"texts[0]": {"null"}, "textMap[k]": {"null"},
-		}, &in)
-		if assert.NoError(err) {
-			word := "null"
-			assert.Equal(In{
-				Text:    word,
-				PText:   &word,
-				ID:      "null",
-				Any:     word,
-				Texts:   []string{word},
-				TextMap: map[string]string{"k": word},
-			}, in)
+		for _, val := range []string{`null`, `"null"`} {
+			var in In
+			err := DecodeDeepObject(url.Values{
+				"text": {val}, "code": {val}, "id": {val}, "texts[0]": {val}, "textMap[k]": {val},
+			}, &in)
+			if assert.NoError(err) {
+				assert.Equal(In{
+					Text:    word,
+					Code:    word,
+					ID:      "null",
+					Texts:   []string{word},
+					TextMap: map[string]string{"k": word},
+				}, in)
+			}
 		}
 	})
 
-	t.Run("not_text", func(t *testing.T) {
+	t.Run("plain_is_nil", func(t *testing.T) {
 		assert := testarossa.For(t)
-		count := 5
+		count, color := 5, deepTestColor("red")
 		in := In{
-			List:   []string{"a"},
-			Map:    map[string]int{"a": 1},
-			Bytes:  []byte("a"),
-			Number: "5",
-			Count:  count,
-			On:     true,
-			PCount: &count,
-			PPoint: &Point{X: 1},
-			PTime:  &time.Time{},
+			PText:    &word,
+			PColor:   &color,
+			StructID: deepTestStructID{Value: "a"},
+			Any:      "a",
+			List:     []string{"a"},
+			Map:      map[string]int{"a": 1},
+			Bytes:    []byte("a"),
+			Number:   "5",
+			Count:    count,
+			On:       true,
+			PCount:   &count,
+			PPoint:   &Point{X: 1},
+			PTime:    &time.Time{},
 		}
 		err := DecodeDeepObject(url.Values{
+			"ptext": {"null"}, "pcolor": {"null"}, "structID": {"null"}, "any": {"null"},
+			"ptexts[0]": {"null"}, "anys[0]": {"null"},
 			"list": {"null"}, "map": {"null"}, "bytes": {"null"}, "number": {"null"}, "count": {"null"}, "on": {"null"},
 			"pcount": {"null"}, "ppoint": {"null"}, "ptime": {"null"},
 		}, &in)
 		if assert.NoError(err) {
-			assert.Equal(In{Number: "5", Count: count, On: true}, in)
+			assert.Equal(In{
+				StructID: deepTestStructID{Value: "a"},
+				PTexts:   []*string{nil},
+				Anys:     []any{nil},
+				Number:   "5",
+				Count:    count,
+				On:       true,
+			}, in)
 		}
+	})
+
+	t.Run("quoted_is_the_word", func(t *testing.T) {
+		assert := testarossa.For(t)
+		var in In
+		err := DecodeDeepObject(url.Values{
+			"ptext": {`"null"`}, "structID": {`"null"`}, "inner[name]": {`"null"`}, "any": {`"null"`},
+			"ptexts[0]": {`"null"`}, "anys[0]": {`"null"`},
+		}, &in)
+		if assert.NoError(err) {
+			assert.Equal(In{
+				PText:    &word,
+				StructID: deepTestStructID{Value: word},
+				Inner:    deepTestInner{Name: word},
+				Any:      word,
+				PTexts:   []*string{&word},
+				Anys:     []any{word},
+			}, in)
+		}
+		for _, name := range []string{"list", "map", "number", "count", "on", "pcount", "ppoint", "ptime", "pcolor"} {
+			err := DecodeDeepObject(url.Values{name: {`"null"`}}, &in)
+			if assert.Error(err, name) {
+				assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+			}
+		}
+	})
+
+	t.Run("other_quotes_kept", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, val := range []string{`"red shoes"`, `""`, `"`, `"null`, `null"`, `'null'`, `"NULL"`, `"null" `, `"42"`} {
+			var in In
+			err := DecodeDeepObject(url.Values{"text": {val}, "ptext": {val}, "any": {val}}, &in)
+			if assert.NoError(err, val) {
+				assert.Equal(In{Text: val, PText: &val, Any: val}, in)
+			}
+		}
+	})
+
+	t.Run("round_trip", func(t *testing.T) {
+		assert := testarossa.For(t)
+		a, quoted, twice := "a", `"null"`, `""null""`
+		for _, text := range []string{word, quoted, twice, `"`, `""`, `"a"`} {
+			sent := In{
+				Text:     text,
+				Code:     text,
+				ID:       deepTestID(text),
+				Texts:    []string{text},
+				TextMap:  map[string]string{"k": text},
+				PText:    &text,
+				PTexts:   []*string{&a, nil, &text},
+				StructID: deepTestStructID{Value: text},
+				Inner:    deepTestInner{Name: text},
+				Any:      text,
+				Anys:     []any{"a", nil, text},
+				Number:   "0",
+			}
+			values, err := EncodeDeepObject(sent)
+			if !assert.NoError(err) {
+				continue
+			}
+			var received In
+			err = DecodeDeepObject(values, &received)
+			if assert.NoError(err, text) {
+				assert.Equal(sent, received)
+			}
+		}
+		// Bytes whose base64 is the word
+		sent := In{Bytes: []byte{0x9e, 0xe9, 0x65}, Number: "0"}
+		values, err := EncodeDeepObject(sent)
+		assert.NoError(err)
+		var received In
+		err = DecodeDeepObject(values, &received)
+		assert.NoError(err)
+		assert.Equal(sent, received)
 	})
 
 	t.Run("nil_left_out", func(t *testing.T) {
 		assert := testarossa.For(t)
-		values, err := EncodeDeepObject(In{})
-		if assert.NoError(err) {
-			for name, vals := range values {
-				assert.NotEqual("null", vals[0], name)
-			}
-			var in In
-			err = DecodeDeepObject(values, &in)
-			assert.NoError(err)
-			assert.Equal(In{Number: "0"}, in) // encoding/json writes an empty number as 0
+		values, err := EncodeDeepObject(In{Anys: []any{nil}})
+		assert.NoError(err)
+		for name, vals := range values {
+			assert.Equal(name == "anys[0]", vals[0] == "null", name)
 		}
 	})
+}
+
+// deepTestColor is a string type that takes only one text.
+type deepTestColor string
+
+func (c *deepTestColor) UnmarshalText(b []byte) error {
+	if string(b) != "red" {
+		return errors.New("unknown color '%s'", string(b))
+	}
+	*c = deepTestColor(b)
+	return nil
+}
+
+// deepTestStructID is a struct that encodes and decodes itself as text.
+type deepTestStructID struct {
+	Value string
+}
+
+func (id deepTestStructID) MarshalText() ([]byte, error) {
+	return []byte(id.Value), nil
+}
+
+func (id *deepTestStructID) UnmarshalText(b []byte) error {
+	id.Value = string(b)
+	return nil
+}
+
+// deepTestInner is a struct with text that decodes itself from a JSON object.
+type deepTestInner struct {
+	Name string `json:"name,omitzero"`
+}
+
+func (in *deepTestInner) UnmarshalJSON(b []byte) error {
+	type plain deepTestInner
+	return json.Unmarshal(b, (*plain)(in))
 }
 
 // deepTestID is a string type that decodes itself from a JSON string only.
@@ -802,7 +921,7 @@ func TestHttpx_DeepObjectTargetedUpdates(t *testing.T) {
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	}
 
-	// Where text does not fit, null works as in a JSON body: it sets a map element to its zero value, and a pointer,
+	// Other than in a string, null works as in a JSON body: it sets a map element to its zero value, and a pointer,
 	// slice or map to nil
 	err = DecodeDeepObject(url.Values{"m.x": {"null"}, "p": {"null"}, "tags": {"null"}}, &in)
 	if assert.NoError(err) {
@@ -934,6 +1053,10 @@ func decodeDeepObjectReference(values url.Values, obj any) error {
 			}
 			if leaf {
 				switch {
+				case v == "null":
+					node[seg] = nil
+				case v == `"null"` || v == `""null""`:
+					node[seg] = v[1 : len(v)-1]
 				case v == "true":
 					node[seg] = true
 				case v == "false":
@@ -989,6 +1112,7 @@ func FuzzHttpx_DeepObject(f *testing.F) {
 	for _, seed := range []string{
 		"a=1&b=x",
 		"a[b]=1&a.c=2&a[d][e]=null",
+		"a=\"null\"&b=\"\"null\"\"&c=\"x\"&d=\"null&e=\"",
 		"x[0]=a&x[1]=b&x[2]=c",
 		"x.1=a&x.0=b&x.10=c",
 		"0=a&1=b",
