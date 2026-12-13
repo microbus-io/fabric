@@ -105,6 +105,7 @@ func TestErrorPrinter_KeepsHeaders(t *testing.T) {
 		w.Header().Set("Content-Type", "text/plain")
 		w.Header().Set("Content-Length", "12")
 		w.Header().Set("ETag", `"abc"`)
+		w.Header().Set("Content-Digest", "sha-256=:AAAA:")
 		w.Header().Set("Cache-Control", "max-age=3600")
 		return errors.New("busy", http.StatusServiceUnavailable)
 	})(w, r)
@@ -122,5 +123,6 @@ func TestErrorPrinter_KeepsHeaders(t *testing.T) {
 	assert.Equal("application/json", res.Header.Get("Content-Type"))
 	assert.Equal("no-cache, no-store, max-age=0", res.Header.Get("Cache-Control"))
 	assert.Equal("", res.Header.Get("ETag"))
+	assert.Equal("", res.Header.Get("Content-Digest"))
 	assert.NotEqual("12", res.Header.Get("Content-Length"))
 }

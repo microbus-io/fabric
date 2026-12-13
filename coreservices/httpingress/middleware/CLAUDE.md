@@ -88,10 +88,10 @@ body is read before the time budget starts").
 of whatever the recorder holds. It keeps the recorder's headers, so that what a middleware set reaches the client with
 the error: `Cors`'s `Access-Control-Allow-Origin`, without which a page on another origin cannot read the error at all,
 a `415`'s `Accept-Encoding`, or a project's `Retry-After`, `WWW-Authenticate` and security headers. It drops only the
-headers that describe a body (`bodyHeaders`), which the error replaces, by an explicit list rather than a `Content-`
-prefix, which would also drop `Content-Security-Policy`. Nothing internal leaks: `InternalHeaders`, right after it,
-removes the `Microbus-` headers from the response, and a downstream microservice's error carries no headers across the
-bus. An allowlist of headers to keep would miss those of a project's own middleware.
+headers that describe a body (`bodyHeaders` and `digestHeaders`), which the error replaces, by an explicit list rather
+than a `Content-` prefix, which would also drop `Content-Security-Policy`. Nothing internal leaks: `InternalHeaders`,
+right after it, removes the `Microbus-` headers from the response, and a downstream microservice's error carries no
+headers across the bus. An allowlist of headers to keep would miss those of a project's own middleware.
 
 ### `Compress` picks a coding by its quality
 
@@ -108,3 +108,15 @@ A response to `HEAD` has no body, so `Compress` decides by the `Content-Length` 
 of the `GET` it would compress: `Content-Encoding` and `Vary`, and no `Content-Length`, since the compressed length is
 known only once the body is compressed, and RFC 9110 lets a response to `HEAD` leave out what it cannot match. It
 writes no body: a compressor writes its header and trailer even for an empty input.
+
+`Compress` leaves alone a response whose content it must not change (`transformable`): one with `Cache-Control:
+no-transform`, one with a digest of its content, and part of a range, whose `Content-Range` states positions in the
+original.
+
+The compressed and the original response are different representations, so they cannot share a strong `ETag`: a client
+that got the start of a compressed response and resumes with `If-Range` would be sent the rest of the original.
+`Compress` names the coding in the tag (`codedETag`) and takes it out of `If-None-Match` and `If-Match`, so a handler
+only ever sees the tags it gave (`TestCompress_ETag`). It leaves `If-Range` as it is, so the handler finds no match and
+sends the whole response. Do not weaken the tag instead, as nginx does: handlers that compare `If-None-Match` with their
+tag as text, such as `ServeResFile`, would never find a match, and one that holds a request until its tag changes, such
+as the embedder example's `DemoStatus`, would answer at once, each time, and its client would call it in a loop.

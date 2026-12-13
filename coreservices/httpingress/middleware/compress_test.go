@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andybalholm/brotli"
 	"github.com/microbus-io/fabric/httpx"
@@ -163,4 +164,145 @@ func TestCompress_HeadersBeforeStatus(t *testing.T) {
 			assert.Equal(text, string(b))
 		}
 	}
+}
+
+func TestCompress_NotTransformable(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	text := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 100)
+	testCases := []struct {
+		name       string
+		value      string
+		statusCode int
+		compressed bool
+	}{
+		{"Cache-Control", "max-age=60", http.StatusOK, true},
+		{"Cache-Control", "no-transform", http.StatusOK, false},
+		{"Cache-Control", "max-age=60, No-Transform", http.StatusOK, false},
+		{"Content-Digest", "sha-256=:AAAA:", http.StatusOK, false},
+		{"Repr-Digest", "sha-256=:AAAA:", http.StatusOK, false},
+		{"Content-Range", "bytes 0-4499/9000", http.StatusPartialContent, false},
+		{"Content-Type", "multipart/byteranges; boundary=x", http.StatusPartialContent, false},
+	}
+	for _, tc := range testCases {
+		handler := Compress()(func(w http.ResponseWriter, r *http.Request) (err error) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set(tc.name, tc.value)
+			w.WriteHeader(tc.statusCode)
+			w.Write([]byte(text))
+			return nil
+		})
+		req, _ := http.NewRequest("GET", "/", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httpx.NewResponseRecorder()
+		err := handler(rec, req)
+		assert.NoError(err)
+		res := rec.Result()
+		assert.Equal(tc.statusCode, res.StatusCode, tc.value)
+		assert.Equal(tc.value, res.Header.Get(tc.name), tc.value)
+		assert.Equal(tc.compressed, res.Header.Get("Content-Encoding") == "gzip", tc.value)
+		if !tc.compressed {
+			b, _ := io.ReadAll(res.Body)
+			assert.Equal(text, string(b), tc.value)
+		}
+	}
+}
+
+func TestCompress_ETag(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	text := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 100)
+	for eTag, compressedETag := range map[string]string{
+		`"abc"`:   `"abc--gzip"`,
+		`abc`:     `abc--gzip`, // Not quoted, as it should be
+		`W/"abc"`: `W/"abc"`,
+	} {
+		// The handler compares the tags as text
+		handler := Compress()(func(w http.ResponseWriter, r *http.Request) (err error) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set("ETag", eTag)
+			if ifMatch := r.Header.Get("If-Match"); ifMatch != "" && ifMatch != eTag {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return nil
+			}
+			if r.Header.Get("If-None-Match") == eTag {
+				w.WriteHeader(http.StatusNotModified)
+				return nil
+			}
+			w.Write([]byte(text))
+			return nil
+		})
+		send := func(headers ...string) *http.Response {
+			req, _ := http.NewRequest("GET", "/", nil)
+			for i := 0; i+1 < len(headers); i += 2 {
+				req.Header.Set(headers[i], headers[i+1])
+			}
+			rec := httpx.NewResponseRecorder()
+			err := handler(rec, req)
+			assert.NoError(err)
+			return rec.Result()
+		}
+
+		// The two representations have different tags, unless they are weak
+		assert.Equal(eTag, send().Header.Get("ETag"))
+		assert.Equal(compressedETag, send("Accept-Encoding", "gzip").Header.Get("ETag"))
+
+		// Each is revalidated with its own tag
+		for _, tag := range []string{eTag, compressedETag} {
+			res := send("Accept-Encoding", "gzip", "If-None-Match", tag)
+			assert.Equal(http.StatusNotModified, res.StatusCode, tag)
+			assert.Equal(tag, res.Header.Get("ETag"))
+		}
+		res := send("Accept-Encoding", "gzip", "If-None-Match", `"other--gzip"`)
+		assert.Equal(http.StatusOK, res.StatusCode)
+
+		// Either names the state of the resource that a conditional write is based on
+		assert.Equal(http.StatusOK, send("If-Match", eTag).StatusCode)
+		assert.Equal(http.StatusOK, send("If-Match", compressedETag).StatusCode)
+		assert.Equal(http.StatusPreconditionFailed, send("If-Match", `"other--gzip"`).StatusCode)
+	}
+
+	assert.Equal(`"a", W/"b", "c"`, originalETags(`"a--br", W/"b", "c--deflate"`))
+	assert.Equal("*", originalETags("*"))
+}
+
+// TestCompress_ResumedDownload verifies that a client that got the start of a compressed response and resumes it is
+// sent the whole response, rather than the rest of the original.
+func TestCompress_ResumedDownload(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	text := strings.Repeat("The quick brown fox jumps over the lazy dog. ", 100)
+	handler := Compress()(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Header().Set("ETag", `"v1"`)
+		http.ServeContent(w, r, "fox.txt", time.Time{}, strings.NewReader(text))
+		return nil
+	})
+	send := func(ifRange string) *http.Response {
+		req, _ := http.NewRequest("GET", "/", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		if ifRange != "" {
+			req.Header.Set("Range", "bytes=1000-")
+			req.Header.Set("If-Range", ifRange)
+		}
+		rec := httpx.NewResponseRecorder()
+		err := handler(rec, req)
+		assert.NoError(err)
+		return rec.Result()
+	}
+
+	res := send("")
+	assert.Equal("gzip", res.Header.Get("Content-Encoding"))
+	res = send(res.Header.Get("ETag"))
+	assert.Equal(http.StatusOK, res.StatusCode)
+	assert.Equal("gzip", res.Header.Get("Content-Encoding"))
+
+	// A client that has the start of the original is sent the rest of it
+	res = send(`"v1"`)
+	assert.Equal(http.StatusPartialContent, res.StatusCode)
+	assert.Equal("", res.Header.Get("Content-Encoding"))
+	b, _ := io.ReadAll(res.Body)
+	assert.Equal(text[1000:], string(b))
 }

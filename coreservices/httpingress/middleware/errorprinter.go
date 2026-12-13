@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/microbus-io/errors"
@@ -27,7 +28,16 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// bodyHeaders are the response headers that describe a body, which an error response replaces.
+// digestHeaders are the response headers that hold a digest of the content.
+var digestHeaders = []string{
+	"Content-Digest",
+	"Repr-Digest",
+	"Digest",
+	"Content-Md5",
+}
+
+// bodyHeaders are the response headers that describe a body, other than digestHeaders, which an error response
+// replaces.
 var bodyHeaders = []string{
 	"Content-Type",
 	"Content-Length",
@@ -105,7 +115,7 @@ func ErrorPrinter(redact func() bool) Middleware {
 			for name, values := range ww.Header() {
 				w.Header()[name] = values
 			}
-			for _, name := range bodyHeaders {
+			for _, name := range slices.Concat(bodyHeaders, digestHeaders) {
 				w.Header().Del(name)
 			}
 			encoder := json.NewEncoder(w)
