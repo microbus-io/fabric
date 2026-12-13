@@ -239,6 +239,7 @@ func (c *Cache) resetLocked() (attempt uint64, known map[string]uint64) {
 		c.joinCancel()
 		c.joinCancel = nil
 	}
+	c.supersedeAll()
 	c.localCache.Clear()
 	self := c.svc.ID()
 	known = c.members
@@ -252,11 +253,12 @@ func (c *Cache) resetLocked() (attempt uint64, known map[string]uint64) {
 	return c.attempt, known
 }
 
-// reset clears the local shard and announces this replica again under a new attempt. With rejoin, the announce
-// makes every member clear its shard before answering, which clears the whole cache.
-func (c *Cache) reset(ctx context.Context, rejoin bool, reason string) {
+// reset clears the local shard and announces this replica again under a new attempt, unless it is no longer on the
+// attempt that the reason for the reset was found on. With rejoin, the announce makes every member clear its shard
+// before answering, which clears the whole cache.
+func (c *Cache) reset(ctx context.Context, observed uint64, rejoin bool, reason string) {
 	c.mux.Lock()
-	if c.state == stateLeaving || c.state == stateClosed {
+	if c.attempt != observed || c.state == stateLeaving || c.state == stateClosed {
 		c.mux.Unlock()
 		return
 	}
@@ -445,14 +447,15 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 		if ctx.Err() != nil {
 			return
 		}
+		c.seams.Checkpoint(c.lifetime, checkpointBeforeTally)
 		if leftAlive && !clear {
 			// The view before the reset left a live member out, so only a rejoin clears what it superseded
-			c.reset(ctx, true, "a member removed for failing its probes answered")
+			c.reset(ctx, attempt, true, "a member removed for failing its probes answered")
 			return
 		}
 		if ended {
 			// A member removed this attempt, so it can never confirm it; a new attempt is announced afresh
-			c.reset(ctx, clear, "announce refused")
+			c.reset(ctx, attempt, clear, "announce refused")
 			return
 		}
 		if round == 0 {
@@ -460,7 +463,6 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool, known map[
 		}
 		// A joiner never activates beside a member that reports another view, since one of the two would be left out
 		// of the other's, and keeps repeating instead
-		c.seams.Checkpoint(c.lifetime, checkpointBeforeTally)
 		conflict, silent, dropped, over := tally()
 		if over {
 			return
@@ -548,8 +550,8 @@ func (c *Cache) triggerDiscover() {
 
 // discoverPeers pings every replica and compares their member lists with this replica's. A replica that a peer no
 // longer lists rejoins. A peer that this replica does not list is prompted to rejoin. A member that does not answer is
-// probed again after a delay, and removed if it fails that too. Before the ping, it prompts again each owner whose reset
-// it owes and forgets departures older than two ping intervals.
+// probed again after a delay, and removed if it fails that too. Before the ping, it prompts again each owner whose
+// reset it owes and forgets departures older than two ping intervals.
 func (c *Cache) discoverPeers(ctx context.Context) {
 	c.seams.Checkpoint(ctx, checkpointBeforeDiscover)
 	self := c.svc.ID()
@@ -630,7 +632,7 @@ func (c *Cache) discoverPeers(ctx context.Context) {
 			return
 		}
 		if info.Members[self] < attempt {
-			c.reset(ctx, true, "a peer does not list this replica")
+			c.reset(ctx, attempt, true, "a peer does not list this replica")
 			return
 		}
 		if known < info.Attempt {

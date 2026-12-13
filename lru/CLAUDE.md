@@ -32,8 +32,10 @@ two entries per call, so that a single operation never stalls on a large backlog
 The list is ordered by recency of use, so the tail is not always the oldest. An expired entry that was bumped can sit
 ahead of entries that have not expired, and waits for them. New entries and bumped ones only ever move to the front, so
 everything behind it was stored before it expired, and expires at most one `maxAge` later. A dead entry is never
-returned, and it keeps its weight for at most that long in a cache that is in use. A second list, ordered by age, would
-reap it at once, for two more pointers per entry and more surgery in every store and delete, which is not worth it.
+returned, and it keeps its weight for at most that long in a cache that is in use. In the meantime, `diet` can evict a
+live entry at the tail and keep a dead one ahead of it, at the cost of a miss. Under such pressure, new entries push
+the dead one to the tail soon. A second list, ordered by age, would reap it at once, for two more pointers per entry
+and more surgery in every store and delete, which is not worth it.
 
 ### List surgery goes through `unlink` and `pushNewest`
 

@@ -145,7 +145,7 @@ func (c *Cache) RemoveAsProbed(id string) bool {
 
 // Reset clears the local shard and announces this replica again under a new attempt. Test-only.
 func (c *Cache) Reset(ctx context.Context, rejoin bool) {
-	c.reset(ctx, rejoin, "test")
+	c.reset(ctx, c.Attempt(), rejoin, "test")
 }
 
 // Discover runs a rediscovery synchronously. Test-only.

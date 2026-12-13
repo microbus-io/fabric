@@ -213,7 +213,7 @@ func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 	case "invalidate":
 		return c.handleInvalidate(w, r)
 	case "clear":
-		c.supersede(func(key string) bool { return true })
+		c.supersedeAll()
 		c.localCache.Clear()
 		return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 	case "deletePredicate":
@@ -267,6 +267,7 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 		} else if added {
 			c.setMemberLocked(from, attempt)
 			if clear {
+				c.supersedeAll()
 				c.localCache.Clear()
 			} else {
 				c.localCache.DeletePredicate(func(key string) bool {
@@ -278,6 +279,7 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 				c.soloUntil = time.Time{}
 			}
 		}
+		own := c.attempt
 		c.mux.Unlock()
 		if !added {
 			c.refuse(w, refusedEnded)
@@ -285,7 +287,7 @@ func (c *Cache) handleAnnounce(w http.ResponseWriter, r *http.Request) error {
 		}
 		if split {
 			c.goBackground(func() {
-				c.reset(c.lifetime, true, "a peer joined soon after this replica activated alone")
+				c.reset(c.lifetime, own, true, "a peer joined soon after this replica activated alone")
 			})
 		}
 		if disagree {

@@ -204,7 +204,8 @@ resets, and its announce asks every member to clear its whole shard before answe
 replica was left out of a view, and both sides, and any third replica that accepted a write from one of them, may hold
 values the others superseded, so the whole cache is cleared. The view that rediscovery took before its ping can be
 behind by the time the answers are in, if either replica reset and rejoined in between, so it looks again at the
-current view before it asks for a rejoin.
+current view before it asks for a rejoin. Every reset that follows from something a replica observed names the attempt
+that it was observed on, and does nothing once the replica has moved on from it.
 
 A replica that no peer answers is treated like any other: each silent member is probed, and removed only if the probe
 fails. Rejoining at once when no peer answered the broadcast ping would spare a cut-off replica's own process the
@@ -328,10 +329,19 @@ shutdown drains already, and whose panic the connector catches.
 
 A maker may have read what a later write replaces. So a write of a key detaches the run in progress (`supersede`):
 later callers start a run of their own, and the detached one is returned to those that waited for it but not cached. A
-replica detaches for the writes that it makes, that it receives as the owner, and that are broadcast. It does not hear
-of a peer's write to a key that a third replica owns, nor can it take back a store that is already on its way, so an
-outdated value can still be cached, for as long as the max age. Closing that would take a token that the owner hands
-out with a miss and withdraws with a write, as memcached's leases do.
+replica detaches for the writes that it makes, that it receives as the owner, and that are broadcast, and for a clear
+of its shard, by a reset of its own or the rejoin of a peer. Where the replica owns the key, it stores the result under
+the lock that detaches (`storeComputed`), so that the result never replaces a later write. The value is compressed
+before that, since it takes long enough for a delete to slip in: checked before the compression, the stale value of 1MB
+came back after 29 of 30 deletes.
+
+An outdated value can still be cached, for as long as the max age. A replica does not hear of a peer's write to a key
+that a third replica owns, and a store that was sent to the owner can arrive after a later write. Closing that would
+take a token that the owner hands out with a miss and withdraws with a write, as memcached's leases do.
+
+A caller that misses loads the key once more when its run begins, which costs a second round trip for a key that a peer
+owns. It catches a value that another caller stored while the first load was under way. Without it, a burst of callers
+would run the maker again as they straggle in, and the maker is what costs the most on a miss.
 
 Each caller gets its own copy of a shared result, since it may edit the slice. A value that its owner does not take is
 returned all the same: the caller cannot do anything about the cache, which only ever saves work. The failure is

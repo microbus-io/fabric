@@ -18,6 +18,7 @@ package dlru_test
 
 import (
 	"context"
+	"crypto/rand"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -72,11 +73,11 @@ type computeResult struct {
 
 // computeInBackground computes a key on a goroutine of its own.
 func computeInBackground(ctx context.Context, c *dlru.Cache, key string,
-	maker func(ctx context.Context) ([]byte, error),
+	maker func(ctx context.Context) ([]byte, error), options ...dlru.StoreOption,
 ) <-chan computeResult {
 	result := make(chan computeResult, 1)
 	go func() {
-		value, err := c.LoadOrCompute(ctx, key, maker)
+		value, err := c.LoadOrCompute(ctx, key, maker, options...)
 		result <- computeResult{string(value), err}
 	}()
 	return result
@@ -361,4 +362,118 @@ func TestDLRU_ComputeCountsOneMiss(t *testing.T) {
 	}
 	assert.Equal(1, cache.Misses())
 	assert.Equal(2, cache.Hits())
+}
+
+// TestDLRU_ComputeDeletedWhileStoring checks that a computed value does not come back after a delete that is made while
+// the value is on its way into the cache, which takes longest when it is compressed.
+func TestDLRU_ComputeDeletedWhileStoring(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	a, b, alpha, beta := pairOfCaches(t, "compute-deleted-while-storing.dlru")
+
+	value := make([]byte, 4<<20)
+	_, err := rand.Read(value) // Random bytes take the longest to compress
+	assert.NoError(err)
+	key := keyOwnedBy(a, "local", alpha.ID())
+	for i := range 10 {
+		returned := make(chan struct{})
+		first := computeInBackground(ctx, a, key, func(ctx context.Context) ([]byte, error) {
+			defer close(returned)
+			return value, nil
+		}, dlru.Compress(true))
+		<-returned
+		time.Sleep(time.Duration(i) * 100 * time.Microsecond)
+		err := a.Delete(ctx, key)
+		assert.NoError(err)
+		assert.NoError((<-first).err)
+		_, ok, err := a.Load(ctx, key)
+		assert.NoError(err)
+		if !assert.False(ok, "try %d", i) {
+			return // The next try would find the value, and not run its maker
+		}
+	}
+
+	// The same for a value that is about to be sent to the replica that owns the key
+	key = keyOwnedBy(a, "remote", beta.ID())
+	a.Seams().Break(dlru.CheckpointBeforeSend)
+	defer a.Seams().Resume(dlru.CheckpointBeforeSend)
+	first := computeInBackground(ctx, a, key, valueMaker("old"))
+	assert.True(a.Seams().Wait(ctx, dlru.CheckpointBeforeSend))
+	err = b.Clear(ctx)
+	assert.NoError(err)
+	a.Seams().Resume(dlru.CheckpointBeforeSend)
+	assert.Equal(computeResult{"old", nil}, <-first)
+	_, ok, err := a.Load(ctx, key)
+	assert.NoError(err)
+	assert.False(ok)
+}
+
+// TestDLRU_ComputeSupersededByReset checks that a computation that began before a replica cleared its shard, because of
+// a reset of its own or the rejoin of a peer, does not put its value back.
+func TestDLRU_ComputeSupersededByReset(t *testing.T) {
+	t.Parallel()
+
+	for name, rejoinOfPeer := range map[string]bool{"own-reset": false, "peer-rejoin": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			ctx := boundedContext(t)
+			a, b, alpha, beta := pairOfCaches(t, "compute-superseded-"+name+".dlru")
+			key := keyOwnedBy(a, "key", alpha.ID())
+			held := newHeldMaker("old")
+			first := computeInBackground(ctx, a, key, held.make)
+			<-held.entered
+			if rejoinOfPeer {
+				b.Reset(ctx, true)
+			} else {
+				resetAttempt(t, beta, alpha.Connector, a)
+			}
+			if !eventually(4*time.Second, func() bool {
+				return a.State() == dlru.StateActive && b.State() == dlru.StateActive &&
+					a.AttemptOf(beta.ID()) == b.Attempt() && b.AttemptOf(alpha.ID()) == a.Attempt()
+			}) {
+				t.Fatal("the replicas did not agree after the reset")
+			}
+			close(held.release)
+			assert.Equal(computeResult{"old", nil}, <-first)
+			_, ok, err := a.Load(ctx, key)
+			assert.NoError(err)
+			assert.False(ok)
+		})
+	}
+}
+
+// TestDLRU_CancelledCallHasNoEffect checks that a call on a context that is done neither runs a maker nor keeps the
+// value of another from being cached.
+func TestDLRU_CancelledCallHasNoEffect(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	con := startConn(t, ctx, "cancelled-call.dlru")
+	defer con.Shutdown(context.Background())
+	cache := newCache(t, ctx, con)
+	defer cache.Close(context.Background())
+	done, cancel := context.WithCancel(ctx)
+	cancel()
+
+	_, err := cache.LoadOrCompute(done, "cold", func(ctx context.Context) ([]byte, error) {
+		t.Error("the maker ran")
+		return nil, nil
+	})
+	assert.True(errors.Is(err, context.Canceled))
+
+	held := newHeldMaker("v")
+	first := computeInBackground(ctx, cache, "key", held.make)
+	<-held.entered
+	err = cache.Delete(done, "key")
+	assert.True(errors.Is(err, context.Canceled))
+	err = cache.Store(done, "key", []byte("other"))
+	assert.True(errors.Is(err, context.Canceled))
+	close(held.release)
+	assert.Equal(computeResult{"v", nil}, <-first)
+	value, ok, err := cache.Load(ctx, "key")
+	assert.NoError(err)
+	assert.True(ok)
+	assert.Equal("v", string(value))
 }

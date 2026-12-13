@@ -138,3 +138,32 @@ func TestDLRU_CreateOnDoneContext(t *testing.T) {
 		assert.NoError(err)
 	}
 }
+
+// cancelOnActivateTransport cancels a context once subscriptions are activated.
+type cancelOnActivateTransport struct {
+	*connector.Connector
+	cancel context.CancelFunc
+}
+
+func (s *cancelOnActivateTransport) ActivateSubscription(names ...string) error {
+	err := s.Connector.ActivateSubscription(names...)
+	s.cancel()
+	return err
+}
+
+// TestDLRU_CreateCancelledMidway checks that a cache whose context ends before it announces itself is not created.
+func TestDLRU_CreateCancelledMidway(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	svc := &cancelOnActivateTransport{
+		Connector: startConn(t, t.Context(), "create-cancelled-midway.dlru"),
+		cancel:    cancel,
+	}
+	defer svc.Shutdown(context.Background())
+	_, err := dlru.NewCache(ctx, svc, protocolTestCacheName)
+	assert.True(errors.Is(err, context.Canceled))
+	assert.Equal(0, cacheSubscriptions(svc.Connector))
+	newProtocolTestCache(t, svc.Connector) // The name is free
+}

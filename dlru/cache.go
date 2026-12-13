@@ -287,6 +287,14 @@ func (c *Cache) start(ctx context.Context) error {
 		return errors.Trace(err)
 	}
 
+	err = ctx.Err()
+	if err != nil {
+		_ = c.svc.Unsubscribe(c.allSubName)
+		_ = c.svc.Unsubscribe(c.oneSubName)
+		c.stop()
+		return errors.Trace(err)
+	}
+
 	c.loopDone = make(chan struct{})
 	go c.pingLoop(c.lifetime)
 	c.startJoin(attempt, false, nil)
@@ -403,8 +411,12 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 	if err != nil {
 		return errors.Trace(err)
 	}
+	err = ctx.Err()
+	if err != nil {
+		return errors.Trace(err)
+	}
 	c.supersedeKey(key)
-	err = c.store(ctx, key, value, options...)
+	err = c.store(ctx, key, value, nil, options...)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -417,12 +429,17 @@ const entryOverhead = 160
 // storeLocal puts an element in this replica's shard. It stores copies, so that the shard neither changes with the
 // slice of the caller nor keeps in memory the larger buffers that the key and value may be parts of.
 func (c *Cache) storeLocal(key string, value []byte) {
-	weight := len(key) + len(value) + entryOverhead
-	c.localCache.Store(strings.Clone(key), slices.Clone(value), lru.Weight(weight))
+	c.adoptLocal(strings.Clone(key), slices.Clone(value))
 }
 
-// store puts an element in the cache, without superseding the computation that it may come from.
-func (c *Cache) store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
+// adoptLocal puts an element in this replica's shard, which takes over the key and value.
+func (c *Cache) adoptLocal(key string, value []byte) {
+	c.localCache.Store(key, value, lru.Weight(len(key)+len(value)+entryOverhead))
+}
+
+// store puts an element in the cache, without superseding the computation in progress of the key. If run is not nil,
+// the value is the result of that computation, and is not stored once the key has been written since the run began.
+func (c *Cache) store(ctx context.Context, key string, value []byte, run *computation, options ...StoreOption) error {
 	opts := cacheOptions{}
 	for _, opt := range options {
 		opt(&opts)
@@ -435,7 +452,7 @@ func (c *Cache) store(ctx context.Context, key string, value []byte, options ...
 		}
 		value = compressed
 	}
-	err := c.write(ctx, "store", key, value)
+	err := c.write(ctx, "store", key, value, run)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -450,8 +467,12 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
+	err = ctx.Err()
+	if err != nil {
+		return errors.Trace(err)
+	}
 	c.supersedeKey(key)
-	err = c.write(ctx, "delete", key, nil)
+	err = c.write(ctx, "delete", key, nil, nil)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -460,8 +481,9 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 }
 
 // write sends a store or delete to the key's owner. Once sent, the write resolves on a budget of its own, so a caller
-// with little time left still learns its outcome or fences it.
-func (c *Cache) write(ctx context.Context, action string, key string, value []byte) error {
+// with little time left still learns its outcome or fences it. If run is not nil, the write stores the result of that
+// computation, and does nothing once the key has been written since the run began.
+func (c *Cache) write(ctx context.Context, action string, key string, value []byte, run *computation) error {
 	err := ctx.Err()
 	if err != nil {
 		return errors.Trace(err)
@@ -471,7 +493,9 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	owner := ownerOfIn(key, c.memberIDs)
 	if owner == self {
 		applied := c.state == stateActive
-		if applied && action == "store" {
+		if applied && run != nil {
+			c.storeComputed(key, value, run)
+		} else if applied && action == "store" {
 			c.storeLocal(key, value)
 		} else if applied {
 			c.localCache.Delete(key)
@@ -491,6 +515,9 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	wctx, cancel := detached(ctx, c.delays().minWrite)
 	defer cancel()
 	c.seams.Checkpoint(ctx, checkpointBeforeSend)
+	if run != nil && !c.isCurrent(key, run) {
+		return nil
+	}
 	method := "PUT"
 	if action == "delete" {
 		method = "DELETE"
@@ -954,10 +981,8 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 		if err != nil {
 			return nil, err // No trace
 		}
-		if !c.isCurrent(key, run) {
-			return value, nil // The key was written while the maker ran, so the value may be outdated
-		}
-		err = c.store(ctx, key, value, options...)
+		// Not stored if the key was written while the maker ran, since the value may then be outdated
+		err = c.store(ctx, key, value, run, options...)
 		if err != nil && ctx.Err() == nil && errors.FaultCode(err) != "ack_timeout" {
 			// An owner that does not ack has most likely crashed, which the cache recovers from by itself
 			c.svc.LogWarn(ctx, "Computed value not cached",

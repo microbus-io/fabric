@@ -19,6 +19,7 @@ package dlru
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/errors"
 )
@@ -36,6 +37,10 @@ type computation struct {
 // result of that run instead, for as long as ctx allows. If that run fails because the context of its caller ended, one
 // of the callers that waited takes over with its own f. Each caller gets its own copy of the value.
 func (c *Cache) computeOnce(ctx context.Context, key string, f func(run *computation) ([]byte, error)) ([]byte, error) {
+	err := ctx.Err()
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
 	c.computeMux.Lock()
 	for {
 		run, ok := c.computing[key]
@@ -89,6 +94,18 @@ func (c *Cache) endComputation(key string, run *computation) (shared bool) {
 	return run.waiters > 0
 }
 
+// storeComputed puts the result of a run in this replica's shard, if the run is still current. It checks and stores
+// under one lock, which a write of the key takes before it applies, so that the result never replaces what was written
+// since.
+func (c *Cache) storeComputed(key string, value []byte, run *computation) {
+	ownKey, ownValue := strings.Clone(key), slices.Clone(value) // Before the lock, since a value can be large
+	c.computeMux.Lock()
+	defer c.computeMux.Unlock()
+	if c.computing[key] == run {
+		c.adoptLocal(ownKey, ownValue)
+	}
+}
+
 // isCurrent reports whether callers that miss on the key still join the run, so whether the key has not been written
 // since the run began.
 func (c *Cache) isCurrent(key string, run *computation) bool {
@@ -107,6 +124,13 @@ func (c *Cache) supersede(match func(key string) bool) {
 			delete(c.computing, key)
 		}
 	}
+}
+
+// supersedeAll detaches all the runs in progress from later callers, since the shard is being cleared.
+func (c *Cache) supersedeAll() {
+	c.computeMux.Lock()
+	defer c.computeMux.Unlock()
+	clear(c.computing)
 }
 
 // supersedeKey detaches the run in progress of a key from later callers, since the key is being written.

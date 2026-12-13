@@ -66,8 +66,8 @@ func (s *refusedResetTransport) Request(ctx context.Context, opts ...pub.Option)
 	return s.Connector.Request(ctx, opts...)
 }
 
-// TestDLRU_RefusedResetDoesNotFence checks that a write whose outcome is unknown fails if its owner answers the prompt to
-// reset without confirming it, such as with the 501 of a replica that does not know the version of the prompt.
+// TestDLRU_RefusedResetDoesNotFence checks that a write whose outcome is unknown fails if its owner answers the prompt
+// to reset without confirming it, such as with the 501 of a replica that does not know the version of the prompt.
 func TestDLRU_RefusedResetDoesNotFence(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -93,8 +93,8 @@ func TestDLRU_RefusedResetDoesNotFence(t *testing.T) {
 	alpha.status.Store(0)
 }
 
-// TestDLRU_ReplacedJoinLeavesTheViewAlone checks that a join does not drop a member that left it unanswered from the view
-// of an attempt that has since replaced its own.
+// TestDLRU_ReplacedJoinLeavesTheViewAlone checks that a join does not drop a member that left it unanswered from the
+// view of an attempt that has since replaced its own.
 func TestDLRU_ReplacedJoinLeavesTheViewAlone(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -171,8 +171,8 @@ func (s *heldPingTransport) Request(ctx context.Context, opts ...pub.Option) (*h
 	return s.Connector.Request(ctx, opts...)
 }
 
-// TestDLRU_RejoinDuringPingDoesNotClear checks that a rediscovery does not clear the cache because a peer, or this replica
-// itself, has reset and rejoined while its ping was in flight.
+// TestDLRU_RejoinDuringPingDoesNotClear checks that a rediscovery does not clear the cache because a peer, or this
+// replica itself, has reset and rejoined while its ping was in flight.
 func TestDLRU_RejoinDuringPingDoesNotClear(t *testing.T) {
 	t.Parallel()
 
@@ -243,4 +243,40 @@ func TestDLRU_CloseBesideStalledPeer(t *testing.T) {
 	assert.NoError(err)
 	assert.True(time.Since(start) < 4*time.Second, "close took %v", time.Since(start))
 	assert.Equal(dlru.StateClosed, a.State())
+}
+
+// TestDLRU_ReplacedJoinDoesNotReset checks that a join whose announce is refused does not reset the attempt that has
+// since replaced its own.
+func TestDLRU_ReplacedJoinDoesNotReset(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+	a, b, alpha, beta := pairOfCaches(t, "replaced-join-reset.dlru")
+	a.SetTiming(100*time.Millisecond, 0, 0)
+	silent := startConn(t, ctx, "replaced-join-reset.dlru") // Keeps the join going by not answering it
+	defer silent.Shutdown(context.Background())
+
+	seams := a.Seams()
+	base := seams.Visits(dlru.CheckpointBeforeTally)
+	seams.Break(dlru.CheckpointBeforeTally)
+	resetAttempt(t, beta, alpha.Connector, a)
+	if !seams.WaitTimeout(ctx, dlru.CheckpointBeforeTally, 4*time.Second) {
+		t.Fatal("the join did not hear its answers")
+	}
+	err := sendTestAnnounce(ctx, silent, alpha.Connector, 5)
+	assert.NoError(err)
+	assert.True(b.RemoveAsProbed(alpha.ID())) // So that the other replica refuses the next announce of the attempt
+	seams.Resume(dlru.CheckpointBeforeTally)
+	seams.Break(dlru.CheckpointBeforeTally)
+	if !eventually(4*time.Second, func() bool { return seams.Visits(dlru.CheckpointBeforeTally) >= base+2 }) {
+		t.Fatal("the join did not announce again")
+	}
+
+	replacement := resetAttempt(t, beta, alpha.Connector, a)
+	if !eventually(4*time.Second, func() bool { return seams.Visits(dlru.CheckpointBeforeTally) >= base+3 }) {
+		t.Fatal("the new attempt did not announce")
+	}
+	seams.Resume(dlru.CheckpointBeforeTally)
+	time.Sleep(300 * time.Millisecond)
+	assert.Equal(replacement, a.Attempt())
 }
