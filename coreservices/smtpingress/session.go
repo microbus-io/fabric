@@ -188,16 +188,17 @@ func (s *session) Data(r io.Reader) error {
 		svc.recordRefusal(svc.Lifetime(), "max_line_length", nil)
 		return replyUnparseable
 	}
-	if err != nil {
-		// The SMTP server discards the rest of the upload before it replies
+	var smtpErr *smtp.SMTPError
+	if errors.As(err, &smtpErr) {
+		// The message is refused, and the SMTP server discards the rest of the upload before it replies
 		s.conn.stopOnReply(timer)
-		var smtpErr *smtp.SMTPError
-		if errors.As(err, &smtpErr) {
-			return smtpErr
-		}
-		return replyTemporaryFailure
+		return smtpErr
 	}
 	timer.Stop()
+	if err != nil {
+		// The connection failed, or the client cancelled the message
+		return replyTemporaryFailure
+	}
 
 	// Limit the messages processed at once
 	select {

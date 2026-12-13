@@ -55,8 +55,10 @@ a `NOOP` now and then for as long as it likes. The sender sees the connection dr
 Time spent before the transfer does not count (`TestSMTPIngress_ReadTimeout`).
 
 When `Data` refuses a message before its end, go-smtp reads and discards the rest before it replies, so the timer runs
-until the next write to the client. Do not stop it in the session's `Reset` instead: for a `BDAT` transfer, go-smtp
-calls `Reset` while `Data` may still be running on another goroutine.
+until the next write to the client. It runs on only for a refusal: when the client cancels a `BDAT` transfer with a
+`RSET`, there is nothing to discard, and the reply may be written before `Data` returns, which would leave the timer to
+close a connection that is idle or at its next message. Do not stop it in the session's `Reset` instead: for a `BDAT`
+transfer, go-smtp calls `Reset` while `Data` may still be running on another goroutine.
 
 Neither keeps a client from holding a connection open, which takes only a command every 30 seconds. `MaxClients` bounds
 those.

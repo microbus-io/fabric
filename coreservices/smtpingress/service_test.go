@@ -917,6 +917,32 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 		assert.Zero(svc.memUsed.Load())
 	})
 
+	t.Run("connection_outlives_a_cancelled_message", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Several, as the session learns of the reset on another goroutine than the one that replies to it
+		var conns []*textproto.Conn
+		for range 20 {
+			conn := openTransaction(t, port)
+			defer conn.Close()
+			conn.PrintfLine("BDAT %d", len(chunk))
+			conn.W.WriteString(chunk)
+			conn.W.Flush()
+			_, _, err := conn.ReadResponse(250)
+			assert.NoError(err)
+			conn.PrintfLine("RSET")
+			_, _, err = conn.ReadResponse(250)
+			assert.NoError(err)
+			conns = append(conns, conn)
+		}
+		time.Sleep(1500 * time.Millisecond)
+		for _, conn := range conns {
+			conn.PrintfLine("NOOP")
+			_, _, err := conn.ReadResponse(250)
+			assert.NoError(err)
+		}
+	})
+
 	t.Run("connection_outlives_the_timeout_between_messages", func(t *testing.T) {
 		assert := testarossa.For(t)
 
