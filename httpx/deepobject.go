@@ -39,9 +39,9 @@ EncodeDeepObject encodes an object into string representation with bracketed nes
 For example, color[R]=100&color[G]=200&color[B]=150 . The elements of a list are named by their index, as in
 tags[0]=a&tags[1]=b .
 
-A nil value, and an empty list, map or struct, are left out, unless they are an element of a list, where a nil is
-written as null, and the others as [] or {}. The text "null" is written in double quotes, to tell it from a nil, and so
-are the texts "[]" and "{}" in a list.
+A nil value is written as null. An empty list, map or struct is left out, unless it is an element of a list, where it is
+written as [] or {}. The text "null" is written in double quotes, to tell it from a nil, and so are the texts "[]" and
+"{}" in a list.
 */
 func EncodeDeepObject(obj any) (url.Values, error) {
 	buf, err := json.Marshal(obj)
@@ -83,8 +83,6 @@ func encodeOne(prefix string, obj any, element bool, values url.Values) {
 					values.Set(name, "[]")
 				case map[string]any:
 					values.Set(name, "{}")
-				default:
-					values.Set(name, "null")
 				}
 			}
 		}
@@ -97,6 +95,8 @@ func encodeOne(prefix string, obj any, element bool, values url.Values) {
 		values.Set(prefix, v.String())
 	case bool:
 		values.Set(prefix, strconv.FormatBool(v))
+	case nil:
+		values.Set(prefix, "null")
 	}
 }
 

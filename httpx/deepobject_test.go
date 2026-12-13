@@ -654,12 +654,31 @@ func TestHttpx_DeepObjectNull(t *testing.T) {
 		assert.Equal(sent, received)
 	})
 
-	t.Run("nil_left_out", func(t *testing.T) {
+	t.Run("nil_map_entry", func(t *testing.T) {
 		assert := testarossa.For(t)
-		values, err := EncodeDeepObject(In{Anys: []any{nil}})
+		type Maps struct {
+			Texts map[string]*string        `json:"texts"`
+			Anys  map[string]any            `json:"anys"`
+			Deep  map[string]map[string]any `json:"deep"`
+			Lists map[string][]string       `json:"lists"`
+			Nil   map[string]*string        `json:"nil"`
+			Zero  map[string]*string        `json:"zero,omitzero"`
+		}
+		text := "null"
+		sent := Maps{
+			Texts: map[string]*string{"nil": nil, "text": &text},
+			Anys:  map[string]any{"nil": nil, "text": "null"},
+			Deep:  map[string]map[string]any{"nil": nil, "a": {"nil": nil}},
+			Lists: map[string][]string{"nil": nil, "a": {"b"}},
+		}
+		values, err := EncodeDeepObject(sent)
 		assert.NoError(err)
-		for name, vals := range values {
-			assert.Equal(name == "anys[0]", vals[0] == "null", name)
+		assert.Equal("null", values.Get("nil"))
+		assert.False(values.Has("zero"))
+		var received Maps
+		err = DecodeDeepObject(values, &received)
+		if assert.NoError(err) {
+			assert.Equal(sent, received)
 		}
 	})
 }

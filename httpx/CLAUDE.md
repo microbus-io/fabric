@@ -242,9 +242,9 @@ arrive as another ID, with no error.
 A list is written by index, the one form that also holds a list of structs. An element that has no arguments of its own,
 such as a struct whose fields are all omitted as zero, is written as `{}` or `[]`, since the decoder refuses a list with
 a gap. Not as `null`, which would give a list of pointers a nil element. Elsewhere, an empty list, map or struct is left
-out, and a field that tells it from nil gets nil. A nil value is left out too, except that a nil element of a list is
-written as `null`. The texts `[]` and `{}` are written in double quotes in a list, where they would be taken for these,
-and as they are elsewhere, since a v1.51 receiver would keep the quotes.
+out, and a field that tells it from nil gets nil. A nil value is written as `null` wherever it is, since leaving it out
+would lose the key of a map entry and the index of a list element. The texts `[]` and `{}` are written in double quotes
+in a list, where they would be taken for these, and as they are elsewhere, since a v1.51 receiver would keep the quotes.
 
 ### Sequential integer keys index a slice, and make an empty interface a slice
 

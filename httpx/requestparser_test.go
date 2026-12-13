@@ -109,6 +109,25 @@ func TestHttpx_ReadInputPayloadPrecedence(t *testing.T) {
 	}
 }
 
+// A query that cannot be parsed is refused, rather than have the arguments that it names left as they were.
+func TestHttpx_ReadInputPayloadMalformedQuery(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, query := range []string{"name=%ZZ&count=3", "name=100%", "name=a;count=3"} {
+		var in struct {
+			Name  string `json:"name"`
+			Count int    `json:"count"`
+		}
+		r, err := http.NewRequest("GET", "https://host/items?"+query, nil)
+		assert.NoError(err)
+		err = ReadInputPayload(r, "/items", &in)
+		if assert.Error(err, query) {
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err), query)
+		}
+	}
+}
+
 func TestHttpx_WriteInputPayload(t *testing.T) {
 	t.Parallel()
 
@@ -578,13 +597,15 @@ func TestHttpx_WriteOutputPayload(t *testing.T) {
 
 	t.Run("invalid_http_status", func(t *testing.T) {
 		assert := testarossa.For(t)
-		out := struct {
-			HTTPStatusCode int `json:"-"`
-		}{HTTPStatusCode: 1000}
-		w := httptest.NewRecorder()
-		assert.Error(WriteOutputPayload(w, out))
-		assert.Zero(w.Body.Len())
-		assert.Equal("", w.Header().Get("Content-Type"))
+		for _, status := range []int{-1, 99, 101, 103, 199, 1000} { // An interim status is not that of a response
+			out := struct {
+				HTTPStatusCode int `json:"-"`
+			}{HTTPStatusCode: status}
+			w := httptest.NewRecorder()
+			assert.Error(WriteOutputPayload(w, out), status)
+			assert.Zero(w.Body.Len())
+			assert.Equal("", w.Header().Get("Content-Type"))
+		}
 	})
 
 	t.Run("http_response_body", func(t *testing.T) {

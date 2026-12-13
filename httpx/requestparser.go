@@ -64,6 +64,7 @@ func ParseRequestBody(r *http.Request, data any) error {
 // The body can contain a JSON payload or URL-encoded form data. Use JSON tags to designate the name of the argument to map to each field.
 // An argument name can be hierarchical using either notation "a[b][c]" or "a.b.c", in which case it is read into the corresponding nested field.
 // An argument given in more than one place is taken from the path, else from the query, else from the body. An empty path argument is not given.
+// A query that cannot be parsed is an error with status 400.
 func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 	// If body has an HTTPRequestBody field, parse into that field instead
 	bodyTarget := in
@@ -81,7 +82,11 @@ func ReadInputPayload(r *http.Request, route string, in any) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = DecodeDeepObject(r.URL.Query(), in)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return errors.Trace(err, http.StatusBadRequest)
+	}
+	err = DecodeDeepObject(query, in)
 	if err != nil {
 		return errors.Trace(err, http.StatusBadRequest)
 	}
@@ -184,7 +189,7 @@ func WriteOutputPayload(w http.ResponseWriter, out any) (err error) {
 				return errors.New("HTTPStatusCode must be a signed integer")
 			}
 			statusCode = f.Int()
-			if statusCode != 0 && (statusCode < 100 || statusCode > 999) {
+			if statusCode != 0 && (statusCode < 200 || statusCode > 999) {
 				return errors.New("invalid HTTPStatusCode %d", statusCode)
 			}
 		}
