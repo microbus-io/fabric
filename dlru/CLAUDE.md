@@ -258,13 +258,15 @@ route and the names derive from it directly. The port is not the caller's choice
 microservice `PUB` on its own `:888`, while on another port it would have to find the cache's requests to its peers in
 the microservice's code, but they are made inside `dlru`, so NATS would deny them in production.
 
-`start` registers `/all` (a no-queue broadcast) and `/one` (addressed through the `id-` prefix) with `sub.Manual()`,
-so the connector's activation passes skip them, and activates them itself, so the cache is reachable from inside
-`OnStartup` and through `OnShutdown`. Both lead to one handler, which dispatches on the `do` query argument and
-rejects messages from other hosts. The replica takes its attempt and becomes pending before it subscribes, so no
-request ever sees it without one. `Close` unsubscribes fully, rather than deactivating, so that `NewCache` can create a
-fresh cache under the same name, and so the same subscription names. A cache that the microservice does not close has
-its subscriptions taken off, and logged, by the connector's check after `OnShutdown`, as any manual subscription left
+`start` registers `/all` (a no-queue broadcast) and `/one` (addressed through the `id-` prefix) with `sub.Manual()`, so
+the connector's activation passes skip them, and activates them itself, so the cache is reachable from inside
+`OnStartup` and through `OnShutdown`. Both lead to one handler, which dispatches on the `do` query argument and rejects
+messages from other hosts. The replica takes its attempt and becomes pending before it subscribes, so no request ever
+sees it without one. `Close` runs once: a call that overlaps with another fails, since only the microservice closes its
+cache, and a second call is a mistake in it. Taking the cache down twice could take off, by name, the subscriptions of
+a cache created since. `Close` unsubscribes fully, rather than deactivating, so that `NewCache` can create a fresh
+cache under the same name, and so the same subscription names. A cache that the microservice does not close has its
+subscriptions taken off, and logged, by the connector's check after `OnShutdown`, as any manual subscription left
 active.
 
 The cache records the size of its local shard in the connector's `microbus_cache_elements` and

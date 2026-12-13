@@ -91,7 +91,10 @@ A microservice creates its cache with NewDistribCache in OnStartup, and closes i
 	}
 
 	func (svc *Service) OnShutdown(ctx context.Context) (err error) {
-		return svc.cache.Close(ctx)
+		if svc.cache != nil {
+			err = svc.cache.Close(ctx)
+		}
+		return errors.Trace(err)
 	}
 */
 type Cache struct {
@@ -241,6 +244,10 @@ func (c *Cache) PingInterval() time.Duration {
 // activated here so the cache is reachable from inside OnStartup. It waits for the announce's first round, so a
 // replica whose members all answer is active once NewCache returns.
 func (c *Cache) start(ctx context.Context) error {
+	err := ctx.Err()
+	if err != nil {
+		return errors.Trace(err) // A join moves keys to this replica, which its peers then drop
+	}
 	c.allSubName = "Dcache" + strings.ToUpper(c.name[:1]) + c.name[1:] + "All"
 	c.oneSubName = "Dcache" + strings.ToUpper(c.name[:1]) + c.name[1:] + "One"
 	c.lifetime, c.stop = context.WithCancel(context.Background())
@@ -249,7 +256,7 @@ func (c *Cache) start(ctx context.Context) error {
 	activated := c.activated
 	c.mux.Unlock()
 
-	err := c.svc.Subscribe(c.allSubName, c.handle,
+	err = c.svc.Subscribe(c.allSubName, c.handle,
 		sub.At("ANY", c.basePath+"/all"),
 		sub.Description("Distributed cache broadcast handler."),
 		sub.Web(),
@@ -314,6 +321,7 @@ func (c *Cache) recordShard(ctx context.Context) {
 // Close takes this replica off the cache. It drops its local shard and stops accepting writes, announces its
 // departure, and unsubscribes. The goodbye is bounded by ctx and by two seconds, and skipped if ctx is already done;
 // peers then find out by rediscovery. Close waits for a rediscovery in flight to end no longer than ctx allows.
+// Close fails if another call is closing the cache, and does nothing once it is closed.
 func (c *Cache) Close(ctx context.Context) error {
 	if c.stop != nil {
 		c.stop()
@@ -326,6 +334,10 @@ func (c *Cache) Close(ctx context.Context) error {
 	if c.state == stateClosed {
 		c.mux.Unlock()
 		return nil
+	}
+	if c.state == stateLeaving {
+		c.mux.Unlock()
+		return errors.New("cache '%s' is already closing", c.name)
 	}
 	if c.joinCancel != nil {
 		c.joinCancel()
