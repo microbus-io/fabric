@@ -560,8 +560,9 @@ so the wire format does not change.
 
 `validateMagicFields` requires `json:"-"` on the magic HTTP fields (`HTTPRequestBody`, `HTTPResponseBody` and
 `HTTPStatusCode`) of a function or an event. `httpx` sends them apart and encodes the rest of the struct as it is, so
-without the tag a request body would also be sent in the URL, and a status code in the response body. The check is here
-rather than at run time, since the tag is fixed when the code is written.
+without the tag a request body would also be sent in the URL, and a status code in the response body. It also refuses
+an `HTTPRequestBody` with a method that has no body, such as `GET`, whose client would drop it without an error. The
+checks are here rather than at run time, since the tag and the method are fixed when the code is written.
 
 A metric's labels become parameters of its recorder by name, so each must be a Go identifier that is not a keyword or a
 name the recorder uses (`ctx`, `value`, `err`, `svc`, `float64` and the api package), listed once. Any other

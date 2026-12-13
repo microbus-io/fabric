@@ -468,6 +468,10 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
 - **"must be tagged json:"-""** on `HTTPRequestBody`, `HTTPResponseBody` or `HTTPStatusCode`: a magic HTTP field without
   the tag was also sent among the other arguments, in the URL or in the response body. Replace its `json` tag with
   `json:"-"`, or add it, and keep its other tags, such as `jsonschema_description`. The generated clients need no change.
+- **"magic field HTTPRequestBody of ... is not sent with the method GET"**, or another method without a body: the
+  generated client dropped the body, so the function always got an empty one. If nothing uses it, remove the field and
+  the handler's argument. Otherwise ask the user whether to change the method to `POST`, which changes the API, or to
+  pass the value as ordinary arguments, which go in the query.
 - **"must be a positive duration"** or **"must be a duration string literal"**: a `TimeBudget` or `Interval` that
   step 7 missed, or that does not parse. Write it as a duration string.
 - **"Interval field of ... is required"**: a ticker without an `Interval`, which failed with an opaque gofmt error

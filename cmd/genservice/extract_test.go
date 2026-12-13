@@ -702,6 +702,25 @@ func TestParseServiceRejectsTaggedMagicFields(t *testing.T) {
 	assert.NoError(parse("Task", "", "\tHTTPStatusCode int `json:\"httpStatusCode\"`\n"))
 }
 
+// TestParseServiceRejectsBodyOfBodilessMethod pins that a function takes an HTTPRequestBody only with a method that has a
+// body, since the generated client would drop it.
+func TestParseServiceRejectsBodyOfBodilessMethod(t *testing.T) {
+	assert := testarossa.For(t)
+	for method, ok := range map[string]bool{
+		"POST": true, "PUT": true, "PATCH": true, "ANY": true,
+		"GET": false, "DELETE": false, "HEAD": false, "OPTIONS": false, "TRACE": false,
+	} {
+		body := `var F = define.Function{Name: "F", Host: Hostname, Method: "` + method + `", Route: "/f", In: FIn{}, Out: FOut{}}` + "\n" +
+			"type FIn struct {\n\tHTTPRequestBody string `json:\"-\"`\n}\ntype FOut struct {\n\tHTTPResponseBody string `json:\"-\"`\n}\n"
+		_, err := parseService(writeDefinition(t, body))
+		if ok {
+			assert.NoError(err, method)
+		} else if assert.Error(err, method) {
+			assert.Contains(err.Error(), "magic field HTTPRequestBody of F is not sent with the method "+method)
+		}
+	}
+}
+
 // TestParseServiceRejectsUnusableMetricLabels pins that a metric's label becomes a parameter of its recorder, so it is
 // an identifier that is not a keyword or a name the recorder uses, listed once.
 func TestParseServiceRejectsUnusableMetricLabels(t *testing.T) {
