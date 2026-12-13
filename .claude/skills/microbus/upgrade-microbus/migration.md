@@ -293,6 +293,10 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   the error names only the hostname of the URL, where it quoted all of it, with any key in its query, and the egress's
   trace span leaves out the path, in case a dashboard groups by it. Code that tells such failures apart by the status or
   the message needs to change.
+- **A failed tool tells an MCP client or an LLM less in LAB and PROD.** The message of an error that is not a 4xx is
+  replaced by the standard text of its status, such as `internal server error`, as the HTTP ingress does for its
+  clients. The MCP portal and the tools of `Chat` and `ChatLoop` passed it on whole. If a model acts on the message of an
+  error, such as invalid input, have the endpoint return the error with a 4xx.
 - **The egress client refuses a request whose `Host` is not that of its URL**, with a `400`. The request used to go to
   its `Host` rather than to the URL. Code that changes the host of `req.URL` after `http.NewRequest` also sets `req.Host`
   to it, or to the empty string. The client also sends the user and password of a URL as basic authentication, where it

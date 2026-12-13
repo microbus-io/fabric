@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
 	"github.com/microbus-io/fabric/coreservices/openapiportal/openapiportalapi"
 	"github.com/microbus-io/fabric/httpx"
@@ -206,7 +207,9 @@ func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []to
 func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
 	doc, err := svc.fetchAggregate(r)
 	if err != nil {
-		return nil, &jsonrpcError{Code: rpcInternalError, Message: err.Error()}
+		svc.LogError(r.Context(), "Fetching tools", "error", err) // The client may not get its details
+		_, message := utils.ToolError(err, svc.redactErrors())
+		return nil, &jsonrpcError{Code: rpcInternalError, Message: message}
 	}
 	tools := make([]map[string]any, 0)
 	for _, entry := range svc.toolCatalog(r.Context(), doc) {
@@ -236,7 +239,9 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 
 	doc, err := svc.fetchAggregate(r)
 	if err != nil {
-		return nil, &jsonrpcError{Code: rpcInternalError, Message: err.Error()}
+		svc.LogError(r.Context(), "Fetching tools", "error", err) // The client may not get its details
+		_, message := utils.ToolError(err, svc.redactErrors())
+		return nil, &jsonrpcError{Code: rpcInternalError, Message: message}
 	}
 
 	var tool *toolEntry
@@ -247,7 +252,7 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 		}
 	}
 	if tool == nil {
-		return errorContent(errors.New("tool not found", "name", p.Name, http.StatusNotFound)), nil
+		return svc.errorContent(errors.New("tool not found", "name", p.Name, http.StatusNotFound)), nil
 	}
 
 	// Path keys are `/host:port/route`; reconstruct the full bus URL.
@@ -263,7 +268,7 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 		pub.ContentType("application/json"),
 	)
 	if err != nil {
-		return errorContent(err), nil
+		return svc.errorContent(err), nil
 	}
 	respBody, _ := io.ReadAll(res.Body)
 	return map[string]any{
@@ -392,14 +397,16 @@ func inlineSchemaRefs(doc *openapi.Document, v any, visiting map[string]bool) an
 	}
 }
 
-// errorContent wraps an error in MCP's content-block shape with `isError: true`. The
-// message is prefixed with the HTTP status code when the error carries one, so the model can
-// distinguish retryable failures (5XX) from permanent ones (4XX) without parsing structure.
-func errorContent(err error) map[string]any {
-	msg := err.Error()
-	if code := errors.StatusCode(err); code > 0 {
-		msg = fmt.Sprintf("[%d] %s", code, msg)
-	}
+// redactErrors reports whether the internal details of an error are kept from the client.
+func (svc *Service) redactErrors() bool {
+	return svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING
+}
+
+// errorContent wraps an error in MCP's content-block shape with `isError: true`. The message is prefixed with the HTTP
+// status code, so the model can distinguish retryable failures (5XX) from permanent ones (4XX) without parsing structure.
+func (svc *Service) errorContent(err error) map[string]any {
+	code, message := utils.ToolError(err, svc.redactErrors())
+	msg := fmt.Sprintf("[%d] %s", code, message)
 	return map[string]any{
 		"content": []map[string]any{{"type": "text", "text": msg}},
 		"isError": true,

@@ -40,6 +40,11 @@ A tool that doesn't exist or fails to invoke returns a `content` array with `isE
 
 The error message is plain text, prefixed with the HTTP status code when present (e.g. `[404] tool not found`). MCP clients pass the content directly to the model as natural language - JSON envelopes are unnecessary structure that the model would just have to parse out. The status code prefix is the one piece of structured information worth surfacing because models reason differently about retryable failures (5XX) versus permanent ones (4XX).
 
+In LAB and PROD, `utils.ToolError` keeps the message of a 4xx, which tells the model what to correct, and replaces that
+of any other error with the standard text of its status, as the HTTP ingress does for its clients. The portal has to do
+so itself: the ingress cannot tell an error inside a reply with a `200`. The JSON-RPC errors follow the same rule, and
+the portal logs what they leave out. In LOCAL and TESTING the message is whole.
+
 ### `isError` only when `Request` returned an error
 
 In Microbus, `svc.Request` returns a non-nil `error` for every real failure - transport problems, panics, or handlers that returned an error (status code is attached to the error, not delivered as a non-2XX response with `err == nil`). A nil error means the round-trip completed normally; the response status code is whatever the handler chose to write. Web handlers in particular can legitimately return 4XX with `err == nil` to express normal negative results (e.g. 404 for a lookup miss, 304 for not-modified). Treating those as `isError: true` would mislabel normal responses as failures and push the model to retry or apologize when it should just read the body and continue. So `isError: true` is set exactly when `Request` returned an error, never based on the response status code.

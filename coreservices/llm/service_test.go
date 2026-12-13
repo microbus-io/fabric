@@ -993,3 +993,28 @@ func TestLLM_ExecuteTool(t *testing.T) { // MARKER: ExecuteTool
 		})
 	*/
 }
+
+// TestLLM_ToolErrorDetails checks that the message of an internal error is whole only in LOCAL and TESTING.
+func TestLLM_ToolErrorDetails(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	message := func(deployment string, err error) string {
+		svc := NewService()
+		assert.NoError(svc.SetDeployment(deployment))
+		var result struct {
+			Error string `json:"error"`
+		}
+		assert.NoError(json.Unmarshal(svc.toolErrorResult(err), &result))
+		return result.Error
+	}
+	internal, invalid := "internal server error", "city is required"
+	for _, deployment := range []string{connector.LAB, connector.PROD} {
+		assert.Equal(internal, message(deployment, errors.New("SELECT secret")))
+		assert.Equal(invalid, message(deployment, errors.New("city is required", http.StatusBadRequest)))
+	}
+	for _, deployment := range []string{connector.LOCAL, connector.TESTING} {
+		assert.Equal("SELECT secret", message(deployment, errors.New("SELECT secret")))
+		assert.Equal(invalid, message(deployment, errors.New("city is required", http.StatusBadRequest)))
+	}
+}

@@ -29,6 +29,7 @@ import (
 
 	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
@@ -314,6 +315,15 @@ func firstWord(s string) string {
 	return s[start:]
 }
 
+// toolErrorResult returns the result that tells the LLM that a tool failed. The provider of the LLM is outside the
+// application, so it is not given the internal details of the error other than in LOCAL and TESTING.
+func (svc *Service) toolErrorResult(err error) json.RawMessage {
+	redact := svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING
+	_, message := utils.ToolError(err, redact)
+	result, _ := json.Marshal(map[string]string{"error": message})
+	return result
+}
+
 // executeTool invokes a Microbus endpoint over the bus with the given arguments and returns the JSON result.
 func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools []llmapi.Tool) (json.RawMessage, error) {
 	// Find the tool definition to get the URL and method
@@ -356,8 +366,7 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 	if err != nil {
 		// Return the error as a tool result rather than failing the whole chat
 		outcome = "error"
-		errResult, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return errResult, nil
+		return svc.toolErrorResult(err), nil
 	}
 	defer resp.Body.Close()
 

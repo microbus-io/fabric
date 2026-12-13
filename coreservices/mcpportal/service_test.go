@@ -669,3 +669,26 @@ func TestMCPPortal_MCP(t *testing.T) { // MARKER: MCP
 		})
 	*/
 }
+
+// TestMcpportal_ErrorDetails checks that the message of an internal error is whole only in LOCAL and TESTING.
+func TestMcpportal_ErrorDetails(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	message := func(deployment string, err error) string {
+		svc := NewService()
+		assert.NoError(svc.SetDeployment(deployment))
+		content := svc.errorContent(err)
+		assert.Equal(true, content["isError"])
+		return content["content"].([]map[string]any)[0]["text"].(string)
+	}
+	internal, invalid := "[500] internal server error", "[400] city is required"
+	for _, deployment := range []string{connector.LAB, connector.PROD} {
+		assert.Equal(internal, message(deployment, errors.New("SELECT secret")))
+		assert.Equal(invalid, message(deployment, errors.New("city is required", http.StatusBadRequest)))
+	}
+	for _, deployment := range []string{connector.LOCAL, connector.TESTING} {
+		assert.Equal("[500] SELECT secret", message(deployment, errors.New("SELECT secret")))
+		assert.Equal(invalid, message(deployment, errors.New("city is required", http.StatusBadRequest)))
+	}
+}

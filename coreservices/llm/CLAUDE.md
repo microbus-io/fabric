@@ -110,6 +110,13 @@ It is emitted at the two places a tool actually resolves, so the live `Chat` Go 
 
 This is the LLM service's tool-use signal; it is distinct from the engine's `dwarf_steps_executed_total{task_name}` (which sees workflow-tool subgraphs as ordinary graph nodes) and the connector's generic `microbus_client_*` downstream metrics.
 
+### A failed tool is described to the LLM without internal details
+
+The provider of an LLM is outside the application, so in LAB and PROD `executeTool` gives it the message of a tool's
+error by the same rule as the MCP portal, `utils.ToolError`: whole for a 4xx, which tells the model what to correct, and
+the standard text of the status otherwise. A response that a tool writes itself with a status of 400 or more is passed
+on as it is, since it is the tool's answer and not an internal error.
+
 ### ChatLoop Workflow
 
 The chat loop is `InitChat → FirstLLM → ProcessResponse → forEach pendingToolCalls → ExecuteTool → NextLLM → ProcessResponse`. Each round, ProcessResponse decides:
