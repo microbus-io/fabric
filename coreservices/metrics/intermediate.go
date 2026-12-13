@@ -83,7 +83,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		metricsapi.Collect.Name, svc.Collect,
 		sub.At(metricsapi.Collect.Method, metricsapi.Collect.Route),
 		sub.Description(`Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
+across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
+it fails with a 503.
 The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.`),
 		sub.Web(),
 	)

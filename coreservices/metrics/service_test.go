@@ -32,10 +32,12 @@ import (
 	"github.com/prometheus/common/model"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
@@ -461,6 +463,13 @@ func TestMetrics_SecretKey(t *testing.T) {
 		)
 		_, err := bearerClient.Collect(ctx, "")
 		assert.NoError(err)
+
+		// The scheme is not case-sensitive
+		bearerClient = metricsapi.NewClient(tester).WithOptions(
+			pub.Header("Authorization", "bearer "+svc.SecretKey()),
+		)
+		_, err = bearerClient.Collect(ctx, "")
+		assert.NoError(err)
 	})
 
 	t.Run("incorrect_key_in_bearer_header", func(t *testing.T) {
@@ -495,5 +504,164 @@ func TestMetrics_SecretKey(t *testing.T) {
 
 		_, err := client.Collect(ctx, "?secretkey="+utils.RandomIdentifier(16))
 		assert.NoError(err)
+	})
+}
+
+func TestMetrics_CollectWindow(t *testing.T) {
+	t.Parallel()
+
+	window := func(ctx context.Context, header string) time.Duration {
+		r, _ := http.NewRequestWithContext(ctx, "GET", "https://metrics.core/collect", nil)
+		if header != "" {
+			r.Header.Set("X-Prometheus-Scrape-Timeout-Seconds", header)
+		}
+		return collectWindow(r)
+	}
+
+	t.Run("scraper_timeout", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+
+		assert.Equal(8*time.Second, window(ctx, "10"))
+		assert.Equal(2*time.Second, window(ctx, "2.5"))
+		assert.Equal(400*time.Millisecond, window(ctx, "0.5"))
+		assert.Equal(8*time.Second, window(t.Context(), "10"))
+	})
+
+	t.Run("time_budget", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+
+		// The time budget applies when the header is missing, unusable or longer
+		for _, header := range []string{"", "0", "-1", "x", "NaN", "Inf", "1e300", "7200"} {
+			w := window(ctx, header)
+			assert.True(w > 47*time.Minute && w <= 48*time.Minute, header, w)
+		}
+	})
+}
+
+func TestMetrics_SlowReplica(t *testing.T) {
+	// No parallel - Setting envars
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// The observer of the slow replica holds up its response until the end of the test
+	release := make(chan struct{})
+	slow := connector.New("slow.replica")
+	slow.DescribeGauge("slow_gauge", "Slow to observe", mtr.OnObserve(func(ctx context.Context) error {
+		<-release
+		return nil
+	}))
+	healthy := connector.New("healthy.replica")
+
+	// Initialize the testers
+	tester := connector.New("tester.client")
+	client := metricsapi.NewClient(tester).WithOptions(
+		pub.Header("X-Prometheus-Scrape-Timeout-Seconds", "2.5"),
+	)
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+		slow,
+		healthy,
+	)
+	app.RunInTest(t)
+	defer close(release)
+
+	// The metrics of the healthy replica arrive before the scraper gives up
+	startTime := time.Now()
+	res, err := client.Collect(ctx, "")
+	elapsed := time.Since(startTime)
+	if assert.NoError(err) {
+		assert.True(elapsed < 2500*time.Millisecond, elapsed)
+		body, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		assert.Contains(body, healthy.ID())
+		assert.NotContains(body, slow.ID())
+	}
+}
+
+func TestMetrics_NoUsableReplica(t *testing.T) {
+	// No parallel - Setting envars
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "0")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+
+	ctx := t.Context()
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the testers
+	tester := connector.New("tester.client")
+	client := metricsapi.NewClient(tester).WithOptions(
+		pub.Header("Accept-Encoding", "gzip"),
+	)
+
+	// Respond to the scrape in place of the replicas of other microservices
+	targets := connector.New("targets.collect")
+	respond := func(name string, body string) {
+		targets.Subscribe(name,
+			func(w http.ResponseWriter, r *http.Request) error {
+				w.Header().Set("Content-Type", string(expfmt.FmtText))
+				w.Write([]byte(body))
+				return nil
+			},
+			sub.At("GET", "//"+strings.ToLower(name)+".collect:888/metrics"),
+			sub.NoQueue(),
+			sub.Web(),
+		)
+	}
+	respond("Empty", "")
+	respond("Garbled", "# TYPE x counter\nx{id=\"a\" 1\n")
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+		targets,
+	)
+	app.RunInTest(t)
+
+	t.Run("no_replicas", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, err := client.Collect(ctx, "?service=missing.collect")
+		assert.Error(err)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	})
+
+	t.Run("exporter_disabled", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, err := client.Collect(ctx, "")
+		assert.Error(err)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	})
+
+	t.Run("garbled_metrics", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, err := client.Collect(ctx, "?service=garbled.collect")
+		assert.Error(err)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	})
+
+	t.Run("empty_metrics", func(t *testing.T) {
+		assert := testarossa.For(t)
+		res, err := client.Collect(ctx, "?service=empty.collect")
+		if assert.NoError(err) {
+			assert.Equal(http.StatusOK, res.StatusCode)
+		}
 	})
 }

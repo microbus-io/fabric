@@ -49,12 +49,31 @@ Partial collection is explicit, and comes in two forms:
 - A replica that errors, answers with a non-200 status (501 when its Prometheus exporter is disabled), or sends a
   body that fails to decode or holds a family that cannot be rendered as text is left out whole and logged. A family
   can decode and still be unrenderable, for example one declared a gauge that carries a counter, and the text
-  encoder would then fail the scrape part way through, losing the healthy replicas too. The scrape still succeeds with the other replicas, so one
-  bad replica never blinds the scrape of the whole mesh; its absence shows as missing `id` series. A body that fails
-  partway is discarded rather than merged, so a replica's series are either all present or all absent.
+  encoder would then fail the scrape part way through, losing the healthy replicas too. The scrape still succeeds
+  with the other replicas, so one bad replica never blinds the scrape of the whole mesh; its absence shows as missing
+  `id` series. A body that fails partway is discarded rather than merged, so a replica's series are either all present
+  or all absent.
 - A family whose type differs from the family already merged under its name is left out for that replica and
   logged. This can happen during a rolling upgrade that changes a metric's kind. The first type to arrive wins, and
   the help text is taken from the first replica too, since the format allows each only once per family.
+
+### A slow replica costs only its own metrics
+
+The aggregate is written only once the wait for the replicas is over, so a wait that lasted the scraper's whole timeout
+would deliver it just as the scraper gives up, and one slow replica would lose the metrics of all. A replica is slow
+when one of its metric observers is, since they run during the scrape. `Collect` therefore waits for only a share of
+the time available, and leaves out the replicas that have not answered by then.
+
+### A scrape that collected nothing fails
+
+Prometheus sets `up` by the status of the scrape, so an empty `200` would report a healthy target that yields no
+metrics. `Collect` answers `503` when no replica returned metrics that decode. A replica that returns a valid but empty
+set counts as a success.
+
+No reply at all is a failure too, since a microservice that is down cannot be told from one that was scaled to zero on
+purpose. A scrape job that names a microservice with the `service` argument therefore shows `up` as 0 while it is
+scaled to zero, which its alerts should allow for. A scrape of the whole mesh is not affected, since this microservice
+is itself one of the replicas that answer.
 
 ### The secret key prefers the Authorization header over the URL
 

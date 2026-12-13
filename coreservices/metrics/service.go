@@ -23,6 +23,7 @@ import (
 	"crypto/subtle"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -67,7 +68,9 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 
 /*
 Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-across replicas. A replica that fails to respond, or whose metrics cannot be read, is left out of the aggregate.
+across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
+it fails with a 503.
 The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
 */
 func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Collect
@@ -77,8 +80,9 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 	}
 	if configuredKey != "" {
 		// Prefer the Authorization header; the query arguments are a legacy fallback that tends to leak into logs
-		secretKey, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok {
+		scheme, secretKey, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		secretKey = strings.TrimSpace(secretKey)
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
 			secretKey = r.URL.Query().Get("secretKey")
 			if secretKey == "" {
 				secretKey = r.URL.Query().Get("secretkey")
@@ -104,31 +108,9 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 	// surfaces as a NATS subject error. Notably, "all" (the broadcast hostname) is
 	// a legitimate value here but is rejected by the strict identity validator.
 
-	// Compress, except on local to avoid special characters when running NATS is debug mode
-	var writer io.Writer
-	var wCloser io.Closer
-	writer = w
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && svc.Deployment() != connector.LOCAL {
-		zipper, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
-		if zipper != nil {
-			w.Header().Set("Content-Encoding", "gzip")
-			writer = zipper
-			wCloser = zipper // Gzip writer must be closed to flush buffer
-		}
-	}
-
 	// Timeout
-	ctx := r.Context()
-	secs := r.Header.Get("X-Prometheus-Scrape-Timeout-Seconds")
-	if secs != "" {
-		if s, err := strconv.Atoi(secs); err == nil {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(r.Context(), time.Duration(s)*time.Second)
-			defer cancel()
-		}
-	}
-
-	w.Header().Set("Content-Type", string(expfmt.FmtText))
+	ctx, cancel := context.WithTimeout(r.Context(), collectWindow(r))
+	defer cancel()
 
 	// Ask for the binary format, except on local to avoid special characters when running NATS in debug mode
 	accept := expfmt.NewFormat(expfmt.TypeProtoDelim)
@@ -142,6 +124,7 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 		pub.Header("Accept-Encoding", "gzip"),
 	).Metrics(ctx, "GET", "", nil)
 	families := map[string]*dto.MetricFamily{}
+	usable := false
 	for i := range ch {
 		res, err := i.Get()
 		if err != nil {
@@ -187,11 +170,31 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 			)
 			continue
 		}
+		usable = true
 		for _, name := range mergeFamilies(families, replicaFamilies) {
 			svc.LogWarn(ctx, "Conflicting metric type",
 				"metric", name,
 				"targetService", targetService,
 			)
+		}
+	}
+
+	if !usable {
+		return errors.New("no replica returned usable metrics", http.StatusServiceUnavailable, "service", host)
+	}
+
+	w.Header().Set("Content-Type", string(expfmt.FmtText))
+
+	// Compress, except on local to avoid special characters when running NATS is debug mode
+	var writer io.Writer
+	var wCloser io.Closer
+	writer = w
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && svc.Deployment() != connector.LOCAL {
+		zipper, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		if zipper != nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			writer = zipper
+			wCloser = zipper // Gzip writer must be closed to flush buffer
 		}
 	}
 
@@ -207,6 +210,25 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 	}
 
 	return nil
+}
+
+// collectWindowFraction is the share of the time available to a scrape that is spent waiting for the replicas,
+// leaving the rest to return the aggregate before the scraper gives up.
+const collectWindowFraction = 4.0 / 5.0
+
+// collectWindow returns how long to wait for the replicas to respond to a scrape. It is a share of the scraper's
+// timeout or of the request's time budget, whichever is shorter.
+func collectWindow(r *http.Request) time.Duration {
+	available := time.Duration(math.MaxInt64)
+	if deadline, ok := r.Context().Deadline(); ok {
+		available = time.Until(deadline)
+	}
+	// Prometheus sends its timeout as a decimal
+	secs, err := strconv.ParseFloat(r.Header.Get("X-Prometheus-Scrape-Timeout-Seconds"), 64)
+	if err == nil && secs > 0 && secs < available.Seconds() {
+		available = time.Duration(secs * float64(time.Second))
+	}
+	return time.Duration(float64(available) * collectWindowFraction)
 }
 
 // decodeFamilies reads all the metric families in a replica's metrics response.
