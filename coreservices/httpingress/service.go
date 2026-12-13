@@ -633,14 +633,18 @@ func listenerPort(r *http.Request) int {
 }
 
 // admitRequest admits a request at the gate of the ingress, or returns the error with which to refuse it when it is
-// malformed: a method that microservices do not accept, a Host that is not well formed, a request URI or a path longer
-// than maxRequestURILen, or a path that is not valid UTF-8 or holds a control character.
+// malformed: a method that microservices do not accept, a Host that is not well formed, a request target with no slash
+// after its scheme, such as x:host/path, a request URI or a path longer than maxRequestURILen, or a path that is not
+// valid UTF-8 or holds a control character.
 func admitRequest(r *http.Request) error {
 	if !httpx.IsStandardMethod(r.Method) {
 		return errors.New("unsupported method", http.StatusNotImplemented)
 	}
 	if !validHost(r.Host) {
 		return errors.New("invalid host", http.StatusBadRequest)
+	}
+	if r.URL.Opaque != "" {
+		return errors.New("invalid request target", http.StatusBadRequest)
 	}
 	if len(r.RequestURI) > maxRequestURILen || len(r.URL.Path) > maxRequestURILen {
 		return errors.New("", http.StatusRequestURITooLong)
@@ -809,7 +813,8 @@ func (svc *Service) isInternalPortAllowed(port int) bool {
 	return loadSet(&svc.allowedInternalPorts)[port]
 }
 
-// resolveInternalURL extracts the internal NATS URL from the external URL.
+// resolveInternalURL extracts the internal NATS URL from the external URL. A first segment that is not a hostname, with
+// an optional port, is a 404.
 func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 	externalURI := externalURL.RequestURI()
 	if !strings.HasPrefix(externalURI, "/") {
@@ -824,6 +829,10 @@ func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 		return nil, errors.New("", http.StatusNotFound)
 	}
 	internalURL.Host = strings.ToLower(internalURL.Host)
+	hostname, _, _ := strings.Cut(internalURL.Host, ":")
+	if internalURL.User != nil || !validHostname(hostname) {
+		return nil, errors.New("", http.StatusNotFound)
+	}
 	return internalURL, nil
 }
 

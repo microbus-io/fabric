@@ -1892,9 +1892,66 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 	}
 	assert.Equal(http.StatusRequestURITooLong, sendWithHost("GET", base+strings.Repeat("a", 1024), "app.example"))
 
+	// A request target with no slash after its scheme, which hides its path from the middleware, is refused
+	for target, statusCode := range map[string]int{
+		"/malformed.example/any/x":                   http.StatusOK,
+		"http://app.example/malformed.example/any/x": http.StatusOK,
+		"x:malformed.example/any/x":                  http.StatusBadRequest,
+		"http:malformed.example/any/x":               http.StatusBadRequest,
+		"x:malformed.example/any/%0Ax?q=1":           http.StatusBadRequest,
+		"x:malformed.example:888/any/x":              http.StatusBadRequest,
+	} {
+		assert.Equal(statusCode, sendTarget(port, target), target)
+	}
+
 	mux.Lock()
-	assert.Equal([]string{"GET", "GET", "GET", "PATCH", "GET"}, methods)
+	assert.Equal([]string{"GET", "GET", "GET", "PATCH", "GET", "GET", "GET"}, methods)
 	mux.Unlock()
+}
+
+// TestHTTPIngress_InvalidInternalHostname verifies that a first segment of the path that cannot name a microservice is
+// a 404, as one that names no microservice is, rather than a 500, which forces a trace.
+func TestHTTPIngress_InvalidInternalHostname(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := "22083"
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port))
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("hostname.example").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("OK", func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			}, sub.At("GET", "/ok"), sub.Web())
+			c.Subscribe("Underscore", func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			}, sub.At("GET", "//under_score.example/ok"), sub.Web())
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	for target, statusCode := range map[string]int{
+		"/hostname.example/ok":     http.StatusOK,
+		"/Hostname.Example:443/ok": http.StatusOK,
+		"/under_score.example/ok":  http.StatusOK,
+		"/nosuch.example/ok":       http.StatusNotFound,
+		"/%7D@x":                   http.StatusNotFound,
+		"/u:p@hostname.example/ok": http.StatusNotFound,
+		"/%EF%BF%BD/a":             http.StatusNotFound,
+		"/caf%C3%A9.example/ok":    http.StatusNotFound,
+		"/hostname..example/ok":    http.StatusNotFound,
+		"/host$name.example/ok":    http.StatusNotFound,
+		"/[::1]/ok":                http.StatusNotFound,
+		"/[hostname.example]/ok":   http.StatusNotFound,
+		"/:443/ok":                 http.StatusNotFound,
+		"//hostname.example/ok":    http.StatusNotFound,
+	} {
+		assert.Equal(statusCode, sendTarget(port, target), target)
+	}
 }
 
 // TestHTTPIngress_RequestBody verifies that the ingress forwards only a complete request body, read within the time
@@ -2650,6 +2707,27 @@ func sendWithHost(method string, url string, host string, headers ...string) int
 	}
 	httpClient := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	res, err := httpClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// sendTarget sends a GET with the request target as is, which http.Client may not, and returns the status code of the
+// response, or 0 if there is none.
+func sendTarget(port string, target string) int {
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 4*time.Second)
+	if err != nil {
+		return 0
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(4 * time.Second))
+	_, err = conn.Write([]byte("GET " + target + " HTTP/1.1\r\nHost: app.example\r\nConnection: close\r\n\r\n"))
+	if err != nil {
+		return 0
+	}
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
 		return 0
 	}

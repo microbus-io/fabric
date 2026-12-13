@@ -18,17 +18,21 @@ service's claims transformers), so its claims are not a subset of the bearer's. 
 application policy - the authenticator's mint call and the registered transformers - not something the ingress or the
 framework enforces. The exchange is therefore not a safer mint than a direct `:666` call.
 
-### `resolveInternalURL` lowercases but does not validate
+### `resolveInternalURL` lowercases the hostname and checks its characters
 
 The hostname segment of an external URL is lowercased before publishing because Microbus identities are canonical
 lowercase, but external URLs may arrive with uppercase characters (browsers don't always preserve case in path
 segments). Without normalization, requests for `/MyService/path` would fail to route despite a perfectly valid
 `myservice` subscription on the bus.
 
-The hostname is not otherwise validated here. A malformed or unknown hostname surfaces as a no-responder ack-timeout
-(404) from `Publish`, which is the same shape as any other unresolved internal target. Validating up front would shift
-the error to a different layer for marginal benefit - the ingress is gated by network position, not by hostname
-legality.
+A segment that is not a hostname of letters, digits, hyphens, underscores and dots, with an optional port, is a `404`,
+as a hostname that no microservice has is. So is one with user info. Do not leave these to `Publish`: some fail there
+with an error that has no status, such as `/%7D@x`, whose brace `pub.URL` decodes, or `/%EF%BF%BD/a`, which cannot be
+written as a `Host` over NATS. A client could then cause a `500` at will, and with it a forced trace, a broadcast to
+every microservice (`TestHTTPIngress_InvalidInternalHostname`). The characters are fewer than a route's absolute
+hostname may hold, such as `$` or `~`, and the ingress does not reach an endpoint on such a hostname. The check is not
+`httpx.ValidateHostname`, the rule for a microservice's own hostname, which refuses the `id-` and `loc-` prefixes that
+address a replica or a locality.
 
 ### Encoded braces in an external URL are filled as path arguments
 
@@ -515,6 +519,9 @@ Before the span starts, `ServeHTTP` refuses a malformed request (`admitRequest`,
 
 - a method other than those the connector serves (`httpx.IsStandardMethod`), such as `CONNECT`, with `501`;
 - a `Host` that is not well formed, with `400`;
+- a request target with a scheme and no slash after it, such as `GET x:echo.example/secret`, with `400`. `net/http`
+  puts all of it in `URL.Opaque` and leaves the path empty, so `BlockedPaths`, middleware applied by route, the log and
+  the span would see `/` while `resolveInternalURL` forwarded to `https://echo.example/secret`;
 - a request URI as the client sent it, or a decoded path, longer than 1024 bytes, with `414`. The path is measured
   too because the span records it, and it can be longer than the request URI when a handler in front of `ServeHTTP`
   rewrites it, or when a request built in code has no request URI;
