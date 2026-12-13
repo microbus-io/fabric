@@ -422,8 +422,7 @@ fractions, in which case write `Value: float64(0)` and convert at the calls that
 
 Tell the user about each field that was a `Validation` or `Secret` setting, since the generated code was missing it
 before this release: the microservice did not validate that config, or logged its value as a non-secret. Both now
-take effect. A config now marked secret makes the microservice refuse to start in LAB or PROD over a transport
-without TLS, and a validation now enforced can reject a value already configured, which then refuses startup, or the
+take effect. A validation now enforced can reject a value already configured, which then refuses startup, or the
 refresh that brings it (step 25).
 
 ### 7. Write `TimeBudget` and `Interval` as Duration Strings (Grep-Guided)
