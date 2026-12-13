@@ -40,7 +40,6 @@ import (
 	"github.com/microbus-io/fabric/service"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/seamster"
-	"golang.org/x/sync/singleflight"
 )
 
 // brotliMagicWord prefixes a brotli-compressed value so compressed and uncompressed values coexist.
@@ -100,7 +99,6 @@ type Cache struct {
 	allSubName string
 	oneSubName string
 	seams      *seamster.Seamster
-	sf         singleflight.Group
 	hits       atomic.Int64
 	misses     atomic.Int64
 
@@ -125,7 +123,9 @@ type Cache struct {
 	stop        context.CancelFunc
 	loopDone    chan struct{}
 	background  sync.WaitGroup
-	recordMux   sync.Mutex // Orders the samples of the gauges, so that a closed cache's zero is the last
+	computeMux  sync.Mutex
+	computing   map[string]*computation // The run in progress of each key, which later callers join
+	recordMux   sync.Mutex              // Orders the samples of the gauges, so that a closed cache's zero is the last
 }
 
 // nameRule is the form of a cache's name: a letter, then letters or digits.
@@ -154,6 +154,7 @@ func NewCache(ctx context.Context, svc Service, name string) (*Cache, error) {
 		departed:     map[string]attemptAt{},
 		owed:         map[string]owedReset{},
 		leftOut:      map[string]uint64{},
+		computing:    map[string]*computation{},
 	}
 	err := c.start(ctx)
 	if err != nil {
@@ -386,6 +387,16 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 	if err != nil {
 		return errors.Trace(err)
 	}
+	c.supersedeKey(key)
+	err = c.store(ctx, key, value, options...)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return nil
+}
+
+// store puts an element in the cache, without superseding the computation that it may come from.
+func (c *Cache) store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
 	opts := cacheOptions{}
 	for _, opt := range options {
 		opt(&opts)
@@ -397,7 +408,7 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 		}
 		value = compressed
 	}
-	err = c.write(ctx, "store", key, value)
+	err := c.write(ctx, "store", key, value)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -412,6 +423,7 @@ func (c *Cache) Delete(ctx context.Context, key string) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
+	c.supersedeKey(key)
 	err = c.write(ctx, "delete", key, nil)
 	if err != nil {
 		return errors.Trace(err)
@@ -534,8 +546,26 @@ func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (va
 	for _, opt := range options {
 		opt(&opts)
 	}
+	value, hit, err := c.load(ctx, key, opts)
+	if err != nil {
+		return nil, false, errors.Trace(err)
+	}
+	if hit == "" {
+		c.misses.Add(1)
+		c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "load", "hit", "miss")
+		return nil, false, nil
+	}
+	c.hits.Add(1)
+	c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "load", "hit", hit)
+	return value, true, nil
+}
+
+// load gets an element from the replica that owns the key, without counting it. It returns whether the owner is
+// "local" or "remote", or "" if the element is not found.
+func (c *Cache) load(ctx context.Context, key string, opts cacheOptions) (value []byte, hit string, err error) {
+	ok := false
 	self := c.svc.ID()
-	hit := "remote"
+	hit = "remote"
 	c.mux.RLock()
 	owner := ownerOfIn(key, c.memberIDs)
 	if owner == self {
@@ -555,21 +585,17 @@ func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (va
 		q.Set("ttl", opts.MaxAge.String())
 		value, ok, err = c.loadFrom(ctx, owner, q)
 		if err != nil {
-			return nil, false, errors.Trace(err)
+			return nil, "", errors.Trace(err)
 		}
 	}
-	if ok {
-		value, err = decompress(value)
-		if err != nil {
-			return nil, false, errors.Trace(err)
-		}
-		c.hits.Add(1)
-		c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "load", "hit", hit)
-		return value, true, nil
+	if !ok {
+		return nil, "", nil
 	}
-	c.misses.Add(1)
-	c.svc.IncrementCounter(ctx, "microbus_cache_operations", 1, "op", "load", "hit", "miss")
-	return nil, false, nil
+	value, err = decompress(value)
+	if err != nil {
+		return nil, "", errors.Trace(err)
+	}
+	return value, hit, nil
 }
 
 // loadFrom loads a key from a remote owner. An owner that does not ack, or refuses the load, is a miss, and this
@@ -868,8 +894,14 @@ func (c *Cache) Has(ctx context.Context, key string, options ...LoadOption) (fou
 // nonetheless, and the next caller computes it again. Stampede protection is per-process: with N peers, up to
 // N concurrent maker invocations may occur on a cold key.
 //
-// The shared maker runs with the context of the caller that first entered it; if that context is
-// canceled, all waiters receive its error.
+// The shared maker runs with the context of the caller that first entered it. If that context ends before
+// the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
+// ends first returns its error.
+//
+// A value whose key is written while the maker runs, with Store, Delete or a bulk delete, is returned to the
+// callers that were waiting for it but not cached, since the maker may have read what the write replaces. That
+// covers the writes that this replica makes or hears of. A peer may delete the key without this replica hearing
+// of it, which leaves an outdated value in the cache, for as long as its max age.
 func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx context.Context) ([]byte, error), options ...StoreOption) (value []byte, err error) {
 	if key == "" {
 		return nil, errors.New("missing key")
@@ -877,7 +909,6 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 	if maker == nil {
 		return nil, errors.New("missing maker")
 	}
-	// Fast path: cache hit without entering the singleflight group.
 	value, ok, err := c.Load(ctx, key)
 	if err != nil {
 		return nil, errors.Trace(err)
@@ -885,22 +916,23 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 	if ok {
 		return value, nil
 	}
-	// Slow path: dedup concurrent makers per key.
-	v, err, shared := c.sf.Do(key, func() (any, error) {
-		// Re-check after acquiring the singleflight slot in case the cache was populated between our
-		// fast-path miss and entering the group.
-		value, ok, err := c.Load(ctx, key)
+	return c.computeOnce(ctx, key, func(run *computation) ([]byte, error) { // No trace
+		// Another caller may have stored the value since it was missed, which the miss above already counted
+		value, hit, err := c.load(ctx, key, cacheOptions{Bump: true, MaxAge: c.MaxAge()})
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
-		if ok {
+		if hit != "" {
 			return value, nil
 		}
 		value, err = maker(ctx)
 		if err != nil {
 			return nil, err // No trace
 		}
-		err = c.Store(ctx, key, value, options...)
+		if !c.isCurrent(key, run) {
+			return value, nil // The key was written while the maker ran, so the value may be outdated
+		}
+		err = c.store(ctx, key, value, options...)
 		if err != nil && ctx.Err() == nil && errors.FaultCode(err) != "ack_timeout" {
 			// An owner that does not ack has most likely crashed, which the cache recovers from by itself
 			c.svc.LogWarn(ctx, "Computed value not cached",
@@ -910,14 +942,6 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 		}
 		return value, nil
 	})
-	if err != nil {
-		return nil, err // No trace
-	}
-	value = v.([]byte)
-	if shared {
-		value = slices.Clone(value)
-	}
-	return value, nil
 }
 
 // GetOrCompute retrieves the value for key from the cache. On miss, maker is called to produce the
@@ -931,8 +955,11 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 // next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
 // nonetheless, and the next caller computes it again.
 //
-// The shared maker runs with the context of the caller that first entered it; if that context is
-// canceled, all waiters receive its error.
+// The shared maker runs with the context of the caller that first entered it. If that context ends before
+// the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
+// ends first returns its error.
+//
+// A value whose key is written while the maker runs is not cached, as LoadOrCompute explains.
 func (c *Cache) GetOrCompute(ctx context.Context, key string, value any, maker func(ctx context.Context) (any, error), options ...StoreOption) error {
 	if maker == nil {
 		return errors.New("missing maker")

@@ -694,7 +694,7 @@ func TestDLRU_OptionGetters(t *testing.T) {
 	assert.Equal(8*1024*1024, cache.MaxMemory())
 }
 
-// TestDLRU_ComputeStampede ports the singleflight-focused subtests of TestDLRU_LoadOrCompute and
+// TestDLRU_ComputeStampede ports the stampede-focused subtests of TestDLRU_LoadOrCompute and
 // TestDLRU_GetOrCompute that the basic Cache compute test does not cover.
 func TestDLRU_ComputeStampede(t *testing.T) {
 	t.Parallel()
@@ -705,7 +705,7 @@ func TestDLRU_ComputeStampede(t *testing.T) {
 	cache := newCache(t, ctx, con)
 	defer cache.Close(ctx)
 
-	t.Run("singleflight_dedups_concurrent_makers", func(t *testing.T) {
+	t.Run("concurrent_callers_share_one_maker", func(t *testing.T) {
 		assert := testarossa.For(t)
 		const goroutines = 100
 		var calls atomic.Int64
@@ -720,7 +720,7 @@ func TestDLRU_ComputeStampede(t *testing.T) {
 				<-release
 				results[i], errs[i] = cache.LoadOrCompute(ctx, "stampede-key", func(ctx context.Context) ([]byte, error) {
 					calls.Add(1)
-					time.Sleep(50 * time.Millisecond) // widen the singleflight window
+					time.Sleep(50 * time.Millisecond) // widen the window for others to join
 					return []byte("once"), nil
 				})
 			}()
@@ -785,7 +785,7 @@ func TestDLRU_ComputeFillCopies(t *testing.T) {
 				<-release
 				value, err := cache.LoadOrCompute(ctx, "shared-fill", func(ctx context.Context) ([]byte, error) {
 					calls.Add(1)
-					time.Sleep(50 * time.Millisecond) // Widen the singleflight window
+					time.Sleep(50 * time.Millisecond) // Widen the window for others to join
 					return []byte("fill"), nil
 				})
 				if assert.NoError(err) && assert.Len(value, 4) {
@@ -820,7 +820,7 @@ func TestDLRU_ComputeFillCopies(t *testing.T) {
 				defer wg.Done()
 				<-release
 				typedMaker := func(ctx context.Context) (any, error) {
-					time.Sleep(50 * time.Millisecond) // Widen the singleflight window
+					time.Sleep(50 * time.Millisecond) // Widen the window for others to join
 					return fill, nil
 				}
 				var value []byte
@@ -828,7 +828,7 @@ func TestDLRU_ComputeFillCopies(t *testing.T) {
 				switch i % 3 {
 				case 0:
 					value, err = cache.LoadOrCompute(ctx, "typed-fill", func(ctx context.Context) ([]byte, error) {
-						time.Sleep(50 * time.Millisecond) // Widen the singleflight window
+						time.Sleep(50 * time.Millisecond) // Widen the window for others to join
 						return []byte(fill), nil
 					})
 				case 1:

@@ -301,15 +301,28 @@ release that changes the protocol increments `protocolVersion`.
 values coexist. The scheme has a known collision: an uncompressed value that begins with the prefix bytes is misread
 as compressed and fails to decode, at roughly 2^-32 per arbitrary binary value.
 
-### Compute fills hand each caller its own bytes
+### One computation per key, run by the caller that missed first
 
-`LoadOrCompute` runs one maker per key per process through `singleflight` and hands its result to every caller that
-waited on the key. A result that `singleflight` reports as shared is cloned for each caller, since a caller may edit
-the slice it gets. A value that its owner does not take is returned all the same: the caller cannot do anything about
-the cache, which only ever saves work. The failure is logged, unless the owner did not ack, as one that crashed does
-not for the seconds until its peers remove it. `marshalValue` turns a string into a read-only view of its memory, which
-is safe for `Set` but not for `GetOrCompute`, whose bytes can reach a `*[]byte` value unshared, so `GetOrCompute`
-copies a string instead.
+`LoadOrCompute` runs one maker per key and process at a time, since a maker can be expensive. The first caller that
+misses runs it, on its own goroutine, and the others wait for its result or for their own deadline (`computeOnce`). If
+its request ends before the value is ready, one of the others takes over, so that a client that disconnects does not
+fail the requests of others. The cache keeps the runs itself rather than use `singleflight`, whose `Do` does not let a
+caller stop waiting. Its `DoChan` does, but runs the maker on a goroutine of its own, which shutdown would have to
+drain, and on which a panic ends the process. On the goroutine of the caller, the maker is part of a request that
+shutdown drains already, and whose panic the connector catches.
+
+A maker may have read what a later write replaces. So a write of a key detaches the run in progress (`supersede`):
+later callers start a run of their own, and the detached one is returned to those that waited for it but not cached. A
+replica detaches for the writes that it makes, that it receives as the owner, and that are broadcast. It does not hear
+of a peer's write to a key that a third replica owns, nor can it take back a store that is already on its way, so an
+outdated value can still be cached, for as long as the max age. Closing that would take a token that the owner hands
+out with a miss and withdraws with a write, as memcached's leases do.
+
+Each caller gets its own copy of a shared result, since it may edit the slice. A value that its owner does not take is
+returned all the same: the caller cannot do anything about the cache, which only ever saves work. The failure is
+logged, unless the owner did not ack, as one that crashed does not for the seconds until its peers remove it.
+`marshalValue` turns a string into a read-only view of its memory, which is safe for `Set` but not for `GetOrCompute`,
+whose bytes can reach a `*[]byte` value unshared, so `GetOrCompute` copies a string instead.
 
 ### Weight and Len sum disjoint shards
 

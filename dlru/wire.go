@@ -213,6 +213,7 @@ func (c *Cache) handle(w http.ResponseWriter, r *http.Request) error {
 	case "invalidate":
 		return c.handleInvalidate(w, r)
 	case "clear":
+		c.supersede(func(key string) bool { return true })
 		c.localCache.Clear()
 		return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 	case "deletePredicate":
@@ -342,6 +343,7 @@ func (c *Cache) handleInvalidate(w http.ResponseWriter, r *http.Request) error {
 	if key == "" {
 		return errors.New("missing key", http.StatusBadRequest)
 	}
+	c.supersedeKey(key)
 	c.localCache.Delete(key)
 	return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 }
@@ -354,15 +356,14 @@ func (c *Cache) handleDeletePredicate(w http.ResponseWriter, r *http.Request) er
 	if prefix == "" && contains == "" {
 		return errors.New("missing prefix or contains", http.StatusBadRequest)
 	}
-	if prefix != "" {
-		c.localCache.DeletePredicate(func(key string) bool {
+	match := func(key string) bool {
+		if prefix != "" {
 			return strings.HasPrefix(key, prefix)
-		})
-	} else {
-		c.localCache.DeletePredicate(func(key string) bool {
-			return strings.Contains(key, contains)
-		})
+		}
+		return strings.Contains(key, contains)
 	}
+	c.supersede(match)
+	c.localCache.DeletePredicate(match)
 	return c.writePeerInfo(w, 0, r.URL.Query().Get("dig"))
 }
 
@@ -422,6 +423,7 @@ func (c *Cache) handleWrite(w http.ResponseWriter, r *http.Request) error {
 		reason = refusedExpired
 	}
 	if reason == "" {
+		c.supersedeKey(key)
 		if store {
 			c.localCache.Store(key, value, lru.Weight(len(key)+len(value)))
 		} else {
