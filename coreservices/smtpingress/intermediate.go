@@ -172,8 +172,9 @@ disconnected regardless. Defaults to 5 minutes.`),
 	)
 	svc.DefineConfig( // MARKER: MaxLineLength
 		smtpingressapi.MaxLineLength.Name,
-		cfg.Description(`MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
-line is refused for good. Defaults to 100 kilobytes.`),
+		cfg.Description(`MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A
+message with a longer line is refused for good. It does not apply to a message sent in chunks with BDAT, whose lines
+only the MaxSize limits. Defaults to 100 kilobytes.`),
 		cfg.DefaultValue(smtpingressapi.MaxLineLength.Default),
 		cfg.Validation(smtpingressapi.MaxLineLength.Validation),
 		cfg.OnChanged(svc.OnChangedMaxLineLength),
@@ -347,8 +348,9 @@ func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MA
 	return svc.SetConfig(smtpingressapi.ReadTimeout.Name, value.String())
 }
 
-// MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
-// line is refused for good. Defaults to 100 kilobytes.
+// MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A
+// message with a longer line is refused for good. It does not apply to a message sent in chunks with BDAT, whose lines
+// only the MaxSize limits. Defaults to 100 kilobytes.
 func (svc *Intermediate) MaxLineLength() (value int) { // MARKER: MaxLineLength
 	_val := svc.Config(smtpingressapi.MaxLineLength.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

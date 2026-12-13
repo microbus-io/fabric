@@ -54,7 +54,7 @@ type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	servers []*smtpServer
-	workers chan struct{} // A slot for each message processed at once, shared by the servers of every port
+	workers *workerSlots // Shared by the servers of every port
 	stopped bool
 	mux     sync.Mutex
 	memUsed atomic.Int64 // The bytes held of the messages being received
@@ -79,6 +79,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 	svc.mux.Lock()
 	defer svc.mux.Unlock()
+	svc.workers = newWorkerSlots()
 	err = svc.updateServers()
 	return errors.Trace(err)
 }
@@ -118,21 +119,18 @@ type serverSettings struct {
 	maxClients    int
 	maxSize       int64 // In bytes
 	maxLineLength int   // In bytes
-	workers       chan struct{}
 }
 
 // updateServers brings the servers in line with the configs: it stops those that are not wanted or whose settings
 // changed, and starts those that are missing. A port that cannot start does not keep the others from starting. svc.mux
 // must be held.
 func (svc *Service) updateServers() (err error) {
+	svc.workers.resize(svc.Workers())
 	var wanted []serverSettings
 	if svc.Enabled() {
 		entries, err := svc.Ports().Entries()
 		if err != nil {
 			return errors.Trace(err)
-		}
-		if cap(svc.workers) != svc.Workers() {
-			svc.workers = make(chan struct{}, svc.Workers())
 		}
 		for _, entry := range entries {
 			wanted = append(wanted, serverSettings{
@@ -140,7 +138,6 @@ func (svc *Service) updateServers() (err error) {
 				maxClients:    max(1, svc.MaxClients()/len(entries)),
 				maxSize:       int64(min(svc.MaxSize(), svc.MemoryLimit())) << 20,
 				maxLineLength: svc.MaxLineLength() << 10,
-				workers:       svc.workers,
 			})
 		}
 	}
@@ -193,7 +190,6 @@ func (svc *Service) startServer(settings serverSettings) error {
 		domain:  domain,
 		port:    strconv.Itoa(entry.Port),
 		maxSize: settings.maxSize,
-		workers: settings.workers,
 	}
 	server := smtp.NewServer(be)
 	server.Domain = domain
@@ -266,7 +262,11 @@ func (l *trackingListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	tracked := &trackedConn{Conn: conn, listener: l}
+	tracked := &trackedConn{
+		Conn:     conn,
+		listener: l,
+		closed:   make(chan struct{}),
+	}
 	l.mux.Lock()
 	defer l.mux.Unlock()
 	if l.closed {
@@ -289,12 +289,14 @@ func (l *trackingListener) closeConns() {
 	}
 }
 
-// trackedConn gives each read from the connection a deadline of its own, and records that a read failed, such as when
-// the client went away or timed out, or that the connection was closed. A read that fails closes the connection.
+// trackedConn gives each read from the connection a deadline of its own, and closes the connection when a read fails,
+// such as when the client went away or timed out.
 type trackedConn struct {
 	net.Conn
 	listener *trackingListener
-	failed   atomic.Bool
+	closed   chan struct{} // Closed with the connection
+	once     sync.Once
+	timer    atomic.Pointer[time.Timer] // Stopped by the next write
 }
 
 // Read implements net.Conn.
@@ -308,6 +310,30 @@ func (c *trackedConn) Read(b []byte) (int, error) {
 		c.Close()
 	}
 	return n, err
+}
+
+// Write implements net.Conn.
+func (c *trackedConn) Write(b []byte) (int, error) {
+	timer := c.timer.Swap(nil)
+	if timer != nil {
+		timer.Stop()
+	}
+	return c.Conn.Write(b)
+}
+
+// stopOnReply leaves the timer running until the server next writes to the client.
+func (c *trackedConn) stopOnReply(timer *time.Timer) {
+	c.timer.Store(timer)
+}
+
+// isClosed reports whether the connection was closed.
+func (c *trackedConn) isClosed() bool {
+	select {
+	case <-c.closed:
+		return true
+	default:
+		return false
+	}
 }
 
 // drain discards what the client is still sending, until it falls silent or the connection is closed, so that closing
@@ -328,7 +354,7 @@ func (c *trackedConn) drain() {
 
 // Close implements net.Conn.
 func (c *trackedConn) Close() error {
-	c.failed.Store(true)
+	c.once.Do(func() { close(c.closed) })
 	c.listener.mux.Lock()
 	delete(c.listener.conns, c)
 	c.listener.mux.Unlock()
@@ -419,8 +445,9 @@ func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER:
 /*
 OnChangedMaxLineLength is called when the MaxLineLength config property changes.
 
-MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
-line is refused for good. Defaults to 100 kilobytes.
+MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A
+message with a longer line is refused for good. It does not apply to a message sent in chunks with BDAT, whose lines
+only the MaxSize limits. Defaults to 100 kilobytes.
 */
 func (svc *Service) OnChangedMaxLineLength(ctx context.Context) (err error) { // MARKER: MaxLineLength
 	err = svc.applyConfigs(ctx)

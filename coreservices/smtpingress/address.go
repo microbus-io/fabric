@@ -87,9 +87,11 @@ func parseStrict(entry string) *mail.Address {
 	return address
 }
 
-// splitAddresses splits a list at its commas, other than those in quotes or angle brackets, and drops empty entries.
+// splitAddresses splits a list at its commas, other than those in quotes, comments or angle brackets, and drops empty
+// entries.
 func splitAddresses(list string) (entries []string) {
 	quoted, bracketed, escaped := false, false, false
+	comments := 0 // Comments nest
 	start := 0
 	for i := 0; i <= len(list); i++ {
 		if i < len(list) {
@@ -97,8 +99,16 @@ func splitAddresses(list string) (entries []string) {
 			case escaped:
 				escaped = false
 				continue
-			case quoted && c == '\\':
+			case (quoted || comments > 0) && c == '\\':
 				escaped = true
+				continue
+			case !quoted && c == '(':
+				comments++
+				continue
+			case comments > 0:
+				if c == ')' {
+					comments--
+				}
 				continue
 			case c == '"':
 				quoted = !quoted

@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-13T19:18:02Z"
+  modifiedAt: "2026-12-13T20:21:56Z"
 
 configs:
   Ports:
@@ -100,8 +100,9 @@ configs:
   MaxLineLength:
     signature: MaxLineLength() (value int)
     description: |-
-      MaxLineLength is the maximum length of a line, whether of a message or a command, in kilobytes. A message with a longer
-      line is refused for good. Defaults to 100 kilobytes.
+      MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A
+      message with a longer line is refused for good. It does not apply to a message sent in chunks with BDAT, whose lines
+      only the MaxSize limits. Defaults to 100 kilobytes.
     validation: int [10,]
     default: "100"
     callback: true

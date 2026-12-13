@@ -40,7 +40,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	gosmtp "github.com/emersion/go-smtp"
 	"github.com/microbus-io/errors"
@@ -240,9 +239,16 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 	go sendMail(port, "Queued")
 	waitQueued(one + 1)
 
-	// A server that replaces theirs counts the message still being processed, and its memory
+	// The message that waited is dropped when its server is replaced, and releases its memory. The server that replaces
+	// it counts the message still being processed
 	assert.NoError(svc.SetMaxSize(5))
-	assert.True(svc.memUsed.Load() > one)
+	for range 100 {
+		if svc.memUsed.Load() == one {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.Equal(one, svc.memUsed.Load())
 	after := make(chan error, 1)
 	go func() { after <- sendMail(port, "After") }()
 	select {
@@ -252,7 +258,7 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 	case <-time.After(500 * time.Millisecond):
 	}
 
-	// The message that waited when its connection was closed is not delivered, as its sender retries it
+	// The message that waited is not delivered, as its sender retries it
 	close(release)
 	assert.NoError(<-after)
 	assert.Equal("After", <-entered)
@@ -264,6 +270,68 @@ func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
 		time.Sleep(10 * time.Millisecond)
 	}
 	assert.Zero(svc.memUsed.Load())
+}
+
+func TestSMTPIngress_ResizeWorkers(t *testing.T) { // MARKER: Workers
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := 21034
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	svc.SetWorkers(2)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	var processing atomic.Int32
+	release := make(chan struct{})
+	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			processing.Add(1)
+			<-release
+			processing.Add(-1)
+			return nil
+		},
+	)
+	if assert.NoError(err) {
+		defer unsub()
+	}
+	// reaches reports whether the number of messages processed reaches n and stays there
+	reaches := func(n int32) bool {
+		for range 200 {
+			if processing.Load() == n {
+				time.Sleep(200 * time.Millisecond)
+				return processing.Load() == n
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return false
+	}
+
+	const total = 8
+	sent := make(chan error, total)
+	for range total {
+		go func() { sent <- sendMail(port, "Resize") }()
+	}
+	assert.True(reaches(2))
+
+	// Below the number being processed, none starts until enough of them finish
+	assert.NoError(svc.SetWorkers(1))
+	release <- struct{}{}
+	assert.True(reaches(1))
+	release <- struct{}{}
+	assert.True(reaches(1))
+
+	// Above it, those waiting start, on the connections they came on
+	assert.NoError(svc.SetWorkers(3))
+	assert.True(reaches(3))
+	close(release)
+	for range total {
+		assert.NoError(<-sent)
+	}
+	assert.Len(svc.workers.free, 3)
 }
 
 func TestSMTPIngress_FailedPortLeavesOthers(t *testing.T) { // MARKER: Ports
@@ -800,6 +868,38 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 		assert.NoError(err)
 		assert.True(keepSending(t, conn, "Hello") < 5*time.Second)
 		assert.Zero(svc.memUsed.Load())
+	})
+
+	t.Run("upload_refused_before_its_end", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		assert.NoError(svc.SetMaxSize(1))
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		conn.PrintfLine("DATA")
+		_, _, err := conn.ReadResponse(354)
+		assert.NoError(err)
+		conn.W.WriteString(strings.Repeat("0123456789\r\n", 100000))
+		conn.W.Flush()
+		assert.True(keepSending(t, conn, "Hello") < 5*time.Second)
+	})
+
+	t.Run("connection_outlives_a_refused_message", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		conn.PrintfLine("DATA")
+		_, _, err := conn.ReadResponse(354)
+		assert.NoError(err)
+		conn.W.WriteString(strings.Repeat("0123456789\r\n", 100000))
+		conn.PrintfLine(".")
+		_, _, err = conn.ReadResponse(552)
+		assert.NoError(err)
+		time.Sleep(1500 * time.Millisecond)
+		conn.PrintfLine("NOOP")
+		_, _, err = conn.ReadResponse(250)
+		assert.NoError(err)
 	})
 
 	t.Run("commands_between_chunks", func(t *testing.T) {
@@ -1360,6 +1460,15 @@ func TestSMTPIngress_EmailAsDelivered(t *testing.T) { // MARKER: OnIncomingEmail
 			{Name: "J\u00fcrgen @ home", Address: "j@b.c"},
 			{Address: "x@b.c"},
 		}, email.Headers.Cc)
+
+		email = deliver(t, "rcpt@example.com", "From: sender@example.com\r\n"+
+			"To: root, jane@b.c (Sales, (EMEA, \\) APAC)), \"(\" <x@b.c>, y@b.c\r\n\r\nHello\r\n")
+		if assert.Len(email.Headers.To, 4) {
+			assert.Equal("root", email.Headers.To[0].Name)
+			assert.Equal("jane@b.c", email.Headers.To[1].Address)
+			assert.Equal("x@b.c", email.Headers.To[2].Address)
+			assert.Equal("y@b.c", email.Headers.To[3].Address)
+		}
 	})
 
 	t.Run("recipient_with_control_character_is_refused", func(t *testing.T) {
@@ -1429,16 +1538,29 @@ func TestSMTPIngress_RefusedEmails(t *testing.T) { // MARKER: RefusedEmails
 	}
 }
 
-func TestSMTPIngress_Abridge(t *testing.T) {
+func TestSMTPIngress_MalformedCause(t *testing.T) { // MARKER: RefusedEmails
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	assert.Equal("short", abridge("short"))
-	long := abridge("cannot parse: " + strings.Repeat("\u00fc", 50000) + ": no angle-addr")
-	assert.True(len(long) < 500)
-	assert.True(utf8.ValidString(long))
-	assert.True(strings.HasPrefix(long, "cannot parse: "))
-	assert.True(strings.HasSuffix(long, ": no angle-addr"))
+	const header = "From: sender@example.com\r\n"
+	const part = header + "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n"
+	for msg, cause := range map[string]string{
+		header + "X-Secret no-colon\r\n\r\nHello\r\n":                                          "header section",
+		header + "Content-Type: text/plain; a=my secret\r\n\r\nHello\r\n":                      "Content-Type",
+		header + "Content-Disposition: secret\r\n\r\nHello\r\n":                                "Content-Disposition",
+		header + "Content-Transfer-Encoding: secret\r\n\r\nHello\r\n":                          "Content-Transfer-Encoding",
+		header + "Content-Type: text/plain; charset=secret\r\n\r\nHello\r\n":                   "charset",
+		part + "Content-Type: a/b; name=my secret\r\n\r\nHello\r\n--b--\r\n":                   "Content-Type",
+		part + "Content-Disposition: attachment; filename=my secret\r\n\r\nHello\r\n--b--\r\n": "Content-Disposition",
+		part + "Content-Transfer-Encoding: base64\r\n\r\n!secret!\r\n--b--\r\n":                "base64",
+		part + "X-Secret no-colon\r\n\r\nHello\r\n--b--\r\n":                                   "part",
+	} {
+		_, err := emailParser.Parse(strings.NewReader(msg))
+		if assert.Error(err, msg) {
+			assert.Equal(cause, malformedCause(err), err)
+		}
+	}
+	assert.Equal("other", malformedCause(errors.New("secret")))
 }
 
 func TestSMTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports

@@ -54,6 +54,10 @@ data, because that reader does not run when no data arrives: between the chunks 
 a `NOOP` now and then for as long as it likes. The sender sees the connection drop without a reply, which has it retry.
 Time spent before the transfer does not count (`TestSMTPIngress_ReadTimeout`).
 
+When `Data` refuses a message before its end, go-smtp reads and discards the rest before it replies, so the timer runs
+until the next write to the client. Do not stop it in the session's `Reset` instead: for a `BDAT` transfer, go-smtp
+calls `Reset` while `Data` may still be running on another goroutine.
+
 Neither keeps a client from holding a connection open, which takes only a command every 30 seconds. `MaxClients` bounds
 those.
 
@@ -66,8 +70,10 @@ go-smtp's `421`.
 ### A line is limited, and its sender gets the reply
 
 go-smtp applies one limit to the lines of `DATA` and to commands, and its default of 2,000 bytes refuses the HTML that
-some software writes on one line. `MaxLineLength` raises it. It cannot be lifted, since `MemoryLimit` does not count a
-command line, which every client could otherwise grow without end.
+some software writes on one line. `MaxLineLength` raises it. It does not apply within a `BDAT` chunk, where go-smtp
+lifts its limit, and needs no equivalent there: the lines of a message are bounded by `MaxSize`, and the limit is there
+for the commands. It cannot be lifted, since `MemoryLimit` does not count a command line, which every client could
+otherwise grow without end.
 
 Past the limit, go-smtp reads nothing more, and closes the connection after the reply. Closing a connection whose client
 is still sending resets it, and the client loses the reply: it sees a broken pipe and retries for days a message that
@@ -127,9 +133,10 @@ server, such as `MaxParts`, are read for each message and need no callback.
 
 The messages being processed run on when their server is stopped. The worker slots and the count of the memory held
 therefore belong to the `Service`, and outlive the servers, or each change would allow `Workers` more messages at once.
-Only a change to `Workers` itself makes a new set of slots, beside which the messages that hold the old ones finish. A
-message that waits for a slot when its server is stopped is dropped once it gets one, since its sender saw the
-connection close and retries it, and the ingress may be disabled by then (`TestSMTPIngress_OnChangedWorkers`).
+A change to `Workers` resizes the same slots: those that are taken beyond a lower number are retired as they are
+released, and no server is replaced (`TestSMTPIngress_ResizeWorkers`). A message that waits for a slot when its
+connection is closed is dropped at once and releases its memory, since its sender retries it, and the ingress may be
+disabled by then (`TestSMTPIngress_OnChangedWorkers`).
 
 ### Stopping closes every connection at once
 
@@ -182,8 +189,8 @@ go-smtp removes the quotes of a recipient's local part, so `"sales@east"@example
 go-smtp advertises `CHUNKING` and accepts `BDAT`, and it cannot be turned off. The session
 sees the same data either way, and the size limit applies to both. go-smtp does not check that a chunk arrived whole:
 when the client goes away within the last chunk, the session sees the data end as if it were complete. The listener
-therefore wraps each connection in a `trackedConn`, which records that a read failed, and the session refuses data that
-ended after its connection failed with the transient `451` rather than deliver a truncated message
+therefore wraps each connection in a `trackedConn`, which closes it when a read fails, and the session refuses data that
+ended after its connection closed with the transient `451` rather than deliver a truncated message
 (`TestSMTPIngress_Chunking`). The plain `DATA` transfer needs no such check, since its reader reports a missing
 terminator as an error.
 
@@ -245,9 +252,10 @@ message. A handler's failure does both, and gets the `451` whatever status the h
 
 The sender learns only that its message is refused, so `recordRefusal` tells the operator why: a log line and the
 `RefusedEmails` counter carry the reason, which for a limit is the config to raise, in snake_case, such as `max_parts`.
-The errors of `letters` quote the header at fault, which can be as long as `MaxHeaderSize`, so the log gets the two ends
-of a long one, what was being parsed and why it failed. The reason is one of a fixed set, so that a sender cannot add
-series to the metric.
+For a malformed message, the log also names what could not be parsed, such as `Content-Type`. The errors of `letters`
+quote the value at fault, which can hold a credential, so `malformedCause` picks the name from a fixed set, and the
+error itself is logged in `LOCAL` and `TESTING` deployments only. The reason is one of a fixed set, so that a sender
+cannot add series to the metric.
 
 No replies at all is not a failure: an event without subscribers completes with no responses, which can simply mean
 there are no consumers, so the message is accepted with `250`.

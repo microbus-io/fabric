@@ -18,6 +18,7 @@ package smtpingress
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -64,7 +65,6 @@ type backend struct {
 	domain  string
 	port    string
 	maxSize int64
-	workers chan struct{}
 }
 
 // reserveMemory takes bytes from the memory for the messages being received, and reports whether they fit in the limit.
@@ -116,7 +116,7 @@ func (b *backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 	if tlsConn, ok := conn.(interface{ NetConn() net.Conn }); ok {
 		conn = tlsConn.NetConn()
 	}
-	tracked, _ := conn.(*trackedConn)
+	tracked := conn.(*trackedConn) // As every connection of a trackingListener is
 	return &session{
 		backend:  b,
 		conn:     tracked,
@@ -179,38 +179,36 @@ func (s *session) Data(r io.Reader) error {
 		limit:   int64(svc.MemoryLimit()) << 20,
 	}
 	defer func() { svc.memUsed.Add(-br.reserved) }()
-	timer := time.AfterFunc(svc.ReadTimeout(), func() {
-		if s.conn != nil {
-			s.conn.Close()
-		}
-	})
-	defer timer.Stop()
+	timer := time.AfterFunc(svc.ReadTimeout(), func() { s.conn.Close() })
 	data, err := io.ReadAll(br)
 	if errors.Is(err, smtp.ErrTooLongLine) {
 		// The SMTP server reads no further, and closes the connection after the reply
-		if s.conn != nil {
-			s.conn.drain()
-		}
+		s.conn.drain()
+		timer.Stop()
 		svc.recordRefusal(svc.Lifetime(), "max_line_length", nil)
 		return replyUnparseable
 	}
-	timer.Stop()
 	if err != nil {
+		// The SMTP server discards the rest of the upload before it replies
+		s.conn.stopOnReply(timer)
 		var smtpErr *smtp.SMTPError
 		if errors.As(err, &smtpErr) {
 			return smtpErr
 		}
 		return replyTemporaryFailure
 	}
+	timer.Stop()
 
 	// Limit the messages processed at once
 	select {
-	case s.backend.workers <- struct{}{}:
+	case <-svc.workers.free:
+	case <-s.conn.closed:
+		return replyTemporaryFailure
 	case <-svc.Lifetime().Done():
 		return replyTemporaryFailure
 	}
-	defer func() { <-s.backend.workers }()
-	if s.conn != nil && s.conn.failed.Load() {
+	defer svc.workers.release()
+	if s.conn.isClosed() {
 		// The client went away before its data was complete, such as within the last chunk of a BDAT transfer, or the
 		// server was stopped while the message waited
 		return replyTemporaryFailure
@@ -297,20 +295,44 @@ func normalizeEmail(email *letters.Email) {
 func (svc *Service) recordRefusal(ctx context.Context, reason string, err error) {
 	args := []any{"reason", reason}
 	if err != nil {
-		args = append(args, "error", abridge(err.Error()))
+		args = append(args, "cause", malformedCause(err))
+		if svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING {
+			// The error quotes the header at fault, which can hold a credential
+			args = append(args, "error", err)
+		}
 	}
 	svc.LogInfo(ctx, "Refused email", args...)
 	_ = svc.IncrementRefusedEmails(ctx, 1, reason)
 }
 
-// abridge cuts the middle out of a long text. An error of the parser quotes the header at fault, which the sender
-// chooses, between what was being parsed and why it failed.
-func abridge(text string) string {
-	const half = 200
-	if len(text) <= 2*half {
-		return text
+// malformedCause names what the parser could not parse, such as a header, from a fixed set of names that hold nothing of
+// the message.
+func malformedCause(err error) string {
+	var badBase64 base64.CorruptInputError
+	switch {
+	case errors.Is(err, letters.ErrUnknownCharset):
+		return "charset"
+	case errors.Is(err, letters.ErrUnknownContentDisposition):
+		return "Content-Disposition"
+	case errors.Is(err, letters.ErrUnknownContentTransferEncoding):
+		return "Content-Transfer-Encoding"
+	case errors.As(err, &badBase64):
+		return "base64"
 	}
-	return strings.ToValidUTF8(text[:half]+" ... "+text[len(text)-half:], "")
+	text := err.Error()
+	for _, known := range []struct{ phrase, cause string }{
+		{"cannot read message: ", "header section"},
+		{"cannot parse Content-Type: ", "Content-Type"},
+		{"cannot parse Content-Disposition: ", "Content-Disposition"},
+		{"cannot decode Content-ID header", "Content-ID"},
+		{"cannot decode quoted-printable", "quoted-printable"},
+		{"cannot read part: ", "part"},
+	} {
+		if strings.Contains(text, known.phrase) {
+			return known.cause
+		}
+	}
+	return "other"
 }
 
 // processMessage parses the message and fires OnIncomingEmail. A message that exceeds the limits on its structure, or
