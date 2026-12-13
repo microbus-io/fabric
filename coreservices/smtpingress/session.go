@@ -190,13 +190,11 @@ func (s *session) Data(r io.Reader) error {
 	// Limit the messages processed at once
 	select {
 	case <-svc.workers.free:
-	case <-s.conn.closed:
-		return replyTemporaryFailure
-	case <-svc.Lifetime().Done():
+	case <-s.conn.ctx.Done():
 		return replyTemporaryFailure
 	}
 	defer svc.workers.release()
-	if s.conn.isClosed() {
+	if s.conn.ctx.Err() != nil {
 		// The client went away before its data was complete, such as within the last chunk of a BDAT transfer, or the
 		// server was stopped while the message waited
 		return replyTemporaryFailure

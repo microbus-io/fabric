@@ -747,11 +747,7 @@ func TestSMTPIngress_ReadDeadlinePerRead(t *testing.T) {
 	if !assert.NoError(err) {
 		return
 	}
-	listener := &trackingListener{
-		Listener:    inner,
-		readTimeout: 500 * time.Millisecond,
-		conns:       map[*trackedConn]bool{},
-	}
+	listener := newTrackingListener(t.Context(), inner, 500*time.Millisecond)
 	defer listener.Close()
 	client, err := net.Dial("tcp", "127.0.0.1:21023")
 	if !assert.NoError(err) {
@@ -804,11 +800,7 @@ func TestSMTPIngress_StalledChunkIsNotRefused(t *testing.T) {
 	svc.mux.Lock()
 	server := gosmtp.NewServer(svc.servers[0].server.Backend)
 	svc.mux.Unlock()
-	go server.Serve(&trackingListener{
-		Listener:    inner,
-		readTimeout: 500 * time.Millisecond,
-		conns:       map[*trackedConn]bool{},
-	})
+	go server.Serve(newTrackingListener(t.Context(), inner, 500*time.Millisecond))
 	defer server.Close()
 
 	// A permanent reply would have the sender bounce the message, and a closed connection has it retry

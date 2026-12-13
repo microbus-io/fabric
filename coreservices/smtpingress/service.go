@@ -201,11 +201,7 @@ func (svc *Service) startServer(settings serverSettings) error {
 	server.WriteTimeout = connTimeout
 	server.TLSConfig = tlsConfig
 	server.ErrorLog = errorLog{svc: svc}
-	tracking := &trackingListener{
-		Listener:    netutil.LimitListener(listener, settings.maxClients),
-		readTimeout: connTimeout,
-		conns:       map[*trackedConn]bool{},
-	}
+	tracking := newTrackingListener(svc.Lifetime(), netutil.LimitListener(listener, settings.maxClients), connTimeout)
 	done := make(chan struct{})
 	svc.servers = append(svc.servers, &smtpServer{
 		settings: settings,
@@ -226,10 +222,9 @@ func (svc *Service) startServer(settings serverSettings) error {
 // stop stops accepting connections and closes every connection, including those of messages in progress, whose senders
 // retry them.
 func (s *smtpServer) stop() {
-	s.listener.Close()
 	// Close the raw connections first, including those go-smtp accepted but had yet to register, so that closing a TLS
 	// connection does not wait to send its close_notify
-	s.listener.closeConns()
+	s.listener.Close()
 	s.server.Close()
 	<-s.done
 }
@@ -247,61 +242,60 @@ func (svc *Service) applyConfigs(ctx context.Context) (err error) {
 	return errors.Trace(err)
 }
 
-// trackingListener wraps each connection it accepts in a trackedConn, and keeps those that are open.
+// trackingListener wraps each connection it accepts in a trackedConn, and closes them all when it is closed.
 type trackingListener struct {
 	net.Listener
+	ctx         context.Context // The parent of the context of each connection
+	cancel      context.CancelFunc
 	readTimeout time.Duration // Bounds each read from a connection
-	mux         sync.Mutex
-	conns       map[*trackedConn]bool
-	closed      bool
 }
 
-// Accept implements net.Listener.
+// newTrackingListener wraps a listener. Its connections are closed when the context ends, if not before.
+func newTrackingListener(ctx context.Context, listener net.Listener, readTimeout time.Duration) *trackingListener {
+	ctx, cancel := context.WithCancel(ctx)
+	return &trackingListener{
+		Listener:    listener,
+		ctx:         ctx,
+		cancel:      cancel,
+		readTimeout: readTimeout,
+	}
+}
+
+// Accept implements net.Listener. A connection that it returns after the listener was closed is closed too.
 func (l *trackingListener) Accept() (net.Conn, error) {
 	conn, err := l.Listener.Accept()
 	if err != nil {
 		return nil, err
 	}
-	tracked := &trackedConn{
-		Conn:     conn,
-		listener: l,
-		closed:   make(chan struct{}),
-	}
-	l.mux.Lock()
-	defer l.mux.Unlock()
-	if l.closed {
-		conn.Close()
-		return nil, net.ErrClosed
-	}
-	l.conns[tracked] = true
-	return tracked, nil
+	ctx, cancel := context.WithCancel(l.ctx)
+	context.AfterFunc(ctx, func() { conn.Close() })
+	return &trackedConn{
+		Conn:        conn,
+		ctx:         ctx,
+		cancel:      cancel,
+		readTimeout: l.readTimeout,
+	}, nil
 }
 
-// closeConns closes the connections that are still open, and any that Accept returns after.
-func (l *trackingListener) closeConns() {
-	l.mux.Lock()
-	l.closed = true
-	conns := l.conns
-	l.conns = map[*trackedConn]bool{}
-	l.mux.Unlock()
-	for c := range conns {
-		c.Close()
-	}
+// Close implements net.Listener. It closes the connections too.
+func (l *trackingListener) Close() error {
+	l.cancel()
+	return l.Listener.Close()
 }
 
 // trackedConn gives each read from the connection a deadline of its own, and closes the connection when a read fails,
 // such as when the client went away or timed out.
 type trackedConn struct {
 	net.Conn
-	listener *trackingListener
-	closed   chan struct{} // Closed with the connection
-	once     sync.Once
-	timer    atomic.Pointer[time.Timer] // Stopped by the next write
+	ctx         context.Context // Ends when the connection is closed
+	cancel      context.CancelFunc
+	readTimeout time.Duration
+	timer       atomic.Pointer[time.Timer] // Stopped by the next write
 }
 
 // Read implements net.Conn.
 func (c *trackedConn) Read(b []byte) (int, error) {
-	err := c.Conn.SetReadDeadline(time.Now().Add(c.listener.readTimeout))
+	err := c.Conn.SetReadDeadline(time.Now().Add(c.readTimeout))
 	n := 0
 	if err == nil {
 		n, err = c.Conn.Read(b)
@@ -326,16 +320,6 @@ func (c *trackedConn) stopOnReply(timer *time.Timer) {
 	c.timer.Store(timer)
 }
 
-// isClosed reports whether the connection was closed.
-func (c *trackedConn) isClosed() bool {
-	select {
-	case <-c.closed:
-		return true
-	default:
-		return false
-	}
-}
-
 // drain discards what the client is still sending, until it falls silent or the connection is closed, so that closing
 // the connection after a reply does not reset it before the client reads the reply.
 func (c *trackedConn) drain() {
@@ -354,10 +338,7 @@ func (c *trackedConn) drain() {
 
 // Close implements net.Conn.
 func (c *trackedConn) Close() error {
-	c.once.Do(func() { close(c.closed) })
-	c.listener.mux.Lock()
-	delete(c.listener.conns, c)
-	c.listener.mux.Unlock()
+	c.cancel()
 	return c.Conn.Close()
 }
 

@@ -146,11 +146,11 @@ disabled by then (`TestSMTPIngress_OnChangedWorkers`).
 registered it, which it does only once its goroutine runs, and then closes every connection with `Server.Close`
 (`TestSMTPIngress_IdleClientDoesNotHoldStop`, `TestSMTPIngress_ShutdownClosesIdleConnection`). go-smtp registers a
 connection on the goroutine that serves it, after `Accept` returns it, so `Server.Close` can miss one it accepted just
-before. The listener therefore keeps the connections it returned that are still open, and `stop` closes them too,
-including any that an `Accept` in progress returns after. It closes them before `Server.Close`, since closing a TLS
-connection sends a `close_notify` with a write deadline of 5 seconds, which a client that stopped reading would make
-`Server.Close` wait out, one connection at a time; on a closed raw connection, the write fails at once. Each read from a
-connection, and each reply written to it, is bounded by 30 seconds.
+before. Each connection therefore has a context beneath the listener's, whose end closes it, so closing the
+`trackingListener` closes them all, including any that an `Accept` in progress returns after. `stop` does so before
+`Server.Close`, since closing a TLS connection sends a `close_notify` with a write deadline of 5 seconds, which a client
+that stopped reading would make `Server.Close` wait out, one connection at a time; on a closed raw connection, the write
+fails at once. Each read from a connection, and each reply written to it, is bounded by 30 seconds.
 
 The tradeoff is a message in progress at a stop, on shutdown or on a config change. Its connection is closed before its
 reply, so the sender retries it, and if the handlers had already received it, they receive it again. They must tolerate
