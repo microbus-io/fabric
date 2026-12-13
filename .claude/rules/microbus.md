@@ -494,8 +494,8 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 ```
 
-Use `Get`, `Set`, `Delete`, `Peek`, `Has` or `Clear` to interact with the cache, and `GetOrCompute` to compute a
-missing value once per key and process.
+A key has at most 16KB: use a hash in place of a longer one. Use `Get`, `Set`, `Delete`, `Peek`, `Has` or `Clear` to
+interact with the cache, and `GetOrCompute` to compute a missing value once per key and process.
 
 ### Reading Path Argument Values
 

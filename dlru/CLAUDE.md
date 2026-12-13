@@ -271,6 +271,22 @@ the capacity they track, and recording them at every write would touch every pat
 are taken one at a time (`recordMux`), and a sample of a closed cache is zero, so a rediscovery round's sample that
 was in flight when `Close` gave up waiting for the loop cannot land after the close's zero.
 
+### The cache's messages carry nothing of their caller
+
+The cache sends to its peers on a context with an empty frame (`ownFrame`), so without the caller's actor, baggage and
+call depth. The peers use none of them, and the actor does harm: the connector of the owner verifies it before the
+cache's handler runs, and the token of a request expires soon after it. A `Go` routine that outlives its request would
+have its writes refused with a 401, which looks like a write that was not answered, so that each one resets the owner
+and clears its shard. Only the replicas of the microservice are served: `handle` refuses a message from another host,
+which the connector takes from the NATS subject.
+
+### A key has a length limit
+
+A key travels in the URL of a request, which is not sent in fragments, so a key that makes the URL larger than a NATS
+message, 1MB by default, cannot be sent. The write would look like one that was not answered, and reset the owner. The
+limit of 16KB stays far below that with every byte escaped, and applies whoever owns the key, so that a key does not
+work or fail by the replica it falls on.
+
 ### A later protocol version is not acted on
 
 Every message carries the version of the peer protocol (`protocolVersion`), and so does every answer with peer info.
@@ -289,8 +305,11 @@ as compressed and fails to decode, at roughly 2^-32 per arbitrary binary value.
 
 `LoadOrCompute` runs one maker per key per process through `singleflight` and hands its result to every caller that
 waited on the key. A result that `singleflight` reports as shared is cloned for each caller, since a caller may edit
-the slice it gets. `marshalValue` turns a string into a read-only view of its memory, which is safe for `Set` but not
-for `GetOrCompute`, whose bytes can reach a `*[]byte` value unshared, so `GetOrCompute` copies a string instead.
+the slice it gets. A value that its owner does not take is returned all the same: the caller cannot do anything about
+the cache, which only ever saves work. The failure is logged, unless the owner did not ack, as one that crashed does
+not for the seconds until its peers remove it. `marshalValue` turns a string into a read-only view of its memory, which
+is safe for `Set` but not for `GetOrCompute`, whose bytes can reach a `*[]byte` value unshared, so `GetOrCompute`
+copies a string instead.
 
 ### Weight and Len sum disjoint shards
 

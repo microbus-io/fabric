@@ -117,12 +117,18 @@ func (c *Cache) ownerURL(owner string) string {
 	return strings.Replace(c.basePath, "https://", "https://"+owner+".", 1)
 }
 
+// ownFrame returns a context for a message of the cache to its peers, which carries nothing of the request that the
+// cache is used in: not the actor, whose token may have expired, nor the baggage or the call depth.
+func ownFrame(ctx context.Context) context.Context {
+	return frame.ContextWithFrameOf(ctx, http.Header{})
+}
+
 // request sends an addressed membership message, such as an announce, a ping or a reset prompt, on the fallback
 // budget.
 func (c *Cache) request(ctx context.Context, opts ...pub.Option) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.delays().fallback)
 	defer cancel()
-	return c.svc.Request(ctx, opts...)
+	return c.svc.Request(ownFrame(ctx), opts...)
 }
 
 // publish broadcasts a membership message, such as an announce or a ping, on the fallback budget.
@@ -130,7 +136,7 @@ func (c *Cache) publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.R
 	return func(yield func(*pub.Response) bool) {
 		ctx, cancel := context.WithTimeout(ctx, c.delays().fallback)
 		defer cancel()
-		for r := range c.svc.Publish(ctx, opts...) {
+		for r := range c.svc.Publish(ownFrame(ctx), opts...) {
 			if !yield(r) {
 				return
 			}
@@ -159,7 +165,7 @@ func (c *Cache) broadcast(ctx context.Context, method string, q url.Values) erro
 	c.mux.RUnlock()
 	q.Del("dig") // No member lists in the answers
 	failed := 0
-	for r := range c.svc.Publish(ctx, pub.Method(method), pub.URL(c.basePath+"/all?"+q.Encode())) {
+	for r := range c.svc.Publish(ownFrame(ctx), pub.Method(method), pub.URL(c.basePath+"/all?"+q.Encode())) {
 		res, err := r.Get()
 		if err != nil {
 			failed++

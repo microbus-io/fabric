@@ -78,7 +78,8 @@ const checkpointBeforeDiscover = "beforeDiscover"
 
 /*
 Cache is a distributed LRU cache sharded among the replicas of a microservice. Each key is held by a single owning
-replica, chosen by rendezvous hashing, and every operation on the key is routed to that owner.
+replica, chosen by rendezvous hashing, and every operation on the key is routed to that owner. A key has at most 16KB.
+Use a hash in place of a longer one.
 
 A microservice creates its cache with NewDistribCache in OnStartup, and closes it in OnShutdown:
 
@@ -331,7 +332,7 @@ func (c *Cache) Close(ctx context.Context) error {
 	c.mux.Unlock()
 
 	if ctx.Err() == nil && !c.seams.IsFault(faultSkipGoodbye) {
-		for r := range c.svc.Publish(ctx, pub.POST(c.basePath+"/all?"+q.Encode())) {
+		for r := range c.svc.Publish(ownFrame(ctx), pub.POST(c.basePath+"/all?"+q.Encode())) {
 			_, _ = r.Get()
 		}
 	}
@@ -360,6 +361,20 @@ func (c *Cache) Close(ctx context.Context) error {
 	return lastErr
 }
 
+// maxKeyLength is the most bytes that a key may have, or the text that a key is matched with.
+const maxKeyLength = 16 << 10
+
+// checkKey returns an error if a key is missing or too long.
+func checkKey(key string) error {
+	if key == "" {
+		return errors.New("missing key")
+	}
+	if len(key) > maxKeyLength {
+		return errors.New("key longer than %d bytes", maxKeyLength, http.StatusBadRequest)
+	}
+	return nil
+}
+
 // Store an element in the cache, at the replica that owns the key.
 //
 // A store that the owner refuses, because the replica is joining or leaving or because this replica's view of the
@@ -367,8 +382,9 @@ func (c *Cache) Close(ctx context.Context) error {
 // the owner does not answer has an unknown outcome: the owner is reset so the store cannot take effect later, and
 // Store returns an error if the owner does not confirm the reset.
 func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
-	if key == "" {
-		return errors.New("missing key")
+	err := checkKey(key)
+	if err != nil {
+		return errors.Trace(err)
 	}
 	opts := cacheOptions{}
 	for _, opt := range options {
@@ -381,7 +397,7 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 		}
 		value = compressed
 	}
-	err := c.write(ctx, "store", key, value)
+	err = c.write(ctx, "store", key, value)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -392,10 +408,11 @@ func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...
 // Delete removes a key from the replica that owns it, with the same handling of a refused or unanswered request as
 // Store.
 func (c *Cache) Delete(ctx context.Context, key string) error {
-	if key == "" {
-		return errors.New("missing key")
+	err := checkKey(key)
+	if err != nil {
+		return errors.Trace(err)
 	}
-	err := c.write(ctx, "delete", key, nil)
+	err = c.write(ctx, "delete", key, nil)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -441,10 +458,10 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	if action == "delete" {
 		method = "DELETE"
 	}
-	res, err := c.svc.Request(wctx, pub.Method(method), pub.URL(c.ownerURL(owner)+"/one?"+q.Encode()), pub.Body(value))
+	res, err := c.svc.Request(ownFrame(wctx), pub.Method(method), pub.URL(c.ownerURL(owner)+"/one?"+q.Encode()), pub.Body(value))
 	if err != nil {
 		c.triggerDiscover()
-		return c.unanswered(ctx, key, owner, ownerAttempt)
+		return c.unanswered(ctx, key, owner, ownerAttempt, err)
 	}
 	if res.StatusCode != http.StatusOK {
 		// Refused, or not understood, so not applied
@@ -479,7 +496,7 @@ func (c *Cache) invalidate(ctx context.Context, key string) error {
 // confirm the reset, but has since left or reset, the write can no longer take effect. Otherwise the reset is owed,
 // even if the invalidation failed too, rediscovery prompts the owner again until it confirms, and the write returns
 // an error.
-func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerAttempt uint64) error {
+func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerAttempt uint64, cause error) error {
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.delays().fallback)
 	defer cancel()
 	reset := c.promptReset(fctx, owner, ownerAttempt, false)
@@ -494,7 +511,7 @@ func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerA
 		c.mux.Unlock()
 		if !moved {
 			c.triggerDiscover()
-			return errors.New("outcome of cache write unknown", "key", key, http.StatusServiceUnavailable)
+			return errors.New("outcome of cache write unknown", "key", key, http.StatusServiceUnavailable, cause)
 		}
 	}
 	if err != nil {
@@ -506,8 +523,9 @@ func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerA
 // Load an element from the cache, from the replica that owns the key. A key whose owner is joining, leaving, or not
 // reachable, or whose owner disagrees on the ownership, is a miss.
 func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (value []byte, ok bool, err error) {
-	if key == "" {
-		return nil, false, errors.New("missing key")
+	err = checkKey(key)
+	if err != nil {
+		return nil, false, errors.Trace(err)
 	}
 	opts := cacheOptions{
 		Bump:   true,
@@ -557,7 +575,7 @@ func (c *Cache) Load(ctx context.Context, key string, options ...LoadOption) (va
 // loadFrom loads a key from a remote owner. An owner that does not ack, or refuses the load, is a miss, and this
 // replica rediscovers.
 func (c *Cache) loadFrom(ctx context.Context, owner string, q url.Values) (value []byte, ok bool, err error) {
-	res, err := c.svc.Request(ctx, pub.GET(c.ownerURL(owner)+"/one?"+q.Encode()))
+	res, err := c.svc.Request(ownFrame(ctx), pub.GET(c.ownerURL(owner)+"/one?"+q.Encode()))
 	if err != nil {
 		if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
 			c.triggerDiscover()
@@ -629,6 +647,9 @@ func (c *Cache) DeleteContains(ctx context.Context, keySubstring string) error {
 
 // deletePredicate broadcasts the deletion of the keys that match a prefix or a substring.
 func (c *Cache) deletePredicate(ctx context.Context, kind string, match string) error {
+	if len(match) > maxKeyLength {
+		return errors.New("text to match longer than %d bytes", maxKeyLength, http.StatusBadRequest)
+	}
 	err := ctx.Err()
 	if err != nil {
 		return errors.Trace(err)
@@ -672,7 +693,7 @@ func (c *Cache) sum(ctx context.Context, action string) (int, error) {
 	q := url.Values{}
 	q.Set("do", action)
 	q.Set("ver", strconv.Itoa(protocolVersion))
-	for r := range c.svc.Publish(ctx, pub.GET(c.basePath+"/all?"+q.Encode())) {
+	for r := range c.svc.Publish(ownFrame(ctx), pub.GET(c.basePath+"/all?"+q.Encode())) {
 		res, err := r.Get()
 		if err != nil {
 			return 0, errors.Trace(err)
@@ -843,8 +864,9 @@ func (c *Cache) Has(ctx context.Context, key string, options ...LoadOption) (fou
 // same key share a single maker invocation, preventing cache stampede, and each gets its own copy of the value.
 //
 // If maker returns an error, the value is not cached, the error is returned to all waiters, and the
-// next caller will retry. Stampede protection is per-process: with N peers, up to N concurrent maker
-// invocations may occur on a cold key.
+// next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
+// nonetheless, and the next caller computes it again. Stampede protection is per-process: with N peers, up to
+// N concurrent maker invocations may occur on a cold key.
 //
 // The shared maker runs with the context of the caller that first entered it; if that context is
 // canceled, all waiters receive its error.
@@ -879,8 +901,12 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 			return nil, err // No trace
 		}
 		err = c.Store(ctx, key, value, options...)
-		if err != nil {
-			return nil, errors.Trace(err)
+		if err != nil && ctx.Err() == nil && errors.FaultCode(err) != "ack_timeout" {
+			// An owner that does not ack has most likely crashed, which the cache recovers from by itself
+			c.svc.LogWarn(ctx, "Computed value not cached",
+				"cache", c.name,
+				"error", err,
+			)
 		}
 		return value, nil
 	})
@@ -902,7 +928,8 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 // JSON. Maker returns the typed value to be marshaled and stored.
 //
 // If maker returns an error, the value is not cached, the error is returned to all waiters, and the
-// next caller will retry.
+// next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
+// nonetheless, and the next caller computes it again.
 //
 // The shared maker runs with the context of the caller that first entered it; if that context is
 // canceled, all waiters receive its error.

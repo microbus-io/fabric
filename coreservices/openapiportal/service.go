@@ -215,8 +215,10 @@ func (svc *Service) openAPIAggregate(w http.ResponseWriter, r *http.Request) err
 		return errors.Trace(err)
 	}
 
-	if err := cache.Set(ctx, cacheKey, body, dlru.Compress(true)); err != nil {
-		return errors.Trace(err)
+	err = cache.Set(ctx, cacheKey, body, dlru.Compress(true))
+	if err != nil && errors.FaultCode(err) != "ack_timeout" {
+		// The document is good without being cached
+		svc.LogWarn(ctx, "Document not cached", "error", err)
 	}
 	return writeJSON(w, body)
 }
