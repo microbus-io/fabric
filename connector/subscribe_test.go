@@ -1158,6 +1158,78 @@ func TestConnector_SubscriptionTimeBudgetReject(t *testing.T) {
 	assert.False(handlerRan, "handler must not run when the budget is too small to dispatch")
 }
 
+// TestConnector_AckHeaders checks that an ack identifies its sender and the request, and says nothing about a
+// connection, which a message on the bus does not have.
+func TestConnector_AckHeaders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("ack.headers.connector")
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(context.Background())
+
+	// Take the acks in place of the sender of the request
+	acks := make(chan *transport.Msg, 1)
+	subject := subjectOfResponseSub(con.plane, "sender.connector", "id-sender")
+	replies, err := con.transportConn.Subscribe(subject, func(msg *transport.Msg) {
+		acks <- msg
+	})
+	if !assert.NoError(err) {
+		return
+	}
+	defer replies.Unsubscribe()
+	err = con.transportConn.WaitForSub(ctx)
+	assert.NoError(err)
+
+	for fragments, status := range map[int]int{1: http.StatusAccepted, 2: http.StatusContinue} {
+		req, err := http.NewRequest("POST", "https://ack.headers.connector/", nil)
+		if !assert.NoError(err) {
+			return
+		}
+		f := frame.Of(req)
+		f.SetFromHost("sender.connector")
+		f.SetFromID("id-sender")
+		f.SetMessageID("123456")
+		f.SetFragment(1, fragments)
+		err = con.ackRequest(&transport.Msg{Request: req}, &sub.Subscription{Name: "AckHeaders", Queue: "q"})
+		if !assert.NoError(err) {
+			return
+		}
+		select {
+		case msg := <-acks:
+			// In-process, the ack is handed over as it is, and over NATS it is serialized
+			var buf bytes.Buffer
+			buf.Write(msg.Data)
+			res := msg.Response
+			if res == nil {
+				res, err = httpx.ReadResponse(msg.Data)
+				if !assert.NoError(err) {
+					return
+				}
+			} else {
+				err = httpx.WriteResponse(&buf, res)
+				assert.NoError(err)
+			}
+			f := frame.Of(res)
+			assert.Expect(
+				res.StatusCode, status,
+				f.OpCode(), frame.OpCodeAck,
+				f.FromHost(), con.Hostname(),
+				f.FromID(), con.ID(),
+				f.MessageID(), "123456",
+				f.Queue(), "q",
+			)
+			assert.NotContains(buf.String(), "Connection")
+		case <-time.After(4 * time.Second):
+			t.Fatal("no ack")
+		}
+	}
+}
+
 func BenchmarkConnection_AckRequest(b *testing.B) {
 	assert := testarossa.For(b)
 	ctx := context.Background()
