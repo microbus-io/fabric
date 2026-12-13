@@ -3298,6 +3298,40 @@ func writeTestCert(t *testing.T, port string) *x509.Certificate {
 	return cert
 }
 
+// TestHTTPIngress_HostsWithoutCert verifies that the hostnames in AllowedHosts that no certificate serves on a TLS port
+// are found, and looked up again when the certificates change.
+func TestHTTPIngress_HostsWithoutCert(t *testing.T) {
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+
+	port := 22088
+	writeTestCert(t, "site") // Matched by its name, localhost
+
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port) + " tls"))
+	svc.SetAllowedHosts("localhost, b.example, a.example, *.wildcard.example, 10.0.0.5")
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	assert.Equal([]string{"a.example", "b.example"}, svc.hostsWithoutCert(port))
+	err := svc.SetAllowedHosts("localhost, *.wildcard.example")
+	assert.NoError(err)
+	assert.Len(svc.hostsWithoutCert(port), 0)
+	err = svc.SetAllowedHosts("*")
+	assert.NoError(err)
+	assert.Len(svc.hostsWithoutCert(port), 0)
+
+	// A default certificate for the port is served whatever the name
+	err = svc.SetAllowedHosts("a.example")
+	assert.NoError(err)
+	assert.Equal([]string{"a.example"}, svc.hostsWithoutCert(port))
+	writeTestCert(t, strconv.Itoa(port))
+	assert.True(svc.certs.ReloadIfChanged(t.Context()))
+	assert.Len(svc.hostsWithoutCert(port), 0)
+}
+
 // TestHTTPIngress_TLSPortStartedByRetry checks that a port the background retry starts serves the pair that arrived
 // since the config change, rather than once the certificate store next polls the directory.
 func TestHTTPIngress_TLSPortStartedByRetry(t *testing.T) {

@@ -1128,3 +1128,29 @@ func TestHttpx_CertStoreWarnsOnUnusedCert(t *testing.T) {
 	assert.Equal(1, log.count("Unused TLS certificate"))
 	assert.True(cs.ServesPort(443))
 }
+
+func TestHttpx_CertStoreOnReload(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	dir := t.TempDir()
+
+	writeTokenCert(t, dir, "a", time.Now().Add(-time.Hour), "a.example.com")
+	cs := NewCertStore(dir, nil)
+	served := []bool{}
+	cs.OnReload(func(ctx context.Context) {
+		// The callback sees the new certificates, and may call the store
+		cs.ReloadIfChanged(ctx)
+		_, err := cs.Get(443, "b.example.com")
+		served = append(served, err == nil)
+	})
+	cs.Load(t.Context())
+	assert.Equal([]bool{false}, served)
+
+	// A check that finds no change does not call it
+	cs.ReloadIfChanged(t.Context())
+	assert.Equal([]bool{false}, served)
+
+	writeTokenCert(t, dir, "b", time.Now().Add(-time.Hour), "b.example.com")
+	cs.ReloadIfChanged(t.Context())
+	assert.Equal([]bool{false, true}, served)
+}

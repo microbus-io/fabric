@@ -140,6 +140,7 @@ type CertStore struct {
 	log          CertLogger
 	idx          atomic.Pointer[certIndex]
 	pollInterval time.Duration
+	onReload     func(ctx context.Context)
 	readDir      func(name string) ([]os.DirEntry, error)
 	lstat        func(name string) (os.FileInfo, error)
 
@@ -190,6 +191,12 @@ func (cs *CertStore) SetPollInterval(interval time.Duration) error {
 	}
 	cs.pollInterval = interval
 	return nil
+}
+
+// OnReload sets a function to call each time the store has loaded the certificates, at first and when their files
+// changed. It may call the store. Set it before Load.
+func (cs *CertStore) OnReload(callback func(ctx context.Context)) {
+	cs.onReload = callback
 }
 
 // Get resolves a certificate for the given SNI name on the given listener port, in the order
@@ -297,8 +304,8 @@ func nextCertCheck(interval, retry time.Duration, unsettled, renewed bool) (wait
 
 // reload lists the directory, reads the pairs in it and publishes a new index when their contents changed, or
 // always when forced. The poll's reload skips a cancelled context and reports whether any reload renewed the damage
-// since its previous one. Records it collects are logged after the lock is released, so a logger that calls back
-// into the store cannot deadlock it.
+// since its previous one. Records it collects are logged, and the OnReload function is called, after the lock is
+// released, so that either can call back into the store without a deadlock.
 func (cs *CertStore) reload(ctx context.Context, force bool, poll bool) certReload {
 	var logs []certLog
 	var res certReload
@@ -320,6 +327,9 @@ func (cs *CertStore) reload(ctx context.Context, force bool, poll bool) certRelo
 		} else {
 			cs.log.LogInfo(ctx, l.msg, l.args...)
 		}
+	}
+	if res.published && cs.onReload != nil {
+		cs.onReload(ctx)
 	}
 	return res
 }

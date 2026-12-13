@@ -80,6 +80,13 @@ unreadable file. A certificate matched only by its SAN counts: every client that
 SNI, and only one that addresses it by IP address cannot be served. The ingress reads no certificate file names itself;
 the naming convention belongs to the store.
 
+A port starts with a certificate for any name, not necessarily one that `AllowedHosts` lists. `warnHostsWithoutCert`
+logs a warning for each listed name that gets no certificate on a TLS port, at startup and whenever the certificates,
+`AllowedHosts` or `Ports` change. Do not refuse to start instead: a name can rightly have none, such as one reached only
+over plain HTTP. Nothing else tells an operator, since `logWriter` drops `net/http`'s handshake errors, which scanners
+cause all the time. The check skips a wildcard, which names no single host to look up, and a port with a default
+certificate, which is served to every client, whatever names it holds.
+
 When a config change marks a port `tls` right after its certificate was added, the store may not have indexed it yet: it
 polls once a minute. `updateHTTPServers` therefore refreshes the store before it takes `mux`, and so does each attempt
 of the background retry, so the port starts with the new certificate at once rather than at the next poll

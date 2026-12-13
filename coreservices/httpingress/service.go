@@ -129,6 +129,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.LogInfo(ctx, "Middleware", "chain", svc.Middleware().String())
 
 	svc.certs = httpx.NewCertStore("", svc)
+	svc.certs.OnReload(svc.warnHostsWithoutCert)
 	svc.certs.Load(ctx)
 
 	svc.mux.Lock()
@@ -211,7 +212,9 @@ followed by " tls", e.g. "80, 443 tls, 8080", terminates TLS using the certifica
 not start without one; a port without it is plain HTTP. Port 80 is always plaintext.
 */
 func (svc *Service) OnChangedPorts(ctx context.Context) (err error) { // MARKER: Ports
-	return svc.updateHTTPServers(ctx)
+	err = svc.updateHTTPServers(ctx)
+	svc.warnHostsWithoutCert(ctx)
+	return errors.Trace(err)
 }
 
 // listenerSpec is the configuration of the HTTP server listening on one port.
@@ -1011,7 +1014,42 @@ func (svc *Service) OnChangedAllowedHosts(ctx context.Context) (err error) { // 
 		// A live change cannot fail, so the ingress serves no hostname, only IP addresses, until the value is fixed
 		svc.LogError(ctx, "Serving no hostname", "error", missing)
 	}
+	svc.warnHostsWithoutCert(ctx)
 	return nil
+}
+
+// warnHostsWithoutCert logs a warning for each TLS port on which hostnames that AllowedHosts lists have no certificate.
+func (svc *Service) warnHostsWithoutCert(ctx context.Context) {
+	entries, err := svc.Ports().Entries()
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.TLS {
+			continue
+		}
+		hosts := svc.hostsWithoutCert(e.Port)
+		if len(hosts) > 0 {
+			svc.LogWarn(ctx, "No TLS certificate for allowed hosts", "port", e.Port, "hosts", strings.Join(hosts, ", "))
+		}
+	}
+}
+
+// hostsWithoutCert returns the hostnames that AllowedHosts lists by name for which a TLS handshake on the port fails
+// for lack of a certificate. It returns none if the store has no certificate matched by name, since the port then
+// either serves a default certificate to every client or does not start.
+func (svc *Service) hostsWithoutCert(port int) (hosts []string) {
+	policy := svc.allowedHosts.Load()
+	if policy == nil || svc.certs == nil || !svc.certs.ServesNames() {
+		return nil
+	}
+	for _, host := range slices.Sorted(maps.Keys(policy.names)) {
+		_, err := svc.certs.Get(port, host)
+		if err != nil {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
 }
 
 // applyAllowedHosts applies the AllowedHosts config, and returns an error if it is required and has no usable entry.
