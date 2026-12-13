@@ -18,6 +18,7 @@ package connector
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -27,12 +28,17 @@ import (
 	"github.com/microbus-io/fabric/sub"
 )
 
+// requestTransferKey identifies the transfer that a fragment of a request belongs to. It includes the hostname of the
+// sender, which is verified, and the activation of the subscription, so that a fragment cannot join another's transfer.
+func requestTransferKey(r *http.Request, activation uint64) string {
+	frm := frame.Of(r)
+	return strconv.FormatUint(activation, 10) + "|" + frm.FromHost() + "|" + frm.FromID() + "|" + frm.MessageID()
+}
+
 // admitFirstFragment creates the reassembly entry for a multi-fragment request that arrives on an activation of a
 // subscription, carrying the lifetime deadline. It returns false if an entry for the key already exists (a duplicate first fragment).
 func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription, activation uint64) (admitted bool) {
-	fromID := frame.Of(r).FromID()
-	msgID := frame.Of(r).MessageID()
-	key := fromID + "|" + msgID
+	key := requestTransferKey(r, activation)
 	d := httpx.NewDefragRequest()
 	deadline := time.Now().Add(frame.Of(r).TimeBudget())
 	origin := r.Header.Clone() // Handling the fragment changes its headers
@@ -54,16 +60,14 @@ func (c *Connector) rejectPartialRequests(activations ...uint64) {
 	}
 }
 
-// defragRequest assembles the fragments of an incoming request. It returns the integrated request once the last
-// fragment arrives, or a nil request for a non-final fragment.
-func (c *Connector) defragRequest(r *http.Request) (integrated *http.Request, err error) {
+// defragRequest assembles the fragments of a request that arrives on an activation of a subscription. It returns the
+// integrated request once the last fragment arrives, or a nil request for a non-final fragment.
+func (c *Connector) defragRequest(r *http.Request, activation uint64) (integrated *http.Request, err error) {
 	_, fragmentMax := frame.Of(r).Fragment()
 	if fragmentMax <= 1 {
 		return r, nil
 	}
-	fromID := frame.Of(r).FromID()
-	msgID := frame.Of(r).MessageID()
-	key := fromID + "|" + msgID
+	key := requestTransferKey(r, activation)
 
 	// Every fragment - including the first - joins the entry created synchronously at fragment 1.
 	d, ok := c.requestDefrags.defragger(key)

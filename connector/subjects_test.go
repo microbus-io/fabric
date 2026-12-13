@@ -17,6 +17,7 @@ limitations under the License.
 package connector
 
 import (
+	"bytes"
 	"net/http"
 	"net/url"
 	"strings"
@@ -103,6 +104,59 @@ func TestConnector_SubjectOfRequest(t *testing.T) {
 	assert.Equal("p0.safe.443.by_com.example_com.id-abcd1234.GET.path", SubjectOfRequest("p0", "443", "by.com", "example.com", "id-abcd1234", "GET", "path"))
 	// Per-locality position
 	assert.Equal("p0.safe.443.by_com.example_com.loc-us-west.GET.path", SubjectOfRequest("p0", "443", "by.com", "example.com", "loc-us-west", "GET", "path"))
+}
+
+// The receiver rebuilds the subject from the request it parses, and drops a request whose subject differs, so every
+// request must survive its serialization with the subject it was published on.
+func TestConnector_SubjectSurvivesSerialization(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	subjectOf := func(r *http.Request) string {
+		host, idOrLocality := routingHost(r.URL.Hostname())
+		return SubjectOfRequest("p0", httpx.EffectivePort(r.URL), "src.example", host, idOrLocality, r.Method, r.URL.Path)
+	}
+
+	hosts := []string{
+		"x.example", "X.Example", "a-b.x.example", "id-abc123.x.example", "ID-ABC123.x.example", "loc-us-west.x.example",
+		"ext-data.id-abc123.loc-us.x.example", "x.example:443", "x.example:444", "x.example:666", "x.example:1080",
+	}
+	paths := []string{
+		"", "/", "//", "/a", "/a/", "/a//b", "///", "/A/b", "/a.b/c_d", "/a-b/c~d", "/a%20b", "/a+b", "/a%2Fb/c", "/a%2fb",
+		"/%41", "/a%25b", "/a%3Fb", "/a%23b", "/a;b=c", "/a:b", "/a@b", "/a&b=c", "/a*b", "/*", "/%2A", "/a,b", "/(a)", "/a'b",
+		"/%7Bid%7D", "/{id}", "/./a/../b", "/%2E%2E/a", "/\u00e9t\u00e9", "/%C3%A9", "/%FF", "/a?q=1", "/a?q=/x/y", "/a?", "?q=1",
+		"/https://y.example/z", "/a%0Ab",
+	}
+	for _, scheme := range []string{"https", "http"} {
+		for _, host := range hosts {
+			for _, path := range paths {
+				for _, method := range []string{"GET", "POST", "OPTIONS", "get"} {
+					rawURL := scheme + "://" + host + path
+					sent, err := http.NewRequest(method, rawURL, http.NoBody)
+					if !assert.NoError(err, rawURL) {
+						continue
+					}
+					var buf bytes.Buffer
+					err = sent.WriteProxy(&buf)
+					if !assert.NoError(err, rawURL) {
+						continue
+					}
+					received, err := httpx.ReadRequest(buf.Bytes())
+					if !assert.NoError(err, rawURL) {
+						continue
+					}
+					assert.Equal(subjectOf(sent), subjectOf(received), rawURL)
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkConnector_SubjectOfRequest(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		SubjectOfRequest("p0", "443", "storefront.example", "catalog.example", "", "GET", "/items/42")
+	}
 }
 
 func TestConnector_ConfineAgreesWithSubscription(t *testing.T) {

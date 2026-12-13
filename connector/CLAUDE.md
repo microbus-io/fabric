@@ -681,6 +681,23 @@ The short-circuit transport carries `Msg.Subject` the same way the NATS path doe
 source segment doesn't apply within a bundle (no broker), but the framework still routes through the verified-source
 path so observability is uniform across transports.
 
+### A request must match its subject
+
+A request names its destination twice: in its subject, which the broker authorizes and routes by, and in its method and
+URL, which the handler acts on. A sender that writes its own NATS messages could have them differ, and with a grant to
+`GET` item 42 have an endpoint on `ANY /items/{id}` delete item 43. `onRequest` therefore rebuilds the subject from the
+parsed request and drops, with no ack, a request whose subject differs. Do not compare with the subjects of the
+subscription instead: they are patterns, which match any method and any argument.
+
+Two segments are taken from the subject it arrived on rather than compared. The source is the only verified statement of
+the sender, and the slot only picks the replica, which the broker did already: the fragments after the first arrive on
+an `id-` slot that their URL does not name. A request that the short-circuit transport hands over without serializing it
+is not checked, since the connector built its subject from it. Neither is one whose method the bus does not carry, which
+is refused before it: `net/http` serializes `CONNECT` without its path.
+
+A change to how a subject is built from a URL has a replica of the old version drop what one of the new version sends,
+wherever the two disagree. `TestConnector_SubjectSurvivesSerialization` checks that the two agree on any URL.
+
 ### Direct addressing for fragmented requests
 
 The first fragment of a multi-fragment request publishes on the normal subject so any replica's queue group can pick it
@@ -738,9 +755,12 @@ new fragmentor whose fragments get readers of their own.
 
 ### Fragment reassembly
 
-Reassembly state lives in `defragCache` (`defragcache.go`), a plain map keyed `fromID|msgID`. Each entry carries
-its assembler and a lifetime deadline. The map has no count cap; a stalled transfer is reclaimed by the cache's own
-sweeper on inactivity. One invariant carries the design:
+Reassembly state lives in `defragCache` (`defragcache.go`), a plain map keyed by transfer. Each entry carries its
+assembler and a lifetime deadline. The map has no count cap; a stalled transfer is reclaimed by the cache's own sweeper
+on inactivity. The key is the sender's instance ID and the message ID, and for a request also the sender's hostname and
+the activation of the subscription (`requestTransferKey`). The two IDs are the sender's word, and with them alone
+another sender could add to a transfer, or complete it on another subscription, whose handler and claims would then
+apply to it. One invariant carries the design:
 
 **Only fragment 1 creates an entry, and it is created synchronously in `onRequest` before the ack**
 (`admitFirstFragment`), *not* in the handler goroutine. Request handlers run concurrently, so creating the entry

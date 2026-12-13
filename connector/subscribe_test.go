@@ -1230,6 +1230,111 @@ func TestConnector_AckHeaders(t *testing.T) {
 	}
 }
 
+// TestConnector_RequestMatchesSubject checks that a request whose method or URL is not that of the subject it arrived
+// on is dropped with no ack, since the broker authorized the subject and the handler acts on the request.
+func TestConnector_RequestMatchesSubject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	const host = "request.matches.subject.connector"
+	handled := make(chan string, 100) // Ample, so that a failure does not block
+	con := New(host)
+	con.Subscribe("Item",
+		func(w http.ResponseWriter, r *http.Request) error {
+			handled <- r.Method + " " + r.PathValue("id")
+			return nil
+		},
+		sub.At("ANY", ":0/items/{id}"),
+		sub.Web(),
+	)
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer con.Shutdown(context.Background())
+
+	// Take the replies in place of the sender of the request
+	replies := make(chan *transport.Msg, 100)
+	subject := subjectOfResponseSub(con.plane, "sender.connector", "id-sender")
+	repliesSub, err := con.transportConn.Subscribe(subject, func(msg *transport.Msg) {
+		replies <- msg
+	})
+	if !assert.NoError(err) {
+		return
+	}
+	defer repliesSub.Unsubscribe()
+	err = con.transportConn.WaitForSub(ctx)
+	assert.NoError(err)
+
+	item, ok := con.subs.Load("Item")
+	if !assert.True(ok) {
+		return
+	}
+	for _, tc := range []struct {
+		name      string
+		slot      string
+		method    string
+		url       string
+		fragments int
+		handled   string
+	}{
+		{"same", "", "GET", "https://" + host + "/items/42", 1, "GET 42"},
+		{"same_by_id", con.ID(), "GET", "https://" + host + "/items/42", 1, "GET 42"},
+		{"same_by_locality", "loc-west", "GET", "https://loc-west.ext-data." + host + ":443/items/42", 1, "GET 42"},
+		{"other_method", "", "DELETE", "https://" + host + "/items/42", 1, ""},
+		{"other_argument", "", "GET", "https://" + host + "/items/43", 1, ""},
+		{"other_path", "", "GET", "https://" + host + "/items/42/more", 1, ""},
+		{"other_port", "", "GET", "https://" + host + ":444/items/42", 1, ""},
+		{"trust_root_port", "", "GET", "https://" + host + ":666/items/42", 1, ""},
+		{"other_host", "", "GET", "https://other.example/items/42", 1, ""},
+		{"first_fragment", "", "GET", "https://" + host + "/items/43", 2, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			req, err := http.NewRequest(tc.method, tc.url, http.NoBody)
+			if !assert.NoError(err) {
+				return
+			}
+			f := frame.Of(req)
+			f.SetFromHost("sender.connector")
+			f.SetFromID("id-sender")
+			f.SetMessageID(tc.name)
+			f.SetTimeBudget(8 * time.Second)
+			f.SetFragment(1, tc.fragments)
+			var buf bytes.Buffer
+			err = req.WriteProxy(&buf)
+			assert.NoError(err)
+			con.onRequest(&transport.Msg{
+				Subject: SubjectOfRequest(con.plane, "443", "sender.connector", host, tc.slot, "GET", "/items/42"),
+				Data:    buf.Bytes(),
+			}, item, item.Activation.Load())
+
+			if tc.handled == "" {
+				// A request that is taken is acked by the time onRequest returns, and over NATS the ack takes a moment
+				select {
+				case <-replies:
+					t.Error("the request was answered")
+				case <-handled:
+					t.Error("the request was handled")
+				case <-time.After(100 * time.Millisecond):
+				}
+				assert.Zero(con.requestDefrags.len())
+				return
+			}
+			for range 2 { // The ack and the response
+				select {
+				case <-replies:
+				case <-time.After(4 * time.Second):
+					t.Fatal("no reply")
+				}
+			}
+			assert.Equal(tc.handled, <-handled)
+		})
+	}
+}
+
 func BenchmarkConnection_AckRequest(b *testing.B) {
 	assert := testarossa.For(b)
 	ctx := context.Background()

@@ -259,12 +259,12 @@ func subjectOf(wildcards bool, plane, port, srcHostname, hostname, idOrLocality,
 	if wildcards {
 		sb.WriteRune('*') // Any source
 	} else if srcHostname != "" {
-		sb.WriteString(escapeHostname(strings.ToLower(srcHostname)))
+		appendHostnameEscaped(&sb, strings.ToLower(srcHostname))
 	} else {
 		sb.WriteRune('_')
 	}
 	sb.WriteRune('.')
-	sb.WriteString(escapeHostname(strings.ToLower(hostname)))
+	appendHostnameEscaped(&sb, strings.ToLower(hostname))
 	sb.WriteRune('.')
 	if idOrLocality == "" {
 		sb.WriteRune('_')

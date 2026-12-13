@@ -38,7 +38,7 @@ type defragEntry[T defraggable] struct {
 	reject     func(err error) // tells the sender of a request, or the caller awaiting a response, of an error
 }
 
-// defragCache holds in-progress fragment reassemblies keyed by fromID|msgID. Entries are created only by
+// defragCache holds in-progress fragment reassemblies keyed by transfer. Entries are created only by
 // fragment 1, torn down on completion, and swept on inactivity or lifetime expiry.
 //
 // The cache owns its sweeper goroutine. It starts lazily when the first entry is admitted and stops itself once

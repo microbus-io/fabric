@@ -409,7 +409,8 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 		return
 	}
 
-	if msg.Request == nil {
+	serialized := msg.Request == nil
+	if serialized {
 		// Parse the request
 		httpReq, err := httpx.ReadRequest(msg.Data)
 		if err != nil {
@@ -423,7 +424,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 	}
 
 	// Overwrite From-Host with the verified source from the subject.
-	_, _, _, src, _, _ := splitSubject(msg.Subject)
+	plane, _, _, src, _, idOrLocality := splitSubject(msg.Subject)
 	frame.Of(msg.Request).SetFromHost(src)
 
 	// Refuse a method that is not standard in place of the ack, before a fragment transfer is admitted
@@ -433,6 +434,20 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 			c.LogError(c.Lifetime(), "Rejecting request", "error", errors.Trace(err))
 		}
 		return
+	}
+
+	// The broker authorized the subject, so the request must be the one that the subject names
+	if serialized {
+		u := msg.Request.URL
+		host, _ := routingHost(u.Hostname())
+		expected := SubjectOfRequest(plane, httpx.EffectivePort(u), src, host, idOrLocality, msg.Request.Method, u.Path)
+		if expected != msg.Subject {
+			c.LogError(c.Lifetime(), "Dropping request that does not match its subject",
+				"subject", msg.Subject,
+				"expected", expected,
+			)
+			return
+		}
 	}
 
 	// Create the reassembly entry synchronously before the ack so fragments 2..N don't race it
@@ -470,7 +485,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 		if runtime {
 			defer c.runtimeOps.Add(-1)
 		}
-		err := c.handleRequest(msg, s)
+		err := c.handleRequest(msg, s, activation)
 		if err != nil {
 			err = errors.Trace(err)
 			c.LogError(c.Lifetime(), "Handling request", "error", err)
@@ -732,7 +747,7 @@ func (c *Connector) rejectRequest(msg *transport.Msg, s *sub.Subscription, rejec
 
 // handleRequest is called when an incoming HTTP request is received.
 // The message is dispatched to the appropriate web handler and the response is serialized and sent back to the response channel of the sender.
-func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err error) {
+func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activation uint64) (err error) {
 	// Requests on manual subscriptions can arrive during OnShutdown, after the runtime context is cancelled
 	root := c.runtime()
 	if s.Manual {
@@ -795,7 +810,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription) (err 
 
 	// Integrate fragments together
 	if handlerErr == nil {
-		integrated, err := c.defragRequest(httpReq)
+		integrated, err := c.defragRequest(httpReq, activation)
 		if err != nil {
 			// Inform the caller so it fails fast rather than waiting out its time budget.
 			handlerErr = errors.Trace(err)

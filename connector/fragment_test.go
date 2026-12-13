@@ -311,7 +311,7 @@ func TestConnector_DefragRequest(t *testing.T) {
 		if fragMax > 1 && index == 1 {
 			con.admitFirstFragment(r, nil, 0)
 		}
-		return con.defragRequest(r)
+		return con.defragRequest(r, 0)
 	}
 
 	// One chunk only: should return the exact same object
@@ -371,6 +371,45 @@ func TestConnector_DefragRequest(t *testing.T) {
 	r = makeChunk("delayed", 3, 3, strings.Repeat("3", 1024))
 	_, err = deliver(r)
 	assert.Error(err)
+}
+
+// TestConnector_DefragRequestOfAnother checks that a fragment joins only a transfer of its own sender, on the same
+// activation of a subscription, and leaves that of another to complete.
+func TestConnector_DefragRequestOfAnother(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("defrag.request.of.another.connector")
+	makeFragment := func(fromHost string, index int, content string) *http.Request {
+		r, err := http.NewRequest("POST", "", strings.NewReader(content))
+		assert.NoError(err)
+		f := frame.Of(r)
+		f.SetFromHost(fromHost)
+		f.SetFromID("12345678")
+		f.SetMessageID("msg")
+		f.SetFragment(index, 2)
+		f.SetTimeBudget(time.Minute)
+		return r
+	}
+
+	first := makeFragment("sender.connector", 1, "first ")
+	assert.True(con.admitFirstFragment(first, nil, 1))
+	integrated, err := con.defragRequest(first, 1)
+	assert.NoError(err)
+	assert.Nil(integrated)
+
+	// The same IDs, from another host or on another activation
+	_, err = con.defragRequest(makeFragment("another.connector", 2, "injected"), 1)
+	assert.Equal("transfer_expired", errors.FaultCode(err))
+	_, err = con.defragRequest(makeFragment("sender.connector", 2, "injected"), 2)
+	assert.Equal("transfer_expired", errors.FaultCode(err))
+
+	integrated, err = con.defragRequest(makeFragment("sender.connector", 2, "second"), 1)
+	if assert.NoError(err) && assert.NotNil(integrated) {
+		body, err := io.ReadAll(integrated.Body)
+		assert.NoError(err)
+		assert.Equal("first second", string(body))
+	}
 }
 
 func TestConnector_DefragResponse(t *testing.T) {
@@ -469,7 +508,7 @@ func TestConnector_DefragSweepExpiresStalledTransfer(t *testing.T) {
 	// Admit the first fragment, as onRequest does.
 	r := makeChunk(1, 3, strings.Repeat("1", 1024))
 	assert.True(con.admitFirstFragment(r, nil, 0))
-	_, err := con.defragRequest(r)
+	_, err := con.defragRequest(r, 0)
 	assert.NoError(err)
 	assert.Equal(1, con.requestDefrags.len())
 
@@ -479,7 +518,7 @@ func TestConnector_DefragSweepExpiresStalledTransfer(t *testing.T) {
 
 	// A straggling fragment finds no entry and is rejected.
 	r2 := makeChunk(2, 3, strings.Repeat("2", 1024))
-	_, err = con.defragRequest(r2)
+	_, err = con.defragRequest(r2, 0)
 	assert.Error(err)
 }
 
