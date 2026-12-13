@@ -58,41 +58,18 @@ value keeps its current values, or refuses to start. At best it would report an 
 refresh's errors, which name each microservice that rejects it. Do not add validation here without settling both
 problems.
 
-### The periodic refresh retries the microservices that failed
+### The periodic refresh keeps no record of failures
 
-`PeriodicRefresh` ticks every 5 minutes. Every 20 minutes since the last refresh of every microservice, it refreshes
-every microservice again, and records the hostnames of those that reported an error: a value that failed validation or
-a callback that failed to apply one. In between, it refreshes each of those hostnames on its own, and drops a hostname
-once it succeeds.
+`PeriodicRefresh` refreshes every microservice every 5 minutes, as `Refresh` does. It brings the current values to a
+microservice that missed a refresh, reconciles replicas that were kept apart, and retries failures: the connector calls
+a failed callback again at every refresh, and fetches anew the values it rejected. A microservice whose values did not
+change finds nothing to apply.
 
-A tick up to a minute short of the 20 minutes counts (`fullRefreshSlack`). A refresh records the time it began, a little
-after the tick that ran it, so the tick 20 minutes later would otherwise come too early and leave it to the next.
-The connector calls a failed callback again at every refresh, so a failure is retried within 5 minutes, while the
-microservices that applied their values are asked once every 20 minutes. Every call of `Refresh`, the
-startup's and an operator's, refreshes every microservice and records the hostnames that failed too.
-
-The retries run together, so that one hostname whose callbacks are slow does not hold up the others, nor the next tick. A
-retry must not return its error to `Parallel`, which would cancel the rest.
-
-A failed microservice is known by the frame of the reply its error came with, `frame.Of(res.HTTPResponse).FromHost()`,
-which the connector keeps with an error it decodes. In a refresh of every microservice, a failure that came with no
-reply, such as a timeout, names no hostname, and clears the time of the last refresh, so that the next tick runs
-another. A retry knows its hostname, and only keeps it queued: otherwise one microservice that keeps timing out would
-have every microservice refreshed at every tick. A hostname reaches all of its replicas, those that succeeded included,
-which find nothing to apply. The 20 minutes are a constant rather than a config, since the configurator must not define
-configs of its own. A hostname leaves the queue only when a retry gets a reply and no failure from it, so a microservice
-that is briefly unreachable is retried at the next tick, and one that is gone stays queued until the next refresh of
-every microservice. Refreshes can overlap, such as a tick and an operator's `Refresh`, or a tick and a refresh of every
-microservice that is slow to complete. Each records its outcome when it completes, the last one winning. Ordering them
-would take bookkeeping, and an outcome recorded out of order costs at most a hostname retried once more than it needed,
-or one left for the next refresh of every microservice.
-
-Failures are tracked by hostname, not by replica. A retry multicasts to the hostname and reaches every replica, and the
-replicas of a hostname run the same code on the same values, so a failure is rarely confined to one of them. Tracking
-replica IDs would keep a hostname queued while a replica that failed has not answered, at the cost of matching replicas
-across refreshes. Without it, a replica that fails and then does not answer a retry, while another replica of its
-hostname succeeds, waits for the next refresh of every microservice, at most 20 minutes later. Do not add per-replica
-tracking unless that wait proves too long.
+Do not track the failures to retry only those that failed and refresh the rest less often. It takes a queue that
+overlapping refreshes update out of order, rules for a microservice that does not answer and for a failure that names no
+microservice, and a slow retry that must not hold up the others. What it saves is small: with 1,000 replicas of
+microservices and 3 of the configurator, a refresh every 5 minutes is 10 fetches a second on average, and a refresh of
+1,000 replicas that changes nothing took under 40 milliseconds in one process, on an Apple silicon laptop.
 
 ### The configurator serves values before it asks for a refresh
 
@@ -115,10 +92,10 @@ agree on their files is a separate concern ("Replicas reconcile by timestamp").
 
 `OnStartup` launches its refresh with `Go` and does not wait for it, so the startup neither fails on a microservice's
 error nor waits for every microservice's answer, which a callback that is slow to apply a value would otherwise hold up.
-Every refresh logs the failures one by one in `refreshHost` ("Updating config"), and `Refresh` also returns them all,
-joined, to its caller, who asked to learn whether the change applied everywhere.
+`Refresh` logs the failures one by one ("Updating config"), and also returns them all, joined, to its caller, who asked
+to learn whether the change applied everywhere.
 
-`refreshHost` keeps every error a responder returns, `404` included. A multicast that finds no responders yields no
+`Refresh` keeps every error a responder returns, `404` included. A multicast that finds no responders yields no
 responses, so every error in its loop comes from a microservice that answered, and a callback's `404`, such as one from
 a call to a microservice that is not running, is a failure to apply its values like any other, which `Refresh` must not
 report as success.
@@ -127,43 +104,40 @@ report as success.
 
 Each call to `Refresh` runs its own multicast on its caller's context, so it starts after the caller's change, ends with
 the caller's cancellation, carries the caller's actor, and returns its own result. Coalescing concurrent calls into
-shared rounds would protect nothing: the only callers are the configurator's own startup and an operator's occasional
-call, the ticker calls `PeriodicRefresh` directly, and the microservices get overlapping refreshes anyway, since every
-replica runs its own ticker and its own startup refresh. Sharing one multicast among callers needs a context that
-belongs to none of them, and each way to provide one brings a bug: the first caller's cancellation or actor reaching the
-callers after it, or a round that outlives the lifetime that started it. Do not bring coalescing back without a caller
-that calls `Refresh` in bursts.
+shared rounds would protect nothing: the only callers are the configurator's own startup, an operator's occasional call,
+and the ticker, and the microservices get overlapping refreshes anyway, since every replica runs its own ticker and its
+own startup refresh. Sharing one multicast among callers needs a context that belongs to none of them, and each way to
+provide one brings a bug: the first caller's cancellation or actor reaching the callers after it, or a round that
+outlives the lifetime that started it. Do not bring coalescing back without a caller that calls `Refresh` in bursts.
 
 ### The repository is a `cfg.ConfigStore`
 
-The configurator's repository holds a `cfg.ConfigStore`, which loads the config files and resolves a value for a host
-with the same rules as the connector's own reading of its config files (`cfg/CLAUDE.md`). The repository keeps only what
-syncing between replicas needs: a peer's values are installed with `cfg.NewConfigStore`, and two repositories are
-compared by their `Values()`, by `Equals` and by its digest. A store is not modified once built, so a change of values,
-from the files or from a peer, installs a new store.
+The configurator's repository is a `cfg.ConfigStore`, which loads the config files and resolves a value for a host with
+the same rules as the connector's own reading of its config files (`cfg/CLAUDE.md`). A peer's values are installed with
+`cfg.NewConfigStore`, and two repositories are compared by the JSON text of their values (`repoText`). A store is not
+modified once built, so a change of values, from the files or from a peer, installs a new store.
 
 `OnStartup` replaces the repository with the store of its config files, even an empty one, and fails when a file cannot
-be read or does not parse. With no config file, it resets the repository to an empty one with a zero timestamp, as at a
+be read or does not parse. With no config file, it resets the repository to a nil store with a zero timestamp, as at a
 first startup. An emptied file takes a fresh timestamp, so its peers adopt it, while no file at all loses to any peer
 that loaded one. A repository that a test set with `loadYAML`, which is refused in PROD, is marked preloaded and kept,
 since the tests run below directories that have config files of their own.
 
 ### Replicas reconcile by timestamp
 
-Configurator replicas gossip their loaded repositories to each other via `SyncRepo` and pick a winner by comparing
-the wall-clock time at which each loaded its files. A replica that receives a repository compares and installs it
-under one write lock, so two concurrent deliveries cannot both pass the comparison and then commit in the wrong
-order. A repository with the same timestamp and different content is ordered by a digest of its values, so every
-replica picks the same winner whatever order the repositories arrive in. The digest must agree with `Equals`: two
-repositories that differ but share a digest would each keep its own and send it back, without end. A replica that
-receives its own content with a later timestamp keeps the later timestamp, so it does not go on to accept an older
-conflicting repository that its peers reject.
+Configurator replicas gossip their loaded repositories to each other via `SyncRepo` and pick a winner by comparing the
+wall-clock time at which each loaded its files. A replica that receives a repository compares and installs it under one
+write lock, so two concurrent deliveries cannot both pass the comparison and then commit in the wrong order.
+Repositories with the same timestamp and different content are ordered by their JSON text, so every replica picks the
+same winner whatever order they arrive in. Without an order, each replica would keep its own and send it back, without
+end. A replica that receives its own content with a later timestamp keeps the later timestamp, so it does not go on to
+accept an older conflicting repository that its peers reject.
 
-A replica syncs at startup, before it asks for a refresh, and again before each refresh of every microservice. The
-startup's sync alone is not enough: a replica that was cut off from NATS while another started with a newer file, or
-whose sync failed, would serve its older values until a replica restarts, and the values of a microservice would
-alternate with the replica that answers each fetch. It does not matter which replica syncs, since one that holds a newer
-repository answers with its own, and replicas that agree send nothing further.
+A replica syncs at startup, before it asks for a refresh, and again before each refresh. The startup's sync alone is not
+enough: a replica that was cut off from NATS while another started with a newer file, or whose sync failed, would serve
+its older values until a replica restarts, and the values of a microservice would alternate with the replica that
+answers each fetch. It does not matter which replica syncs, since one that holds a newer repository answers with its
+own, and replicas that agree send nothing further.
 
 A sync waits for its peers for `syncTimeout` at most, and logs those that do not answer. A peer that is killed after it
 acknowledged the sync never answers, and without a limit of its own the sync would spend the whole budget of the startup

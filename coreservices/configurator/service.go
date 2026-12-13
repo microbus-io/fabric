@@ -19,10 +19,9 @@ package configurator
 import (
 	"bytes"
 	"context"
-	"maps"
+	"encoding/json"
 	"net/http"
 	"os"
-	"slices"
 	"sync"
 	"time"
 
@@ -47,21 +46,11 @@ The Configurator is a core microservice that centralizes the dissemination of co
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
-	repo          *repository
+	repo          *cfg.ConfigStore
 	repoTimestamp time.Time
 	repoPreloaded bool // loadYAML set the repo, which the config files do not replace
 	lock          sync.RWMutex
-
-	lastRefreshTime time.Time       // When the last refresh of every microservice began, or zero to run one at the next tick
-	failedHostnames map[string]bool // The microservices that failed to refresh their configs since
-	lastRefreshLock sync.Mutex
 }
-
-// fullRefreshInterval is how often the periodic refresh refreshes every microservice.
-const fullRefreshInterval = 20 * time.Minute
-
-// fullRefreshSlack is how much earlier than fullRefreshInterval a tick may come and still refresh every microservice.
-const fullRefreshSlack = time.Minute
 
 // syncTimeout bounds how long a sync waits for the peers to answer.
 const syncTimeout = 5 * time.Second
@@ -79,14 +68,12 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 	svc.lock.Lock()
-	switch {
-	case svc.repoPreloaded:
-	case store != nil:
-		svc.repo = &repository{store: store}
-		svc.repoTimestamp = time.Now()
-	default:
-		svc.repo = &repository{}
+	if !svc.repoPreloaded {
+		svc.repo = store
 		svc.repoTimestamp = time.Time{}
+		if store != nil {
+			svc.repoTimestamp = time.Now()
+		}
 	}
 	svc.lock.Unlock()
 
@@ -143,11 +130,22 @@ Refresh tells all microservices to contact the configurator and refresh their co
 An error is returned if any of the microservices fails to refresh its configs.
 */
 func (svc *Service) Refresh(ctx context.Context) (err error) {
-	err = svc.refreshAll(ctx)
-	if err != nil {
-		return errors.Trace(err)
+	// Agree with the peers on the repo first, since any of them may serve the microservices
+	svc.publishSync(ctx)
+
+	var errs []error
+	ch := controlapi.NewMulticastClient(svc).ForHost("all").ConfigRefresh(ctx)
+	for i := range ch {
+		err := i.Get()
+		if err != nil {
+			err = errors.Trace(err)
+			svc.LogError(ctx, "Updating config",
+				"error", err,
+			)
+			errs = append(errs, err)
+		}
 	}
-	return nil
+	return errors.Trace(errors.Join(errs...))
 }
 
 /*
@@ -160,11 +158,11 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 	}
 
 	// Compare and install under one lock
-	incoming := &repository{
-		store: cfg.NewConfigStore(values),
-	}
+	incoming := cfg.NewConfigStore(values)
+	incomingText := repoText(incoming)
 	svc.lock.Lock()
-	if incoming.Equals(svc.repo) {
+	order := bytes.Compare(incomingText, repoText(svc.repo))
+	if order == 0 {
 		// Keep the later timestamp of the same repo
 		if timestamp.After(svc.repoTimestamp) {
 			svc.repoTimestamp = timestamp
@@ -172,13 +170,8 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 		svc.lock.Unlock()
 		return nil
 	}
-	// The later timestamp wins, and the higher digest breaks a tie
-	newer := timestamp.After(svc.repoTimestamp)
-	if timestamp.Equal(svc.repoTimestamp) {
-		incomingDigest, currentDigest := incoming.digest(), svc.repo.digest()
-		newer = bytes.Compare(incomingDigest[:], currentDigest[:]) > 0
-	}
-	if newer {
+	// The later timestamp wins, and the higher text breaks a tie
+	if timestamp.After(svc.repoTimestamp) || (timestamp.Equal(svc.repoTimestamp) && order > 0) {
 		svc.repo = incoming
 		svc.repoTimestamp = timestamp
 		svc.lock.Unlock()
@@ -192,89 +185,18 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 }
 
 /*
-PeriodicRefresh tells all microservices to contact the configurator and refresh their configs every 20 minutes, and in
-between, tells those that failed to refresh their configs to try again. An error is returned if any of the
-microservices fails to refresh its configs.
+PeriodicRefresh tells all microservices to contact the configurator and refresh their configs, in case they missed a
+refresh or failed one. An error is returned if any of the microservices fails to refresh its configs.
 */
 func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
-	svc.lastRefreshLock.Lock()
-	full := time.Since(svc.lastRefreshTime) >= fullRefreshInterval-fullRefreshSlack
-	hostnames := slices.Sorted(maps.Keys(svc.failedHostnames))
-	svc.lastRefreshLock.Unlock()
-	if full {
-		err = svc.refreshAll(ctx)
-		return errors.Trace(err)
-	}
-	errs := make([]error, len(hostnames))
-	jobs := make([]func(ctx context.Context) error, len(hostnames))
-	for i, hostname := range hostnames {
-		jobs[i] = func(ctx context.Context) (err error) {
-			_, _, replied, err := svc.refreshHost(ctx, hostname)
-			svc.recordRetry(hostname, replied, err)
-			errs[i] = err
-			return nil // An error would cancel the other retries
-		}
-	}
-	err = svc.Parallel(ctx, jobs...)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	return errors.Trace(errors.Join(errs...))
-}
-
-// refreshAll syncs the current repo with peers, tells all microservices to contact the configurator and refresh their
-// configs, and records those that failed to.
-func (svc *Service) refreshAll(ctx context.Context) (err error) {
-	svc.publishSync(ctx)
-	startTime := time.Now()
-	failed, unnamed, _, err := svc.refreshHost(ctx, "all")
-	svc.lastRefreshLock.Lock()
-	svc.lastRefreshTime = startTime
-	if unnamed {
-		svc.lastRefreshTime = time.Time{}
-	}
-	svc.failedHostnames = failed
-	svc.lastRefreshLock.Unlock()
+	err = svc.Refresh(ctx)
 	return errors.Trace(err)
 }
 
-// recordRetry records the outcome of a retry of the hostname, given whether any microservice at it replied that it
-// refreshed its configs, and the error of those that failed to. The hostname stays queued unless one replied and none
-// failed.
-func (svc *Service) recordRetry(hostname string, replied bool, err error) {
-	svc.lastRefreshLock.Lock()
-	defer svc.lastRefreshLock.Unlock()
-	if err != nil {
-		svc.failedHostnames[hostname] = true
-	} else if replied {
-		delete(svc.failedHostnames, hostname)
-	}
-}
-
-// refreshHost tells the microservices at the hostname, or all of them for "all", to contact the configurator and refresh
-// their configs. It returns the hostnames of those that failed to, whether a failure did not name its microservice,
-// whether any microservice replied that it did, and the errors of those that failed, joined.
-func (svc *Service) refreshHost(ctx context.Context, hostname string) (failed map[string]bool, unnamed bool, replied bool, err error) {
-	failed = map[string]bool{}
-	var errs []error
-	ch := controlapi.NewMulticastClient(svc).ForHost(hostname).ConfigRefresh(ctx)
-	for i := range ch {
-		err := i.Get()
-		if err == nil {
-			replied = true
-			continue
-		}
-		err = errors.Trace(err)
-		svc.LogError(ctx, "Updating config", "error", err)
-		errs = append(errs, err)
-		failedHostname := frame.Of(i.HTTPResponse).FromHost()
-		if failedHostname != "" {
-			failed[failedHostname] = true
-		} else {
-			unnamed = true
-		}
-	}
-	return failed, unnamed, replied, errors.Join(errs...)
+// repoText returns the values of the repo as JSON text, which is the same for two repos only if their values are.
+func repoText(repo *cfg.ConfigStore) []byte {
+	text, _ := json.Marshal(repo.Values()) // Maps are written in the order of their keys
+	return text
 }
 
 // publishSync syncs the current repo with peers, and adopts that of a peer that has a newer one. It logs the peers that
@@ -282,7 +204,7 @@ func (svc *Service) refreshHost(ctx context.Context, hostname string) (failed ma
 func (svc *Service) publishSync(ctx context.Context) {
 	svc.lock.RLock()
 	timestamp := svc.repoTimestamp
-	values := svc.repo.values()
+	values := svc.repo.Values()
 	svc.lock.RUnlock()
 
 	// Broadcast to peers
@@ -309,7 +231,7 @@ func (svc *Service) loadYAML(configYAML string) error {
 		return errors.Trace(err)
 	}
 	svc.lock.Lock()
-	svc.repo = &repository{store: store}
+	svc.repo = store
 	svc.repoTimestamp = time.Now()
 	svc.repoPreloaded = true
 	svc.lock.Unlock()

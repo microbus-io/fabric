@@ -684,7 +684,7 @@ func TestConfigurator_SyncRepo(t *testing.T) { // MARKER: SyncRepo
 	}
 	setRepo := func(timestamp time.Time, foo string) {
 		svc.lock.Lock()
-		svc.repo = &repository{store: cfg.NewConfigStore(repoOf(foo))}
+		svc.repo = cfg.NewConfigStore(repoOf(foo))
 		svc.repoTimestamp = timestamp
 		svc.lock.Unlock()
 	}
@@ -769,148 +769,18 @@ func TestConfigurator_SyncRepo(t *testing.T) { // MARKER: SyncRepo
 	})
 }
 
-func TestConfigurator_PeriodicRefreshTargetsFailures(t *testing.T) {
+func TestConfigurator_PeriodicRefreshRetriesFailures(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	assert := testarossa.For(t)
 
 	plane := utils.RandomIdentifier(12)
-
-	configSvc := NewService()
-	configSvc.SetDeployment(connector.LAB)
-	configSvc.SetPlane(plane)
-	configSvc.loadYAML(`
-failing.periodic.configurator:
-  Foo: v1
-working.periodic.configurator:
-  Foo: v1
-`)
-	err := configSvc.Startup(ctx)
-	if !assert.NoError(err) {
-		return
-	}
-	defer configSvc.Shutdown(ctx)
-
-	// A microservice whose callback fails until told otherwise, and one whose callback works
-	var failingCalls atomic.Int32
-	var fails atomic.Bool
-	failing := connector.New("failing.periodic.configurator")
-	failing.SetDeployment(connector.LAB)
-	failing.SetPlane(plane)
-	failing.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
-		failingCalls.Add(1)
-		if fails.Load() {
-			return errors.New("cannot apply")
-		}
-		return nil
-	}))
-	working := connector.New("working.periodic.configurator")
-	working.SetDeployment(connector.LAB)
-	working.SetPlane(plane)
-	working.DefineConfig("Foo")
-	for _, con := range []*connector.Connector{failing, working} {
-		err = con.Startup(ctx)
-		if !assert.NoError(err) {
-			return
-		}
-		defer con.Shutdown(ctx)
-	}
-
-	// A refresh that every microservice applied makes the next tick skip
-	err = configSvc.Refresh(ctx)
-	assert.NoError(err)
-	configSvc.loadYAML(`
-failing.periodic.configurator:
-  Foo: v2
-working.periodic.configurator:
-  Foo: v2
-`)
-	err = configSvc.PeriodicRefresh(ctx)
-	assert.NoError(err)
-	assert.Expect(
-		failing.Config("Foo"), "v1",
-		working.Config("Foo"), "v1",
-	)
-
-	// The tick 20 minutes after the refresh, which comes a little short of 20 minutes after it began, refreshes every
-	// microservice, and records the one that failed
-	fails.Store(true)
-	configSvc.lastRefreshLock.Lock()
-	configSvc.lastRefreshTime = configSvc.lastRefreshTime.Add(-fullRefreshInterval + 10*time.Second)
-	configSvc.lastRefreshLock.Unlock()
-	err = configSvc.PeriodicRefresh(ctx)
-	assert.Error(err)
-	assert.Expect(
-		failing.Config("Foo"), "v2",
-		working.Config("Foo"), "v2",
-		failingCalls.Load(), int32(1),
-	)
-	configSvc.lastRefreshLock.Lock()
-	assert.True(configSvc.failedHostnames["failing.periodic.configurator"])
-	assert.False(configSvc.failedHostnames["working.periodic.configurator"])
-	configSvc.lastRefreshLock.Unlock()
-
-	// The next ticks refresh only the microservice that failed, until it succeeds
-	configSvc.loadYAML(`
-failing.periodic.configurator:
-  Foo: v3
-working.periodic.configurator:
-  Foo: v3
-`)
-	err = configSvc.PeriodicRefresh(ctx)
-	assert.Error(err)
-	assert.Expect(
-		failing.Config("Foo"), "v3",
-		working.Config("Foo"), "v2",
-		failingCalls.Load(), int32(2),
-	)
-	fails.Store(false)
-	err = configSvc.PeriodicRefresh(ctx)
-	assert.NoError(err)
-	assert.Equal(int32(3), failingCalls.Load())
-	err = configSvc.PeriodicRefresh(ctx)
-	assert.NoError(err)
-	assert.Expect(
-		failingCalls.Load(), int32(3),
-		working.Config("Foo"), "v2",
-	)
-}
-
-func TestConfigurator_RetryOutcome(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	svc := NewService()
-	svc.lastRefreshTime = time.Now()
-	svc.failedHostnames = map[string]bool{"a.example": true}
-
-	// A retry that got no reply keeps the hostname queued
-	svc.recordRetry("a.example", false, nil)
-	assert.True(svc.failedHostnames["a.example"])
-
-	// A retry that got a reply and no failure drops it
-	svc.recordRetry("a.example", true, nil)
-	assert.False(svc.failedHostnames["a.example"])
-
-	// A failure queues the hostname, and does not make the next tick refresh every microservice
-	svc.recordRetry("a.example", true, errors.New("timeout"))
-	assert.True(svc.failedHostnames["a.example"])
-	assert.False(svc.lastRefreshTime.IsZero())
-}
-
-func TestConfigurator_RetriesRunTogether(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	assert := testarossa.For(t)
-
-	plane := utils.RandomIdentifier(12)
-	hostnames := []string{"failing.together.configurator", "first.together.configurator", "second.together.configurator"}
 
 	configSvc := NewService()
 	configSvc.SetDeployment(connector.LAB)
 	configSvc.SetPlane(plane)
 	load := func(value string) {
-		err := configSvc.loadYAML("together.configurator:\n  Foo: " + value + "\n")
+		err := configSvc.loadYAML("periodic.configurator:\n  Foo: " + value + "\n")
 		assert.NoError(err)
 	}
 	load("v1")
@@ -920,53 +790,56 @@ func TestConfigurator_RetriesRunTogether(t *testing.T) {
 	}
 	defer configSvc.Shutdown(ctx)
 
-	// One callback fails at once, and the other two succeed only if they run at the same time
-	var met sync.WaitGroup
-	met.Add(2)
-	for _, hostname := range hostnames {
-		con := connector.New(hostname)
+	// A microservice whose callback fails until told otherwise, and one whose callback works
+	var fails atomic.Bool
+	fails.Store(true)
+	var failingCalls, workingCalls atomic.Int32
+	failing := connector.New("failing.periodic.configurator")
+	failing.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
+		failingCalls.Add(1)
+		if fails.Load() {
+			return errors.New("cannot apply")
+		}
+		return nil
+	}))
+	working := connector.New("working.periodic.configurator")
+	working.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
+		workingCalls.Add(1)
+		return nil
+	}))
+	for _, con := range []*connector.Connector{failing, working} {
 		con.SetDeployment(connector.LAB)
 		con.SetPlane(plane)
-		con.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
-			if hostname == hostnames[0] {
-				return errors.New("cannot apply in " + hostname)
-			}
-			met.Done()
-			both := make(chan struct{})
-			go func() {
-				met.Wait()
-				close(both)
-			}()
-			select {
-			case <-both:
-				return nil
-			case <-time.After(5 * time.Second):
-				return errors.New("alone in " + hostname)
-			}
-		}))
 		err = con.Startup(ctx)
 		if !assert.NoError(err) {
 			return
 		}
 		defer con.Shutdown(ctx)
 	}
-	err = configSvc.Refresh(ctx)
-	assert.NoError(err)
 
+	// A tick brings every microservice the current values, and returns the error of the one that failed
 	load("v2")
-	configSvc.lastRefreshLock.Lock()
-	for _, hostname := range hostnames {
-		configSvc.failedHostnames[hostname] = true
-	}
-	configSvc.lastRefreshLock.Unlock()
 	err = configSvc.PeriodicRefresh(ctx)
-	if assert.Error(err) {
-		assert.Contains(err.Error(), "cannot apply in "+hostnames[0])
-		assert.NotContains(err.Error(), "alone")
+	assert.Error(err)
+	assert.Expect(
+		failing.Config("Foo"), "v2",
+		working.Config("Foo"), "v2",
+		failingCalls.Load(), int32(1),
+		workingCalls.Load(), int32(1),
+	)
+
+	// The next ticks call only the callback that failed, until it succeeds
+	err = configSvc.PeriodicRefresh(ctx)
+	assert.Error(err)
+	fails.Store(false)
+	for range 2 {
+		err = configSvc.PeriodicRefresh(ctx)
+		assert.NoError(err)
 	}
-	configSvc.lastRefreshLock.Lock()
-	assert.Equal(map[string]bool{hostnames[0]: true}, configSvc.failedHostnames)
-	configSvc.lastRefreshLock.Unlock()
+	assert.Expect(
+		failingCalls.Load(), int32(3),
+		workingCalls.Load(), int32(1),
+	)
 }
 
 func TestConfigurator_RefreshSyncsPeers(t *testing.T) {
@@ -991,7 +864,7 @@ func TestConfigurator_RefreshSyncsPeers(t *testing.T) {
 	}
 	set := func(svc *Service, value string, timestamp time.Time) {
 		svc.lock.Lock()
-		svc.repo = &repository{store: cfg.NewConfigStore(map[string]map[string]string{"www.example.com": {"Foo": value}})}
+		svc.repo = cfg.NewConfigStore(map[string]map[string]string{"www.example.com": {"Foo": value}})
 		svc.repoTimestamp = timestamp
 		svc.lock.Unlock()
 	}
@@ -1141,4 +1014,22 @@ second.failing.configurator:
 		assert.Contains(err.Error(), "cannot apply in first.failing.configurator")
 		assert.Contains(err.Error(), "cannot apply in second.failing.configurator")
 	}
+}
+
+func TestConfigurator_RepoText(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	text := func(y string) string {
+		store, err := cfg.LoadConfigStore([]byte(y))
+		assert.NoError(err)
+		return string(repoText(store))
+	}
+
+	// The order of the file does not matter, and any difference in the values does
+	assert.Equal(text("all:\n  A: 1\n  B: 2\na.example:\n  C: 3\n"), text("a.example:\n  C: 3\nall:\n  B: 2\n  A: 1\n"))
+	assert.NotEqual(text("all:\n  A: 1\n"), text("all:\n  A: 2\n"))
+	assert.NotEqual(text("all:\n  A: 1\n"), text("all:\n  a: 1\n"))
+	assert.NotEqual(text("all:\n  A: 1\n"), text("example:\n  A: 1\n"))
+	assert.Equal(text(""), string(repoText(nil)))
 }

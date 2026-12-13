@@ -398,10 +398,10 @@ properties: the request was acked, so a caller that gets no reply waits out its 
 
 `makeRequest` decodes an error reply into the caller's error (`decodeResponseError`), and keeps the reply with it
 (`pub.NewErrorResponse`, given the reply), so `frame.Of(res)` of an error names the responder that returned it, as it
-does for a response. A multicast caller needs it to know which responder failed: the configurator retries the hostnames
-whose refresh returned an error. `FromHost` is the verified sender, since `handleResponse` overwrites it from the
-subject, while `FromID` is what the responder claims: the reply subject carries the caller's ID, not the responder's. An
-error raised without a reply, such as an ack timeout or a request the connector refused to send, has none.
+does for a response. A multicast caller needs it to know which responder failed. `FromHost` is the verified sender,
+since `handleResponse` overwrites it from the subject, while `FromID` is what the responder claims: the reply subject
+carries the caller's ID, not the responder's. An error raised without a reply, such as an ack timeout or a request the
+connector refused to send, has none.
 
 ### Multicast known-responders cache
 
