@@ -23,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -864,4 +865,124 @@ func TestApplication_RollbackBudget(t *testing.T) {
 	// The rollback runs on a budget of its own, not on the spent startup budget
 	budget := min(rollbackBudget, shutdownBudget())
 	assert.True(remaining > budget-time.Second && remaining <= budget, "remaining %v", remaining)
+}
+
+// panicService panics in its Startup or its Shutdown, after that of its connector if it has started.
+type panicService struct {
+	*connector.Connector
+	inStartup     bool
+	inShutdown    bool
+	afterStartup  bool
+	shutdownCalls int
+}
+
+func (s *panicService) Startup(ctx context.Context) error {
+	if s.inStartup && !s.afterStartup {
+		panic("panic in startup")
+	}
+	err := s.Connector.Startup(ctx)
+	if s.inStartup {
+		panic("panic in startup")
+	}
+	return err
+}
+
+func (s *panicService) Shutdown(ctx context.Context) error {
+	s.shutdownCalls++
+	err := s.Connector.Shutdown(ctx)
+	if s.inShutdown {
+		panic("panic in shutdown")
+	}
+	return err
+}
+
+// TestApplication_Panic checks that a panic in the Startup or Shutdown of a microservice fails that microservice like an
+// error, and that the others are still shut down.
+func TestApplication_Panic(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
+	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
+	defer env.Pop("MICROBUS_PLANE")
+	defer env.Pop("MICROBUS_DEPLOYMENT")
+
+	for name, afterStartup := range map[string]bool{"startup": false, "after_startup": true} {
+		t.Run(name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			alpha := connector.New("alpha.panic.application")
+			beta := &panicService{
+				Connector:    connector.New("beta.panic.application"),
+				inStartup:    true,
+				afterStartup: afterStartup,
+			}
+			app := New()
+			app.Add(alpha)
+			app.Add(beta)
+			err := app.Startup(ctx)
+			if assert.Error(err) {
+				assert.Contains(err.Error(), "starting 'beta.panic.application'")
+				assert.Contains(err.Error(), "panic in startup")
+			}
+			assert.False(alpha.IsStarted())
+			assert.False(beta.IsStarted())
+			assert.Equal(afterStartup, beta.shutdownCalls == 1)
+		})
+	}
+
+	t.Run("shutdown", func(t *testing.T) {
+		assert := testarossa.For(t)
+		alpha := connector.New("alpha.panic.application")
+		beta := &panicService{
+			Connector:  connector.New("beta.panic.application"),
+			inShutdown: true,
+		}
+		app := New()
+		app.Add(alpha)
+		app.Add(beta)
+		err := app.Startup(ctx)
+		assert.NoError(err)
+		err = app.Shutdown(ctx)
+		if assert.Error(err) {
+			assert.Contains(err.Error(), "shutting down 'beta.panic.application'")
+			assert.Contains(err.Error(), "panic in shutdown")
+		}
+		assert.False(alpha.IsStarted())
+	})
+}
+
+// instantService is started, and shuts down at once.
+type instantService struct {
+	*connector.Connector
+	shutDown atomic.Bool
+}
+
+func (s *instantService) IsStarted() bool {
+	return true
+}
+
+func (s *instantService) Shutdown(ctx context.Context) error {
+	s.shutDown.Store(true)
+	return nil
+}
+
+// TestApplication_ShutdownStaggerWithinBudget checks that the delays that stagger the shutdown of a group end with its
+// budget, and that every microservice is still shut down.
+func TestApplication_ShutdownStaggerWithinBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		assert := testarossa.For(t)
+		grp := group{}
+		for range 200 {
+			grp = append(grp, &instantService{Connector: connector.New("shutdown.stagger.application")})
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		t0 := time.Now()
+		err := grp.Shutdown(ctx)
+		assert.NoError(err)
+		assert.Equal(20*time.Millisecond, time.Since(t0))
+		for _, s := range grp {
+			assert.True(s.(*instantService).shutDown.Load())
+		}
+	})
 }

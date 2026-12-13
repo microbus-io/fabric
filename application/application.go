@@ -267,9 +267,7 @@ func (app *Application) Run() error {
 		}
 	}()
 
-	err := errors.CatchPanic(func() error {
-		return app.Startup(ctx)
-	})
+	err := app.Startup(ctx)
 	cancel()
 	if err != nil {
 		return errors.Trace(err)
@@ -278,9 +276,7 @@ func (app *Application) Run() error {
 
 	ctx, cancelShutdown := context.WithTimeout(context.Background(), shutdownBudget())
 	defer cancelShutdown()
-	err = errors.CatchPanic(func() error {
-		return app.Shutdown(ctx)
-	})
+	err = app.Shutdown(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -319,6 +315,7 @@ func envDurationOrDefault(name string, def time.Duration) time.Duration {
 // A random plane of communication is used to isolate the testing app from other apps, also if MICROBUS_PLANE is set.
 // Errors in startup or shutdown will fail the test.
 func (app *Application) RunInTest(t testing.TB) error {
+	app.mux.Lock()
 	app.plane = utils.RandomIdentifier(12)
 	app.deployment = connector.TESTING
 	for _, g := range app.groups {
@@ -327,20 +324,17 @@ func (app *Application) RunInTest(t testing.TB) error {
 			s.SetDeployment(app.deployment)
 		}
 	}
+	app.mux.Unlock()
 
 	assert := testarossa.For(t)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second*8)
-		shutdownErr := errors.CatchPanic(func() error {
-			return app.Shutdown(ctx)
-		})
+		shutdownErr := app.Shutdown(ctx)
 		cancel()
 		assert.NoError(shutdownErr)
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second*8)
-	startupErr := errors.CatchPanic(func() error {
-		return app.Startup(ctx)
-	})
+	startupErr := app.Startup(ctx)
 	cancel()
 	if !assert.NoError(startupErr) {
 		t.FailNow()

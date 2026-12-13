@@ -146,9 +146,16 @@ microservice to two apps and it sees the second app's plane/deployment writes (l
 Each goroutine in a group is launched with an additional 1ms of delay (microservices 0, 1, 2 start at +0ms, +1ms,
 +2ms, ...). This is a startup-thunder-mitigation hack: tens of microservices hitting NATS in the same scheduler tick
 produced bursty connect failures in practice. The stagger spreads the load enough to avoid that without meaningfully
-delaying total startup time. Same logic in `Shutdown`, except once the context is done.
-`Startup` checks the context after the delay: a microservice starts only once, so one whose turn comes past the deadline
-is left unstarted.
+delaying total startup time. `Shutdown` does the same. Either delay ends with the context. `Startup` checks the context
+after it: a microservice starts only once, so one whose turn comes past the deadline is left unstarted. `Shutdown` shuts
+down every microservice regardless.
+
+### A panic is caught on the goroutine of its microservice
+
+The connector catches a panic in a callback, but not one in an override of `Startup` or `Shutdown`. The group catches
+that one, on the goroutine that calls it, so that it fails the microservice like any other error and the others are
+still shut down. A `CatchPanic` around the whole startup or shutdown would not do: `recover` does not reach another
+goroutine, and the panic would end the process.
 
 ### `Remove` does not shut down
 

@@ -52,7 +52,9 @@ func (grp group) Startup(ctx context.Context) (started group, err error) {
 			}
 			err := ctx.Err()
 			if err == nil {
-				err = s.Startup(ctx)
+				err = errors.CatchPanic(func() error {
+					return s.Startup(ctx)
+				})
 			}
 			if err != nil {
 				startErrs[i] = errors.New("starting '%s'", s.Hostname(), err)
@@ -85,10 +87,13 @@ func (grp group) Shutdown(ctx context.Context) error {
 		wg.Add(1)
 		go func(s service.Service, delay time.Duration) {
 			defer wg.Done()
-			if ctx.Err() == nil {
-				time.Sleep(delay)
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done():
 			}
-			err := s.Shutdown(ctx)
+			err := errors.CatchPanic(func() error {
+				return s.Shutdown(ctx)
+			})
 			if err != nil {
 				shutdownErrs[i] = errors.New("shutting down '%s'", s.Hostname(), err)
 			}
