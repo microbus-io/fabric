@@ -730,53 +730,37 @@ func TestConnector_BadConfigFile(t *testing.T) {
 		assert.Contains(err.Error(), filepath.Join(dir, "config.yaml"))
 		con.Shutdown(ctx)
 	}
-}
 
-// TestConnector_RefuseInsecureSecrets pins the fail-closed policy: a connector holding secret
-// configs must refuse to start over an insecure transport in a deployed environment, and must be
-// allowed in every other combination.
-func TestConnector_RefuseInsecureSecrets(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	newCon := func(deployment string, secret bool) *Connector {
-		c := New("refuse.insecure.secrets.connector")
-		c.SetDeployment(deployment)
-		if secret {
-			c.DefineConfig("APIKey", cfg.Secret())
-		} else {
-			c.DefineConfig("Plain", cfg.DefaultValue("x"))
+	// The error quotes the file in LOCAL, and not in LAB or PROD
+	err = os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("Password: hunter22"), 0o600)
+	assert.NoError(err)
+	for _, deployment := range []string{LOCAL, LAB, PROD} {
+		con = New("with.configs.bad.config.file.connector")
+		con.SetDeployment(deployment)
+		con.SetPlane(plane)
+		con.DefineConfig("Foo")
+		err = con.Startup(ctx)
+		if assert.Error(err) {
+			assert.Equal(deployment == LOCAL, strings.Contains(err.Error(), "hunter22"))
 		}
-		return c
 	}
-
-	// Deployed + secret + insecure transport: refuse.
-	assert.Error(newCon(LAB, true).refuseInsecureSecrets(false))
-	assert.Error(newCon(PROD, true).refuseInsecureSecrets(false))
-	// Secure transport: allowed regardless of deployment or secrets.
-	assert.NoError(newCon(LAB, true).refuseInsecureSecrets(true))
-	assert.NoError(newCon(PROD, true).refuseInsecureSecrets(true))
-	// No secret config: allowed even over an insecure transport.
-	assert.NoError(newCon(LAB, false).refuseInsecureSecrets(false))
-	assert.NoError(newCon(PROD, false).refuseInsecureSecrets(false))
-	// Non-deployed environments are never gated.
-	assert.NoError(newCon(TESTING, true).refuseInsecureSecrets(false))
-	assert.NoError(newCon(LOCAL, true).refuseInsecureSecrets(false))
 }
 
-// TestConnector_SecretConfigTransportGate verifies the fail-closed check is wired into Startup and
-// tracks the transport: a deployed connector with a secret config starts over a secure transport
-// (short-circuit or TLS NATS) and is refused over an insecure one. It adapts to the CI matrix's
-// transport mode rather than assuming one.
-func TestConnector_SecretConfigTransportGate(t *testing.T) {
-	t.Parallel()
+func TestConnector_ConfigFileReadOnce(t *testing.T) {
+	// No parallel
 	ctx := t.Context()
 	assert := testarossa.For(t)
 
 	plane := utils.RandomIdentifier(12)
 
-	// Mock config service. It defines no secret configs, so it always starts, and its transport
-	// reports the environment's security (short-circuit or NATS) that the connector below will see.
+	dir := t.TempDir()
+	write := func(content string) {
+		err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o600)
+		assert.NoError(err)
+	}
+	write("all:\n  Foo: one\n")
+	t.Chdir(dir)
+
 	mockCfg := New("configurator.core")
 	mockCfg.SetDeployment(LAB) // Configs are disabled in TESTING
 	mockCfg.SetPlane(plane)
@@ -792,25 +776,92 @@ func TestConnector_SecretConfigTransportGate(t *testing.T) {
 	err := mockCfg.Startup(ctx)
 	assert.NoError(err)
 	defer mockCfg.Shutdown(ctx)
-	secure := mockCfg.transportConn.Secure()
 
-	// A deployed connector with a secret config.
-	con := New("secret.transport.gate.connector")
+	con := New("config.file.read.once.connector")
 	con.SetDeployment(LAB)
 	con.SetPlane(plane)
-	err = con.DefineConfig("APIKey", cfg.Secret())
-	assert.NoError(err)
-
+	con.DefineConfig("Foo")
+	con.DefineConfig("Bar")
 	err = con.Startup(ctx)
-	if secure {
-		assert.NoError(err, "secret config over a secure transport must start")
-		con.Shutdown(ctx)
-	} else {
-		assert.Error(err, "secret config over an insecure transport must be refused")
-		if err != nil {
-			assert.Contains(err.Error(), "insecure transport")
-		}
+	if !assert.NoError(err) {
+		return
 	}
+	defer con.Shutdown(ctx)
+	assert.Equal("one", con.Config("Foo"))
+
+	// An edit of the file, good or bad, does not affect a refresh
+	for _, content := range []string{"all:\n  Foo: two\n  Bar: two\n", "not: [valid"} {
+		write(content)
+		err = con.refreshConfig(ctx, true)
+		assert.NoError(err)
+		assert.Expect(
+			con.Config("Foo"), "one",
+			con.Config("Bar"), "",
+		)
+	}
+}
+
+func TestConnector_RefreshMissedDuringStartup(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+
+	var value atomic.Value
+	value.Store("old")
+	mockCfg := New("configurator.core")
+	mockCfg.SetDeployment(LAB) // Configs are disabled in TESTING
+	mockCfg.SetPlane(plane)
+	mockCfg.Subscribe("Values",
+		func(w http.ResponseWriter, r *http.Request) error {
+			if value.Load() == "" {
+				return errors.New("no values")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"values":{"Foo":"` + value.Load().(string) + `"}}`))
+			return nil
+		},
+		sub.At("POST", ":888/values"),
+		sub.Web(),
+	)
+	err := mockCfg.Startup(ctx)
+	assert.NoError(err)
+	defer mockCfg.Shutdown(ctx)
+
+	// start runs a connector during whose OnStartup the value changes
+	start := func(during string) (con *Connector, calls *atomic.Int32) {
+		value.Store("old")
+		calls = &atomic.Int32{}
+		con = New("refresh.missed.during.startup.connector")
+		con.SetDeployment(LAB)
+		con.SetPlane(plane)
+		con.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
+			calls.Add(1)
+			return nil
+		}))
+		con.SetOnStartup(func(ctx context.Context) error {
+			assert.Equal("old", con.Config("Foo"))
+			value.Store(during)
+			return nil
+		})
+		err := con.Startup(ctx)
+		assert.NoError(err)
+		t.Cleanup(func() { con.Shutdown(ctx) })
+		return con, calls
+	}
+
+	// The microservice is on the new value once started
+	con, calls := start("new")
+	assert.Expect(con.Config("Foo"), "new", calls.Load(), int32(1))
+
+	// An unchanged value calls no callback
+	con, calls = start("old")
+	assert.Expect(con.Config("Foo"), "old", calls.Load(), int32(0))
+
+	// A configurator that fails by then does not fail the startup
+	con, calls = start("")
+	assert.Expect(con.Config("Foo"), "old", calls.Load(), int32(0))
 }
 
 func TestConnector_SetConfigFromCallback(t *testing.T) {

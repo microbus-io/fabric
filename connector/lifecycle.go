@@ -211,9 +211,8 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 
-	// Fail closed: a microservice that holds secret configs must not fetch them over an
-	// unencrypted transport in a deployed environment.
-	err = c.refuseInsecureSecrets(c.transportConn.Secure())
+	// Refuse an unencrypted transport in PROD before sending anything over it
+	err = c.refuseInsecureTransport(ctx, c.transportConn.Secure())
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -276,6 +275,16 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
+
+	// Fetch the configs again, since a refresh sent before the microservice went live did not reach it
+	if c.deployment != TESTING {
+		refreshCtx, cancel := context.WithTimeout(ctx, c.defaultTimeBudget)
+		refreshErr := c.refreshConfig(refreshCtx, true)
+		cancel()
+		if refreshErr != nil {
+			c.LogWarn(ctx, "Refreshing configs at startup", "error", refreshErr)
+		}
+	}
 	c.seams.Checkpoint(ctx, checkpointBeforeStartedUp)
 	if ctx.Err() != nil {
 		return errors.Trace(ctx.Err())
@@ -283,6 +292,20 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 
 	c.startupTime = time.Now().UTC()
 	c.markStartedUp()
+	return nil
+}
+
+// refuseInsecureTransport returns an error in PROD if the transport is not secure, and logs a warning in LAB.
+func (c *Connector) refuseInsecureTransport(ctx context.Context, secure bool) error {
+	if secure {
+		return nil
+	}
+	switch c.deployment {
+	case PROD:
+		return errors.New("refusing to start over an insecure transport, connect to NATS with TLS", "deployment", c.deployment)
+	case LAB:
+		c.LogWarn(ctx, "Insecure transport, connect to NATS with TLS")
+	}
 	return nil
 }
 

@@ -17,6 +17,7 @@ limitations under the License.
 package cfg
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -182,14 +183,14 @@ all:
 `)
 
 	// A file that does not parse fails the read, naming the file
-	_, err = ReadConfigStore(dir)
+	_, err = ReadConfigStore(dir, false)
 	if assert.Error(err) {
 		assert.Contains(err.Error(), filepath.Join(root, "a", "config.yaml"))
 	}
 
 	// The files from the root down to the directory apply in order
 	write(filepath.Join(root, "a", "config.yaml"), "")
-	s, err := ReadConfigStore(dir)
+	s, err := ReadConfigStore(dir, false)
 	if !assert.NoError(err) {
 		return
 	}
@@ -204,13 +205,13 @@ all:
 
 	// A directory without files yields no store, and one with an empty file an empty store
 	empty := t.TempDir()
-	s, err = ReadConfigStore(empty)
+	s, err = ReadConfigStore(empty, false)
 	assert.NoError(err)
 	assert.Nil(s)
 	_, ok = s.Value("my.service", "Kept")
 	assert.False(ok)
 	write(filepath.Join(empty, "config.yaml"), "")
-	s, err = ReadConfigStore(empty)
+	s, err = ReadConfigStore(empty, false)
 	if assert.NoError(err) && assert.NotNil(s) {
 		assert.Zero(len(s.Values()))
 	}
@@ -350,4 +351,61 @@ func TestConfigStore_Copies(t *testing.T) {
 	copied["all"]["A"] = "3"
 	value, _ = s.Value("x.example", "A")
 	assert.Equal("1", value)
+}
+
+func TestConfigStore_ConcealParseErrors(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	dir := t.TempDir()
+	fileName := filepath.Join(dir, "config.yaml")
+	for _, content := range []string{
+		"my.service:\n  Password: *hunter22\n",
+		"Password: hunter22\n",
+		"Password: !hunter22\n",
+		"my.service:\n  Password: [!!int hunter22]\n",
+	} {
+		err := os.WriteFile(fileName, []byte(content), 0o600)
+		assert.NoError(err)
+
+		_, err = ReadConfigStore(dir, false)
+		if assert.Error(err, content) {
+			assert.Contains(err.Error(), fileName)
+			assert.Contains(err.Error(), "hunter2")
+		}
+		_, err = ReadConfigStore(dir, true)
+		if assert.Error(err, content) {
+			assert.Contains(err.Error(), fileName)
+			assert.NotContains(fmt.Sprintf("%+v", err), "hunter2")
+		}
+	}
+}
+
+func TestConfigStore_RefusesMisreadStrings(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, written := range []string{
+		"!hunter22", "!hunter22 rest", "!!hunter22", "&hunter22", "[!hunter22 ]", "{a: !hunter22 }", "{a: [1, &hunter22 ]}",
+	} {
+		_, err := LoadConfigStore([]byte("my.service:\n  Password: " + written + "\n"))
+		if assert.Error(err, written) {
+			assert.Contains(err.Error(), "Password")
+			assert.NotContains(err.Error(), "hunter22")
+		}
+	}
+	for written, expected := range map[string]string{
+		"'!hunter22'":   "!hunter22",
+		`"&hunter22"`:   "&hunter22",
+		"hunter!&22":    "hunter!&22",
+		"!!str 22":      "22",
+		"&a hunter22":   "hunter22",
+		"['!hunter22']": `["!hunter22"]`,
+	} {
+		s, err := LoadConfigStore([]byte("my.service:\n  Password: " + written + "\n"))
+		if assert.NoError(err, written) {
+			value, ok := s.Value("my.service", "Password")
+			assert.Expect(value, expected, ok, true)
+		}
+	}
 }

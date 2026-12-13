@@ -34,6 +34,14 @@ anything up, such as on an init error. Past that point, its error path cleans up
 (transport, OTel providers) by running the shutdown steps, which end in `shutDown`, on a budget of its own, as
 described in "A failed startup cleans up on a budget of its own" below.
 
+### PROD refuses an unencrypted transport
+
+In PROD, `Startup` fails if the connector is attached to NATS without TLS, right after it connects and before it sends
+anything. In LAB it logs a warning, since a LAB often runs a plain NATS, as the framework's own tests do. The
+short-circuit transport is secure, since it does not leave the process. The rule is the same for every microservice, and
+does not depend on whether it defines a secret config: the configurator defines none, but sends every secret to its
+peers as it starts, and secrets aside, the access tokens of the actors cross the bus with the requests.
+
 ### Subscription activation order during Startup
 
 Subscriptions activate in waves:
@@ -1118,10 +1126,32 @@ framework's.
 Outside TESTING, `refreshConfig` starts from the values that config files in the working directory and its ancestors set
 for the microservice (`readConfigFile`), and the values the configurator serves override them. The files are read with
 `cfg.ConfigStore`, the code the configurator builds its repository with, so a file means the same to both: a list or a
-mapping value is JSON text, a null lets a broader domain or the default apply, and domain keys are lowercased. A
-file that cannot be read or does not parse fails the startup, or the refresh, naming the file, rather than leaving the
-microservice on the values of the other files. A microservice that defines no configs reads no config file, so a bad
-file fails only the microservices that would read values from it.
+mapping value is JSON text, a null lets a broader domain or the default apply, and domain keys are lowercased. A file
+that cannot be read or does not parse fails the startup, naming the file, rather than leaving the microservice on the
+values of the other files. A microservice that defines no configs reads no config file, so a bad file fails only the
+microservices that would read values from it.
+
+A file beside a microservice customizes that one deployment of it, such as two processes that run the same microservice
+with different settings, which the configurator cannot tell apart, since it resolves values by hostname. It sets only
+what the configurator leaves unset: a value that the configurator has for the property, under `all` included, wins.
+
+The files are read once, by the startup's refresh, and their values kept for the refreshes after it
+(`configFileValues`), as the configurator reads its own once. Where the two share a directory, reading them at every
+refresh would apply an edit in part: a property that the edit adds would take effect, while one that it changes would
+keep the value the configurator holds, and an edit that does not parse would fail every refresh. The cost is that a
+property removed from a shared file keeps its value in a microservice that runs on while the configurator restarts in
+another process: the configurator leaves the property out, as it does one it never had, and the value kept from the file
+applies until the microservice restarts too.
+
+### Startup fetches the configs twice
+
+A microservice fetches its configs before `OnStartup`, which needs them, and its `:888/config-refresh` endpoint goes on
+the bus only after it. A refresh sent in between does not reach it, and the configurator cannot tell that it was missed,
+since it knows only the failures of those that answered. So `Startup` refreshes once more when the microservice is live,
+calling the callbacks of the configs that changed meanwhile. `Startup` waits for it, rather than launch it with `Go`, so
+that a microservice that has started is on the current values, and no refresh overlaps what its caller does next. It is
+bounded by the default time budget, and its failure is logged and not returned: the microservice holds values that
+passed validation, and from then on it hears every refresh.
 
 ### Configurator is disabled in TESTING
 

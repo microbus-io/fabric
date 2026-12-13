@@ -885,16 +885,178 @@ func TestConfigurator_RetryOutcome(t *testing.T) {
 	svc.failedHostnames = map[string]bool{"a.example": true}
 
 	// A retry that got no reply keeps the hostname queued
-	svc.recordRetry("a.example", map[string]bool{}, false, false)
+	svc.recordRetry("a.example", false, nil)
 	assert.True(svc.failedHostnames["a.example"])
 
 	// A retry that got a reply and no failure drops it
-	svc.recordRetry("a.example", map[string]bool{}, false, true)
+	svc.recordRetry("a.example", true, nil)
 	assert.False(svc.failedHostnames["a.example"])
 
-	// A failure that names no microservice makes the next tick refresh every microservice
-	svc.recordRetry("a.example", map[string]bool{}, true, true)
-	assert.True(svc.lastRefreshTime.IsZero())
+	// A failure queues the hostname, and does not make the next tick refresh every microservice
+	svc.recordRetry("a.example", true, errors.New("timeout"))
+	assert.True(svc.failedHostnames["a.example"])
+	assert.False(svc.lastRefreshTime.IsZero())
+}
+
+func TestConfigurator_RetriesRunTogether(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+	hostnames := []string{"failing.together.configurator", "first.together.configurator", "second.together.configurator"}
+
+	configSvc := NewService()
+	configSvc.SetDeployment(connector.LAB)
+	configSvc.SetPlane(plane)
+	load := func(value string) {
+		err := configSvc.loadYAML("together.configurator:\n  Foo: " + value + "\n")
+		assert.NoError(err)
+	}
+	load("v1")
+	err := configSvc.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer configSvc.Shutdown(ctx)
+
+	// One callback fails at once, and the other two succeed only if they run at the same time
+	var met sync.WaitGroup
+	met.Add(2)
+	for _, hostname := range hostnames {
+		con := connector.New(hostname)
+		con.SetDeployment(connector.LAB)
+		con.SetPlane(plane)
+		con.DefineConfig("Foo", cfg.OnChanged(func(ctx context.Context) error {
+			if hostname == hostnames[0] {
+				return errors.New("cannot apply in " + hostname)
+			}
+			met.Done()
+			both := make(chan struct{})
+			go func() {
+				met.Wait()
+				close(both)
+			}()
+			select {
+			case <-both:
+				return nil
+			case <-time.After(5 * time.Second):
+				return errors.New("alone in " + hostname)
+			}
+		}))
+		err = con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+	err = configSvc.Refresh(ctx)
+	assert.NoError(err)
+
+	load("v2")
+	configSvc.lastRefreshLock.Lock()
+	for _, hostname := range hostnames {
+		configSvc.failedHostnames[hostname] = true
+	}
+	configSvc.lastRefreshLock.Unlock()
+	err = configSvc.PeriodicRefresh(ctx)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "cannot apply in "+hostnames[0])
+		assert.NotContains(err.Error(), "alone")
+	}
+	configSvc.lastRefreshLock.Lock()
+	assert.Equal(map[string]bool{hostnames[0]: true}, configSvc.failedHostnames)
+	configSvc.lastRefreshLock.Unlock()
+}
+
+func TestConfigurator_RefreshSyncsPeers(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+
+	var peers []*Service
+	for range 2 {
+		svc := NewService()
+		svc.SetDeployment(connector.LAB)
+		svc.SetPlane(plane)
+		svc.loadYAML("www.example.com:\n  Foo: same\n")
+		err := svc.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer svc.Shutdown(ctx)
+		peers = append(peers, svc)
+	}
+	set := func(svc *Service, value string, timestamp time.Time) {
+		svc.lock.Lock()
+		svc.repo = &repository{store: cfg.NewConfigStore(map[string]map[string]string{"www.example.com": {"Foo": value}})}
+		svc.repoTimestamp = timestamp
+		svc.lock.Unlock()
+	}
+	get := func(svc *Service) string {
+		svc.lock.RLock()
+		defer svc.lock.RUnlock()
+		value, _ := svc.repo.Value("www.example.com", "Foo")
+		return value
+	}
+
+	// Peers that were kept apart agree after either of them refreshes
+	for _, refresher := range peers {
+		now := time.Now()
+		set(peers[0], "new", now)
+		set(peers[1], "old", now.Add(-time.Minute))
+		err := refresher.Refresh(ctx)
+		assert.NoError(err)
+		assert.Expect(
+			get(peers[0]), "new",
+			get(peers[1]), "new",
+		)
+	}
+}
+
+func TestConfigurator_SilentPeer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	plane := utils.RandomIdentifier(12)
+
+	// A peer that takes a sync and does not answer it
+	release := make(chan struct{})
+	silent := connector.New("configurator.core")
+	silent.SetDeployment(connector.LAB)
+	silent.SetPlane(plane)
+	silent.Subscribe("SyncRepo",
+		func(w http.ResponseWriter, r *http.Request) error {
+			<-release
+			return nil
+		},
+		sub.At("POST", ":888/sync-repo"),
+		sub.NoQueue(),
+		sub.Web(),
+	)
+	err := silent.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer silent.Shutdown(ctx)
+	defer close(release)
+
+	// The startup goes on without its answer
+	svc := NewService()
+	svc.SetDeployment(connector.LAB)
+	svc.SetPlane(plane)
+	startupCtx, cancel := context.WithTimeout(ctx, 4*syncTimeout)
+	defer cancel()
+	t0 := time.Now()
+	err = svc.Startup(startupCtx)
+	if assert.NoError(err) {
+		defer svc.Shutdown(ctx)
+	}
+	assert.True(time.Since(t0) >= syncTimeout, "the peer was not asked")
+	assert.True(time.Since(t0) < 2*syncTimeout)
 }
 
 func TestConfigurator_PeriodicRefresh(t *testing.T) { // MARKER: PeriodicRefresh

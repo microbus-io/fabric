@@ -23,6 +23,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/microbus-io/errors"
@@ -65,7 +66,8 @@ func NewConfigStore(values map[string]map[string]string) *ConfigStore {
 
 // LoadConfigStore creates a store from the YAML of a config file. A value that is not a string, such as a list or a
 // mapping, is stored as JSON text. A null, written as nothing, ~ or null, is left out, so that a broader domain or the
-// default applies, while an empty string, written as "", sets the empty value.
+// default applies, while an empty string, written as "", sets the empty value. A string that begins with ! must be
+// quoted, since YAML reads it as a tag, which is an error.
 // Domains are trimmed and lowercased, and property names trimmed; a domain written two ways, such as example.com and
 // EXAMPLE.COM, or a property name written two ways within a domain, is an error.
 func LoadConfigStore(data []byte) (*ConfigStore, error) {
@@ -80,8 +82,9 @@ func LoadConfigStore(data []byte) (*ConfigStore, error) {
 // ReadConfigStore creates a store from the config files that apply to a directory: config.yaml and then
 // config.local.yaml, in each directory from the root down to dir, a later file overriding the values of an earlier
 // one, and a null removing one. It returns nil if no config file applies to the directory, and an error naming
-// every file that cannot be read or does not parse.
-func ReadConfigStore(dir string) (*ConfigStore, error) {
+// every file that cannot be read or does not parse. The reason why a file does not parse can quote the file, secrets
+// included, so conceal leaves it out of the error.
+func ReadConfigStore(dir string, conceal bool) (*ConfigStore, error) {
 	s := &ConfigStore{values: map[string]map[string]string{}}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -106,11 +109,15 @@ func ReadConfigStore(dir string) (*ConfigStore, error) {
 				continue
 			}
 			found = true
-			if err == nil {
-				err = s.load(data)
-			}
 			if err != nil {
 				errs = append(errs, errors.New("config file '%s'", fileName, "file", fileName, err))
+				continue
+			}
+			err = s.load(data)
+			if err != nil && conceal {
+				errs = append(errs, errors.New("cannot unmarshal YAML file '%s'", fileName, "file", fileName))
+			} else if err != nil {
+				errs = append(errs, errors.New("cannot unmarshal YAML file '%s'", fileName, "file", fileName, err))
 			}
 		}
 	}
@@ -161,6 +168,9 @@ func (s *ConfigStore) load(data []byte) error {
 				return errors.New("property '%s' of domain '%s' is written both as '%s' and as '%s'", name, domain, other, writtenName)
 			}
 			namesAsWritten[name] = writtenName
+			if misreadString(&node) {
+				return errors.New("property '%s' of domain '%s' has a string that begins with ! or & and is not in quotes", name, domain)
+			}
 			value, null, err := stringifyNode(node)
 			if err != nil {
 				return errors.Trace(err, "domain", domain, "name", name)
@@ -174,6 +184,20 @@ func (s *ConfigStore) load(data []byte) error {
 	}
 	maps.Copy(s.values, loaded)
 	return nil
+}
+
+// misreadString returns whether the node, or a node in it, is likely a string that should have been in quotes: one that
+// begins with !, which YAML reads as a tag, or a word that begins with &, which it reads as the anchor of a null.
+func misreadString(node *yaml.Node) bool {
+	switch node.ShortTag() {
+	case "!!str", "!!int", "!!float", "!!bool", "!!null", "!!timestamp", "!!binary", "!!map", "!!seq", "!!merge":
+	default:
+		return true
+	}
+	if node.Kind == yaml.ScalarNode && node.Anchor != "" && node.Value == "" && node.ShortTag() == "!!null" {
+		return true
+	}
+	return slices.ContainsFunc(node.Content, misreadString)
 }
 
 // stringifyNode converts a YAML value node to its string form: a scalar keeps its text as written, and a mapping or

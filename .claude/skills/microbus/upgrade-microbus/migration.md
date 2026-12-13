@@ -122,6 +122,12 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   application's `Startup` (and so `Run` and `RunInTest`) shuts down the microservices it had started. A startup that
   finishes only after its deadline fails too, even if `OnStartup` returned no error. A test that expected the healthy
   microservices of a failed startup to keep running now finds them shut down.
+- **PROD requires NATS with TLS.** In PROD, every microservice, the configurator included, now fails to start if its
+  connection to NATS is not encrypted. Only a microservice with a secret config used to. In LAB, each logs a warning,
+  and one with a secret config now starts. A deployment is PROD by default if `MICROBUS_NATS` names a server that is not
+  local. Ask the user whether a deployment connects to NATS without TLS. If one does, NATS must be given a certificate
+  and `MICROBUS_NATS` a `tls://` URL before the upgrade, or the deployment, if it is not a production one, set to `LAB`
+  with `MICROBUS_DEPLOYMENT`.
 - **The HTTP ingress serves TLS only on ports marked `tls`.** A port in `Ports` without the marker is now plain HTTP,
   even when certificate files named for it, such as `443-cert.pem` or `httpingress-443-cert.pem`, are present, where
   those files used to make it TLS. A deployment that served TLS that way adds ` tls` to the port, as in `443 tls`,
@@ -1190,7 +1196,14 @@ both. Tell the user what changes for a value that a microservice reads from such
   domain, is now an error.
 - **A file that cannot be read, does not parse, or holds a second YAML document that is not empty** fails the startup of
   a microservice that defines configs, and of the configurator, naming the file. Both used to log it and go on without
-  it, and a second YAML document was ignored. A microservice that defines no configs no longer reads config files.
+  it, and a second YAML document was ignored. A microservice that defines no configs no longer reads config files. In
+  LAB and PROD, the error names the file without the reason, which can quote a secret: parse the file locally to find
+  it.
+- **A string that begins with `!` must be in quotes**, such as a password. YAML reads `Password: !abc` as a tag on an
+  empty value, which used to lose the value silently, and now fails the startup. So does a word that begins with `&`.
+- **An edit of a file** takes effect when the configurator, or the microservice that reads the file itself, restarts. A
+  microservice used to read its files again at every refresh. After removing a property from a file that both read,
+  restart both, or the microservice keeps the removed value.
 
 ### 30. Tell the User About Empty Config Values and Optional Rules
 

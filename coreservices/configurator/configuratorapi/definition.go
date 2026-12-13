@@ -32,7 +32,7 @@ const Hostname = "configurator.core"
 const Name = "Configurator"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 259
+const Version = 260
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Configurator is a core microservice that centralizes the dissemination of configuration values to other microservices.`

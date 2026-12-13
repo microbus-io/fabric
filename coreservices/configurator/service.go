@@ -63,6 +63,9 @@ const fullRefreshInterval = 20 * time.Minute
 // fullRefreshSlack is how much earlier than fullRefreshInterval a tick may come and still refresh every microservice.
 const fullRefreshSlack = time.Minute
 
+// syncTimeout bounds how long a sync waits for the peers to answer.
+const syncTimeout = 5 * time.Second
+
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	// Load values from config.yaml or config.local.yaml, in the working directory or an ancestor directory
@@ -70,7 +73,8 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	store, err := cfg.ReadConfigStore(wd)
+	deployment := svc.Deployment()
+	store, err := cfg.ReadConfigStore(wd, deployment == connector.LAB || deployment == connector.PROD)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -93,10 +97,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	}
 
 	// Sync the current repo to peers before microservices pull the new config
-	err = svc.publishSync(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
+	svc.publishSync(ctx)
 
 	// Tell all microservices to refresh their config, without waiting for their answers
 	err = svc.Go(ctx, func(ctx context.Context) (err error) {
@@ -186,10 +187,7 @@ func (svc *Service) SyncRepo(ctx context.Context, timestamp time.Time, values ma
 	svc.lock.Unlock()
 
 	// Sync the current repo to peers
-	err = svc.publishSync(ctx)
-	if err != nil {
-		return errors.Trace(err)
-	}
+	svc.publishSync(ctx)
 	return nil
 }
 
@@ -207,20 +205,27 @@ func (svc *Service) PeriodicRefresh(ctx context.Context) (err error) {
 		err = svc.refreshAll(ctx)
 		return errors.Trace(err)
 	}
-	var lastErr error
-	for _, hostname := range hostnames {
-		failed, unnamed, replied, err := svc.refreshHost(ctx, hostname)
-		if err != nil {
-			lastErr = errors.Trace(err)
+	errs := make([]error, len(hostnames))
+	jobs := make([]func(ctx context.Context) error, len(hostnames))
+	for i, hostname := range hostnames {
+		jobs[i] = func(ctx context.Context) (err error) {
+			_, _, replied, err := svc.refreshHost(ctx, hostname)
+			svc.recordRetry(hostname, replied, err)
+			errs[i] = err
+			return nil // An error would cancel the other retries
 		}
-		svc.recordRetry(hostname, failed, unnamed, replied)
 	}
-	return lastErr
+	err = svc.Parallel(ctx, jobs...)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return errors.Trace(errors.Join(errs...))
 }
 
-// refreshAll tells all microservices to contact the configurator and refresh their configs, and records those that
-// failed to.
+// refreshAll syncs the current repo with peers, tells all microservices to contact the configurator and refresh their
+// configs, and records those that failed to.
 func (svc *Service) refreshAll(ctx context.Context) (err error) {
+	svc.publishSync(ctx)
 	startTime := time.Now()
 	failed, unnamed, _, err := svc.refreshHost(ctx, "all")
 	svc.lastRefreshLock.Lock()
@@ -233,20 +238,16 @@ func (svc *Service) refreshAll(ctx context.Context) (err error) {
 	return errors.Trace(err)
 }
 
-// recordRetry records the outcome of a retry of the hostname. The hostname stays queued unless a microservice at it
-// replied and none failed.
-func (svc *Service) recordRetry(hostname string, failed map[string]bool, unnamed bool, replied bool) {
+// recordRetry records the outcome of a retry of the hostname, given whether any microservice at it replied that it
+// refreshed its configs, and the error of those that failed to. The hostname stays queued unless one replied and none
+// failed.
+func (svc *Service) recordRetry(hostname string, replied bool, err error) {
 	svc.lastRefreshLock.Lock()
 	defer svc.lastRefreshLock.Unlock()
-	if svc.failedHostnames == nil {
-		svc.failedHostnames = map[string]bool{}
-	}
-	if replied && !failed[hostname] {
+	if err != nil {
+		svc.failedHostnames[hostname] = true
+	} else if replied {
 		delete(svc.failedHostnames, hostname)
-	}
-	maps.Copy(svc.failedHostnames, failed)
-	if unnamed {
-		svc.lastRefreshTime = time.Time{}
 	}
 }
 
@@ -276,19 +277,26 @@ func (svc *Service) refreshHost(ctx context.Context, hostname string) (failed ma
 	return failed, unnamed, replied, errors.Join(errs...)
 }
 
-// publishSync syncs the current repo with peers.
-func (svc *Service) publishSync(ctx context.Context) error {
+// publishSync syncs the current repo with peers, and adopts that of a peer that has a newer one. It logs the peers that
+// fail to answer.
+func (svc *Service) publishSync(ctx context.Context) {
 	svc.lock.RLock()
 	timestamp := svc.repoTimestamp
 	values := svc.repo.values()
 	svc.lock.RUnlock()
 
 	// Broadcast to peers
+	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
 	ch := configuratorapi.NewMulticastClient(svc).SyncRepo(ctx, timestamp, values)
-	for range ch {
-		// Ignore results
+	for i := range ch {
+		err := i.Get()
+		if err != nil {
+			svc.LogWarn(ctx, "Syncing configs with peers",
+				"error", err,
+			)
+		}
 	}
-	return nil
 }
 
 // loadYAML loads a config.yaml into the repo. For testing purposes only.

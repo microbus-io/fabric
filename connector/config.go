@@ -71,33 +71,6 @@ func (c *Connector) Config(name string) (value string) {
 	return value
 }
 
-// refuseInsecureSecrets returns an error when the connector holds secret configs but the transport
-// is not secure in a deployed environment (PROD or LAB), and nil otherwise. Secrets travel from the
-// configurator over the bus, so without an encrypted transport they would cross the network in the
-// clear. The transport's Secure result is passed in so the policy is decidable without a live
-// connection.
-func (c *Connector) refuseInsecureSecrets(secure bool) error {
-	if secure {
-		return nil
-	}
-	if c.deployment != PROD && c.deployment != LAB {
-		return nil
-	}
-	c.configLock.Lock()
-	hasSecret := false
-	for _, config := range c.configs {
-		if config.Secret {
-			hasSecret = true
-			break
-		}
-	}
-	c.configLock.Unlock()
-	if !hasSecret {
-		return nil
-	}
-	return errors.New("refusing to start with secret configs over an insecure transport", "deployment", c.deployment)
-}
-
 // SetConfig sets the value of a previously defined configuration property.
 // This action is restricted to the TESTING deployment in which the fetching of values from the configurator is disabled.
 // Before startup, when the deployment may not be known yet, the call is accepted, and Startup fails outside TESTING.
@@ -370,10 +343,13 @@ func (c *Connector) fetchConfigValues(ctx context.Context) (values map[string]st
 	if len(req.Names) == 0 {
 		return nil, nil
 	}
-	values, err = c.readConfigFile(ctx)
-	if err != nil {
-		return nil, errors.Trace(err)
+	if c.configFileValues == nil {
+		c.configFileValues, err = c.readConfigFile(ctx)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
 	}
+	values = maps.Clone(c.configFileValues)
 	c.LogDebug(ctx, "Requesting config values",
 		"names", strings.Join(req.Names, " "),
 	)
@@ -422,7 +398,7 @@ func (c *Connector) readConfigFile(ctx context.Context) (values map[string]strin
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	store, err := cfg.ReadConfigStore(wd)
+	store, err := cfg.ReadConfigStore(wd, c.deployment == LAB || c.deployment == PROD)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}

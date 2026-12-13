@@ -22,6 +22,16 @@ spaces, is bad too: both normalize to one key, and which value wins would depend
 map, so the same file could resolve differently from one load to the next. A later file overriding an earlier one is
 deterministic, since the files load in order.
 
+The reason why a file does not parse can quote the file: the YAML parser's errors include the value, the tag or the
+anchor it stumbled on, which can be a password that is not in quotes. The error is logged, so in LAB and PROD the callers
+ask `ReadConfigStore` to conceal the reason, and the error names only the file. Do not redact the parser's messages
+instead: they are free-form, and some quote the value without quotation marks.
+
+YAML reads an unquoted `!Secr3t` as an empty value with a tag, `!Secr3t rest` as `rest`, and `&Secr3t` as a null with an
+anchor, so a password that begins with either would silently be lost. `misreadString` refuses a tag that is not one of
+YAML's own, and an anchor on nothing. It cannot catch `&Secr3t rest`, a valid anchor on `rest`, nor `#Secr3t`, a
+comment after an empty entry.
+
 `ReadConfigStore` returns nil when no config file applies to the directory, and an empty store when files apply but set
 no value. The configurator needs the difference: an emptied file is a newer load that its peers must adopt, while no
 file at all is no load. A nil store answers `Value` and `Values` as an empty one, so the connector need not tell them

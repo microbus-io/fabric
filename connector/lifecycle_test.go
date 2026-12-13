@@ -32,6 +32,7 @@ import (
 	"github.com/microbus-io/fabric/dlru"
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -1189,4 +1190,40 @@ func TestConnector_LogOverdue(t *testing.T) {
 	logged := buf.String()
 	assert.NotContains(logged, "callback=Prompt")
 	assert.Contains(logged, `msg="Callback overdue" callback=Stuck`)
+}
+
+func TestConnector_RefuseInsecureTransport(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	for _, deployment := range []string{PROD, LAB, LOCAL, TESTING} {
+		con := New("refuse.insecure.transport.connector")
+		con.SetDeployment(deployment)
+		assert.NoError(con.refuseInsecureTransport(ctx, true), deployment)
+		err := con.refuseInsecureTransport(ctx, false)
+		assert.Equal(deployment == PROD, err != nil, deployment)
+	}
+
+	// Startup applies the policy to the transport of the environment, which is secure unless it is NATS without TLS
+	plane := utils.RandomIdentifier(12)
+	probe := New("probe.insecure.transport.connector")
+	probe.SetDeployment(LAB)
+	probe.SetPlane(plane)
+	err := probe.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer probe.Shutdown(ctx)
+	con := New("refuse.insecure.transport.connector")
+	con.SetDeployment(PROD)
+	con.SetPlane(plane)
+	err = con.Startup(ctx)
+	if probe.transportConn.Secure() {
+		if assert.NoError(err) {
+			con.Shutdown(ctx)
+		}
+	} else if assert.Error(err) {
+		assert.Contains(err.Error(), "insecure transport")
+	}
 }
