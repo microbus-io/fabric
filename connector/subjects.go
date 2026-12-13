@@ -44,18 +44,11 @@ const subjectHexDigits = "0123456789abcdef"
 // Encoding rules:
 //   - '.' becomes '_' (keeps typical microservice identities like "payments.core"
 //     readable).
-//   - URL-special characters that the route validator allows (e.g. '$', '!', '~')
-//     are percent-encoded as %xx with lowercase hex digits.
-//   - '_' and the canonical alphanumerics + '-' pass through unchanged.
+//   - '_' and the URL-special characters that the route validator allows (e.g. '$',
+//     '!', '~') are percent-encoded as %xx with lowercase hex digits.
+//   - The canonical alphanumerics + '-' pass through unchanged.
 //
-// The asymmetry between '.' (gets the legacy `_` flattening) and other specials
-// (get `%xx`) is intentional: typical hostnames carry only `.` and stay readable
-// in subjects, while the rare special-char route hostname remains representable.
-//
-// Note: '_' in the input is preserved (no encoding), so a route hostname with a
-// literal underscore can collide with one whose dot maps to underscore. The
-// framework forbids '_' in service identities to avoid this collision; route
-// hostnames inherit the legacy ambiguity for compatibility.
+// Different lowercase hostnames have different encodings.
 func escapeHostname(hostname string) string {
 	if !needsHostnameEscape(hostname) {
 		return hostname
@@ -337,11 +330,11 @@ func escapePathPart(b *strings.Builder, part string) {
 }
 
 // needsHostnameEscape reports whether the hostname requires escaping for use
-// as a NATS subject segment (i.e., contains any byte outside [A-Za-z0-9_-]).
+// as a NATS subject segment (i.e., contains any byte outside [A-Za-z0-9-]).
 func needsHostnameEscape(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
 			continue
 		}
 		return true
@@ -359,7 +352,7 @@ func appendHostnameEscaped(b *strings.Builder, s string) {
 		case c >= 'A' && c <= 'Z',
 			c >= 'a' && c <= 'z',
 			c >= '0' && c <= '9',
-			c == '-', c == '_':
+			c == '-':
 			b.WriteByte(c)
 		default:
 			b.WriteByte('%')

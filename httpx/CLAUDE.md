@@ -10,10 +10,9 @@ non-canonical input.
 
 All but one of the strict rules exist to keep the wire format unambiguous:
 
-- **No underscore.** `_` is reserved as the flat-form encoding of `.` inside NATS subject segments (see
-  `connector/CLAUDE.md`'s "Subject encoding" section). Allowing `_` in identity hostnames would silently collide on
-  round-trip - `my_service.core` and `my.service.core` both flatten to `my_service_core`, and the un-flatten side picks
-  the wrong one.
+- **No underscore.** `_` stands for `.` inside NATS subject segments (see `connector/CLAUDE.md`, "Hostname encoding"),
+  and separates the hostname from the rest of the name of a credentials file (`internal/transport/CLAUDE.md`). A
+  hostname without it reads the same in all of them.
 - **No `id-`, `loc-` or `ext-` first segment.** `id-` and `loc-` are reserved for the per-instance and locality
   slots in the NATS subject layout, and `ext-` for segments that carry data to the handler and that routing drops.
   The publisher reads these prefixes only before the hostname, so a hostname starting with one would collide with it,

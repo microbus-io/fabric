@@ -37,7 +37,7 @@ func TestFlattenHostname(t *testing.T) {
 		{"example.", "example_"},
 		{".example", "_example"},
 		{"..", "__"},
-		{"a_b.c", "a_b_c"},
+		{"a_b.c", "a%5fb_c"},
 		{"a.b.c", "a_b_c"},
 		// URL-special chars in route hostnames: encoded as lowercase %xx; '.' still flattens to '_'.
 		{"my$.xml", "my%24_xml"},

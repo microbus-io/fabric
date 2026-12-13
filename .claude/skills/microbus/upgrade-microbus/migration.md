@@ -193,6 +193,11 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   the `404` too, and so does an external client of the HTTP ingress. Code that relied on such a `404`, for example to
   treat an optional microservice that is not deployed as an empty result two calls away, checks
   `errors.FaultCode(err) == "ack_timeout"` instead.
+- **An underscore in the hostname of a route is no longer a dot.** A route such as `//my_file.txt` was also reached as
+  `my.file.txt`, and a microservice at `my.host` as `my_host`. Each is now reached only by its own name, and a caller
+  that used the other spelling gets a `404` ack timeout. The NATS subjects of a route with an underscore in its hostname
+  changed, so regenerate the credentials of the microservices that serve or call it with `gencreds`, and upgrade them
+  together.
 - **The ingress `Ports` config** rejects a malformed value as invalid, where the ingress used to drop its listeners.
 - **Token keys expire.** Verifiers trust each key a token service publishes for its `JWKSMaxAge` config (15m by
   default), refreshing it before then, so a bearer key removed from `PrivateKey` or `AltPrivateKey` stops verifying

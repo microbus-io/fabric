@@ -1800,7 +1800,7 @@ func TestConnector_KnownRespondersGenerations(t *testing.T) {
 	assert.Equal(subjectDestSegment(subject), hostKey)
 	con.knownResponders.Store(subject, responders)
 	gen := con.knownRespondersGeneration(hostKey)
-	con.invalidateKnownRespondersCache([]string{"route_alias.example"})
+	con.invalidateKnownRespondersCache([]string{"Route.Alias.example"})
 	assert.False(con.knownResponders.Exists(subject))
 	assert.False(con.storeKnownResponders(subject, hostKey, responders, gen, true))
 

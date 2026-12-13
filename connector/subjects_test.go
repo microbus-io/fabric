@@ -18,11 +18,13 @@ package connector
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
@@ -280,16 +282,12 @@ func TestConnector_EscapeHostname(t *testing.T) {
 	assert.Equal("_example", escapeHostname(".example"))
 	assert.Equal("__", escapeHostname(".."))
 
-	// Existing underscores in the input are preserved alongside flattened periods.
-	// This is the documented edge case: distinct inputs can collapse to the same
-	// flat form (e.g. "a_b.c" and "a.b.c" both produce "a_b_c"). The framework
-	// constrains service identity hostnames to forbid `_`, so this collision is
-	// avoided by validation at registration time, not by the encoding itself.
-	assert.Equal("a_b_c", escapeHostname("a_b.c"))
+	// An underscore in a route hostname is encoded, so that it is not taken for a period
+	assert.Equal("a%5fb_c", escapeHostname("a_b.c"))
 	assert.Equal("a_b_c", escapeHostname("a.b.c"))
 
 	// URL-special characters in route hostnames are percent-encoded with lowercase hex.
-	// '.' still uses the legacy '_' substitution; only the non-dot specials get %xx.
+	// '.' uses the '_' substitution; only the non-dot specials get %xx.
 	assert.Equal("my%24_xml", escapeHostname("my$.xml"))
 	assert.Equal("a%21b_c", escapeHostname("a!b.c"))
 	assert.Equal("a%7eb_c", escapeHostname("a~b.c"))
@@ -324,9 +322,7 @@ func TestConnector_UnescapeHostname(t *testing.T) {
 	assert.Equal("my$.xml", unescapeHostname("my%24_xml"))
 	assert.Equal("a!b.c", unescapeHostname("a%21b_c"))
 
-	// Round-trip: flatten then unflatten recovers the original (for inputs
-	// without underscores, which is the only valid input for service identity
-	// hostnames going forward)
+	// Round-trip: flatten then unflatten recovers the original
 	for _, host := range []string{
 		"www.sub.example.com",
 		"example.com",
@@ -334,6 +330,8 @@ func TestConnector_UnescapeHostname(t *testing.T) {
 		"my-service.core",
 		"my$.xml",
 		"a!b.c",
+		"my_file.txt",
+		"_._",
 	} {
 		assert.Equal(host, unescapeHostname(escapeHostname(host)))
 	}
@@ -687,5 +685,50 @@ func TestConnector_SubjectsOverlap(t *testing.T) {
 		a, b := strings.Split(tc.a, "."), strings.Split(tc.b, ".")
 		assert.Equal(tc.overlap, subjectsOverlap(a, b), "%s %s", tc.a, tc.b)
 		assert.Equal(tc.overlap, subjectsOverlap(b, a), "%s %s", tc.b, tc.a)
+	}
+}
+
+// TestConnector_UnderscoreInRouteHostname verifies that a hostname with an underscore and one with a period in its
+// place are different hostnames.
+func TestConnector_UnderscoreInRouteHostname(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	ctx := t.Context()
+
+	con := New("underscore.in.route.hostname.connector")
+	for name, route := range map[string]string{
+		"Underscore": "//under_score.in.route.hostname.connector/x",
+		"Period":     "//peri.od.in.route.hostname.connector/x",
+		"Both1":      "//bo_th.in.route.hostname.connector/x",
+		"Both2":      "//bo.th.in.route.hostname.connector/x",
+	} {
+		err := con.Subscribe(name, func(w http.ResponseWriter, r *http.Request) error {
+			w.Write([]byte(name))
+			return nil
+		}, sub.At("GET", route), sub.Web())
+		assert.NoError(err)
+	}
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	for host, name := range map[string]string{
+		"under_score": "Underscore",
+		"under.score": "",
+		"peri.od":     "Period",
+		"peri_od":     "",
+		"bo_th":       "Both1",
+		"bo.th":       "Both2",
+	} {
+		res, err := con.GET(ctx, "https://"+host+".in.route.hostname.connector/x")
+		if name == "" {
+			assert.Equal(http.StatusNotFound, errors.StatusCode(err), host)
+			continue
+		}
+		if assert.NoError(err, host) {
+			body, _ := io.ReadAll(res.Body)
+			assert.Equal(name, string(body), host)
+		}
 	}
 }

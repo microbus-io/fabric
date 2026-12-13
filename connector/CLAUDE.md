@@ -467,7 +467,7 @@ a multicast to an unrelated host still caches its responders.
 
 Hosts are keyed by their encoded destination segment (`knownRespondersHostKey`, lowercased then escaped exactly as
 `subjectOf` does), both for generations and when `invalidateKnownRespondersCache` matches cached subjects, because
-spellings such as `route_alias.example` and `route.alias.example` flatten to the same subject. The match compares
+spellings that differ in case map to the same subject. The match compares
 each cached subject's raw destination segment (`subjectDestSegment`) without decoding it, and keys are computed
 outside the mutex. The table of host generations is capped; when it overflows it is
 discarded and the shared generation advances, which keeps fencing multicasts that read a discarded host's
@@ -583,17 +583,15 @@ segments cannot enter the system at either registration point. A reserved prefix
 
 Hostname encoding (`escapeHostname` / `unescapeHostname`):
 
-- `.` becomes `_` (the legacy flattening - keeps typical microservice identities readable: `payments.core` becomes
-  `payments_core`).
-- URL-special characters that the route validator allows (e.g. `$`, `!`, `~`) are percent-encoded as `%xx` (2-digit
-  lowercase hex per byte). So a route hostname `my$.xml` flattens to `my%24_xml`.
-- `[A-Za-z0-9_-]` pass through unchanged.
+- `.` becomes `_` (keeps typical microservice identities readable: `payments.core` becomes `payments_core`).
+- `_` and the URL-special characters that the route validator allows (e.g. `$`, `!`, `~`) are percent-encoded as `%xx`
+  (2-digit lowercase hex per byte). So the route hostnames `my$.xml` and `my_.xml` flatten to `my%24_xml` and
+  `my%5f_xml`.
+- `[A-Za-z0-9-]` pass through unchanged.
 
-The asymmetry between `.` (legacy `_`) and other specials (`%xx`) is intentional: the readable flat form is preserved
-for the common case, and route hostnames with URL specials remain representable. Note that `_` in input is preserved, so
-a route hostname containing a literal underscore can collide with one whose dot maps to underscore. The framework
-forbids `_` in microservice identities to avoid this collision; route hostnames inherit the legacy ambiguity for
-compatibility.
+`_` must be encoded, or `admin_example` and `admin.example` would be the same subject: a request could reach a
+microservice under a hostname that it does not have, past anything that decides by the hostname in the URL, such as the
+HTTP ingress's middleware (`TestConnector_UnderscoreInRouteHostname`).
 
 `unescapeHostname` first reverses `_` to `.` and then percent-decodes `%xx` sequences, recovering the canonical hostname
 form.

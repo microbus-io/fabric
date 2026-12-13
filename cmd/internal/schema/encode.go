@@ -44,8 +44,8 @@ func RoutingHost(hostname string) string {
 }
 
 // FlattenHostname encodes a hostname for use as a single NATS subject segment.
-// '.' becomes '_'; characters outside [A-Za-z0-9_-] are percent-encoded as %XX
-// (lowercase hex). Mirrors connector.escapeHostname; output must be byte-
+// '.' becomes '_'; other characters outside [A-Za-z0-9-], '_' included, are
+// percent-encoded as %XX (lowercase hex). Mirrors connector.escapeHostname; output must be byte-
 // identical so emitted ACL subjects match what the runtime publishes.
 func FlattenHostname(hostname string) string {
 	if !needsHostnameEscape(hostname) {
@@ -61,7 +61,7 @@ func FlattenHostname(hostname string) string {
 		case c >= 'A' && c <= 'Z',
 			c >= 'a' && c <= 'z',
 			c >= '0' && c <= '9',
-			c == '-', c == '_':
+			c == '-':
 			b.WriteByte(c)
 		default:
 			b.WriteByte('%')
@@ -114,7 +114,7 @@ func ReverseHostname(hostname string) string {
 func needsHostnameEscape(s string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
 			continue
 		}
 		return true

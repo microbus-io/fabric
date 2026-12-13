@@ -100,9 +100,7 @@ func TestConnector_HyphenInHostname(t *testing.T) {
 
 	ctx := t.Context()
 
-	// Create the microservice. Hyphens are valid in service identity hostnames;
-	// underscores are reserved for the flat-host encoding (period-replacement)
-	// and are no longer allowed in raw hostnames.
+	// Create the microservice. Hyphens are valid in service identity hostnames, and underscores are not
 	entered := false
 	con := New("hyphen-in-host-name.connector")
 	con.Subscribe("Path",
