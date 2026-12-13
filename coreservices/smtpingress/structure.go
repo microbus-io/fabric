@@ -25,17 +25,10 @@ import (
 	"strings"
 )
 
-// structureLimits bound the structure of a message.
-type structureLimits struct {
-	maxHeaderSize int // In bytes
-	maxParts      int
-	maxNesting    int
-}
-
 // exceededLimit returns the snake_case name of the config whose limit the structure of the message exceeds, or an empty
 // string if there is none. The delivery header is not counted. A malformed message is left for the parser to refuse.
-func exceededLimit(deliveryHeader string, data []byte, limits structureLimits) string {
-	if headerSize(data) > limits.maxHeaderSize {
+func (svc *Service) exceededLimit(deliveryHeader string, data []byte) string {
+	if headerSize(data) > svc.MaxHeaderSize()<<10 {
 		return "max_header_size"
 	}
 	msg, err := mail.ReadMessage(messageReader(deliveryHeader, data))
@@ -43,17 +36,17 @@ func exceededLimit(deliveryHeader string, data []byte, limits structureLimits) s
 		return ""
 	}
 	parts := 0
-	return limits.exceededByParts(msg.Body, msg.Header.Get("Content-Type"), 1, &parts)
+	return svc.exceededByParts(msg.Body, msg.Header.Get("Content-Type"), 1, &parts)
 }
 
 // exceededByParts counts the parts of a body of the content type, and of the multiparts nested in it, toward the
 // limits, and returns the snake_case name of the config whose limit they exceed, if any.
-func (l structureLimits) exceededByParts(body io.Reader, contentType string, nesting int, parts *int) string {
+func (svc *Service) exceededByParts(body io.Reader, contentType string, nesting int, parts *int) string {
 	mediaType, params, _ := mime.ParseMediaType(contentType)
 	if !strings.HasPrefix(mediaType, "multipart/") {
 		return ""
 	}
-	if nesting > l.maxNesting {
+	if nesting > svc.MaxNesting() {
 		return "max_nesting"
 	}
 	reader := multipart.NewReader(body, params["boundary"])
@@ -63,10 +56,10 @@ func (l structureLimits) exceededByParts(body io.Reader, contentType string, nes
 			return "" // The end of the multipart, or an error that the parser runs into too
 		}
 		*parts++
-		if *parts > l.maxParts {
+		if *parts > svc.MaxParts() {
 			return "max_parts"
 		}
-		exceeded := l.exceededByParts(part, part.Header.Get("Content-Type"), nesting+1, parts)
+		exceeded := svc.exceededByParts(part, part.Header.Get("Content-Type"), nesting+1, parts)
 		if exceeded != "" {
 			return exceeded
 		}

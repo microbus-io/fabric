@@ -18,7 +18,6 @@ package smtpingress
 
 import (
 	"context"
-	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -67,19 +66,6 @@ type backend struct {
 	maxSize int64
 }
 
-// reserveMemory takes bytes from the memory for the messages being received, and reports whether they fit in the limit.
-func (svc *Service) reserveMemory(n int64, limit int64) bool {
-	for {
-		used := svc.memUsed.Load()
-		if used+n > limit {
-			return false
-		}
-		if svc.memUsed.CompareAndSwap(used, used+n) {
-			return true
-		}
-	}
-}
-
 // budgetReader reserves the bytes it reads from the memory for the messages being received, and fails with a 452 once
 // they do not fit, or with a 552 once they exceed the size limit, which no retry can change.
 type budgetReader struct {
@@ -97,7 +83,8 @@ func (br *budgetReader) Read(p []byte) (n int, err error) {
 		if br.reserved+int64(n) > br.maxSize {
 			return 0, smtp.ErrDataTooLarge
 		}
-		if !br.svc.reserveMemory(int64(n), br.limit) {
+		if br.svc.memUsed.Add(int64(n)) > br.limit {
+			br.svc.memUsed.Add(-int64(n))
 			return 0, replyInsufficientStorage
 		}
 		br.reserved += int64(n)
@@ -219,12 +206,18 @@ func (s *session) Data(r io.Reader) error {
 	ctx, span := svc.StartSpan(svc.Lifetime(), ":"+s.backend.port, trc.Server())
 	defer span.End()
 
-	var subject string
+	startTime := time.Now()
+	var email *letters.Email
 	err = errors.CatchPanic(func() error {
-		subject, err = svc.processMessage(ctx, s.backend.port, s.deliveryHeader(), data)
-		return errors.Trace(err)
+		email = svc.parseMessage(ctx, s.deliveryHeader(), data)
+		if email == nil {
+			return nil
+		}
+		return errors.Trace(svc.deliver(ctx, email))
 	})
-	if errors.StatusCode(err) == http.StatusBadRequest {
+	refused := err == nil && email == nil
+	svc.meterMessage(ctx, s.backend.port, startTime, len(data), err != nil || refused)
+	if refused {
 		// The message is at fault, which the metrics count, so neither the span nor the trace records it
 		return replyUnparseable
 	}
@@ -232,10 +225,10 @@ func (s *session) Data(r io.Reader) error {
 		// Record identifying attributes only in LOCAL deployment or if there's an error.
 		// Email headers are deliberately not recorded: they are attacker-influenced and
 		// occasionally credential-bearing, and must never reach the span exporter
-		span.SetAttributes(
-			"email.subject", subject,
-			"email.from", s.from,
-		)
+		if email != nil {
+			span.SetAttributes("email.subject", email.Headers.Subject)
+		}
+		span.SetAttributes("email.from", s.from)
 		span.SetClientIP(s.remoteIP)
 	}
 	if err != nil {
@@ -309,23 +302,15 @@ func (svc *Service) recordRefusal(ctx context.Context, reason string, err error)
 // malformedCause names what the parser could not parse, such as a header, from a fixed set of names that hold nothing of
 // the message.
 func malformedCause(err error) string {
-	var badBase64 base64.CorruptInputError
-	switch {
-	case errors.Is(err, letters.ErrUnknownCharset):
-		return "charset"
-	case errors.Is(err, letters.ErrUnknownContentDisposition):
-		return "Content-Disposition"
-	case errors.Is(err, letters.ErrUnknownContentTransferEncoding):
-		return "Content-Transfer-Encoding"
-	case errors.As(err, &badBase64):
-		return "base64"
-	}
 	text := err.Error()
 	for _, known := range []struct{ phrase, cause string }{
 		{"cannot read message: ", "header section"},
 		{"cannot parse Content-Type: ", "Content-Type"},
 		{"cannot parse Content-Disposition: ", "Content-Disposition"},
+		{"unknown Content-Transfer-Encoding", "Content-Transfer-Encoding"},
 		{"cannot decode Content-ID header", "Content-ID"},
+		{"cannot lookup encoding", "charset"},
+		{"illegal base64 data", "base64"},
 		{"cannot decode quoted-printable", "quoted-printable"},
 		{"cannot read part: ", "part"},
 	} {
@@ -336,70 +321,48 @@ func malformedCause(err error) string {
 	return "other"
 }
 
-// processMessage parses the message and fires OnIncomingEmail. A message that exceeds the limits on its structure, or
-// cannot be parsed, is an error with a 400 status, and a failure of a sink is an error with a 500 status, whatever the
-// sink returned.
-func (svc *Service) processMessage(ctx context.Context, port string, deliveryHeader string, data []byte) (subject string, err error) {
-	startTime := time.Now()
-	var parsed letters.Email
-	exceeded := exceededLimit(deliveryHeader, data, structureLimits{
-		maxHeaderSize: svc.MaxHeaderSize() << 10,
-		maxParts:      svc.MaxParts(),
-		maxNesting:    svc.MaxNesting(),
-	})
+// parseMessage parses the message. It returns nil for one that is refused, which exceeds the limits on its structure or
+// is malformed.
+func (svc *Service) parseMessage(ctx context.Context, deliveryHeader string, data []byte) *letters.Email {
+	exceeded := svc.exceededLimit(deliveryHeader, data)
 	if exceeded != "" {
 		svc.recordRefusal(ctx, exceeded, nil)
-		err = errors.New("message exceeds %s", exceeded, http.StatusBadRequest)
-	} else {
-		parsed, err = emailParser.Parse(messageReader(deliveryHeader, data))
-		if err != nil {
-			svc.recordRefusal(ctx, "malformed", err)
-			err = errors.Trace(err, http.StatusBadRequest)
-		}
+		return nil
 	}
-	if err == nil {
-		normalizeEmail(&parsed)
-		subject = parsed.Headers.Subject
-		svc.LogInfo(
-			ctx,
-			"Received email",
-			"messageID", string(parsed.Headers.MessageID),
-			"date", parsed.Headers.Date.UTC(),
-		)
-		for i := range smtpingressapi.NewMulticastTrigger(svc).OnIncomingEmail(ctx, &parsed) {
-			dispatchErr := i.Get()
-			if dispatchErr != nil {
-				svc.LogError(ctx, "Dispatching save mail event", "error", dispatchErr)
-				err = errors.New("dispatching email", dispatchErr, http.StatusInternalServerError)
-			}
-		}
-	}
-
-	// Meter the inbound message
-	errLabel := "OK"
+	email, err := emailParser.Parse(messageReader(deliveryHeader, data))
 	if err != nil {
+		svc.recordRefusal(ctx, "malformed", err)
+		return nil
+	}
+	normalizeEmail(&email)
+	return &email
+}
+
+// deliver fires OnIncomingEmail, and returns an error with a 500 status if a sink fails, whatever the sink returned.
+func (svc *Service) deliver(ctx context.Context, email *letters.Email) (err error) {
+	svc.LogInfo(
+		ctx,
+		"Received email",
+		"messageID", string(email.Headers.MessageID),
+		"date", email.Headers.Date.UTC(),
+	)
+	for i := range smtpingressapi.NewMulticastTrigger(svc).OnIncomingEmail(ctx, email) {
+		sinkErr := i.Get()
+		if sinkErr != nil {
+			svc.LogError(ctx, "Dispatching save mail event", "error", sinkErr)
+			err = errors.New("dispatching email", sinkErr, http.StatusInternalServerError)
+		}
+	}
+	return err
+}
+
+// meterMessage records the duration of processing a message and its size.
+func (svc *Service) meterMessage(ctx context.Context, port string, startTime time.Time, size int, failed bool) {
+	errLabel := "OK"
+	if failed {
 		errLabel = "ERROR"
 	}
-	_ = svc.RecordHistogram(
-		ctx,
-		"microbus_server_request_duration_seconds",
-		time.Since(startTime).Seconds(),
-		"port", port,
-		"name", "ProcessEnvelope",
-		"type", "ingress",
-		"error", errLabel,
-	)
-	_ = svc.RecordHistogram(
-		ctx,
-		"microbus_server_response_body_bytes",
-		float64(len(data)),
-		"port", port,
-		"name", "ProcessEnvelope",
-		"type", "ingress",
-		"error", errLabel,
-	)
-	if err != nil {
-		return subject, err
-	}
-	return subject, nil
+	labels := []any{"port", port, "name", "ProcessEnvelope", "type", "ingress", "error", errLabel}
+	_ = svc.RecordHistogram(ctx, "microbus_server_request_duration_seconds", time.Since(startTime).Seconds(), labels...)
+	_ = svc.RecordHistogram(ctx, "microbus_server_response_body_bytes", float64(size), labels...)
 }
