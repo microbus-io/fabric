@@ -511,6 +511,9 @@ func (c *Cache) write(ctx context.Context, action string, key string, value []by
 	c.mux.RUnlock()
 	q.Set("key", key)
 	q.Set("to", strconv.FormatUint(ownerAttempt, 10))
+	if run != nil {
+		q.Set("computed", "true")
+	}
 
 	wctx, cancel := detached(ctx, c.delays().minWrite)
 	defer cancel()
@@ -575,7 +578,7 @@ func (c *Cache) unanswered(ctx context.Context, key string, owner string, ownerA
 		c.mux.Unlock()
 		if !moved {
 			c.triggerDiscover()
-			return errors.New("outcome of cache write unknown", "key", key, http.StatusServiceUnavailable, cause)
+			return errors.New("outcome of cache write unknown", http.StatusServiceUnavailable, cause)
 		}
 	}
 	if err != nil {
@@ -671,7 +674,7 @@ func (c *Cache) loadFrom(ctx context.Context, owner string, q url.Values) (value
 	if res.StatusCode != http.StatusOK {
 		return nil, false, nil
 	}
-	value, err = io.ReadAll(res.Body)
+	value, err = readBody(res.Body, res.ContentLength)
 	if err != nil {
 		return nil, false, errors.Trace(err)
 	}
@@ -968,21 +971,21 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 	if ok {
 		return value, nil
 	}
-	return c.computeOnce(ctx, key, func(run *computation) ([]byte, error) { // No trace
+	compute := func() (value []byte, cached bool, err error) {
 		// Another caller may have stored the value since it was missed, which the miss above already counted
 		value, hit, err := c.load(ctx, key, cacheOptions{Bump: true, MaxAge: c.MaxAge()})
 		if err != nil {
-			return nil, errors.Trace(err)
+			return nil, false, errors.Trace(err)
 		}
 		if hit != "" {
-			return value, nil
+			return value, true, nil
 		}
 		value, err = maker(ctx)
-		if err != nil {
-			return nil, err // No trace
-		}
+		return value, false, err // No trace
+	}
+	store := func(value []byte, run *computation) {
 		// Not stored if the key was written while the maker ran, since the value may then be outdated
-		err = c.store(ctx, key, value, run, options...)
+		err := c.store(ctx, key, value, run, options...)
 		if err != nil && ctx.Err() == nil && errors.FaultCode(err) != "ack_timeout" {
 			// An owner that does not ack has most likely crashed, which the cache recovers from by itself
 			c.svc.LogWarn(ctx, "Computed value not cached",
@@ -990,8 +993,8 @@ func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx co
 				"error", err,
 			)
 		}
-		return value, nil
-	})
+	}
+	return c.computeOnce(ctx, key, compute, store) // No trace
 }
 
 // GetOrCompute retrieves the value for key from the cache. On miss, maker is called to produce the

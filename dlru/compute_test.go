@@ -19,6 +19,8 @@ package dlru_test
 import (
 	"context"
 	"crypto/rand"
+	"io"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,6 +29,8 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/dlru"
+	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -473,6 +477,138 @@ func TestDLRU_CancelledCallHasNoEffect(t *testing.T) {
 	close(held.release)
 	assert.Equal(computeResult{"v", nil}, <-first)
 	value, ok, err := cache.Load(ctx, "key")
+	assert.NoError(err)
+	assert.True(ok)
+	assert.Equal("v", string(value))
+}
+
+// TestDLRU_ComputeTakeoverAfterTimeBudget checks that a caller that waits takes over when a request that the maker
+// makes runs out of the time of the first caller, and that it does not when the request ran out of a time budget of its
+// own.
+func TestDLRU_ComputeTakeoverAfterTimeBudget(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+
+	var requests atomic.Int32
+	slow := connector.New("slow.compute-time-budget.dlru")
+	err := slow.Subscribe("Slow", func(w http.ResponseWriter, r *http.Request) error {
+		if requests.Add(1) == 1 || r.URL.Query().Get("always") == "true" {
+			<-r.Context().Done()
+			return r.Context().Err()
+		}
+		w.Write([]byte("v"))
+		return nil
+	}, sub.At("GET", "/slow"), sub.Web())
+	assert.NoError(err)
+	err = slow.Subscribe("Budget", func(w http.ResponseWriter, r *http.Request) error {
+		<-r.Context().Done()
+		return r.Context().Err()
+	}, sub.At("GET", "/budget"), sub.Web(), sub.TimeBudget(500*time.Millisecond))
+	assert.NoError(err)
+	err = slow.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer slow.Shutdown(context.Background())
+	con := startConn(t, ctx, "compute-time-budget.dlru")
+	defer con.Shutdown(context.Background())
+	cache := newProtocolTestCache(t, con)
+
+	var runs atomic.Int32
+	requestMaker := func(url string) func(ctx context.Context) ([]byte, error) {
+		return func(ctx context.Context) ([]byte, error) {
+			runs.Add(1)
+			res, err := con.Request(ctx, pub.GET(url))
+			if err != nil {
+				return nil, errors.Trace(err)
+			}
+			return io.ReadAll(res.Body)
+		}
+	}
+
+	// The first caller has little time
+	maker := requestMaker("https://slow.compute-time-budget.dlru/slow")
+	short, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+	defer cancel()
+	first := computeInBackground(short, cache, "key", maker)
+	if !assert.True(eventually(2*time.Second, func() bool { return runs.Load() == 1 })) {
+		return
+	}
+	second := computeInBackground(ctx, cache, "key", maker)
+	assert.Error((<-first).err)
+	assert.Equal(computeResult{"v", nil}, <-second)
+	assert.Equal(int32(2), runs.Load())
+
+	// The endpoint has little time, so another try would fail too
+	runs.Store(0)
+	maker = requestMaker("https://slow.compute-time-budget.dlru/budget")
+	first = computeInBackground(ctx, cache, "other", maker)
+	if !assert.True(eventually(2*time.Second, func() bool { return runs.Load() == 1 })) {
+		return
+	}
+	second = computeInBackground(ctx, cache, "other", maker)
+	assert.Error((<-first).err)
+	assert.Error((<-second).err)
+	assert.Equal(int32(1), runs.Load())
+}
+
+// TestDLRU_ComputeOwnerOverPeer checks that the value that a peer computed before a delete neither replaces nor
+// discards the one that the owner of the key began to compute after it.
+func TestDLRU_ComputeOwnerOverPeer(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	a, b, _, beta := pairOfCaches(t, "compute-owner-over-peer.dlru")
+	key := keyOwnedBy(a, "key", beta.ID())
+
+	older, newer := newHeldMaker("old"), newHeldMaker("new")
+	peer := computeInBackground(ctx, a, key, older.make)
+	<-older.entered
+	err := b.Delete(ctx, key)
+	assert.NoError(err)
+	owner := computeInBackground(ctx, b, key, newer.make)
+	<-newer.entered
+	close(older.release)
+	assert.Equal(computeResult{"old", nil}, <-peer)
+	_, ok, err := a.Load(ctx, key)
+	assert.NoError(err)
+	assert.False(ok)
+
+	close(newer.release)
+	assert.Equal(computeResult{"new", nil}, <-owner)
+	value, ok, err := a.Load(ctx, key)
+	assert.NoError(err)
+	assert.True(ok)
+	assert.Equal("new", string(value))
+}
+
+// TestDLRU_ComputeWaitersSkipStore checks that the callers that wait for a computation, or come while its value is
+// being stored, get the value without waiting for the store.
+func TestDLRU_ComputeWaitersSkipStore(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := boundedContext(t)
+	a, _, _, beta := pairOfCaches(t, "compute-waiters-skip-store.dlru")
+	key := keyOwnedBy(a, "key", beta.ID())
+
+	held := newHeldMaker("v")
+	first := computeInBackground(ctx, a, key, held.make)
+	<-held.entered
+	second := computeInBackground(ctx, a, key, valueMaker("second"))
+	if !assert.True(eventually(2*time.Second, func() bool { return a.Waiters(key) == 1 })) {
+		return
+	}
+	a.Seams().Break(dlru.CheckpointBeforeSend)
+	defer a.Seams().Resume(dlru.CheckpointBeforeSend)
+	close(held.release)
+	assert.True(a.Seams().Wait(ctx, dlru.CheckpointBeforeSend))
+	assert.Equal(computeResult{"v", nil}, <-second)
+	assert.Equal(computeResult{"v", nil}, <-computeInBackground(ctx, a, key, valueMaker("third")))
+	assert.Len(first, 0)
+	a.Seams().Resume(dlru.CheckpointBeforeSend)
+	assert.Equal(computeResult{"v", nil}, <-first)
+	value, ok, err := a.Load(ctx, key)
 	assert.NoError(err)
 	assert.True(ok)
 	assert.Equal("v", string(value))

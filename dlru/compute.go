@@ -20,23 +20,28 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/microbus-io/errors"
 )
 
 // computation is one run of a maker for a key, which other callers that miss on the key wait for.
 type computation struct {
-	done      chan struct{} // Closed when the run ends
+	done      chan struct{} // Closed when the value is ready, or the run failed
 	value     []byte        // Set before done is closed, as are the next two
 	err       error
-	abandoned bool // Whether the run failed after the context of the caller that ran it ended
+	abandoned bool // Whether the run failed because the caller that ran it was cancelled or ran out of time
 	waiters   int  // How many callers joined the run
 }
 
-// computeOnce runs f on the goroutine of its caller, unless a run for the key is in progress. It then waits for the
-// result of that run instead, for as long as ctx allows. If that run fails because the context of its caller ended, one
-// of the callers that waited takes over with its own f. Each caller gets its own copy of the value.
-func (c *Cache) computeOnce(ctx context.Context, key string, f func(run *computation) ([]byte, error)) ([]byte, error) {
+// computeOnce runs compute on the goroutine of its caller, unless a run for the key is in progress. It then waits for
+// the result of that run instead, for as long as ctx allows. If that run fails because its caller was cancelled or ran
+// out of time, one of the callers that waited takes over with a run of its own. A value that compute did not find in
+// the cache is passed to store, which only the caller that ran it waits for. Each caller gets its own copy of the
+// value.
+func (c *Cache) computeOnce(ctx context.Context, key string, compute func() (value []byte, cached bool, err error),
+	store func(value []byte, run *computation),
+) ([]byte, error) {
 	err := ctx.Err()
 	if err != nil {
 		return nil, errors.Trace(err)
@@ -62,20 +67,32 @@ func (c *Cache) computeOnce(ctx context.Context, key string, f func(run *computa
 		}
 		c.computeMux.Lock()
 	}
-	run := &computation{
-		done: make(chan struct{}),
-		err:  errors.New("computation did not complete"), // What the others get if f panics
-	}
+	run := &computation{done: make(chan struct{})}
 	c.computing[key] = run
 	c.computeMux.Unlock()
 
 	shared := false
 	func() {
-		defer func() { // Also if f panics
+		released := false
+		defer func() { // Also if compute panics
 			shared = c.endComputation(key, run)
+			if !released {
+				if run.err == nil {
+					run.err = errors.New("computation did not complete")
+				}
+				close(run.done)
+			}
 		}()
-		run.value, run.err = f(run)
-		run.abandoned = run.err != nil && ctx.Err() != nil
+		var cached bool
+		run.value, cached, run.err = compute()
+		run.abandoned = run.err != nil && outOfTime(ctx, run.err)
+		if run.err == nil {
+			released = true
+			close(run.done)
+			if !cached {
+				store(run.value, run)
+			}
+		}
 	}()
 	if shared {
 		return slices.Clone(run.value), run.err // No trace
@@ -83,14 +100,24 @@ func (c *Cache) computeOnce(ctx context.Context, key string, f func(run *computa
 	return run.value, run.err // No trace
 }
 
-// endComputation releases the callers that wait for a run, and reports whether there were any.
+// outOfTime reports whether a run failed with err because ctx, the context of its caller, ended or was about to. A
+// request to a microservice fails for the latter, since it is given less time than its caller has.
+func outOfTime(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	return ok && errors.FaultCode(err) == "time_budget" && time.Until(deadline) < time.Second
+}
+
+// endComputation has callers that miss on the key from now on start a run of their own, and reports whether any joined
+// this one.
 func (c *Cache) endComputation(key string, run *computation) (shared bool) {
 	c.computeMux.Lock()
 	defer c.computeMux.Unlock()
 	if c.computing[key] == run {
 		delete(c.computing, key)
 	}
-	close(run.done)
 	return run.waiters > 0
 }
 
@@ -103,6 +130,17 @@ func (c *Cache) storeComputed(key string, value []byte, run *computation) {
 	defer c.computeMux.Unlock()
 	if c.computing[key] == run {
 		c.adoptLocal(ownKey, ownValue)
+	}
+}
+
+// adoptComputed puts the result of a peer's run in this replica's shard, which takes over the key and value, unless
+// this replica has a run of its own in progress for the key. That one is the better of the two: the owner of a key
+// detaches its runs at every write of the key, while a peer does not hear of them all.
+func (c *Cache) adoptComputed(key string, value []byte) {
+	c.computeMux.Lock()
+	defer c.computeMux.Unlock()
+	if c.computing[key] == nil {
+		c.adoptLocal(key, value)
 	}
 }
 

@@ -313,19 +313,25 @@ from a user, who can choose its bytes, could fail every load of its key, or expa
 
 `maxMemory` bounds memory, so an element counts for its key, its value and `entryOverhead`, the list node, the map
 entry and the rounding of the allocations, measured at 140 to 200 bytes on arm64. For a value of a few bytes that is
-nearly all of it. The shard stores copies of the key and the value (`storeLocal`): a value read from a request comes in
-a buffer of at least 512 bytes, and its key is a part of the query string, which it would keep in memory whole. Without
-the copies, an element of 8 bytes took about 800.
+nearly all of it. The shard stores copies of the key and the value of a caller (`storeLocal`). Those of a request it
+takes over (`adoptLocal`), the value read into a buffer of its exact size (`readBody`) and the key cloned: `io.ReadAll`
+returns a buffer of at least 512 bytes, and the key is a part of the query string, which it would keep in memory whole.
+Without the copies, an element of 8 bytes took about 800.
 
 ### One computation per key, run by the caller that missed first
 
 `LoadOrCompute` runs one maker per key and process at a time, since a maker can be expensive. The first caller that
 misses runs it, on its own goroutine, and the others wait for its result or for their own deadline (`computeOnce`). If
 its request ends before the value is ready, one of the others takes over, so that a client that disconnects does not
-fail the requests of others. The cache keeps the runs itself rather than use `singleflight`, whose `Do` does not let a
-caller stop waiting. Its `DoChan` does, but runs the maker on a goroutine of its own, which shutdown would have to
-drain, and on which a panic ends the process. On the goroutine of the caller, the maker is part of a request that
-shutdown drains already, and whose panic the connector catches.
+fail the requests of others. A maker that calls a microservice fails a round trip or more before its caller's deadline,
+since each call is given less time than its caller has, so an error with the `time_budget` fault code in the last
+second of the first caller counts as the end of its request too (`outOfTime`). With more time left than that, it is an
+endpoint that ran out of a budget of its own, and the others would fail on it one after another. The others are
+released once the value is ready, and only the first caller waits for it to be stored: the store at an owner that
+crashed takes several ack timeouts to fail. The cache keeps the runs itself rather than use `singleflight`, whose `Do`
+does not let a caller stop waiting. Its `DoChan` does, but runs the maker on a goroutine of its own, which shutdown
+would have to drain, and on which a panic ends the process. On the goroutine of the caller, the maker is part of a
+request that shutdown drains already, and whose panic the connector catches.
 
 A maker may have read what a later write replaces. So a write of a key detaches the run in progress (`supersede`):
 later callers start a run of their own, and the detached one is returned to those that waited for it but not cached. A
@@ -337,7 +343,10 @@ came back after 29 of 30 deletes.
 
 An outdated value can still be cached, for as long as the max age. A replica does not hear of a peer's write to a key
 that a third replica owns, and a store that was sent to the owner can arrive after a later write. Closing that would
-take a token that the owner hands out with a miss and withdraws with a write, as memcached's leases do.
+take a token that the owner hands out with a miss and withdraws with a write, as memcached's leases do. An owner hears
+of every write to its keys, so the value of a run of its own is at least as recent as one that a peer computed. It
+ignores a computed value from a peer, which the request marks, while it has a run in progress for the key. A value
+taken for a write would detach that run, and the outdated value would outlive the recent one.
 
 A caller that misses loads the key once more when its run begins, which costs a second round trip for a key that a peer
 owns. It catches a value that another caller stored while the first load was under way. Without it, a burst of callers

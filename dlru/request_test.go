@@ -17,7 +17,10 @@ limitations under the License.
 package dlru_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"math"
 	"net/http"
 	"strconv"
@@ -210,8 +213,8 @@ func TestDLRU_ForeignHostRefused(t *testing.T) {
 	}
 }
 
-// TestDLRU_KeyLength checks that the longest key reaches the replica that owns it, also when every byte of it is escaped
-// on the way, and that a longer one is refused before it is sent, which leaves the owner's shard alone.
+// TestDLRU_KeyLength checks that the longest key reaches the replica that owns it, also when every byte of it is
+// escaped on the way, and that a longer one is refused before it is sent, which leaves the owner's shard alone.
 func TestDLRU_KeyLength(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -269,4 +272,44 @@ func TestDLRU_KeyLength(t *testing.T) {
 	assert.Error(err)
 	assert.Equal(held, b.LocalCache().Len())
 	assert.Equal(attempt, b.Attempt())
+}
+
+// TestDLRU_ErrorsOmitKey checks that the error of a write whose outcome is unknown does not disclose the key.
+func TestDLRU_ErrorsOmitKey(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+	a, _, _, beta := pairOfCaches(t, "errors-omit-key.dlru")
+	key := keyOwnedBy(a, "secret", beta.ID())
+	for _, s := range beta.Subscriptions() {
+		if s.Manual {
+			beta.DeactivateSubscription(ctx, s.Name)
+		}
+	}
+	err := a.Delete(ctx, key)
+	if assert.Error(err) {
+		data, jsonErr := json.Marshal(errors.Convert(err))
+		assert.NoError(jsonErr)
+		assert.NotContains(string(data), "secret")
+	}
+}
+
+// TestDLRU_ValueSizes checks that values of any size come back as they were stored at a peer.
+func TestDLRU_ValueSizes(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+	a, _, _, beta := pairOfCaches(t, "value-sizes.dlru")
+	for _, size := range []int{0, 1, 511, 512, 513, 64 << 10, 1 << 20, 5<<20 + 1} {
+		key := keyOwnedBy(a, "size"+strconv.Itoa(size)+"-", beta.ID())
+		value := make([]byte, size)
+		_, err := rand.Read(value)
+		assert.NoError(err)
+		err = a.Store(ctx, key, value)
+		assert.NoError(err)
+		loaded, ok, err := a.Load(ctx, key)
+		assert.NoError(err)
+		assert.True(ok)
+		assert.True(bytes.Equal(value, loaded), "size %d", size)
+	}
 }

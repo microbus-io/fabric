@@ -24,6 +24,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -394,6 +395,24 @@ func (c *Cache) refuse(w http.ResponseWriter, reason string) {
 	w.WriteHeader(http.StatusConflict)
 }
 
+// readBody reads a body of a known length into a buffer of that size, or one of an unknown length, which is not
+// positive.
+func readBody(body io.Reader, length int64) ([]byte, error) {
+	if length <= 0 {
+		value, err := io.ReadAll(body)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		return slices.Clone(value), nil // Without the spare room of the buffer
+	}
+	value := make([]byte, length)
+	_, err := io.ReadFull(body, value)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	return value, nil
+}
+
 // handleWrite applies a store or delete addressed to this replica as the key's owner, if it is active, owns the key,
 // the write names its current attempt, and its sender is still waiting for it. It refuses it otherwise.
 func (c *Cache) handleWrite(w http.ResponseWriter, r *http.Request) error {
@@ -409,7 +428,7 @@ func (c *Cache) handleWrite(w http.ResponseWriter, r *http.Request) error {
 	store := q.Get("do") == "store"
 	var value []byte
 	if store {
-		value, err = io.ReadAll(r.Body)
+		value, err = readBody(r.Body, r.ContentLength)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -425,10 +444,14 @@ func (c *Cache) handleWrite(w http.ResponseWriter, r *http.Request) error {
 		reason = refusedExpired
 	}
 	if reason == "" {
-		c.supersedeKey(key)
-		if store {
-			c.storeLocal(key, value)
+		key = strings.Clone(key) // It is a part of the query string
+		if q.Get("computed") == "true" {
+			c.adoptComputed(key, value)
+		} else if store {
+			c.supersedeKey(key)
+			c.adoptLocal(key, value)
 		} else {
+			c.supersedeKey(key)
 			c.localCache.Delete(key)
 		}
 	}

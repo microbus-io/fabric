@@ -152,3 +152,14 @@ func (c *Cache) Reset(ctx context.Context, rejoin bool) {
 func (c *Cache) Discover(ctx context.Context) {
 	c.discoverPeers(ctx)
 }
+
+// Waiters returns the number of callers that joined the computation in progress of a key. Test-only.
+func (c *Cache) Waiters(key string) int {
+	c.computeMux.Lock()
+	defer c.computeMux.Unlock()
+	run, ok := c.computing[key]
+	if !ok {
+		return 0
+	}
+	return run.waiters
+}
