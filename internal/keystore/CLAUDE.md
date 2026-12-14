@@ -59,9 +59,10 @@ fetch's error, or with `ErrUnknownKey` if that fetch succeeded. The price is tha
 keep failing for the rest of the second even if the issuer has recovered.
 
 The limit does not delay new keys in a planned rotation, because both issuers publish a new key 10 seconds before
-signing with it, so any fetch less than a second old already holds it. A key that signs immediately, such as an
-access-token replica's first key at startup, can fail its tokens for up to a second at a verifier that fetched just
-before.
+signing with it, so any fetch less than a second old already holds it, unless it missed the replica that rotated. Tokens
+with that key then fail for what is left of the second, which is accepted: it takes a missed replica in the very second
+that the key is first seen. A key that signs immediately, such as an access-token replica's first key at startup, can
+fail its tokens for up to a second at a verifier that fetched just before.
 
 ### A fetch belongs to no request
 
