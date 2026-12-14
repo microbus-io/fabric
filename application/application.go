@@ -213,9 +213,9 @@ func (app *Application) Interrupt() {
 }
 
 // Run starts up all microservices included in this app, waits for interrupt, then shuts them down.
-// Startup has 120 seconds by default and shutdown 24 seconds, which the env vars MICROBUS_STARTUP_TIME_BUDGET
-// and MICROBUS_SHUTDOWN_TIME_BUDGET override. The budget is the deadline of the ctx passed to each
-// microservice's OnStartup and OnShutdown.
+// Startup takes as long as it needs, unless the env var MICROBUS_STARTUP_TIME_BUDGET limits it. Shutdown has
+// 24 seconds, or the duration in MICROBUS_SHUTDOWN_TIME_BUDGET. A budget is the deadline of the ctx passed to
+// each microservice's OnStartup or OnShutdown.
 //
 // A SIGINT or SIGTERM received during startup cancels it, and the microservices that started are shut
 // down again, as after any failed startup. After the first signal, a second one ends the process at once
@@ -230,7 +230,7 @@ func (app *Application) Run() error {
 
 	// The first signal or call to Interrupt cancels the startup, if still running, and starts the shutdown.
 	// A second signal ends the process.
-	ctx, cancel := context.WithTimeout(context.Background(), startupBudget())
+	ctx, cancel := startupContext()
 	defer cancel()
 	interrupted := make(chan struct{})
 	runDone := make(chan struct{})
@@ -286,9 +286,14 @@ func (app *Application) Run() error {
 // duplicateSignalWindow is how soon after the first signal another one is taken as the same signal delivered twice.
 const duplicateSignalWindow = time.Second
 
-// startupBudget returns the duration in MICROBUS_STARTUP_TIME_BUDGET, or 120 seconds.
-func startupBudget() time.Duration {
-	return envDurationOrDefault("MICROBUS_STARTUP_TIME_BUDGET", 120*time.Second)
+// startupContext returns the context that Run starts up on. It has a deadline only if MICROBUS_STARTUP_TIME_BUDGET
+// sets one.
+func startupContext() (ctx context.Context, cancel context.CancelFunc) {
+	budget := envDurationOrDefault("MICROBUS_STARTUP_TIME_BUDGET", 0)
+	if budget <= 0 {
+		return context.WithCancel(context.Background())
+	}
+	return context.WithTimeout(context.Background(), budget)
 }
 
 // shutdownBudget returns the duration in MICROBUS_SHUTDOWN_TIME_BUDGET, or 24 seconds.

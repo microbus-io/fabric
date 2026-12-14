@@ -1192,6 +1192,34 @@ func TestConnector_LogOverdue(t *testing.T) {
 	assert.Contains(logged, `msg="Callback overdue" callback=Stuck`)
 }
 
+func TestConnector_LogStillStarting(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	con := New("log.still.starting.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+	var buf lockedBuffer
+	con.logger.Store(slog.New(&logHandler{c: con, console: slog.NewTextHandler(&buf, nil)}))
+
+	// A callback that returns within the interval is not logged
+	stop := con.logStillStarting(ctx, time.Minute)
+	stop()
+	assert.NotContains(buf.String(), "Still starting up")
+
+	// One that keeps running is logged at every interval
+	stop = con.logStillStarting(ctx, 50*time.Millisecond)
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if strings.Count(buf.String(), `msg="Still starting up"`) >= 2 {
+			break
+		}
+	}
+	stop()
+	assert.True(strings.Count(buf.String(), `msg="Still starting up" elapsed=`) >= 2)
+}
+
 func TestConnector_RefuseInsecureTransport(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

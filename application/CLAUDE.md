@@ -62,10 +62,10 @@ failed startup add up to 16 seconds. Before they start, `startupGroups` waits fo
 which callbacks that honor their context do promptly, so a SIGTERM during startup normally ends well within the
 30-second grace period, though a callback that ignores its context can hold it up past that, and so can one blocked on
 a request to another microservice that a peer has acked, since `Publish` does not observe cancellation and the request
-waits for its reply or for the startup budget that remained when it was sent. Running over
-the startup budget is preferred to holding part of it in reserve: nothing outside the process enforces the startup
-budget, while the reserve would cost every slow startup, including the ones that succeed. The returned error joins the
-startup error with the error of any microservice that failed to shut down.
+waits for its reply or for its own time budget. When a startup budget is set, running over it is preferred to holding
+part of it in reserve: nothing outside the process enforces it, while the reserve would cost every slow startup,
+including the ones that succeed. The returned error joins the startup error with the error of any microservice that
+failed to shut down.
 
 ### Callbacks are waited for, never abandoned
 
@@ -124,15 +124,21 @@ are clobbered, and `MICROBUS_PLANE` has no effect on a test app. A test that nee
 started, so the cleanup normally finds nothing running; it remains the safety net for a microservice whose rollback
 failed, and walks the groups in reverse, shutting down whatever is still up.
 
-### `RunInTest`'s 8s budget vs `Run`'s 120s/24s
+### `Run` limits the shutdown, and not the startup
 
-`Run` allots 120 seconds for startup and 24 for shutdown by default, overridable with `MICROBUS_STARTUP_TIME_BUDGET` and
-`MICROBUS_SHUTDOWN_TIME_BUDGET`, and `RunInTest` 8 seconds for each. The shorter test budget is feasible because a test
-app runs in one process, by default on the short-circuit transport, with no cold-start work. `Run`'s 120s startup
-absorbs production cold-boot work (cache warm, ML model load), since Kubernetes puts no comparable ceiling on startup:
-startup probes and `progressDeadlineSeconds` are the operator's and much longer. The 24s shutdown sits below Kubernetes'
-30s default `terminationGracePeriodSeconds`, leaving about 6 seconds for the runtime and orchestrator to finish before
-SIGKILL.
+`Run` gives a startup no deadline unless `MICROBUS_STARTUP_TIME_BUDGET` sets one, and a shutdown 24 seconds unless
+`MICROBUS_SHUTDOWN_TIME_BUDGET` says otherwise. The difference is in how a platform enforces its own limit. A startup
+probe that gives up sends a SIGTERM, which cancels the startup in order, so a limit of `Run`'s own would only be a
+second guess at it. Do not bring a default back: work that outlasts it, such as a SQL migration, is cancelled, and
+starts over with each restart of the process, so it never finishes. A startup that hangs on a platform without a probe
+is the cost, and the connector logs every 20 seconds that it is still starting up.
+
+The limit on a shutdown is a SIGKILL, which no one can handle: the groups left would get no `OnShutdown`, and the last
+telemetry would be lost. The 24 seconds sit below Kubernetes' 30-second default `terminationGracePeriodSeconds`, leaving
+about 6 seconds for the runtime and orchestrator to finish.
+
+`RunInTest` allots 8 seconds for each, which is feasible because a test app runs in one process, by default on the
+short-circuit transport, with no cold-start work.
 
 ### Plane / deployment are app-level, hostname is service-level
 

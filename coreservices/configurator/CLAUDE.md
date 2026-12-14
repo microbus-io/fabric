@@ -140,9 +140,9 @@ answers each fetch. It does not matter which replica syncs, since one that holds
 own, and replicas that agree send nothing further.
 
 A sync waits for its peers for `syncTimeout` at most, and logs those that do not answer. A peer that is killed after it
-acknowledged the sync never answers, and without a limit of its own the sync would spend the whole budget of the startup
-or of an operator's `Refresh`, and fail it. A repository of 10,000 values of 2,000 bytes synced among 6
-replicas over a local NATS in 0.3 seconds.
+acknowledged the sync never answers, and without a limit of its own the sync would hold up the startup for the default
+time budget of a request, or spend that of an operator's `Refresh` and fail it. A repository of 10,000 values of 2,000
+bytes synced among 6 replicas over a local NATS in 0.3 seconds.
 
 The timestamp orders loads, not configurations. It assumes replica clocks are loosely synchronized and that the
 replica that loaded last holds the newest file. A replica whose clock runs fast, or one that restarts late with a

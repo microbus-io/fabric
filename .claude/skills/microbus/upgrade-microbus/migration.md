@@ -120,7 +120,7 @@ A match that is not a `workflow.FlowOptions` is unrelated: leave it. At each oth
 Most need no edit, but they can change what a project sees at runtime. Two ask for an edit of the config files: the
 ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
 
-- **Startup is all or nothing.** When a microservice fails to start, or the startup budget runs out, the
+- **Startup is all or nothing.** When a microservice fails to start, or the startup's time runs out, the
   application's `Startup` (and so `Run` and `RunInTest`) shuts down the microservices it had started. A startup that
   finishes only after its deadline fails too, even if `OnStartup` returned no error. A test that expected the healthy
   microservices of a failed startup to keep running now finds them shut down.
@@ -154,7 +154,7 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
 - **A failed startup is not retried, and a microservice starts once.** The application no longer retries a
   microservice whose `Startup` failed: the startup fails, and `Run` returns, so the process exits and its platform,
   such as Kubernetes, starts it again. A microservice that starts before its NATS broker or the configurator is
-  reachable therefore fails, where it used to wait for them for up to the startup budget. A microservice that needs
+  reachable therefore fails, where it used to wait for them for up to 2 minutes. A microservice that needs
   another to be up before it starts goes in a later `Add` group. A microservice that has started, or failed to start,
   cannot start again: `Startup` after `Shutdown` returns an error, so a test that restarted a microservice in place
   creates a new one instead. `Shutdown` while a microservice is still starting up returns an error rather than
@@ -340,10 +340,13 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   `other`. A dashboard or an alert of the project that groups by them reads one series. Count tasks and workflows by
   `service` and `name` of `microbus_server_request_duration_seconds_count` instead, where `type` is `task` or
   `workflow`. If the project imported the Grafana dashboard `workflow-overview.json`, tell the user to import it again.
-- **SQL migrations run within the startup time budget.** The migrations of a SQL database, the foreman's own included,
-  stop when the budget runs out, which fails the startup. It is 2 minutes, unless the `MICROBUS_STARTUP_TIME_BUDGET`
-  environment variable says otherwise, such as `30m`. Tell the user to raise it for a deployment that brings a migration
-  which may take longer.
+- **A startup has no deadline by default.** It had 2 minutes. The `MICROBUS_STARTUP_TIME_BUDGET` environment variable
+  sets one, which now also stops the migrations of a SQL database, the foreman's own included. If the project sets it,
+  tell the user to raise or remove it for a deployment that brings a long migration. While a microservice starts up, it
+  logs `Still starting up` every 20 seconds.
+  A request that `OnStartup` makes on its `ctx` to another microservice now has the default time budget of 20 seconds,
+  where it had what remained of the 2 minutes. Look in each `OnStartup` for calls that can take longer, and give them a
+  `pub.Timeout`, as in `myserviceapi.NewClient(svc).WithOptions(pub.Timeout(time.Minute))`.
 - **A `time.Duration` metric is recorded in seconds.** The generated recorder of a `define.Metric` whose `Value` is
   `time.Duration(0)` used to record nanoseconds. If a `definition.go` of the project has one, check that its `Buckets`
   are in seconds, remove any conversion the code makes to compensate, and tell the user to adapt the dashboards and
@@ -1464,5 +1467,5 @@ The `Migrate` method of a `*sequel.DB` takes a context as its first argument. Fi
 grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Migrate\(' .
 ```
 
-In `OnStartup`, pass its `ctx`: `svc.db.Migrate(ctx, "myservice", migrations)`. The migration then stops when the startup
-time budget runs out, as step 3 tells the user. In a test, pass `t.Context()`.
+In `OnStartup`, pass its `ctx`: `svc.db.Migrate(ctx, "myservice", migrations)`. The migration then stops when the
+startup is cancelled or runs out of time, as step 3 tells the user. In a test, pass `t.Context()`.

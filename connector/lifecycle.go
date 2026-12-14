@@ -256,9 +256,11 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 	c.onStartupCalled = true
 	if c.onStartup != nil {
 		stopWatch := c.logOverdue(ctx, "OnStartup")
+		stopProgress := c.logStillStarting(ctx, 20*time.Second)
 		err = errors.CatchPanic(func() error {
 			return c.onStartup(ctx)
 		})
+		stopProgress()
 		stopWatch()
 		if err != nil {
 			return errors.Trace(err)
@@ -487,6 +489,30 @@ func (c *Connector) logOverdue(ctx context.Context, callback string) (stop func(
 				"callback", callback,
 				"error", ctx.Err(),
 			)
+		}
+	}()
+	return func() {
+		close(returned)
+	}
+}
+
+// logStillStarting logs at every interval that OnStartup is still running. The returned function stops it, and is
+// called once the callback returns.
+func (c *Connector) logStillStarting(ctx context.Context, interval time.Duration) (stop func()) {
+	returned := make(chan struct{})
+	startTime := time.Now()
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-returned:
+				return
+			case <-ticker.C:
+				c.LogInfo(ctx, "Still starting up",
+					"elapsed", time.Since(startTime).Round(time.Second),
+				)
+			}
 		}
 	}()
 	return func() {

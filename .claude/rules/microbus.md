@@ -323,8 +323,8 @@ refillers, model warmers, periodic reconcilers), launch raw goroutines from `OnS
 stays valid through `OnShutdown`; the framework cancels it only after `OnShutdown` returns. Track
 your goroutines with a `sync.WaitGroup` and drain them inside `OnShutdown` before returning, so
 in-flight work finishes cleanly before the lifetime ctx is cancelled. Don't capture `OnStartup`'s
-`ctx` argument for this: it's bounded by the startup time budget and will be cancelled out from
-under long-running goroutines.
+`ctx` argument for this: it's cancelled once the startup ends, out from under long-running
+goroutines.
 
 Shutdown takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions to
 complete, and cancels those that do not, together with its tickers and the goroutines launched with `svc.Go`, before
@@ -333,9 +333,12 @@ one waiting on a call to another microservice, can still be running when `OnShut
 resources in a way that a late request fails on cleanly. Manual subscriptions take requests through `OnShutdown` until
 the microservice takes them off.
 
-Return from `OnStartup` and `OnShutdown` by the deadline on their `ctx`. The framework waits for
-both to return, so a callback that ignores its `ctx` holds up the whole application's startup or
-shutdown, and the shutdown steps after `OnShutdown` get only what remains of the budget.
+Return from `OnStartup` and `OnShutdown` when their `ctx` ends. The framework waits for both to
+return, so a callback that ignores its `ctx` holds up the whole application's startup or shutdown,
+and the shutdown steps after `OnShutdown` get only what remains of the budget. A shutdown has a
+deadline of 24 seconds by default. A startup has none, unless `MICROBUS_STARTUP_TIME_BUDGET` sets
+one, and its `ctx` ends when the process is told to stop. A request made on a `ctx` without a deadline
+has the default time budget of 20 seconds: give a longer one with the `pub.Timeout` option.
 
 ### Making HTTP Web Requests
 

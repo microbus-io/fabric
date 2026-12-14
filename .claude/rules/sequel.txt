@@ -86,11 +86,10 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
   the sequel Grafana dashboard stays empty.
 - **`OpenSingleton`** returns one shared `*sequel.DB` per data source name within the process, sizing its connection
   pool to the number of openers, which suits several microservices of one app that use the same database.
-- **Migrations run within the startup time budget**, since `Migrate` stops when the `ctx` of `OnStartup` ends. The
-  startup then fails, and the next one runs the migration again. The budget covers the whole application and is 2
-  minutes by default. For a deployment that brings a longer migration, such as a new index on a large table, set the
-  `MICROBUS_STARTUP_TIME_BUDGET` environment variable to a duration that outlasts it, and allow the same in the startup
-  probe.
+- **Migrations stop when the `ctx` of `OnStartup` ends.** The startup then fails, and the next one runs the migration
+  again. It ends when the process is told to stop, such as by a startup probe that gave up, or when the
+  `MICROBUS_STARTUP_TIME_BUDGET` environment variable, if set, runs out. For a deployment that brings a long migration,
+  such as a new index on a large table, allow for it in both.
 - **The migration sequence name** records which migrations have run on a database. Changing it makes sequel run them
   all again.
 

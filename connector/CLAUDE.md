@@ -249,6 +249,10 @@ to callbacks that ignore their context: one that honors it returns well within i
 reached after the shutdown budget is spent, which begin with a context that is already done, and the callbacks of a
 startup that a signal cancelled.
 
+A startup may have no deadline at all, so while `OnStartup` runs, the connector also logs every 20 seconds that it is
+still starting up (`logStillStarting`), with the time elapsed. It is logged as info: a long migration or a model that
+takes minutes to load is not a fault.
+
 ### Plane is a NATS-level isolation prefix
 
 The plane prefixes every NATS subject this connector subscribes to or publishes on, allowing multiple Microbus apps to

@@ -258,9 +258,9 @@ in practice the generated workflow endpoints yield the 503.
 steps come up for dispatch, so the flow is still open when the call returns. The endpoints do not wait for the close: a
 caller that needs it calls `Await`, which treats an interrupted flow on its way down as not stopped.
 
-**`Startup`'s context bounds the engine's schema migrations.** `OnStartup` passes its own, so a release whose migrations
-outlast the startup budget fails to start until `MICROBUS_STARTUP_TIME_BUDGET` is raised. A context without the deadline
-would hold up the application past the budget that its platform allows for.
+**`Startup`'s context bounds the engine's schema migrations.** `OnStartup` passes its own, so that a signal during the
+startup stops a migration. The context has a deadline only if `MICROBUS_STARTUP_TIME_BUDGET` sets one, and a release
+whose migrations outlast it fails to start until it is raised.
 
 **Both carrier directions are trimmed.** `ExecuteTask` sends `workflow.RequestCarrier(flow)` and reads the reply
 through `workflow.ResultCarrier(flow)`, then calls `workflow.ValidateResult`, which fails a step whose task armed
