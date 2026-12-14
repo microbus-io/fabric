@@ -118,3 +118,8 @@ that: a child or a step can complete while its root still runs or waits on an in
 step page read the root's status (`rootStatus`, through `Summary` and the summary's `RootFlowKey`). The step page
 learns its flow from the `flow` query argument the flow page puts on its link, since a step carries no flow key, and
 offers no Fork when it is opened without one.
+
+**A stop takes effect after the request returns.** `Cancel` and `Terminate` only record the request, so the page that
+answers the click still shows an open flow. It reads `Terminating` and `Cancelling` off the outcome to hide the actions
+that no longer apply and to show that a stop is under way. The flow's fingerprint changes when either does and again
+when the flow closes, so the polling page picks up the rest, Fork included.

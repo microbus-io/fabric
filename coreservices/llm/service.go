@@ -335,17 +335,15 @@ func (svc *Service) InitChat(ctx context.Context, flow *workflow.Flow, provider 
 /*
 CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
 results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
-and contributes the folded tool results and the new turn to items, whose append reducer adds them to the
-conversation.
+and writes the conversation back to items with the folded tool results and the new turn at its end.
 */
 func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider string, model string, items []llmapi.Item, toolResults []llmapi.ToolResult) (itemsOut []llmapi.Item, pendingToolCalls []llmapi.ToolCall, turnUsage llmapi.Usage, err error) { // MARKER: CallLLM
 	// Fold the prior round's tool results (appended into toolResults by the fan-in reducer) into the
 	// conversation. On the first call (FirstLLM) there are none.
-	var added []llmapi.Item
+	convo := slices.Clip(items)
 	for _, tr := range toolResults {
-		added = append(added, tr.AsItem())
+		convo = append(convo, tr.AsItem())
 	}
-	convo := append(slices.Clip(items), added...)
 
 	// Read tool schemas
 	var tools []llmapi.Tool
@@ -386,9 +384,9 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 					return nil, nil, llmapi.Usage{}, errors.Trace(err)
 				}
 				if yield {
-					// Clean rewind: contribute nothing to `items`, and leave toolResults untouched so the
-					// re-dispatched call re-folds them
-					return nil, nil, llmapi.Usage{}, nil
+					// Clean rewind: leave `items` as they were, and toolResults untouched so the re-dispatched
+					// call re-folds them
+					return items, nil, llmapi.Usage{}, nil
 				}
 			}
 		}
@@ -405,12 +403,11 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 	}
 
 	// Commit: the fold is now permanent, so clear the reduced toolResults key (else the next round's
-	// fan-in would re-append this round's results and double-fold), and contribute the folded results
-	// and this turn to `items`.
+	// fan-in would fold onto this round's results), and write the whole conversation back to `items`
 	if len(toolResults) > 0 {
 		flow.Del("toolResults")
 	}
-	itemsOut = append(added, turnItems...)
+	itemsOut = append(convo, turnItems...)
 	return itemsOut, llmapi.PendingToolCalls(turnItems), turnUsage, nil
 }
 
@@ -548,9 +545,9 @@ func (svc *Service) ChatLoop(ctx context.Context) (graph *workflow.Graph, err er
 	graph.SetURL("ProcessResponse", llmapi.ProcessResponse.URL())
 	graph.SetURL("ExecuteTool", llmapi.ExecuteTool.URL())
 	graph.SetFanIn("NextLLM")
-	// Each forEach branch (ExecuteTool) contributes one tool_result, and the reducer concatenates them at
-	// the NextLLM fan-in. The next CallLLM folds the assembled toolResults into the conversation and clears
-	// the key. CallLLM contributes each turn's new items, and the reducer adds them to the conversation.
+	// Each forEach branch (ExecuteTool) gives one tool_result, and the reducer concatenates them at the
+	// NextLLM fan-in. The next CallLLM folds the assembled toolResults into the conversation and clears the
+	// key. No branch writes items: their reducer is for Continue, whose items are added to the conversation.
 	graph.SetReducer("toolResults", workflow.ReducerAppend)
 	graph.SetReducer("items", workflow.ReducerAppend)
 	graph.AddTransition("InitChat", "FirstLLM")

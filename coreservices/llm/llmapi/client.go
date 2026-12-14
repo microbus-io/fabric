@@ -295,7 +295,7 @@ func marshalTask(ctx context.Context, svc service.Publisher, opts []pub.Option, 
 		return errors.Trace(err)
 	}
 	state := flow.RawState()
-	err = state.Apply(workflow.ChangesOf(inState), nil)
+	err = state.Apply(workflow.ChangesOf(inState))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -322,7 +322,7 @@ func marshalTask(ctx context.Context, svc service.Publisher, opts []pub.Option, 
 		return errors.Trace(err)
 	}
 	// The result carries the task's changes, not its state, so apply them to the state that was sent
-	err = state.Apply(flow.RawChanges(), nil)
+	err = state.Apply(flow.RawChanges())
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -458,8 +458,7 @@ func (_c Executor) InitChat(ctx context.Context, provider string, model string, 
 
 // CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
 // results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
-// and contributes the folded tool results and the new turn to items, whose append reducer adds them to the
-// conversation.
+// and writes the conversation back to items with the folded tool results and the new turn at its end.
 func (_c Executor) CallLLM(ctx context.Context, provider string, model string, items []Item, toolResults []ToolResult) (itemsOut []Item, pendingToolCalls []ToolCall, turnUsage Usage, err error) { // MARKER: CallLLM
 	var _out CallLLMOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, CallLLM.Method, CallLLM.Route, CallLLMIn{Provider: provider, Model: model, Items: items, ToolResults: toolResults}, &_out, _c.inFlow, _c.outFlow)

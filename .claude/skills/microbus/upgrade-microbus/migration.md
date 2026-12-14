@@ -18,9 +18,9 @@ DEST   = v1.52.0
 `go vet` itself.*
 
 v1.52.0 is mostly stability fixes, which need no edit. It cannot be rolled out across a mix of versions. Tell the user
-to deploy it in this order: add the column that the foreman's existing databases need (10), then rebuild every
-microservice and restart them all together, since a rolling upgrade can serve inconsistent results until every replica
-runs v1.52.0 (3). It moves three framework packages under `internal/`, where a project can no longer import them:
+to deploy it in this order: let every open flow finish, stop every microservice, upgrade the foreman's existing
+databases (10), then start every microservice on v1.52.0 together, since a rolling upgrade can serve inconsistent
+results until every replica runs it (3). It moves three framework packages under `internal/`, where a project can no longer import them:
 `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
 `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`, and
 Phase 1's `genservice` rewrites it, so only hand-written code needs an edit (1). The foreman now ignores the `Baggage`
@@ -28,8 +28,8 @@ of the flow options passed to `Create` and `Run` (2). A few other changes can al
 The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat` rejects tool URLs
 with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant, and requires a
 metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and `genservice` checks a
-few more things, each with the fix in its message (8). Dwarf v0.17.0 makes `flow.Retry` return an error with its `yield`
-(9), and needs a column added to the foreman's existing databases (10). `Application.AddAndStartup` is removed (11), and
+few more things, each with the fix in its message (8). The workflow engine moves to Dwarf v0.19.0: `flow.Retry` returns an
+error with its `yield` (9), and the foreman's existing databases need an upgrade (10). `Application.AddAndStartup` is removed (11), and
 so are the distributed cache's `SetOffloadDuration` and `OffloadDuration`, and its `ConsistencyCheck` and `Replicate`
 options (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13). A web
 client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the default
@@ -50,7 +50,8 @@ files as the configurator does (29). A config file's `Name: ""` sets an empty va
 a validation rule may be prefixed with `optional` (30). A few smaller changes to the API need an edit where a project
 uses them (31), and an api package without a microservice beside it is no longer generated on its own (32). In tests, an
 `Executor` runs a workflow without a workflow runner (33). A microservice that the `import-openapi-microservice` skill
-generated passed the cookies of its callers to the remote API (34).
+generated passed the cookies of its callers to the remote API (34). A task's write to a state field with a reducer now
+replaces the field, where it was added to it (35). `Migrate` of a SQL database takes a context (36).
 
 ### Before Step 1: Check for Uncommitted Changes
 
@@ -324,6 +325,25 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   `"abc"` in the state for an `int` input, now fails with a `400`, which fails the flow or takes the task's `onError`
   transition. It used to run with a zero value for that input. The mock of a workflow does the same. Fix the caller or
   the task that writes the field with another type.
+- **`Cancel` and `Terminate` return before the flow stops.** Both now only record the request, and the flow stops on its
+  own shortly after. Code that reads a flow's status right after `Terminate` and expects `terminated` calls `Await` for
+  it first. A terminated flow no longer has a final state: its outcome's `State` is empty, and what its steps wrote is
+  in its `History`. `Cancel` now lets a task that is running finish and keep its result, and the step after it receives
+  the cancellation on its `onError` transition, so a flow whose last step is running completes. It also wakes a step
+  that is sleeping or interrupted to receive the cancellation, where an interrupted flow used to stay so until resumed.
+- **A fork holds only what re-running its step needs.** Its `History` starts at the forked step. Code that reads an
+  earlier step from the fork reads it from the original flow.
+- **Workflows have new limits.** Subgraphs nest at most 64 levels below the root flow, past which `flow.Subgraph` returns a
+  `508`. A fan-out spreads to at most 1,000,000 branches, past which its step fails with a `413`.
+- **The foreman's `dwarf_*` metrics lost labels.** The flow counters carry no `workflow` label, and
+  `dwarf_steps_executed` and `dwarf_steps_write_failed` carry no `task_name`. A `priority` above 5 is recorded as
+  `other`. A dashboard or an alert of the project that groups by them reads one series. Count tasks and workflows by
+  `service` and `name` of `microbus_server_request_duration_seconds_count` instead, where `type` is `task` or
+  `workflow`. If the project imported the Grafana dashboard `workflow-overview.json`, tell the user to import it again.
+- **SQL migrations run within the startup time budget.** The migrations of a SQL database, the foreman's own included,
+  stop when the budget runs out, which fails the startup. It is 2 minutes, unless the `MICROBUS_STARTUP_TIME_BUDGET`
+  environment variable says otherwise, such as `30m`. Tell the user to raise it for a deployment that brings a migration
+  which may take longer.
 - **A `time.Duration` metric is recorded in seconds.** The generated recorder of a `define.Metric` whose `Value` is
   `time.Duration(0)` used to record nanoseconds. If a `definition.go` of the project has one, check that its `Buckets`
   are in seconds, remove any conversion the code makes to compensate, and tell the user to adapt the dashboards and
@@ -632,32 +652,33 @@ holds the failure being retried, `yield, err :=` declares a new `err`, so the ou
 after the block. A statement call with an unlimited horizon, such as `flow.Retry(0, 1.0, 0, 0)`, becomes
 `_, err = flow.Retry(0, 1.0, 0, 0)` followed by the error check.
 
-### 10. Tell the User About the Foreman's Database Column
+### 10. Tell the User How to Upgrade the Foreman's Databases
 
-The foreman embeds Dwarf v0.17.0, which reads a new `deferrals` column of the steps tables. A database it creates has
-the column. An existing one needs it added to `dwarf_steps` and to every archive day's `dwarf_steps_archive_<n>`
-before the upgraded foreman runs against it, for example in PostgreSQL:
+The foreman embeds Dwarf v0.19.0, up from v0.16.0. A database it creates is ready. An existing one needs the statements
+in the "Breaking" section of each of these release notes, in this order, for its live tables and for those of every
+archive day:
 
-```sql
-ALTER TABLE dwarf_steps ADD COLUMN deferrals INT NOT NULL DEFAULT 0;
-ALTER TABLE dwarf_steps_archive_<n> ADD COLUMN deferrals INT NOT NULL DEFAULT 0; -- each archive day <n>
-```
+1. https://github.com/microbus-io/dwarf/releases/tag/v0.17.0 adds the `deferrals` column.
+2. https://github.com/microbus-io/dwarf/releases/tag/v0.18.0 renames it, adds columns, and converts the payload columns.
+3. https://github.com/microbus-io/dwarf/releases/tag/v0.19.0 renames, adds and replaces columns and indexes.
 
-The statements for MySQL and MariaDB, SQL Server and SQLite, and the rules for a rolling upgrade (add the column
-first, then roll out; an archive day created by an older replica during the rollout needs the statement again), are
-in the "Breaking" section of Dwarf's v0.17.0 release notes, https://github.com/microbus-io/dwarf/releases/tag/v0.17.0.
+The foreman of v1.51.0 cannot run against an upgraded database, nor that of v1.52.0 against an old one. A flow left open
+across the upgrade can lose what its tasks wrote, since a write to a field with a reducer means something else now (35).
+So the order is: stop creating flows, let the open ones finish or terminate them, stop every microservice, run the
+statements on every shard, and start every microservice on v1.52.0. Converting the payload columns rewrites the tables,
+which takes a while on a large database.
 
 This is not a source edit, so do not run it. Find the project's foreman databases and tell the user what each needs:
 
 - **LAB and PROD** take theirs from the foreman's `Shards` config, a secret, usually in `config.local.yaml` or the
-  deployment's own configuration. Name the shards you find and give the statements for their engine.
+  deployment's own configuration. Name the shards you find and their database engine, for which the release notes have
+  the statements. Offer the alternative: a new, empty database for each shard needs no statements, at the cost of the
+  history of past flows. Recommend a backup, and a trial on a copy, before the statements run on a database whose
+  history matters.
 - **LOCAL** without `Shards` uses the SQLite file `shard_1.local.sqlite` in the working directory of the process that
-  runs `foreman.core`, typically the project root or `main/`. If one exists, tell the user it needs the column, or can
-  be deleted to start empty, at the cost of the local flows it holds.
-- **TESTING** uses throwaway in-memory databases, and needs nothing.
-
-Also tell the user to upgrade every foreman replica before deploying a microservice whose task calls `flow.Defer`: a
-foreman on an earlier release takes a deferred step as finished.
+  runs `foreman.core`, typically the project root or `main/`. If one exists, tell the user to delete it, along with its
+  `-wal` and `-shm` files, unless the local flows it holds matter.
+- **TESTING** uses throwaway databases, and needs nothing.
 
 ### 11. Replace `AddAndStartup` With `Add` and `Startup` (Grep-Guided)
 
@@ -1386,3 +1407,62 @@ var forwardedHeaders = []string{
 Add to the list the header parameters of the web endpoints in the microservice's `openapispecs.json`. If a caller sets
 another header on purpose for the remote API, ask the user whether to add it. Tell the user which remote APIs received
 the cookies and tokens of the application's users, so that they can decide whether to end those sessions.
+
+### 35. Write Whole Values to Reduced State Fields (Grep-Guided)
+
+A task's write to a state field now replaces the field, whatever reducer the graph sets for it. A reducer combines only
+the values that parallel branches hand their fan-in, and the additional state of `Continue`. Until now, a write to a field
+with a reducer was folded into the field at every step, so a task outside a fan-out wrote only what it added. That code
+still compiles, and now drops what the field held. Find the fields that have a reducer, and the uses of `Overwrite`,
+which is removed:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.SetReducer\(|\.Overwrite\(' .
+```
+
+If nothing prints, there is nothing to do. For each field, find every task of the graph that writes it: an output of that
+JSON name, with or without the `Out` suffix on its Go name, or a `flow.Set` or a typed setter such as `flow.SetInt`. Decide
+by where the task stands in the graph:
+
+- **Outside a fan-out, or past its fan-in**, write the whole value. Read the field, as an input of the task or with
+  `flow.Get`, add to it, and write it back:
+
+  ```go
+  // Before: the reducer appended the reply
+  return []llmapi.Item{reply}, nil
+  // After
+  return append(items, reply), nil
+  ```
+
+  On a path that changes nothing, such as the `yield` path of `flow.Interrupt`, `flow.Subgraph` or `flow.Retry`, return
+  the input unchanged. A nil used to add nothing, and now deletes the field.
+- **In a branch of a fan-out**, keep writing only the branch's own value. If the branch has several steps that write the
+  field, only the last value reaches the fan-in: have each step after the first read the field, add to it and write it
+  back.
+- **A node used in both positions** needs a task for each, or a check of which one it is in.
+
+Then, at each `Overwrite`, replace `flow.Overwrite(name, value)` with `flow.Set(name, value)`. A `Del` of a field with a
+reducer inside a branch no longer fails the step: it withdraws the branch's value.
+
+A read-modify-write made before `flow.Interrupt` or `flow.Subgraph` in the same task is made twice, since the task runs
+from the top again. Move it after the call returns with `yield` false.
+
+A field whose reducer served only tasks outside a fan-out needs no reducer any more, unless the flow is continued with
+`Continue`, which still adds to it. Remove the `SetReducer` of such a field only if nothing calls `Continue` for the
+workflow.
+
+`workflow.StatusCreated` is removed, since no flow or step is in that status. Drop it from a `switch` or a comparison.
+
+The compiler reports only `Overwrite` and `StatusCreated`. List for the user each workflow that has a reducer, and what you
+changed in it, and ask for a test of it that checks the whole value of the field, not only its last element.
+
+### 36. Pass a Context to `Migrate` (Grep-Guided)
+
+The `Migrate` method of a `*sequel.DB` takes a context as its first argument. Find each call:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Migrate\(' .
+```
+
+In `OnStartup`, pass its `ctx`: `svc.db.Migrate(ctx, "myservice", migrations)`. The migration then stops when the startup
+time budget runs out, as step 3 tells the user. In a test, pass `t.Context()`.

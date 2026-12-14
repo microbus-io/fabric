@@ -25,7 +25,7 @@ func (svc *Service) VerifyCredit(ctx context.Context, flow *workflow.Flow, credi
 }
 ```
 
-A task's input and output arguments are a **declaration of the state variables it uses**: an input argument names a state var the task reads, and an output argument names a state var the task writes back. Input arguments are matched by name to fields in the flow's state; output arguments are written back to the state under their name (through the marshaler, and through the graph's reducer for that key if one is set, exactly as an equivalent `flow.Set` would be). **Any value a task returns without an error is applied to the state** - through the field's reducer, or the default `Replace` when it has none - on every successful return, including a park's `yield` path. A zero value is applied like any other: under `Replace` it replaces the field (nil deletes it), and under some reducers it just happens to change nothing (nil under any reducer, `0` under `Add`, `false` under `Or`). An error return applies nothing. Returned values are applied after the task body, so a returned value overwrites an earlier `flow.Set` of the same field simply by running later; do not both `flow.Set` a field and return it as an output - use one or the other. An output argument with an `Out` suffix (e.g. `creditScoreOut`) implements a read-modify-write pattern - it appears as both input and output. On a reduced field, the pair carries a contribution, not the new total (see Reducers below).
+A task's input and output arguments are a **declaration of the state variables it uses**: an input argument names a state var the task reads, and an output argument names a state var the task writes back. Input arguments are matched by name to fields in the flow's state; output arguments are written back to the state under their name, exactly as an equivalent `flow.Set` would be. **Any value a task returns without an error replaces the field in the state**, whatever reducer the field has, on every successful return, including a park's `yield` path. A zero value is applied like any other, and nil deletes the field. An error return applies nothing. Returned values are applied after the task body, so a returned value overwrites an earlier `flow.Set` of the same field simply by running later; do not both `flow.Set` a field and return it as an output - use one or the other. An output argument with an `Out` suffix (e.g. `creditScoreOut`) implements a read-modify-write pattern - it appears as both input and output. Inside a fan-out branch, do not use the pair on a field with a reducer (see Reducers below).
 
 **Reading a state var as an input never consumes it.** A state var stays in the flow's state after a task reads it; declaring it as an input just gives the task a typed view of it. The same var remains available to other tasks and to graph machinery - e.g. a task can take `pendingToolCalls` as an input while a `forEach` transition on the same node still iterates that state key. To actually remove a state var, a task must `flow.Del` it (or `flow.Clear` it); declaring it as an input does not.
 
@@ -80,15 +80,17 @@ Task URLs in the graph are obtained from the generated API package constants (e.
 
 ## Reducers
 
-**Reducers** control how writes to a state field combine. A write to a field with a reducer is a **contribution**, folded through the reducer at every hand-off: the next step, the fan-in, the final state and `Continue`. A read returns the combined value. Every field that needs anything other than last-write-wins must be wired explicitly with `graph.SetReducer(field, reducer)` at graph-build time. Fields without a registered reducer use `Replace` (last write wins). State field names carry no hidden semantics - name them naturally (e.g. `messages`, `total`, `tags`) and attach the reducer separately.
+**A write replaces the field**, wherever the task runs and whatever reducer the field has. A task that accumulates reads the field, adds to it and writes the whole value back: `flow.Set("messages", append(history, reply))`. The engine stores only the elements that such a write added to a list, so a growing history costs no more than its new items.
+
+**Reducers** combine the values that parallel branches give a field, at their fan-in, and the additional state of `Continue` with the state it continues. They do nothing anywhere else. Every field that branches write, and that needs anything other than last-write-wins, must be wired explicitly with `graph.SetReducer(field, reducer)` at graph-build time. Fields without a registered reducer use `Replace`: the last branch's write wins, in branch order. State field names carry no hidden semantics - name them naturally (e.g. `messages`, `total`, `tags`) and attach the reducer separately.
 
 ```go
-graph.SetReducer("messages", workflow.ReducerAppend)  // accumulate each write's elements
-graph.SetReducer("total",    workflow.ReducerAdd)     // sum numeric contributions
+graph.SetReducer("messages", workflow.ReducerAppend)  // concatenate the branches' lists
+graph.SetReducer("total",    workflow.ReducerAdd)     // sum the branches' numbers
 graph.SetReducer("seen",     workflow.ReducerUnion)   // dedupe across branches
 graph.SetReducer("approved", workflow.ReducerAnd)     // all branches must approve
 graph.SetReducer("flagged",  workflow.ReducerOr)      // any branch flags
-graph.SetReducer("notes",    workflow.ReducerConcat)  // join string contributions
+graph.SetReducer("notes",    workflow.ReducerConcat)  // join the branches' strings
 graph.SetReducer("attrs",    workflow.ReducerMerge)   // merge per-branch objects
 ```
 
@@ -105,20 +107,24 @@ The supported reducer values:
 - `workflow.ReducerOr` - logical OR of booleans
 - `workflow.ReducerConcat` - concatenate strings
 
-Reducers are strict on their input type: `Add`, `Min` and `Max` take numbers, `Merge` takes an object, `And` and `Or` take booleans, `Concat` takes strings, and `Append` and `Union` take either a list or a single element (`Union` deduplicates by value, objects included). A nil (JSON null) is the only value that contributes nothing under every reducer. A zero value is folded like any other: `0` changes nothing under `Add` but competes like any other number under `Min`, and `false` changes nothing under `Or` but makes `And` false.
+Reducers are strict on their input type: `Add`, `Min` and `Max` take numbers, `Merge` takes an object, `And` and `Or` take booleans, `Concat` takes strings, and `Append` and `Union` take either a list or a single element (`Union` deduplicates by value, objects included). A branch whose value is nil (JSON null), or that wrote no value, contributes nothing under any reducer. A zero value is folded like any other: `0` changes nothing under `Add` but competes like any other number under `Min`, and `false` changes nothing under `Or` but makes `And` false.
 
-**Empty-cohort behavior.** A `forEach` that spawns zero branches still fires the fan-in, which runs on the source task's own state with no branch contributions, so a reduced field keeps its incoming value (absent if nothing wrote it). There is no "vacuously true" `ReducerAnd`: if an empty cohort must count as approval, branch on the cohort size downstream rather than relying on the reducer.
+**Empty-cohort behavior.** A `forEach` that spawns zero branches still fires the fan-in, which runs on the source task's own state with no branch values, so a reduced field keeps its incoming value (absent if nothing wrote it). There is no "vacuously true" `ReducerAnd`: if an empty cohort must count as approval, branch on the cohort size downstream rather than relying on the reducer.
 
-**Order.** `Append` (arrays) and `Concat` (strings) combine a cohort's contributions in branch order - for a `forEach`, the order of the input array - not in the order the branches complete, so the result is deterministic.
+**Order.** `Append` (arrays) and `Concat` (strings) combine a cohort's values in branch order - for a `forEach`, the order of the input array - not in the order the branches complete, so the result is deterministic.
 
-**Contributions, not totals.** The result of a reduced field does not depend on the graph's shape, so the same rules apply in a straight line, in a fan-out branch and at a fan-in:
+**What a fan-in folds.** Each branch hands the fan-in the last value that it wrote to a field. A field that some branch gave a value is folded: first the value the branches were handed, then each branch's value. A field that no branch wrote keeps its value. So:
 
-- **Write your contribution, not the value you read.** With `messages` on `ReducerAppend`, `flow.Set("messages", []llmapi.Item{reply})` adds the reply. `flow.Set("messages", append(history, reply))` adds the whole history again. Likewise a `VerifyEmployment` task running once per employer with `graph.SetReducer("failures", workflow.ReducerAdd)` returns `failuresOut` of 0 or 1 (its own count), not the running total.
-- **`Overwrite` to trim or reset a reduced field.** `flow.Overwrite("messages", history[max(0, len(history)-20):])` keeps the last 20, and later writes in the same task add to the new value. `Overwrite` returns an error inside a fan-out branch, and a `Del` or `Clear` of a reduced field there fails the step: reset the field before the fan-out or after its fan-in.
-- **Contribute after `Interrupt` or `Subgraph`.** A step's runs compose: after a `Retry`, a `Defer`, a `Resume` of an `Interrupt`, or a `Subgraph` returning, the task runs from the top again and each run's contributions add to the earlier runs'. A contribution made before the park is made twice.
-- **A subgraph returns only what it adds.** Writing a child's result into a reduced field of the parent is a contribution like any other, so have the child return its new elements, not the history it was given.
+- **In a branch, write the branch's own value, not the value you read.** With `results` on `ReducerAppend`, `flow.Set("results", []Result{r})` adds one result at the fan-in. `flow.Set("results", append(results, r))` hands the fan-in everything that the branch was handed, so it is added once more for each branch. Likewise a `VerifyEmployment` task running once per employer with `graph.SetReducer("failures", workflow.ReducerAdd)` returns `failures` of 0 or 1 (its own count), not the running total.
+- **A branch of several steps hands over its last value only.** To accumulate along a branch, its first step writes its own value alone, and each later step reads the field, which now holds the branch's value, adds to it and writes it back.
+- **`Del`, or a `Set` of nil, in a branch withdraws the branch's value** of a field with a reducer. The fan-in folds the other branches' values.
+- **Clear a field before it collects again.** A loop that returns to the same fan-out folds onto what the last round left. `flow.Del` the field in a task after the fan-in, once its value was used.
 
-**`Out` pairs on a reduced field.** The `items` in, `itemsOut` out pair invites read-modify-write, which is wrong on a reduced field. Return only the contribution: `itemsOut = append(items, reply)` adds the history again, and so does a pass-through branch such as `if nothingToDo { return items }`. On a path that should add nothing, including the `yield` path of a park, return a value that changes nothing under the field's reducer, such as nil for a list. On a field with no reducer the pair stays a plain read-modify-write, and a park's `yield` path returns the input unchanged so the park does not overwrite it.
+**Outside a branch, write the whole value.** `flow.Set("messages", []llmapi.Item{reply})` replaces the conversation with the reply, even with `ReducerAppend` on `messages`. To trim or reset a field, write what it should hold: `flow.Set("messages", history[max(0, len(history)-20):])` keeps the last 20.
+
+**`Out` pairs.** The `items` in, `itemsOut` out pair is a read-modify-write: return the whole new value, as in `itemsOut = append(items, reply)`. On a path that should change nothing, including the `yield` path of a park or of a `flow.Retry`, return the input unchanged: a nil there deletes the field. In a fan-out branch, give a field with a reducer as a plain output instead, holding only the branch's own value.
+
+**Accumulate after `Interrupt` or `Subgraph`.** A park keeps what the task wrote before it, and the task then runs from the top again and reads it. A read-modify-write made before the park is made twice.
 
 ## Fan-Out and Fan-In
 
@@ -156,7 +162,10 @@ the foreman then creates the fan-in step directly, so the flow still continues p
 
 State fields produced by the parallel branches are merged at the fan-in node by reducers (see Reducers above). Attach
 the appropriate reducer at graph-build time with `graph.SetReducer(field, reducer)`. Each branch writes only its own
-contribution, never the accumulated value.
+value, never the accumulated one.
+
+A fan-out spreads to at most 1,000,000 branches, counted over all the transitions its task takes. A wider one fails the
+step with a 413. Nest it instead: a `forEach` over chunks of the array, each fanning out over its own chunk.
 
 ### `forEach` Branch State
 
@@ -171,15 +180,13 @@ For `AddTransitionForEach("Split", "Worker", "items", "item")` the branch sees `
 A task argument by that name (e.g. `func Worker(... item string, itemIndex int, itemCount int)`) is auto-populated
 from state like any other. These fields are present only for `forEach` fan-out, not static fan-out.
 
-`<as>`, `<as>Index`, and `<as>Count` are **dropped from the merged state at fan-in**. They are per-element bookkeeping with no meaning past the cohort, so the foreman
-deletes them after merging the cohort's contributions. A workflow that needs the element value past the fan-in
-must forward it under a different key in the branch (e.g. `flow.SetString("chosenItem", item)`); the `as` alias
-itself is gone downstream of the fan-in.
+`<as>`, `<as>Index`, and `<as>Count` **do not leave the fan-out**. They are per-element bookkeeping with no meaning past
+the cohort, so past the fan-in each holds what it held before the fan-out, or nothing. A workflow that needs the element
+value past the fan-in must forward it under a different key in the branch (e.g. `flow.SetString("chosenItem", item)`).
 
 To suppress the source array past the fan-in (useful when it is very large and only the per-element transformation
-matters downstream), have the branch call `flow.Set("<forEach>", nil)` in its task body. That writes the new value
-into the branch's `changes`, the replace reducer folds it over the spawn-step base at fan-in, and the field is
-absent (or whatever the branch wrote) past the join.
+matters downstream), have the branch call `flow.Set("<forEach>", nil)` in its task body. The array
+has no reducer, so the fan-in takes the last branch's write, and the field is absent past the join.
 
 To reuse one task at two graph positions across a fan-in boundary (for example, fan in and then loop back), register
 the same task URL under two distinct names with `SetURL`; each name is a separate node with its own lineage scope. See
@@ -300,7 +307,7 @@ if yield {
 | **Re-entry signal** | `yield=false`, the Resume payload in `&resume` | `yield=false`, the child's final state in `&out` (success) or its failure as `err` |
 | **Failure mode** | No child to fail; `err` only for a payload that does not marshal, resume data that does not unmarshal into `&resume`, or a second park in the step | A failed child, or one that could not start, delivered to parent as `err`; parent decides retry/route/propagate |
 
-**A child that cannot start comes back as `err`, like a failed one.** When no microservice answers the workflow's URL the error is a 503, a graph that does not exist is a 404, and an invalid graph is a 400; no child flow is created. Returning `err` takes the task's `onError` transition, or fails the step. To wait out a 503, arm `flow.Retry`: the next run's `Subgraph` call starts the child again. Either way the task runs again from the top, so code before its `Subgraph` call runs a second time.
+**A child that cannot start comes back as `err`, like a failed one.** When no microservice answers the workflow's URL the error is a 503, a graph that does not exist is a 404, an invalid graph is a 400, a graph that did not load within what was left of the task's time budget is a 408, and a subgraph more than 64 levels below the root flow is a 508; no child flow is created. Returning `err` takes the task's `onError` transition, or fails the step. To wait out a 503, arm `flow.Retry`: the next run's `Subgraph` call starts the child again. Either way the task runs again from the top, so code before its `Subgraph` call runs a second time.
 
 **Use the parker's `yield` bool to decide whether to continue.** Return when `yield` is true. After checking the
 error, the remaining code can use the resolved result. Do not add a state flag to detect re-entry; `yield` already
@@ -323,9 +330,9 @@ Keep fields the body sets with `flow.Set*` out of the task's outputs to avoid ov
 
 **Interrupts propagate up through the subgraph chain to the root flow.** A child subgraph can call `flow.Interrupt`; the foreman walks the surgraph chain up to the root, the external awaiter of the root flow sees the interrupt with the child's payload, and `Resume` propagates back down to the leaf. The parent's calling step stays parked across the whole interrupt/resume cycle; the parent task does **not** re-run for it, only when the child completes or fails.
 
-**Cancellation cascades the whole tree.** Cancelling a child cancels its parents. There is no "recover from a bad child" via cancel-of-child; that need is served by the failure-as-`err` path (child timeout surfaces as `err` with 408, parent does `flow.Retry`, an `OnError` route, or propagates).
+**Cancellation covers the whole tree.** `Cancel` takes the root flow's key and covers every subgraph beneath it: the task that asks for a subgraph after the `Cancel`, or that waits on one, runs once more and its `onError` receives the cancellation. There is no "recover from a bad child" via cancel-of-child; that need is served by the failure-as-`err` path (child timeout surfaces as `err` with 408, parent does `flow.Retry`, an `OnError` route, or propagates).
 
-**Single control signal per dispatch.** A task must set at most one of `Goto`, `Retry`, `Defer`, `Interrupt`, or `Subgraph`. Setting multiple fails the step.
+**Single control signal per dispatch.** A task must set at most one of `Goto`, `Retry`, `Interrupt`, or `Subgraph`. Setting multiple fails the step.
 
 ### State Transformation Around a Subgraph
 
@@ -408,7 +415,7 @@ task's outputs. The two fields are the `ChatLoop` output contract:
 
 - `items []llmapi.Item` - the full conversation in turn order: the original system/user prompt, every
   assistant turn (reasoning, message and tool_call items), every tool result, and the final assistant reply
-  that ended the loop. `items` is `Append`-reduced inside the subgraph; the parent receives the whole value.
+  that ended the loop.
 - `usage llmapi.Usage` - aggregated token usage across every turn (input, output, cache-read,
   cache-write tokens, plus the resolved model and turn count).
 
@@ -466,10 +473,10 @@ Each tool is named after its operation name and a hash of its method and URL (e.
 
 ### Notes
 
-- **The `items` boundary field.** `ChatLoop` returns the whole conversation, not just what it added. The parent
-  normally gives `items` no reducer, so the run task's write replaces it, which is correct. If the parent does
-  wire `items` to `ReducerAppend` and passed its history in, the run task must contribute only the new items
-  (those past the prompt it sent), or the history is added twice.
+- **The `items` boundary field.** `ChatLoop` returns the whole conversation, not just what it added. The run task's
+  write replaces the parent's `items`, which is correct. If the run task is in a fan-out branch and the parent wires
+  `items` to `ReducerAppend`, it must write only the new items (those past the prompt it sent), or the fan-in adds the
+  history again.
 - **Mocking.** Mock the underlying provider's `Turn` (`claudellm.NewMock().MockTurn(handler)`,
   etc.) rather than mocking `ChatLoop` itself - the loop logic, tool dispatch, and usage
   aggregation stay real, and the test exercises the same code path as production.
@@ -497,7 +504,7 @@ flow.Set("conversation", messages)
 
 `flow.Snapshot()` returns a `workflow.State`, a decoded copy of the state that is unaffected by the subsequent `Clear`, so the read side of the rename is safe to do in either order. A plain "keep only these" is the same shape without the rename, or just `flow.Del` of the fields that should go.
 
-Both record JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail. A dropped field is removed from the state, reduced or not: `Del` is `Overwrite` with nil, which replaces a reduced field rather than contributing to it. Inside a fan-out branch a `Del` or `Clear` of a reduced field fails the step, so drop reduced fields before the fan-out or after its fan-in. None of these methods are restricted to boundaries - call them mid-flow whenever a field has served its purpose.
+Both record JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail. A dropped field is removed from the state, whatever its reducer. Inside a fan-out branch, dropping a field with a reducer only withdraws the branch's own value from the fan-in, so drop such a field before the fan-out or after its fan-in. None of these methods are restricted to boundaries - call them mid-flow whenever a field has served its purpose.
 
 **Prefer `Switch` > `When` > `Goto` for branching.** `AddTransitionSwitch` (first-match-wins, validator-enforced mutual exclusivity, no `SetFanIn` needed) is the right tool for any routing where exactly one branch should run. Drop to `AddTransitionWhen` only when you genuinely want parallel branches firing under independent predicates - `When` is fan-out, not routing, and two `When` predicates intended to be mutually exclusive should be a `Switch` instead. Reserve `AddTransitionGoto` for runtime loops the task body must decide (fan-in looping back, "ask for more info then retry"). See [Switch Transitions](#switch-transitions) for the full rationale and validation rules.
 
@@ -518,7 +525,7 @@ Pure computation can simply recompute its output.
 
 Each task step has an execution time budget enforced by the foreman as an HTTP call timeout. The foreman's `TimeBudget` config is the hard ceiling applied to every task dispatch: it defaults to `2m`, and its validation rejects anything outside `1s`-`15m`. A task endpoint declares its own, shorter budget on its subscription with the framework option `sub.TimeBudget(duration)`; the connector then shortens that task handler's context deadline to the smaller of the caller-provided budget and the declared one, so the task is cancelled at its declared bound. The budget is a property of the task endpoint, not of the workflow graph - the graph carries no timing.
 
-If a task exceeds its budget, the foreman cancels the HTTP call, and once the step's lease expires the engine recovers the step and runs it again. A task that intrinsically needs more than 15 minutes to finish must not block the worker - instead, use one of the two patterns below to free the worker between work and completion.
+If a task exceeds its budget, the call to it ends with a `408`, which takes the task's `onError` transition or fails the step. If the foreman replica running a step crashes, another runs the step again, about two minutes later. A task that intrinsically needs more than 15 minutes to finish must not block the worker - instead, use one of the two patterns below to free the worker between work and completion.
 
 ### Pattern 1: Interrupt and External Resume
 
@@ -578,7 +585,9 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
 
 `flow.Retry(initialDelay, delayMultiplier, maxIntervalDelay, giveUpAfter)` is bounded by **the total of its backoff delays, not a count and not the time since the step was created**: it returns `yield` true while the delays it has asked for, the next one included, add up to at most `giveUpAfter`, and false once they would exceed it, when the task returns its own error. It arms nothing and returns an error, which the task returns as it is, when the step runs after its flow was cancelled (an error `workflow.IsCancelled` recognizes) or for an invalid argument (a `400`). Time the step spends queued, running or sleeping does not count, so a task that wants its run time bounded keeps its own budget. A zero `initialDelay` never reaches the bound, so bound immediate retries by `flow.Attempt()`. The delay before attempt N is `min(initialDelay * delayMultiplier^N, maxIntervalDelay)`: a zero `initialDelay` retries immediately, a `delayMultiplier` of 1.0 gives a fixed interval, and a zero `maxIntervalDelay` leaves it uncapped. Pass `giveUpAfter <= 0` for no horizon, and to bound by count instead, pass `0` and gate on `flow.Attempt()`. `Retry` carries no condition of its own, so the task writes the retryable predicate in the surrounding `if`; timeout-only retry calls it only when `errors.StatusCode(err) == http.StatusRequestTimeout`, since both foreman-side and handler-side timeouts surface as 408.
 
-`flow.Defer` takes `Retry`'s arguments and returns its results, but runs the step again as it stands: the next run's `Interrupt` returns the same resume data, its `Subgraph` the same child's result (an error included), and `flow.Attempt()` stays as it was. It exists mainly for the engine's host, to wait for a task microservice it cannot reach, and a task rarely needs it. One that does is a step that cannot go on yet although nothing failed, such as a rate limit met after a human answered its `Interrupt`, where a `Retry` would ask again. A task that calls `Defer` needs a foreman on Microbus v1.52.0 or later: deploy the foreman first, since an earlier one takes a deferred step as finished.
+**A step is what `Retry` repeats.** The next run starts over: its `Interrupt` asks the human again, and its `Subgraph` runs a new child. So a task that must keep an answer does only the asking, and the work that may need retrying, such as a call that can be rate-limited, goes in the next step, which reads the answer from the state.
+
+`flow.Redeliver` is not for tasks. The foreman uses it to send a step again when no microservice answered for its task, and a task that calls it fails its step.
 
 A separate "kick off the job" task should run before the polling task in the graph, writing `jobID` into state for the poller to read. The two patterns can be combined: trigger work in one task, then either interrupt-and-resume or poll in a downstream task to await completion.
 
@@ -616,13 +625,15 @@ outcome, err = foremanapi.NewClient(svc).Await(ctx, flowID)
 // Inspect a running flow
 outcome, err := foremanapi.NewClient(svc).Snapshot(ctx, flowID)
 
-// Cancel a flow gracefully: each in-progress step finishes, then receives the cancellation on its onError
-// transition (workflow.IsCancelled tells it apart from a real failure). An interrupted flow stays interrupted.
-// The reason is surfaced as outcome.CancelReason.
+// Cancel a flow gracefully. A task already running finishes, and every step that would start after the call receives
+// the cancellation on its onError transition instead (workflow.IsCancelled tells it apart from a real failure). A step
+// that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.
+// Cancel returns before the flow stops, which Await tells. The reason is surfaced as outcome.CancelReason.
 err = foremanapi.NewClient(svc).Cancel(ctx, flowID, "user requested")
 
-// Terminate a running or interrupted flow and its subgraphs outright, abandoning in-flight work.
-// The reason is surfaced as outcome.TerminateReason.
+// Terminate a running or interrupted flow and its subgraphs outright, with no onError transition. It returns before
+// the flow stops, which Await tells: until then the flow is open, and its outcome reports Terminating. A terminated
+// flow has no final state. The reason is surfaced as outcome.TerminateReason.
 err = foremanapi.NewClient(svc).Terminate(ctx, flowID, "superseded")
 
 // Resume an interrupted flow with new data
@@ -706,8 +717,9 @@ reliably regardless of who is (or isn't) waiting: a push notification, a downstr
 outcome, err := foremanapi.NewClient(svc).Await(ctx, flowKey)
 ```
 
-`Await` blocks until the flow stops (`completed`/`failed`/`cancelled`/`interrupted`) and returns the
-`*workflow.FlowOutcome`. It wakes on a status-change signal, not polling.
+`Await` blocks until the flow stops (`completed`/`failed`/`cancelled`/`terminated`/`interrupted`) and returns the
+`*workflow.FlowOutcome`. It wakes on a status-change signal, not polling. An interrupted flow that is being cancelled
+or terminated has not stopped yet: `outcome.Stopped()` is false, and `Await` waits on.
 
 Good for a request/response caller that holds the flowKey and can wait, tests, and short flows. Its limits are
 inherent to bridging an open-ended flow to a synchronous caller:
@@ -757,7 +769,7 @@ about to wait, so it (or a step just ahead of it) reports "pending" first.
 ## Debugging Workflows
 
 - `foremanapi.NewClient(svc).History(ctx, flowID)` - step-by-step execution trace with state snapshots and nested subgraph history
-- `foremanapi.NewClient(svc).Fork(ctx, stepKey, stateOverrides)` - clone a terminal flow's prefix up to the chosen step into a new self-contained flow and re-run from there with modified state, inheriting the origin's scheduling/baggage. The original flow is immutable; Fork never mutates it. A terminal flow is recovered only by forking, not by an in-place restart.
+- `foremanapi.NewClient(svc).Fork(ctx, stepKey, stateOverrides)` - re-run a closed flow from the chosen step, with modified state, as a new self-contained flow that inherits the origin's scheduling/baggage. The fork copies only what re-running the step needs, so its `History` starts there: read the earlier steps from the original. A fork from a step inside a fan-out branch keeps the other branches as the original ended them, so one that failed is still lost: fork at the fan-out to re-run them all. The original flow is immutable; Fork never mutates it. A terminal flow is recovered only by forking, not by an in-place restart.
 
 ## Listing, Retaining and Removing Flows
 
@@ -768,7 +780,7 @@ A flow is **open** while it is running or interrupted, and **closed** once it ha
 - `ListClosed(ctx, query)` - the archived flows, most recently archived first. `Query.Limit`, `Query.FromTime` and `Query.ToTime` are required, and the window may reach at most 31 days.
 - None paginates: each returns the first `Limit` across all shards. A flow that closes leaves `ListOpen` at once and is in `ListRecentlyClosed` until it is archived, then in `ListClosed`. To list every closed flow, call `ListRecentlyClosed` and then `ListClosed`, and drop duplicates by `FlowKey`.
 - `Summary(ctx, flowKey)` - one flow's summary by its key, open or closed, archived or not. `Subgraph`, `RootFlowKey` and `ParentStepKey` tell a subgraph child from a root: `Resume`, `Cancel`, `Terminate`, `Delete` and `Continue` take the root's key.
-- `Delete(ctx, flowKey)` removes one closed flow; an open flow is a 409, so `Terminate` it first.
+- `Delete(ctx, flowKey)` removes one closed flow; an open flow is a 409, so `Terminate` it first. A `Delete` right after the `Terminate` takes effect once the flow closes.
 - `Purge(ctx, query)` removes what `ListClosed` lists for the query, at most `Limit` flows a call; call it until `done`. It is for erasing specific records. `PurgeBefore(ctx, t)` drops whole archive days, the cheap way to remove in bulk.
 
 ## Mocking Workflows

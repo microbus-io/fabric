@@ -108,7 +108,7 @@ It is emitted at the two places a tool actually resolves, so the live `Chat` Go 
 - **Direct bus tools** (`executeTool` in `tools.go`) - used by the live `Chat` loop for every tool and by the `ExecuteTool` task for non-workflow tools. `executeTool` folds transport errors and `>=400` responses into the tool-result JSON (returning a nil Go error so one bad tool doesn't fail the whole chat), so the outcome can only be read *inside* `executeTool`; a deferred increment flips to `error` on any of those failure branches. The `tool not found` early return is not counted (it has no URL to attribute).
 - **Workflow tools** (the `ExecuteTool` task's subgraph branch) - counted on resolution, never on the park. `flow.Subgraph` yields (parks) on the first call and re-enters on the child's terminal state; the increment fires on re-entry (`ok`) or on a subgraph error (`error`), so a parked-but-not-yet-finished tool is not counted until it actually settles.
 
-This is the LLM service's tool-use signal; it is distinct from the engine's `dwarf_steps_executed_total{task_name}` (which sees workflow-tool subgraphs as ordinary graph nodes) and the connector's generic `microbus_client_*` downstream metrics.
+This is the LLM service's tool-use signal; it is distinct from the engine's `dwarf_steps_executed_total` (which does not tell a tool call from any other step) and the connector's generic `microbus_client_*` downstream metrics.
 
 ### A failed tool is described to the LLM without internal details
 
@@ -133,15 +133,15 @@ The chat loop is `InitChat → FirstLLM → ProcessResponse → forEach pendingT
   without tools". The `toolRounds >= maxToolRounds` done-check remains as a failsafe against an unbounded
   loop if that tool-less call still returns tool calls.
 
-**`CallLLM` is the sole writer of `items`, and both `items` and `toolResults` are Append-reduced.** Each
-forEach branch (`ExecuteTool`) contributes one `ToolResult` to `toolResults`, and the fan-in at `NextLLM`
-concatenates them. `CallLLM` then folds the assembled `toolResults` into the conversation, clears the key (so the
-next round's fan-in starts empty and results are not double-folded), calls the provider, and contributes only the
-folded tool results and the new turn to `items`. Reading `items` returns the whole history, and the engine stores
-each item once rather than the full list at every step. Because a write to a reduced field is a contribution,
-no other task may write `items`: a full-list write would add the history to itself. The rate-limit retry path in
-`CallLLM` returns nil `items` (no contribution), leaving `toolResults` in place to be re-folded on re-dispatch.
-A `Continue` of a completed `ChatLoop` flow likewise appends the `items` it is given to the conversation.
+**`CallLLM` is the sole writer of `items`, and only `toolResults` is folded at the fan-in.** Each forEach branch
+(`ExecuteTool`) writes its own single `ToolResult` to `toolResults`, and the append reducer concatenates them at
+`NextLLM`. `CallLLM` then folds the assembled `toolResults` into the conversation, clears the key (so that the next
+round's fan-in does not add to this round's results), calls the provider, and writes the whole conversation back to
+`items`. A write replaces its field, so `CallLLM` must return the history along with the new turn. The engine stores
+only the items that the write added, not the full list at every step. The rate-limit retry path in `CallLLM` returns
+`items` as they were, since a nil would delete the conversation, and leaves `toolResults` in place to be re-folded on
+re-dispatch. No branch writes `items`. Its append reducer is there for `Continue`: a `Continue` of a completed `ChatLoop`
+flow adds the `items` it is given to the conversation.
 
 `FirstLLM` and `NextLLM` are two graph positions sharing one task URL (`CallLLM`). `FirstLLM` is the initial sequential call after `InitChat`; `NextLLM` is the fan-in nexus that closes each per-round tool cohort. The split is forced by the lineage validator: a fan-in target requires a stack frame to pop, so the initial entry (which has no frame) cannot also be the fan-in. Both nodes dispatch to the same task; the foreman runs `CallLLM` once at each visit. See `exampleservices/creditflow` for the same pattern (the `ReviewJoin` / `ReviewCredit` split).
 

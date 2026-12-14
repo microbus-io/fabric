@@ -342,20 +342,19 @@ the microservice at startup rather than mid-request. Web handlers are raw and ha
 A task's In and Out structs, and a workflow's, are views of the flow's state: the task `doXxx` handler `Parse`s the
 In struct out of the state, and writes each output back with its own `flow.Set(jsonName, &out.Field)`. The workflow
 mock's synthetic task does the same with the handler's results, and the Executor's `marshalTask` applies the In
-struct to the carrier with `state.Apply(workflow.ChangesOf(...), nil)`.
+struct to the carrier with `state.Apply(workflow.ChangesOf(...))`.
 
 The task handlers and the workflow mock decode the request through `workflow.RequestCarrier` and encode the reply
 through `workflow.ResultCarrier`, so the reply carries only the task's changes and control signals, not the state
 the foreman already holds. The Executor's `marshalTask` plays the foreman's part in tests: it sends the request
 carrier, reads the result carrier, and applies the returned changes to the state it sent, so the `out` it parses
-and the `WithOutputFlow` flow hold the task's outputs. It applies them with no reducers, because the Executor runs
-a task outside any graph.
+and the `WithOutputFlow` flow hold the task's outputs. Each replaces its field, as it does in a flow.
 
 The outputs are written field by field rather than by marshaling the Out struct whole, because the struct's fields
 are `omitzero`: a whole-struct marshal drops every zero output, and a returned zero must reach the state like any
-other value (it resets a field with no reducer). A pointer is passed so that a `MarshalJSON` with a pointer receiver
+other value. A pointer is passed so that a `MarshalJSON` with a pointer receiver
 is honored; `Set` marshals whatever it is given, and a value passed through `any` is not addressable. Writing per
-field also gives each output its own error from `Set`, such as a reducer that cannot combine the value.
+field also gives each output its own error from `Set`, such as a value that does not marshal.
 
 Because each field is read and written on its own, a struct-level encoding rule does not apply, so `parseService`
 rejects what would silently misbehave: a field that does not marshal to JSON (unexported or `json:"-"`), which the

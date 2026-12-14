@@ -13,6 +13,7 @@ import (
 	"github.com/microbus-io/dwarf/engine"
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/sequel"
 
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
@@ -39,25 +40,20 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up. It builds the dwarf engine from the current
 // config, injects this service as the engine's Host plus the connector's observability providers, and
-// starts it. Under the TESTING deployment it starts against isolated databases keyed by the Microbus plane
-// (shared by every replica in the test app); otherwise it opens the configured shards.
+// starts it against the shards that resolveShards returns.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	// All of the setters below are construction-time (pre-Startup), so their error returns are always nil
 	// here; the real failure surfaces from Startup. The exception is SetShard, which validates the operator's
 	// spec, so its error is propagated.
-	testing := svc.Deployment() == connector.TESTING
-	var eng *engine.Engine
-	if testing {
-		// The plane keys the isolated, auto-dropped test databases, so a multi-replica shared-state fixture
-		// resolves to the same ones. No shard is registered: the engine opens a single in-memory shard.
-		eng = engine.NewEngineUnderTest(svc.Plane())
-	} else {
-		eng = engine.NewEngine()
-		for _, shard := range svc.resolveShards() {
-			err = eng.SetShard(shard)
-			if err != nil {
-				return errors.Trace(err)
-			}
+	shards, err := svc.resolveShards()
+	if err != nil {
+		return errors.Trace(err)
+	}
+	eng := engine.NewEngine()
+	for _, shard := range shards {
+		err = eng.SetShard(shard)
+		if err != nil {
+			return errors.Trace(err)
 		}
 	}
 	if w := svc.Workers(); w >= 0 {
@@ -78,14 +74,27 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	return errors.Trace(err)
 }
 
-// resolveShards returns the shard set to open, falling back to a single local SQLite file shard when a
-// LOCAL deployment declares none.
-func (svc *Service) resolveShards() []foremanapi.ShardSpec {
-	shards := svc.Shards()
+// testingMaxConnections is the connection budget of the testing database, kept small since the test apps that run in
+// parallel may all share one server.
+const testingMaxConnections = 4
+
+// resolveShards returns the shard set to open: the configured one, or a single local SQLite file when a LOCAL
+// deployment declares none. In TESTING it is a single database that is dropped once closed, keyed by the plane so that
+// the replicas of one test app share it.
+func (svc *Service) resolveShards() (shards []foremanapi.ShardSpec, err error) {
+	if svc.Deployment() == connector.TESTING {
+		// The suffix keeps it apart from a testing database that another microservice of the app keys by the plane
+		dsn, err := sequel.CreateTestingDatabase("", "", svc.Plane()+"_foreman")
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		return []foremanapi.ShardSpec{{Index: 1, DSN: dsn, MaxConnections: testingMaxConnections}}, nil
+	}
+	shards = svc.Shards()
 	if len(shards) == 0 && svc.Deployment() == connector.LOCAL {
 		shards = []foremanapi.ShardSpec{{Index: 1, DSN: "file:shard_1.local.sqlite?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=auto_vacuum(FULL)"}}
 	}
-	return shards
+	return shards, nil
 }
 
 // engineID derives the engine's peer-registry identity from the microservice's instance ID. The engine
@@ -169,14 +178,14 @@ func (svc *Service) Resume(ctx context.Context, flowKey string, resumeData any) 
 }
 
 /*
-Cancel gracefully stops a flow, delivering the cancellation to each in-progress step's onError transition so the workflow can react. An interrupted flow stays interrupted until resumed or terminated.
+Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.
 */
 func (svc *Service) Cancel(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Cancel
 	return svc.engine.Cancel(ctx, flowKey, reason)
 }
 
 /*
-Fork clones a terminal flow's prefix up to the given step into a new, self-contained running flow and re-executes from that step with optional stateOverrides applied to it. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork inherits the origin flow's scheduling and baggage.
+Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.
 */
 func (svc *Service) Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) { // MARKER: Fork
 	// A fork inherits the origin flow's scheduling and baggage (so it re-runs as the original actor); it
@@ -213,7 +222,7 @@ func (svc *Service) ListClosed(ctx context.Context, query foremanapi.Query) (flo
 }
 
 /*
-Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first.
+Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.
 */
 func (svc *Service) Delete(ctx context.Context, flowKey string) (err error) { // MARKER: Delete
 	return svc.engine.Delete(ctx, flowKey)
@@ -241,7 +250,7 @@ func (svc *Service) ShardInfo(ctx context.Context) (shards []foremanapi.ShardSum
 }
 
 /*
-Await blocks until the flow stops (i.e. is no longer created, pending, or running), then returns the outcome.
+Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.
 */
 func (svc *Service) Await(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Await
 	return svc.engine.Await(ctx, flowKey)
@@ -334,7 +343,7 @@ body { font-family: sans-serif; margin: 2em; background: #fafafa; }
 }
 
 /*
-Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, abandoning in-flight work.
+Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.
 */
 func (svc *Service) Terminate(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Terminate
 	return svc.engine.Terminate(ctx, flowKey, reason)

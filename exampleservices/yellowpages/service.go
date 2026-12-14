@@ -85,7 +85,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = svc.db.Migrate(sequenceName, migrations)
+	err = svc.db.Migrate(ctx, sequenceName, migrations)
 	return errors.Trace(err)
 }
 

@@ -131,7 +131,7 @@ func marshalTask(ctx context.Context, svc service.Publisher, opts []pub.Option, 
 		return errors.Trace(err)
 	}
 	state := flow.RawState()
-	err = state.Apply(workflow.ChangesOf(inState), nil)
+	err = state.Apply(workflow.ChangesOf(inState))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -158,7 +158,7 @@ func marshalTask(ctx context.Context, svc service.Publisher, opts []pub.Option, 
 		return errors.Trace(err)
 	}
 	// The result carries the task's changes, not its state, so apply them to the state that was sent
-	err = state.Apply(flow.RawChanges(), nil)
+	err = state.Apply(flow.RawChanges())
 	if err != nil {
 		return errors.Trace(err)
 	}

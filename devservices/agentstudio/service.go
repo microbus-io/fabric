@@ -687,6 +687,9 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 		wf.Field().AddLeft("Flow key").AddRight(wf.Text(flowKey)),
 		wf.Field().AddLeft("Status").AddRight(statusChip(statusOf(outcome))),
 	)
+	if stopping := stoppingOf(outcome); stopping != "" {
+		overview.Add(wf.Field().AddLeft("Stopping").AddRight(wf.Text(stopping)))
+	}
 	if subgraph {
 		rootHref := svc.ExternalizeURL(r.Context(), "/flows/"+url.PathEscape(rootFlowKey))
 		overview.Add(wf.Field().AddLeft("Root flow").AddRight(wf.Link(rootHref).Add(rootFlowKey)))
@@ -874,18 +877,11 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	// with HideIf so each button keeps a stable data-id across renders. With
 	// RedrawIfChanged(r, "flowrefresh") the poll-driven page navigation swaps
 	// just the buttons whose visibility flipped, not the whole appbar.
-	// A graceful Cancel does not stop an interrupted flow, so only Terminate is offered while interrupted
-	cancellable := func(status string) bool {
-		switch status {
-		case workflow.StatusCreated, workflow.StatusPending, workflow.StatusRunning:
-			return true
-		}
-		return false
-	}
-	terminable := func(status string) bool {
-		return cancellable(status) || status == workflow.StatusInterrupted
-	}
 	currentStatus := statusOf(outcome)
+	open := isLiveStatus(currentStatus)
+	// A flow asked to stop stays open until its tree has drained, and takes no second request
+	terminating := outcome != nil && outcome.Terminating
+	cancelling := outcome != nil && outcome.Cancelling
 	// Fork needs the root closed, which a subgraph child's own status does not tell
 	forkable := isForkableStatus(currentStatus)
 	if subgraph {
@@ -895,23 +891,23 @@ func (svc *Service) FlowDetail(w http.ResponseWriter, r *http.Request) (err erro
 	appBar.AddRight(wf.ButtonText("resume").
 		WithHref("?resume=1").
 		Add(wf.Icon("play_arrow"), "Resume").
-		HideIf(subgraph || currentStatus != workflow.StatusInterrupted).
+		HideIf(subgraph || currentStatus != workflow.StatusInterrupted || terminating).
 		RedrawIfChanged(r, "flowrefresh"))
 	appBar.AddRight(wf.ButtonText("cancel").
 		WithHref("?cancel=1").
 		Add(wf.Icon("cancel"), "Cancel").
-		HideIf(subgraph || !cancellable(currentStatus)).
+		HideIf(subgraph || !open || terminating || cancelling).
 		RedrawIfChanged(r, "flowrefresh"))
 	appBar.AddRight(wf.ButtonText("terminate").
 		WithHref("?terminate=1").
 		Add(wf.Icon("stop_circle"), "Terminate").
-		HideIf(subgraph || !terminable(currentStatus)).
+		HideIf(subgraph || !open || terminating).
 		RedrawIfChanged(r, "flowrefresh"))
 	appBar.AddRight(wf.ButtonText("continue").
 		WithHref("?continue=1").
 		WithDisabled(subgraph || currentStatus != workflow.StatusCompleted).
 		Add(wf.Icon("play_arrow"), "Continue").
-		HideIf(terminable(currentStatus)).
+		HideIf(open).
 		RedrawIfChanged(r, "flowrefresh"))
 	appBar.AddRight(wf.ButtonText("fork").
 		WithHref("?fork=1").

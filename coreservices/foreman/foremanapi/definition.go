@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 62
+const Version = 63
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -152,7 +152,7 @@ type ResumeIn struct { // MARKER: Resume
 type ResumeOut struct { // MARKER: Resume
 }
 
-// Cancel gracefully stops a flow, delivering the cancellation to each in-progress step's onError transition so the workflow can react. An interrupted flow stays interrupted until resumed or terminated.
+// Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.
 var Cancel = define.Function{ // MARKER: Cancel
 	Name: "Cancel",
 	Host: Hostname, Method: "POST", Route: ":444/cancel",
@@ -169,7 +169,7 @@ type CancelIn struct { // MARKER: Cancel
 type CancelOut struct { // MARKER: Cancel
 }
 
-// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, abandoning in-flight work.
+// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.
 var Terminate = define.Function{ // MARKER: Terminate
 	Name: "Terminate",
 	Host: Hostname, Method: "POST", Route: ":444/terminate",
@@ -186,7 +186,7 @@ type TerminateIn struct { // MARKER: Terminate
 type TerminateOut struct { // MARKER: Terminate
 }
 
-// Fork clones a terminal flow's prefix up to the given step into a new, self-contained running flow and re-executes from that step with optional stateOverrides applied to it. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork inherits the origin flow's scheduling and baggage.
+// Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.
 var Fork = define.Function{ // MARKER: Fork
 	Name: "Fork",
 	Host: Hostname, Method: "POST", Route: ":444/fork",
@@ -306,7 +306,7 @@ type SummaryOut struct { // MARKER: Summary
 	Summary *FlowSummary `json:"summary,omitzero"`
 }
 
-// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first.
+// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.
 var Delete = define.Function{ // MARKER: Delete
 	Name: "Delete",
 	Host: Hostname, Method: "POST", Route: ":444/delete",
@@ -372,7 +372,7 @@ type ShardInfoOut struct { // MARKER: ShardInfo
 	Shards []ShardSummary `json:"shards,omitzero"`
 }
 
-// Await blocks until the flow stops (i.e. is no longer created, pending, or running), then returns the outcome.
+// Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.
 var Await = define.Function{ // MARKER: Await
 	Name: "Await",
 	Host: Hostname, Method: "POST", Route: ":444/wait-for-stop",

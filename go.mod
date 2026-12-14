@@ -13,11 +13,11 @@ require (
 	github.com/microbus-io/bespa v0.1.5
 	github.com/microbus-io/boolexp v1.3.0
 	github.com/microbus-io/dv8 v0.4.0
-	github.com/microbus-io/dwarf v0.17.0
+	github.com/microbus-io/dwarf v0.19.0
 	github.com/microbus-io/errors v1.2.1
 	github.com/microbus-io/pyvenv v1.1.0
 	github.com/microbus-io/seamster v0.5.0
-	github.com/microbus-io/sequel v1.20.2
+	github.com/microbus-io/sequel v1.21.0
 	github.com/microbus-io/testarossa v0.7.4
 	github.com/nats-io/jwt/v2 v2.8.3
 	github.com/nats-io/nats-server/v2 v2.15.3

@@ -259,9 +259,20 @@ func TestForemanIntegration(t *testing.T) {
 			return nil
 		})
 
-		// Ack-timeout retry: Gone -> END, where Gone's endpoint is on a host no microservice serves, so the
-		// dispatch ack-times-out (404). The foreman arms the retry itself and re-dispatches with backoff until
-		// the give-up horizon, then fails the step.
+		// Redelivery is the host's alone: RD -> END, where RD arms it itself, which fails the step
+		subscribeGraph(c, "RedeliverGraph", ":428/redeliver", func() *workflow.Graph {
+			g := workflow.NewGraph("Redeliver")
+			g.SetURL("RD", host+":428/rd")
+			g.AddTransition("RD", workflow.End)
+			return g
+		})
+		subscribeTask(c, "RD", ":428/rd", func(f *workflow.Flow) error {
+			_, err := f.Redeliver(0, 1.0, 0, time.Minute)
+			return err
+		})
+
+		// Ack timeout: Gone -> END, where Gone's endpoint is on a host no microservice serves, so the dispatch
+		// ack-times-out (404). The foreman redelivers the step until the give-up horizon, then fails it.
 		subscribeGraph(c, "AbsentGraph", ":428/absent", func() *workflow.Graph {
 			g := workflow.NewGraph("Absent")
 			g.SetURL("Gone", "absent.host:428/gone")
@@ -494,7 +505,7 @@ func TestForemanIntegration(t *testing.T) {
 		assert.False(out.State.GetBool("gateDone"))
 	})
 
-	t.Run("cancel_leaves_interrupted_flow_parked", func(t *testing.T) {
+	t.Run("cancel_withdraws_the_prompt_of_an_interrupted_flow", func(t *testing.T) {
 		assert := testarossa.For(t)
 		flowKey, err := client.Create(ctx, host+":428/cancel-parent", nil, nil)
 		if !assert.NoError(err) {
@@ -507,16 +518,16 @@ func TestForemanIntegration(t *testing.T) {
 		if !assert.Equal(workflow.StatusInterrupted, out.Status) {
 			return
 		}
-		// A graceful cancel does not stop an interrupted flow; it stays parked until resumed or terminated.
+		// The interrupted step is woken to receive the cancellation, without a Resume
 		if !assert.NoError(client.Cancel(ctx, flowKey, "operator")) {
 			return
 		}
-		out, err = client.Snapshot(ctx, flowKey)
+		out, err = client.Await(ctx, flowKey)
 		if !assert.NoError(err) {
 			return
 		}
-		assert.Equal(workflow.StatusInterrupted, out.Status)
-		assert.NoError(client.Terminate(ctx, flowKey, "cleanup"))
+		assert.Equal(workflow.StatusCancelled, out.Status)
+		assert.Equal("operator", out.CancelReason)
 	})
 
 	t.Run("terminate_cascades_into_subgraph", func(t *testing.T) {
@@ -558,7 +569,7 @@ func TestForemanIntegration(t *testing.T) {
 		assert.True(retryAttempts.Load() >= 2, "expected the task's own retry to re-dispatch")
 	})
 
-	t.Run("ack_timeout_retries_then_gives_up", func(t *testing.T) {
+	t.Run("ack_timeout_redelivers_then_gives_up", func(t *testing.T) {
 		assert := testarossa.For(t)
 		flowKey, err := client.Create(ctx, host+":428/absent", map[string]any{}, nil)
 		if !assert.NoError(err) {
@@ -568,22 +579,31 @@ func TestForemanIntegration(t *testing.T) {
 		if !assert.NoError(err) {
 			return
 		}
-		// No microservice hosts the task, so every dispatch ack-times-out; the foreman retries with backoff
-		// until the give-up horizon and then fails the step (rather than looping forever).
+		// No microservice hosts the task, so every dispatch ack-times-out; the foreman redelivers the step
+		// until the give-up horizon and then fails it (rather than looping forever).
 		assert.Equal(workflow.StatusFailed, outcome.Status)
-		// The horizon is wide enough that at least one retry was armed before giving up: the step's attempt
-		// counter advanced past the initial dispatch.
+		// The horizon is wide enough for at least one redelivery before giving up. The wait is not an attempt of the
+		// task's, which never ran.
 		steps, err := client.History(ctx, flowKey)
 		if !assert.NoError(err) {
 			return
 		}
-		maxAttempt := 0
+		redeliveries := 0
 		for _, s := range steps {
-			if s.Attempt > maxAttempt {
-				maxAttempt = s.Attempt
-			}
+			redeliveries = max(redeliveries, s.Redeliveries)
+			assert.Equal(0, s.Attempt)
 		}
-		assert.True(maxAttempt >= 1, "expected at least one ack-timeout retry, got max attempt %d", maxAttempt)
+		assert.True(redeliveries >= 1, "expected at least one redelivery, got %d", redeliveries)
+	})
+
+	t.Run("task_may_not_redeliver", func(t *testing.T) {
+		assert := testarossa.For(t)
+		out, err := client.Run(ctx, host+":428/redeliver", nil, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		assert.Equal(workflow.StatusFailed, out.Status)
+		assert.Contains(out.Error, "Redeliver")
 	})
 
 	t.Run("downstream_ack_timeout_is_not_retried", func(t *testing.T) {

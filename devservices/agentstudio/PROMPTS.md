@@ -23,11 +23,12 @@ Use the [bespa](https://github.com/microbus-io/bespa) library to render the page
 ## Flow controls
 
 On the flow detail page, offer app-bar actions gated by the flow's status: Resume while interrupted; a graceful
-Cancel (`foreman.Cancel`) while running; a forceful Terminate (`foreman.Terminate`) while running or interrupted;
+Cancel (`foreman.Cancel`) and a forceful Terminate (`foreman.Terminate`) while running or interrupted;
 Fork once the flow is terminal (`completed`, `failed`, `terminated`, or `cancelled`), and Continue
 (`foreman.Continue` of this flow's key) once it is `completed`. Resume, Cancel, Terminate and Continue take a root
 flow's key, so read the flow's `Summary`: on a subgraph child, hide Resume, Cancel and Terminate, disable Continue,
 and show a link to the root flow among the global properties. Fork needs the root closed, so offer it on a flow
-page, and on a step's page, only once the root's status (read through `Summary`) is terminal. Cancel is not
-offered while interrupted because a graceful cancel leaves an interrupted flow parked. Show `terminated` alongside
+page, and on a step's page, only once the root's status (read through `Summary`) is terminal. A flow stays open for a
+moment after either stop is asked of it: while its outcome reports `Terminating`, hide Resume, Cancel and Terminate,
+while it reports `Cancelling`, hide Cancel, and name the stop among the global properties. Show `terminated` alongside
 the other statuses in the list filter, status chips, and dashboard charts.

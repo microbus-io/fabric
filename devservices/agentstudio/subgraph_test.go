@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/dwarf/workflow"
@@ -162,6 +163,7 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		page := flowPage(t, rootKey)
 		assert.NotContains(page, "Root flow")
 		assert.Contains(page, ">Resume<")
+		assert.Contains(page, ">Cancel<")
 		assert.Contains(page, "stop_circle")
 		assert.NotContains(page, "fork_right")
 
@@ -188,5 +190,34 @@ func TestAgentStudio_SubgraphChildActions(t *testing.T) {
 		assert.True(continueDisabled(page))
 		assert.Contains(stepPage(t, childStepKey, childKey), "fork_right")
 		assert.Contains(stepPage(t, rootSteps[0].StepKey, rootKey), "fork_right")
+	})
+	t.Run("terminated_root", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		flowKey, err := fm.Create(ctx, host+":428/parent", nil, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		_, err = fm.Await(ctx, flowKey)
+		if !assert.NoError(err) {
+			return
+		}
+		err = fm.Terminate(ctx, flowKey, "test")
+		if !assert.NoError(err) {
+			return
+		}
+
+		// The flow stays open until its tree drains. Until then it offers no action, Fork included.
+		page := flowPage(t, flowKey)
+		assert.NotEqual(strings.Contains(page, "terminating"), strings.Contains(page, "fork_right"))
+		assert.NotContains(page, ">Resume<")
+		assert.NotContains(page, ">Cancel<")
+		assert.NotContains(page, "stop_circle")
+
+		out, err := fm.Await(ctx, flowKey)
+		if assert.NoError(err) {
+			assert.Equal(workflow.StatusTerminated, out.Status)
+			assert.Contains(flowPage(t, flowKey), "fork_right")
+		}
 	})
 }

@@ -145,19 +145,19 @@ Naming the same task URL twice with different names is the supported way to reus
 
 **Every fan-out requires a matching fan-in.** Any node with two or more normal outgoing transitions, or an `AddTransitionForEach` transition, is a fan-out: its branches run in parallel. Every fan-out must converge on a single node that you mark with `graph.SetFanIn("name")`. Add the `SetFanIn` call in the same edit as the fan-out transitions, and route every parallel branch into the marked node before the graph reaches `workflow.End`. A graph that fans out without a `SetFanIn` node still compiles and passes `go vet`, but `graph.Validate()` (run by the generated marshaler) rejects it at run time, so the test in Step 8 fails. This is the single most common workflow-graph mistake.
 
-**Reducers.** Each field that needs anything other than last-write-wins, typically one that parallel branches write before they converge, must be explicitly wired with `graph.SetReducer(field, reducer)` at graph-build time. A reducer folds every write to its field, at each step, fan-in and the final state, so every task that writes a reduced field must write only its contribution. Fields without a registered reducer use `Replace` (last write wins). No name-driven inference - a field named `messages` and a field named `total` are treated identically until `SetReducer` says otherwise.
+**Reducers.** Each field that parallel branches write before they converge, and that needs anything other than last-write-wins, must be explicitly wired with `graph.SetReducer(field, reducer)` at graph-build time. The fan-in folds the value each branch wrote, so a task in a branch writes only the branch's own value. Anywhere else a write replaces the field, so a task that accumulates reads the field, adds to it and writes the whole value back. Fields without a registered reducer use `Replace` (last write wins). No name-driven inference - a field named `messages` and a field named `total` are treated identically until `SetReducer` says otherwise.
 
 ```go
-graph.SetReducer("messages", workflow.ReducerAppend) // accumulate each write's elements
-graph.SetReducer("total",    workflow.ReducerAdd)    // sum numeric contributions
+graph.SetReducer("messages", workflow.ReducerAppend) // concatenate the branches' lists
+graph.SetReducer("total",    workflow.ReducerAdd)    // sum the branches' numbers
 graph.SetReducer("seen",     workflow.ReducerUnion)  // dedupe across branches
 graph.SetReducer("attrs",    workflow.ReducerMerge)  // merge per-branch objects
 graph.SetReducer("approved", workflow.ReducerAnd)    // all branches must approve
 graph.SetReducer("flagged",  workflow.ReducerOr)     // any branch flags
-graph.SetReducer("notes",    workflow.ReducerConcat) // join string contributions
+graph.SetReducer("notes",    workflow.ReducerConcat) // join the branches' strings
 ```
 
-Pick the reducer by what the merge means, not by what the field is named. The default `Replace` is correct when only one branch ever writes the field, or when a task rewrites the whole value.
+Pick the reducer by what the merge means, not by what the field is named. The default `Replace` is correct when at most one branch writes the field. A field that only tasks outside a fan-out write needs no reducer, unless `Continue` should add to it.
 
 **Prefer `AddTransitionSwitch` > `AddTransitionWhen` > `AddTransitionGoto` for branching.** `AddTransitionSwitch` is the default for any routing where exactly one branch should run: siblings are first-match-wins in declaration order (use `when="true"` as the last arm for a default), the validator enforces mutual exclusivity, and no `SetFanIn` is needed because only one branch ever fires. Drop to `AddTransitionWhen` only when the source genuinely fans out under multiple independent predicates that may all match - that's parallel work, not routing, and it needs a matching `SetFanIn`. Two `When` predicates meant to be mutually exclusive (`x>0` and `x<=0`) should be a `Switch` so the validator enforces it. Reserve `AddTransitionGoto` for runtime control-flow the task body decides via `flow.Goto`, the canonical case being a fan-in node looping back ("ask for more info, retry the review").
 

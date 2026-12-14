@@ -42,7 +42,7 @@ var (
 )
 
 // TestForeman_StartsEngine confirms the service builds and starts the embedded dwarf engine under the
-// TESTING deployment (the NewEngineUnderTest(plane) + Startup path), and that Shutdown drains it cleanly.
+// TESTING deployment (a testing database keyed by the plane + the Startup path), and that Shutdown drains it cleanly.
 func TestForeman_StartsEngine(t *testing.T) {
 	assert := testarossa.For(t)
 

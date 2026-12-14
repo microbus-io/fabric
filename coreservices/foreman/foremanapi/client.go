@@ -274,7 +274,7 @@ func (_c MulticastClient) Resume(ctx context.Context, flowKey string, resumeData
 	}
 }
 
-// Cancel gracefully stops a flow, delivering the cancellation to each in-progress step's onError transition so the workflow can react. An interrupted flow stays interrupted until resumed or terminated.
+// Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.
 func (_c Client) Cancel(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Cancel
 	_in := CancelIn{FlowKey: flowKey, Reason: reason}
 	_out := CancelOut{}
@@ -290,7 +290,7 @@ func (_res *CancelResponse) Get() (err error) { // MARKER: Cancel
 	return _res.err
 }
 
-// Cancel gracefully stops a flow, delivering the cancellation to each in-progress step's onError transition so the workflow can react. An interrupted flow stays interrupted until resumed or terminated.
+// Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.
 func (_c MulticastClient) Cancel(ctx context.Context, flowKey string, reason string) iter.Seq[*CancelResponse] { // MARKER: Cancel
 	_in := CancelIn{FlowKey: flowKey, Reason: reason}
 	_out := CancelOut{}
@@ -306,7 +306,7 @@ func (_c MulticastClient) Cancel(ctx context.Context, flowKey string, reason str
 	}
 }
 
-// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, abandoning in-flight work.
+// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.
 func (_c Client) Terminate(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Terminate
 	_in := TerminateIn{FlowKey: flowKey, Reason: reason}
 	_out := TerminateOut{}
@@ -322,7 +322,7 @@ func (_res *TerminateResponse) Get() (err error) { // MARKER: Terminate
 	return _res.err
 }
 
-// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, abandoning in-flight work.
+// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.
 func (_c MulticastClient) Terminate(ctx context.Context, flowKey string, reason string) iter.Seq[*TerminateResponse] { // MARKER: Terminate
 	_in := TerminateIn{FlowKey: flowKey, Reason: reason}
 	_out := TerminateOut{}
@@ -338,7 +338,7 @@ func (_c MulticastClient) Terminate(ctx context.Context, flowKey string, reason 
 	}
 }
 
-// Fork clones a terminal flow's prefix up to the given step into a new, self-contained running flow and re-executes from that step with optional stateOverrides applied to it. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork inherits the origin flow's scheduling and baggage.
+// Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.
 func (_c Client) Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) { // MARKER: Fork
 	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides}
 	_out := ForkOut{}
@@ -355,7 +355,7 @@ func (_res *ForkResponse) Get() (newFlowKey string, err error) { // MARKER: Fork
 	return _d.NewFlowKey, _res.err
 }
 
-// Fork clones a terminal flow's prefix up to the given step into a new, self-contained running flow and re-executes from that step with optional stateOverrides applied to it. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork inherits the origin flow's scheduling and baggage.
+// Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.
 func (_c MulticastClient) Fork(ctx context.Context, stepKey string, stateOverrides any) iter.Seq[*ForkResponse] { // MARKER: Fork
 	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides}
 	_out := ForkOut{}
@@ -569,7 +569,7 @@ func (_c MulticastClient) Summary(ctx context.Context, flowKey string) iter.Seq[
 	}
 }
 
-// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first.
+// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.
 func (_c Client) Delete(ctx context.Context, flowKey string) (err error) { // MARKER: Delete
 	_in := DeleteIn{FlowKey: flowKey}
 	_out := DeleteOut{}
@@ -585,7 +585,7 @@ func (_res *DeleteResponse) Get() (err error) { // MARKER: Delete
 	return _res.err
 }
 
-// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first.
+// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.
 func (_c MulticastClient) Delete(ctx context.Context, flowKey string) iter.Seq[*DeleteResponse] { // MARKER: Delete
 	_in := DeleteIn{FlowKey: flowKey}
 	_out := DeleteOut{}
@@ -699,7 +699,7 @@ func (_c MulticastClient) ShardInfo(ctx context.Context) iter.Seq[*ShardInfoResp
 	}
 }
 
-// Await blocks until the flow stops (i.e. is no longer created, pending, or running), then returns the outcome.
+// Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.
 func (_c Client) Await(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Await
 	_in := AwaitIn{FlowKey: flowKey}
 	_out := AwaitOut{}
@@ -716,7 +716,7 @@ func (_res *AwaitResponse) Get() (outcome *workflow.FlowOutcome, err error) { //
 	return _d.Outcome, _res.err
 }
 
-// Await blocks until the flow stops (i.e. is no longer created, pending, or running), then returns the outcome.
+// Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.
 func (_c MulticastClient) Await(ctx context.Context, flowKey string) iter.Seq[*AwaitResponse] { // MARKER: Await
 	_in := AwaitIn{FlowKey: flowKey}
 	_out := AwaitOut{}

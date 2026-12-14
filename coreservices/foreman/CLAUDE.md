@@ -36,21 +36,23 @@ the resource identity, not the engine: a task that wants to back off reads its o
 `retryAfter`) and arms `flow.Retry` itself (carrying the wait in Retry's `initialDelay`) - see `coreservices/llm`
 `CallLLM`. The status code is preserved on the error (a 429 stays a 429) - it is just not a control signal.
 
-**The one exception: the foreman retries a `404` ack-timeout itself.** A `404` ack-timeout means *no
+**The one exception: the foreman redelivers on a `404` ack-timeout itself.** A `404` ack-timeout means *no
 microservice acked the task dispatch* - the task host is absent (a deploy gap, a not-yet-started replica), not a
 task that ran and returned `404`. Because the task body never executed, it could not arm its own `flow.Retry`,
-so the foreman arms it on the carrier (it checks for the connector's `ack_timeout` fault code at hop 0, so an ack
-timeout that a task ran into on a call of its own, and returned, is an ordinary failure) and returns `nil`.
-The engine then re-dispatches exactly as if a task had retried. **The retry horizon is the step's own time budget** -
+so the foreman arms `flow.Redeliver` on the carrier (it checks for the connector's `ack_timeout` fault code at hop 0, so
+an ack timeout that a task ran into on a call of its own, and returned, is an ordinary failure) and returns `nil`.
+The engine then sends the step again as it stands. Do not use `flow.Retry` here: it starts the step over, so a task whose
+microservice went away after a human answered its `Interrupt`, or after its subgraph returned, would ask again or run a
+new child. **The retry horizon is the step's own time budget** -
 not a config. The engine bounds the dispatch ctx
 with the step's `TimeBudget` (foreman config, default 2m, capped 15m, or a task's shorter `sub.TimeBudget`);
 `ExecuteTask` reads it from `ctx.Deadline()` (not `frame.TimeBudget` - the engine sets a ctx deadline, not a
-frame header) and passes it as `flow.Retry`'s `giveUpAfter`, which bounds the total of the probe delays. So "how long to
+frame header) and passes it as `flow.Redeliver`'s `giveUpAfter`, which bounds the total of the probe delays. So "how long to
 keep probing a missing host" rides on the same knob that says "how long is this task worth running," with **zero
 new configs** - and a task that declares a short `sub.TimeBudget` automatically gets a short ack-timeout horizon.
 The re-probe *cadence* is fixed: a missing host is absent, not overloaded (a probe is a cheap ack-timeout that
 runs no handler), so there is nothing to back off from - we want fast, uniform recovery detection. The interval
-is `budget / ackTimeoutRetryProbes` (const, 8), so exactly 8 re-probes whatever the budget's length: `flow.Retry`
+is `budget / ackTimeoutRetryProbes` (const, 8), so exactly 8 re-probes whatever the budget's length: `flow.Redeliver`
 gives up once the delays would add up to more than the budget, and time the step spends queued or in a probe does
 not count. This is the **only**
 adapter/engine-level retry; every other backoff is task-owned. It replaces the deleted breaker's missing-host
@@ -91,8 +93,9 @@ them on a running engine returns an error). So `OnStartup` calls `eng.SetLogger(
 here can't fail, so the real error surfaces from `Startup`.) The engine emits `dwarf_*` instruments and spans
 straight through the connector's OTEL pipeline. (The Grafana dashboard at
 `setup/grafana/dashboards/workflow-overview.json` reads the `dwarf_*` names, and covers the engine's whole
-instrument set. Its aggregation rules for the per-shard gauges are load-bearing rather than cosmetic:
-`dwarf_steps_pending` and `dwarf_steps_oldest_pending_age_seconds` are reported every 30 seconds by one leading
+instrument set. The engine's instruments name no workflow and no task, whose values would be unbounded, so the panels
+by workflow and by task count the requests to those endpoints in the connector's own metric. The aggregation rules for
+the per-shard gauges are load-bearing rather than cosmetic: `dwarf_steps_pending` and `dwarf_steps_oldest_pending_age_seconds` are reported every 30 seconds by one leading
 replica per shard, so `dwarf_steps_pending` aggregates with `max` per shard and priority, then `sum` across shards,
 and the oldest-pending age and `dwarf_steps_dispatch_lag_seconds` aggregate with `max`. The per-replica gauges
 sum.)
@@ -102,12 +105,9 @@ sum.)
 `microbus_foreman_timeout_requests_total`, labeled `task_url`, `outcome`). It records the 404 ack-timeout path in
 `ExecuteTask` - `outcome="retry"` on each re-probe, `outcome="giveup"` when the horizon is spent and the step is
 failed (the alertable "a microservice is missing" signal). It lives here, not in the engine, because the engine is
-host-agnostic and never sees the ack-timeout: it only observes that a `flow.Retry` was armed (indistinguishable
-from a task-armed 429 retry) or that an error came back (indistinguishable from any other failure). General
-retry-dispatch churn, by contrast, *is* an engine signal - `dwarf_steps_executed_total{status="retried"}` - and
-needs no foreman metric. The label is `task_url`, the dispatch URL `ExecuteTask` receives, which is deliberately
-*not* the engine's `task_name` (the graph node): the two name different things, so a dashboard joining foreman
-ack-timeouts to engine step dispositions has to bridge them rather than assume one key.
+host-agnostic and never sees the ack-timeout: it counts a redelivery, as
+`dwarf_steps_executed_total{status="redelivered"}`, but not for which task, nor that the last one gave up, which is a
+failure like any other. The label is `task_url`, the dispatch URL `ExecuteTask` receives.
 
 The name parallels the framework's own `microbus_client_timeout_requests`, which the connector already increments
 for *every* downstream timeout. We do not just filter that by `service="foreman.core"` because (a) it conflates the
@@ -115,12 +115,13 @@ ack-timeout with the foreman's other downstream calls (token mint, graph load) a
 split, and (b) the `service` label is the deploy-time hostname, so an alternative-hostname deployment would silently
 break a dashboard hard-coded to `foreman.core`. The dedicated metric is hostname-independent and pre-split.
 
-**`NewEngineUnderTest(plane)` under the TESTING deployment, `NewEngine()` otherwise.** The foreman runs under
-`app.RunInTest` and has no `*testing.T`, which is why the engine's test constructor takes a *name* rather than a
-`testing.TB`. The name keys the engine's isolated, auto-dropped test databases; the foreman passes the Microbus
-**plane**, which every replica in a test app shares, so a multi-replica shared-state fixture resolves to the same
-throwaway databases. No shard is registered on that path: with none declared the engine opens a single in-memory
-shard, so the `Shards` config is not consulted under TESTING at all.
+**TESTING runs the engine of production, not `NewEngineUnderTest`.** Do not switch to the engine's test constructor: it
+runs none of the engine's background jobs, which it leaves to dwarf's own tests to drive. One of them wakes a step that
+is sleeping, backing off or interrupted when its flow is cancelled or terminated, so in a test of an application such a
+flow would never stop, and `Await` would time out. The foreman instead declares one shard on a testing database of
+sequel, dropped once closed. The plane keys it, which every replica in a test app shares, so a multi-replica
+shared-state fixture resolves to the same one. Its connections are capped, since `SEQUEL_TESTING_DSN` can point every
+test app of a run at one server. The `Shards` config is not consulted under TESTING.
 
 **Shard resolution is per deployment.** `LOCAL` with no configured `Shards` falls back to a single
 `file:shard_1.local.sqlite` shard in the process's working directory, with the pragmas dwarf recommends for a durable
@@ -163,7 +164,7 @@ workflow itself - an entry task that calls `flow.Interrupt`, released by `Resume
 (`Delete`/`Purge`/`PurgeBefore`, and the archive's retention). The old mutate-in-place endpoints
 (`Restart`/`RestartFrom`/`Recover`) and the breakpoint endpoints (`BreakBefore`/`ResumeBreak`) are gone with no
 replacement; recovery is `Fork`, which
-clones the chosen prefix into a *new* flow and never touches the original. The invariant itself is the
+re-runs the chosen step in a *new* flow and never touches the original. The invariant itself is the
 engine's (its rationale lives in dwarf's `CLAUDE.md`); the adapter consequence is simply that no foreman
 endpoint can move a terminal flow off its frozen outcome.
 
@@ -253,8 +254,17 @@ does not matter here. Any other `404` returned by a responding endpoint means th
 the engine as `(nil, nil)`, which it turns into its own 404. An unknown route on a live host also ack-times out on the bus, so
 in practice the generated workflow endpoints yield the 503.
 
+**`Cancel` and `Terminate` only record the request.** The engine marks the root and returns, and the tree drains as its
+steps come up for dispatch, so the flow is still open when the call returns. The endpoints do not wait for the close: a
+caller that needs it calls `Await`, which treats an interrupted flow on its way down as not stopped.
+
+**`Startup`'s context bounds the engine's schema migrations.** `OnStartup` passes its own, so a release whose migrations
+outlast the startup budget fails to start until `MICROBUS_STARTUP_TIME_BUDGET` is raised. A context without the deadline
+would hold up the application past the budget that its platform allows for.
+
 **Both carrier directions are trimmed.** `ExecuteTask` sends `workflow.RequestCarrier(flow)` and reads the reply
-through `workflow.ResultCarrier(flow)`, and the generated task handlers mirror it, so the state crosses the wire
+through `workflow.ResultCarrier(flow)`, then calls `workflow.ValidateResult`, which fails a step whose task armed
+`flow.Redeliver`, the host's alone. The generated task handlers mirror the carriers, so the state crosses the wire
 once per step rather than twice; the engine reads back only the task's changes and control signals either way.
 The carrier is versioned (`"v": 1`), so a foreman and a microservice built against different dwarf releases fail
 the step loudly rather than misreading each other: roll the foreman and every task-bearing microservice out

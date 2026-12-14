@@ -309,6 +309,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
+      "description": "Requests to each workflow endpoint for its graph. The foreman loads a graph once for each flow it creates and each subgraph it starts, so this follows the flows started by workflow. A Continue or a Fork loads none.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -390,14 +391,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (workflow) (increase(dwarf_flows_started_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "expr": "round(sum by (service, name) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", type=\"workflow\"}[$interval])))",
           "instant": false,
-          "legendFormat": "{{workflow}}",
+          "legendFormat": "{{service}} {{name}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Flows Started by Workflow",
+      "title": "Workflow Graphs Loaded by Workflow",
       "type": "timeseries"
     },
     {
@@ -517,14 +518,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (workflow, status) (increase(dwarf_flows_closed_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "expr": "round(sum by (status) (increase(dwarf_flows_closed_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
           "instant": false,
-          "legendFormat": "{{workflow}} ({{status}})",
+          "legendFormat": "{{status}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Flows Closed by Workflow & Status",
+      "title": "Flows Closed by Status",
       "type": "timeseries"
     },
     {
@@ -869,6 +870,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
+      "description": "Steps sent back to run again: retried by the task itself with flow.Retry, such as on a rate limit, or redelivered by the foreman because no microservice answered for the task.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -950,14 +952,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (task_name) (increase(dwarf_steps_executed_total{deployment=~\"$deployment\", service=~\"$service\", status=\"retried\"}[$interval])))",
+          "expr": "round(sum by (status) (increase(dwarf_steps_executed_total{deployment=~\"$deployment\", service=~\"$service\", status=~\"retried|redelivered\"}[$interval])))",
           "instant": false,
-          "legendFormat": "{{task_name}}",
+          "legendFormat": "{{status}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Retry-Dispatch Churn by Task",
+      "title": "Step Retries and Redeliveries",
       "type": "timeseries"
     },
     {
@@ -978,6 +980,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
+      "description": "Requests to each task endpoint, by the microservice that hosts it. A dispatch that no microservice answered is not counted here.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1059,14 +1062,14 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (task_name) (increase(dwarf_steps_executed_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "expr": "round(sum by (service, name) (increase(microbus_server_request_duration_seconds_count{deployment=~\"$deployment\", type=\"task\"}[$interval])))",
           "instant": false,
-          "legendFormat": "{{task_name}}",
+          "legendFormat": "{{service}} {{name}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Steps Executed by Task",
+      "title": "Tasks Executed by Task",
       "type": "timeseries"
     },
     {
@@ -1343,6 +1346,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
+      "description": "Steps taken back because their worker is gone, by reason: peer_lost when its replica stopped, previous_run when a replica restarted, lease_recovery when a step outlived its claim, and orphan_repair for a completed step whose next step was never created. The task runs again in all but the last.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1429,9 +1433,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum(increase(dwarf_steps_recovered_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "expr": "round(sum by (reason) (increase(dwarf_steps_recovered_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
           "instant": false,
-          "legendFormat": "recovered",
+          "legendFormat": "{{reason}}",
           "range": true,
           "refId": "A"
         }
@@ -1546,7 +1550,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Running flows the orphan sweep found stranded - every step terminal with no successor. Detection only, not recovery: a nonzero value is a latent bug.",
+      "description": "Running flows the orphan sweep found stranded - every step terminal with no successor. Detection only, not recovery: a nonzero value is a latent bug. The log names each flow and its workflow.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1633,9 +1637,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (workflow) (increase(dwarf_flows_orphaned_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "expr": "round(sum(increase(dwarf_flows_orphaned_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
           "instant": false,
-          "legendFormat": "{{workflow}}",
+          "legendFormat": "orphaned",
           "range": true,
           "refId": "A"
         }
@@ -1648,7 +1652,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Steps terminalized because their outcome could not be stored while the database was reachable. A nonzero value is a latent bug.",
+      "description": "Steps terminalized because their outcome could not be stored while the database was reachable. A nonzero value is a latent bug. The log names each step and its task.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1735,9 +1739,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "round(sum by (task_name) (increase(dwarf_steps_write_failed_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "expr": "round(sum(increase(dwarf_steps_write_failed_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
           "instant": false,
-          "legendFormat": "{{task_name}}",
+          "legendFormat": "failed",
           "range": true,
           "refId": "A"
         }
@@ -2692,12 +2696,213 @@
       "description": "Calls to the engine API that ended in a 5xx, by operation. Server-side failures only: a 4xx is the caller's request, and an Await or Run that waited out its time is a 408."
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 89
+      },
+      "id": 88,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max by (shard) (dwarf_steps_wake_lag_seconds{deployment=~\"$deployment\", service=~\"$service\"})",
+          "instant": false,
+          "legendFormat": "shard {{shard}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Sleeper Wake Lag by Shard",
+      "type": "timeseries",
+      "description": "How long the first sleeping step due to wake on each shard has waited past its wake time, a minute before it is due. A step that sleeps or backs off for longer than a minute waits out of dispatch until then. Zero while the shard keeps up; past 60 seconds a step that is due is still waiting."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Database calls given up on at their deadline, by kind: short for a fixed amount of work, medium for work that grows with one flow, long for work that spans flows. Zero on a healthy shard. A steady rise on one shard means its database is hung or stuck on a lock.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "bars",
+            "fillOpacity": 50,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "area"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green"
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 89
+      },
+      "id": 89,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.0.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "round(sum by (shard, kind) (increase(dwarf_db_deadlines_exceeded_total{deployment=~\"$deployment\", service=~\"$service\"}[$interval])))",
+          "instant": false,
+          "legendFormat": "shard {{shard}} {{kind}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Database Deadlines Exceeded by Shard",
+      "type": "timeseries"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 89
+        "y": 97
       },
       "id": 29,
       "panels": [],
@@ -2731,7 +2936,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 90
+        "y": 98
       },
       "id": 30,
       "options": {
@@ -2797,7 +3002,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 90
+        "y": 98
       },
       "id": 31,
       "options": {
@@ -2863,7 +3068,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 90
+        "y": 98
       },
       "id": 32,
       "options": {
@@ -2929,7 +3134,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 90
+        "y": 98
       },
       "id": 33,
       "options": {
@@ -3028,7 +3233,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 94
+        "y": 102
       },
       "id": 34,
       "options": {
@@ -3125,7 +3330,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 94
+        "y": 102
       },
       "id": 35,
       "options": {
@@ -3246,7 +3451,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 102
+        "y": 110
       },
       "id": 36,
       "options": {
@@ -3367,7 +3572,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 102
+        "y": 110
       },
       "id": 37,
       "options": {
@@ -3410,7 +3615,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 110
+        "y": 118
       },
       "id": 47,
       "panels": [],
@@ -3479,7 +3684,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 111
+        "y": 119
       },
       "id": 48,
       "options": {
@@ -3582,7 +3787,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 111
+        "y": 119
       },
       "id": 49,
       "options": {
@@ -3685,7 +3890,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 111
+        "y": 119
       },
       "id": 50,
       "options": {
@@ -3783,7 +3988,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 119
+        "y": 127
       },
       "id": 51,
       "options": {
@@ -3885,7 +4090,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 119
+        "y": 127
       },
       "id": 52,
       "options": {
@@ -3983,7 +4188,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 127
+        "y": 135
       },
       "id": 72,
       "options": {
@@ -4081,7 +4286,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 127
+        "y": 135
       },
       "id": 85,
       "options": {
@@ -4125,7 +4330,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 135
+        "y": 143
       },
       "id": 53,
       "panels": [],
@@ -4194,7 +4399,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 136
+        "y": 144
       },
       "id": 54,
       "options": {
@@ -4293,7 +4498,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 136
+        "y": 144
       },
       "id": 55,
       "options": {
@@ -4392,7 +4597,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 136
+        "y": 144
       },
       "id": 56,
       "options": {
@@ -4491,7 +4696,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 144
+        "y": 152
       },
       "id": 57,
       "options": {
@@ -4602,7 +4807,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 144
+        "y": 152
       },
       "id": 58,
       "options": {
@@ -4657,7 +4862,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 152
+        "y": 160
       },
       "id": 59,
       "panels": [],
@@ -4693,7 +4898,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 153
+        "y": 161
       },
       "id": 60,
       "options": {
@@ -4760,7 +4965,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 153
+        "y": 161
       },
       "id": 61,
       "options": {
@@ -4861,7 +5066,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 153
+        "y": 161
       },
       "id": 62,
       "options": {
@@ -4983,7 +5188,7 @@
         "h": 4,
         "w": 12,
         "x": 0,
-        "y": 157
+        "y": 165
       },
       "id": 63,
       "options": {
@@ -5082,7 +5287,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 161
+        "y": 169
       },
       "id": 64,
       "options": {
@@ -5125,7 +5330,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 169
+        "y": 177
       },
       "id": 65,
       "panels": [],
@@ -5194,7 +5399,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 170
+        "y": 178
       },
       "id": 66,
       "options": {
@@ -5305,7 +5510,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 170
+        "y": 178
       },
       "id": 67,
       "options": {
@@ -5404,7 +5609,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 178
+        "y": 186
       },
       "id": 68,
       "options": {
@@ -5503,7 +5708,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 178
+        "y": 186
       },
       "id": 69,
       "options": {
@@ -5602,7 +5807,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 186
+        "y": 194
       },
       "id": 73,
       "options": {
@@ -5657,7 +5862,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 194
+        "y": 202
       },
       "id": 74,
       "panels": [],
@@ -5695,7 +5900,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 195
+        "y": 203
       },
       "id": 75,
       "options": {
@@ -5766,7 +5971,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 195
+        "y": 203
       },
       "id": 76,
       "options": {
@@ -5833,7 +6038,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 195
+        "y": 203
       },
       "id": 77,
       "options": {
@@ -5900,7 +6105,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 195
+        "y": 203
       },
       "id": 78,
       "options": {
@@ -6001,7 +6206,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 199
+        "y": 207
       },
       "id": 79,
       "options": {
@@ -6112,7 +6317,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 199
+        "y": 207
       },
       "id": 80,
       "options": {
@@ -6235,7 +6440,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 207
+        "y": 215
       },
       "id": 81,
       "options": {
@@ -6334,7 +6539,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 207
+        "y": 215
       },
       "id": 82,
       "options": {
@@ -6433,7 +6638,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 215
+        "y": 223
       },
       "id": 86,
       "options": {
@@ -6532,7 +6737,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 215
+        "y": 223
       },
       "id": 87,
       "options": {

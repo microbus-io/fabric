@@ -145,19 +145,19 @@ steps was last updated changes, across the flow and its nested subgraphs.`),
 	svc.Subscribe( // MARKER: Cancel
 		foremanapi.Cancel.Name, svc.doCancel,
 		sub.At(foremanapi.Cancel.Method, foremanapi.Cancel.Route),
-		sub.Description(`Cancel gracefully stops a flow, delivering the cancellation to each in-progress step's onError transition so the workflow can react. An interrupted flow stays interrupted until resumed or terminated.`),
+		sub.Description(`Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.`),
 		sub.Function(foremanapi.CancelIn{}, foremanapi.CancelOut{}),
 	)
 	svc.Subscribe( // MARKER: Terminate
 		foremanapi.Terminate.Name, svc.doTerminate,
 		sub.At(foremanapi.Terminate.Method, foremanapi.Terminate.Route),
-		sub.Description(`Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, abandoning in-flight work.`),
+		sub.Description(`Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.`),
 		sub.Function(foremanapi.TerminateIn{}, foremanapi.TerminateOut{}),
 	)
 	svc.Subscribe( // MARKER: Fork
 		foremanapi.Fork.Name, svc.doFork,
 		sub.At(foremanapi.Fork.Method, foremanapi.Fork.Route),
-		sub.Description(`Fork clones a terminal flow's prefix up to the given step into a new, self-contained running flow and re-executes from that step with optional stateOverrides applied to it. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork inherits the origin flow's scheduling and baggage.`),
+		sub.Description(`Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.`),
 		sub.Function(foremanapi.ForkIn{}, foremanapi.ForkOut{}),
 	)
 	svc.Subscribe( // MARKER: History
@@ -199,7 +199,7 @@ steps was last updated changes, across the flow and its nested subgraphs.`),
 	svc.Subscribe( // MARKER: Delete
 		foremanapi.Delete.Name, svc.doDelete,
 		sub.At(foremanapi.Delete.Method, foremanapi.Delete.Route),
-		sub.Description(`Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first.`),
+		sub.Description(`Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.`),
 		sub.Function(foremanapi.DeleteIn{}, foremanapi.DeleteOut{}),
 	)
 	svc.Subscribe( // MARKER: Purge
@@ -223,7 +223,7 @@ steps was last updated changes, across the flow and its nested subgraphs.`),
 	svc.Subscribe( // MARKER: Await
 		foremanapi.Await.Name, svc.doAwait,
 		sub.At(foremanapi.Await.Method, foremanapi.Await.Route),
-		sub.Description(`Await blocks until the flow stops (i.e. is no longer created, pending, or running), then returns the outcome.`),
+		sub.Description(`Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.`),
 		sub.Function(foremanapi.AwaitIn{}, foremanapi.AwaitOut{}),
 	)
 	svc.Subscribe( // MARKER: Poll

@@ -31,7 +31,7 @@ const Hostname = "llm.core"
 const Name = "LLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 23
+const Version = 24
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.`
@@ -156,8 +156,7 @@ type InitChatOut struct { // MARKER: InitChat
 
 // CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
 // results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
-// and contributes the folded tool results and the new turn to items, whose append reducer adds them to the
-// conversation.
+// and writes the conversation back to items with the folded tool results and the new turn at its end.
 var CallLLM = define.Task{ // MARKER: CallLLM
 	Name: "CallLLM",
 	Host: Hostname, Method: "POST", Route: ":428/call-llm",
@@ -172,8 +171,8 @@ type CallLLMIn struct { // MARKER: CallLLM
 	ToolResults []ToolResult `json:"toolResults,omitzero"`
 }
 
-// CallLLMOut are the output arguments of CallLLM. ItemsOut contributes the folded tool results and the new
-// turn to the Append-reduced items state key; PendingToolCalls drives the forEach fan-out.
+// CallLLMOut are the output arguments of CallLLM. ItemsOut is the whole conversation, ending with the folded tool
+// results and the new turn; PendingToolCalls drives the forEach fan-out.
 type CallLLMOut struct { // MARKER: CallLLM
 	ItemsOut         []Item     `json:"items,omitzero"`
 	PendingToolCalls []ToolCall `json:"pendingToolCalls,omitzero"`
@@ -218,8 +217,8 @@ type ExecuteToolIn struct { // MARKER: ExecuteTool
 	CurrentTool ToolCall `json:"currentTool,omitzero"`
 }
 
-// ExecuteToolOut are the output arguments of ExecuteTool. ToolResults is a single-element delta that the
-// fan-in appends into the toolResults state key (Append-reduced).
+// ExecuteToolOut are the output arguments of ExecuteTool. ToolResults is the branch's own result, a single element
+// that the fan-in appends into the toolResults state key (Append-reduced).
 type ExecuteToolOut struct { // MARKER: ExecuteTool
 	ToolResults []ToolResult `json:"toolResults,omitzero"`
 }

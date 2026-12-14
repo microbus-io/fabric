@@ -37,7 +37,7 @@ func statusChip(status string) widget.Widget {
 // Resume can transition it back to running while the page is open.
 func isLiveStatus(status string) bool {
 	switch status {
-	case workflow.StatusCreated, workflow.StatusPending, workflow.StatusRunning, workflow.StatusInterrupted:
+	case workflow.StatusPending, workflow.StatusRunning, workflow.StatusInterrupted:
 		return true
 	}
 	return false
@@ -61,6 +61,19 @@ func errorOf(o *workflow.FlowOutcome) string {
 		return ""
 	}
 	return o.Error
+}
+
+// stoppingOf names the stop that was asked of a flow that is still open, or is empty if there is none.
+func stoppingOf(o *workflow.FlowOutcome) string {
+	switch {
+	case o == nil:
+		return ""
+	case o.Terminating:
+		return "terminating"
+	case o.Cancelling:
+		return "cancelling"
+	}
+	return ""
 }
 
 // stopReasonOf returns the reason given to Terminate or Cancel, whichever stopped the flow.

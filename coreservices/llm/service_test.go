@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/claudellm"
 	"github.com/microbus-io/fabric/coreservices/claudellm/claudellmapi"
 	"github.com/microbus-io/fabric/coreservices/foreman"
+	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 	"github.com/microbus-io/fabric/coreservices/geminillm"
 	"github.com/microbus-io/fabric/coreservices/geminillm/geminillmapi"
 	"github.com/microbus-io/fabric/coreservices/httpegress"
@@ -465,8 +467,8 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 			usage.Turns, 1,
 			usage.OutputTokens, 5,
 		)
-		// Output messages = input history + assistant reply (the messages field is Append-reduced).
-		if assert.Expect(len(out) >= 1, true) {
+		// Output messages = input history + assistant reply
+		if assert.Len(out, 2) {
 			last := out[len(out)-1]
 			assert.Expect(last.Message.Role, "assistant")
 			assert.Expect(last.Message.Content, "Hello from the workflow!")
@@ -503,11 +505,83 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 			usage.Turns, 2,
 		)
 		// After two turns (with a fan-in round in between), the final assistant reply lands.
-		if assert.Expect(len(out) >= 1, true) {
+		if assert.Len(out, 4) {
 			last := out[len(out)-1]
 			assert.Expect(last.Message.Role, "assistant")
 			assert.Expect(last.Message.Content, "3 + 5 = 8")
 		}
+	})
+
+	t.Run("conversation_holds_each_item_once", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Two rounds of two parallel tool calls each, then an answer
+		toolCall := func(id string, name string) llmapi.Item {
+			return llmapi.ToolCall{
+				ID:        id,
+				Name:      name,
+				Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
+			}.AsItem()
+		}
+		outline := func(items []llmapi.Item) (outline []string) {
+			for _, item := range items {
+				switch item.Type() {
+				case llmapi.ItemMessage:
+					outline = append(outline, item.Message.Content)
+				case llmapi.ItemToolCall:
+					outline = append(outline, "call "+item.ToolCall.ID)
+				case llmapi.ItemToolResult:
+					outline = append(outline, "result "+item.ToolResult.CallID)
+				}
+			}
+			return outline
+		}
+		var seen [][]string
+		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+			seen = append(seen, outline(items))
+			usage = llmapi.Usage{Model: model, Turns: 1}
+			switch len(seen) {
+			case 1:
+				return []llmapi.Item{toolCall("a", tools[0].Name), toolCall("b", tools[0].Name)}, llmapi.StopReasonToolUse, usage, nil
+			case 2:
+				return []llmapi.Item{toolCall("c", tools[0].Name), toolCall("d", tools[0].Name)}, llmapi.StopReasonToolUse, usage, nil
+			case 3:
+				return []llmapi.Item{llmapi.NewMessage("assistant", "done").AsItem()}, llmapi.StopReasonEndTurn, usage, nil
+			default:
+				return []llmapi.Item{llmapi.NewMessage("assistant", "more").AsItem()}, llmapi.StopReasonEndTurn, usage, nil
+			}
+		})
+		defer providerMock.MockTurn(nil)
+
+		fm := foremanapi.NewClient(tester)
+		flowKey, err := fm.Create(ctx, llmapi.ChatLoop.URL(), llmapi.ChatLoopIn{
+			Provider: claudellmapi.Hostname,
+			Model:    "claude-haiku-4-5",
+			Items:    []llmapi.Item{llmapi.NewMessage("user", "go").AsItem()},
+			ToolURLs: []string{calculatorapi.Arithmetic.URL()},
+		}, nil)
+		assert.NoError(err)
+		conversation := func(flowKey string) []string {
+			outcome, err := fm.Await(ctx, flowKey)
+			if !assert.NoError(err) || !assert.Equal(workflow.StatusCompleted, outcome.Status, outcome.Error) {
+				return nil
+			}
+			var out llmapi.ChatLoopOut
+			assert.NoError(outcome.State.Parse(&out))
+			return outline(out.ItemsOut)
+		}
+		round1 := []string{"go", "call a", "call b", "result a", "result b"}
+		round2 := append(slices.Clone(round1), "call c", "call d", "result c", "result d")
+		final := append(slices.Clone(round2), "done")
+		assert.Equal(final, conversation(flowKey))
+		assert.Equal([][]string{{"go"}, round1, round2}, seen)
+
+		// Continue adds the items it is given to the conversation
+		nextKey, err := fm.Continue(ctx, flowKey, map[string]any{
+			"items": []llmapi.Item{llmapi.NewMessage("user", "again").AsItem()},
+		})
+		assert.NoError(err)
+		assert.Equal(append(slices.Clone(final), "again", "more"), conversation(nextKey))
 	})
 
 	t.Run("round_limit_forces_final_toolless_call", func(t *testing.T) {
@@ -598,9 +672,12 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 		// The retry must actually wait ~retryAfter before re-dispatching (guards against the engine dropping the
 		// delay - the wait is carried in flow.Retry's initialDelay precisely so it is honored).
 		assert.True(elapsed >= 150*time.Millisecond, "retry should wait ~retryAfter (200ms), waited %v", elapsed)
-		if assert.Expect(len(out) >= 1, true) {
-			last := out[len(out)-1]
-			assert.Expect(last.Message.Content, "Recovered after backoff")
+		// The conversation survives the wait
+		if assert.Len(out, 2) {
+			assert.Expect(
+				out[0].Message.Content, "Hello",
+				out[1].Message.Content, "Recovered after backoff",
+			)
 		}
 	})
 

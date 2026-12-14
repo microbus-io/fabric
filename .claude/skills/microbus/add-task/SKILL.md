@@ -172,7 +172,7 @@ if yield || err != nil {
 
 To rename a field across a contract boundary, read it off `flow.Snapshot()` (a decoded copy that survives the clear), then `flow.Clear()` and `flow.Set` it under its new name.
 
-Each records JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail, and downstream state is absent the field, reduced or not. Inside a fan-out branch, a `Del` or `Clear` of a reduced field fails the step, so drop reduced fields before the fan-out or after its fan-in.
+Each records JSON null in the step's changes for dropped fields, so the cleanup is preserved in the audit trail, and downstream state is absent the field, whatever its reducer. Inside a fan-out branch, dropping a field with a reducer only withdraws the branch's own value from the fan-in, so drop such a field before the fan-out or after its fan-in.
 
 #### Step 10: Test the Task
 

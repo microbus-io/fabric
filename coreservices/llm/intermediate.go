@@ -125,8 +125,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.At(llmapi.CallLLM.Method, llmapi.CallLLM.Route),
 		sub.Description(`CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
 results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
-and contributes the folded tool results and the new turn to items, whose append reducer adds them to the
-conversation.`),
+and writes the conversation back to items with the folded tool results and the new turn at its end.`),
 		sub.Task(llmapi.CallLLMIn{}, llmapi.CallLLMOut{}),
 	)
 	svc.Subscribe( // MARKER: ProcessResponse
