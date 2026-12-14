@@ -194,13 +194,19 @@ func TestKeystore_RefreshPoint(t *testing.T) {
 
 	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": newPublicKey(t)}, maxAgeSeconds: 600}
 	maxAge := 600 * time.Second
-	for range 20 {
+	for i := range 20 {
+		// The extra life of the keys of an incomplete fetch does not move their refresh point
+		trusted := maxAge
+		issuer.complete = i%2 == 0
+		if !issuer.complete {
+			trusted += MaxTokenLifetime
+		}
 		s, clock := newStore(issuer)
 		sent := clock.Now()
 		_, err := s.Key(ctx, "issuer", "k1")
 		assert.NoError(err)
 		cached := s.issuers["issuer"].keys["k1"]
-		assert.Equal(sent.Add(maxAge), cached.expires)
+		assert.Equal(sent.Add(trusted), cached.expires)
 		assert.False(cached.refreshAt.Before(sent.Add(maxAge/2)), "%v", cached.refreshAt.Sub(sent))
 		assert.True(cached.refreshAt.Before(sent.Add(maxAge*3/4)), "%v", cached.refreshAt.Sub(sent))
 	}
@@ -247,7 +253,7 @@ func TestKeystore_ExpiryDuringOutage(t *testing.T) {
 	ctx := t.Context()
 
 	k1 := newPublicKey(t)
-	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1}, maxAgeSeconds: 60}
+	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1}, maxAgeSeconds: 60, complete: true}
 	s, clock := newStore(issuer)
 	_, err := s.Key(ctx, "issuer", "k1")
 	assert.NoError(err)
@@ -303,8 +309,14 @@ func TestKeystore_PartialRefreshKeepsKeys(t *testing.T) {
 	_, err = s.Key(ctx, "issuer", "k1")
 	assert.NoError(err)
 
-	// k1 expires at its max age, while k2 was renewed
+	// At its max age, k1 is still trusted for the tokens that its replica signed before it shut down
 	clock.Advance(15 * time.Second)
+	_, err = s.Key(ctx, "issuer", "k1")
+	assert.NoError(err)
+	waitIdle(s, "issuer")
+
+	// It expires once the last of them has, while k2 was renewed
+	clock.Advance(MaxTokenLifetime)
 	_, err = s.Key(ctx, "issuer", "k1")
 	assert.True(errors.Is(err, ErrUnknownKey))
 	_, err = s.Key(ctx, "issuer", "k2")

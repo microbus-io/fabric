@@ -695,3 +695,72 @@ func TestForemanIntegration_CrossReplica(t *testing.T) {
 	assert.Equal(workflow.StatusCompleted, out.Status)
 	assert.Equal(25, out.State.GetInt("n"))
 }
+
+// TestForemanIntegration_SubgraphRequiredClaims checks that a workflow with requiredClaims runs as a subgraph when the
+// actor of the flow has the claims, and not otherwise.
+func TestForemanIntegration_SubgraphRequiredClaims(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const host = "inttest.claims"
+
+	wf := connector.New(host).Init(func(c *connector.Connector) error {
+		subscribeGraph(c, "Parent", ":428/parent", func() *workflow.Graph {
+			g := workflow.NewGraph("Parent")
+			g.SetURL("P", host+":428/p")
+			g.AddTransition("P", workflow.End)
+			return g
+		})
+		subscribeTask(c, "P", ":428/p", func(f *workflow.Flow) error {
+			var out map[string]any
+			yield, err := f.Subgraph(host+":428/child", nil, &out)
+			if yield || err != nil {
+				return err
+			}
+			f.Set("done", out["done"])
+			return nil
+		})
+		c.Subscribe("Child", graphHandler(func() *workflow.Graph {
+			g := workflow.NewGraph("Child")
+			g.SetURL("K", host+":428/k")
+			g.AddTransition("K", workflow.End)
+			return g
+		}), sub.At("GET", ":428/child"), sub.Workflow(struct{}{}, struct{}{}), sub.RequiredClaims("roles.admin"))
+		subscribeTask(c, "K", ":428/k", func(f *workflow.Flow) error {
+			f.SetBool("done", true)
+			return nil
+		})
+		return nil
+	})
+	tester := connector.New("inttest.claims.client")
+	app := application.New()
+	app.Add(accesstoken.NewService(), NewService(), wf, tester)
+	app.RunInTest(t)
+
+	for _, tc := range []struct {
+		role   string
+		status string
+	}{
+		{"admin", workflow.StatusCompleted},
+		{"guest", workflow.StatusFailed},
+		{"", workflow.StatusFailed},
+	} {
+		t.Run("role_"+tc.role, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			client := foremanapi.NewClient(tester)
+			if tc.role != "" {
+				client = client.WithOptions(pub.Actor(map[string]any{
+					"iss":   "https://access.token.core",
+					"idp":   "https://idp.example",
+					"sub":   "alice",
+					"roles": []string{tc.role},
+				}))
+			}
+			out, err := client.Run(ctx, host+":428/parent", nil, nil)
+			if assert.NoError(err) {
+				assert.Equal(tc.status, out.Status, out.Error)
+				assert.Equal(tc.status == workflow.StatusCompleted, out.State.GetBool("done"))
+			}
+		})
+	}
+}

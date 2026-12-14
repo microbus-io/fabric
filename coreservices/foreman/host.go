@@ -28,7 +28,7 @@ import (
 // no operator config: the horizon is simply the task's own time budget.
 const ackTimeoutRetryProbes = 8
 
-// LoadGraph fetches a workflow graph by issuing a GET to its URL over the bus and decoding the
+// LoadGraph fetches a workflow graph by issuing a GET to its URL over the bus, as the flow's actor, and decoding the
 // {"graph": ...} wrapper the workflow endpoint serves. An ack-timeout, of the URL or of a call the endpoint made, is a
 // 503, and any other 404 returned by the endpoint means no such graph. Implements engine.Host.
 func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflow.Graph, error) {
@@ -36,7 +36,19 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	if !strings.Contains(u, "://") {
 		u = "https://" + u
 	}
-	httpRes, err := svc.Request(ctx, pub.Method("GET"), pub.URL(u))
+	opts := []pub.Option{
+		pub.Method("GET"),
+		pub.URL(u),
+	}
+	// A subgraph is loaded on the engine's context, which carries the flow's baggage but no actor
+	actorToken, err := svc.mintActorToken(ctx)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	if actorToken != "" {
+		opts = append(opts, pub.Token(actorToken))
+	}
+	httpRes, err := svc.Request(ctx, opts...)
 	if err != nil {
 		if errors.FaultCode(err) == "ack_timeout" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)

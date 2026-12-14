@@ -1890,10 +1890,13 @@ func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
 			}
 			assert.NoError(err, "key1 must stay trusted until its max age")
 
-			// Past its max age, key1 is no longer trusted
+			// Past its max age, key1 is trusted only for as long as a token that it signed can live
 			advance(31 * time.Second)
 			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
-			assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must expire at its max age")
+			assert.NoError(err, "key1 must stay trusted for the tokens of a replica that shut down")
+			advance(keystore.MaxTokenLifetime)
+			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
+			assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must expire once its last token has")
 		})
 	}
 }

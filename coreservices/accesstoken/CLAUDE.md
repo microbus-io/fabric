@@ -18,8 +18,9 @@ when no replica returned its keys: no ack at all, or every replica erred. An emp
 issuer has no keys, where the truth is that it could not be reached.
 
 Each response carries `maxAgeSeconds`, from the `JWKSMaxAge` config (15m by default): how long a verifier may trust
-each key after it requested it. The verifiers' rules, in `internal/keystore`, refresh each key before then and stop
-trusting it once the max age passes without a response that renews it. A key leaves the set at the rotation after it
+each key after it requested it. The verifiers' rules, in `internal/keystore`, refresh each key before then, and stop
+trusting it 15 minutes after the max age passes without a response that renews it, so that a key outlasts the tokens of
+a replica that shut down. A key leaves the set at the rotation after it
 was replaced, so a withdrawn access key is normally evicted sooner, by the fetch that the next key's first token
 triggers.
 

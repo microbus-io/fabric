@@ -12,11 +12,12 @@ stay trusted for the life of the process, however long ago the issuer withdrew i
 fetch: withdrawing a compromised bearer key creates no new kid, and 30-day bearer tokens keep presenting the old one,
 so the ingress would keep accepting them and exchanging them for valid access tokens.
 
-Each issuer declares a max age in its `JWKS` response (`maxAgeSeconds`, from its `JWKSMaxAge` config, 15m by
-default). Each key is trusted until that max age after the request of the latest fetch that returned it, and never
-longer. The clock starts when the request is sent, not when the response arrives, so a slow response cannot extend a
-key past what the issuer published at the time. A missing, zero or negative max age means 15m, and one outside
-`[1m,24h]` is clamped, so no response, including one from a token service of an older release, can disable expiry.
+Each issuer declares a max age in its `JWKS` response (`maxAgeSeconds`, from its `JWKSMaxAge` config, 15m by default).
+Each key is trusted until that max age after the request of the latest fetch that returned it, and never longer, other
+than a key of `access.token.core`, below. The clock starts when the request is sent, not when the response arrives, so a
+slow response cannot extend a key past what the issuer published at the time. A missing, zero or negative max age means
+15m, and one outside `[1m,24h]` is clamped, so no response, including one from a token service of an older release, can
+disable expiry.
 
 ### A key expires on its own, unless the response is complete
 
@@ -25,10 +26,19 @@ timeout. A replica that acks late is left out, and the issuer cannot tell. Repla
 each response would then evict the keys of a healthy replica every time the multicast missed it. So a response renews
 the keys it returns and leaves the others to expire on their own.
 
-A `bearer.token.core` response is different: a replica returns the complete key set of its own config. Its omissions
-are deliberate withdrawals, so a fetcher that reports its result as complete has the store drop the keys it omits at
-once. During a config rollout, a replica that has not applied the change yet still serves the old set, so verifiers
-can alternate between the two sets until every replica has the config.
+Such a key is also trusted for `MaxTokenLifetime`, the 15 minutes that a token can live, past its max age. Only the
+replica that holds a key publishes it, so once the replica shuts down, no response renews the key, while its tokens go
+on for up to 15 minutes. The max age runs from the fetch and a token's life from when it was minted, so the key could
+expire first, and a long task's late call fail with a `401`. The refresh point stays within the max age: the last fetch
+before the replica shut down is then at most the max age old, so the extra 15 minutes cover its last token, whatever the
+max age. Adding them to the max age that the issuer declares would move the refresh point too, and not cover it. A
+verifier that never fetched the key still refuses its tokens.
+
+A `bearer.token.core` response is different: a replica returns the complete key set of its own config. Its omissions are
+deliberate withdrawals, so a fetcher that reports its result as complete has the store drop the keys it omits at once,
+and trust none past its max age, so that a verifier that did not use a withdrawn key for a while does not accept it once
+more. During a config rollout, a replica that has not applied the change yet still serves the old set, so verifiers can
+alternate between the two sets until every replica has the config.
 
 ### A lookup waits only when it has no valid key
 

@@ -39,6 +39,8 @@ const (
 	MinMaxAge = time.Minute
 	// MaxMaxAge is the longest max age that a fetch can declare. A longer one is lowered to it.
 	MaxMaxAge = 24 * time.Hour
+	// MaxTokenLifetime is the longest that a token of an issuer with a key per replica can live.
+	MaxTokenLifetime = 15 * time.Minute
 	// MinFetchInterval is the least time between the starts of two fetches of an issuer's keys, whatever their outcome.
 	MinFetchInterval = time.Second
 	// DefaultFetchTimeout bounds a fetch unless the [FetchTimeout] option says otherwise.
@@ -49,7 +51,8 @@ const (
 var ErrUnknownKey = errors.New("unknown key ID")
 
 // Fetcher fetches the current public keys of an issuer by key ID, and the number of seconds they may be trusted.
-// A complete result holds every key of the issuer, so the cached keys it omits are dropped.
+// A complete result holds every key of the issuer, so the cached keys it omits are dropped. Any other is of an issuer
+// whose replicas each have a key of their own, which is trusted for [MaxTokenLifetime] past its max age.
 // It must return once ctx is done, since the issuer's next fetch waits for it.
 type Fetcher func(ctx context.Context, issuer string) (
 	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
@@ -93,10 +96,10 @@ type issuerState struct {
 
 // Store caches the public keys of token issuers.
 //
-// Each key is trusted until the max age after the request of the latest fetch that returned it. A lookup of a valid
-// key returns at once, and starts a fetch if the key is past its refresh point. A lookup with no valid key waits for
-// a fetch, no longer than its context allows. At most one fetch per issuer is in flight, and at most one starts per
-// [MinFetchInterval].
+// Each key is trusted until the max age after the request of the latest fetch that returned it, and for
+// [MaxTokenLifetime] more if the fetch was not complete. A lookup of a valid key returns at once, and starts a fetch if
+// the key is past its refresh point. A lookup with no valid key waits for a fetch, no longer than its context allows. At
+// most one fetch per issuer is in flight, and at most one starts per [MinFetchInterval].
 type Store struct {
 	fetch        Fetcher
 	launch       Launcher
@@ -241,6 +244,8 @@ func (s *Store) completeFetch(state *issuerState, done chan struct{}, sent time.
 					delete(state.keys, kid)
 				}
 			}
+		} else {
+			expires = expires.Add(MaxTokenLifetime) // For the tokens of a replica that shut down since
 		}
 		for kid, key := range keys {
 			state.keys[kid] = cachedKey{

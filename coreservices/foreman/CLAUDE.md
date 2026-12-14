@@ -240,6 +240,10 @@ duplicates by key (in that order, since a flow archived between the calls is the
 `Summary` reads one flow's summary by its key in any state, and its `Subgraph`, `RootFlowKey` and `ParentStepKey`
 tell a subgraph child from a root.
 
+**`LoadGraph` runs as the flow's actor.** At a subgraph, the engine calls it on a context of its own, which carries the
+flow's baggage and no actor, so a workflow with `requiredClaims` would refuse every flow. It mints the actor's token
+from the baggage, as `ExecuteTask` does. At `Create` and `Run` the two are the same actor.
+
 **`LoadGraph` tells a missing worker from a missing graph.** An ack-timeout on the graph's URL means no
 microservice answered, which the engine hands back to a calling task's `flow.Subgraph` as a 503 it may wait out
 with `flow.Retry`. So is an ack-timeout that the endpoint ran into on a call of its own and returned, at any hop: a
