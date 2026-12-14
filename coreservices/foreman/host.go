@@ -12,6 +12,7 @@ import (
 	"github.com/microbus-io/errors"
 
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
+	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/pub"
 )
 
@@ -41,12 +42,14 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 		pub.URL(u),
 	}
 	// A subgraph is loaded on the engine's context, which carries the flow's baggage but no actor
-	actorToken, err := svc.mintActorToken(ctx)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	if actorToken != "" {
-		opts = append(opts, pub.Token(actorToken))
+	if frame.Of(ctx).Get(frame.HeaderActor) == "" {
+		actorToken, err := svc.mintActorToken(ctx)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		if actorToken != "" {
+			opts = append(opts, pub.Token(actorToken))
+		}
 	}
 	httpRes, err := svc.Request(ctx, opts...)
 	if err != nil {

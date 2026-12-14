@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/invopop/jsonschema"
@@ -40,7 +41,10 @@ const (
 // An operation whose request body is a list or a scalar cannot be called as a tool.
 func TakesObject(doc *openapi.Document, op *openapi.Operation) bool {
 	body := bodySchema(doc, op)
-	return body == nil || body.Ref == "" && (body.Type == "" || body.Type == "object")
+	if body == nil {
+		return true
+	}
+	return body.Type == "object" || body.Type == "" && body.Ref == "" && !isBoolean(body, false)
 }
 
 // Input returns the JSON Schema of the input of an operation that TakesObject. It is the schema of the request body, or
@@ -58,7 +62,7 @@ func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 		defs:      jsonschema.Definitions{},
 	}
 	schema := in.inline(input)
-	if b, err := json.Marshal(schema); err == nil && string(b) == "true" {
+	if isBoolean(schema, true) {
 		schema = &jsonschema.Schema{} // Admits any input too, but can be given a type
 	}
 	if schema.Type == "" {
@@ -68,6 +72,12 @@ func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 		schema.Definitions = in.defs
 	}
 	return schema
+}
+
+// isBoolean reports whether the schema is the given boolean: true admits any value, and false none.
+func isBoolean(schema *jsonschema.Schema, value bool) bool {
+	b, err := json.Marshal(schema)
+	return err == nil && string(b) == strconv.FormatBool(value)
 }
 
 // bodySchema returns the schema of the operation's request body, or nil if it has none. A reference is followed to the

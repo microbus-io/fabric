@@ -242,7 +242,8 @@ tell a subgraph child from a root.
 
 **`LoadGraph` runs as the flow's actor.** At a subgraph, the engine calls it on a context of its own, which carries the
 flow's baggage and no actor, so a workflow with `requiredClaims` would refuse every flow. It mints the actor's token
-from the baggage, as `ExecuteTask` does. At `Create` and `Run` the two are the same actor.
+from the baggage, as `ExecuteTask` does. At `Create` and `Run` the context is that of the caller, who is the flow's
+actor, so the request passes the actor on and nothing is minted.
 
 **`LoadGraph` tells a missing worker from a missing graph.** An ack-timeout on the graph's URL means no
 microservice answered, which the engine hands back to a calling task's `flow.Subgraph` as a 503 it may wait out

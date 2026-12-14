@@ -29,10 +29,11 @@ the keys it returns and leaves the others to expire on their own.
 Such a key is also trusted for `MaxTokenLifetime`, the 15 minutes that a token can live, past its max age. Only the
 replica that holds a key publishes it, so once the replica shuts down, no response renews the key, while its tokens go
 on for up to 15 minutes. The max age runs from the fetch and a token's life from when it was minted, so the key could
-expire first, and a long task's late call fail with a `401`. The refresh point stays within the max age: the last fetch
-before the replica shut down is then at most the max age old, so the extra 15 minutes cover its last token, whatever the
-max age. Adding them to the max age that the issuer declares would move the refresh point too, and not cover it. A
-verifier that never fetched the key still refuses its tokens.
+expire first, and a long task's late call fail with a `401`. The refresh point stays within the max age, so at a
+verifier in steady use the last fetch before the replica shut down is at most the max age old, and the extra 15 minutes
+cover its last token, whatever the max age. Adding them to the max age that the issuer declares would move the refresh
+point too, and not cover it. Only a lookup starts a refresh, so a verifier that was idle can hold an older fetch, and
+drop the key while its last tokens are valid. Such a verifier refuses them, like one that never fetched the key.
 
 A `bearer.token.core` response is different: a replica returns the complete key set of its own config. Its omissions are
 deliberate withdrawals, so a fetcher that reports its result as complete has the store drop the keys it omits at once,

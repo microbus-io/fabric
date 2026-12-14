@@ -73,16 +73,19 @@ func equalJSON(t *testing.T, expected string, doc *openapi.Document, op *openapi
 func TestToolSchema_TakesObject(t *testing.T) {
 	t.Parallel()
 	doc := document(t, map[string]string{
-		"Object": `{"type":"object"}`,
-		"List":   `{"type":"array","items":{"type":"string"}}`,
-		"ToList": `{"$ref":"#/components/schemas/List"}`,
-		"LoopA":  `{"$ref":"#/components/schemas/LoopB"}`,
-		"LoopB":  `{"$ref":"#/components/schemas/LoopA"}`,
+		"Object":  `{"type":"object"}`,
+		"List":    `{"type":"array","items":{"type":"string"}}`,
+		"ToList":  `{"$ref":"#/components/schemas/List"}`,
+		"LoopA":   `{"$ref":"#/components/schemas/LoopB"}`,
+		"LoopB":   `{"$ref":"#/components/schemas/LoopA"}`,
+		"Nothing": `false`,
 	})
 	for body, expected := range map[string]bool{
-		`{"type":"object"}`:                       true,
-		`{"examples":[{}]}`:                       true,
-		`true`:                                    true,
+		`{"type":"object"}`: true,
+		`{"examples":[{}]}`: true,
+		`true`:              true,
+		`false`:             false,
+		`{"$ref":"#/components/schemas/Nothing"}`: false,
 		`{"$ref":"#/components/schemas/Object"}`:  true,
 		`{"type":"array"}`:                        false,
 		`{"type":"string"}`:                       false,

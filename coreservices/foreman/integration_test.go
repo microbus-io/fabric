@@ -764,3 +764,42 @@ func TestForemanIntegration_SubgraphRequiredClaims(t *testing.T) {
 		})
 	}
 }
+
+// TestForemanIntegration_GraphLoadedAsCaller checks that a flow is created with the caller's own token. A token is
+// minted only for its tasks.
+func TestForemanIntegration_GraphLoadedAsCaller(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+	const host = "inttest.caller"
+
+	wf := connector.New(host).Init(func(c *connector.Connector) error {
+		return c.Subscribe("Protected", graphHandler(func() *workflow.Graph {
+			g := workflow.NewGraph("Protected")
+			g.SetURL("P", host+":428/p")
+			g.AddTransition("P", workflow.End)
+			return g
+		}), sub.At("GET", ":428/protected"), sub.Workflow(struct{}{}, struct{}{}), sub.RequiredClaims("roles.admin"))
+	})
+	tokenMock := accesstoken.NewMock()
+	tokenMock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+		return "", errors.New("unavailable", http.StatusServiceUnavailable)
+	})
+	tester := connector.New("inttest.caller.client")
+	app := application.New()
+	app.Add(tokenMock, NewService(), wf, tester)
+	app.RunInTest(t)
+
+	client := foremanapi.NewClient(tester)
+	flowKey, err := client.WithOptions(pub.Actor(map[string]any{
+		"iss":   "https://access.token.core",
+		"idp":   "https://idp.example",
+		"sub":   "alice",
+		"roles": []string{"admin"},
+	})).Create(ctx, host+":428/protected", nil, nil)
+	assert.NoError(err)
+	assert.NotEqual("", flowKey)
+
+	_, err = client.Create(ctx, host+":428/protected", nil, nil)
+	assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+}
