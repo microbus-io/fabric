@@ -994,6 +994,37 @@ func TestLLM_ExecuteTool(t *testing.T) { // MARKER: ExecuteTool
 	*/
 }
 
+type listBodyIn struct {
+	HTTPRequestBody []string `json:"-"`
+}
+type listBodyOut struct {
+	N int `json:"n"`
+}
+
+// TestLLM_ToolInputNotObject checks that an endpoint whose body cannot be an object is refused as a tool.
+func TestLLM_ToolInputNotObject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	toolSvc := connector.New("list.body.test")
+	err := toolSvc.Subscribe("ListBody", func(w http.ResponseWriter, r *http.Request) error {
+		return nil
+	}, sub.Function(listBodyIn{}, listBodyOut{}))
+	assert.NoError(err)
+
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), claudellm.NewMock(), toolSvc, tester)
+	app.RunInTest(t)
+
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
+	_, _, _, err = llmapi.NewClient(tester).Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items,
+		[]string{"https://list.body.test/list-body"}, nil)
+	assert.Contains(err, "tool input is not an object")
+	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+}
+
 // TestLLM_ToolErrorDetails checks that the message of an internal error is whole only in LOCAL and TESTING.
 func TestLLM_ToolErrorDetails(t *testing.T) {
 	t.Parallel()

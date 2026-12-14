@@ -16,14 +16,14 @@ Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and
 - `tools/list` - fetch the OpenAPI portal aggregate and convert each function and web operation to an MCP tool descriptor (name, description, inputSchema). Tasks and workflows are not exposed: an MCP tool call is synchronous and a workflow is not.
 - `tools/call` - re-fetch the aggregate, locate the named tool, reconstruct its bus URL as `"https:/" + pathKey`, POST the arguments as JSON, return the response body as `content[0].text`.
 - `ping` - respond with `{}`.
-- Notifications (no `id`, method prefix `notifications/`) - respond with HTTP 200 and no body.
+- Notifications (any envelope without an `id`, whatever its method) - respond with HTTP 200 and no body, without dispatching. An `id` of `null` is a request.
 - Unknown methods - return JSON-RPC error code `-32601`.
 
 ### Tool List
 
 Fetch the OpenAPI portal aggregate via `openapiportalapi.NewClient(svc).WithOptions(pub.URL(overrideURL)).Document(...)` where `overrideURL` replaces the `:0` port in `openapiportalapi.Document.URL()` with the request's actual port (defaulting to `443`). This forces the portal to filter tools to the caller's port.
 
-Iterate paths and methods in sorted order. Skip operations with an empty `x-name`. Name each tool `utils.ToolName(x-name, method, pathKey)`, passing the path key without its leading slash (e.g. `Arithmetic_770e749299d7`). Record each name with `utils.ToolNames.Claim`; if a name already stands for a different operation, log the collision as an error and skip the later operation. Build `inputSchema` by inlining `$ref` entries from `#/components/schemas/` recursively (cycle-protected via a `visiting` set), falling back to a synthesized object schema from operation parameters when no request body is present.
+Iterate paths and methods in sorted order. Skip operations with an empty `x-name`. Name each tool `utils.ToolName(x-name, method, pathKey)`, passing the path key without its leading slash (e.g. `Arithmetic_770e749299d7`). Record each name with `utils.ToolNames.Claim`; if a name already stands for a different operation, log the collision as an error and skip the later operation. Skip operations whose input cannot be an object (`toolschema.TakesObject`), logging them at the debug level. Build `inputSchema` with `toolschema.Input`: the request body's schema, or an object synthesized from the operation's parameters when there is no request body, with the types of the OpenAPI document inlined and recursive ones under the schema's own `$defs`.
 
 ### Tool Call
 

@@ -16,6 +16,19 @@ Every supported method is request/response. We do not stream: no `notifications/
 
 Tool definitions come from the openapi portal's aggregate document, not by walking the bus directly. This piggybacks on the portal's per-claim and per-port filtering - the caller's authorization is enforced once at the source, not duplicated here. The MCP microservice forwards its request port to the portal via a `pub.URL` override: the portal filters by the port its request was addressed to (`httpx.EffectivePort`), which would otherwise be the wildcard `0` of the portal's route, and keep only the paths on `:0`.
 
+### Input schemas are objects that stand on their own
+
+MCP requires the `inputSchema` of a tool to be of type `object`, and a client that validates the reply of `tools/list`
+may reject all of it over one tool. An operation whose request body is a list or a scalar is therefore left out of the
+catalog. It could not work as a tool either, since the `arguments` of a call are always an object. An untyped body does
+accept an object, so it is listed, with the type added.
+
+The client does not have the OpenAPI document, so `toolschema.Input` resolves every reference into it. It inlines a
+type where it can, since not every client or model API follows references. A type that refers to itself, directly or
+through others, goes under the `$defs` of the tool's own schema instead, once. Do not inline such types up to the point
+where one repeats: that leaves a dead reference, and writes a group of types that refer to each other out once for each
+order in which they can be reached, which came to 39 MB for 9 types.
+
 ### Functions and web handlers only
 
 `tools/list` exposes only function and web operations. Tasks are not independent call units, and workflows are
@@ -33,6 +46,14 @@ start, `Poll` for `tasks/get`), but it needs both client and server to opt in an
 ### `tools/call` re-fetches the aggregate
 
 The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when microservices come or go.
+
+### An envelope without an `id` is a notification
+
+JSON-RPC forbids a reply to a notification, and tells one by the absence of its `id`, whatever the method. An `id` of
+`null` is present, so it gets a reply. The portal acts on no notification, and MCP requires an `id` of every request, so
+an envelope without one is acknowledged and not dispatched: a `tools/call` without an `id` does not run its tool. The
+acknowledgment is a `200` with no body. The `202` that clients know from MCP's Streamable HTTP transport belongs to a
+later protocol version than the one the portal declares, whose own HTTP transport is not a single endpoint.
 
 ### Errors as content blocks, not JSON-RPC errors
 

@@ -31,6 +31,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
 	"github.com/microbus-io/fabric/coreservices/openapiportal/openapiportalapi"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/toolschema"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
@@ -95,8 +96,8 @@ type jsonrpcError struct {
 /*
 MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
 dispatches on the JSON-RPC method to internal handlers for initialize, tools/list, and tools/call,
-writing one envelope back. Notifications (envelopes without an id) are acknowledged with 200 and no body
-per spec.
+writing one envelope back. An envelope without an id is a notification, which is not dispatched and is
+acknowledged with a 200 and no body.
 */
 func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: MCP
 	body, err := io.ReadAll(r.Body)
@@ -111,7 +112,8 @@ func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { //
 		return writeRPCError(w, req.ID, rpcInvalidRequest, "missing or invalid jsonrpc version")
 	}
 
-	if len(req.ID) == 0 && strings.HasPrefix(req.Method, "notifications/") {
+	if len(req.ID) == 0 {
+		// A notification may not be replied to
 		w.WriteHeader(http.StatusOK)
 		return nil
 	}
@@ -160,8 +162,8 @@ type toolEntry struct {
 }
 
 // toolCatalog returns the operations of the OpenAPI aggregate that are exposed as MCP tools, each under its tool name,
-// sorted by path and method. Of two operations whose names collide, only the first is exposed, and the collision is
-// logged.
+// sorted by path and method. An operation whose input cannot be an object is left out. Of two operations whose names
+// collide, only the first is exposed, and the collision is logged.
 func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []toolEntry {
 	pathKeys := make([]string, 0, len(doc.Paths))
 	for p := range doc.Paths {
@@ -184,6 +186,13 @@ func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []to
 			}
 			// Path keys are `/host:port/route`
 			canonicalURL := strings.TrimPrefix(path, "/")
+			if !toolschema.TakesObject(doc, op) {
+				svc.LogDebug(ctx, "Tool input is not an object",
+					"method", method,
+					"url", canonicalURL,
+				)
+				continue
+			}
 			name := utils.ToolName(op.XName, method, canonicalURL)
 			_, err := names.Claim(name, method, canonicalURL)
 			if err != nil {
@@ -202,8 +211,7 @@ func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []to
 }
 
 // handleToolsList converts each operation in the OpenAPI aggregate into an MCP tool
-// descriptor. The `inputSchema` is the operation's request body schema for body-bearing
-// methods, otherwise an object schema synthesized from the operation's parameters.
+// descriptor.
 func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
 	doc, err := svc.fetchAggregate(r)
 	if err != nil {
@@ -213,10 +221,18 @@ func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
 	}
 	tools := make([]map[string]any, 0)
 	for _, entry := range svc.toolCatalog(r.Context(), doc) {
+		inputSchema, err := toolschema.Input(doc, entry.op)
+		if err != nil {
+			svc.LogError(r.Context(), "Describing tool input",
+				"error", err,
+				"tool", entry.name,
+			)
+			continue
+		}
 		tools = append(tools, map[string]any{
 			"name":        entry.name,
 			"description": entry.op.Description,
-			"inputSchema": buildToolInputSchema(doc, entry.op),
+			"inputSchema": inputSchema,
 		})
 	}
 	return map[string]any{"tools": tools}, nil
@@ -301,100 +317,6 @@ func exposedFeatureType(t string) bool {
 		return true
 	}
 	return false
-}
-
-// buildToolInputSchema returns a self-contained JSON Schema describing the tool's input.
-// For body-bearing operations, the request body schema is used (with refs inlined). For
-// query/path-arg operations, an object schema is synthesized from the parameters.
-func buildToolInputSchema(doc *openapi.Document, op *openapi.Operation) any {
-	if op.RequestBody != nil {
-		if media := op.RequestBody.Content["application/json"]; media != nil && media.Schema != nil {
-			b, err := json.Marshal(media.Schema)
-			if err == nil {
-				var v any
-				if err := json.Unmarshal(b, &v); err == nil {
-					return inlineSchemaRefs(doc, v, map[string]bool{})
-				}
-			}
-		}
-	}
-	props := map[string]any{}
-	var required []string
-	for _, p := range op.Parameters {
-		if p == nil || p.Name == "" {
-			continue
-		}
-		var paramSchema any = map[string]any{"type": "string"}
-		if p.Schema != nil {
-			b, err := json.Marshal(p.Schema)
-			if err == nil {
-				var v any
-				if err := json.Unmarshal(b, &v); err == nil {
-					paramSchema = inlineSchemaRefs(doc, v, map[string]bool{})
-				}
-			}
-		}
-		if p.Description != "" {
-			if m, ok := paramSchema.(map[string]any); ok {
-				if _, has := m["description"]; !has {
-					m["description"] = p.Description
-				}
-			}
-		}
-		props[p.Name] = paramSchema
-		if p.Required {
-			required = append(required, p.Name)
-		}
-	}
-	out := map[string]any{
-		"type":       "object",
-		"properties": props,
-	}
-	if len(required) > 0 {
-		out["required"] = required
-	}
-	return out
-}
-
-// inlineSchemaRefs walks v and replaces every `{"$ref": "#/components/schemas/<key>"}` map
-// with the resolved schema's content (recursively). Cycles short-circuit via `visiting`: a
-// ref already on the resolution path keeps its `$ref` string so recursion terminates.
-func inlineSchemaRefs(doc *openapi.Document, v any, visiting map[string]bool) any {
-	switch t := v.(type) {
-	case map[string]any:
-		if ref, ok := t["$ref"].(string); ok {
-			const prefix = "#/components/schemas/"
-			if strings.HasPrefix(ref, prefix) && doc != nil && doc.Components != nil {
-				key := ref[len(prefix):]
-				if !visiting[key] {
-					if target, exists := doc.Components.Schemas[key]; exists && target != nil {
-						b, err := json.Marshal(target)
-						if err == nil {
-							var inner any
-							if err := json.Unmarshal(b, &inner); err == nil {
-								visiting[key] = true
-								inlined := inlineSchemaRefs(doc, inner, visiting)
-								delete(visiting, key)
-								return inlined
-							}
-						}
-					}
-				}
-			}
-			return t
-		}
-		for k, val := range t {
-			t[k] = inlineSchemaRefs(doc, val, visiting)
-		}
-		return t
-	case []any:
-		for i, el := range t {
-			t[i] = inlineSchemaRefs(doc, el, visiting)
-		}
-		return t
-	default:
-		return v
-	}
 }
 
 // redactErrors reports whether the internal details of an error are kept from the client.

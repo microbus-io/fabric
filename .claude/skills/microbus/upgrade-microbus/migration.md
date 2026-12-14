@@ -300,6 +300,17 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   replaced by the standard text of its status, such as `internal server error`, as the HTTP ingress does for its
   clients. The MCP portal and the tools of `Chat` and `ChatLoop` passed it on whole. If a model acts on the message of an
   error, such as invalid input, have the endpoint return the error with a 4xx.
+- **An endpoint whose body is a list or a scalar is not a tool.** A function whose `httpRequestBody` is neither an
+  object nor untyped is left out of the MCP portal's tools, and `Chat` and `ChatLoop` refuse its URL with a `400`. The
+  arguments of a tool call are always an object, so such a tool could not work. To offer one to a model, add an
+  endpoint that takes the value as a named argument.
+- **The MCP portal does not answer an envelope without an `id`,** whatever its method, since JSON-RPC makes it a
+  notification. It is acknowledged with an empty `200`, and a `tools/call` without an `id` does not run its tool. A
+  client written for the portal sends an `id` with each request.
+- **A metrics scrape that collects nothing is a `503`.** `Collect` of `metrics.core` used to return an empty `200`
+  when no replica returned usable metrics. Prometheus now shows `up` as 0 for a scrape that names a microservice with
+  no replica running, such as one scaled to zero, and for one of an application without
+  `MICROBUS_PROMETHEUS_EXPORTER`.
 - **The egress client refuses a request whose `Host` is not that of its URL**, with a `400`. The request used to go to
   its `Host` rather than to the URL. Code that changes the host of `req.URL` after `http.NewRequest` also sets `req.Host`
   to it, or to the empty string. The client also sends the user and password of a URL as basic authentication, where it

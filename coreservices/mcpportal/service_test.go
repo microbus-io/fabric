@@ -88,135 +88,6 @@ func TestMcpportal_HandleInitialize(t *testing.T) {
 	assert.NotEqual("", server["name"])
 }
 
-func TestMcpportal_InlineSchemaRefs(t *testing.T) {
-	t.Parallel()
-
-	// Build a doc with a chain (Outer -> Inner -> primitive) and a self-cycle (Loop -> Loop).
-	mkObj := func(props map[string]*jsonschema.Schema) *jsonschema.Schema {
-		s := &jsonschema.Schema{Type: "object", Properties: jsonschema.NewProperties()}
-		for k, v := range props {
-			s.Properties.Set(k, v)
-		}
-		return s
-	}
-	doc := &openapi.Document{
-		Components: &openapi.Components{
-			Schemas: map[string]*jsonschema.Schema{
-				"Outer": mkObj(map[string]*jsonschema.Schema{
-					"inner": {Ref: "#/components/schemas/Inner"},
-				}),
-				"Inner": mkObj(map[string]*jsonschema.Schema{
-					"name": {Type: "string"},
-				}),
-				"Loop": mkObj(map[string]*jsonschema.Schema{
-					"self": {Ref: "#/components/schemas/Loop"},
-				}),
-			},
-		},
-	}
-
-	t.Run("resolves_chain", func(t *testing.T) {
-		assert := testarossa.For(t)
-		input := map[string]any{"$ref": "#/components/schemas/Outer"}
-		out := inlineSchemaRefs(doc, input, map[string]bool{})
-		// Should be the Outer object, with `inner` resolved to the Inner object, with
-		// `name` as a string. Walk and check.
-		outer, ok := out.(map[string]any)
-		assert.True(ok)
-		assert.Equal("object", outer["type"])
-		props := outer["properties"].(map[string]any)
-		inner := props["inner"].(map[string]any)
-		assert.Equal("object", inner["type"])
-		innerProps := inner["properties"].(map[string]any)
-		nameProp := innerProps["name"].(map[string]any)
-		assert.Equal("string", nameProp["type"])
-	})
-
-	t.Run("cycle_keeps_ref", func(t *testing.T) {
-		assert := testarossa.For(t)
-		input := map[string]any{"$ref": "#/components/schemas/Loop"}
-		out := inlineSchemaRefs(doc, input, map[string]bool{})
-		// Outer Loop is inlined once; inner self-ref hits the visiting set and is left
-		// as a `$ref` map so recursion stops.
-		loop, ok := out.(map[string]any)
-		assert.True(ok)
-		props := loop["properties"].(map[string]any)
-		self := props["self"].(map[string]any)
-		assert.Equal("#/components/schemas/Loop", self["$ref"])
-	})
-
-	t.Run("missing_ref_passthrough", func(t *testing.T) {
-		assert := testarossa.For(t)
-		input := map[string]any{"$ref": "#/components/schemas/DoesNotExist"}
-		out := inlineSchemaRefs(doc, input, map[string]bool{})
-		// Unresolvable ref leaves the map alone - clients see the broken pointer rather
-		// than a silent rewrite to nil/empty.
-		m, ok := out.(map[string]any)
-		assert.True(ok)
-		assert.Equal("#/components/schemas/DoesNotExist", m["$ref"])
-	})
-}
-
-func TestMcpportal_BuildToolInputSchema(t *testing.T) {
-	t.Parallel()
-
-	doc := &openapi.Document{
-		Components: &openapi.Components{
-			Schemas: map[string]*jsonschema.Schema{
-				"Body": {
-					Type:       "object",
-					Properties: jsonschema.NewProperties(),
-				},
-			},
-		},
-	}
-	doc.Components.Schemas["Body"].Properties.Set("name", &jsonschema.Schema{Type: "string"})
-
-	t.Run("request_body", func(t *testing.T) {
-		assert := testarossa.For(t)
-		op := &openapi.Operation{
-			RequestBody: &openapi.RequestBody{
-				Content: map[string]*openapi.MediaType{
-					"application/json": {
-						Schema: &jsonschema.Schema{Ref: "#/components/schemas/Body"},
-					},
-				},
-			},
-		}
-		schema := buildToolInputSchema(doc, op)
-		m, ok := schema.(map[string]any)
-		assert.True(ok)
-		assert.Equal("object", m["type"])
-		props := m["properties"].(map[string]any)
-		_, hasName := props["name"]
-		assert.True(hasName)
-	})
-
-	t.Run("query_parameters", func(t *testing.T) {
-		assert := testarossa.For(t)
-		op := &openapi.Operation{
-			Parameters: []*openapi.Parameter{
-				{Name: "x", In: "query", Schema: &jsonschema.Schema{Type: "integer"}, Required: true},
-				{Name: "y", In: "query", Schema: &jsonschema.Schema{Type: "string"}, Description: "the y arg"},
-			},
-		}
-		schema := buildToolInputSchema(doc, op)
-		m, ok := schema.(map[string]any)
-		assert.True(ok)
-		assert.Equal("object", m["type"])
-		props := m["properties"].(map[string]any)
-		x := props["x"].(map[string]any)
-		assert.Equal("integer", x["type"])
-		y := props["y"].(map[string]any)
-		assert.Equal("the y arg", y["description"])
-		// Only `x` is required. The slice is `[]string` in memory; consumers JSON-marshal
-		// before sending so the wire shape is the standard `["x"]` array.
-		req := m["required"].([]string)
-		assert.Equal(1, len(req))
-		assert.Equal("x", req[0])
-	})
-}
-
 // dispatchSetup wires an mcpportal under test plus a mock openapi portal that returns the
 // given doc. The returned tester is the bus client tests issue requests through.
 func dispatchSetup(t *testing.T, doc *openapi.Document) *connector.Connector {
@@ -458,6 +329,27 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.Nil(resp)
 	})
 
+	t.Run("request_method_without_id_no_response", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// An envelope without an `id` is a notification, whatever its method
+		for _, method := range []string{"ping", "tools/list", "unknown/method"} {
+			resp, res, err := rpcCall(ctx, tester, map[string]any{
+				"jsonrpc": "2.0",
+				"method":  method,
+			})
+			assert.NoError(err)
+			assert.Nil(resp)
+			assert.Equal(http.StatusOK, res.StatusCode)
+		}
+	})
+
+	t.Run("null_id_gets_response", func(t *testing.T) {
+		assert := testarossa.For(t)
+		resp, _, err := rpcCallRaw(ctx, tester, []byte(`{"jsonrpc":"2.0","id":null,"method":"ping"}`))
+		assert.NoError(err)
+		assert.NotNil(resp["result"])
+	})
+
 	t.Run("invalid_jsonrpc_version", func(t *testing.T) {
 		assert := testarossa.For(t)
 		resp, _, err := rpcCall(ctx, tester, map[string]any{
@@ -632,6 +524,79 @@ func TestMcpportal_ToolsCallEndToEnd(t *testing.T) {
 		assert.True(isError)
 		assert.Contains(text, "tool not found")
 	})
+}
+
+type listBodyIn struct {
+	HTTPRequestBody []string `json:"-"`
+}
+type anyBodyIn struct {
+	HTTPRequestBody any `json:"-"`
+}
+type treeNode struct {
+	Name     string      `json:"name"`
+	Children []*treeNode `json:"children"`
+}
+type treeIn struct {
+	Root treeNode `json:"root"`
+}
+
+// TestMcpportal_InputSchemas checks that the schema of each listed tool is an object that stands on its own.
+func TestMcpportal_InputSchemas(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	echo := func(w http.ResponseWriter, r *http.Request) error {
+		_, err := io.Copy(w, r.Body)
+		return errors.Trace(err)
+	}
+	toolSvc := connector.New("input.schemas.test")
+	assert.NoError(toolSvc.Subscribe("ListBody", echo, sub.Function(listBodyIn{}, doubleOut{})))
+	assert.NoError(toolSvc.Subscribe("AnyBody", echo, sub.Function(anyBodyIn{}, doubleOut{})))
+	assert.NoError(toolSvc.Subscribe("Tree", echo, sub.Function(treeIn{}, doubleOut{})))
+
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), openapiportal.NewService(), toolSvc, tester)
+	app.RunInTest(t)
+
+	resp, _, err := rpcCall(ctx, tester, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/list",
+	})
+	assert.NoError(err)
+	schemas := map[string]map[string]any{}
+	for _, raw := range resp["result"].(map[string]any)["tools"].([]any) {
+		tool := raw.(map[string]any)
+		schema := tool["inputSchema"].(map[string]any)
+		assert.Equal("object", schema["type"], tool["name"])
+		b, _ := json.Marshal(schema)
+		assert.NotContains(string(b), "#/components/", tool["name"])
+		schemas[tool["name"].(string)] = schema
+	}
+	listBody := utils.ToolName("ListBody", "POST", "input.schemas.test:443/list-body")
+	assert.Nil(schemas[listBody])
+	assert.NotNil(schemas[utils.ToolName("AnyBody", "POST", "input.schemas.test:443/any-body")])
+	tree := schemas[utils.ToolName("Tree", "POST", "input.schemas.test:443/tree")]
+	if assert.NotNil(tree) {
+		assert.Len(tree["$defs"], 1)
+	}
+
+	// A tool that is not listed cannot be called either
+	resp, _, err = rpcCall(ctx, tester, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      listBody,
+			"arguments": map[string]any{},
+		},
+	})
+	assert.NoError(err)
+	result := resp["result"].(map[string]any)
+	assert.Equal(true, result["isError"])
+	assert.Contains(result["content"].([]any)[0].(map[string]any)["text"], "tool not found")
 }
 
 func TestMCPPortal_MCP(t *testing.T) { // MARKER: MCP

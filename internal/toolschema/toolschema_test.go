@@ -1,0 +1,192 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package toolschema
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/invopop/jsonschema"
+	"github.com/microbus-io/testarossa"
+
+	"github.com/microbus-io/fabric/openapi"
+)
+
+// document returns an OpenAPI document with the given components, each in JSON.
+func document(t *testing.T, components map[string]string) *openapi.Document {
+	doc := &openapi.Document{
+		Components: &openapi.Components{
+			Schemas: map[string]*jsonschema.Schema{},
+		},
+	}
+	for key, component := range components {
+		schema := &jsonschema.Schema{}
+		testarossa.NoError(t, json.Unmarshal([]byte(component), schema))
+		doc.Components.Schemas[key] = schema
+	}
+	return doc
+}
+
+// operation returns an operation whose request body has the given schema, in JSON.
+func operation(t *testing.T, body string) *openapi.Operation {
+	schema := &jsonschema.Schema{}
+	testarossa.NoError(t, json.Unmarshal([]byte(body), schema))
+	return &openapi.Operation{
+		RequestBody: &openapi.RequestBody{
+			Content: map[string]*openapi.MediaType{
+				"application/json": {
+					Schema: schema,
+				},
+			},
+		},
+	}
+}
+
+// equalJSON checks that the schema of the operation's input is the expected JSON.
+func equalJSON(t *testing.T, expected string, doc *openapi.Document, op *openapi.Operation) {
+	assert := testarossa.For(t)
+	assert.True(TakesObject(doc, op))
+	schema, err := Input(doc, op)
+	assert.NoError(err)
+	var v any
+	assert.NoError(json.Unmarshal([]byte(expected), &v))
+	expectedJSON, err := json.Marshal(v)
+	assert.NoError(err)
+	actualJSON, err := json.Marshal(schema)
+	assert.NoError(err)
+	assert.Equal(string(expectedJSON), string(actualJSON))
+}
+
+func TestToolSchema_TakesObject(t *testing.T) {
+	t.Parallel()
+	doc := document(t, map[string]string{
+		"Object": `{"type":"object"}`,
+		"List":   `{"type":"array","items":{"type":"string"}}`,
+		"ToList": `{"$ref":"#/components/schemas/List"}`,
+		"LoopA":  `{"$ref":"#/components/schemas/LoopB"}`,
+		"LoopB":  `{"$ref":"#/components/schemas/LoopA"}`,
+	})
+	for body, expected := range map[string]bool{
+		`{"type":"object"}`:                       true,
+		`{"examples":[{}]}`:                       true,
+		`true`:                                    true,
+		`{"$ref":"#/components/schemas/Object"}`:  true,
+		`{"type":"array"}`:                        false,
+		`{"type":"string"}`:                       false,
+		`{"$ref":"#/components/schemas/ToList"}`:  false,
+		`{"$ref":"#/components/schemas/LoopA"}`:   false,
+		`{"$ref":"#/components/schemas/Missing"}`: false,
+	} {
+		testarossa.Equal(t, expected, TakesObject(doc, operation(t, body)), body)
+	}
+	testarossa.True(t, TakesObject(doc, &openapi.Operation{}))
+}
+
+func TestToolSchema_Input(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nested_types", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			"IN":    `{"$ref":"#/components/schemas/Outer"}`,
+			"Outer": `{"type":"object","properties":{"list":{"type":"array","items":{"$ref":"#/components/schemas/Inner"}}}}`,
+			"Inner": `{"type":"object","description":"Type","properties":{"name":{"type":"string"}}}`,
+		})
+		equalJSON(t, `{"type":"object","properties":{"list":{"type":"array","items":
+			{"type":"object","description":"Type","properties":{"name":{"type":"string"}}}}}}`,
+			doc, operation(t, `{"$ref":"#/components/schemas/IN"}`))
+	})
+
+	t.Run("keywords_beside_reference", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			"Inner": `{"type":"object","description":"Type"}`,
+		})
+		equalJSON(t, `{"type":"object","properties":{"x":{"type":"object","description":"Field"}}}`,
+			doc, operation(t, `{"type":"object","properties":{"x":{"$ref":"#/components/schemas/Inner","description":"Field"}}}`))
+	})
+
+	t.Run("any_input", func(t *testing.T) {
+		doc := document(t, nil)
+		equalJSON(t, `{"type":"object","examples":[{}]}`, doc, operation(t, `{"examples":[{}]}`))
+		equalJSON(t, `{"type":"object"}`, doc, operation(t, `true`))
+	})
+
+	t.Run("parameters", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			"Node": `{"type":"object","properties":{"next":{"$ref":"#/components/schemas/Node"}}}`,
+		})
+		op := &openapi.Operation{
+			Parameters: []*openapi.Parameter{
+				{Name: "x", In: "query", Schema: &jsonschema.Schema{Type: "integer"}, Required: true},
+				{Name: "y", In: "query", Description: "The y arg"},
+				{Name: "z", In: "query", Schema: &jsonschema.Schema{Ref: "#/components/schemas/Node"}, Description: "The z arg"},
+			},
+		}
+		equalJSON(t, `{"type":"object","required":["x"],"properties":{
+			"x":{"type":"integer"},
+			"y":{"type":"string","description":"The y arg"},
+			"z":{"$ref":"#/$defs/Node","description":"The z arg"}
+		},"$defs":{"Node":{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"}}}}}`, doc, op)
+	})
+
+	t.Run("recursive_types", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			// A recursive type at the root is an object in place, not a reference
+			"Node": `{"type":"object","properties":{
+				"children":{"type":"array","items":{"$ref":"#/components/schemas/Node"}},
+				"leaf":{"$ref":"#/components/schemas/Leaf"}}}`,
+			"Leaf": `{"type":"object"}`,
+		})
+		node := `{"type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/$defs/Node"}},"leaf":{"type":"object"}}`
+		equalJSON(t, node+`,"$defs":{"Node":`+node+`}}}`,
+			doc, operation(t, `{"$ref":"#/components/schemas/Node"}`))
+	})
+
+	t.Run("escaped_key", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			"Page[a/b.C]": `{"type":"object","properties":{"next":{"$ref":"#/components/schemas/Page[a/b.C]"}}}`,
+		})
+		equalJSON(t, `{"type":"object","properties":{"next":{"$ref":"#/$defs/Page%5Ba~1b.C%5D"}},
+			"$defs":{"Page[a/b.C]":{"type":"object","properties":{"next":{"$ref":"#/$defs/Page%5Ba~1b.C%5D"}}}}}`,
+			doc, operation(t, `{"$ref":"#/components/schemas/Page[a/b.C]"}`))
+	})
+
+	t.Run("types_that_refer_to_each_other", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// Writing the types out along each path takes a size that is factorial in their number
+		const n = 12
+		components := map[string]string{}
+		for i := range n {
+			props := ""
+			for j := range n {
+				if j > 0 {
+					props += ","
+				}
+				props += fmt.Sprintf(`"p%d":{"$ref":"#/components/schemas/T%d"}`, j, j)
+			}
+			components[fmt.Sprintf("T%d", i)] = `{"type":"object","properties":{` + props + `}}`
+		}
+		doc := document(t, components)
+		schema, err := Input(doc, operation(t, `{"$ref":"#/components/schemas/T0"}`))
+		assert.NoError(err)
+		assert.Len(schema["$defs"], n)
+		b, err := json.Marshal(schema)
+		assert.NoError(err)
+		assert.True(len(b) < 10000, len(b))
+		assert.NotContains(string(b), "#/components/")
+	})
+}

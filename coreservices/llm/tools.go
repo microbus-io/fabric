@@ -30,6 +30,7 @@ import (
 	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/internal/toolschema"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
@@ -201,6 +202,9 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 	}
 	if name == "" {
 		name = firstWord(op.Description)
+	}
+	if !toolschema.TakesObject(doc, op) {
+		return llmapi.Tool{}, errors.New("tool input is not an object", http.StatusBadRequest)
 	}
 	schema, err := operationInputSchema(op, doc)
 	if err != nil {
