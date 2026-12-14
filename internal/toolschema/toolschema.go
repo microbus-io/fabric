@@ -22,10 +22,11 @@ import (
 	"encoding/json"
 	"maps"
 	"net/url"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/invopop/jsonschema"
-	"github.com/microbus-io/errors"
 
 	"github.com/microbus-io/fabric/openapi"
 )
@@ -44,39 +45,29 @@ func TakesObject(doc *openapi.Document, op *openapi.Operation) bool {
 
 // Input returns the JSON Schema of the input of an operation that TakesObject. It is the schema of the request body, or
 // if there is none, an object whose properties are the operation's parameters. The schema is of type "object" and
-// stands on its own: the types it refers to are inlined, other than recursive ones, which are under its $defs.
-func Input(doc *openapi.Document, op *openapi.Operation) (schema map[string]any, err error) {
-	var input any
-	body := bodySchema(doc, op)
-	if body != nil {
-		input, err = decode(body)
-	} else {
-		input, err = parametersSchema(op)
-	}
-	if err != nil {
-		return nil, errors.Trace(err)
+// stands on its own: the types it refers to are inlined, other than recursive ones, which are under its $defs. The
+// properties keep their order.
+func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
+	input := bodySchema(doc, op)
+	if input == nil {
+		input = parametersSchema(op)
 	}
 	in := &inliner{
-		doc:        doc,
-		components: map[string]any{},
-		recursive:  map[string]bool{},
-		defs:       map[string]any{},
+		doc:       doc,
+		recursive: map[string]bool{},
+		defs:      jsonschema.Definitions{},
 	}
-	inlined, err := in.inline(input)
-	if err != nil {
-		return nil, errors.Trace(err)
+	schema := in.inline(input)
+	if b, err := json.Marshal(schema); err == nil && string(b) == "true" {
+		schema = &jsonschema.Schema{} // Admits any input too, but can be given a type
 	}
-	schema, ok := inlined.(map[string]any)
-	if !ok {
-		schema = map[string]any{} // A schema of true admits any input
-	}
-	if schema["type"] == nil {
-		schema["type"] = "object"
+	if schema.Type == "" {
+		schema.Type = "object"
 	}
 	if len(in.defs) > 0 {
-		schema["$defs"] = in.defs
+		schema.Definitions = in.defs
 	}
-	return schema, nil
+	return schema
 }
 
 // bodySchema returns the schema of the operation's request body, or nil if it has none. A reference is followed to the
@@ -103,138 +94,72 @@ func bodySchema(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema
 }
 
 // parametersSchema returns the schema of an object whose properties are the operation's parameters.
-func parametersSchema(op *openapi.Operation) (schema map[string]any, err error) {
-	props := map[string]any{}
-	var required []any
+func parametersSchema(op *openapi.Operation) *jsonschema.Schema {
+	schema := &jsonschema.Schema{
+		Type:       "object",
+		Properties: jsonschema.NewProperties(),
+	}
 	for _, p := range op.Parameters {
 		if p == nil || p.Name == "" {
 			continue
 		}
-		var prop any = map[string]any{"type": "string"}
+		prop := jsonschema.Schema{Type: "string"}
 		if p.Schema != nil {
-			prop, err = decode(p.Schema)
-			if err != nil {
-				return nil, errors.Trace(err)
-			}
+			prop = *p.Schema
 		}
-		if m, ok := prop.(map[string]any); ok && p.Description != "" && m["description"] == nil {
-			m["description"] = p.Description
+		if prop.Description == "" {
+			prop.Description = p.Description
 		}
-		props[p.Name] = prop
+		schema.Properties.Set(p.Name, &prop)
 		if p.Required {
-			required = append(required, p.Name)
+			schema.Required = append(schema.Required, p.Name)
 		}
 	}
-	schema = map[string]any{
-		"type":       "object",
-		"properties": props,
-	}
-	if len(required) > 0 {
-		schema["required"] = required
-	}
-	return schema, nil
+	return schema
 }
 
 // inliner replaces the references of a schema to the components of an OpenAPI document.
 type inliner struct {
-	doc        *openapi.Document
-	components map[string]any  // Decoded, by key
-	recursive  map[string]bool // Whether a component refers to itself, directly or through others, by key
-	defs       map[string]any  // The recursive components that the schema refers to, by key
+	doc       *openapi.Document
+	recursive map[string]bool        // Whether a component refers to itself, directly or through others, by key
+	defs      jsonschema.Definitions // The recursive components that the schema refers to, by key
 }
 
-// inline returns a copy of the decoded schema v in which each reference to a component is replaced by the component, or
-// if it is recursive, by a reference to $defs. The keywords beside a reference are kept.
-func (in *inliner) inline(v any) (result any, err error) {
-	switch t := v.(type) {
-	case map[string]any:
-		copied := make(map[string]any, len(t))
-		key := componentKey(in.doc, t)
-		for k, val := range t {
-			if k == "$ref" && key != "" {
-				continue
-			}
-			copied[k], err = in.inline(val)
-			if err != nil {
-				return nil, errors.Trace(err)
-			}
-		}
-		if key == "" {
-			return copied, nil
-		}
-		target, err := in.component(key)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		recursive, err := in.isRecursive(key)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		if recursive {
-			if _, ok := in.defs[key]; !ok {
-				in.defs[key] = nil // Stops the recursion
-				in.defs[key], err = in.inline(target)
-				if err != nil {
-					return nil, errors.Trace(err)
-				}
-			}
-			copied["$ref"] = defPrefix + escapePointer(key)
-			return copied, nil
-		}
-		inlined, err := in.inline(target)
-		if err != nil {
-			return nil, errors.Trace(err)
-		}
-		m, ok := inlined.(map[string]any)
-		if !ok {
-			return inlined, nil
-		}
-		maps.Copy(m, copied)
-		return m, nil
-	case []any:
-		copied := make([]any, len(t))
-		for i := range t {
-			copied[i], err = in.inline(t[i])
-			if err != nil {
-				return nil, errors.Trace(err)
-			}
-		}
-		return copied, nil
-	default:
-		return v, nil
+// inline returns a copy of the schema in which each reference to a component is replaced by the component, or if it is
+// recursive, by a reference to $defs. The keywords beside a reference are kept.
+func (in *inliner) inline(schema *jsonschema.Schema) *jsonschema.Schema {
+	copied := mapSubschemas(schema, in.inline)
+	target := component(in.doc, schema.Ref)
+	if target == nil {
+		return copied
 	}
-}
-
-// component returns the decoded component of the key.
-func (in *inliner) component(key string) (v any, err error) {
-	v, ok := in.components[key]
-	if ok {
-		return v, nil
+	key := strings.TrimPrefix(schema.Ref, componentPrefix)
+	if in.isRecursive(key) {
+		if _, ok := in.defs[key]; !ok {
+			in.defs[key] = nil // Stops the recursion
+			in.defs[key] = in.inline(target)
+		}
+		copied.Ref = defPrefix + escapePointer(key)
+		return copied
 	}
-	v, err = decode(in.doc.Components.Schemas[key])
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	in.components[key] = v
-	return v, nil
+	inlined := in.inline(target)
+	copied.Ref = ""
+	override(inlined, copied)
+	return inlined
 }
 
 // isRecursive reports whether the component refers to itself, directly or through others.
-func (in *inliner) isRecursive(key string) (recursive bool, err error) {
+func (in *inliner) isRecursive(key string) bool {
 	recursive, ok := in.recursive[key]
 	if ok {
-		return recursive, nil
+		return recursive
 	}
 	seen := map[string]bool{}
 	pending := []string{key}
 	for len(pending) > 0 && !seen[key] {
 		next := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		v, err := in.component(next)
-		if err != nil {
-			return false, errors.Trace(err)
-		}
-		for _, ref := range referredKeys(in.doc, v) {
+		for _, ref := range referredKeys(in.doc, in.doc.Components.Schemas[next]) {
 			if !seen[ref] {
 				seen[ref] = true
 				pending = append(pending, ref)
@@ -242,36 +167,19 @@ func (in *inliner) isRecursive(key string) (recursive bool, err error) {
 		}
 	}
 	in.recursive[key] = seen[key]
-	return seen[key], nil
+	return seen[key]
 }
 
-// referredKeys returns the keys of the components that the decoded schema v refers to directly.
-func referredKeys(doc *openapi.Document, v any) (keys []string) {
-	switch t := v.(type) {
-	case map[string]any:
-		key := componentKey(doc, t)
-		if key != "" {
-			keys = append(keys, key)
-		}
-		for _, val := range t {
-			keys = append(keys, referredKeys(doc, val)...)
-		}
-	case []any:
-		for _, val := range t {
-			keys = append(keys, referredKeys(doc, val)...)
-		}
+// referredKeys returns the keys of the components that the schema refers to directly.
+func referredKeys(doc *openapi.Document, schema *jsonschema.Schema) (keys []string) {
+	if component(doc, schema.Ref) != nil {
+		keys = append(keys, strings.TrimPrefix(schema.Ref, componentPrefix))
 	}
+	mapSubschemas(schema, func(sub *jsonschema.Schema) *jsonschema.Schema {
+		keys = append(keys, referredKeys(doc, sub)...)
+		return sub
+	})
 	return keys
-}
-
-// componentKey returns the key of the component that the decoded schema refers to, or an empty string if it is not a
-// reference to a component of the document.
-func componentKey(doc *openapi.Document, schema map[string]any) string {
-	ref, _ := schema["$ref"].(string)
-	if component(doc, ref) == nil {
-		return ""
-	}
-	return strings.TrimPrefix(ref, componentPrefix)
 }
 
 // component returns the component of the document that ref refers to, or nil if there is none.
@@ -283,17 +191,51 @@ func component(doc *openapi.Document, ref string) *jsonschema.Schema {
 	return doc.Components.Schemas[key]
 }
 
-// decode returns the schema as decoded JSON.
-func decode(schema *jsonschema.Schema) (v any, err error) {
-	b, err := json.Marshal(schema)
-	if err != nil {
-		return nil, errors.Trace(err)
+// mapSubschemas returns a copy of the schema in which each schema directly nested in it is replaced by f of it.
+func mapSubschemas(schema *jsonschema.Schema, f func(*jsonschema.Schema) *jsonschema.Schema) *jsonschema.Schema {
+	copied := *schema
+	for _, sub := range []**jsonschema.Schema{
+		&copied.Not, &copied.If, &copied.Then, &copied.Else, &copied.Items, &copied.Contains,
+		&copied.AdditionalProperties, &copied.PropertyNames, &copied.ContentSchema,
+	} {
+		if *sub != nil {
+			*sub = f(*sub)
+		}
 	}
-	err = json.Unmarshal(b, &v)
-	if err != nil {
-		return nil, errors.Trace(err)
+	for _, list := range []*[]*jsonschema.Schema{
+		&copied.AllOf, &copied.AnyOf, &copied.OneOf, &copied.PrefixItems,
+	} {
+		*list = slices.Clone(*list)
+		for i := range *list {
+			(*list)[i] = f((*list)[i])
+		}
 	}
-	return v, nil
+	for _, dict := range []*map[string]*jsonschema.Schema{
+		&copied.DependentSchemas, &copied.PatternProperties,
+	} {
+		*dict = maps.Clone(*dict)
+		for k := range *dict {
+			(*dict)[k] = f((*dict)[k])
+		}
+	}
+	if schema.Properties != nil {
+		copied.Properties = jsonschema.NewProperties()
+		for pair := schema.Properties.Oldest(); pair != nil; pair = pair.Next() {
+			copied.Properties.Set(pair.Key, f(pair.Value))
+		}
+	}
+	return &copied
+}
+
+// override sets in the schema the keywords that are set in the other.
+func override(schema *jsonschema.Schema, other *jsonschema.Schema) {
+	to := reflect.ValueOf(schema).Elem()
+	from := reflect.ValueOf(other).Elem()
+	for i := range from.NumField() {
+		if from.Type().Field(i).IsExported() && !from.Field(i).IsZero() {
+			to.Field(i).Set(from.Field(i))
+		}
+	}
 }
 
 // escapePointer escapes a key for use in a JSON pointer in the fragment of a URL. The key of a generic type holds

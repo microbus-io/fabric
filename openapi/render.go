@@ -461,6 +461,9 @@ func fieldName(field reflect.StructField) string {
 
 // resolveRefs recursively resolves all type references in the schema and moves them to the component section of the OpenAPI document.
 func resolveRefs(doc *Document, schema *jsonschema.Schema, endpoint string) {
+	if schema == jsonschema.TrueSchema || schema == jsonschema.FalseSchema {
+		return // Shared by all schemas, so may not be changed
+	}
 	// Strip `$id`. The reflector sets it from the Go package path, but in the OpenAPI doc
 	// the schema's identity is its components.schemas key. Leaving `$id` in place can clash
 	// with the `$ref` wrapper pattern (OpenAPI validators reject a schema entry that has
@@ -487,6 +490,12 @@ func resolveRefs(doc *Document, schema *jsonschema.Schema, endpoint string) {
 	}
 	if schema.Items != nil { // Items of an array
 		resolveRefs(doc, schema.Items, endpoint)
+	}
+	if schema.AdditionalProperties != nil { // Values of a map
+		resolveRefs(doc, schema.AdditionalProperties, endpoint)
+	}
+	for _, valueSchema := range schema.PatternProperties { // Values of a map with integer keys
+		resolveRefs(doc, valueSchema, endpoint)
 	}
 	schema.Definitions = nil
 	schema.Version = "" // Avoid rendering the $schema property

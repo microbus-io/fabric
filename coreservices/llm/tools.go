@@ -27,7 +27,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/internal/toolschema"
@@ -206,7 +205,7 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 	if !toolschema.TakesObject(doc, op) {
 		return llmapi.Tool{}, errors.New("tool input is not an object", http.StatusBadRequest)
 	}
-	schema, err := operationInputSchema(op, doc)
+	schema, err := json.Marshal(toolschema.Input(doc, op))
 	if err != nil {
 		return llmapi.Tool{}, errors.Trace(err)
 	}
@@ -218,82 +217,6 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 		Method:      strings.ToUpper(method),
 		Type:        op.XFeatureType,
 	}, nil
-}
-
-// operationInputSchema builds the JSON Schema describing an operation's input. For operations
-// with a request body, the body schema is returned (resolving any $ref). Otherwise an object
-// schema is synthesized from the operation's parameters.
-func operationInputSchema(op *openapi.Operation, doc *openapi.Document) (json.RawMessage, error) {
-	if op.RequestBody != nil {
-		media := op.RequestBody.Content["application/json"]
-		if media != nil && media.Schema != nil {
-			schema := resolveSchemaRef(media.Schema, doc)
-			data, err := json.Marshal(schema)
-			if err != nil {
-				return nil, errors.Trace(err)
-			}
-			return data, nil
-		}
-	}
-	props := jsonschema.NewProperties()
-	required := []string{}
-	for _, p := range op.Parameters {
-		if p == nil || p.Name == "" {
-			continue
-		}
-		propSchema := resolveSchemaRef(p.Schema, doc)
-		if propSchema == nil {
-			propSchema = &jsonschema.Schema{Type: "string"}
-		}
-		if p.Description != "" && propSchema.Description == "" {
-			propSchema.Description = p.Description
-		}
-		props.Set(p.Name, propSchema)
-		if p.Required {
-			required = append(required, p.Name)
-		}
-	}
-	schema := &jsonschema.Schema{
-		Type:                 "object",
-		Properties:           props,
-		Required:             required,
-		AdditionalProperties: nil,
-	}
-	data, err := json.Marshal(schema)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	return data, nil
-}
-
-// resolveSchemaRef resolves a "#/components/schemas/Foo" $ref against the document's components,
-// returning the deepest non-ref schema reachable through chained refs, or the original schema if
-// the chain cannot be followed. Microbus's render.go produces a two-hop chain for endpoint
-// inputs (ENDPOINT_IN -> ENDPOINT_StructName), so we must walk refs until a concrete schema is
-// reached -- a single hop returns a wrapper with only $ref and no `type`, which downstream LLM
-// providers reject as missing input_schema.type.
-func resolveSchemaRef(schema *jsonschema.Schema, doc *openapi.Document) *jsonschema.Schema {
-	const prefix = "#/components/schemas/"
-	if doc == nil || doc.Components == nil {
-		return schema
-	}
-	seen := map[string]bool{}
-	for schema != nil && schema.Ref != "" {
-		if !strings.HasPrefix(schema.Ref, prefix) {
-			return schema
-		}
-		key := schema.Ref[len(prefix):]
-		if seen[key] {
-			return schema // cycle guard
-		}
-		seen[key] = true
-		next, ok := doc.Components.Schemas[key]
-		if !ok || next == nil {
-			return schema
-		}
-		schema = next
-	}
-	return schema
 }
 
 // firstWord extracts the leading identifier-like token (letters, digits, underscore) from s,

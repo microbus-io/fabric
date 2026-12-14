@@ -19,6 +19,7 @@ package toolschema
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/invopop/jsonschema"
@@ -61,15 +62,12 @@ func operation(t *testing.T, body string) *openapi.Operation {
 func equalJSON(t *testing.T, expected string, doc *openapi.Document, op *openapi.Operation) {
 	assert := testarossa.For(t)
 	assert.True(TakesObject(doc, op))
-	schema, err := Input(doc, op)
+	b, err := json.Marshal(Input(doc, op))
 	assert.NoError(err)
-	var v any
-	assert.NoError(json.Unmarshal([]byte(expected), &v))
-	expectedJSON, err := json.Marshal(v)
-	assert.NoError(err)
-	actualJSON, err := json.Marshal(schema)
-	assert.NoError(err)
-	assert.Equal(string(expectedJSON), string(actualJSON))
+	var expectedValue, actualValue any
+	assert.NoError(json.Unmarshal([]byte(expected), &expectedValue))
+	assert.NoError(json.Unmarshal(b, &actualValue))
+	assert.Equal(expectedValue, actualValue)
 }
 
 func TestToolSchema_TakesObject(t *testing.T) {
@@ -117,6 +115,35 @@ func TestToolSchema_Input(t *testing.T) {
 		})
 		equalJSON(t, `{"type":"object","properties":{"x":{"type":"object","description":"Field"}}}`,
 			doc, operation(t, `{"type":"object","properties":{"x":{"$ref":"#/components/schemas/Inner","description":"Field"}}}`))
+	})
+
+	t.Run("every_keyword", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			"Leaf": `{"type":"string"}`,
+		})
+		body := `{"type":"object",
+			"properties":{"a":REF},"patternProperties":{"^b":REF},"additionalProperties":REF,"propertyNames":REF,
+			"dependentSchemas":{"c":REF},"allOf":[REF],"anyOf":[REF],"oneOf":[REF],"not":REF,"if":REF,"then":REF,"else":REF,
+			"prefixItems":[REF],"items":REF,"contains":REF,"contentSchema":REF}`
+		equalJSON(t, strings.ReplaceAll(body, "REF", `{"type":"string"}`),
+			doc, operation(t, strings.ReplaceAll(body, "REF", `{"$ref":"#/components/schemas/Leaf"}`)))
+	})
+
+	t.Run("document_and_order_are_kept", func(t *testing.T) {
+		assert := testarossa.For(t)
+		doc := document(t, map[string]string{
+			"IN":    `{"type":"object","properties":{"z":{"$ref":"#/components/schemas/Point"},"a":{"type":"string"}}}`,
+			"Point": `{"type":"object","properties":{"y":{"type":"integer"},"x":{"type":"integer"}}}`,
+		})
+		before, err := json.Marshal(doc)
+		assert.NoError(err)
+		schema, err := json.Marshal(Input(doc, operation(t, `{"$ref":"#/components/schemas/IN"}`)))
+		assert.NoError(err)
+		assert.Equal(`{"properties":{"z":{"properties":{"y":{"type":"integer"},"x":{"type":"integer"}},"type":"object"},`+
+			`"a":{"type":"string"}},"type":"object"}`, string(schema))
+		after, err := json.Marshal(doc)
+		assert.NoError(err)
+		assert.Equal(string(before), string(after))
 	})
 
 	t.Run("any_input", func(t *testing.T) {
@@ -181,9 +208,8 @@ func TestToolSchema_Input(t *testing.T) {
 			components[fmt.Sprintf("T%d", i)] = `{"type":"object","properties":{` + props + `}}`
 		}
 		doc := document(t, components)
-		schema, err := Input(doc, operation(t, `{"$ref":"#/components/schemas/T0"}`))
-		assert.NoError(err)
-		assert.Len(schema["$defs"], n)
+		schema := Input(doc, operation(t, `{"$ref":"#/components/schemas/T0"}`))
+		assert.Len(schema.Definitions, n)
 		b, err := json.Marshal(schema)
 		assert.NoError(err)
 		assert.True(len(b) < 10000, len(b))

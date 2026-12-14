@@ -322,6 +322,34 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 		}
 	})
 
+	t.Run("nested_type_in_tool_schema", func(t *testing.T) {
+		assert := testarossa.For(t)
+		var schema string
+		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+			schema = string(tools[0].InputSchema)
+			return []llmapi.Item{llmapi.NewMessage("assistant", "OK").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{Model: model, Turns: 1}, nil
+		})
+		defer providerMock.MockTurn(nil)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
+		tools := []string{calculatorapi.Distance.URL()}
+		_, _, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
+		if assert.NoError(err) {
+			// The fields of the points are spelled out, since the provider does not have the OpenAPI document
+			assert.NotContains(schema, "$ref")
+			var decoded struct {
+				Properties map[string]struct {
+					Description string
+					Properties  map[string]any
+				}
+			}
+			assert.NoError(json.Unmarshal([]byte(schema), &decoded))
+			assert.Len(decoded.Properties["p1"].Properties, 2)
+			assert.Equal("P1 is the first point", decoded.Properties["p1"].Description)
+			assert.Len(decoded.Properties["p2"].Properties, 2)
+		}
+	})
+
 	t.Run("workflow_tool_rejected", func(t *testing.T) {
 		assert := testarossa.For(t)
 		turned := false

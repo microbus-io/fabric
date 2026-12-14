@@ -18,9 +18,11 @@ package openapi
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -568,4 +570,44 @@ func TestRender_ServerURL(t *testing.T) {
 	if assert.Len(doc.Servers, 1) {
 		assert.Equal("/", doc.Servers[0].URL)
 	}
+}
+
+// TestOpenAPI_MapValueRefs checks that the references of a map to the type of its values lead to a component.
+func TestOpenAPI_MapValueRefs(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type Value struct {
+		Name string `json:"name"`
+	}
+	type In struct {
+		ByName  map[string]Value            `json:"byName"`
+		ByID    map[int]Value               `json:"byID"`
+		ByBoth  map[string]map[string]Value `json:"byBoth"`
+		Untyped map[string]any              `json:"untyped"`
+	}
+	doc := Render(&Service{
+		ServiceName: "maps.test",
+		Endpoints: []*Endpoint{
+			{
+				Type:       FeatureFunction,
+				Name:       "Store",
+				Method:     "POST",
+				Route:      "/store",
+				InputArgs:  In{},
+				OutputArgs: In{},
+			},
+		},
+	})
+	data, err := json.Marshal(doc)
+	assert.NoError(err)
+	refs := regexp.MustCompile(`"\$ref":"([^"]*)"`).FindAllStringSubmatch(string(data), -1)
+	assert.True(len(refs) >= 6, len(refs))
+	for _, ref := range refs {
+		key, ok := strings.CutPrefix(ref[1], "#/components/schemas/")
+		assert.True(ok, ref[1])
+		assert.NotNil(doc.Components.Schemas[key], ref[1])
+	}
+	// The schema that a map with integer keys gives to other keys is shared by all documents, and stays unchanged
+	assert.Len(jsonschema.FalseSchema.Examples, 0)
 }

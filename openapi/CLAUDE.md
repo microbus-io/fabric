@@ -30,7 +30,7 @@ The `invopop/jsonschema` reflector sets `$id` from the Go package path on every 
 
 ### `$ref` rewriting from `#/$defs/` to `#/components/schemas/<endpoint>_`
 
-`invopop/jsonschema` emits `$defs` for nested type definitions and references them as `#/$defs/TypeName`. OpenAPI organizes shared schemas under `#/components/schemas/` instead. `resolveRefs` walks every schema and rewrites these references in place, simultaneously promoting each `$defs` entry to a `Components.Schemas` entry under the endpoint-scoped key. After this pass, the `Definitions` field is nilled out so the rendered schema doesn't carry stale `$defs`.
+`invopop/jsonschema` emits `$defs` for nested type definitions and references them as `#/$defs/TypeName`. OpenAPI organizes shared schemas under `#/components/schemas/` instead. `resolveRefs` walks the schemas of fields, list items and map values and rewrites these references in place, simultaneously promoting each `$defs` entry to a `Components.Schemas` entry under the endpoint-scoped key. After this pass, the `Definitions` field is nilled out so the rendered schema doesn't carry stale `$defs`.
 
 ### `HTTPRequestBody` / `HTTPResponseBody` shape the schema, not just the wire
 

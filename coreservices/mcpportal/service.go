@@ -221,18 +221,10 @@ func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
 	}
 	tools := make([]map[string]any, 0)
 	for _, entry := range svc.toolCatalog(r.Context(), doc) {
-		inputSchema, err := toolschema.Input(doc, entry.op)
-		if err != nil {
-			svc.LogError(r.Context(), "Describing tool input",
-				"error", err,
-				"tool", entry.name,
-			)
-			continue
-		}
 		tools = append(tools, map[string]any{
 			"name":        entry.name,
 			"description": entry.op.Description,
-			"inputSchema": inputSchema,
+			"inputSchema": toolschema.Input(doc, entry.op),
 		})
 	}
 	return map[string]any{"tools": tools}, nil
