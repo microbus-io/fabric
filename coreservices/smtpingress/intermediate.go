@@ -126,7 +126,7 @@ down and at least one per port. Defaults to 128.`),
 	)
 	svc.DefineConfig( // MARKER: Workers
 		smtpingressapi.Workers.Name,
-		cfg.Description(`Workers controls how many messages are processed at once, across all ports. Defaults to 8.`),
+		cfg.Description(`Workers controls how many messages are processed at once, across all ports. Defaults to 32.`),
 		cfg.DefaultValue(smtpingressapi.Workers.Default),
 		cfg.Validation(smtpingressapi.Workers.Validation),
 		cfg.OnChanged(svc.OnChangedWorkers),
@@ -169,6 +169,14 @@ message that takes longer is closed, and its sender retries it. A client that se
 disconnected regardless. Defaults to 5 minutes.`),
 		cfg.DefaultValue(smtpingressapi.ReadTimeout.Default),
 		cfg.Validation(smtpingressapi.ReadTimeout.Validation),
+	)
+	svc.DefineConfig( // MARKER: TimeBudget
+		smtpingressapi.TimeBudget.Name,
+		cfg.Description(`TimeBudget is the time that the sinks of OnIncomingEmail are given to process a message, after it has been read. When it
+runs out, the sender is told to try again later. A message holds one of the Workers for as long. A sender is expected to
+wait 10 minutes for the reply, and one that gives up sooner sends the message again. Defaults to 20 seconds.`),
+		cfg.DefaultValue(smtpingressapi.TimeBudget.Default),
+		cfg.Validation(smtpingressapi.TimeBudget.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxLineLength
 		smtpingressapi.MaxLineLength.Name,
@@ -268,7 +276,7 @@ func (svc *Intermediate) SetMaxClients(value int) (err error) { // MARKER: MaxCl
 	return svc.SetConfig(smtpingressapi.MaxClients.Name, strconv.Itoa(value))
 }
 
-// Workers controls how many messages are processed at once, across all ports. Defaults to 8.
+// Workers controls how many messages are processed at once, across all ports. Defaults to 32.
 func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
 	_val := svc.Config(smtpingressapi.Workers.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -346,6 +354,20 @@ func (svc *Intermediate) ReadTimeout() (value time.Duration) { // MARKER: ReadTi
 // SetReadTimeout sets the value of the configuration property.
 func (svc *Intermediate) SetReadTimeout(value time.Duration) (err error) { // MARKER: ReadTimeout
 	return svc.SetConfig(smtpingressapi.ReadTimeout.Name, value.String())
+}
+
+// TimeBudget is the time that the sinks of OnIncomingEmail are given to process a message, after it has been read. When it
+// runs out, the sender is told to try again later. A message holds one of the Workers for as long. A sender is expected to
+// wait 10 minutes for the reply, and one that gives up sooner sends the message again. Defaults to 20 seconds.
+func (svc *Intermediate) TimeBudget() (value time.Duration) { // MARKER: TimeBudget
+	_val := svc.Config(smtpingressapi.TimeBudget.Name)
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetTimeBudget sets the value of the configuration property.
+func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MARKER: TimeBudget
+	return svc.SetConfig(smtpingressapi.TimeBudget.Name, value.String())
 }
 
 // MaxLineLength is the maximum length of a line, whether of a command or of a message sent with DATA, in kilobytes. A

@@ -19,7 +19,7 @@ general:
   hostname: smtp.ingress.core
   description: The SMTP ingress microservice listens for incoming emails and fires corresponding events.
   package: github.com/microbus-io/fabric/coreservices/smtpingress
-  modifiedAt: "2026-12-13T20:21:56Z"
+  modifiedAt: "2026-12-14T13:20:42Z"
 
 configs:
   Ports:
@@ -54,9 +54,9 @@ configs:
     callback: true
   Workers:
     signature: Workers() (value int)
-    description: Workers controls how many messages are processed at once, across all ports. Defaults to 8.
+    description: Workers controls how many messages are processed at once, across all ports. Defaults to 32.
     validation: int [1,1024]
-    default: "8"
+    default: "32"
     callback: true
   MemoryLimit:
     signature: MemoryLimit() (value int)
@@ -97,6 +97,14 @@ configs:
       disconnected regardless. Defaults to 5 minutes.
     validation: dur [1s,24h]
     default: 5m
+  TimeBudget:
+    signature: TimeBudget() (value time.Duration)
+    description: |-
+      TimeBudget is the time that the sinks of OnIncomingEmail are given to process a message, after it has been read. When it
+      runs out, the sender is told to try again later. A message holds one of the Workers for as long. A sender is expected to
+      wait 10 minutes for the reply, and one that gives up sooner sends the message again. Defaults to 20 seconds.
+    validation: dur [1s,10m]
+    default: 20s
   MaxLineLength:
     signature: MaxLineLength() (value int)
     description: |-

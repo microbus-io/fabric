@@ -959,6 +959,54 @@ func TestSMTPIngress_ReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 	})
 }
 
+func TestSMTPIngress_TimeBudget(t *testing.T) { // MARKER: TimeBudget
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	port := 21035
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	svc.SetTimeBudget(time.Second)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	// The sink works on a message until its time budget runs out
+	var sinkBudget atomic.Int64
+	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			if email.Headers.Subject != "Slow" {
+				return nil
+			}
+			start := time.Now()
+			<-ctx.Done()
+			sinkBudget.Store(int64(time.Since(start)))
+			return ctx.Err()
+		},
+	)
+	if assert.NoError(err) {
+		defer unsub()
+	}
+
+	// The sender is told to try again later
+	start := time.Now()
+	err = sendMail(port, "Slow")
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "451")
+	}
+	assert.True(time.Since(start) >= 900*time.Millisecond, time.Since(start))
+	assert.True(time.Since(start) < 8*time.Second, time.Since(start))
+	assert.True(sinkBudget.Load() <= int64(time.Second), time.Duration(sinkBudget.Load()))
+
+	// The next message is not affected
+	assert.NoError(sendMail(port, "Quick"))
+
+	// Senders do not wait for a reply beyond 10 minutes
+	assert.Error(svc.SetTimeBudget(11 * time.Minute))
+	assert.Error(svc.SetTimeBudget(0))
+}
+
 func TestSMTPIngress_TwoIngressesInOneProcess(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

@@ -33,7 +33,7 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 194
+const Version = 195
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
@@ -79,11 +79,11 @@ var MaxClients = define.Config{ // MARKER: MaxClients
 	Callback:   true,
 }
 
-// Workers controls how many messages are processed at once, across all ports. Defaults to 8.
+// Workers controls how many messages are processed at once, across all ports. Defaults to 32.
 var Workers = define.Config{ // MARKER: Workers
 	Name:       "Workers",
 	Value:      int(0),
-	Default:    "8",
+	Default:    "32",
 	Validation: "int [1,1024]",
 	Callback:   true,
 }
@@ -145,6 +145,18 @@ var ReadTimeout = define.Config{ // MARKER: ReadTimeout
 	Value:      time.Duration(0),
 	Default:    "5m",
 	Validation: "dur [1s,24h]",
+}
+
+/*
+TimeBudget is the time that the sinks of OnIncomingEmail are given to process a message, after it has been read. When it
+runs out, the sender is told to try again later. A message holds one of the Workers for as long. A sender is expected to
+wait 10 minutes for the reply, and one that gives up sooner sends the message again. Defaults to 20 seconds.
+*/
+var TimeBudget = define.Config{ // MARKER: TimeBudget
+	Name:       "TimeBudget",
+	Value:      time.Duration(0),
+	Default:    "20s",
+	Validation: "dur [1s,10m]",
 }
 
 /*

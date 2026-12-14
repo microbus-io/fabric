@@ -53,6 +53,14 @@ outcome that matters is that an attack delays mail rather than lose it or end th
 
 - **Connections.** `MaxClients` is divided among the ports. A connection beyond it waits in the listen backlog. A client
   can keep one with a command every 30 seconds.
+- **Time.** `TimeBudget` bounds how long the sinks keep a message, which holds its memory and one of the `Workers`
+  meanwhile. Do not raise its cap of 10 minutes to the 15 that the HTTP ingress allows. RFC 5321 (4.5.3.2.6) has a
+  sender wait at least 10 minutes for the reply to the end of its data. One that gives up before the reply counts the
+  message as not delivered and sends it again, so a longer budget has the sinks work on a second copy beside the first,
+  and go on getting copies for as long as they take longer than the sender waits.
+- **Workers.** `Workers` bounds the messages that are parsed, or wait for the sinks, at once, as parsing takes more
+  memory than the message. At the default `MemoryLimit` and `MaxSize`, some 25 messages of the largest size fit in the
+  memory, so beyond that number more workers add throughput for ordinary mail rather than to the worst case.
 - **Memory.** `MemoryLimit` bounds the bytes of all the messages being received or processed. One that does not fit in
   what remains gets a transient `452`. The count leaves out the spare capacity of the buffers, up to as much again, and
   what parsing takes, which the limits on the structure bound. A client can still keep the budget full, which takes

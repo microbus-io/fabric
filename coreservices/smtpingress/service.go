@@ -392,7 +392,7 @@ func (svc *Service) OnChangedMaxClients(ctx context.Context) (err error) { // MA
 /*
 OnChangedWorkers is called when the Workers config property changes.
 
-Workers controls how many messages are processed at once, across all ports. Defaults to 8.
+Workers controls how many messages are processed at once, across all ports. Defaults to 32.
 */
 func (svc *Service) OnChangedWorkers(ctx context.Context) (err error) { // MARKER: Workers
 	err = svc.applyConfigs(ctx)

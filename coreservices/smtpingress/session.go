@@ -31,6 +31,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/trc"
 )
 
@@ -336,7 +337,8 @@ func (svc *Service) parseMessage(ctx context.Context, deliveryHeader string, dat
 	return &email
 }
 
-// deliver fires OnIncomingEmail, and returns an error with a 500 status if a sink fails, whatever the sink returned.
+// deliver fires OnIncomingEmail, and returns an error with a 500 status if a sink fails, whatever the sink returned, or
+// does not respond within the TimeBudget.
 func (svc *Service) deliver(ctx context.Context, email *letters.Email) (err error) {
 	svc.LogInfo(
 		ctx,
@@ -344,7 +346,8 @@ func (svc *Service) deliver(ctx context.Context, email *letters.Email) (err erro
 		"messageID", string(email.Headers.MessageID),
 		"date", email.Headers.Date.UTC(),
 	)
-	for i := range smtpingressapi.NewMulticastTrigger(svc).OnIncomingEmail(ctx, email) {
+	opt := pub.Timeout(svc.TimeBudget())
+	for i := range smtpingressapi.NewMulticastTrigger(svc).WithOptions(opt).OnIncomingEmail(ctx, email) {
 		sinkErr := i.Get()
 		if sinkErr != nil {
 			svc.LogError(ctx, "Dispatching save mail event", "error", sinkErr)
