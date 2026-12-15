@@ -291,6 +291,34 @@ func BenchmarkConnector_Frag(b *testing.B) {
 	// BenchmarkConnector_Frag/NATS/256MB-10           	       4	 320048896 ns/op	4094226782 B/op	   52890 allocs/op
 }
 
+func TestConnector_DefragRequestWithoutBudget(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("defrag.request.without.budget.connector")
+	makeChunk := func(fragIndex int, fragMax int, content string) *http.Request {
+		r, err := http.NewRequest("GET", "", strings.NewReader(content))
+		assert.NoError(err)
+		f := frame.Of(r)
+		f.SetFromID("12345678")
+		f.SetMessageID("nobudget")
+		f.SetFragment(fragIndex, fragMax)
+		return r
+	}
+
+	// A first fragment without a budget gives the transfer the default one
+	first := makeChunk(1, 2, strings.Repeat("1", 1024))
+	con.admitFirstFragment(first, nil, 0)
+	integrated, err := con.defragRequest(first, 0)
+	assert.NoError(err)
+	assert.Nil(integrated)
+	integrated, err = con.defragRequest(makeChunk(2, 2, strings.Repeat("2", 1024)), 0)
+	if assert.NoError(err) && assert.NotNil(integrated) {
+		budget := frame.Of(integrated).TimeBudget()
+		assert.True(budget <= con.defaultTimeBudget && budget > con.defaultTimeBudget-time.Second, "budget %v", budget)
+	}
+}
+
 func TestConnector_DefragRequest(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

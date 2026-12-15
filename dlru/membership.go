@@ -570,6 +570,9 @@ func (c *Cache) discoverPeers(ctx context.Context) {
 			if err == nil {
 				continue
 			}
+			if ctx.Err() != nil {
+				return // The cache is closing, which says nothing of the member
+			}
 			c.mux.Lock()
 			dropped := c.dropMemberLocked(id, view[id])
 			members := len(c.members)

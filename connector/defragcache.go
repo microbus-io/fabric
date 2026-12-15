@@ -159,14 +159,14 @@ func (dc *defragCache[T]) defragger(key string) (d T, ok bool) {
 	return entry.defragger, true
 }
 
-// remove drops a transfer, whether it completed or hit a framing violation. A fragment arriving afterwards finds
-// no entry and is rejected. It returns false if the transfer was dropped already.
-func (dc *defragCache[T]) remove(key string) (removed bool) {
+// remove drops a transfer, whether it completed or hit a framing violation, and returns its entry, or nil if the
+// transfer was dropped already. A fragment arriving afterwards finds no entry and is rejected.
+func (dc *defragCache[T]) remove(key string) (entry *defragEntry[T]) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	_, removed = dc.entries[key]
+	entry = dc.entries[key]
 	delete(dc.entries, key)
-	return removed
+	return entry
 }
 
 // fail drops a transfer that cannot complete, and rejects it with err.

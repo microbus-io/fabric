@@ -298,10 +298,30 @@ for e := range downstreamapi.NewMulticastClient(svc).ValidateOrder(ctx, orderID)
 }
 ```
 
-Fire-and-forget an outbound event by calling the trigger without ranging over it:
-`myserviceapi.NewMulticastTrigger(svc).OnOrderCreated(ctx, order)`. Subscribe to an inbound event - typically in
-`OnStartup` - with `eventsourceapi.NewHook(svc).OnOrderCreated(svc.onOrderCreated)`, where the handler has the
-event's signature and returns an `error`.
+Fire-and-forget an outbound event in a goroutine launched with `svc.Go`, calling the trigger without ranging over it:
+
+```go
+svc.Go(ctx, func(ctx context.Context) (err error) {
+	myserviceapi.NewMulticastTrigger(svc).OnOrderCreated(ctx, order)
+	return nil
+})
+```
+
+Subscribe to an inbound event - typically in `OnStartup` - with
+`eventsourceapi.NewHook(svc).OnOrderCreated(svc.onOrderCreated)`, where the handler has the event's signature and
+returns an `error`.
+
+The `ctx` of a handler ends when the handler returns, and a call to another microservice ends with it. Do not use it for
+a call that must outlast the handler, such as an event that is fired and forgotten: make such a call in `svc.Go`, or
+range over its responses before the handler returns. The `ctx` that `svc.Parallel` gives its jobs ends the same way,
+when `svc.Parallel` returns, or as soon as a job fails. A call on a `ctx` that is already cancelled is not sent. One
+whose `ctx` is cancelled while it waits returns an error that wraps `context.Canceled`, or the usual `404` ack timeout
+if none took the request. The other microservice is not told, and may still complete the work, as after a timeout, so
+retry only what is safe to repeat.
+
+A multicast ends, when it is cancelled or times out, with an error for each microservice that took the request and did
+not respond yet, after the responses that arrived. `frame.Of(e.HTTPResponse).FromHost()` and `FromID()` name it. A loop
+that returns at the first error sees only one of them.
 
 ### Logging
 
@@ -326,12 +346,11 @@ in-flight work finishes cleanly before the lifetime ctx is cancelled. Don't capt
 `ctx` argument for this: it's cancelled once the startup ends, out from under long-running
 goroutines.
 
-Shutdown takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions to
-complete, and cancels those that do not, together with its tickers and the goroutines launched with `svc.Go`, before
-it calls `OnShutdown`. The wait is bounded, so a handler that does not return once its context is cancelled, such as
-one waiting on a call to another microservice, can still be running when `OnShutdown` releases what it uses; release
-resources in a way that a late request fails on cleanly. Manual subscriptions take requests through `OnShutdown` until
-the microservice takes them off.
+Shutdown takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions to complete,
+and cancels those that do not, together with its tickers and the goroutines launched with `svc.Go`, before it calls
+`OnShutdown`. The wait is bounded, so a handler that does not return once its context is cancelled can still be running
+when `OnShutdown` releases what it uses; release resources in a way that a late request fails on cleanly. Manual
+subscriptions take requests through `OnShutdown` until the microservice takes them off.
 
 Return from `OnStartup` and `OnShutdown` when their `ctx` ends. The framework waits for both to
 return, so a callback that ignores its `ctx` holds up the whole application's startup or shutdown,

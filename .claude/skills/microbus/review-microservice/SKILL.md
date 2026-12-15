@@ -64,6 +64,13 @@ Grep the hand-written `.go` files (same set as Step 1) for violations of Microbu
   goroutine of its own rooted in `svc.Lifetime()`, which `OnShutdown` stops and waits for within its deadline. Flag a
   bare `go` that is neither, a lifetime loop launched with `svc.Go`, and a loop that nothing can stop, such as one
   with no `ctx.Done()` arm. See the Goroutines section of `.claude/rules/microbus.md`.
+- **A call in a bare `go` on the handler's `ctx`** - as in `go otherapi.NewClient(svc).Foo(ctx)`, or within a
+  `go func() {...}()` that the handler does not wait for. The `ctx` is cancelled when the handler returns, and a call to
+  another microservice on a cancelled `ctx` is not sent, so the call is lost at random. Flag it, and launch it with
+  `svc.Go(ctx, func(ctx context.Context) error {...})`, using the `ctx` that it passes to the function.
+- **An event fired and forgotten on the handler's `ctx`** - a trigger called without ranging over its responses, as in
+  `myserviceapi.NewMulticastTrigger(svc).OnMyEvent(ctx, ...)`, outside `svc.Go`. The event is bound to the `ctx`, which
+  ends when the handler returns, so it can be cut off. Flag it, and fire it in `svc.Go`, or range over its responses.
 - **`fmt.Errorf`** - must use `errors.New` instead
 - **`return err`** without `errors.Trace(err)` - all non-nil error returns must be traced (allow exceptions for `nil` checks and `errors.Trace` already applied in the same line)
 - **`fmt.Print`, `log.Print`, `println`** - structured logging must use `svc.LogDebug/Info/Warn/Error`

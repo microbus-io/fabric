@@ -134,10 +134,14 @@ for r := range myserviceapi.NewMulticastTrigger(svc).OnMyEvent(ctx, input1, inpu
 }
 ```
 
-To fire and forget, call the trigger without iterating over its response.
+To fire and forget, call the trigger without iterating over its response, in a goroutine launched with `svc.Go`. The
+`ctx` of the endpoint ends when it returns, and the event with it.
 
 ```go
-myserviceapi.NewMulticastTrigger(svc).OnMyEvent(ctx, input1, input2)
+svc.Go(ctx, func(ctx context.Context) (err error) {
+	myserviceapi.NewMulticastTrigger(svc).OnMyEvent(ctx, input1, input2)
+	return nil
+})
 ```
 
 #### Step 9: Test the Outgoing Event

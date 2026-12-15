@@ -22,10 +22,18 @@ import (
 	"strings"
 )
 
-// IsNil returns true if x is nil or an interface holding nil.
+// IsNil returns true if x is nil or holds a nil value, such as a nil pointer, map or slice, which a comparison with nil
+// does not catch once x is held in an interface.
 func IsNil(x any) bool {
-	defer func() { recover() }()
-	return x == nil || reflect.ValueOf(x).IsNil()
+	if x == nil {
+		return true
+	}
+	v := reflect.ValueOf(x)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface, reflect.UnsafePointer:
+		return v.IsNil()
+	}
+	return false
 }
 
 // Testing indicates if the code is running inside a unit test, and if so, the test function name as well.

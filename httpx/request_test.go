@@ -383,6 +383,70 @@ func TestHttpx_RequestBodyResentOnRedirect(t *testing.T) {
 	})
 }
 
+func TestHttpx_SetRequestBodyNone(t *testing.T) {
+	t.Parallel()
+
+	var nilPtr *struct{ X int }
+	var nilBytes []byte
+	for _, body := range []any{nil, http.NoBody, nilPtr, nilBytes, []byte{}, ""} {
+		assert := testarossa.For(t)
+		r, err := NewRequest(http.MethodPost, "https://example.com/", "earlier")
+		if !assert.NoError(err) {
+			continue
+		}
+		r.Header.Set("Content-Type", "application/json")
+		err = SetRequestBody(r, body)
+		if !assert.NoError(err) {
+			continue
+		}
+		assert.Equal(http.NoBody, r.Body)
+		assert.Zero(r.ContentLength)
+		assert.Equal("", r.Header.Get("Content-Length"))
+		assert.Equal("application/json", r.Header.Get("Content-Type")) // The caller's to keep
+		getBody, err := r.GetBody()
+		if assert.NoError(err) {
+			assert.Equal(http.NoBody, getBody)
+		}
+	}
+}
+
+func TestHttpx_SetRequestBodyEmptyHasNoContentType(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, body := range []any{[]byte{}, "", url.Values{}, QArgs{}, strings.NewReader("")} {
+		r, err := http.NewRequest(http.MethodPost, "https://example.com/", nil)
+		if !assert.NoError(err) {
+			continue
+		}
+		err = SetRequestBody(r, body)
+		if assert.NoError(err) {
+			assert.Equal(http.NoBody, r.Body, "%T", body)
+			_, hasContentType := r.Header["Content-Type"]
+			assert.False(hasContentType, "%T", body)
+		}
+	}
+}
+
+func TestHttpx_SetRequestBodyClearsChunkedFraming(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, body := range []any{nil, "new"} {
+		r, err := http.NewRequest(http.MethodPost, "https://example.com/", strings.NewReader("old"))
+		if !assert.NoError(err) {
+			continue
+		}
+		r.TransferEncoding = []string{"chunked"}
+		r.Trailer = http.Header{"X-Checksum": nil}
+		err = SetRequestBody(r, body)
+		if assert.NoError(err) {
+			assert.Nil(r.TransferEncoding)
+			assert.Nil(r.Trailer)
+		}
+	}
+}
+
 // redirectOnce is a transport that answers each request with a 307 until it is redirected. It is called with every
 // request.
 type redirectOnce func(r *http.Request)

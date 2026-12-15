@@ -40,7 +40,7 @@ func requestTransferKey(r *http.Request, activation uint64) string {
 func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription, activation uint64) (admitted bool) {
 	key := requestTransferKey(r, activation)
 	d := httpx.NewDefragRequest()
-	deadline := time.Now().Add(frame.Of(r).TimeBudget())
+	deadline := time.Now().Add(c.inboundTimeBudget(r))
 	origin := r.Header.Clone() // Handling the fragment changes its headers
 	return c.requestDefrags.admit(key, d, deadline, activation, func(err error) {
 		err = c.rejectRequest(&transport.Msg{Request: &http.Request{Header: origin}}, s, err)
@@ -90,12 +90,22 @@ func (c *Connector) addRequestFragment(key string, d *httpx.DefragRequest, r *ht
 	if !final {
 		return nil, nil
 	}
-	if !c.requestDefrags.remove(key) {
+	entry := c.requestDefrags.remove(key)
+	if entry == nil {
 		// The sender was already told that the request failed
 		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
 	}
 	integrated, err = d.Integrated()
-	return integrated, errors.Trace(err)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	// The budget is what remains of the transfer's, which counts from the arrival of the first fragment
+	remaining := time.Until(entry.deadline)
+	if remaining <= 0 {
+		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+	}
+	frame.Of(integrated).SetTimeBudget(remaining)
+	return integrated, nil
 }
 
 // responseTransferKey identifies the transfer that a fragment of a response belongs to.
@@ -144,7 +154,7 @@ func (c *Connector) addResponseFragment(key string, d *httpx.DefragResponse, r *
 	if !final {
 		return nil, nil
 	}
-	if !c.responseDefrags.remove(key) {
+	if c.responseDefrags.remove(key) == nil {
 		// The caller was already told that the response failed
 		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
 	}

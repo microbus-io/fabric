@@ -168,9 +168,12 @@ func TestPub_Body(t *testing.T) {
 		Body(nil),
 	}...)
 	assert.NoError(err)
-	httpReq, err = toHTTP(req)
-	assert.NoError(err)
-	assert.Nil(httpReq.Body)
+	assert.Equal(http.NoBody, req.Body)
+	assert.Zero(req.ContentLength)
+	_, hasContentLength := req.Header["Content-Length"]
+	assert.False(hasContentLength)
+	_, hasContentType := req.Header["Content-Type"]
+	assert.False(hasContentType)
 }
 
 func toHTTP(req *Request) (*http.Request, error) {

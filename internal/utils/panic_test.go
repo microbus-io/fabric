@@ -54,3 +54,23 @@ func TestUtils_Testing(t *testing.T) {
 		)
 	})
 }
+
+func TestUtils_IsNil(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var ptr *int
+	var m map[string]int
+	var sl []int
+	var ch chan int
+	var fn func()
+	var err error
+	for _, x := range []any{nil, ptr, m, sl, ch, fn} {
+		assert.True(IsNil(x), "%T", x)
+	}
+	assert.True(IsNil(err))
+	n := 1
+	for _, x := range []any{&n, map[string]int{}, []int{}, make(chan int), func() {}, 0, "", struct{}{}} {
+		assert.False(IsNil(x), "%T", x)
+	}
+}

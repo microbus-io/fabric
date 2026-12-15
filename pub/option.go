@@ -356,7 +356,7 @@ func Query(args url.Values) Option {
 	return QueryString(args.Encode())
 }
 
-// Body sets the body of the request.
+// Body sets the body of the request. A nil body sets none.
 // Arguments of type io.Reader, io.ReadCloser, []byte and string are serialized in binary form.
 // url.Values is serialized as form data.
 // All other types are serialized as JSON.
@@ -371,10 +371,14 @@ func Body(body any) Option {
 			return errors.Trace(err)
 		}
 		req.Body = r.Body
-		if req.Header.Get("Content-Type") == "" {
-			req.Header.Set("Content-Type", r.Header.Get("Content-Type"))
+		if contentType := r.Header.Get("Content-Type"); contentType != "" && req.Header.Get("Content-Type") == "" {
+			req.Header.Set("Content-Type", contentType)
 		}
-		req.Header.Set("Content-Length", r.Header.Get("Content-Length"))
+		if contentLength := r.Header.Get("Content-Length"); contentLength != "" {
+			req.Header.Set("Content-Length", contentLength)
+		} else {
+			req.Header.Del("Content-Length")
+		}
 		req.ContentLength = int(r.ContentLength)
 		return nil
 	}

@@ -1625,3 +1625,54 @@ func TestDLRU_CutOffWhileJoiningClearsTheCache(t *testing.T) {
 		t.Errorf("a value superseded during the cut-off came back: value=%q hit=%v err=%v", value, ok, err)
 	}
 }
+
+// cancelProbeTransport loses the pings its replica broadcasts, and cancels its context when it probes a member.
+type cancelProbeTransport struct {
+	*connector.Connector
+	enabled atomic.Bool
+	cancel  context.CancelFunc
+}
+
+func (s *cancelProbeTransport) Publish(ctx context.Context, opts ...pub.Option) iter.Seq[*pub.Response] {
+	u, err := protocolRequestURL(opts)
+	if err == nil && s.enabled.Load() && u.Query().Get("do") == "ping" {
+		return func(yield func(*pub.Response) bool) {}
+	}
+	return s.Connector.Publish(ctx, opts...)
+}
+
+func (s *cancelProbeTransport) Request(ctx context.Context, opts ...pub.Option) (*http.Response, error) {
+	u, err := protocolRequestURL(opts)
+	if err == nil && s.enabled.Load() && u.Query().Get("do") == "ping" {
+		s.cancel()
+	}
+	return s.Connector.Request(ctx, opts...)
+}
+
+// TestDLRU_CancelledProbeKeepsTheMember checks that a probe that is cancelled, as when the cache closes, does not pass
+// for a member that failed to answer.
+func TestDLRU_CancelledProbeKeepsTheMember(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const host = "cancelled-probe-regression.cache.dlru"
+	beta := startConn(t, ctx, host)
+	t.Cleanup(func() { beta.Shutdown(context.Background()) })
+	b := newProtocolTestCache(t, beta)
+	alpha := startConn(t, ctx, host)
+	t.Cleanup(func() { alpha.Shutdown(context.Background()) })
+	probeCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	transport := &cancelProbeTransport{Connector: alpha, cancel: cancel}
+	a := newProtocolTestCache(t, transport)
+	converge(t, a, b)
+
+	transport.enabled.Store(true)
+	a.Discover(probeCtx)
+	transport.enabled.Store(false)
+	if probeCtx.Err() == nil {
+		t.Error("the member was not probed, so the test checked nothing")
+	}
+	if !slices.Contains(a.Members(), beta.ID()) {
+		t.Error("a cancelled probe dropped the member")
+	}
+}

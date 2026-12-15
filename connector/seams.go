@@ -51,12 +51,14 @@ const (
 	checkpointAfterAck              = "afterAck"              // the request dispatcher, after the ack is sent, before the handler goroutine is spawned
 	checkpointBeforeResponseSend    = "beforeResponseSend"    // handleRequest, after the handler ran, just before the response is published
 	checkpointAfterResponseDelivery = "afterResponseDelivery" // handleResponse, just after the response is handed to its awaiting request
-	checkpointAwaitingResponses     = "awaitingResponses"     // makeRequest, after the ack timer starts, before the request first waits for messages
-	checkpointAckTimerFired         = "ackTimerFired"         // makeRequest, when the ack timer fires, after the messages already delivered are handled
+	checkpointAwaitingResponses     = "awaitingResponses"     // makeRequest, after the ack window opens, before the request first waits for messages
+	checkpointAckTimerFired         = "ackTimerFired"         // makeRequest, when the ack window ends, after the messages already delivered are handled
 	checkpointBeforeRelease         = "beforeRelease"         // makeRequest, after the request stops awaiting messages, before its registration is released
 	checkpointBeforeStartedUp       = "beforeStartedUp"       // Startup, before the connector is marked started
 	checkpointSubsOff               = "subsOff"               // DeactivateSubscription, after the subscriptions are off, before the requests still arriving are rejected
 	checkpointGoCounted             = "goCounted"             // Go, after it counts the goroutine, before it checks the runtime context
+	checkpointCallerDone            = "callerDone"            // makeRequest, after it decides whether the end of the caller's context cancels the request
+	checkpointFragmentsDone         = "fragmentsDone"         // makeRequest, once it sent the rest of the fragments to a responder that acked, or decided not to
 )
 
 // checkpointBeforeResponseDelivery names the checkpoint handleResponse reaches after it finds the request that a

@@ -347,6 +347,33 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   A request that `OnStartup` makes on its `ctx` to another microservice now has the default time budget of 20 seconds,
   where it had what remained of the 2 minutes. Look in each `OnStartup` for calls that can take longer, and give them a
   `pub.Timeout`, as in `myserviceapi.NewClient(svc).WithOptions(pub.Timeout(time.Minute))`.
+- **A call ends with its `ctx`.** A call to another microservice whose `ctx` is cancelled used to wait for the reply or
+  the time budget. It now returns an error that wraps `context.Canceled`, or the usual `404` ack timeout if no
+  microservice took the request, within an ack timeout of the cancellation. One made on a `ctx` that is already
+  cancelled is not sent, a multicast included. The `ctx` of a handler is cancelled when the handler returns, so a call
+  that outlasts the handler on that `ctx` can be cut off. Look for two such patterns, and move each into `svc.Go`, whose
+  `ctx` outlives the handler:
+  - a call that a bare `go` statement makes on the handler's `ctx`, as in `go otherapi.NewClient(svc).Foo(ctx)`;
+  - an event fired and forgotten in the handler, a trigger called without ranging over its responses, as in
+    `myserviceapi.NewMulticastTrigger(svc).OnMyEvent(ctx, ...)`.
+
+  ```go
+  svc.Go(ctx, func(ctx context.Context) (err error) {
+      myserviceapi.NewMulticastTrigger(svc).OnMyEvent(ctx, ...)
+      return nil
+  })
+  ```
+
+  A multicast whose responses are not all read before the handler returns is cancelled too. A responder that received
+  the whole request may still run.
+- **A multicast that times out returns an error for each responder that did not respond.** It returned a single `408`
+  for all of them. The frame of the `HTTPResponse` of each error names its responder. One more error, without an
+  `HTTPResponse`, stands for responders that did not get to ack, when the timeout comes while the multicast still waits
+  for acks, as a timeout shorter than the ack timeout can. Look for loops over the responses of a multicast that count
+  the errors, or expect one at most.
+- **An error can come with the response of an ack.** The `*http.Response` that `Request` or `Get` returns beside the
+  error of a responder that did not respond only identifies it, and its status is a `202` or a `100`. Look for code that
+  reads the status or the body of a response before it checks the error.
 - **A `time.Duration` metric is recorded in seconds.** The generated recorder of a `define.Metric` whose `Value` is
   `time.Duration(0)` used to record nanoseconds. If a `definition.go` of the project has one, check that its `Buckets`
   are in seconds, remove any conversion the code makes to compensate, and tell the user to adapt the dashboards and
@@ -994,12 +1021,11 @@ to 4 seconds to complete before they are cancelled.
 ### 22. Adapt to the New Shutdown Order (Grep-Guided)
 
 Shutdown now takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions, its
-ticker invocations and the goroutines launched with `svc.Go` to complete, and cancels those that do not, before it
-calls `OnShutdown`. The wait is bounded: a handler that does not return once its context is cancelled, such as one
-waiting on a call to another microservice, which does not observe cancellation, can still be running when `OnShutdown`
-begins, and the connector logs it. A handler cancelled this way answers `503`. Requests on manual subscriptions are the
-exception: they keep running through `OnShutdown` until the microservice takes the subscriptions off. `svc.Go` refuses
-to launch once shutdown cancels its context, which includes `OnShutdown`.
+ticker invocations and the goroutines launched with `svc.Go` to complete, and cancels those that do not, before it calls
+`OnShutdown`. The wait is bounded: a handler that does not return once its context is cancelled can still be running
+when `OnShutdown` begins, and the connector logs it. A handler cancelled this way answers `503`. Requests on manual
+subscriptions are the exception: they keep running through `OnShutdown` until the microservice takes the subscriptions
+off. `svc.Go` refuses to launch once shutdown cancels its context, which includes `OnShutdown`.
 
 Two patterns need an edit. Find the calls to `svc.Go`:
 

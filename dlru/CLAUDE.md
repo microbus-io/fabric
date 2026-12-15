@@ -204,11 +204,10 @@ middle of another replica's join, whose answers can then agree on a view that la
 keys. The stress tests reproduced this. The survivor of a two-replica cache also keeps its keys when the other crashes.
 
 Membership messages (announces and their repeats, goodbyes, pings, probes and reset prompts) each run on the fallback
-budget, two seconds, rather than on the cache's lifetime, which has no deadline. `Publish` does not observe
-cancellation once a peer has acked, so a member that acks and then crashes would otherwise hold a join, a `Close`, or
-the whole rediscovery, for the connector's default time budget of 20 seconds. The cost is that a member that acks a
-probe but takes longer than the budget to answer it counts as failed, which is the stall "Where the guarantee ends"
-lists.
+budget, two seconds, rather than on the cache's lifetime, which has no deadline. A member that acks and then crashes
+would otherwise hold a join, a `Close`, or the whole rediscovery, for the connector's default time budget of 20 seconds.
+The cost is that a member that acks a probe but takes longer than the budget to answer it counts as failed, which is the
+stall "Where the guarantee ends" lists.
 
 ### Where the guarantee ends
 

@@ -1063,6 +1063,11 @@ func TestConnector_SubscriptionTimeBudget(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
+	// The caller sends what remains of its budget, a little less than it began with
+	within := func(budget, expected time.Duration) bool {
+		return budget <= expected && budget > expected-con.networkRoundtrip
+	}
+
 	// No caller budget: the connector default (20s) is clamped down to the
 	// declared 2s, and the handler's context deadline reflects it.
 	_, err = con.Request(ctx, pub.GET("https://time.budget.connector/declared"))
@@ -1076,7 +1081,8 @@ func TestConnector_SubscriptionTimeBudget(t *testing.T) {
 	// No declared budget: the connector default stays in force, unclamped.
 	_, err = con.Request(ctx, pub.GET("https://time.budget.connector/undeclared"))
 	assert.NoError(err)
-	assert.Equal(con.defaultTimeBudget, undeclaredBudget, "absent sub.TimeBudget leaves the default in force")
+	assert.True(within(undeclaredBudget, con.defaultTimeBudget),
+		"absent sub.TimeBudget leaves the default in force, got %v", undeclaredBudget)
 
 	// Caller budget smaller than the declared budget wins (min semantics);
 	// the declared budget never lengthens what the caller asked for.
@@ -1085,13 +1091,15 @@ func TestConnector_SubscriptionTimeBudget(t *testing.T) {
 		pub.Timeout(800*time.Millisecond),
 	)
 	assert.NoError(err)
-	assert.Equal(800*time.Millisecond, callerBudget, "smaller caller budget must win over the declared budget")
+	assert.True(within(callerBudget, 800*time.Millisecond),
+		"smaller caller budget must win over the declared budget, got %v", callerBudget)
 
 	// Declared budget longer than the connector default cannot lengthen it -
 	// sub.TimeBudget only ever shortens.
 	_, err = con.Request(ctx, pub.GET("https://time.budget.connector/long"))
 	assert.NoError(err)
-	assert.Equal(con.defaultTimeBudget, longBudget, "a declared budget above the default must not lengthen it")
+	assert.True(within(longBudget, con.defaultTimeBudget),
+		"a declared budget above the default must not lengthen it, got %v", longBudget)
 }
 
 // TestConnector_SubscriptionTimeBudgetReject verifies that when sub.TimeBudget

@@ -165,12 +165,11 @@ the ticker invocations and the goroutines launched with `Go`: the input the bus 
 `OnShutdown`.
 
 `Shutdown` stops the input and drains the work before it calls `OnShutdown`, so that `OnShutdown` can release what the
-handlers use, such as a database, without racing them. The connector cannot tell a request that is done with a
-resource from one that is not, so the requests must end first. The guarantee is bounded by the drain's budget: a
-handler that ignores its cancelled context can still be running during `OnShutdown`. The common case is a handler
-waiting on another microservice, since `Publish` does not observe cancellation once a peer has acked. A microservice
-whose input is not the bus, such as the HTTP ingress, drains that input in `OnShutdown`, with manual subscriptions that
-stay live for it.
+handlers use, such as a database, without racing them. The connector cannot tell a request that is done with a resource
+from one that is not, so the requests must end first. The guarantee is bounded by the drain's budget: a handler that
+ignores its cancelled context can still be running during `OnShutdown`. One that waits on another microservice returns,
+since `Publish` observes the cancellation. A microservice whose input is not the bus, such as the HTTP ingress, drains
+that input in `OnShutdown`, with manual subscriptions that stay live for it.
 
 1. **Stop the input.** Stop the tickers and take the automatic subscriptions off. Manual subscriptions stay on.
 2. **Drain the runtime context** (`runtimeOps`). A request is counted when it arrives, so that one whose subscription
@@ -226,8 +225,7 @@ span as its parent, with a fixed 8 seconds (`failedStartupCleanupBudget`). The b
 budget belongs to the application, and because a failed startup runs two shutdowns in a row: this cleanup, then the
 application's rollback of the microservices that did start. With 24 seconds for each, a SIGTERM during startup could
 overrun Kubernetes' 30-second grace period; with 8 for each, they add up to 16. The startup attempts in flight return
-first, which callbacks that honor their context do promptly, except one blocked on a request that a peer has acked,
-since `Publish` does not observe cancellation.
+first, which callbacks that honor their context do promptly.
 
 A startup still running when its context is done fails, even if `OnStartup` returned `nil`: a callback that returns
 once its context is done has most likely given up rather than finished. The connector checks right after `OnStartup`
@@ -297,9 +295,13 @@ than through the handler path as the 408 above does, admits no fragment transfer
 full only to be refused once per fragment. It also runs no handler, starts no span and records no request metrics, so a
 sender cannot create a series per method.
 
-On the caller's side, `Publish` checks the remaining budget against one round trip before its first send, and
-`makeRequest` checks it again for every send, because the locality-aware retry calls `makeRequest` directly after the
-first attempt has spent part of the budget.
+On the caller's side, `Publish` checks the remaining budget against one round trip before it applies the options, which
+read the body. `makeRequest` measures the deadline when it takes the budget, and checks right before it sends the first
+fragment that the caller is not cancelled and that more than a round trip remains, which the first fragment then
+carries. It does so for every send, the locality-aware retry included, whose first attempt has spent part of the budget.
+Fragmenting the body and registering the inbox take time, and a budget that runs out meanwhile would otherwise go out
+stale, or, when it runs out as it is taken, as no budget at all, which the receiver replaces with the default. Both
+checks give way to a cancellation, so that a unicast cancelled close to its deadline is not reported as a `408`.
 `makeRequest` falls back to the default time budget only for a context with no deadline. Treating an expired deadline
 the same way would give a retry sent after the caller's deadline a fresh 20 seconds.
 
@@ -320,19 +322,81 @@ place for the messages that do not fit, and whatever waits outside it is missing
 decides that it is complete. The inbox adds no bound of its own because the goroutine that empties it never blocks on
 the caller: it pushes the responses to a `pub.ResponseQueue`, which is unbounded too.
 
-When the ack timer or the time budget's timer fires, the messages already in the inbox are handled before the timer is
-acted on. They arrived before the timer was read, so they count as in time. Only as many as were in the inbox when the
-timer was read are taken, so that later arrivals cannot stretch the ack window, nor a steady stream of them hold off
-the check of the time budget. Without this, a waiting goroutine descheduled past the timeout finds both the inbox and
+The collector keeps one timer, set to the next of its deadlines: the end of the ack window and the end of the time
+budget. When it fires, the deadlines that have passed are handled in the order that they came, however late the timer
+is read. Do not go back to a timer for each: `select` picks at random among channels that are ready, so whenever both
+had fired, which came first would be decided by chance, and every rule that depends on it would need a patch of its
+own. One timer allocates less too.
+
+When the timer fires, the messages already in the inbox are handled before the deadlines are acted on. They arrived
+before the timer was read, so they count as in time. Only as many as were in the inbox when the timer was read are
+taken, so that later arrivals cannot stretch the ack window, nor a steady stream of them hold off the check of the time
+budget. Without this, a waiting goroutine descheduled past the timeout finds both the inbox and
 the timer ready, and `select` picks either at random. Over the short-circuit transport the receiver acks inside the
-sender's publish call, so the ack is always in the inbox before the timer starts, and losing the draw to the ack timer
+sender's publish call, so the ack is always in the inbox before the timer starts, and losing the draw to the timer
 fails an acked unicast with a 404 and ends an acked multicast with no responses. Losing it to the time budget answers
 work that was done with a `408`. The 10ms short-circuit ack timeout makes it likely under `-race` with the suite's
 parallel tests.
 
-In LOCAL deployment only, if the ack timer fires after `8 * ackTimeout` of wall time the timer is reset once and a debug
+In LOCAL deployment only, if the ack window ends after `8 * ackTimeout` of wall time the window is reopened and a debug
 log is emitted. This is a safety net for long pauses that aren't reflective of a missing responder - most obviously a
-developer paused in a debugger. The threshold is not exposed; LOCAL is the gating signal.
+developer paused in a debugger. The threshold is not exposed; LOCAL is the gating signal. The window is not reopened
+once the time budget has run out too: the budget ends the request at once, and a window reopened would only leave it not
+knowing who acked, so that a cancelled request would end as timed out.
+
+### A caller that stops waiting gets an error for each outstanding responder
+
+A caller stops waiting when its time budget runs out, or when its context is cancelled. Each responder that acked and
+did not respond then yields a result of its own: the error, with its ack as the `http.Response`, whose frame names it.
+One result for all of them would not say who they are, nor how many. Each result has an error value of its own: the
+framework copies an error before it changes it, but code that gets one with `errors.Convert` and edits it would change
+every result that shares it, and could race with another goroutine that reads one. The responders are not told, and
+finish the request within their time budget, so the caller does not know whether the work was done. An error without a
+responder means that no one is known to have taken the request, which is not proof over NATS, where an ack can be late
+or lost.
+
+A cancellation takes effect only once it is known who acked: when the ack window of a multicast ends, or its known
+responders acked, and with the first ack of a unicast. Do not act on it sooner. A caller that gives up within the ack
+window could not tell that no one is listening from acks that had yet to arrive. The wait is an ack timeout at most,
+after which a request that no one acked ends as it does without a cancellation: a unicast with its ack timeout, and a
+multicast with no responses. A time budget runs out only after the ack window, unless `pub.Timeout` sets one that is
+shorter. If the window is still open then, a last error without a responder stands for those that did not get to ack.
+The window of a multicast can close early, once its known responders acked, and then there is no such error. A
+cancellation that waits for the acks stays a cancellation when the time budget runs out while they are read. When both
+deadlines have passed by the time the timer is read, the one that came first decides how the request ends: a
+cancellation if the ack window closed first, and a timeout if the budget ran out first. The collector reads the
+cancellation from the context where it decides, rather than keep it in a flag, so that one that has not reached the
+collector's loop yet counts too. The context does not tell when it was cancelled, so a cancellation that came after
+the budget ran out, but before a collector that was late reading its timer decided, counts as having come first. Do not
+record the time of the cancellation to tell the two apart: the loop records only what it has read, which a late
+collector has not, and a cancellation at about the moment the budget runs out may end the request either way.
+
+A request on a context that is already cancelled is not sent, a multicast included. `Publish` returns before it applies
+the options, so the body is not read either.
+
+The rest of a body in fragments goes to each responder all or nothing, decided when its ack is read: not at all if the
+context of the caller is cancelled or its time budget ran out by then, and otherwise whole, whatever becomes of the
+caller. A responder thus either gets the whole request or never runs the handler, and one that got the whole request
+does the work, as one that got a request in a single message does. An ack that waits together with a cancellation, or
+with the end of the time budget, can be read first, so the decision checks both. Do not check the context again
+before each fragment: a unicast's context is cancelled also after its response, when the caller returns, and other
+replicas that acked may still be receiving the body. A request can still be sent in full when the cancellation lands at
+that very moment. Do not add checks to close that window, which they only narrow.
+
+A multicast observes the cancellation of its context as a unicast does, whether or not its responses are iterated. The
+context of a handler ends when the handler returns, so a multicast that is to outlast it, such as an event fired and
+forgotten, is made in a goroutine launched with `Go`, as any other call. Do not exempt a multicast whose responses are
+not iterated: the connector cannot tell a caller that gave up from a handler that returned, and it would be the one
+operation on a handler's context that outlives it. Nor document that an event fired on the handler's context arrives
+because its first message is sent before `Publish` returns: that is how `Publish` works today, not a promise, and an
+event in fragments does not arrive. A context whose deadline passed is left to the deadline of the time budget, which is
+set to it.
+
+The error of a cancellation wraps `context.Canceled`, with the default status, so that `handleRequest` takes it for any
+other cancellation that a handler returns, such as for the `503` of a microservice that shuts down. A multicast that is
+cancelled learns its responders when the cancellation takes effect, as one that completes does, since every ack is in
+by then, and evicts none. A handler that leaves the loop at the first answer and returns cancels its multicast, and
+without this each such multicast would wait out the ack window.
 
 ### Fault codes and hops mark the errors the connector raises
 
@@ -404,8 +468,8 @@ properties: the request was acked, so a caller that gets no reply waits out its 
 (`pub.NewErrorResponse`, given the reply), so `frame.Of(res)` of an error names the responder that returned it, as it
 does for a response. A multicast caller needs it to know which responder failed. `FromHost` is the verified sender,
 since `handleResponse` overwrites it from the subject, while `FromID` is what the responder claims: the reply subject
-carries the caller's ID, not the responder's. An error raised without a reply, such as an ack timeout or a request the
-connector refused to send, has none.
+carries the caller's ID, not the responder's. The error of a responder that acked and did not respond
+comes with its ack instead. An ack timeout, or a request the connector refused to send, has neither.
 
 ### Multicast known-responders cache
 
@@ -506,7 +570,7 @@ The window is the ack timeout because that is how long a multicast without a cac
 that replied within it would be heard by the multicast that relearns the set, so the cache converges on what a cold
 multicast sees. A responder slower than the ack timeout cannot evict: a cold multicast misses it too, and evicting
 for it would make every multicast wait out the ack timeout and still miss it. The window is measured from just
-before publishing, while the ack timer starts after the publish returns, so it never admits a reply that a cold
+before publishing, while the ack window starts after the publish returns, so it never admits a reply that a cold
 multicast with the same timing would miss.
 
 A narrower window would leave out responders that a cold multicast hears. A multicast in which a responder's ack
@@ -526,8 +590,8 @@ last ack timeout, and an expired marker reads as a miss. The marker is written b
 published, because the short-circuit transport dispatches to local subscribers in the publisher's goroutine, and a
 marker written after a slow dispatch would stretch the window. Keeping the request registered through the window
 instead would hold the registration, goroutine and timer of a multicast that completes in a few milliseconds for
-many times its duration. Only a multicast that expected a cached set writes a marker. One that did not completes on
-the ack timer, past the window.
+many times its duration. Only a multicast that expected a cached set writes a marker. One that did not completes when
+its ack window ends, past the marker's window.
 
 The set is evicted only while it still lacks the queue. The most common late message is an expected responder's ack
 arriving after its own response, which must not evict. Once the set is gone, the late replies of overlapping
@@ -547,14 +611,18 @@ the most specific identifier first (`1.b.west.us`); when the input contains a do
 with hyphens before storage, so legacy dot-form values continue to work without behavior change.
 
 NATS itself does not pick the "most specific" slot - it only queue-group-dispatches within whichever slot the publisher
-addresses. The narrowing happens publisher-side, driven by a response header. Every responder stamps its own locality on
-the response (`frame.Of(res).Locality()` carries the hyphen-form). `Publish` reads that header, walks segment-by-segment
+addresses. The narrowing happens publisher-side, driven by a header. Every responder stamps its own locality on its ack
+and its response (`frame.Of(res).Locality()` carries the hyphen-form). `Publish` reads that header from the result of
+the request: the response, the error that the responder returned, or, when the caller stops waiting, the ack of the
+responder that took the request. Locality narrows the replicas that a request targets, and says nothing of whether they
+work, so a replica that acked counts as one that answers. `Publish` walks segment-by-segment
 to find the longest common prefix between the caller's locality and the responder's, and caches that prefix in a
 `localResponder` LRU keyed by canonical URL (sans query). Subsequent unicasts wrap the cached prefix in slot form and
 inject it as a single hostname segment before publishing (e.g. `https://example.com/foo` becomes
 `https://loc-us-west.example.com/foo`). If a locality-prefixed request times out waiting for an ack (the slot has no
 responders), `Publish` falls back to the original URL once, within what is left of the request's time budget, and clears
-the cache entry. Over a few requests the publisher converges on the most specific slot whose subscribers actually answer.
+the cache entry. Over a few requests the publisher converges on the most specific slot whose subscribers take the
+request.
 
 Only an ack timeout of the request itself triggers the fallback. A `404` returned by a handler is the handler's
 answer, and retrying it would run the handler a second time, repeating whatever it did. `Publish` recognizes the ack
@@ -740,7 +808,7 @@ the ack window instead, which is ours.
 The body is released at two points, in `releaseBody`:
 
 - **Unfragmented**, immediately after the publish returns. Nothing will re-read it.
-- **Fragmented**, when the ack timer fires. Fragments 2..N are only ever sent to a responder that acked, so once no
+- **Fragmented**, when the ack window closes. Fragments 2..N are only ever sent to a responder that acked, so once no
   further ack is expected the fragmentor is dead. This is deliberately *not* done per-fragment-pull: in a multicast
   every responder pulls the full set (`fragmentsSent` is keyed by `fromID`), so discarding a fragment after its
   first pull would starve every responder after the first. It also would not free anything, because the fragments
@@ -759,7 +827,9 @@ awaiting goroutine, so a release would otherwise nil it out from under a send al
 a local copy, which both keeps the fragmentor alive for the send and leaves the release free to proceed.
 
 An ack arriving after the release is presumed absent by the same contract that governs ack-or-fail-fast, and is
-logged rather than served; its transfer fails at the receiver's defrag timeout.
+logged rather than served; its transfer fails at the receiver's defrag timeout. The collector ignores that responder's
+later replies too, such as the error of the expired transfer. Recorded, its ack would have the request wait for a reply
+that cannot come but as that error, and report it, or wait out the whole time budget when the error is lost.
 
 Because the release mutates `req.Body`, the locality-aware retry in `Publish` (which re-issues the same
 `pub.Request` at the original URL) stashes the body beforehand and restores it before retrying. That case genuinely
@@ -784,6 +854,15 @@ apply to it. One invariant carries the design:
 (`admitFirstFragment`), *not* in the handler goroutine. Request handlers run concurrently, so creating the entry
 in the handler would let consecutive fragments lookup race ahead of fragment 1's create.
 A fragment with index >1 that finds no entry is rejected `408` rather than starting a fresh assembly.
+
+The entry's deadline is the arrival of fragment 1 plus the time budget that it carries, or the default when it carries
+none, as `handleRequest` reads it. The assembly completes the headers that describe the whole request, as if it had just
+arrived in one message: the length of the body, no fragment header, and as its budget what remains of the transfer's,
+or it rejects the request `408` if nothing does. The deadline is the one record of when fragment 1 arrived, so do not
+move the budget out of the assembly into `handleRequest`, which would need the deadline passed through the assembly
+and a case of its own for a request in fragments. `handleRequest` reads the budget after the assembly. Read before it,
+from the fragment that completed the request, the budget would be counted again from the arrival of the last fragment,
+so a slow upload would give the handler more time than its caller waits.
 
 A transfer that is dropped before it completes is rejected at once (`defragEntry.reject`), rather than by the next
 fragment, which may never arrive. The sender of a request gets an error reply, and the request that awaits a response

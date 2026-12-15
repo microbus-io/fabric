@@ -57,15 +57,13 @@ completed after its deadline applies only to a group in which the call started s
 
 The rollback cannot use the startup context, which a startup that failed at its deadline has spent, so it runs on
 `context.WithoutCancel(ctx)` with 8 seconds (`rollbackBudget`), or the shutdown budget if that is shorter. The failing
-connector has already cleaned up after its own attempt with 8 seconds of its own, so the two cleanup budgets of a
-failed startup add up to 16 seconds. Before they start, `startupGroups` waits for the attempts in flight to return,
-which callbacks that honor their context do promptly, so a SIGTERM during startup normally ends well within the
-30-second grace period, though a callback that ignores its context can hold it up past that, and so can one blocked on
-a request to another microservice that a peer has acked, since `Publish` does not observe cancellation and the request
-waits for its reply or for its own time budget. When a startup budget is set, running over it is preferred to holding
-part of it in reserve: nothing outside the process enforces it, while the reserve would cost every slow startup,
-including the ones that succeed. The returned error joins the startup error with the error of any microservice that
-failed to shut down.
+connector has already cleaned up after its own attempt with 8 seconds of its own, so the two cleanup budgets of a failed
+startup add up to 16 seconds. Before they start, `startupGroups` waits for the attempts in flight to return, which
+callbacks that honor their context do promptly, so a SIGTERM during startup normally ends well within the 30-second
+grace period, though a callback that ignores its context can hold it up past that. When a startup budget is set, running
+over it is preferred to holding part of it in reserve: nothing outside the process enforces it, while the reserve would
+cost every slow startup, including the ones that succeed. The returned error joins the startup error with the error of
+any microservice that failed to shut down.
 
 ### Callbacks are waited for, never abandoned
 

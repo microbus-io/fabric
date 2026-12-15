@@ -31,6 +31,8 @@ import (
 )
 
 // SetRequestBody sets the body of the request.
+// A nil body, including a nil pointer, and [http.NoBody] set no body, and remove what describes an earlier one, other
+// than the Content-Type header.
 // Arguments of type [io.Reader], [io.ReadCloser], []byte and string are serialized in binary form.
 // A reader is read to its end and closed if it is an [io.Closer], even when the read fails.
 // [url.Values] and [QArgs] are serialized as form data.
@@ -38,12 +40,16 @@ import (
 // The Content-Type header is set to match the body unless already set, and the Content-Length header to its length.
 // GetBody is set too, so that an HTTP client can send the body again when it follows a redirect.
 func SetRequestBody(r *http.Request, body any) error {
-	if utils.IsNil(body) {
+	if body == nil || body == http.NoBody {
+		setBufferedBody(r, nil)
 		return nil
 	}
 	hasContentType := r.Header.Get("Content-Type") != ""
 	switch v := body.(type) {
 	case io.Reader:
+		if utils.IsNil(v) {
+			return SetRequestBody(r, nil)
+		}
 		// Buffer the reader so that the body can be read more than once
 		if bodyReader, ok := v.(*BodyReader); ok {
 			return SetRequestBody(r, bodyReader.Bytes())
@@ -59,6 +65,9 @@ func SetRequestBody(r *http.Request, body any) error {
 	case string:
 		return SetRequestBody(r, []byte(v))
 	case []byte:
+		if len(v) == 0 {
+			return SetRequestBody(r, nil) // No content type for an empty body
+		}
 		if !hasContentType {
 			detected := ""
 			if len(v) >= 2 && v[0] == '{' && v[len(v)-1] == '}' {
@@ -80,16 +89,25 @@ func SetRequestBody(r *http.Request, body any) error {
 		}
 		setBufferedBody(r, v)
 	case url.Values:
+		if len(v) == 0 {
+			return SetRequestBody(r, nil)
+		}
 		if !hasContentType {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		setBufferedBody(r, []byte(v.Encode()))
 	case QArgs:
+		if len(v) == 0 {
+			return SetRequestBody(r, nil)
+		}
 		if !hasContentType {
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		setBufferedBody(r, []byte(v.Encode()))
 	default:
+		if utils.IsNil(v) {
+			return SetRequestBody(r, nil)
+		}
 		j, err := json.Marshal(body)
 		if err != nil {
 			return errors.Trace(err)
@@ -102,8 +120,20 @@ func SetRequestBody(r *http.Request, body any) error {
 	return nil
 }
 
-// setBufferedBody sets the body of the request to the bytes, with the fields that describe it.
+// setBufferedBody sets the body of the request to the bytes, with the fields that describe it. An empty body is
+// [http.NoBody], without a Content-Length header.
 func setBufferedBody(r *http.Request, b []byte) {
+	r.TransferEncoding = nil // The length of the body is known, and its framing is that of its length
+	r.Trailer = nil
+	if len(b) == 0 {
+		r.Body = http.NoBody
+		r.GetBody = func() (io.ReadCloser, error) {
+			return http.NoBody, nil
+		}
+		r.Header.Del("Content-Length")
+		r.ContentLength = 0
+		return
+	}
 	r.Body = NewBodyReader(b)
 	r.GetBody = func() (io.ReadCloser, error) {
 		return NewBodyReader(b), nil

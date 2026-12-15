@@ -381,6 +381,16 @@ func (c *Connector) Unsubscribe(name string) error {
 	return errors.Trace(err)
 }
 
+// inboundTimeBudget returns the time budget that an incoming request carries, or the default if it carries none, capped
+// at the maximum.
+func (c *Connector) inboundTimeBudget(r *http.Request) time.Duration {
+	budget := frame.Of(r).TimeBudget()
+	if budget <= 0 {
+		budget = c.defaultTimeBudget
+	}
+	return min(budget, c.maxTimeBudget)
+}
+
 // onRequest handles an incoming request delivered by an activation of the subscription. It acks it, then calls the
 // handler to process it and responds to the caller.
 func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activation uint64) {
@@ -686,6 +696,7 @@ func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription) (err err
 		ProtoMajor: 1,
 		ProtoMinor: 1,
 		Header:     http.Header{},
+		Body:       http.NoBody, // The short-circuit transport hands the ack over as it is, unparsed
 	}
 	frm = frame.Of(httpRes)
 	frm.SetOpCode(frame.OpCodeAck)
@@ -788,38 +799,31 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activ
 		"method", s.Method,
 	)
 
-	// Time budget
-	budget := frame.Of(httpReq).TimeBudget()
-	if budget <= 0 {
-		budget = c.defaultTimeBudget
+	// Handler error captures the first error in the pipeline that is returned to the caller
+	var handlerErr error
+
+	// Integrate fragments together, before the budget is read, which an integrated request carries as what remains
+	integrated, err := c.defragRequest(httpReq, activation)
+	if err != nil {
+		// Inform the caller so it fails fast rather than waiting out its time budget.
+		handlerErr = errors.Trace(err)
+	} else if integrated == nil {
+		// Not all fragments arrived yet
+		return nil
+	} else {
+		httpReq = integrated
 	}
-	budget = min(budget, c.maxTimeBudget)
+
+	// Time budget
+	budget := c.inboundTimeBudget(httpReq)
 	if s.TimeBudget > 0 {
 		budget = min(budget, s.TimeBudget)
 	}
 	frame.Of(httpReq).SetTimeBudget(budget)
 
-	// Handler error captures the first error in the pipeline that is returned to the caller
-	var handlerErr error
-
 	// Fail fast if the budget is too small
-	budgetExhausted := budget <= c.networkRoundtrip
-	if budgetExhausted {
+	if handlerErr == nil && budget <= c.networkRoundtrip {
 		handlerErr = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]")
-	}
-
-	// Integrate fragments together
-	if handlerErr == nil {
-		integrated, err := c.defragRequest(httpReq, activation)
-		if err != nil {
-			// Inform the caller so it fails fast rather than waiting out its time budget.
-			handlerErr = errors.Trace(err)
-		} else if integrated == nil {
-			// Not all fragments arrived yet
-			return nil
-		} else {
-			httpReq = integrated
-		}
 	}
 
 	// OpenTelemetry: create a child span only when all fragments have arrived

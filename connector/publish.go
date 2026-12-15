@@ -57,6 +57,10 @@ func (c *Connector) POST(ctx context.Context, url string, body any) (*http.Respo
 
 // Request makes an HTTP request then awaits and returns a single response synchronously.
 // If no response is received, an ack timeout (404) error is returned.
+// If ctx is cancelled, Request returns an error that wraps [context.Canceled]: at once if it was cancelled before the
+// call, which then sends nothing, and otherwise once a responder acknowledged the request, or the ack timeout error if
+// none did. The responder is not told, and may still complete the request. If one acknowledged the request before it
+// was cancelled or timed out, the error comes with an http.Response whose frame identifies it.
 func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.Response, error) {
 	options = append(options, pub.Unicast())
 	for qi := range c.Publish(ctx, options...) {
@@ -65,13 +69,36 @@ func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.R
 	return nil, errors.New("no response")
 }
 
-// Publish makes an HTTP request then awaits and returns the responses asynchronously.
-// By default, publish performs a multicast and multiple responses (or none at all) may be returned.
-// Use the Request method or pass in pub.Unicast() to Publish to perform a unicast.
+// Publish makes an HTTP request and returns an iterator over its responses.
+// By default, it performs a multicast, to which there may be multiple responses, or none at all. It returns once the
+// request is sent, and the responses are awaited as they are iterated.
+// The request is bound to ctx. The context of a handler ends when the handler returns, so a request that must outlive
+// it, such as an event that is fired and forgotten, is made in a goroutine launched with [Connector.Go].
+// If ctx is cancelled before the call, nothing is sent, and the iteration yields one error that wraps
+// [context.Canceled]. If the request times out, or ctx is cancelled after it is sent, the iteration ends with an error
+// for each responder that acknowledged the request and did not respond yet, which comes with an http.Response whose
+// frame identifies it. The error of a cancellation wraps [context.Canceled]. The responders are not told, and may still
+// complete the request.
+// With pub.Unicast(), Publish performs a unicast. It blocks until the response arrives, as [Connector.Request] does,
+// also if the response is not iterated.
 func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq[*pub.Response] {
-	// Check if there's enough time budget
+	// A request on a context that is already cancelled is not sent, and its body is not read
+	if ctx.Err() == context.Canceled {
+		err := errors.New(
+			"cancelled",
+			context.Canceled,
+			c.Span(ctx).TraceID(),
+		)
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
+	}
+	// Check if there's enough time budget before reading the body
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.networkRoundtrip {
-		err := errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
+		err := errors.New(
+			"timeout",
+			http.StatusRequestTimeout,
+			"[time_budget]",
+			c.Span(ctx).TraceID(),
+		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
@@ -79,7 +106,12 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 	inboundFrame := frame.Of(ctx)
 	depth := inboundFrame.CallDepth()
 	if depth >= c.maxCallDepth {
-		err := errors.New("call depth overflow", http.StatusLoopDetected, "[loop_detected]", c.Span(ctx).TraceID())
+		err := errors.New(
+			"call depth overflow",
+			http.StatusLoopDetected,
+			"[loop_detected]",
+			c.Span(ctx).TraceID(),
+		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
@@ -231,7 +263,11 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	port := httpx.EffectivePort(httpReq.URL)
 	portNumber, err := strconv.Atoi(port)
 	if err != nil || portNumber > 65535 {
-		err = errors.New("port '%s' is out of range", port, http.StatusBadRequest, c.Span(ctx).TraceID())
+		err = errors.New(
+			"port '%s' is out of range", port,
+			http.StatusBadRequest,
+			c.Span(ctx).TraceID(),
+		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	if req.Body == nil {
@@ -255,12 +291,8 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	if len(httpReq.Header.Values("User-Agent")) == 0 {
 		httpReq.Header.Set("User-Agent", "")
 	}
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.networkRoundtrip {
-		err = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", c.Span(ctx).TraceID())
-		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
-	}
 	timeout := c.requestTimeBudget(ctx, req)
-	frame.Of(httpReq).SetTimeBudget(timeout)
+	timeoutAt := time.Now().Add(timeout) // The time that the sending takes counts against the budget too
 
 	// Fragment large requests
 	fragger, err := httpx.NewFragRequest(httpReq, c.maxFragmentSize)
@@ -299,7 +331,11 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	subject := SubjectOfRequest(c.plane, port, c.hostname, host, idOrLocality, httpReq.Method, httpReq.URL.Path)
 	if len(subject) > maxSubjectLength {
 		releaseInbox()
-		err := errors.New("subject too long", http.StatusRequestURITooLong, c.Span(ctx).TraceID())
+		err := errors.New(
+			"subject too long at %d bytes", len(subject),
+			http.StatusRequestURITooLong,
+			c.Span(ctx).TraceID(),
+		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 
@@ -343,6 +379,30 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		}
 	}
 
+	// The request is sent only while its caller waits and more than a round trip remains of its budget, which may have
+	// run out while the request was prepared, or before a locality retry. The first fragment carries what remains of it
+	if ctx.Err() == context.Canceled {
+		releaseInbox()
+		err = errors.New(
+			"cancelled: %s", req.Canonical(),
+			context.Canceled,
+			c.Span(ctx).TraceID(),
+		)
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
+	}
+	remaining := time.Until(timeoutAt)
+	if remaining <= c.networkRoundtrip {
+		releaseInbox()
+		err = errors.New(
+			"timeout",
+			http.StatusRequestTimeout,
+			"[time_budget]",
+			c.Span(ctx).TraceID(),
+		)
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
+	}
+	frame.Of(httpReq).SetTimeBudget(remaining)
+
 	publishTime := time.Now()
 	if req.Multicast {
 		err = c.transportConn.Publish(subject, httpReq)
@@ -385,26 +445,46 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		}()
 		countResponses := 0
 		seenIDs := map[string]string{} // FromID -> OpCode
+		var firstAcks []*http.Response // The first ack of each responder that acked before it responded
 		seenQueues := map[string]bool{}
 		doneWaitingForAcks := false
-		var timeoutTimer *time.Timer
-		if timeout > 0 {
-			timeoutTimer = time.NewTimer(timeout)
-			defer timeoutTimer.Stop()
-		} else {
-			// No op timer
-			timeoutTimer = &time.Timer{
-				C: make(<-chan time.Time),
+		ackWindowOpen := true
+		ackWindowStart := time.Now()
+		// nextDeadline returns the next of the deadlines that are pending: the end of the ack window and of the time budget
+		nextDeadline := func() (deadline time.Time, ok bool) {
+			if ackWindowOpen {
+				deadline, ok = ackWindowStart.Add(c.ackTimeout), true
 			}
+			if timeout > 0 && (!ok || timeoutAt.Before(deadline)) {
+				deadline, ok = timeoutAt, true
+			}
+			return deadline, ok
 		}
-
-		ackTimer := time.NewTimer(c.ackTimeout)
-		defer ackTimer.Stop()
-		ackTimerStart := time.Now()
+		first, _ := nextDeadline()
+		wake := time.NewTimer(time.Until(first))
+		defer wake.Stop()
 		fragmentsSent := map[string]bool{}
+		var absent map[string]bool // Responders whose ack came after the body was released
 		handleMessage := func(response *http.Response) (done bool) {
 			opCode := frame.Of(response).OpCode()
 			fromID := frame.Of(response).FromID()
+			// A responder that acks after the body was released never gets the rest of it, so it is presumed absent, and
+			// so are its later replies, such as the error of its transfer when it expires
+			if absent[fromID] {
+				return false
+			}
+			if opCode == frame.OpCodeAck && nFrags > 1 && fragger == nil && seenIDs[fromID] == "" {
+				if absent == nil {
+					absent = map[string]bool{}
+				}
+				absent[fromID] = true
+				c.LogWarn(ctx, "Ack past the ack window, fragments not sent",
+					"msg", msgID,
+					"fromID", fromID,
+					"subject", subject,
+				)
+				return false
+			}
 			queue := responderQueue(response)
 			// A responder replies once, but a transfer that expired yields an error for each fragment that arrives after it
 			duplicate := seenIDs[fromID] != "" && seenIDs[fromID] != frame.OpCodeAck
@@ -437,6 +517,10 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 						"port", port,
 					)
 					seenIDs[fromID] = frame.OpCodeAck
+					firstAcks = append(firstAcks, response)
+					if !req.Multicast {
+						doneWaitingForAcks = true
+					}
 				}
 
 				// Send additional fragments (if there are any) to all those who ack'ed
@@ -445,14 +529,13 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					// Snapshot the fragmentor so that releasing it does not pull it from
 					// under a send that is already in flight
 					frg := fragger
-					if frg == nil {
-						c.LogWarn(ctx, "Ack past the ack window, fragments not sent",
-							"msg", msgID,
-							"fromID", fromID,
-							"subject", subject,
-						)
+					if ctx.Err() == context.Canceled || timeout > 0 && !time.Now().Before(timeoutAt) {
+						// The caller stopped waiting, or is about to, so the responder never gets the whole request
+						c.seams.Checkpoint(c.Lifetime(), checkpointFragmentsDone)
 					} else {
+						// Once begun, the rest is sent whole, whatever becomes of the caller
 						go func() {
+							defer c.seams.Checkpoint(c.Lifetime(), checkpointFragmentsDone)
 							for f := 2; f <= nFrags; f++ {
 								fragment, err := frg.Fragment(f)
 								if err != nil {
@@ -541,116 +624,187 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			}
 			return false
 		}
-		c.seams.Checkpoint(ctx, checkpointAwaitingResponses)
+		// failOutstanding reports an error for each responder that acked and did not respond, and returns their number. Each
+		// gets an error of its own, which its consumer may change.
+		failOutstanding := func(newErr func() error) (count int) {
+			for _, ack := range firstAcks {
+				if seenIDs[frame.Of(ack).FromID()] != frame.OpCodeAck {
+					continue
+				}
+				count++
+				soloResponse = pub.NewErrorResponse(ack, newErr())
+				if output == nil {
+					break // A unicast has one result
+				}
+				output.Push(soloResponse)
+			}
+			return count
+		}
+		// endCancelled ends a request whose caller is cancelled, once it is known who acked
+		endCancelled := func() {
+			c.LogDebug(ctx, "Request cancelled",
+				"msg", msgID,
+				"subject", subject,
+			)
+			failOutstanding(func() error {
+				return errors.New(
+					"cancelled: %s", req.Canonical(),
+					context.Canceled,
+					c.Span(ctx).TraceID(),
+				)
+			})
+			// Every ack is in, so a multicast learns its responders as one that completes does
+			if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
+				c.LogDebug(ctx, "Caching responders",
+					"msg", msgID,
+					"subject", subject,
+					"responders", enumResponders(seenQueues),
+				)
+			}
+		}
+		// endTimedOut ends a request whose time budget ran out
+		endTimedOut := func() {
+			c.LogDebug(ctx, "Request timeout",
+				"msg", msgID,
+				"subject", subject,
+			)
+			newTimeoutErr := func() error {
+				return errors.New(
+					"timeout: %s", req.Canonical(),
+					http.StatusRequestTimeout,
+					"[time_budget]",
+					c.Span(ctx).TraceID(),
+				)
+			}
+			failed := failOutstanding(newTimeoutErr)
+			if failed == 0 || req.Multicast && !doneWaitingForAcks {
+				// There may be responders that did not get to ack
+				soloResponse = pub.NewErrorResponse(nil, newTimeoutErr())
+				if output != nil {
+					output.Push(soloResponse)
+				}
+			}
+			c.postRequestData.Store("timeout:"+msgID, subject)
+			_ = c.IncrementCounter(
+				ctx,
+				"microbus_client_timeout_requests",
+				1,
+				"code", http.StatusRequestTimeout,
+			)
+			// Known responders optimization
+			if req.Multicast {
+				c.knownResponders.Delete(subject)
+				c.LogDebug(ctx, "Clearing responders",
+					"msg", msgID,
+					"subject", subject,
+				)
+			}
+		}
+		// closeAckWindow ends the ack window, and tells if that ends the request too
+		closeAckWindow := func() (done bool) {
+			c.seams.Checkpoint(ctx, checkpointAckTimerFired)
+			budgetLeft := timeout <= 0 || time.Now().Before(timeoutAt)
+			if c.deployment == LOCAL && time.Since(ackWindowStart) >= c.ackTimeout*8 && budgetLeft {
+				// Likely resuming from a breakpoint that prevented the ack from arriving in time.
+				// Reopen the ack window to allow the ack to arrive, unless the time budget ran out too.
+				ackWindowStart = time.Now()
+				c.LogDebug(ctx, "Resetting ack timeout",
+					"msg", msgID,
+					"subject", subject,
+				)
+				return false
+			}
+			ackWindowOpen = false
+			doneWaitingForAcks = true
+			// No further responder can ack, so fragments 2..N will not be requested again
+			releaseBody()
+			if len(seenIDs) == 0 {
+				if req.Multicast {
+					// Known responders optimization
+					c.knownResponders.Delete(subject)
+					c.LogDebug(ctx, "Clearing responders",
+						"msg", msgID,
+						"subject", subject,
+					)
+				} else {
+					err := errors.New(
+						"ack timeout: %s", req.Canonical(),
+						http.StatusNotFound,
+						"[ack_timeout]",
+						c.Span(ctx).TraceID(),
+					)
+					soloResponse = pub.NewErrorResponse(nil, err)
+					_ = c.IncrementCounter(
+						ctx,
+						"microbus_client_timeout_requests",
+						1,
+						"code", http.StatusNotFound,
+					)
+				}
+				return true
+			}
+			if countResponses == len(seenIDs) {
+				// All responses have been received
+				// Known responders optimization
+				if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
+					c.LogDebug(ctx, "Caching responders",
+						"msg", msgID,
+						"subject", subject,
+						"responders", enumResponders(seenQueues),
+					)
+				}
+				return true
+			}
+			return false
+		}
+
+		callerDone := ctx.Done()
+		c.seams.Checkpoint(c.Lifetime(), checkpointAwaitingResponses)
 		for {
+			// A cancellation takes effect once it is known who acked: for a unicast, with the first ack
+			if box.Len() == 0 && doneWaitingForAcks && ctx.Err() == context.Canceled {
+				endCancelled()
+				return
+			}
+
 			select {
 			case <-box.Ready():
 				if handleDelivered() {
 					return
 				}
 
-			// Timeout timer
-			case <-timeoutTimer.C:
+			// The caller is cancelled, which the loop reads from ctx, or its deadline passed, which is left to the time
+			// budget
+			case <-callerDone:
+				callerDone = nil
+				c.seams.Checkpoint(c.Lifetime(), checkpointCallerDone)
+
+			// A deadline passed. Those that did are handled in the order that they came, however late the timer is read
+			case <-wake.C:
 				// Messages delivered before the timer was read arrived in time
 				if handleDelivered() {
 					return
 				}
-				if req.Multicast && countResponses > 0 && countResponses == len(seenIDs) && time.Since(ackTimerStart) >= c.ackTimeout {
-					// All responses have been received, and the ack timer has fired too but was not read yet
-					return
+				now := time.Now()
+				budgetDue := timeout > 0 && !now.Before(timeoutAt)
+				ackDeadline := ackWindowStart.Add(c.ackTimeout)
+				if ackWindowOpen && !now.Before(ackDeadline) && !(budgetDue && timeoutAt.Before(ackDeadline)) {
+					if closeAckWindow() {
+						return
+					}
 				}
-				c.LogDebug(ctx, "Request timeout",
-					"msg", msgID,
-					"subject", subject,
-				)
-				err = errors.New(
-					"timeout: %s", req.Canonical(),
-					http.StatusRequestTimeout,
-					"[time_budget]",
-					c.Span(ctx).TraceID(),
-				)
-				soloResponse = pub.NewErrorResponse(nil, err)
-				if output != nil {
-					output.Push(soloResponse)
-				}
-				c.postRequestData.Store("timeout:"+msgID, subject)
-				_ = c.IncrementCounter(
-					ctx,
-					"microbus_client_timeout_requests",
-					1,
-					"code", http.StatusRequestTimeout,
-				)
-
-				// Known responders optimization
-				if req.Multicast {
-					c.knownResponders.Delete(subject)
-					c.LogDebug(ctx, "Clearing responders",
-						"msg", msgID,
-						"subject", subject,
-					)
-				}
-				return
-
-			// Ack timer
-			case <-ackTimer.C:
-				// Messages delivered before the timer was read arrived in time
-				if handleDelivered() {
-					return
-				}
-				c.seams.Checkpoint(ctx, checkpointAckTimerFired)
-				if c.deployment == LOCAL && time.Since(ackTimerStart) >= c.ackTimeout*8 {
-					// Likely resuming from a breakpoint that prevented the ack from arriving in time.
-					// Reset the ack timer to allow the ack to arrive.
-					ackTimer.Reset(c.ackTimeout)
-					ackTimerStart = time.Now()
-					c.LogDebug(ctx, "Resetting ack timeout",
-						"msg", msgID,
-						"subject", subject,
-					)
-					continue
-				}
-				doneWaitingForAcks = true
-				// No further responder can ack, so fragments 2..N will not be requested again
-				releaseBody()
-				if len(seenIDs) == 0 {
-					if req.Multicast {
-						// Known responders optimization
-						c.knownResponders.Delete(subject)
-						c.LogDebug(ctx, "Clearing responders",
-							"msg", msgID,
-							"subject", subject,
-						)
+				if budgetDue {
+					// A cancellation that came before takes effect, if it is known who acked
+					if doneWaitingForAcks && ctx.Err() == context.Canceled {
+						endCancelled()
 					} else {
-						err = errors.New(
-							"ack timeout: %s", req.Canonical(),
-							http.StatusNotFound,
-							"[ack_timeout]",
-							c.Span(ctx).TraceID(),
-						)
-						soloResponse = pub.NewErrorResponse(nil, err)
-						if output != nil {
-							output.Push(soloResponse)
-						}
-						_ = c.IncrementCounter(
-							ctx,
-							"microbus_client_timeout_requests",
-							1,
-							"code", http.StatusNotFound,
-						)
+						endTimedOut()
 					}
 					return
 				}
-				if countResponses == len(seenIDs) {
-					// All responses have been received
-					// Known responders optimization
-					if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
-						c.LogDebug(ctx, "Caching responders",
-							"msg", msgID,
-							"subject", subject,
-							"responders", enumResponders(seenQueues),
-						)
-					}
-					return
+				next, ok := nextDeadline()
+				if ok {
+					wake.Reset(time.Until(next))
 				}
 			}
 		}
@@ -698,7 +852,11 @@ func decodeResponseError(body io.Reader, canonical string, traceID string) error
 		Err *errors.TracedError `json:"err"`
 	}
 	if body == nil || json.NewDecoder(body).Decode(&envelope) != nil || envelope.Err == nil {
-		return errors.New("unparsable error response: %s", canonical, http.StatusInternalServerError, traceID)
+		return errors.New(
+			"unparsable error response: %s", canonical,
+			http.StatusInternalServerError,
+			traceID,
+		)
 	}
 	envelope.Err.Trace = traceID
 	envelope.Err.Hop++
@@ -880,7 +1038,7 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 	if !ok {
 		// Do not collect the fragments of a late response, and handle only the first that is found to be late
 		index, _ := frame.Of(response).Fragment()
-		dropped := c.responseDefrags.remove(responseTransferKey(response))
+		dropped := c.responseDefrags.remove(responseTransferKey(response)) != nil
 		if dropped || index == 1 {
 			c.handleLateResponse(msgID, response)
 		}

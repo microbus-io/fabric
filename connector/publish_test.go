@@ -20,7 +20,9 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"iter"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -2317,13 +2319,13 @@ func TestConnector_LifetimeCancellation(t *testing.T) {
 
 	con := New("lifetime.cancellation.connector")
 
-	done := false
+	done := make(chan struct{})
 	step := make(chan bool)
 	con.Subscribe("Something",
 		func(w http.ResponseWriter, r *http.Request) error {
 			step <- true
 			<-r.Context().Done()
-			done = true
+			close(done)
 			return r.Context().Err()
 		},
 		sub.At("GET", "something"),
@@ -2346,7 +2348,7 @@ func TestConnector_LifetimeCancellation(t *testing.T) {
 	<-step
 	con.lifetimeCancel()
 	<-step
-	assert.True(done)
+	<-done
 	dur := time.Since(t0)
 	assert.True(dur < time.Second)
 }
@@ -2828,6 +2830,66 @@ func TestConnector_LocalityRetryTimeout(t *testing.T) {
 	}
 }
 
+// TestConnector_LocalityLearnedFromAck checks that a caller that stops waiting learns the locality of the responder
+// that acked the request.
+func TestConnector_LocalityLearnedFromAck(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	alpha := New("alpha.locality.learned.from.ack.connector")
+	alpha.SetLocality("az1.dc2.west.us")
+	beta := New("beta.locality.learned.from.ack.connector")
+	beta.SetLocality("az1.dc2.west.us")
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	beta.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			entered <- struct{}{}
+			<-release
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+	)
+	for _, con := range []*Connector{alpha, beta} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	defer close(release)
+	const url = "https://beta.locality.learned.from.ack.connector/slow"
+
+	t.Run("cancelled", func(t *testing.T) {
+		assert := testarossa.For(t)
+		alpha.localResponder.Delete(url)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := alpha.Request(cancelCtx, pub.GET(url))
+			done <- err
+		}()
+		<-entered
+		cancel()
+		assert.True(errors.Is(<-done, context.Canceled))
+		locality, _ := alpha.localResponder.Load(url)
+		assert.Equal("us-west-dc2-az1", locality)
+	})
+
+	t.Run("timed_out", func(t *testing.T) {
+		assert := testarossa.For(t)
+		alpha.localResponder.Delete(url)
+		_, err := alpha.Request(ctx, pub.GET(url), pub.Timeout(4*alpha.networkRoundtrip))
+		<-entered
+		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.Equal(0, errors.Hop(err))
+		locality, _ := alpha.localResponder.Load(url)
+		assert.Equal("us-west-dc2-az1", locality)
+	})
+}
+
 func TestConnector_LocalityNoRetryOnHandlerNotFound(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -3226,5 +3288,1165 @@ func TestConnector_PublishPortRange(t *testing.T) {
 			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 			assert.Contains(err.Error(), "out of range")
 		}
+	}
+}
+
+// countingReader counts the reads of an empty body.
+type countingReader struct {
+	reads int
+}
+
+func (r *countingReader) Read(p []byte) (n int, err error) {
+	r.reads++
+	return 0, io.EOF
+}
+
+func TestConnector_UnicastCancelled(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	release := make(chan struct{})
+	entered := make(chan struct{}, 1)
+	handled := make(chan error, 1)
+	var calls atomic.Int32
+	server := New("unicast.cancelled.server")
+	server.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			calls.Add(1)
+			entered <- struct{}{}
+			<-release
+			handled <- r.Context().Err()
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+	)
+	client := New("unicast.cancelled.client")
+	err := server.Startup(ctx)
+	if assert.NoError(err) {
+		defer server.Shutdown(ctx)
+	}
+	err = client.Startup(ctx)
+	if assert.NoError(err) {
+		defer client.Shutdown(ctx)
+	}
+
+	// The caller stops waiting once it is cancelled, though the responder acked
+	cancelCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	var res *http.Response
+	go func() {
+		var err error
+		res, err = client.Request(cancelCtx, pub.GET("https://unicast.cancelled.server/slow?secret=x"))
+		done <- err
+	}()
+	<-entered
+	cancel()
+	select {
+	case err = <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("the request did not observe the cancellation")
+	}
+	assert.True(errors.Is(err, context.Canceled))
+	assert.Equal(server.ID(), frame.Of(res).FromID()) // The responder that may still complete the request
+	assert.Equal(0, errors.Hop(err))
+	assert.Contains(err.Error(), "https://unicast.cancelled.server/slow")
+	assert.NotContains(err.Error(), "secret")
+	assert.Equal(http.StatusInternalServerError, errors.StatusCode(err)) // As for any context.Canceled that a handler returns
+
+	// The responder is not told, and completes
+	close(release)
+	assert.NoError(<-handled)
+
+	// A request on a context that is already cancelled is not sent
+	_, err = client.Request(cancelCtx, pub.GET("https://unicast.cancelled.server/slow"))
+	assert.True(errors.Is(err, context.Canceled))
+	assert.Equal(int32(1), calls.Load())
+
+	// Nor does a deadline that is too close to send the request hide the cancellation
+	closeCtx, cancel := context.WithTimeout(ctx, client.networkRoundtrip/2)
+	cancel()
+	_, err = client.Request(closeCtx, pub.GET("https://unicast.cancelled.server/slow"))
+	assert.True(errors.Is(err, context.Canceled))
+	assert.Equal(int32(1), calls.Load())
+
+	// A request with no time left does not read its body
+	expiredCtx, cancel := context.WithTimeout(ctx, 0)
+	defer cancel()
+	body := &countingReader{}
+	_, err = client.Request(expiredCtx, pub.POST("https://unicast.cancelled.server/slow"), pub.Body(io.Reader(body)))
+	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	assert.Zero(body.reads)
+
+	// A deadline that passes is still a timeout
+	release = make(chan struct{})
+	defer close(release)
+	shortCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	res, err = client.Request(shortCtx, pub.GET("https://unicast.cancelled.server/slow"))
+	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(server.ID(), frame.Of(res).FromID())
+
+	// A cancellation that lands while no one has acked waits for the ack timeout, which tells that no one will
+	client.seams.Break(checkpointAwaitingResponses)
+	defer client.seams.Resume(checkpointAwaitingResponses)
+	unackedCtx, cancel := context.WithCancel(ctx)
+	go func() {
+		_, err := client.Request(unackedCtx, pub.GET("https://unicast.cancelled.server/no-such-route"))
+		done <- err
+	}()
+	assert.True(client.seams.WaitTimeout(ctx, checkpointAwaitingResponses, 8*time.Second))
+	cancel()
+	client.seams.Resume(checkpointAwaitingResponses)
+	assert.Equal("ack_timeout", errors.FaultCode(<-done))
+}
+
+// TestConnector_OutstandingResponders checks that a multicast that is cancelled or times out ends with an error for each
+// responder that acked and did not respond, after the responses that arrived.
+// awaitVisits waits until the connector reached the checkpoint n times in all, for up to 8 seconds.
+func awaitVisits(con *Connector, checkpoint string, n int) bool {
+	timeout := time.After(8 * time.Second)
+	for {
+		reached := con.seams.Waiter(checkpoint)
+		if con.seams.Visits(checkpoint) >= n {
+			return true
+		}
+		select {
+		case <-reached:
+		case <-timeout:
+			return false
+		}
+	}
+}
+
+// awaitSent waits until each of n requests reached checkpointAwaitingResponses, counting from awaiting visits, or
+// returned without it, as a request does whose time budget runs out while it is prepared, under a heavy load. It returns
+// the results of those that returned, which it takes from results, and fails if none reached the checkpoint.
+func awaitSent[T any](con *Connector, awaiting int, n int, results chan T) (returned []T, ok bool) {
+	timeout := time.After(8 * time.Second)
+	for {
+		reached := con.seams.Waiter(checkpointAwaitingResponses)
+		sent := con.seams.Visits(checkpointAwaitingResponses) - awaiting
+		if sent+len(returned) >= n {
+			return returned, sent > 0
+		}
+		select {
+		case r := <-results:
+			returned = append(returned, r)
+		case <-reached:
+		case <-timeout:
+			return returned, false
+		}
+	}
+}
+
+func TestConnector_OutstandingResponders(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	release := make(chan struct{})
+	entered := make(chan struct{}, 64)
+	newServer := func(slow bool) *Connector {
+		con := New("outstanding.responders.server")
+		con.Subscribe("Cast",
+			func(w http.ResponseWriter, r *http.Request) error {
+				if slow {
+					entered <- struct{}{}
+					<-release
+				}
+				return nil
+			},
+			sub.At("GET", "cast"),
+			sub.Web(),
+			sub.NoQueue(),
+		)
+		con.Subscribe("AllQuick",
+			func(w http.ResponseWriter, r *http.Request) error {
+				return nil
+			},
+			sub.At("GET", "all-quick"),
+			sub.Web(),
+			sub.NoQueue(),
+		)
+		return con
+	}
+	quick, slow1, slow2 := newServer(false), newServer(true), newServer(true)
+	client := New("outstanding.responders.client")
+	for _, con := range []*Connector{quick, slow1, slow2, client} {
+		err := con.Startup(ctx)
+		if !testarossa.NoError(t, err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+	defer close(release)
+	const castURL = "https://outstanding.responders.server/cast"
+
+	// collect iterates the responses, and returns the IDs of the responders that responded and those that failed.
+	// It calls onFirst, if not nil, after the first one.
+	collect := func(t *testing.T, ch iter.Seq[*pub.Response], onFirst func()) (responded, failed []string, errs []error) {
+		for r := range ch {
+			res, err := r.Get()
+			id := frame.Of(res).FromID()
+			if err != nil {
+				failed = append(failed, id)
+				errs = append(errs, err)
+			} else {
+				testarossa.Len(t, failed, 0) // The errors come last
+				responded = append(responded, id)
+			}
+			if onFirst != nil {
+				onFirst()
+				onFirst = nil
+			}
+		}
+		slices.Sort(failed)
+		return responded, failed, errs
+	}
+	slowIDs := []string{slow1.ID(), slow2.ID()}
+	slices.Sort(slowIDs)
+
+	t.Run("cancelled", func(t *testing.T) {
+		assert := testarossa.For(t)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		responded, failed, errs := collect(t, client.Publish(cancelCtx, pub.GET(castURL)), cancel)
+		assert.Equal([]string{quick.ID()}, responded)
+		assert.Equal(slowIDs, failed)
+		if assert.Len(errs, 2) {
+			assert.True(errs[0] != errs[1]) // Each its own, which its consumer may change
+		}
+		for _, err := range errs {
+			assert.True(errors.Is(err, context.Canceled))
+			assert.Contains(err.Error(), castURL)
+		}
+	})
+
+	t.Run("cancelled_before_the_replies_are_read", func(t *testing.T) {
+		assert := testarossa.For(t)
+		client.seams.Break(checkpointAwaitingResponses)
+		defer client.seams.Resume(checkpointAwaitingResponses)
+		delivered := client.seams.Visits(checkpointAfterResponseDelivery)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		ch := client.Publish(cancelCtx, pub.GET(castURL))
+		assert.True(client.seams.WaitTimeout(ctx, checkpointAwaitingResponses, 8*time.Second))
+		assert.True(awaitVisits(client, checkpointAfterResponseDelivery, delivered+4)) // Three acks and a response
+		cancel()
+		client.seams.Resume(checkpointAwaitingResponses)
+		responded, failed, _ := collect(t, ch, nil)
+		assert.Equal([]string{quick.ID()}, responded)
+		assert.Equal(slowIDs, failed)
+	})
+
+	t.Run("timed_out", func(t *testing.T) {
+		assert := testarossa.For(t)
+		responded, failed, errs := collect(t, client.Publish(ctx, pub.GET(castURL), pub.Timeout(time.Second)), nil)
+		assert.Equal([]string{quick.ID()}, responded)
+		assert.Equal(slowIDs, failed)
+		for _, err := range errs {
+			assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+			assert.Equal("time_budget", errors.FaultCode(err))
+		}
+	})
+
+	t.Run("timed_out_within_the_ack_window", func(t *testing.T) {
+		assert := testarossa.For(t)
+		hasty := New("outstanding.responders.hasty")
+		err := hasty.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer hasty.Shutdown(ctx)
+		hasty.ackTimeout = 8 * time.Second
+		_, failed, _ := collect(t, hasty.Publish(ctx, pub.GET(castURL), pub.Timeout(time.Second)), nil)
+		assert.Equal(append([]string{""}, slowIDs...), failed) // The first is for those that did not get to ack
+	})
+
+	t.Run("all_responded", func(t *testing.T) {
+		assert := testarossa.For(t)
+		released := client.seams.Visits(checkpointBeforeRelease)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		ch := client.Publish(cancelCtx, pub.GET("https://outstanding.responders.server/all-quick"))
+		assert.True(awaitVisits(client, checkpointBeforeRelease, released+1))
+		cancel()
+		responded, failed, _ := collect(t, ch, nil)
+		assert.Len(responded, 3)
+		assert.Len(failed, 0)
+	})
+
+	t.Run("cancelled_before_the_call", func(t *testing.T) {
+		assert := testarossa.For(t)
+		delivered := quick.seams.Visits(checkpointBeforeRequestCounted("Cast"))
+		cancelCtx, cancel := context.WithCancel(ctx)
+		cancel()
+		responded, failed, errs := collect(t, client.Publish(cancelCtx, pub.GET(castURL)), nil)
+		assert.Len(responded, 0)
+		assert.Equal([]string{""}, failed) // Without a responder
+		if assert.Len(errs, 1) {
+			assert.True(errors.Is(errs[0], context.Canceled))
+		}
+		assert.Equal(delivered, quick.seams.Visits(checkpointBeforeRequestCounted("Cast"))) // Not sent
+	})
+
+	t.Run("cancelled_before_the_iteration", func(t *testing.T) {
+		assert := testarossa.For(t)
+		proceed := make(chan struct{})
+		late := New("outstanding.responders.late")
+		late.Subscribe("Late",
+			func(w http.ResponseWriter, r *http.Request) error {
+				<-proceed
+				return nil
+			},
+			sub.At("GET", "late"),
+			sub.Web(),
+		)
+		err := late.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer late.Shutdown(ctx)
+		defer close(proceed)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		ch := client.Publish(cancelCtx, pub.GET("https://outstanding.responders.late/late"))
+		cancel()
+		responded, failed, errs := collect(t, ch, nil)
+		assert.Len(responded, 0)
+		assert.Equal([]string{late.ID()}, failed)
+		if assert.Len(errs, 1) {
+			assert.True(errors.Is(errs[0], context.Canceled))
+		}
+	})
+
+	t.Run("cancelled_within_the_ack_window", func(t *testing.T) {
+		assert := testarossa.For(t)
+		patient := New("outstanding.responders.patient")
+		err := patient.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer patient.Shutdown(ctx)
+		patient.ackTimeout = 2 * time.Second
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		observed := patient.seams.Visits(checkpointCallerDone)
+		ch := patient.Publish(cancelCtx, pub.GET("https://outstanding.responders.server/nothing"))
+		cancel()
+		// An ack that arrives after the cancellation, but within the window, still counts
+		assert.True(awaitVisits(patient, checkpointCallerDone, observed+1))
+		for _, box := range patient.reqs.Snapshot() {
+			ack := &http.Response{StatusCode: http.StatusAccepted, Header: http.Header{}}
+			frame.Of(ack).SetOpCode(frame.OpCodeAck)
+			frame.Of(ack).SetFromID("id-late")
+			box.Push(ack)
+		}
+		responded, failed, errs := collect(t, ch, nil)
+		assert.Len(responded, 0)
+		assert.Equal([]string{"id-late"}, failed)
+		if assert.Len(errs, 1) {
+			assert.True(errors.Is(errs[0], context.Canceled))
+		}
+	})
+
+	t.Run("cancelled_keeps_the_known_responders", func(t *testing.T) {
+		assert := testarossa.For(t)
+		subject := SubjectOfRequest(client.plane, "443", client.hostname, "outstanding.responders.server", "", "GET", "/all-quick")
+		known, ok := client.knownResponders.Load(subject)
+		assert.True(ok)
+		assert.Len(known, 3)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		ch := client.Publish(cancelCtx, pub.GET("https://outstanding.responders.server/all-quick"))
+		cancel()
+		collect(t, ch, nil)
+		known, _ = client.knownResponders.Load(subject)
+		assert.Len(known, 3)
+	})
+}
+
+// TestConnector_CancellationBeforeTimeout checks that a unicast that observed its cancellation before its ack ends
+// cancelled, though its time budget runs out while the ack waits to be read.
+func TestConnector_CancellationBeforeTimeout(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	client := New("cancellation.before.timeout.client")
+	err := client.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer client.Shutdown(ctx)
+	client.ackTimeout = 8 * time.Second // No one acks but the test
+
+	awaiting := client.seams.Visits(checkpointAwaitingResponses)
+	observed := client.seams.Visits(checkpointCallerDone)
+	const n = 20
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	client.seams.Break(checkpointCallerDone)
+	defer client.seams.Resume(checkpointCallerDone)
+	done := make(chan error, n)
+	for range n {
+		go func() {
+			_, err := client.Request(cancelCtx,
+				pub.GET("https://cancellation.before.timeout.server/nothing"),
+				pub.Timeout(4*client.networkRoundtrip),
+			)
+			done <- err
+		}()
+	}
+	refused, ok := awaitSent(client, awaiting, n, done)
+	assert.True(ok)
+	for _, err := range refused {
+		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	}
+	cancel()
+	assert.True(awaitVisits(client, checkpointCallerDone, observed+n-len(refused)))
+	for _, box := range client.reqs.Snapshot() {
+		ack := &http.Response{StatusCode: http.StatusAccepted, Header: http.Header{}}
+		frame.Of(ack).SetOpCode(frame.OpCodeAck)
+		frame.Of(ack).SetFromID("id-late")
+		box.Push(ack)
+	}
+	// A seam cannot wait for a timer. The acks then wait together with the timers that fired
+	time.Sleep(5 * client.networkRoundtrip)
+	client.seams.Resume(checkpointCallerDone)
+	for range n - len(refused) {
+		err := <-done
+		assert.True(errors.Is(err, context.Canceled), "%v", err)
+	}
+}
+
+// TestConnector_TimersInDeadlineOrder checks that a multicast that is cancelled, and whose deadlines have both passed by
+// the time it reads its timer, ends as the first of the two decides: cancelled if the ack window closed first, and timed
+// out if the time budget ran out first.
+func TestConnector_TimersInDeadlineOrder(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	type result struct {
+		fromID string
+		err    error
+	}
+	run := func(t *testing.T, hostname string, deployment string, ackTimeout func(rtt time.Duration) time.Duration,
+		timeout func(rtt time.Duration) time.Duration, pause func(rtt time.Duration) time.Duration) (calls [][]result) {
+		assert := testarossa.For(t)
+		client := New(hostname)
+		client.SetDeployment(deployment)
+		err := client.Startup(ctx)
+		if !assert.NoError(err) {
+			return nil
+		}
+		defer client.Shutdown(ctx)
+		rtt := client.networkRoundtrip
+		client.ackTimeout = ackTimeout(rtt)
+
+		awaiting := client.seams.Visits(checkpointAwaitingResponses)
+		const n = 20
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		client.seams.Break(checkpointAwaitingResponses)
+		defer client.seams.Resume(checkpointAwaitingResponses)
+		results := make(chan []result, n)
+		for range n {
+			ch := client.Publish(cancelCtx, pub.GET("https://timers.in.deadline.order.server/nothing"),
+				pub.Timeout(timeout(rtt)),
+			)
+			go func() {
+				var call []result
+				for r := range ch {
+					res, err := r.Get()
+					call = append(call, result{fromID: frame.Of(res).FromID(), err: err})
+				}
+				results <- call
+			}()
+		}
+		refused, ok := awaitSent(client, awaiting, n, results)
+		assert.True(ok)
+		for _, call := range refused {
+			if assert.Len(call, 1) {
+				assert.Equal(http.StatusRequestTimeout, errors.StatusCode(call[0].err))
+			}
+		}
+		cancel() // Before the collectors read anything
+		for _, box := range client.reqs.Snapshot() {
+			ack := &http.Response{StatusCode: http.StatusAccepted, Header: http.Header{}}
+			frame.Of(ack).SetOpCode(frame.OpCodeAck)
+			frame.Of(ack).SetFromID("id-late")
+			box.Push(ack)
+		}
+		// A seam cannot wait for a timer. Both have fired by then
+		time.Sleep(pause(rtt))
+		client.seams.Resume(checkpointAwaitingResponses)
+		for range n - len(refused) {
+			select {
+			case call := <-results:
+				calls = append(calls, call)
+			case <-time.After(8 * time.Second):
+				t.Fatal("a multicast did not end")
+			}
+		}
+		return calls
+	}
+
+	t.Run("ack_window_first", func(t *testing.T) {
+		assert := testarossa.For(t)
+		calls := run(t, "ack.window.first.client", TESTING,
+			func(rtt time.Duration) time.Duration { return 2 * rtt },
+			func(rtt time.Duration) time.Duration { return 6 * rtt },
+			func(rtt time.Duration) time.Duration { return 8 * rtt },
+		)
+		for _, call := range calls {
+			if assert.Len(call, 1) {
+				assert.Equal("id-late", call[0].fromID)
+				assert.True(errors.Is(call[0].err, context.Canceled), "%v", call[0].err)
+			}
+		}
+	})
+
+	t.Run("time_budget_first", func(t *testing.T) {
+		assert := testarossa.For(t)
+		calls := run(t, "time.budget.first.client", TESTING,
+			func(rtt time.Duration) time.Duration { return 8 * rtt },
+			func(rtt time.Duration) time.Duration { return 4 * rtt },
+			func(rtt time.Duration) time.Duration { return 10 * rtt },
+		)
+		for _, call := range calls {
+			// One for the responder that acked, and one for those that may not have got to ack
+			if assert.Len(call, 2) {
+				assert.Equal("id-late", call[0].fromID)
+				assert.Equal("", call[1].fromID)
+				for _, r := range call {
+					assert.Equal(http.StatusRequestTimeout, errors.StatusCode(r.err), "%v", r.err)
+				}
+			}
+		}
+	})
+
+	t.Run("local_pause_past_both", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// In LOCAL, a pause of 8 ack timeouts resets the ack timer, as after a breakpoint, but not past the time budget
+		calls := run(t, "local.pause.past.both.client", LOCAL,
+			func(rtt time.Duration) time.Duration { return rtt },
+			func(rtt time.Duration) time.Duration { return 6 * rtt },
+			func(rtt time.Duration) time.Duration { return 10 * rtt },
+		)
+		for _, call := range calls {
+			if assert.Len(call, 1) {
+				assert.Equal("id-late", call[0].fromID)
+				assert.True(errors.Is(call[0].err, context.Canceled), "%v", call[0].err)
+			}
+		}
+	})
+}
+
+// TestConnector_CancellationReadAfterTimer checks that a unicast that is cancelled, and whose time budget then runs out,
+// ends cancelled when it reads the timer before the cancellation.
+func TestConnector_CancellationReadAfterTimer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	release := make(chan struct{})
+	server := New("cancellation.read.after.timer.server")
+	server.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			<-release
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+	)
+	client := New("cancellation.read.after.timer.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	defer close(release)
+
+	awaiting := client.seams.Visits(checkpointAwaitingResponses)
+	const n = 20
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	client.seams.Break(checkpointAwaitingResponses)
+	defer client.seams.Resume(checkpointAwaitingResponses)
+	type result struct {
+		fromID string
+		err    error
+	}
+	results := make(chan result, n)
+	for range n {
+		go func() {
+			res, err := client.Request(cancelCtx, pub.GET("https://cancellation.read.after.timer.server/slow"),
+				pub.Timeout(4*client.networkRoundtrip),
+			)
+			results <- result{fromID: frame.Of(res).FromID(), err: err}
+		}()
+	}
+	refused, ok := awaitSent(client, awaiting, n, results)
+	assert.True(ok)
+	for _, r := range refused {
+		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(r.err))
+	}
+	cancel()
+	// A seam cannot wait for a timer. The cancellation, the timer and the ack all wait to be read
+	time.Sleep(5 * client.networkRoundtrip)
+	client.seams.Resume(checkpointAwaitingResponses)
+	for range n - len(refused) {
+		r := <-results
+		assert.True(errors.Is(r.err, context.Canceled), "%v", r.err)
+		assert.Equal(server.ID(), r.fromID)
+	}
+}
+
+// TestConnector_BudgetRunsOutBeforeSend checks that a request whose time budget runs out while it is prepared is not
+// sent, but fails with a 408.
+func TestConnector_BudgetRunsOutBeforeSend(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	server := New("budget.runs.out.before.send.server")
+	server.Subscribe("Handle",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "handle"),
+		sub.Web(),
+	)
+	client := New("budget.runs.out.before.send.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+
+	delivered := server.seams.Visits(checkpointBeforeRequestCounted("Handle"))
+	client.seams.Break(checkpointReqRegistered)
+	defer client.seams.Resume(checkpointReqRegistered)
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.Request(ctx, pub.GET("https://budget.runs.out.before.send.server/handle"),
+			pub.Timeout(4*client.networkRoundtrip),
+		)
+		done <- err
+	}()
+	assert.True(client.seams.WaitTimeout(ctx, checkpointReqRegistered, 8*time.Second))
+	// A seam cannot wait for a timer. Past all but a round trip of the budget
+	time.Sleep(3*client.networkRoundtrip + client.networkRoundtrip/2)
+	client.seams.Resume(checkpointReqRegistered)
+	err := <-done
+	assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(delivered, server.seams.Visits(checkpointBeforeRequestCounted("Handle"))) // Not sent
+}
+
+// TestConnector_FragmentedRequestBudget checks that the handler of a request that arrives in fragments gets what remains
+// of the budget when the last fragment arrives, counted from the first, not the budget again.
+func TestConnector_FragmentedRequestBudget(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	budgets := make(chan time.Duration, 1)
+	server := New("fragmented.request.budget.server")
+	server.Subscribe("Upload",
+		func(w http.ResponseWriter, r *http.Request) error {
+			deadline, _ := r.Context().Deadline()
+			budgets <- time.Until(deadline)
+			return nil
+		},
+		sub.At("POST", "upload"),
+		sub.Web(),
+	)
+	client := New("fragmented.request.budget.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	client.maxFragmentSize = 1024
+	rtt := client.networkRoundtrip
+	budget := 40 * rtt
+
+	holdFragment := checkpointBeforeRequestCounted("Upload")
+	delivered := server.seams.Visits(holdFragment)
+	client.seams.Break(checkpointAwaitingResponses)
+	defer client.seams.Resume(checkpointAwaitingResponses)
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.Request(ctx, pub.POST("https://fragmented.request.budget.server/upload"),
+			pub.Body(strings.Repeat("x", 1500)),
+			pub.Timeout(budget),
+		)
+		done <- err
+	}()
+	assert.True(client.seams.WaitTimeout(ctx, checkpointAwaitingResponses, 8*time.Second))
+	// Hold the second fragment at the responder, once the first arrived
+	assert.True(awaitVisits(server, holdFragment, delivered+1))
+	server.seams.Break(holdFragment)
+	defer server.seams.Resume(holdFragment)
+	client.seams.Resume(checkpointAwaitingResponses)
+	assert.True(server.seams.WaitTimeout(ctx, holdFragment, 8*time.Second))
+	// A seam cannot wait for a timer. Less than the 8 round trips without a fragment that drop the transfer
+	time.Sleep(5 * rtt)
+	server.seams.Resume(holdFragment)
+	assert.NoError(<-done)
+	select {
+	case got := <-budgets:
+		assert.True(got <= budget-4*rtt, "the handler's context had %v left of a budget of %v", got, budget)
+	case <-time.After(8 * time.Second):
+		t.Fatal("the handler did not run")
+	}
+}
+
+// TestConnector_AckAfterBodyReleased checks that a multicast in fragments presumes absent a responder whose ack arrives
+// after the ack window closed and the body was released, rather than wait for its reply and report it.
+func TestConnector_AckAfterBodyReleased(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	release := make(chan struct{})
+	server := New("ack.after.body.released.server")
+	server.Subscribe("Big",
+		func(w http.ResponseWriter, r *http.Request) error {
+			<-release
+			return nil
+		},
+		sub.At("POST", "big"),
+		sub.Web(),
+		sub.NoQueue(),
+	)
+	client := New("ack.after.body.released.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	client.maxFragmentSize = 1024
+
+	closed := client.seams.Waiter(checkpointAckTimerFired)
+	t0 := time.Now()
+	ch := client.Publish(ctx, pub.POST("https://ack.after.body.released.server/big"),
+		pub.Body(strings.Repeat("x", 1500)),
+		pub.Timeout(4*time.Second),
+	)
+	select {
+	case <-closed:
+	case <-time.After(8 * time.Second):
+		close(release)
+		t.Fatal("the ack window did not close")
+	}
+	// The collector reads the inbox once it is done closing the ack window, which releases the body
+	for _, box := range client.reqs.Snapshot() {
+		ack := &http.Response{StatusCode: http.StatusContinue, Header: http.Header{}}
+		frame.Of(ack).SetOpCode(frame.OpCodeAck)
+		frame.Of(ack).SetFromID("id-late")
+		box.Push(ack)
+	}
+	close(release)
+	var fromIDs []string
+	for r := range ch {
+		res, err := r.Get()
+		assert.NoError(err)
+		fromIDs = append(fromIDs, frame.Of(res).FromID())
+	}
+	assert.Equal([]string{server.ID()}, fromIDs)
+	assert.True(time.Since(t0) < 2*time.Second, "the multicast took %v", time.Since(t0))
+}
+
+// TestConnector_FragmentsCancelled checks that a caller that is cancelled before it reads the ack of a responder does not
+// send it the rest of the body, so the handler never runs, and that one cancelled after it does sends the body whole.
+func TestConnector_FragmentsCancelled(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var calls atomic.Int32
+	ran := make(chan struct{}, 4)
+	server := New("fragments.cancelled.server")
+	server.Subscribe("Upload",
+		func(w http.ResponseWriter, r *http.Request) error {
+			calls.Add(1)
+			ran <- struct{}{}
+			return nil
+		},
+		sub.At("POST", "upload"),
+		sub.Web(),
+	)
+	client := New("fragments.cancelled.client")
+	err := server.Startup(ctx)
+	if assert.NoError(err) {
+		defer server.Shutdown(ctx)
+	}
+	err = client.Startup(ctx)
+	if assert.NoError(err) {
+		defer client.Shutdown(ctx)
+	}
+	client.maxFragmentSize = 1024
+	url := "https://fragments.cancelled.server/upload"
+
+	_, err = client.Request(ctx, pub.POST(url), pub.Body(strings.Repeat("x", 16<<10)))
+	assert.NoError(err)
+	assert.Equal(int32(1), calls.Load())
+	<-ran
+
+	t.Run("before_the_ack_is_read", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// The ack is often waiting with the cancellation, and a body of two fragments goes out before it is read
+		sent := client.seams.Visits(checkpointFragmentsDone)
+		delivered := server.seams.Visits(checkpointBeforeRequestCounted("Upload"))
+		awaiting := client.seams.Visits(checkpointAwaitingResponses)
+		const n = 100
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		client.seams.Break(checkpointAwaitingResponses)
+		defer client.seams.Resume(checkpointAwaitingResponses)
+		done := make(chan error, n)
+		for range n {
+			go func() {
+				_, err := client.Request(cancelCtx, pub.POST(url), pub.Body(strings.Repeat("x", 1500)))
+				done <- err
+			}()
+		}
+		assert.True(awaitVisits(client, checkpointAwaitingResponses, awaiting+n))
+		cancel()
+		client.seams.Resume(checkpointAwaitingResponses)
+		for range n {
+			assert.True(errors.Is(<-done, context.Canceled))
+		}
+		assert.True(awaitVisits(client, checkpointFragmentsDone, sent+n))
+		assert.Equal(delivered+n, server.seams.Visits(checkpointBeforeRequestCounted("Upload"))) // The first fragments only
+	})
+
+	t.Run("after_the_ack_is_read", func(t *testing.T) {
+		assert := testarossa.For(t)
+		holdFragment := checkpointBeforeRequestCounted("Upload")
+		delivered := server.seams.Visits(holdFragment)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		client.seams.Break(checkpointAwaitingResponses)
+		defer client.seams.Resume(checkpointAwaitingResponses)
+		done := make(chan error, 1)
+		go func() {
+			_, err := client.Request(cancelCtx, pub.POST(url), pub.Body(strings.Repeat("x", 16<<10)))
+			done <- err
+		}()
+		assert.True(client.seams.WaitTimeout(ctx, checkpointAwaitingResponses, 8*time.Second))
+		// Hold the second fragment at the responder, once the first arrived and its ack is read
+		assert.True(awaitVisits(server, holdFragment, delivered+1))
+		server.seams.Break(holdFragment)
+		defer server.seams.Resume(holdFragment)
+		client.seams.Resume(checkpointAwaitingResponses)
+		assert.True(server.seams.WaitTimeout(ctx, holdFragment, 8*time.Second))
+		cancel()
+		assert.True(errors.Is(<-done, context.Canceled))
+		server.seams.Resume(holdFragment)
+		select {
+		case <-ran:
+		case <-time.After(8 * time.Second):
+			t.Fatal("the rest of the body was not sent")
+		}
+	})
+	assert.Equal(int32(2), calls.Load())
+}
+
+// TestConnector_TimedOutFragments checks that a caller whose time budget runs out before it reads the ack of a responder
+// does not send it the rest of the body, so the handler never runs.
+func TestConnector_TimedOutFragments(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var calls atomic.Int32
+	server := New("timed.out.fragments.server")
+	server.Subscribe("Upload",
+		func(w http.ResponseWriter, r *http.Request) error {
+			calls.Add(1)
+			return nil
+		},
+		sub.At("POST", "upload"),
+		sub.Web(),
+	)
+	client := New("timed.out.fragments.client")
+	err := server.Startup(ctx)
+	if assert.NoError(err) {
+		defer server.Shutdown(ctx)
+	}
+	err = client.Startup(ctx)
+	if assert.NoError(err) {
+		defer client.Shutdown(ctx)
+	}
+	client.maxFragmentSize = 1024
+
+	url := "https://timed.out.fragments.server/upload"
+
+	t.Run("ack_read_after_the_time_budget", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// The acks wait with the timers that fired, and a body of two fragments goes out before the timer is read
+		sent := client.seams.Visits(checkpointFragmentsDone)
+		delivered := server.seams.Visits(checkpointBeforeRequestCounted("Upload"))
+		awaiting := client.seams.Visits(checkpointAwaitingResponses)
+		const n = 100
+		client.seams.Break(checkpointAwaitingResponses)
+		defer client.seams.Resume(checkpointAwaitingResponses)
+		done := make(chan error, n)
+		for range n {
+			go func() {
+				_, err := client.Request(ctx, pub.POST(url), pub.Body(strings.Repeat("x", 1500)),
+					pub.Timeout(4*client.networkRoundtrip),
+				)
+				done <- err
+			}()
+		}
+		refused, ok := awaitSent(client, awaiting, n, done)
+		assert.True(ok)
+		sentN := n - len(refused)
+		// A seam cannot wait for a timer. Past the time budget, but before the responder drops the transfer after 8
+		// round trips without a fragment
+		time.Sleep(5 * client.networkRoundtrip)
+		client.seams.Resume(checkpointAwaitingResponses)
+		for range sentN {
+			assert.Equal(http.StatusRequestTimeout, errors.StatusCode(<-done))
+		}
+		for _, err := range refused {
+			assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		}
+		assert.True(awaitVisits(client, checkpointFragmentsDone, sent+sentN))
+		assert.Equal(delivered+sentN, server.seams.Visits(checkpointBeforeRequestCounted("Upload"))) // The first fragments only
+	})
+
+	assert.Zero(calls.Load())
+}
+
+// TestConnector_LeftLoopLearnsResponders checks that a multicast whose caller left the loop with the first answer, and
+// returned, learns its responders, though the return cancels it before the others respond.
+func TestConnector_LeftLoopLearnsResponders(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	release := make(chan struct{})
+	var cons []*Connector
+	for i := range 2 {
+		con := New("left.loop.server")
+		con.Subscribe("Cast",
+			func(w http.ResponseWriter, r *http.Request) error {
+				if i == 1 {
+					<-release
+				}
+				return nil
+			},
+			sub.At("GET", "cast"),
+			sub.Web(),
+			sub.NoQueue(),
+		)
+		cons = append(cons, con)
+	}
+	client := New("left.loop.client")
+	for _, con := range append(cons, client) {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	defer close(release)
+	released := client.seams.Visits(checkpointBeforeRelease)
+	handlerCtx, cancel := context.WithCancel(ctx)
+	for r := range client.Publish(handlerCtx, pub.GET("https://left.loop.server/cast")) {
+		_, err := r.Get()
+		assert.NoError(err)
+		break
+	}
+	cancel()
+	assert.True(awaitVisits(client, checkpointBeforeRelease, released+1)) // The other responder has not responded
+	subject := SubjectOfRequest(client.plane, "443", client.hostname, "left.loop.server", "", "GET", "/cast")
+	responders, _ := client.knownResponders.Load(subject)
+	assert.Len(responders, 2)
+}
+
+// TestConnector_AnsweredUnicastSendsTheWholeBody checks that every replica that acked a unicast gets the whole body, though
+// the context of the caller is cancelled once the first of them responded.
+func TestConnector_AnsweredUnicastSendsTheWholeBody(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var mux sync.Mutex
+	sent := map[string]int{}
+	client := New("answered.unicast.client")
+	err := client.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	defer client.Shutdown(ctx)
+	client.maxFragmentSize = 1024
+	const fragments = 64
+
+	// Two replicas that ack, of which the first responds before it received the body. Neither is a real microservice, so that
+	// the order is certain
+	received := make(chan string, 2*fragments)
+	cancelled := make(chan struct{})
+	for _, id := range []string{"id-first", "id-second"} {
+		slot := SubjectOfRequest(client.plane, "443", client.hostname, "answered.unicast.server", id, "POST", "/upload")
+		unsub, err := client.transportConn.Subscribe(slot, func(msg *transport.Msg) {
+			mux.Lock()
+			sent[id]++
+			mux.Unlock()
+			if id == "id-second" {
+				<-cancelled // Holds the sender in process, so that the context is cancelled before the body is sent
+			}
+			received <- id
+		})
+		if assert.NoError(err) {
+			defer unsub.Unsubscribe()
+		}
+	}
+	first := SubjectOfRequest(client.plane, "443", client.hostname, "answered.unicast.server", "", "POST", "/upload")
+	unsub, err := client.transportConn.Subscribe(first, func(msg *transport.Msg) {
+		for _, box := range client.reqs.Snapshot() {
+			for _, reply := range []struct{ id, op string }{
+				{"id-first", frame.OpCodeAck}, {"id-second", frame.OpCodeAck}, {"id-first", frame.OpCodeResponse},
+			} {
+				res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}
+				frame.Of(res).SetOpCode(reply.op)
+				frame.Of(res).SetFromID(reply.id)
+				box.Push(res)
+			}
+		}
+	})
+	if assert.NoError(err) {
+		defer unsub.Unsubscribe()
+	}
+
+	handlerCtx, cancel := context.WithCancel(ctx)
+	_, err = client.Request(handlerCtx, pub.POST("https://answered.unicast.server/upload"), pub.Body(strings.Repeat("x", (fragments-1)<<10)))
+	cancel()
+	close(cancelled)
+	assert.NoError(err)
+	for range 2 * (fragments - 8) { // Short of all of them, as the headers take a part of a fragment
+		select {
+		case <-received:
+		case <-time.After(8 * time.Second):
+			mux.Lock()
+			t.Fatalf("the rest of the body was not sent: %v", sent)
+		}
+	}
+}
+
+// TestConnector_FiredEventInGo checks that an event fired in a goroutine launched with Go is delivered whole, though the
+// context of the handler that launched it ends right after.
+func TestConnector_FiredEventInGo(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	received := make(chan int, 1)
+	sink := New("fired.event.sink")
+	sink.Subscribe("OnEvent",
+		func(w http.ResponseWriter, r *http.Request) error {
+			body, err := io.ReadAll(r.Body)
+			received <- len(body)
+			return errors.Trace(err)
+		},
+		sub.At("POST", "https://fired.event.source:417/on-event"),
+		sub.Web(),
+	)
+	source := New("fired.event.source")
+	for _, con := range []*Connector{sink, source} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	source.maxFragmentSize = 1024
+
+	for _, size := range []int{16, 16 << 10} { // In one message, and in fragments
+		for range 10 {
+			handlerCtx, cancel := context.WithCancel(ctx)
+			err := source.Go(handlerCtx, func(ctx context.Context) (err error) {
+				source.Publish(ctx, pub.POST("https://fired.event.source:417/on-event"), pub.Body(strings.Repeat("x", size)))
+				return nil
+			})
+			assert.NoError(err)
+			cancel()
+			select {
+			case n := <-received:
+				assert.Equal(size, n)
+			case <-time.After(8 * time.Second):
+				t.Fatalf("an event of %d bytes was not delivered", size)
+			}
+		}
+	}
+}
+
+// TestConnector_ShutdownEndsWaitingHandler checks that a handler that waits on another microservice returns when the
+// shutdown cancels it, before OnShutdown, and that its caller hears of it.
+func TestConnector_ShutdownEndsWaitingHandler(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	downstream := New("waiting.handler.downstream")
+	downstream.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			close(entered)
+			<-release
+			return nil
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+	)
+	var returned, returnedBeforeOnShutdown atomic.Bool
+	midstream := New("waiting.handler.midstream")
+	midstream.Subscribe("Wait",
+		func(w http.ResponseWriter, r *http.Request) error {
+			defer returned.Store(true)
+			_, err := midstream.GET(r.Context(), "https://waiting.handler.downstream/slow")
+			return errors.Trace(err)
+		},
+		sub.At("GET", "wait"),
+		sub.Web(),
+	)
+	midstream.SetOnShutdown(func(ctx context.Context) error {
+		returnedBeforeOnShutdown.Store(returned.Load())
+		return nil
+	})
+	client := New("waiting.handler.client")
+	for _, con := range []*Connector{downstream, midstream, client} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+	}
+	defer downstream.Shutdown(ctx)
+	defer client.Shutdown(ctx)
+	defer close(release)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.GET(ctx, "https://waiting.handler.midstream/wait")
+		done <- err
+	}()
+	<-entered
+	shutdownCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	err := midstream.Shutdown(shutdownCtx)
+	assert.NoError(err)
+	assert.True(returnedBeforeOnShutdown.Load())
+	select {
+	case err = <-done:
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+	case <-time.After(8 * time.Second):
+		t.Fatal("the caller did not hear of the shutdown")
 	}
 }
