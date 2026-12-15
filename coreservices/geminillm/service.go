@@ -141,6 +141,19 @@ func (svc *Service) rateLimitWait(model string) time.Duration {
 	return wait
 }
 
+// maxRetryAfter caps the wait that a rate-limited response can ask for.
+const maxRetryAfter = 24 * time.Hour
+
+// geminiRetryWait reads the retryDelay of a RetryInfo as a wait of at most 24 hours, with a second added for its
+// truncation to whole seconds.
+func geminiRetryWait(retryDelay string) (wait time.Duration, ok bool) {
+	d, err := time.ParseDuration(retryDelay)
+	if err != nil {
+		return 0, false
+	}
+	return min(max(d, 0), maxRetryAfter-time.Second) + time.Second, true
+}
+
 // blockModel records that model is rate-limited for the next d, so subsequent calls are preempted until it clears.
 func (svc *Service) blockModel(model string, d time.Duration) {
 	svc.rateMu.Lock()
@@ -553,8 +566,8 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		perDay := strings.Contains(quotaID, "PerDay")
 		if httpResp.StatusCode == http.StatusTooManyRequests && retryDelay != "" && !poison && !perDay {
 			retryAfter := retryDelay
-			if d, parseErr := time.ParseDuration(retryDelay); parseErr == nil {
-				wait := d + time.Second // 1s margin for retryDelay's truncation
+			wait, ok := geminiRetryWait(retryDelay)
+			if ok {
 				retryAfter = wait.String()
 				svc.blockModel(model, wait)
 			}

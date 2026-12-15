@@ -375,34 +375,17 @@ func (s *countStartupService) Startup(ctx context.Context) error {
 func TestApplication_RunStartupDeadline(t *testing.T) {
 	// No parallel: overrides environment variables
 	assert := testarossa.For(t)
-	env.Push("MICROBUS_PLANE", utils.RandomIdentifier(12))
-	defer env.Pop("MICROBUS_PLANE")
-	env.Push("MICROBUS_DEPLOYMENT", connector.TESTING)
-	defer env.Pop("MICROBUS_DEPLOYMENT")
 
-	// startupRemaining runs an app and returns the time that its OnStartup is given, or 0 if it has no deadline
+	// startupRemaining returns the time that Run gives its startup, or 0 if it has no deadline
 	startupRemaining := func(budget string) (remaining time.Duration) {
 		env.Push("MICROBUS_STARTUP_TIME_BUDGET", budget)
 		defer env.Pop("MICROBUS_STARTUP_TIME_BUDGET")
-		app := New()
-		con := connector.New("run.startup.deadline.application")
-		con.SetOnStartup(func(ctx context.Context) error {
-			deadline, ok := ctx.Deadline()
-			if ok {
-				remaining = time.Until(deadline)
-			}
-			return nil
-		})
-		app.Add(con)
-		done := make(chan error, 1)
-		go func() {
-			done <- app.Run()
-		}()
-		for !con.IsStarted() && len(done) == 0 {
-			time.Sleep(time.Millisecond)
+		ctx, cancel := startupContext()
+		defer cancel()
+		deadline, ok := ctx.Deadline()
+		if ok {
+			remaining = time.Until(deadline)
 		}
-		app.Interrupt()
-		assert.NoError(<-done)
 		return remaining
 	}
 

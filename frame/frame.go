@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -238,7 +239,7 @@ func (f Frame) CallDepth() int {
 		return 0
 	}
 	depth, err := strconv.Atoi(v)
-	if err != nil {
+	if err != nil || depth < 0 {
 		return 0
 	}
 	return depth
@@ -256,20 +257,22 @@ func (f Frame) SetCallDepth(depth int) {
 // TimeBudget is the duration budgeted for the request to complete.
 // A value of 0 indicates no time budget.
 //
-// The wire format is a Go duration string (e.g. "5ms", "1h30m"). A bare integer is
-// also accepted and interpreted as a count of milliseconds, for backward compatibility
-// with frames serialized by older versions of the framework.
+// The wire format is a whole number of milliseconds. A Go duration string (e.g. "5ms", "1h30m") is accepted too, as
+// frames serialized by earlier versions of the framework carry one.
 func (f Frame) TimeBudget() time.Duration {
 	v := f.h.Get(HeaderTimeBudget)
 	if v == "" {
 		return 0
 	}
-	if ms, err := strconv.Atoi(v); err == nil {
-		// Legacy wire format: bare integer = milliseconds.
-		if ms < 0 {
+	ms, err := strconv.ParseInt(v, 10, 64)
+	if err == nil {
+		if ms <= 0 {
 			return 0
 		}
-		return time.Millisecond * time.Duration(ms)
+		if ms > math.MaxInt64/int64(time.Millisecond) {
+			return time.Duration(math.MaxInt64)
+		}
+		return time.Duration(ms) * time.Millisecond
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d < 0 {
@@ -281,15 +284,15 @@ func (f Frame) TimeBudget() time.Duration {
 // SetTimeBudget budgets a duration for the request to complete.
 // A value of 0 indicates no time budget.
 //
-// The duration is serialized via [time.Duration.String]. A budget of zero or negative
-// removes the header. See [Frame.TimeBudget] for the wire format and backward-compatibility
-// notes.
+// The duration is serialized as a whole number of milliseconds, rounded down, and a budget under a millisecond as 1. A
+// budget of zero or negative removes the header.
 func (f Frame) SetTimeBudget(budget time.Duration) {
 	if budget <= 0 {
 		f.h.Del(HeaderTimeBudget)
 		return
 	}
-	f.Set(HeaderTimeBudget, budget.String())
+	ms := max(budget.Milliseconds(), 1) // Rounded down to 0, a budget would read as none
+	f.Set(HeaderTimeBudget, strconv.FormatInt(ms, 10))
 }
 
 // Queue indicates the queue of the subscription that handled the request.

@@ -275,38 +275,6 @@ func BenchmarkConnector_EchoSerial(b *testing.B) {
 	ctx := context.Background()
 	assert := testarossa.For(b)
 
-	// Create the microservice
-	alpha := New("alpha.echo.serial.connector")
-	var echoCount atomic.Int32
-	var errCount atomic.Int32
-	alpha.Subscribe("Echo",
-		func(w http.ResponseWriter, r *http.Request) error {
-			echoCount.Add(1)
-			sz := 32 << 10
-			if r.ContentLength > 0 {
-				sz = int(r.ContentLength)
-			}
-			block := mem.Alloc(sz)
-			for {
-				n, err := io.ReadFull(r.Body, (*block)[:sz])
-				if n == 0 || err == io.EOF {
-					break
-				}
-				if err != nil {
-					errCount.Add(1)
-				}
-				w.Write((*block)[:n])
-			}
-			mem.Free(block)
-			r.Body.Close()
-			return nil
-		},
-		sub.At("POST", "echo"),
-		sub.Web(),
-	)
-
-	beta := New("beta.echo.serial.connector")
-
 	for _, sc := range []int{1, 0} {
 		env.Push("MICROBUS_SHORT_CIRCUIT", strconv.Itoa(sc))
 		defer env.Pop("MICROBUS_SHORT_CIRCUIT")
@@ -314,6 +282,39 @@ func BenchmarkConnector_EchoSerial(b *testing.B) {
 		if sc == 0 {
 			scDesc = "NATS"
 		}
+
+		// Create the microservices anew for each transport, since a connector starts up once
+		alpha := New("alpha.echo.serial.connector")
+		var echoCount atomic.Int32
+		var errCount atomic.Int32
+		alpha.Subscribe("Echo",
+			func(w http.ResponseWriter, r *http.Request) error {
+				echoCount.Add(1)
+				sz := 32 << 10
+				if r.ContentLength > 0 {
+					sz = int(r.ContentLength)
+				}
+				block := mem.Alloc(sz)
+				for {
+					n, err := io.ReadFull(r.Body, (*block)[:sz])
+					if n == 0 || err == io.EOF {
+						break
+					}
+					if err != nil {
+						errCount.Add(1)
+					}
+					w.Write((*block)[:n])
+				}
+				mem.Free(block)
+				r.Body.Close()
+				return nil
+			},
+			sub.At("POST", "echo"),
+			sub.Web(),
+		)
+
+		beta := New("beta.echo.serial.connector")
+
 		b.Run(scDesc, func(b *testing.B) {
 			// Startup the microservice
 			err := alpha.Startup(ctx)
@@ -1027,7 +1028,7 @@ func TestConnector_TimeoutDrawdown(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 	con.networkRoundtrip = 100 * time.Millisecond
-	budget := con.networkRoundtrip * 8
+	budget := con.timeBudgetMargin() * 8 // Each hop takes the margin
 
 	budgetedCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
@@ -1040,6 +1041,48 @@ func TestConnector_TimeoutDrawdown(t *testing.T) {
 	assert.Equal("time_budget", errors.FaultCode(err))
 	d := int(depth.Load())
 	assert.True(d >= 7 && d <= 8, "%d", d)
+}
+
+func TestConnector_TimeoutReachesCaller(t *testing.T) {
+	// No parallel - Time sensitive
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	con := New("timeout.reaches.caller.connector")
+	var calls atomic.Int32
+	con.Subscribe("Slow",
+		func(w http.ResponseWriter, r *http.Request) error {
+			calls.Add(1)
+			<-r.Context().Done()
+			time.Sleep(15 * time.Millisecond) // A handler that takes a while to return once its budget ran out
+			return r.Context().Err()
+		},
+		sub.At("GET", "slow"),
+		sub.Web(),
+	)
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	// The handler's 408 reaches the caller before the caller times out on its own
+	budgetedCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	_, err = con.Request(budgetedCtx, pub.GET("https://timeout.reaches.caller.connector/slow"))
+	assert.Error(err)
+	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(1, errors.Hop(err))
+
+	// A budget that is the margin, once rounded down to whole milliseconds, is refused before it is sent
+	calls.Store(0)
+	budgetedCtx, cancel = context.WithTimeout(ctx, con.timeBudgetMargin()+time.Millisecond/2)
+	defer cancel()
+	_, err = con.Request(budgetedCtx, pub.GET("https://timeout.reaches.caller.connector/slow"))
+	assert.Error(err)
+	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
+	assert.Equal("time_budget", errors.FaultCode(err))
+	assert.Equal(0, errors.Hop(err))
+	assert.Zero(calls.Load())
 }
 
 func TestConnector_TimeoutContext(t *testing.T) {

@@ -48,7 +48,14 @@ This is the framework's "the actor header is for JWTs only" boundary - anything 
 
 ### `Microbus-Time-Budget` wire format
 
-**`Microbus-Time-Budget`** is stored as a Go duration string (`budget.String()`, e.g. `"5ms"`, `"1h30m"`), parsed via `time.ParseDuration` on read. The accessor still accepts a bare integer for backward compatibility - older frames serialized as a millisecond count round-trip cleanly. Sub-millisecond `SetTimeBudget(0)` (or any non-positive duration) deletes the header. Each hop reads the budget, subtracts elapsed network time, and writes a fresh `String()` form; the parse cost per hop is negligible compared to the cost of the actual network round-trip the budget is gating.
+`Microbus-Time-Budget` is a whole number of milliseconds, rounded down: a finer budget means nothing over the network.
+A budget of zero or less deletes the header, which the receiver reads as no budget and replaces with its default of 20
+seconds, so a positive budget under a millisecond is written as 1, never rounded down to 0. The connector refuses to
+send a request with no more than its time budget margin left, so none goes out in practice.
+
+The reader accepts a Go duration string too (`"5ms"`, `"1h30m"`), as releases before v1.52 write it, so that replicas on
+either side of the change work together during a deployment. It tries the integer first, since `strconv.ParseInt`
+allocates when it fails.
 
 ### `Fragment()` returns `(1, 1)` on any parse failure
 

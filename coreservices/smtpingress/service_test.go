@@ -974,6 +974,8 @@ func TestSMTPIngress_TimeBudget(t *testing.T) { // MARKER: TimeBudget
 
 	// The sink works on a message until its time budget runs out
 	var sinkBudget atomic.Int64
+	sinkOutOfTime := make(chan struct{})
+	ranOutOfTime := sync.OnceFunc(func() { close(sinkOutOfTime) })
 	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
 		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
 			if email.Headers.Subject != "Slow" {
@@ -982,6 +984,7 @@ func TestSMTPIngress_TimeBudget(t *testing.T) { // MARKER: TimeBudget
 			start := time.Now()
 			<-ctx.Done()
 			sinkBudget.Store(int64(time.Since(start)))
+			ranOutOfTime()
 			return ctx.Err()
 		},
 	)
@@ -989,14 +992,16 @@ func TestSMTPIngress_TimeBudget(t *testing.T) { // MARKER: TimeBudget
 		defer unsub()
 	}
 
-	// The sender is told to try again later
-	start := time.Now()
+	// The sender is told to try again later, once the sink's time budget ran out
 	err = sendMail(port, "Slow")
 	if assert.Error(err) {
 		assert.Contains(err.Error(), "451")
 	}
-	assert.True(time.Since(start) >= 900*time.Millisecond, time.Since(start))
-	assert.True(time.Since(start) < 8*time.Second, time.Since(start))
+	select {
+	case <-sinkOutOfTime:
+	default:
+		t.Error("the sender was answered before the sink's time budget ran out")
+	}
 	assert.True(sinkBudget.Load() <= int64(time.Second), time.Duration(sinkBudget.Load()))
 
 	// The next message is not affected

@@ -44,17 +44,27 @@ var (
 	_ claudellmapi.Client
 )
 
-// parseRetryAfterSeconds converts an HTTP Retry-After delta-seconds header into a duration string (e.g. "5s"),
-// or "" when the header is absent or not a non-negative integer.
-func parseRetryAfterSeconds(h string) string {
-	if h == "" {
-		return ""
+// maxRetryAfter caps the wait that a Retry-After header can ask for.
+const maxRetryAfter = 24 * time.Hour
+
+// retryAfterSeconds reads a Retry-After header, a whole number of seconds or an HTTP date, as a wait of at most 24
+// hours. A date in the past is a wait of 0.
+func retryAfterSeconds(v string) (wait time.Duration, ok bool) {
+	if v == "" {
+		return 0, false
 	}
-	n, err := strconv.Atoi(h)
-	if err != nil || n < 0 {
-		return ""
+	secs, err := strconv.ParseInt(v, 10, 64)
+	if err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		return time.Duration(min(secs, int64(maxRetryAfter/time.Second))) * time.Second, true
 	}
-	return (time.Duration(n) * time.Second).String()
+	date, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	return min(max(time.Until(date), 0), maxRetryAfter), true
 }
 
 // errorDetailAttrs returns the raw upstream response as error attributes for caller introspection: the full headers
@@ -517,11 +527,10 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		}
 		props := []any{httpResp.StatusCode}
 		// retryAfter is the retry signal to ChatLoop; Anthropic sends Retry-After only on retryable errors.
-		if ra := parseRetryAfterSeconds(httpResp.Header.Get("Retry-After")); ra != "" {
-			props = append(props, "retryAfter", ra)
-			if d, perr := time.ParseDuration(ra); perr == nil {
-				svc.blockModel(model, d)
-			}
+		wait, ok := retryAfterSeconds(httpResp.Header.Get("Retry-After"))
+		if ok {
+			props = append(props, "retryAfter", wait.String())
+			svc.blockModel(model, wait)
 		}
 		props = append(props, errorDetailAttrs(httpResp.Header, respBody)...)
 		return nil, "", llmapi.Usage{}, errors.New(message, props...)

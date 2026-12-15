@@ -120,6 +120,11 @@ cases it wants retried** (429 `rate_limit_error`, 529 `overloaded_error`), and o
 keying `retryAfter` off that header needs no per-type allow-list and naturally classifies the permanent cases
 (billing `402`, oversized `413`, context-window `400`, auth `401/403`) as non-retryable.
 
+The header is read as a whole number of seconds or an HTTP date, as the standard defines it, and the wait is capped at
+24 hours. It comes from
+outside the application, and the preemption gate refuses every call to the model for as long as it says: uncapped, a
+value of a billion seconds would stop the model on the replica until it restarted.
+
 ### Example: oversized request (live capture)
 
 Sending a prompt larger than the model's 200k-token context window. A clean permanent `400` with no `Retry-After`, so

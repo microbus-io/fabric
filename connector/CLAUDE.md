@@ -273,16 +273,23 @@ beyond `[0-9a-zA-Z]*`.
 
 ### Time budget is a duration, depth is a counter
 
-Time budget propagates as a duration header (decremented per hop by `networkRoundtrip`), not a deadline timestamp -
-clocks across replicas are not assumed to be synchronized. A request whose remaining budget falls below one network
-round-trip errors out as `408 Request Timeout` rather than being dispatched.
+Time budget propagates as a duration header (decremented per hop by the margin, `timeBudgetMargin`), not a deadline
+timestamp - clocks across replicas are not assumed to be synchronized. A request whose remaining budget is no more than
+the margin errors out as `408 Request Timeout` rather than being dispatched.
+
+The context of a handler ends a margin before its caller's budget, so that its `408` reaches the caller before the
+caller times out on its own, and the error says that the budget ran out further down (hop 1 or more) rather than that
+no reply came (hop 0). In that margin the request travels, the handler returns once its context is done, and its reply
+travels back. `networkRoundtrip` covers the travel, and over NATS it is padded already. `replySlack`, 20 ms, covers the
+handler's return and its reply, which take time of their own, more than the 10 ms of an in-process round trip leaves
+under load. The margin is taken once per hop, so a deep call chain gives up that much of its budget at each.
 
 That 408 is delivered to the caller as an `OpCodeError` response, not signalled by a bare early `return` from
 `handleRequest`. `onRequest` acks before it spawns the handler goroutine, so once acked the caller is past the
 ack-timeout fast-fail and is waiting for a real response; a subscriber that rejected the request but sent nothing back
 would strand the caller until its own `pub.Timeout`. This bites hardest when the budget is shortened below a round-trip
 by the subscription's own `sub.TimeBudget` rather than by caller drawdown: the caller's `pub.Timeout` is generous, the
-caller-side `time.Until(deadline) <= networkRoundtrip` check in `Publish` therefore does not fire, and only the
+caller-side check of the margin in `Publish` therefore does not fire, and only the
 subscriber knows the declared budget is too small - so the subscriber must be the one to report it. The budget rejection
 feeds `handlerErr` and falls through the shared error-response path (skipping the handler) instead of returning early.
 
@@ -295,9 +302,9 @@ than through the handler path as the 408 above does, admits no fragment transfer
 full only to be refused once per fragment. It also runs no handler, starts no span and records no request metrics, so a
 sender cannot create a series per method.
 
-On the caller's side, `Publish` checks the remaining budget against one round trip before it applies the options, which
+On the caller's side, `Publish` checks the remaining budget against the margin before it applies the options, which
 read the body. `makeRequest` measures the deadline when it takes the budget, and checks right before it sends the first
-fragment that the caller is not cancelled and that more than a round trip remains, which the first fragment then
+fragment that the caller is not cancelled and that more than the margin remains, which the first fragment then
 carries. It does so for every send, the locality-aware retry included, whose first attempt has spent part of the budget.
 Fragmenting the body and registering the inbox take time, and a budget that runs out meanwhile would otherwise go out
 stale, or, when it runs out as it is taken, as no budget at all, which the receiver replaces with the default. Both
@@ -1039,6 +1046,9 @@ terminal handler (colorful in LOCAL, text in TESTING, JSON in LAB/PROD) and, whe
 `MICROBUS_LOG_DEBUG` gate lives in `Enabled`, so a gated debug record is never counted or exported. The trace id is a
 `trace` attribute only on the console leg (the OTLP leg gets native `TraceId`/`SpanId` from the bridge). Span-event
 mirroring runs alongside OTLP logs outside PROD only.
+
+The gate drops a record only after its arguments are built, so wrap a debug log on a path that every request takes in
+`if c.logDebug`.
 
 On shutdown the final "Shutdown" log is recorded while the meter and tracer are still live (it feeds both a counter and
 a span event), then providers tear down in reverse of init order: logs, traces, metrics. Tearing the meter or tracer

@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,6 +93,8 @@ func TestFrame_GetSet(t *testing.T) {
 	assert.Equal(123, f.CallDepth())
 	f.SetCallDepth(0)
 	assert.Zero(f.CallDepth())
+	f.h.Set(HeaderCallDepth, "-1000")
+	assert.Zero(f.CallDepth())
 
 	assert.Equal("", f.FromHost())
 	f.SetFromHost("www.example.com")
@@ -120,18 +123,34 @@ func TestFrame_GetSet(t *testing.T) {
 	budget := f.TimeBudget()
 	assert.Equal(time.Duration(0), budget)
 	f.SetTimeBudget(123 * time.Second)
-	assert.Equal("2m3s", f.h.Get(HeaderTimeBudget)) // wire format is duration string
+	assert.Equal("123000", f.h.Get(HeaderTimeBudget)) // A whole number of milliseconds
 	budget = f.TimeBudget()
 	assert.Equal(123*time.Second, budget)
-	f.SetTimeBudget(5 * time.Millisecond)
-	assert.Equal("5ms", f.h.Get(HeaderTimeBudget))
+	f.SetTimeBudget(5*time.Millisecond + 900*time.Microsecond) // Rounded down
+	assert.Equal("5", f.h.Get(HeaderTimeBudget))
 	assert.Equal(5*time.Millisecond, f.TimeBudget())
+	f.SetTimeBudget(time.Microsecond) // Under a millisecond, but not none
+	assert.Equal("1", f.h.Get(HeaderTimeBudget))
+	assert.Equal(time.Millisecond, f.TimeBudget())
 	f.SetTimeBudget(0)
 	budget = f.TimeBudget()
 	assert.Equal(time.Duration(0), budget)
-	// Legacy wire format: bare integer interpreted as milliseconds.
-	f.h.Set(HeaderTimeBudget, "12345")
-	assert.Equal(12345*time.Millisecond, f.TimeBudget())
+	f.SetTimeBudget(-time.Second)
+	assert.Equal("", f.h.Get(HeaderTimeBudget))
+	// A duration string, as earlier versions send
+	f.h.Set(HeaderTimeBudget, "2m3s")
+	assert.Equal(123*time.Second, f.TimeBudget())
+	// A budget past what a 32-bit int holds, and one past what a duration holds
+	f.SetTimeBudget(30 * 24 * time.Hour)
+	assert.Equal("2592000000", f.h.Get(HeaderTimeBudget))
+	assert.Equal(30*24*time.Hour, f.TimeBudget())
+	f.h.Set(HeaderTimeBudget, "9223372036854775807")
+	assert.Equal(time.Duration(math.MaxInt64), f.TimeBudget())
+	// No budget
+	f.h.Set(HeaderTimeBudget, "-5")
+	assert.Zero(f.TimeBudget())
+	f.h.Set(HeaderTimeBudget, "2.5") // A fraction is not a whole number of milliseconds, nor a duration
+	assert.Zero(f.TimeBudget())
 	// Garbage values yield 0, no panic.
 	f.h.Set(HeaderTimeBudget, "garbage")
 	assert.Equal(time.Duration(0), f.TimeBudget())

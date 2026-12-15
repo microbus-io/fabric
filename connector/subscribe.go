@@ -381,6 +381,17 @@ func (c *Connector) Unsubscribe(name string) error {
 	return errors.Trace(err)
 }
 
+// replySlack is the time that a handler takes to return and send its reply once its context is done, beyond the network
+// round trip of the request and the reply.
+const replySlack = 20 * time.Millisecond
+
+// timeBudgetMargin returns how much earlier than its caller's time budget the context of a handler ends, so that its
+// reply, a 408 when the budget runs out, reaches the caller before the caller times out on its own. A request with no
+// more than the margin left is refused rather than sent or handled.
+func (c *Connector) timeBudgetMargin() time.Duration {
+	return c.networkRoundtrip + replySlack
+}
+
 // inboundTimeBudget returns the time budget that an incoming request carries, or the default if it carries none, capped
 // at the maximum.
 func (c *Connector) inboundTimeBudget(r *http.Request) time.Duration {
@@ -793,11 +804,13 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activ
 	msgID := frame.Of(httpReq).MessageID()
 	queue := s.Queue
 
-	c.LogDebug(c.Lifetime(), "Handling",
-		"msg", msgID,
-		"url", s.Canonical(),
-		"method", s.Method,
-	)
+	if c.logDebug { // Its arguments allocate
+		c.LogDebug(c.Lifetime(), "Handling",
+			"msg", msgID,
+			"url", s.Canonical(),
+			"method", s.Method,
+		)
+	}
 
 	// Handler error captures the first error in the pipeline that is returned to the caller
 	var handlerErr error
@@ -822,7 +835,7 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activ
 	frame.Of(httpReq).SetTimeBudget(budget)
 
 	// Fail fast if the budget is too small
-	if handlerErr == nil && budget <= c.networkRoundtrip {
+	if handlerErr == nil && budget <= c.timeBudgetMargin() {
 		handlerErr = errors.New("timeout", http.StatusRequestTimeout, "[time_budget]")
 	}
 
@@ -840,9 +853,9 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activ
 		)
 	}
 
-	// Prepare the context with a timeout set to the time budget reduced by a network hop
+	// Prepare the context with a timeout set to the time budget reduced by the margin
 	ctx = frame.ContextWithClonedFrameOf(ctx, httpReq.Header)
-	ctx, cancel := context.WithTimeout(ctx, budget-c.networkRoundtrip)
+	ctx, cancel := context.WithTimeout(ctx, budget-c.timeBudgetMargin())
 	if s.Manual {
 		defer context.AfterFunc(s.Stopped, cancel)()
 	}

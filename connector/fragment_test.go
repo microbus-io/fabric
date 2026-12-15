@@ -228,20 +228,6 @@ func BenchmarkConnector_Frag(b *testing.B) {
 	ctx := context.Background()
 	assert := testarossa.For(b)
 
-	// Create the microservice
-	alpha := New("alpha.frag.benchmark.connector")
-	alpha.Subscribe("Big",
-		func(w http.ResponseWriter, r *http.Request) error {
-			body, err := io.ReadAll(r.Body)
-			assert.NoError(err)
-			w.Write(body)
-			return nil
-		},
-		sub.At("POST", "big"),
-		sub.Web(),
-	)
-	beta := New("beta.frag.benchmark.connector")
-
 	for _, sc := range []int{1, 0} {
 		env.Push("MICROBUS_SHORT_CIRCUIT", strconv.Itoa(sc))
 		defer env.Pop("MICROBUS_SHORT_CIRCUIT")
@@ -249,6 +235,20 @@ func BenchmarkConnector_Frag(b *testing.B) {
 		if sc == 0 {
 			scDesc = "NATS"
 		}
+
+		// Create the microservices anew for each transport, since a connector starts up once
+		alpha := New("alpha.frag.benchmark.connector")
+		alpha.Subscribe("Big",
+			func(w http.ResponseWriter, r *http.Request) error {
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(err)
+				w.Write(body)
+				return nil
+			},
+			sub.At("POST", "big"),
+			sub.Web(),
+		)
+		beta := New("beta.frag.benchmark.connector")
 
 		// Startup the microservice
 		err := alpha.Startup(ctx)

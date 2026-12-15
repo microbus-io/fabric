@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -39,19 +40,67 @@ import (
 // openaiTPMRE extracts the "Limit N, Requested M" pair OpenAI reports on a token-rate error.
 var openaiTPMRE = regexp.MustCompile(`Limit (\d+), Requested (\d+)`)
 
-// openaiResetWait returns the longest positive X-Ratelimit-Reset-* duration (tokens or requests) as a duration
-// string, or "" when neither is a positive duration. It is the wait a genuine throttle should observe.
-func openaiResetWait(h http.Header) string {
+// maxRetryAfter caps the wait that the headers of a 429 can ask for.
+const maxRetryAfter = 24 * time.Hour
+
+// openaiRetryAfter returns the wait a genuine throttle should observe, at most 24 hours, as a duration string, or ""
+// when no header gives one. It prefers an explicit retry-after-ms, then Retry-After (seconds, or an HTTP date), then the
+// longest positive X-Ratelimit-Reset-* duration (tokens or requests).
+func openaiRetryAfter(h http.Header) string {
+	wait, ok := retryAfterMillis(h.Get("retry-after-ms"))
+	if !ok {
+		wait, ok = retryAfterSeconds(h.Get("retry-after"))
+	}
+	if ok {
+		return wait.String()
+	}
 	best := time.Duration(0)
 	for _, k := range []string{"X-Ratelimit-Reset-Tokens", "X-Ratelimit-Reset-Requests"} {
-		if d, err := time.ParseDuration(h.Get(k)); err == nil && d > best {
+		d, err := time.ParseDuration(h.Get(k))
+		if err == nil && d > best {
 			best = d
 		}
 	}
 	if best <= 0 {
 		return ""
 	}
-	return best.String()
+	return min(best, maxRetryAfter).String()
+}
+
+// retryAfterMillis reads a retry-after-ms header, a number of milliseconds rounded up to a whole one, as a wait of at
+// most 24 hours.
+func retryAfterMillis(v string) (wait time.Duration, ok bool) {
+	if v == "" {
+		return 0, false
+	}
+	ms, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(ms) || math.IsInf(ms, 0) || ms < 0 {
+		return 0, false
+	}
+	if ms >= float64(maxRetryAfter/time.Millisecond) {
+		return maxRetryAfter, true
+	}
+	return time.Duration(math.Ceil(ms)) * time.Millisecond, true
+}
+
+// retryAfterSeconds reads a Retry-After header, a whole number of seconds or an HTTP date, as a wait of at most 24
+// hours. A date in the past is a wait of 0.
+func retryAfterSeconds(v string) (wait time.Duration, ok bool) {
+	if v == "" {
+		return 0, false
+	}
+	secs, err := strconv.ParseInt(v, 10, 64)
+	if err == nil {
+		if secs < 0 {
+			return 0, false
+		}
+		return time.Duration(min(secs, int64(maxRetryAfter/time.Second))) * time.Second, true
+	}
+	date, err := http.ParseTime(v)
+	if err != nil {
+		return 0, false
+	}
+	return min(max(time.Until(date), 0), maxRetryAfter), true
 }
 
 // errorDetailAttrs returns the raw upstream response as error attributes for caller introspection: the full headers
@@ -357,7 +406,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				poison = requested > limit
 			}
 			if !poison {
-				ra := openaiResetWait(httpResp.Header)
+				ra := openaiRetryAfter(httpResp.Header)
 				if ra == "" {
 					ra = "60s"
 				}

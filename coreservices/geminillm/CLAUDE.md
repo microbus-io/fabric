@@ -151,7 +151,8 @@ difference is whether `retryAfter` is present, and that verdict is ours, not Goo
 `1.466…s` reported as `1s`. Following the structured value as-is therefore retries up to ~1s early and risks
 immediately re-tripping the same 429. The provider parses `retryDelay` and adds a 1s margin before storing it as
 `retryAfter`. The structured field is used (not the precise prose value) because it is stable; the prose format is
-not a contract. The 1s margin is the cheap, robust correction for its truncation.
+not a contract. The 1s margin is the cheap, robust correction for its truncation. The wait is capped at 24 hours, since
+the preemption gate refuses every call to the model for as long as it says.
 
 ### Example A: single oversized request (poison, no retryAfter)
 

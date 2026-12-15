@@ -92,7 +92,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
 	// Check if there's enough time budget before reading the body
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.networkRoundtrip {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= c.timeBudgetMargin() {
 		err := errors.New(
 			"timeout",
 			http.StatusRequestTimeout,
@@ -341,11 +341,13 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 
 	frame.Of(httpReq).SetMessageID(msgID)
 
-	c.LogDebug(ctx, "Request",
-		"msg", msgID,
-		"url", req.Canonical(),
-		"method", req.Method,
-	)
+	if c.logDebug { // Its arguments allocate
+		c.LogDebug(ctx, "Request",
+			"msg", msgID,
+			"url", req.Canonical(),
+			"method", req.Method,
+		)
+	}
 
 	var respondersHostKey string
 	var respondersGen knownRespondersGen
@@ -370,17 +372,19 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		// Known responders optimization
 		expectedResponders, _ = c.knownResponders.Load(subject, lru.Bump(true))
 		if len(expectedResponders) > 0 {
-			c.LogDebug(ctx, "Expecting responders",
-				"msg", msgID,
-				"subject", subject,
-				"responders", enumResponders(expectedResponders),
-			)
+			if c.logDebug {
+				c.LogDebug(ctx, "Expecting responders",
+					"msg", msgID,
+					"subject", subject,
+					"responders", enumResponders(expectedResponders),
+				)
+			}
 			c.cachedMulticasts.Store(msgID, cachedMulticast{subject: subject, hostKey: respondersHostKey})
 		}
 	}
 
-	// The request is sent only while its caller waits and more than a round trip remains of its budget, which may have
-	// run out while the request was prepared, or before a locality retry. The first fragment carries what remains of it
+	// The request is sent only while its caller waits and more than the margin remains of its budget, which may have run
+	// out while the request was prepared, or before a locality retry. The first fragment carries what remains of it
 	if ctx.Err() == context.Canceled {
 		releaseInbox()
 		err = errors.New(
@@ -390,8 +394,8 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
 	}
-	remaining := time.Until(timeoutAt)
-	if remaining <= c.networkRoundtrip {
+	remaining := time.Until(timeoutAt).Truncate(time.Millisecond) // As the receiver reads it, in whole milliseconds
+	if remaining <= c.timeBudgetMargin() {
 		releaseInbox()
 		err = errors.New(
 			"timeout",
@@ -446,7 +450,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		countResponses := 0
 		seenIDs := map[string]string{} // FromID -> OpCode
 		var firstAcks []*http.Response // The first ack of each responder that acked before it responded
-		seenQueues := map[string]bool{}
+		var seenQueues map[string]bool // Only a multicast learns its responders
 		doneWaitingForAcks := false
 		ackWindowOpen := true
 		ackWindowStart := time.Now()
@@ -463,8 +467,8 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		first, _ := nextDeadline()
 		wake := time.NewTimer(time.Until(first))
 		defer wake.Stop()
-		fragmentsSent := map[string]bool{}
-		var absent map[string]bool // Responders whose ack came after the body was released
+		var fragmentsSent map[string]bool // Only a request in fragments sends any
+		var absent map[string]bool        // Responders whose ack came after the body was released
 		handleMessage := func(response *http.Response) (done bool) {
 			opCode := frame.Of(response).OpCode()
 			fromID := frame.Of(response).FromID()
@@ -491,6 +495,9 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 
 			// Known responders optimization
 			if req.Multicast {
+				if seenQueues == nil {
+					seenQueues = map[string]bool{}
+				}
 				seenQueues[queue] = true
 				if !doneWaitingForAcks && len(seenQueues) == len(expectedResponders) {
 					match := true
@@ -525,6 +532,9 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 
 				// Send additional fragments (if there are any) to all those who ack'ed
 				if nFrags > 1 && !fragmentsSent[fromID] {
+					if fragmentsSent == nil {
+						fragmentsSent = map[string]bool{}
+					}
 					fragmentsSent[fromID] = true
 					// Snapshot the fragmentor so that releasing it does not pull it from
 					// under a send that is already in flight
@@ -604,7 +614,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			// known responders
 			if req.Multicast && doneWaitingForAcks && countResponses > 0 && countResponses == len(seenIDs) && box.Len() == 0 {
 				// Known responders optimization
-				if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
+				if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
 					c.LogDebug(ctx, "Caching responders",
 						"msg", msgID,
 						"subject", subject,
@@ -654,7 +664,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				)
 			})
 			// Every ack is in, so a multicast learns its responders as one that completes does
-			if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
+			if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
 				c.LogDebug(ctx, "Caching responders",
 					"msg", msgID,
 					"subject", subject,
@@ -746,7 +756,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			if countResponses == len(seenIDs) {
 				// All responses have been received
 				// Known responders optimization
-				if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) {
+				if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
 					c.LogDebug(ctx, "Caching responders",
 						"msg", msgID,
 						"subject", subject,

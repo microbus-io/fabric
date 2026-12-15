@@ -135,8 +135,9 @@ budget (TPM) comes back as `429` with `code:"rate_limit_exceeded"` - on the wire
 but it can never succeed by waiting. The provider classifies it by *not* attaching `retryAfter`:
 
 - A `429 rate_limit_exceeded` whose request fits the limit (no `Requested > Limit` in the message) is a genuine,
-  waitable throttle: `retryAfter` is set to the longest positive `X-Ratelimit-Reset-*` (tokens or requests), or a
-  60s fallback.
+  waitable throttle: `retryAfter` is the wait that OpenAI states, in `retry-after-ms` or else `Retry-After`, or the
+  longest positive `X-Ratelimit-Reset-*` (tokens or requests), or a 60s fallback. It is capped at 24 hours, since the
+  preemption gate refuses every call to the model for as long as it says.
 - The poison case - `Requested > Limit` (regex `Limit (\d+), Requested (\d+)`), a single request larger than the
   whole budget - and `insufficient_quota` (billing) get **no** `retryAfter`. ChatLoop will not retry them. The status
   stays an authentic `429`; the `requested > limit` arithmetic in the message is the human-readable proof it is
