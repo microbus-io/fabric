@@ -49,8 +49,8 @@ This is the framework's "the actor header is for JWTs only" boundary - anything 
 ### `Microbus-Time-Budget` wire format
 
 `Microbus-Time-Budget` is a whole number of milliseconds, rounded down: a finer budget means nothing over the network.
-A budget of zero or less deletes the header, which the receiver reads as no budget and replaces with its default of 20
-seconds, so a positive budget under a millisecond is written as 1, never rounded down to 0. The connector refuses to
+A budget of zero or less deletes the header, which the receiver reads as no budget and replaces with its default of 15
+minutes, so a positive budget under a millisecond is written as 1, never rounded down to 0. The connector refuses to
 send a request with no more than its time budget margin left, so none goes out in practice.
 
 The reader accepts a Go duration string too (`"5ms"`, `"1h30m"`), as releases before v1.52 write it, so that replicas on
