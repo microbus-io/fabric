@@ -863,10 +863,10 @@ new fragmentor whose fragments get readers of their own.
 
 Reassembly state lives in `defragCache` (`defragcache.go`), a plain map keyed by transfer. Each entry carries its
 assembler and a lifetime deadline. The map has no count cap; a stalled transfer is reclaimed by the cache's own sweeper
-on inactivity. The key is the sender's instance ID and the message ID, and for a request also the sender's hostname and
-the activation of the subscription (`requestTransferKey`). The two IDs are the sender's word, and with them alone
-another sender could add to a transfer, or complete it on another subscription, whose handler and claims would then
-apply to it. One invariant carries the design:
+on inactivity. The key (`transferKey`) is the sender's verified hostname, its instance ID and the message ID, and for a
+request also the activation of the subscription. The two IDs are the sender's word, and with them alone another sender
+could add to a transfer, or complete a request on another subscription, whose handler and claims would then apply to it.
+One invariant carries the design:
 
 **Only fragment 1 creates an entry, and it is created synchronously in `onRequest` before the ack**
 (`admitFirstFragment`), *not* in the handler goroutine. Request handlers run concurrently, so creating the entry

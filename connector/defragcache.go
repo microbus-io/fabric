@@ -47,7 +47,7 @@ type defragEntry[T defraggable] struct {
 // hung transfers; a transfer that completes normally is removed actively by remove.
 type defragCache[T defraggable] struct {
 	mu          sync.Mutex
-	entries     map[string]*defragEntry[T]
+	entries     map[transferKey]*defragEntry[T]
 	inactivity  time.Duration // gap after which a transfer is stale; doubles as the sweep interval
 	stopping    bool          // set at shutdown; blocks new sweepers
 	sweeperStop chan struct{} // closed at shutdown to end the sweeper at once
@@ -56,7 +56,7 @@ type defragCache[T defraggable] struct {
 
 func newDefragCache[T defraggable]() *defragCache[T] {
 	return &defragCache[T]{
-		entries:     map[string]*defragEntry[T]{},
+		entries:     map[transferKey]*defragEntry[T]{},
 		sweeperStop: make(chan struct{}),
 	}
 }
@@ -95,7 +95,7 @@ func (dc *defragCache[T]) len() int {
 // admit registers a new transfer under key, carrying the lifetime deadline, and lazily starts the sweeper. It
 // returns false if an entry already exists for the key. reject is called, at most once, if the transfer is dropped
 // before it completes: by the sweeper, by fail, or by rejectActivation if a request's subscription goes off the bus.
-func (dc *defragCache[T]) admit(key string, d T, deadline time.Time, activation uint64, reject func(err error)) (admitted bool) {
+func (dc *defragCache[T]) admit(key transferKey, d T, deadline time.Time, activation uint64, reject func(err error)) (admitted bool) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	if _, exists := dc.entries[key]; exists {
@@ -148,7 +148,7 @@ func (dc *defragCache[T]) sweepLoop(done chan struct{}, interval time.Duration) 
 }
 
 // defragger returns the assembler for a transfer, or ok=false if the key is absent.
-func (dc *defragCache[T]) defragger(key string) (d T, ok bool) {
+func (dc *defragCache[T]) defragger(key transferKey) (d T, ok bool) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	entry, exists := dc.entries[key]
@@ -161,7 +161,7 @@ func (dc *defragCache[T]) defragger(key string) (d T, ok bool) {
 
 // remove drops a transfer, whether it completed or hit a framing violation, and returns its entry, or nil if the
 // transfer was dropped already. A fragment arriving afterwards finds no entry and is rejected.
-func (dc *defragCache[T]) remove(key string) (entry *defragEntry[T]) {
+func (dc *defragCache[T]) remove(key transferKey) (entry *defragEntry[T]) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
 	entry = dc.entries[key]
@@ -170,7 +170,7 @@ func (dc *defragCache[T]) remove(key string) (entry *defragEntry[T]) {
 }
 
 // fail drops a transfer that cannot complete, and rejects it with err.
-func (dc *defragCache[T]) fail(key string, err error) {
+func (dc *defragCache[T]) fail(key transferKey, err error) {
 	dc.mu.Lock()
 	entry, ok := dc.entries[key]
 	delete(dc.entries, key)

@@ -18,7 +18,6 @@ package connector
 
 import (
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -28,11 +27,25 @@ import (
 	"github.com/microbus-io/fabric/sub"
 )
 
-// requestTransferKey identifies the transfer that a fragment of a request belongs to. It includes the hostname of the
-// sender, which is verified, and the activation of the subscription, so that a fragment cannot join another's transfer.
-func requestTransferKey(r *http.Request, activation uint64) string {
+// transferKey identifies the transfer that a fragment belongs to. It includes the hostname of the sender, which is
+// verified, so that a fragment cannot join the transfer of another sender, and for a request the activation of the
+// subscription, so that it cannot join a transfer on another subscription.
+type transferKey struct {
+	activation uint64
+	fromHost   string
+	fromID     string
+	msgID      string
+}
+
+// requestTransferKey identifies the transfer that a fragment of a request belongs to.
+func requestTransferKey(r *http.Request, activation uint64) transferKey {
 	frm := frame.Of(r)
-	return strconv.FormatUint(activation, 10) + "|" + frm.FromHost() + "|" + frm.FromID() + "|" + frm.MessageID()
+	return transferKey{
+		activation: activation,
+		fromHost:   frm.FromHost(),
+		fromID:     frm.FromID(),
+		msgID:      frm.MessageID(),
+	}
 }
 
 // admitFirstFragment creates the reassembly entry for a multi-fragment request that arrives on an activation of a
@@ -81,7 +94,7 @@ func (c *Connector) defragRequest(r *http.Request, activation uint64) (integrate
 
 // addRequestFragment adds one fragment to an admitted request transfer, returning the integrated request on the
 // final fragment, or a nil request while fragments are still outstanding. A framing violation drops the transfer.
-func (c *Connector) addRequestFragment(key string, d *httpx.DefragRequest, r *http.Request) (integrated *http.Request, err error) {
+func (c *Connector) addRequestFragment(key transferKey, d *httpx.DefragRequest, r *http.Request) (integrated *http.Request, err error) {
 	final, err := d.Add(r)
 	if err != nil {
 		c.requestDefrags.remove(key)
@@ -109,9 +122,13 @@ func (c *Connector) addRequestFragment(key string, d *httpx.DefragRequest, r *ht
 }
 
 // responseTransferKey identifies the transfer that a fragment of a response belongs to.
-func responseTransferKey(r *http.Response) string {
+func responseTransferKey(r *http.Response) transferKey {
 	frm := frame.Of(r)
-	return frm.FromID() + "|" + frm.MessageID()
+	return transferKey{
+		fromHost: frm.FromHost(),
+		fromID:   frm.FromID(),
+		msgID:    frm.MessageID(),
+	}
 }
 
 // defragResponse assembles the fragments of an incoming response, mirroring defragRequest.
@@ -144,7 +161,7 @@ func (c *Connector) defragResponse(r *http.Response) (integrated *http.Response,
 }
 
 // addResponseFragment adds one fragment to an admitted response transfer, mirroring addRequestFragment.
-func (c *Connector) addResponseFragment(key string, d *httpx.DefragResponse, r *http.Response) (integrated *http.Response, err error) {
+func (c *Connector) addResponseFragment(key transferKey, d *httpx.DefragResponse, r *http.Response) (integrated *http.Response, err error) {
 	final, err := d.Add(r)
 	if err != nil {
 		err = errors.Trace(err)

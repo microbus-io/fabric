@@ -441,6 +441,41 @@ func TestConnector_DefragRequestOfAnother(t *testing.T) {
 	}
 }
 
+// TestConnector_DefragResponseOfAnother checks that the fragments of responses from two hosts that name the same
+// instance and message IDs assemble apart, and that both leave the cache once complete.
+func TestConnector_DefragResponseOfAnother(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	con := New("defrag.response.of.another.connector")
+	makeFragment := func(fromHost string, index int, content string) *http.Response {
+		w := httptest.NewRecorder()
+		f := frame.Of(w)
+		f.SetFromHost(fromHost)
+		f.SetFromID("12345678")
+		f.SetMessageID("msg")
+		f.SetFragment(index, 2)
+		w.Write([]byte(content))
+		return w.Result()
+	}
+
+	for _, host := range []string{"one.connector", "two.connector"} {
+		integrated, err := con.defragResponse(makeFragment(host, 1, host+" first "))
+		assert.NoError(err)
+		assert.Nil(integrated)
+	}
+	assert.Equal(2, con.responseDefrags.len())
+	for _, host := range []string{"two.connector", "one.connector"} {
+		integrated, err := con.defragResponse(makeFragment(host, 2, host+" second"))
+		if assert.NoError(err) && assert.NotNil(integrated) {
+			body, err := io.ReadAll(integrated.Body)
+			assert.NoError(err)
+			assert.Equal(host+" first "+host+" second", string(body))
+		}
+	}
+	assert.Zero(con.responseDefrags.len())
+}
+
 func TestConnector_DefragResponse(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

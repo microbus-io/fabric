@@ -962,7 +962,7 @@ func TestConnector_ShutdownEndsFragmentSweepers(t *testing.T) {
 
 	dc := newDefragCache[*httpx.DefragRequest]()
 	dc.configureSweeper(time.Minute)
-	assert.True(dc.admit("a", httpx.NewDefragRequest(), time.Now().Add(time.Minute), 0, nil))
+	assert.True(dc.admit(transferKey{msgID: "a"}, httpx.NewDefragRequest(), time.Now().Add(time.Minute), 0, nil))
 	done := make(chan bool)
 	go func() {
 		dc.stop()
@@ -976,7 +976,7 @@ func TestConnector_ShutdownEndsFragmentSweepers(t *testing.T) {
 	}
 
 	// No sweeper starts after that
-	dc.admit("b", httpx.NewDefragRequest(), time.Now().Add(time.Minute), 0, nil)
+	dc.admit(transferKey{msgID: "b"}, httpx.NewDefragRequest(), time.Now().Add(time.Minute), 0, nil)
 	assert.Nil(dc.sweeperDone)
 }
 
