@@ -1016,16 +1016,16 @@ signature, as in step 19. Code that held the method as a `func(string) error` ho
 Manual subscriptions that `OnShutdown` leaves active are now taken off when it returns, and their names logged as a
 warning. Tell the user that a microservice should take its manual subscriptions off in `OnShutdown` with
 `DeactivateSubscription`, before it releases what they use. During the shutdown, the requests in flight on them have up
-to 4 seconds to complete before they are cancelled.
+to half of the time left of the shutdown to complete before they are cancelled.
 
 ### 22. Adapt to the New Shutdown Order (Grep-Guided)
 
-Shutdown now takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions, its
-ticker invocations and the goroutines launched with `svc.Go` to complete, and cancels those that do not, before it calls
-`OnShutdown`. The wait is bounded: a handler that does not return once its context is cancelled can still be running
-when `OnShutdown` begins, and the connector logs it. A handler cancelled this way answers `503`. Requests on manual
-subscriptions are the exception: they keep running through `OnShutdown` until the microservice takes the subscriptions
-off. `svc.Go` refuses to launch once shutdown cancels its context, which includes `OnShutdown`.
+Shutdown now takes the microservice off the bus, waits for up to half of its budget for the requests in flight on its
+subscriptions, its ticker invocations and the goroutines launched with `svc.Go` to complete, and cancels those that do
+not, before it calls `OnShutdown`. The wait is bounded: a handler that does not return once its context is cancelled can
+still be running when `OnShutdown` begins, and the connector logs it. A handler cancelled this way answers `503`.
+Requests on manual subscriptions are the exception: they keep running through `OnShutdown` until the microservice takes
+the subscriptions off. `svc.Go` refuses to launch once shutdown cancels its context, which includes `OnShutdown`.
 
 Two patterns need an edit. Find the calls to `svc.Go`:
 

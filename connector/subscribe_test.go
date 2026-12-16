@@ -2818,7 +2818,7 @@ func TestConnector_DeactivationDuringShutdownLeavesTime(t *testing.T) {
 	}()
 	<-entered
 
-	// A budget that leaves the drains 2 seconds, of which the requests get half
+	// A budget of which the drain of the manual subscription takes three quarters at most
 	shutdownCtx, cancel := context.WithTimeout(ctx, teardownBudget+2*time.Second)
 	defer cancel()
 	err = con.Shutdown(shutdownCtx)

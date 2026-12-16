@@ -214,7 +214,7 @@ func (app *Application) Interrupt() {
 
 // Run starts up all microservices included in this app, waits for interrupt, then shuts them down.
 // Startup takes as long as it needs, unless the env var MICROBUS_STARTUP_TIME_BUDGET limits it. Shutdown has
-// 24 seconds, or the duration in MICROBUS_SHUTDOWN_TIME_BUDGET. A budget is the deadline of the ctx passed to
+// 28 seconds, or the duration in MICROBUS_SHUTDOWN_TIME_BUDGET. A budget is the deadline of the ctx passed to
 // each microservice's OnStartup or OnShutdown.
 //
 // A SIGINT or SIGTERM received during startup cancels it, and the microservices that started are shut
@@ -296,9 +296,9 @@ func startupContext() (ctx context.Context, cancel context.CancelFunc) {
 	return context.WithTimeout(context.Background(), budget)
 }
 
-// shutdownBudget returns the duration in MICROBUS_SHUTDOWN_TIME_BUDGET, or 24 seconds.
+// shutdownBudget returns the duration in MICROBUS_SHUTDOWN_TIME_BUDGET, or 28 seconds.
 func shutdownBudget() time.Duration {
-	return envDurationOrDefault("MICROBUS_SHUTDOWN_TIME_BUDGET", 24*time.Second)
+	return envDurationOrDefault("MICROBUS_SHUTDOWN_TIME_BUDGET", 28*time.Second)
 }
 
 // envDurationOrDefault reads a duration env var via the env package, falling back to def when

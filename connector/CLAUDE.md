@@ -187,14 +187,24 @@ that input in `OnShutdown`, with manual subscriptions that stay live for it.
 5. **Cancel the lifetime context.**
 6. **Hard drain** of `lifetimeOps`, a short tail for what observes the cancellation to exit. Goroutines launched with
    a bare `go` are invisible to the counters.
-7. **Teardown**: unsubscribe the response subscription, disconnect the transport and flush OTel, within
-   `teardownBudget` (2s) of what remains of the budget.
+7. **Teardown**: unsubscribe the response subscription and record the last log, then disconnect the transport and
+   flush the three signals of OTel at the same time, since none waits for another, within `teardownBudget` (2s) of
+   what remains of the budget. Each runs on a goroutine of its own, which catches its panic and returns it with the
+   shutdown's error: the final collection of metrics calls the callbacks that code registered with the meter provider,
+   and the application cannot recover a panic on a goroutine that it did not call
+   (`TestConnector_ShutdownCatchesPanicOfMetricCallback`).
 
-The drains take shares of what remains of the budget past `teardownBudget`, measured when each begins: the drains of
-steps 2 and 3 a half and an eighth, capped at 4s and 1s, and the hard drain a quarter, between 100ms and 2s. There is no
+The drains of steps 2 and 3 wait for a half of what remains of the budget, measured when each begins, then cancel what
+still runs and wait for a quarter more. The quarter left is for `OnShutdown` and the teardown. A share is a ceiling,
+not a cost: a drain ends as soon as nothing is in flight, so a microservice with nothing in flight leaves nearly all of
+its budget to the application's later groups, and one whose handlers honor their cancellation spends little of the
+second share. The shares are not capped, so that a group with long requests in flight can use the time, and the first
+such group gets the most of it. Do not shrink the second share below a few ack timeouts: a call that is cancelled
+waits to learn who acked it, so a handler whose call is cancelled within its ack window returns only at the end of
+it. The hard drain of step 6 takes a quarter of what remains past `teardownBudget`, between 100ms and 2s. There is no
 soft drain after `OnShutdown`: what still runs on the lifetime context then is a bug in the microservice, and the budget
 is shared with the application's later groups. `application.Run` sets the budget from `MICROBUS_SHUTDOWN_TIME_BUDGET`,
-24s by default, below Kubernetes' 30s grace period.
+28s by default, below Kubernetes' 30s grace period.
 
 ### One budget for the whole shutdown
 
@@ -223,7 +233,7 @@ left, which would lose the OTel flush of the telemetry that explains the failure
 tell an `OnShutdown` that waits on it to stop. So the cleanup runs on `context.WithoutCancel(ctx)`, keeping the startup
 span as its parent, with a fixed 8 seconds (`failedStartupCleanupBudget`). The budget is fixed because the shutdown
 budget belongs to the application, and because a failed startup runs two shutdowns in a row: this cleanup, then the
-application's rollback of the microservices that did start. With 24 seconds for each, a SIGTERM during startup could
+application's rollback of the microservices that did start. With 28 seconds for each, a SIGTERM during startup could
 overrun Kubernetes' 30-second grace period; with 8 for each, they add up to 16. The startup attempts in flight return
 first, which callbacks that honor their context do promptly.
 
@@ -1051,8 +1061,9 @@ The gate drops a record only after its arguments are built, so wrap a debug log 
 `if c.logDebug`.
 
 On shutdown the final "Shutdown" log is recorded while the meter and tracer are still live (it feeds both a counter and
-a span event), then providers tear down in reverse of init order: logs, traces, metrics. Tearing the meter or tracer
-down first would silently drop that last log's counter increment and span event.
+a span event), and only then are the three providers torn down, at the same time. Tearing the meter or tracer down
+before it would silently drop that last log's counter increment and span event
+(`TestConnector_ShutdownFlushesFinalTelemetry`).
 
 ### Telemetry provider accessors are concrete, not interface
 

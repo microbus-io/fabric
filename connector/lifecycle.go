@@ -414,13 +414,6 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 		c.responseSub = nil
 	}
 
-	// Disconnect the transport
-	c.transportConn.Close()
-
-	// Drop fragment reassemblies still in flight.
-	c.requestDefrags.clear()
-	c.responseDefrags.clear()
-
 	// Last chance to log an error
 	if lastErr != nil {
 		c.LogError(mctx, "Shutting down", "error", lastErr)
@@ -447,11 +440,30 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 	c.LogInfo(mctx, "Shutdown")
 	span.End()
 
-	// OpenTelemetry: terminate in reverse order of initialization - logs, then traces, then metrics. The final log
-	// above feeds all three, so they are torn down only after it is recorded.
-	_ = c.termLogger(mctx)
-	_ = c.termTracer(mctx)
-	_ = c.termMeter(mctx)
+	// Disconnect the transport and flush the telemetry at the same time, returning a panic of any of them
+	steps := []func(){
+		func() { c.transportConn.Close() },
+		func() { _ = c.termLogger(mctx) },
+		func() { _ = c.termTracer(mctx) },
+		func() { _ = c.termMeter(mctx) },
+	}
+	panics := make([]error, len(steps))
+	var wg sync.WaitGroup
+	for i, step := range steps {
+		wg.Go(func() {
+			panics[i] = errors.CatchPanic(func() error {
+				step()
+				return nil
+			})
+		})
+	}
+	wg.Wait()
+	lastErr = errors.Join(append([]error{lastErr}, panics...)...)
+
+	// Drop fragment reassemblies still in flight.
+	c.requestDefrags.clear()
+	c.responseDefrags.clear()
+
 	c.phase.Store(shutDown)
 
 	return lastErr
@@ -538,22 +550,18 @@ func drainOps(ctx context.Context, deadline time.Time, count func() int32) (undr
 }
 
 // requestDrainBudgets returns how long shutdown waits for requests in flight, and for the other work on the runtime
-// context, before and after it cancels them: a half and an eighth of what remains past teardownBudget, capped at 4s
-// and 1s.
+// context, before and after it cancels them: a half and a quarter of what remains of ctx, or 4s and 2s when ctx has no
+// deadline.
 func (c *Connector) requestDrainBudgets(ctx context.Context) (soft, hard time.Duration) {
-	const (
-		maxSoftDrain = 4 * time.Second
-		maxHardDrain = time.Second
-	)
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return maxSoftDrain, maxHardDrain
+		return 4 * time.Second, 2 * time.Second
 	}
-	remaining := time.Until(deadline) - teardownBudget
+	remaining := time.Until(deadline)
 	if remaining <= 0 {
 		return 0, 0
 	}
-	return min(remaining/2, maxSoftDrain), min(remaining/8, maxHardDrain)
+	return remaining / 2, remaining / 4
 }
 
 // shutdownDrainBudget returns how long shutdown waits for what runs after it cancels the lifetime context: a quarter
@@ -616,9 +624,10 @@ func (c *Connector) captureInitErr(err error) error {
 
 // Go launches a goroutine that runs f on a context carrying the actor, baggage and trace span of ctx. Its errors and
 // panics are logged. The goroutine may outlive the request that launched it, but not the start of the microservice's
-// shutdown: shutdown waits briefly for it to complete, then cancels its context, before it calls OnShutdown. Go refuses
-// to launch once shutdown cancels its context, which includes OnShutdown. Use it for work that finishes; a loop that
-// runs for the microservice's lifetime belongs on a goroutine of its own, rooted in Lifetime and stopped by OnShutdown.
+// shutdown: shutdown waits for up to half of its budget for it to complete, then cancels its context, before it calls
+// OnShutdown. Go refuses to launch once shutdown cancels its context, which includes OnShutdown. Use it for work that
+// finishes; a loop that runs for the microservice's lifetime belongs on a goroutine of its own, rooted in Lifetime and
+// stopped by OnShutdown.
 func (c *Connector) Go(ctx context.Context, f func(ctx context.Context) (err error)) error {
 	if !c.isPhase(startedUp, startingUp, shuttingDown) {
 		return errors.New("not started")

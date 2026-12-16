@@ -31,6 +31,7 @@ import (
 	"github.com/microbus-io/fabric/env"
 	"github.com/microbus-io/fabric/mtr"
 	"github.com/microbus-io/testarossa"
+	"go.opentelemetry.io/otel/metric"
 	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -264,6 +265,39 @@ func startMetricsCollector(t *testing.T, interval time.Duration, onExport func(g
 	})
 }
 
+// TestConnector_ShutdownCatchesPanicOfMetricCallback pins that a callback registered with the meter provider that
+// panics during the final collection of the shutdown fails the shutdown, rather than the process.
+func TestConnector_ShutdownCatchesPanicOfMetricCallback(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	startMetricsCollector(t, time.Hour, func(gauges map[string]float64) {})
+	con := New("shutdown.catches.panic.of.metric.callback.connector")
+	err := con.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+	meter := con.MeterProvider().Meter("test")
+	gauge, err := meter.Int64ObservableGauge("panicky_gauge")
+	assert.NoError(err)
+	var shuttingDown atomic.Bool
+	_, err = meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		if shuttingDown.Load() {
+			panic("panic in a metric callback")
+		}
+		o.ObserveInt64(gauge, 1)
+		return nil
+	}, gauge)
+	assert.NoError(err)
+
+	shuttingDown.Store(true)
+	err = con.Shutdown(ctx)
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "panic in a metric callback")
+	}
+}
+
 // TestConnector_ObservedMetricsExportedAtOnce pins that a value is exported by the export it was observed for, rather
 // than by the one after.
 func TestConnector_ObservedMetricsExportedAtOnce(t *testing.T) {
@@ -336,15 +370,14 @@ func TestConnector_ObserversDrainBeforeOnShutdown(t *testing.T) {
 			}
 			<-entered
 
-			// A budget that leaves the drains a second
-			shutdownCtx, cancel := context.WithTimeout(ctx, teardownBudget+time.Second)
+			// The observer that ignores its context is held until the shutdown returns
+			defer close(release)
+			shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
 				done <- con.Shutdown(shutdownCtx)
 			}()
-			time.Sleep(time.Second)
-			close(release)
 			select {
 			case err := <-done:
 				assert.NoError(err)

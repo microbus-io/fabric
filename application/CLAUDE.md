@@ -124,7 +124,7 @@ failed, and walks the groups in reverse, shutting down whatever is still up.
 
 ### `Run` limits the shutdown, and not the startup
 
-`Run` gives a startup no deadline unless `MICROBUS_STARTUP_TIME_BUDGET` sets one, and a shutdown 24 seconds unless
+`Run` gives a startup no deadline unless `MICROBUS_STARTUP_TIME_BUDGET` sets one, and a shutdown 28 seconds unless
 `MICROBUS_SHUTDOWN_TIME_BUDGET` says otherwise. The difference is in how a platform enforces its own limit. A startup
 probe that gives up sends a SIGTERM, which cancels the startup in order, so a limit of `Run`'s own would only be a
 second guess at it. Do not bring a default back: work that outlasts it, such as a SQL migration, is cancelled, and
@@ -132,8 +132,9 @@ starts over with each restart of the process, so it never finishes. A startup th
 is the cost, and the connector logs every 20 seconds that it is still starting up.
 
 The limit on a shutdown is a SIGKILL, which no one can handle: the groups left would get no `OnShutdown`, and the last
-telemetry would be lost. The 24 seconds sit below Kubernetes' 30-second default `terminationGracePeriodSeconds`, leaving
-about 6 seconds for the runtime and orchestrator to finish.
+telemetry would be lost. The 28 seconds sit below Kubernetes' 30-second default `terminationGracePeriodSeconds`, leaving
+2 seconds for the runtime and orchestrator to finish. That is enough when the callbacks honor their context, since the
+shutdown then ends within its budget, and only the steps that need no time, such as disconnecting, run past it.
 
 `RunInTest` allots 8 seconds for each, which is feasible because a test app runs in one process, by default on the
 short-circuit transport, with no cold-start work.

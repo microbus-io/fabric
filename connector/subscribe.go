@@ -245,8 +245,8 @@ func (c *Connector) ActivateSubscription(names ...string) error {
 // replica.
 //
 // In OnShutdown, take the manual subscriptions off this way before releasing what they use. The requests in flight
-// then have up to 4 seconds, and no more than half of the time left, to complete before their contexts are canceled,
-// as those on the automatic subscriptions do before OnShutdown.
+// then have up to half of the time left of the shutdown to complete before their contexts are canceled, as those on
+// the automatic subscriptions do before OnShutdown.
 //
 // A request on one of the subscriptions must not deactivate it, since it would wait for itself. Returns an error, and
 // deactivates nothing, if a name is not registered.

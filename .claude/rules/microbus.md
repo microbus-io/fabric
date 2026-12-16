@@ -159,7 +159,7 @@ subscription registered with `svc.Subscribe` after the microservice is live is a
 
 ### Manual subscriptions and per-name activation
 
-A subscription can be registered with the `sub.Manual()` option, in which case the connector skips it during the user-business activation wave of `Startup` and during the deactivation wave of `Shutdown`. The subscription stays off the bus and unicast callers see a clean 404 ack-timeout until user code (typically inside `OnStartup` or a resource-ready callback) brings it online via `svc.ActivateSubscription(names...)`, which waits for NATS to confirm the named subscriptions before it returns. The confirmation is best effort: a failure is logged, not returned, and NATS registers the subscriptions when the connection comes back. A subscription generated from `definition.go` is named by its declaration's `Name` field, e.g. `svc.ActivateSubscription(myapi.MyFunction.Name)`. The symmetric `svc.DeactivateSubscription(ctx, names...)` takes it back off the bus while leaving it registered, and returns once the requests in flight on it complete, or `ctx` ends, so that the resource behind it can be released safely. In `OnShutdown`, requests that do not complete within a few seconds are cancelled, as those on automatic subscriptions are before it, so that time is left to release the resource. A manual subscription belongs to the microservice through `OnShutdown`, which takes it off before it releases the resource; one still active after `OnShutdown` is taken off without waiting for its requests, and logged.
+A subscription can be registered with the `sub.Manual()` option, in which case the connector skips it during the user-business activation wave of `Startup` and during the deactivation wave of `Shutdown`. The subscription stays off the bus and unicast callers see a clean 404 ack-timeout until user code (typically inside `OnStartup` or a resource-ready callback) brings it online via `svc.ActivateSubscription(names...)`, which waits for NATS to confirm the named subscriptions before it returns. The confirmation is best effort: a failure is logged, not returned, and NATS registers the subscriptions when the connection comes back. A subscription generated from `definition.go` is named by its declaration's `Name` field, e.g. `svc.ActivateSubscription(myapi.MyFunction.Name)`. The symmetric `svc.DeactivateSubscription(ctx, names...)` takes it back off the bus while leaving it registered, and returns once the requests in flight on it complete, or `ctx` ends, so that the resource behind it can be released safely. In `OnShutdown`, requests that do not complete within half of the time left of the shutdown budget are cancelled, as those on automatic subscriptions are before it, so that time is left to release the resource. A manual subscription belongs to the microservice through `OnShutdown`, which takes it off before it releases the resource; one still active after `OnShutdown` is taken off without waiting for its requests, and logged.
 
 Useful when a handler depends on a heavy resource (Python venv, database connection, ML model load) that isn't ready by the end of `OnStartup`, or that may need to be rebuilt mid-lifecycle (e.g. on a `410 Gone` from an upstream allocator). The microservice goes live on the bus immediately for control-plane reachability while the manual handler stays off-bus until the resource is provisioned. Unicast callers' load balancing routes around the cold replica until the sub activates.
 
@@ -335,7 +335,7 @@ Every call to an endpoint is automatically wrapped with a trace span. The span c
 
 ### Goroutines
 
-Use `svc.Go(ctx, func)` to launch a goroutine in the context of a microservice. It runs until the microservice shuts down: shutdown waits briefly for it to complete, then cancels its context, before `OnShutdown`. `svc.Go` refuses to launch once shutdown cancels its context, which includes `OnShutdown`. Use `svc.Parallel(ctx, func1, func2, ...)` to launch multiple goroutines and wait for all to complete. Each job receives a cancelable subcontext of `ctx` that is canceled when any job errors, so a job that observes its context can abandon its work early; a job that should run to completion regardless can ignore its context argument and capture the outer `ctx` instead.
+Use `svc.Go(ctx, func)` to launch a goroutine in the context of a microservice. It runs until the microservice shuts down: shutdown waits for up to half of its budget for it to complete, then cancels its context, before `OnShutdown`. `svc.Go` refuses to launch once shutdown cancels its context, which includes `OnShutdown`. Use `svc.Parallel(ctx, func1, func2, ...)` to launch multiple goroutines and wait for all to complete. Each job receives a cancelable subcontext of `ctx` that is canceled when any job errors, so a job that observes its context can abandon its work early; a job that should run to completion regardless can ignore its context argument and capture the outer `ctx` instead.
 
 For long-lived background work that should run for the whole microservice lifetime (worker pools,
 refillers, model warmers, periodic reconcilers), launch raw goroutines from `OnStartup` passing
@@ -346,16 +346,16 @@ in-flight work finishes cleanly before the lifetime ctx is cancelled. Don't capt
 `ctx` argument for this: it's cancelled once the startup ends, out from under long-running
 goroutines.
 
-Shutdown takes the microservice off the bus, waits briefly for the requests in flight on its subscriptions to complete,
-and cancels those that do not, together with its tickers and the goroutines launched with `svc.Go`, before it calls
-`OnShutdown`. The wait is bounded, so a handler that does not return once its context is cancelled can still be running
-when `OnShutdown` releases what it uses; release resources in a way that a late request fails on cleanly. Manual
-subscriptions take requests through `OnShutdown` until the microservice takes them off.
+Shutdown takes the microservice off the bus, waits for up to half of its budget for the requests in flight on its
+subscriptions to complete, and cancels those that do not, together with its tickers and the goroutines launched with
+`svc.Go`, before it calls `OnShutdown`. The wait is bounded, so a handler that does not return once its context is
+cancelled can still be running when `OnShutdown` releases what it uses; release resources in a way that a late request
+fails on cleanly. Manual subscriptions take requests through `OnShutdown` until the microservice takes them off.
 
 Return from `OnStartup` and `OnShutdown` when their `ctx` ends. The framework waits for both to
 return, so a callback that ignores its `ctx` holds up the whole application's startup or shutdown,
 and the shutdown steps after `OnShutdown` get only what remains of the budget. A shutdown has a
-deadline of 24 seconds by default. A startup has none, unless `MICROBUS_STARTUP_TIME_BUDGET` sets
+deadline of 28 seconds by default. A startup has none, unless `MICROBUS_STARTUP_TIME_BUDGET` sets
 one, and its `ctx` ends when the process is told to stop. A request made on a `ctx` without a deadline
 has the default time budget of 20 seconds: give a longer one with the `pub.Timeout` option.
 

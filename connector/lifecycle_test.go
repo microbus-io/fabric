@@ -18,8 +18,10 @@ package connector
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"strings"
 	"sync"
@@ -36,6 +38,10 @@ import (
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	collectorlogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	collectormetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	collectortrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestConnector_StartupShutdown(t *testing.T) {
@@ -475,7 +481,7 @@ func TestConnector_NoHandlerAfterDrain(t *testing.T) {
 	}()
 	assert.True(con.seams.WaitTimeout(ctx, checkpointAfterAck, 5*time.Second))
 
-	// A budget that leaves the drains half a second, of which the runtime drain takes half
+	// A short budget, of which the runtime drains take three quarters
 	shutdownCtx, cancel := context.WithTimeout(ctx, teardownBudget+500*time.Millisecond)
 	defer cancel()
 	err = con.Shutdown(shutdownCtx)
@@ -762,14 +768,18 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 	// No deadline
 	soft, hard := con.requestDrainBudgets(context.Background())
 	assert.Equal(4*time.Second, soft)
-	assert.Equal(time.Second, hard)
+	assert.Equal(2*time.Second, hard)
 	assert.Equal(2*time.Second, con.shutdownDrainBudget(context.Background()))
 
-	// No more than the teardown budget remains
-	ctx, cancel := context.WithTimeout(context.Background(), teardownBudget)
+	// Nothing remains
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Millisecond))
 	soft, hard = con.requestDrainBudgets(ctx)
 	assert.Zero(soft)
 	assert.Zero(hard)
+	cancel()
+
+	// No more than the teardown budget remains
+	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget)
 	assert.Zero(con.shutdownDrainBudget(ctx))
 	cancel()
 
@@ -779,18 +789,17 @@ func TestConnector_ShutdownDrainBudgets(t *testing.T) {
 	cancel()
 	assert.True(drain > 0 && drain <= 50*time.Millisecond, "drain %v", drain)
 
-	// A short budget gives the runtime drains a share of it
-	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+4*time.Second)
-	soft, hard = con.requestDrainBudgets(ctx)
-	cancel()
-	assert.True(soft > 1900*time.Millisecond && soft <= 2*time.Second, "soft drain %v", soft)
-	assert.True(hard > 450*time.Millisecond && hard <= 500*time.Millisecond, "hard drain %v", hard)
+	// The runtime drains take a half and a quarter of what remains, however much it is
+	for _, budget := range []time.Duration{time.Second, 24 * time.Second, 10 * time.Minute} {
+		ctx, cancel = context.WithTimeout(context.Background(), budget)
+		soft, hard = con.requestDrainBudgets(ctx)
+		cancel()
+		assert.True(soft > budget/2-50*time.Millisecond && soft <= budget/2, "budget %v soft drain %v", budget, soft)
+		assert.True(hard > budget/4-50*time.Millisecond && hard <= budget/4, "budget %v hard drain %v", budget, hard)
+	}
 
-	// Plenty remains
+	// The drain after the lifetime context is cancelled is capped
 	ctx, cancel = context.WithTimeout(context.Background(), teardownBudget+20*time.Second)
-	soft, hard = con.requestDrainBudgets(ctx)
-	assert.Equal(4*time.Second, soft)
-	assert.Equal(time.Second, hard)
 	assert.Equal(2*time.Second, con.shutdownDrainBudget(ctx))
 	cancel()
 }
@@ -1049,6 +1058,90 @@ func TestConnector_ShutdownStopsTelemetryWorkers(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	assert.True(stopped, "%d telemetry workers still running", workers()-before)
+}
+
+// TestConnector_ShutdownFlushesFinalTelemetry pins that the teardown, which flushes the three signals at once, still
+// exports the last log of the shutdown, its count and the span of the shutdown.
+func TestConnector_ShutdownFlushesFinalTelemetry(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var mux sync.Mutex
+	var finalLog, finalCount, shutdownSpan bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		mux.Lock()
+		defer mux.Unlock()
+		switch r.URL.Path {
+		case "/v1/logs":
+			var req collectorlogs.ExportLogsServiceRequest
+			if proto.Unmarshal(body, &req) == nil {
+				for _, rl := range req.ResourceLogs {
+					for _, sl := range rl.ScopeLogs {
+						for _, rec := range sl.LogRecords {
+							finalLog = finalLog || rec.GetBody().GetStringValue() == "Shutdown"
+						}
+					}
+				}
+			}
+		case "/v1/traces":
+			var req collectortrace.ExportTraceServiceRequest
+			if proto.Unmarshal(body, &req) == nil {
+				for _, rs := range req.ResourceSpans {
+					for _, ss := range rs.ScopeSpans {
+						for _, span := range ss.Spans {
+							shutdownSpan = shutdownSpan || span.GetName() == "shutdown"
+						}
+					}
+				}
+			}
+		case "/v1/metrics":
+			var req collectormetrics.ExportMetricsServiceRequest
+			if proto.Unmarshal(body, &req) == nil {
+				for _, rm := range req.ResourceMetrics {
+					for _, sm := range rm.ScopeMetrics {
+						for _, m := range sm.Metrics {
+							if m.GetName() != "microbus_log_messages" {
+								continue
+							}
+							for _, dp := range m.GetSum().GetDataPoints() {
+								for _, attr := range dp.GetAttributes() {
+									if attr.GetKey() == "message" && attr.GetValue().GetStringValue() == "Shutdown" {
+										finalCount = true
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}))
+	defer server.Close()
+	env.Push("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	defer env.Pop("OTEL_EXPORTER_OTLP_PROTOCOL")
+	for _, signal := range []string{"LOGS", "TRACES", "METRICS"} {
+		env.Push("OTEL_EXPORTER_OTLP_"+signal+"_ENDPOINT", server.URL+"/v1/"+strings.ToLower(signal))
+		defer env.Pop("OTEL_EXPORTER_OTLP_" + signal + "_ENDPOINT")
+	}
+
+	con := New("shutdown.flushes.final.telemetry.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+
+	mux.Lock()
+	defer mux.Unlock()
+	assert.True(finalLog, "final log not exported")
+	assert.True(finalCount, "final log not counted")
+	assert.True(shutdownSpan, "shutdown span not exported")
 }
 
 func TestConnector_StartupCancelledDuringActivation(t *testing.T) {
