@@ -368,7 +368,8 @@ did not respond then yields a result of its own: the error, with its ack as the 
 One result for all of them would not say who they are, nor how many. Each result has an error value of its own: the
 framework copies an error before it changes it, but code that gets one with `errors.Convert` and edits it would change
 every result that shares it, and could race with another goroutine that reads one. The responders are not told, and
-finish the request within their time budget, so the caller does not know whether the work was done. An error without a
+finish the request within their time budget, so the caller does not know whether the work was done. Do not tell them to
+stop: every endpoint would then have to guard against an unexpected cancellation of its context. An error without a
 responder means that no one is known to have taken the request, which is not proof over NATS, where an ack can be late
 or lost.
 
