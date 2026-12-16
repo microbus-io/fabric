@@ -71,6 +71,13 @@ Grep the hand-written `.go` files (same set as Step 1) for violations of Microbu
 - **An event fired and forgotten on the handler's `ctx`** - a trigger called without ranging over its responses, as in
   `myserviceapi.NewMulticastTrigger(svc).OnMyEvent(ctx, ...)`, outside `svc.Go`. The event is bound to the `ctx`, which
   ends when the handler returns, so it can be cut off. Flag it, and fire it in `svc.Go`, or range over its responses.
+- **Changes that an interruption can leave half done** - two or more changes that must happen together, such as a charge
+  and its ledger entry, where the end of the `ctx` or of the process between them leaves a committed effect with no way
+  to recover. Flag them unless they form one transaction, or each is safe to repeat, such as a charge with an
+  idempotency key, and something runs the work again, such as the foreman running a task again. Flag code that reverses
+  committed changes because the `ctx` ended, such as a refund on cancellation; rolling back a transaction that was not
+  committed is fine. See the context rules in the Calling Downstream Microservices section of
+  `.claude/rules/microbus.md`.
 - **`fmt.Errorf`** - must use `errors.New` instead
 - **`return err`** without `errors.Trace(err)` - all non-nil error returns must be traced (allow exceptions for `nil` checks and `errors.Trace` already applied in the same line)
 - **`fmt.Print`, `log.Print`, `println`** - structured logging must use `svc.LogDebug/Info/Warn/Error`

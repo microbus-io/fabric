@@ -323,6 +323,13 @@ A multicast ends, when it is cancelled or times out, with an error for each micr
 not respond yet, after the responses that arrived. `frame.Of(e.HTTPResponse).FromHost()` and `FromID()` name it. A loop
 that returns at the first error sees only one of them.
 
+A handler's `ctx` can also end while the handler works, when its time budget runs out or its microservice shuts down,
+and the process can stop at any point. Changes that must happen together, such as charging a card and recording the
+charge, must not be left half done with no way to recover: make them one transaction, or make each one safe to repeat,
+keyed by the operation, such as `flow.StepKey()` in a task, so that running the work again completes it. Do not reverse
+committed changes because the `ctx` ended: its caller stopped waiting, and did not ask for the work to be undone.
+Compensation that must happen belongs in the workflow, as an `onError` transition or a task of its own.
+
 ### Logging
 
 Use `svc.LogDebug`, `svc.LogInfo`, `svc.LogWarn` and `svc.LogError` to print to the log. Logs include attributes in the `slog` name=value pair pattern, e.g. `svc.LogError(ctx, "Job failed", "job", jobID, "error", err)`. Use the label `"error"` when logging an `error`. In most cases there is no need to log errors - any error returned from an endpoint is automatically logged by Microbus.
