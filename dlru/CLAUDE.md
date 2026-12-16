@@ -205,9 +205,10 @@ keys. The stress tests reproduced this. The survivor of a two-replica cache also
 
 Membership messages (announces and their repeats, goodbyes, pings, probes and reset prompts) each run on the fallback
 budget, two seconds, rather than on the cache's lifetime, which has no deadline. A member that acks and then crashes
-would otherwise hold a join, a `Close`, or the whole rediscovery, for the connector's default time budget of 20 seconds.
-The cost is that a member that acks a probe but takes longer than the budget to answer it counts as failed, which is the
-stall "Where the guarantee ends" lists.
+would otherwise hold a join, a `Close`, or the whole rediscovery, for the silence that the connector tolerates before it
+presumes a responder gone, 20 seconds, or for the default time budget of 15 minutes in `LOCAL`, where no heartbeats are
+sent. The cost is that a member that acks a probe but takes longer than the budget to answer it counts as failed, which
+is the stall "Where the guarantee ends" lists.
 
 ### Where the guarantee ends
 

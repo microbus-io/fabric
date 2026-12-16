@@ -1068,7 +1068,7 @@ func TestConnector_SubscriptionTimeBudget(t *testing.T) {
 		return budget <= expected && budget > expected-con.networkRoundtrip
 	}
 
-	// No caller budget: the connector default (20s) is clamped down to the
+	// No caller budget: the connector default is clamped down to the
 	// declared 2s, and the handler's context deadline reflects it.
 	_, err = con.Request(ctx, pub.GET("https://time.budget.connector/declared"))
 	assert.NoError(err)
@@ -1094,12 +1094,15 @@ func TestConnector_SubscriptionTimeBudget(t *testing.T) {
 	assert.True(within(callerBudget, 800*time.Millisecond),
 		"smaller caller budget must win over the declared budget, got %v", callerBudget)
 
-	// Declared budget longer than the connector default cannot lengthen it -
+	// Declared budget longer than the caller's cannot lengthen it -
 	// sub.TimeBudget only ever shortens.
-	_, err = con.Request(ctx, pub.GET("https://time.budget.connector/long"))
+	_, err = con.Request(ctx,
+		pub.GET("https://time.budget.connector/long"),
+		pub.Timeout(10*time.Second),
+	)
 	assert.NoError(err)
-	assert.True(within(longBudget, con.defaultTimeBudget),
-		"a declared budget above the default must not lengthen it, got %v", longBudget)
+	assert.True(within(longBudget, 10*time.Second),
+		"a declared budget above the caller's must not lengthen it, got %v", longBudget)
 }
 
 // TestConnector_SubscriptionTimeBudgetReject verifies that when sub.TimeBudget
@@ -1201,7 +1204,7 @@ func TestConnector_AckHeaders(t *testing.T) {
 		f.SetFromID("id-sender")
 		f.SetMessageID("123456")
 		f.SetFragment(1, fragments)
-		err = con.ackRequest(&transport.Msg{Request: req}, &sub.Subscription{Name: "AckHeaders", Queue: "q"})
+		err = con.ackRequest(&transport.Msg{Request: req}, &sub.Subscription{Name: "AckHeaders", Queue: "q"}, 0)
 		if !assert.NoError(err) {
 			return
 		}
@@ -1364,7 +1367,7 @@ func BenchmarkConnection_AckRequest(b *testing.B) {
 	for b.Loop() {
 		con.ackRequest(&transport.Msg{
 			Data: msgData,
-		}, &sub.Subscription{})
+		}, &sub.Subscription{}, 0)
 	}
 
 	// goos: darwin

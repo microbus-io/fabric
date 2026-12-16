@@ -107,6 +107,8 @@ type Connector struct {
 	maxCallDepth      int
 	maxFragmentSize   int64
 	ackTimeout        time.Duration
+	heartbeat         time.Duration // The interval of the heartbeats that a request asks for
+	minHeartbeat      time.Duration // The shortest interval of the heartbeats that a responder sends
 
 	requestDefrags  *defragCache[*httpx.DefragRequest]
 	responseDefrags *defragCache[*httpx.DefragResponse]
@@ -159,9 +161,11 @@ func NewConnector() *Connector {
 		configDirty:       map[string]bool{},
 		refreshLock:       make(chan struct{}, 1),
 		networkRoundtrip:  300 * time.Millisecond,
-		defaultTimeBudget: 20 * time.Second,
+		defaultTimeBudget: 15 * time.Minute,
 		maxTimeBudget:     15 * time.Minute,
 		ackTimeout:        300 * time.Millisecond,
+		heartbeat:         5 * time.Second,
+		minHeartbeat:      time.Second,
 		maxCallDepth:      64,
 		tickers:           map[string]*tickerCallback{},
 		knownResponders:   lru.New[string, map[string]bool](64<<10, 24*time.Hour), // 64KB

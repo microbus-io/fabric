@@ -364,7 +364,7 @@ return, so a callback that ignores its `ctx` holds up the whole application's st
 and the shutdown steps after `OnShutdown` get only what remains of the budget. A shutdown has a
 deadline of 28 seconds by default. A startup has none, unless `MICROBUS_STARTUP_TIME_BUDGET` sets
 one, and its `ctx` ends when the process is told to stop. A request made on a `ctx` without a deadline
-has the default time budget of 20 seconds: give a longer one with the `pub.Timeout` option.
+has the default time budget of 15 minutes: give it a shorter one with the `pub.Timeout` option.
 
 ### Making HTTP Web Requests
 
@@ -482,10 +482,13 @@ if err != nil {
 }
 ```
 
-A fault code names the cause of an error independent of its status code, so that a caller can act on the cause
-without parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
+A fault code names the cause of an error independent of its status code, so that a caller can act on the cause without
+parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
 external clients outside `LOCAL` and `TESTING`. The framework marks the errors it raises with fault codes of its own:
-`ack_timeout`, `time_budget`, `loop_detected` and `transfer_expired`.
+`ack_timeout`, `time_budget`, `loop_detected`, `transfer_expired` and `lost_heartbeat`. A request whose time budget is
+longer than 20 seconds asks its responder to ack it again every 5 seconds while it works on it, outside `LOCAL`. It
+fails with a `410` and the fault code `lost_heartbeat` when the responder goes silent for 20 seconds after its ack,
+because its process went away or its reply was lost. The responder may still be running.
 
 A request that no microservice answers fails with a `404` and the fault code `ack_timeout`. A handler that returns that
 error replies to its own caller with a `502` and the same fault code, so a `404` from a microservice is always its own

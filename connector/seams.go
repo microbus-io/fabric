@@ -33,6 +33,12 @@ func faultDropResponse(subName string) string {
 	return "dropResponse:" + subName
 }
 
+// faultDropHeartbeats names the fault that makes the responder of one subscription skip sending the heartbeats of the
+// requests it handles, while its acks still name their interval, as if its replica had gone away.
+func faultDropHeartbeats(subName string) string {
+	return "dropHeartbeats:" + subName
+}
+
 // faultDuplicateResponse names the fault that makes handleResponse re-inject a response from one responder
 // hostname (the verified From-Host).
 func faultDuplicateResponse(responderHost string) string {

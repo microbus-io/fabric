@@ -29,6 +29,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -447,6 +448,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 	// Overwrite From-Host with the verified source from the subject.
 	plane, _, _, src, _, idOrLocality := splitSubject(msg.Subject)
 	frame.Of(msg.Request).SetFromHost(src)
+	heartbeat := c.heartbeatOf(msg.Request)
 
 	// Refuse a method that is not standard in place of the ack, before a fragment transfer is admitted
 	if !httpx.IsStandardMethod(msg.Request.Method) {
@@ -493,7 +495,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 		}
 	}
 
-	err := c.ackRequest(msg, s)
+	err := c.ackRequest(msg, s, heartbeat)
 	if err != nil {
 		c.LogError(c.Lifetime(), "Acking request", "error", errors.Trace(err))
 		return
@@ -506,7 +508,7 @@ func (c *Connector) onRequest(msg *transport.Msg, s *sub.Subscription, activatio
 		if runtime {
 			defer c.runtimeOps.Add(-1)
 		}
-		err := c.handleRequest(msg, s, activation)
+		err := c.handleRequest(msg, s, activation, heartbeat)
 		if err != nil {
 			err = errors.Trace(err)
 			c.LogError(c.Lifetime(), "Handling request", "error", err)
@@ -668,8 +670,9 @@ func (c *Connector) deactivateSub(s *sub.Subscription) error {
 }
 
 // ackRequest sends an ack response back to the caller.
-// Acks are sent as soon as a request is received to let the caller know it is being processed.
-func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription) (err error) {
+// Acks are sent as soon as a request is received to let the caller know it is being processed. The ack names the
+// interval of the heartbeats that the responder will send, if any.
+func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription, heartbeat time.Duration) (err error) {
 	httpReq := msg.Request
 	if httpReq == nil {
 		// Parse only the headers of the request
@@ -716,6 +719,7 @@ func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription) (err err
 	frm.SetMessageID(msgID)
 	frm.SetQueue(queue)
 	frm.SetLocality(c.locality)
+	frm.SetHeartbeat(heartbeat)
 	if fragmentMax > 1 {
 		httpRes.StatusCode = http.StatusContinue
 		httpRes.Status = "100 Continue"
@@ -731,6 +735,67 @@ func (c *Connector) ackRequest(msg *transport.Msg, s *sub.Subscription) (err err
 		return errors.Trace(err)
 	}
 	return nil
+}
+
+// heartbeatOf returns the interval of the heartbeats that the responder sends while it handles a request: the one that
+// the request asks for, no shorter than the minimum, or 0 if it asks for none.
+func (c *Connector) heartbeatOf(r *http.Request) time.Duration {
+	requested := frame.Of(r).Heartbeat()
+	if requested <= 0 {
+		return 0
+	}
+	return max(requested, c.minHeartbeat)
+}
+
+// startHeartbeats acks a request again at the interval until the returned function stops it, with the status
+// 102 Processing, which tells the caller that the request is still in flight. It sends nothing for an interval of 0.
+func (c *Connector) startHeartbeats(
+	interval time.Duration, s *sub.Subscription, toHost string, toID string, msgID string,
+) (stop func()) {
+	if interval <= 0 {
+		return func() {}
+	}
+	subject := subjectOfResponse(c.plane, c.hostname, toHost, toID)
+	var mux sync.Mutex
+	stopped := false
+	var timer *time.Timer
+	mux.Lock()
+	defer mux.Unlock()
+	timer = time.AfterFunc(interval, func() {
+		mux.Lock()
+		defer mux.Unlock()
+		if stopped {
+			return
+		}
+		if !c.seams.Enabled() || !c.seams.IsFault(faultDropHeartbeats(s.Name)) {
+			httpRes := &http.Response{
+				StatusCode: http.StatusProcessing,
+				Status:     "102 Processing",
+				Proto:      "HTTP/1.1",
+				ProtoMajor: 1,
+				ProtoMinor: 1,
+				Header:     http.Header{},
+				Body:       http.NoBody,
+			}
+			frm := frame.Of(httpRes)
+			frm.SetOpCode(frame.OpCodeAck)
+			frm.SetFromHost(c.hostname)
+			frm.SetFromID(c.id)
+			frm.SetMessageID(msgID)
+			frm.SetQueue(s.Queue)
+			err := c.transportConn.Response(subject, httpRes)
+			if err != nil && c.logDebug {
+				c.LogDebug(c.Lifetime(), "Sending heartbeat", "error", errors.Trace(err), "msg", msgID)
+			}
+		}
+		timer.Reset(interval)
+	})
+	return func() {
+		mux.Lock()
+		defer mux.Unlock()
+		stopped = true
+		timer.Stop()
+	}
 }
 
 // rejectRequest answers a request with an error in place of an ack, without calling its handler.
@@ -769,7 +834,9 @@ func (c *Connector) rejectRequest(msg *transport.Msg, s *sub.Subscription, rejec
 
 // handleRequest is called when an incoming HTTP request is received.
 // The message is dispatched to the appropriate web handler and the response is serialized and sent back to the response channel of the sender.
-func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activation uint64) (err error) {
+func (c *Connector) handleRequest(
+	msg *transport.Msg, s *sub.Subscription, activation uint64, heartbeat time.Duration,
+) (err error) {
 	// Requests on manual subscriptions can arrive during OnShutdown, after the runtime context is cancelled
 	root := c.runtime()
 	if s.Manual {
@@ -825,6 +892,11 @@ func (c *Connector) handleRequest(msg *transport.Msg, s *sub.Subscription, activ
 		return nil
 	} else {
 		httpReq = integrated
+	}
+
+	// Ack the request again at intervals until the reply is sent, so that the caller can tell that it is still in flight
+	if handlerErr == nil {
+		defer c.startHeartbeats(heartbeat, s, fromHost, fromId, msgID)()
 	}
 
 	// Time budget

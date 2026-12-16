@@ -293,6 +293,12 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 	}
 	timeout := c.requestTimeBudget(ctx, req)
 	timeoutAt := time.Now().Add(timeout) // The time that the sending takes counts against the budget too
+	// Ask for heartbeats when their silence would tell before the time budget ends
+	var heartbeat time.Duration
+	if c.deployment != LOCAL && timeout > heartbeatSilence*c.heartbeat {
+		heartbeat = c.heartbeat
+		frame.Of(httpReq).SetHeartbeat(heartbeat)
+	}
 
 	// Fragment large requests
 	fragger, err := httpx.NewFragRequest(httpReq, c.maxFragmentSize)
@@ -449,18 +455,30 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		}()
 		countResponses := 0
 		seenIDs := map[string]string{} // FromID -> OpCode
-		var firstAcks []*http.Response // The first ack of each responder that acked before it responded
+		var firstAcks []firstAck       // The first ack of each responder that acked before it responded
 		var seenQueues map[string]bool // Only a multicast learns its responders
 		doneWaitingForAcks := false
 		ackWindowOpen := true
 		ackWindowStart := time.Now()
-		// nextDeadline returns the next of the deadlines that are pending: the end of the ack window and of the time budget
+		var beats map[string]*beating // Responders that send heartbeats, by FromID
+		rearm := false                // A deadline was added that can come before the timer fires
+		// nextDeadline returns the next of the deadlines that are pending: the end of the ack window, of the time budget,
+		// and of the silence of each responder that sends heartbeats
 		nextDeadline := func() (deadline time.Time, ok bool) {
 			if ackWindowOpen {
 				deadline, ok = ackWindowStart.Add(c.ackTimeout), true
 			}
 			if timeout > 0 && (!ok || timeoutAt.Before(deadline)) {
 				deadline, ok = timeoutAt, true
+			}
+			for fromID, b := range beats {
+				if seenIDs[fromID] != frame.OpCodeAck {
+					continue
+				}
+				silence := b.silenceDeadline()
+				if !ok || silence.Before(deadline) {
+					deadline, ok = silence, true
+				}
 			}
 			return deadline, ok
 		}
@@ -469,6 +487,23 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		defer wake.Stop()
 		var fragmentsSent map[string]bool // Only a request in fragments sends any
 		var absent map[string]bool        // Responders whose ack came after the body was released
+		// completed tells if a multicast has all its responses, unless a message already delivered is from a responder
+		// outside the known responders. It is checked after every message, a heartbeat included, which can be the last
+		// in the inbox
+		completed := func() bool {
+			if !req.Multicast || !doneWaitingForAcks || countResponses == 0 || countResponses != len(seenIDs) || box.Len() != 0 {
+				return false
+			}
+			// Known responders optimization
+			if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
+				c.LogDebug(ctx, "Caching responders",
+					"msg", msgID,
+					"subject", subject,
+					"responders", enumResponders(seenQueues),
+				)
+			}
+			return true
+		}
 		handleMessage := func(response *http.Response) (done bool) {
 			opCode := frame.Of(response).OpCode()
 			fromID := frame.Of(response).FromID()
@@ -476,6 +511,18 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			// so are its later replies, such as the error of its transfer when it expires
 			if absent[fromID] {
 				return false
+			}
+			if opCode == frame.OpCodeAck && seenIDs[fromID] != "" {
+				// A later ack of a responder that acked already, a heartbeat or the ack of a fragment, says it is still there
+				if b := beats[fromID]; b != nil {
+					b.lastSeen = time.Now()
+				}
+				if response.StatusCode == http.StatusProcessing {
+					return completed()
+				}
+			} else if opCode == frame.OpCodeAck && response.StatusCode == http.StatusProcessing {
+				// A heartbeat of a responder whose ack was not seen
+				return completed()
 			}
 			if opCode == frame.OpCodeAck && nFrags > 1 && fragger == nil && seenIDs[fromID] == "" {
 				if absent == nil {
@@ -524,9 +571,21 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 						"port", port,
 					)
 					seenIDs[fromID] = frame.OpCodeAck
-					firstAcks = append(firstAcks, response)
+					firstAcks = append(firstAcks, firstAck{fromID: fromID, ack: response})
 					if !req.Multicast {
 						doneWaitingForAcks = true
+					}
+					// The ack names the interval of the heartbeats that the responder sends, if any
+					if interval := frame.Of(response).Heartbeat(); heartbeat > 0 && interval > 0 {
+						if beats == nil {
+							beats = map[string]*beating{}
+						}
+						beats[fromID] = &beating{
+							interval: interval,
+							lastSeen: time.Now(),
+							ack:      response,
+						}
+						rearm = true
 					}
 				}
 
@@ -610,20 +669,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				countResponses++
 			}
 
-			// All responses have been received, unless a message already delivered is from a responder outside the
-			// known responders
-			if req.Multicast && doneWaitingForAcks && countResponses > 0 && countResponses == len(seenIDs) && box.Len() == 0 {
-				// Known responders optimization
-				if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
-					c.LogDebug(ctx, "Caching responders",
-						"msg", msgID,
-						"subject", subject,
-						"responders", enumResponders(seenQueues),
-					)
-				}
-				return true
-			}
-			return false
+			return completed()
 		}
 		// handleDelivered handles the messages that are in the inbox when it is called, but not later arrivals
 		handleDelivered := func() (done bool) {
@@ -637,12 +683,12 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		// failOutstanding reports an error for each responder that acked and did not respond, and returns their number. Each
 		// gets an error of its own, which its consumer may change.
 		failOutstanding := func(newErr func() error) (count int) {
-			for _, ack := range firstAcks {
-				if seenIDs[frame.Of(ack).FromID()] != frame.OpCodeAck {
+			for _, fa := range firstAcks {
+				if seenIDs[fa.fromID] != frame.OpCodeAck {
 					continue
 				}
 				count++
-				soloResponse = pub.NewErrorResponse(ack, newErr())
+				soloResponse = pub.NewErrorResponse(fa.ack, newErr())
 				if output == nil {
 					break // A unicast has one result
 				}
@@ -709,6 +755,50 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					"subject", subject,
 				)
 			}
+		}
+		// failSilent fails each responder that sent no heartbeat for too long, before the time budget ran out, and tells
+		// if that ends the request
+		failSilent := func(now time.Time) (done bool) {
+			lost := false
+			for fromID, b := range beats {
+				silence := b.silenceDeadline()
+				if seenIDs[fromID] != frame.OpCodeAck || now.Before(silence) || timeout > 0 && !silence.Before(timeoutAt) {
+					continue
+				}
+				c.LogDebug(ctx, "Lost heartbeat",
+					"msg", msgID,
+					"subject", subject,
+					"fromID", fromID,
+				)
+				err := errors.New(
+					"lost heartbeat: %s", req.Canonical(),
+					http.StatusGone,
+					"[lost_heartbeat]",
+					c.Span(ctx).TraceID(),
+				)
+				soloResponse = pub.NewErrorResponse(b.ack, err)
+				c.postRequestData.Store("timeout:"+msgID, subject) // A reply that comes after all is logged
+				_ = c.IncrementCounter(
+					ctx,
+					"microbus_client_timeout_requests",
+					1,
+					"code", http.StatusGone,
+				)
+				if !req.Multicast {
+					return true
+				}
+				output.Push(soloResponse)
+				seenIDs[fromID] = lostHeartbeat
+				countResponses++
+				lost = true
+			}
+			if !lost {
+				return false
+			}
+			// Known responders optimization: a set that names a responder that went away is not cached
+			c.knownResponders.Delete(subject)
+			cacheResponders = false
+			return completed()
 		}
 		// closeAckWindow ends the ack window, and tells if that ends the request too
 		closeAckWindow := func() (done bool) {
@@ -782,6 +872,13 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				if handleDelivered() {
 					return
 				}
+				if rearm {
+					rearm = false
+					next, ok := nextDeadline()
+					if ok {
+						wake.Reset(time.Until(next))
+					}
+				}
 
 			// The caller is cancelled, which the loop reads from ctx, or its deadline passed, which is left to the time
 			// budget
@@ -803,6 +900,14 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 						return
 					}
 				}
+				// A cancellation that came before takes effect, if it is known who acked
+				if doneWaitingForAcks && ctx.Err() == context.Canceled {
+					endCancelled()
+					return
+				}
+				if failSilent(now) {
+					return
+				}
 				if budgetDue {
 					// A cancellation that came before takes effect, if it is known who acked
 					if doneWaitingForAcks && ctx.Err() == context.Canceled {
@@ -812,6 +917,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					}
 					return
 				}
+				rearm = false
 				next, ok := nextDeadline()
 				if ok {
 					wake.Reset(time.Until(next))
@@ -876,6 +982,32 @@ func decodeResponseError(body io.Reader, canonical string, traceID string) error
 	return envelope.Err
 }
 
+// firstAck is the first ack of a responder, with its ID, which the collector does not read from the ack again once the
+// ack is handed to the caller, who may change it.
+type firstAck struct {
+	fromID string
+	ack    *http.Response
+}
+
+// heartbeatSilence is the number of heartbeat intervals that a responder may stay silent before its caller presumes it
+// gone.
+const heartbeatSilence = 4
+
+// lostHeartbeat marks a responder that its caller presumed gone, in place of the op code of its last message.
+const lostHeartbeat = "lost"
+
+// beating is a responder that sends heartbeats for a request.
+type beating struct {
+	interval time.Duration  // The interval that its ack named
+	lastSeen time.Time      // The time of its last ack or heartbeat
+	ack      *http.Response // Its first ack, which names it
+}
+
+// silenceDeadline is the time by which the responder is presumed gone unless it is heard from.
+func (b *beating) silenceDeadline() time.Time {
+	return b.lastSeen.Add(heartbeatSilence * b.interval)
+}
+
 // knownRespondersGen identifies a generation of the known-responders cache as seen by multicasts to one host.
 type knownRespondersGen struct {
 	all  uint64
@@ -907,6 +1039,10 @@ func responderQueue(response *http.Response) string {
 // is logged.
 func (c *Connector) handleLateResponse(msgID string, response *http.Response) {
 	frm := frame.Of(response)
+	if frm.OpCode() == frame.OpCodeAck && response.StatusCode == http.StatusProcessing {
+		// A heartbeat of a request whose caller is no longer waiting
+		return
+	}
 	switch frm.OpCode() {
 	case frame.OpCodeAck:
 	case frame.OpCodeResponse, frame.OpCodeError:

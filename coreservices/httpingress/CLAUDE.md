@@ -516,7 +516,7 @@ Three other designs were tried and dropped:
   tell from the budget's, was pushed back with it.
 - **Reading the body after `Authorization`** (`... -> Authorization -> Ready -> RequestBody -> Timeout -> ...`), so
   that middleware at `Ready` could refuse by claims before the upload. `Authorization` then ran with no deadline, so
-  `Mint` got the connector's default budget of 20s, and the token expired during an upload of more than a few seconds,
+  `Mint` got the connector's default budget, and the token expired during an upload of more than a few seconds,
   or during the request after it.
 
 ### Request headers fit a message

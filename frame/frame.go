@@ -49,6 +49,7 @@ const (
 	HeaderLocality      = HeaderPrefix + "Locality"
 	HeaderActor         = HeaderPrefix + "Actor"
 	HeaderClientIP      = HeaderPrefix + "Client-Ip"
+	HeaderHeartbeat     = HeaderPrefix + "Heartbeat"
 
 	OpCodeError    = "Err"
 	OpCodeAck      = "Ack"
@@ -293,6 +294,26 @@ func (f Frame) SetTimeBudget(budget time.Duration) {
 	}
 	ms := max(budget.Milliseconds(), 1) // Rounded down to 0, a budget would read as none
 	f.Set(HeaderTimeBudget, strconv.FormatInt(ms, 10))
+}
+
+// Heartbeat is the interval at which the caller of a request asks its responder to ack it again while it works on it,
+// or, on the first ack, the interval at which the responder will. A value of 0 indicates no heartbeats.
+// The wire format is a whole number of milliseconds.
+func (f Frame) Heartbeat() time.Duration {
+	ms, err := strconv.ParseInt(f.h.Get(HeaderHeartbeat), 10, 64)
+	if err != nil || ms <= 0 || ms > math.MaxInt64/int64(time.Millisecond) {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// SetHeartbeat sets the interval of the heartbeats of a request. An interval of 0 or less removes it.
+func (f Frame) SetHeartbeat(interval time.Duration) {
+	if interval <= 0 {
+		f.h.Del(HeaderHeartbeat)
+		return
+	}
+	f.Set(HeaderHeartbeat, strconv.FormatInt(max(interval.Milliseconds(), 1), 10))
 }
 
 // Queue indicates the queue of the subscription that handled the request.

@@ -344,9 +344,18 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   sets one, which now also stops the migrations of a SQL database, the foreman's own included. If the project sets it,
   tell the user to raise or remove it for a deployment that brings a long migration. While a microservice starts up, it
   logs `Still starting up` every 20 seconds.
-  A request that `OnStartup` makes on its `ctx` to another microservice now has the default time budget of 20 seconds,
-  where it had what remained of the 2 minutes. Look in each `OnStartup` for calls that can take longer, and give them a
-  `pub.Timeout`, as in `myserviceapi.NewClient(svc).WithOptions(pub.Timeout(time.Minute))`.
+  A request that `OnStartup` makes on its `ctx` to another microservice now has the default time budget, where it had
+  what remained of the 2 minutes.
+- **The default time budget is 15 minutes, and a responder that goes away, or a reply that is lost on the bus, is
+  noticed within 20 seconds.** A request on a `ctx` without a deadline, such as one that `OnStartup`, a ticker or
+  `svc.Go` makes, had 20 seconds. A request whose time budget is longer than 20 seconds now asks its responder to ack it
+  again every 5 seconds while it works on it, outside `LOCAL`, and fails with a `410` and the fault code
+  `lost_heartbeat` when the responder goes silent for 20 seconds after its ack, because its process went away or its
+  reply was lost. The responder may still be running. Look for calls on such a `ctx` that relied on the 20 seconds to
+  bound them, such as a ticker that must not run long, and give them a `pub.Timeout`, as in
+  `myserviceapi.NewClient(svc).WithOptions(pub.Timeout(20*time.Second))`. Code that checks for the fault codes of the
+  framework can check for `lost_heartbeat` too. An access token minted on such a `ctx`, such as for an actor that a
+  ticker impersonates, lives as long as the time budget, so up to 15 minutes where it lived 20 seconds.
 - **A call ends with its `ctx`.** A call to another microservice whose `ctx` is cancelled used to wait for the reply or
   the time budget. It now returns an error that wraps `context.Canceled`, or the usual `404` ack timeout if no
   microservice took the request, within an ack timeout of the cancellation. One made on a `ctx` that is already

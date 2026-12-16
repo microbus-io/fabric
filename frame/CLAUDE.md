@@ -57,6 +57,13 @@ The reader accepts a Go duration string too (`"5ms"`, `"1h30m"`), as releases be
 either side of the change work together during a deployment. It tries the integer first, since `strconv.ParseInt`
 allocates when it fails.
 
+### `Microbus-Heartbeat` wire format
+
+`Microbus-Heartbeat` is a whole number of milliseconds. On a request it is the interval of the heartbeats that the
+caller asks for, and on the first ack the interval that the responder will send them at, which the connector reads to
+tell whether heartbeats will come. A header that is absent, or that does not parse as a positive whole number, reads as
+no heartbeats.
+
 ### `Fragment()` returns `(1, 1)` on any parse failure
 
 A missing, malformed, or partially-numeric `Microbus-Fragment` header yields `(1, 1)` - i.e. "this is the sole fragment." This defensive default lets the defragger treat any malformed input as a complete message, but it also means the connector can't distinguish "header missing" from "header garbage." A function that returned an error would make this obvious; the current shape silently swallows it. If the distinction matters for your case, read `Get(HeaderFragment)` directly.

@@ -173,6 +173,19 @@ func TestFrame_GetSet(t *testing.T) {
 	fi, fm = f.Fragment()
 	assert.Equal(fi, 1)
 	assert.Equal(fm, 1)
+
+	assert.Zero(f.Heartbeat())
+	f.SetHeartbeat(5 * time.Second)
+	assert.Equal("5000", f.h.Get(HeaderHeartbeat))
+	assert.Equal(5*time.Second, f.Heartbeat())
+	f.SetHeartbeat(time.Microsecond) // Not rounded down to none
+	assert.Equal(time.Millisecond, f.Heartbeat())
+	f.SetHeartbeat(0)
+	assert.Zero(f.Heartbeat())
+	for _, v := range []string{"garbage", "-5", "2.5", "5s"} {
+		f.h.Set(HeaderHeartbeat, v)
+		assert.Zero(f.Heartbeat(), v)
+	}
 }
 
 func TestFrame_NilWrites(t *testing.T) {

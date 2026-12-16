@@ -20,7 +20,7 @@ Microbus uses a two-token architecture for authentication and authorization.
 
 A **bearer token** is a long-lived JWT issued by an external identity provider (e.g. Auth0, Okta) or by the built-in `bearer.token.core` service. It identifies the actor (user or system) and is presented to the system via the `Authorization: Bearer <token>` header or an `Authorization` cookie.
 
-An **access token** is a short-lived internal JWT minted by the `access.token.core` service. It is signed with ephemeral keys that rotate automatically and expires quickly (default 20 seconds). Access tokens are not meant to be stored or reused - they are created on-the-fly for each request.
+An **access token** is a short-lived internal JWT minted by the `access.token.core` service. It is signed with ephemeral keys that rotate automatically, and it lives as long as the request it was minted for may take, its time budget, up to `MaxTokenLifetime`, 15 minutes by default. A request on a `ctx` without a deadline, and without a `pub.Timeout`, has the default time budget of 15 minutes, so a token minted for it lives up to that long. Access tokens are not meant to be stored or reused - they are created on-the-fly for each request.
 
 ## Token Exchange Flow
 

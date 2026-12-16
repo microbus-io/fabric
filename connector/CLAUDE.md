@@ -320,7 +320,7 @@ Fragmenting the body and registering the inbox take time, and a budget that runs
 stale, or, when it runs out as it is taken, as no budget at all, which the receiver replaces with the default. Both
 checks give way to a cancellation, so that a unicast cancelled close to its deadline is not reported as a `408`.
 `makeRequest` falls back to the default time budget only for a context with no deadline. Treating an expired deadline
-the same way would give a retry sent after the caller's deadline a fresh 20 seconds.
+the same way would give a retry sent after the caller's deadline a fresh default budget.
 
 Call depth is propagated similarly, incremented by `Publish` on each outbound hop. The default cap of 64 is a cycle
 detector - at depth 64 `Publish` returns `508 Loop Detected` synchronously without touching the bus.
@@ -339,11 +339,15 @@ place for the messages that do not fit, and whatever waits outside it is missing
 decides that it is complete. The inbox adds no bound of its own because the goroutine that empties it never blocks on
 the caller: it pushes the responses to a `pub.ResponseQueue`, which is unbounded too.
 
-The collector keeps one timer, set to the next of its deadlines: the end of the ack window and the end of the time
-budget. When it fires, the deadlines that have passed are handled in the order that they came, however late the timer
-is read. Do not go back to a timer for each: `select` picks at random among channels that are ready, so whenever both
-had fired, which came first would be decided by chance, and every rule that depends on it would need a patch of its
-own. One timer allocates less too.
+The collector keeps one timer, set to the next of its deadlines: the end of the ack window, the end of the time budget,
+and the end of the silence of each responder that sends heartbeats (see "Heartbeats tell a caller that its responder
+went away"). When it fires, it handles the deadlines that have passed, however late it is read. Of the ack window and
+the time budget, the one that ended first decides. An ack window that ended is closed before the responders that went
+silent are failed, whichever ended first. The silence of a responder lasts at least 4 seconds from its ack, at the
+shortest interval that a responder sends, so it ends after the ack window, unless the ack timeout is that long. The
+responders found silent fail together, in no particular order. Do not go back to a timer for each: `select` picks at
+random among channels that are ready, so whenever both had fired, which came first would be decided by chance, and every
+rule that depends on it would need a patch of its own. One timer allocates less too.
 
 When the timer fires, the messages already in the inbox are handled before the deadlines are acted on. They arrived
 before the timer was read, so they count as in time. Only as many as were in the inbox when the timer was read are
@@ -416,6 +420,39 @@ cancelled learns its responders when the cancellation takes effect, as one that 
 by then, and evicts none. A handler that leaves the loop at the first answer and returns cancels its multicast, and
 without this each such multicast would wait out the ack window.
 
+### Heartbeats tell a caller that its responder went away
+
+A caller asks for heartbeats with `Microbus-Heartbeat` when its time budget is longer than the silence it tolerates,
+`heartbeatSilence` intervals: 4 of 5 seconds, so 20 seconds. Not in LOCAL, where a developer paused in a debugger would
+be cut off. The responder names the interval it will use in its first ack, no shorter than `minHeartbeat`, and until it
+has sent its reply it acks again at that interval with the status `102 Processing`, from a timer of its own
+(`startHeartbeats`). The caller keeps, for each responder that named an interval, the time it last heard from it, and
+adds the end of its silence to the deadlines of its one timer. Any later ack of that responder counts, the acks of the
+fragments of a body included, which cover the transfer before the handler starts. A responder silent for that long fails
+with a `410` marked `lost_heartbeat`, as a time budget that runs out fails it, and the others of a multicast go on.
+Silence that would end at or after the time budget is left to the budget.
+
+A heartbeat says that the request is still in flight there, not only that the process is alive: the responder stops them
+once it has sent its reply, so a reply lost on its way ends the wait as a responder that died does. Do not replace them
+with a ping by the caller to each instance it waits on: it takes a new op code, a table that every request shares and a
+lookup on every message received, and a lost reply is still waited for until the budget ends.
+
+A responder sends heartbeats whenever its caller asks, also when its reply goes over the short-circuit transport, where
+they are not needed: there they cost a call within the process every interval, of requests that take longer than the
+silence. Do not exempt them: how the request came does not tell how the reply goes, since a multicast goes over NATS
+whenever it is connected, also to the responders of the caller's own process, and neither does whether the caller is in
+the process, since with the short-circuit transport disabled the reply goes over NATS, which can lose it.
+
+`102` tells a heartbeat from a first ack, which is `100 Continue` or `202 Accepted`. A heartbeat must not count as a new
+responder, send the rest of a body again, or be taken for an ack that came after the body was released. It can be the
+last message in the inbox, so a multicast checks whether it is complete after a heartbeat too (`completed`). One that
+arrives after the caller returned is dropped by `handleLateResponse`, with no log and no eviction of known responders.
+
+The interval of 5 seconds and the silence of 20 trade detection for false alarms. A healthy responder paused for longer
+than the silence, by CPU throttling or a starved node, fails its caller's request, which costs more than noticing a dead
+one in 20 seconds rather than the 8 of an interval of 2 seconds. Since a request does not wait out its budget for a
+responder that went away, the default time budget is the maximum, 15 minutes.
+
 ### Fault codes and hops mark the errors the connector raises
 
 A status code cannot say why an error was raised, or where: a `404` is a missing record or a request that no
@@ -431,6 +468,7 @@ errors it raises with a fault code (`errors.FaultCode`):
 - `loop_detected`, the `508` of a call depth overflow.
 - `transfer_expired`, the `408` of a request or a response whose fragments stopped arriving, and of a fragment that
   finds no transfer to join.
+- `lost_heartbeat`, the `410` of a responder that went silent while it worked on a request, raised by `makeRequest`.
 
 The fault code survives wrapping and the bus, so it says what failed wherever the error arrives, but not where. The
 hop says where (`errors.Hop`). It counts the replies that carried the error back to a caller: `decodeResponseError`
@@ -820,7 +858,7 @@ budget, by the connector-wide defrag sweeper (see "Fragment reassembly" below).
 `makeRequest` drops its hold on the request body as soon as the body can no longer be needed, rather than pinning it
 until the response arrives. The duration of a remote call is not ours to control, so holding a body for it makes
 in-flight memory a function of how slow the far end is: a hung downstream turns every queued request into a retained
-body for the whole time budget (20s by default, up to 15 minutes). Releasing early makes the retention a function of
+body for the whole time budget (15 minutes by default). Releasing early makes the retention a function of
 the ack window instead, which is ours.
 
 The body is released at two points, in `releaseBody`:
