@@ -403,12 +403,14 @@ func checkKey(key string) error {
 	return nil
 }
 
-// Store an element in the cache, at the replica that owns the key.
-//
-// A store that the owner refuses, because the replica is joining or leaving or because this replica's view of the
-// members is behind, invalidates the key on every replica instead, as if the element had been evicted. A store that
-// the owner does not answer has an unknown outcome: the owner is reset so the store cannot take effect later, and
-// Store returns an error if the owner does not confirm the reset.
+/*
+Store an element in the cache, at the replica that owns the key.
+
+A store that the owner refuses, because the replica is joining or leaving or because this replica's view of the
+members is behind, invalidates the key on every replica instead, as if the element had been evicted. A store that
+the owner does not answer has an unknown outcome: the owner is reset so the store cannot take effect later, and
+Store returns an error if the owner does not confirm the reset.
+*/
 func (c *Cache) Store(ctx context.Context, key string, value []byte, options ...StoreOption) error {
 	err := checkKey(key)
 	if err != nil {
@@ -952,23 +954,25 @@ func (c *Cache) Has(ctx context.Context, key string, options ...LoadOption) (fou
 	return ok, nil
 }
 
-// LoadOrCompute returns the value for key from the cache. On miss, maker is called to produce the
-// value, which is stored in the cache and returned. Concurrent callers in the same process for the
-// same key share a single maker invocation, preventing cache stampede, and each gets its own copy of the value.
-//
-// If maker returns an error, the value is not cached, the error is returned to all waiters, and the
-// next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
-// nonetheless, and the next caller computes it again. Stampede protection is per-process: with N peers, up to
-// N concurrent maker invocations may occur on a cold key.
-//
-// The shared maker runs with the context of the caller that first entered it. If that context ends before
-// the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
-// ends first returns its error.
-//
-// A value whose key is written while the maker runs, by any replica, is returned to the callers that were waiting
-// for it but not cached, since the maker may have read what the write replaces. In contrast, a Store that follows a
-// Load always applies, so prefer LoadOrCompute to the two when the key may be written in between. A value that is
-// being stored at the moment of a DeletePrefix or DeleteContains may still be cached, for as long as its max age.
+/*
+LoadOrCompute returns the value for key from the cache. On miss, maker is called to produce the
+value, which is stored in the cache and returned. Concurrent callers in the same process for the
+same key share a single maker invocation, preventing cache stampede, and each gets its own copy of the value.
+
+If maker returns an error, the value is not cached, the error is returned to all waiters, and the
+next caller will retry. A value that cannot be stored, such as while its owner is unreachable, is returned
+nonetheless, and the next caller computes it again. Stampede protection is per-process: with N peers, up to
+N concurrent maker invocations may occur on a cold key.
+
+The shared maker runs with the context of the caller that first entered it. If that context ends before
+the value is ready, one of the waiters takes over with its own maker and context. A waiter whose own context
+ends first returns its error.
+
+A value whose key is written while the maker runs, by any replica, is returned to the callers that were waiting
+for it but not cached, since the maker may have read what the write replaces. In contrast, a Store that follows a
+Load always applies, so prefer LoadOrCompute to the two when the key may be written in between. A value that is
+being stored at the moment of a DeletePrefix or DeleteContains may still be cached, for as long as its max age.
+*/
 func (c *Cache) LoadOrCompute(ctx context.Context, key string, maker func(ctx context.Context) ([]byte, error), options ...StoreOption) (value []byte, err error) {
 	err = checkKey(key)
 	if err != nil {

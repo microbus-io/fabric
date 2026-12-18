@@ -205,8 +205,8 @@ random factor between 0.8 and 1.2, so that the steps a throttle held do not all 
 `retryAfter`, so each wait is at least what the provider asked for. The horizon is the `RateLimitHorizon` config, 96
 hours by default, and counts only the backoff, so a `retryAfter` that varies from call to call does not distort it:
 Dwarf recomputes the total of earlier delays from the current call's arguments, and a `retryAfter` passed as the delay
-would be multiplied by the number of attempts. The cost is that a wait can run up to an hour past the provider's reset,
-and that a provider throttling for days on end stretches the wall time past the horizon.
+would be multiplied by the number of attempts. The cost is that a wait can run up to 72 minutes past the provider's
+reset, and that a provider throttling for days on end stretches the wall time past the horizon.
 
 Do not bound the retry by the task's time budget: the budget says how long a call may run, not how long a provider may
 throttle, and a quota that resets daily, or the backlog after it, takes far longer than a 2-minute budget. Only a

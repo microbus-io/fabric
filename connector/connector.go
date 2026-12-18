@@ -385,18 +385,20 @@ func (c *Connector) Locality() string {
 	return c.locality
 }
 
-// NewDistribCache creates a cache that stores data among all the replicas of the microservice. Each replica holds at
-// most maxMemory bytes of it, and each element is kept for at most maxAge from when it was stored, however often it is
-// loaded. A maxMemory or maxAge of zero or less disables the cache, which then stores nothing, so that a config can
-// turn it off. The name tells the microservice's caches apart: a letter followed by letters or digits, used once,
-// regardless of case.
-// Create the cache in OnStartup and close it in OnShutdown. A cache left open when OnShutdown returns is taken off the
-// bus and reported.
-//
-// A distributed cache is slower than a local cache, since its operations cross the network, but its capacity grows
-// with the number of replicas. A load never returns a value older than one that a completed store or delete left.
-// Elements can be lost at any time, among others whenever a replica joins or leaves, so cache only what can be
-// computed again, and do not use the cache to share state among replicas.
+/*
+NewDistribCache creates a cache that stores data among all the replicas of the microservice. Each replica holds at
+most maxMemory bytes of it, and each element is kept for at most maxAge from when it was stored, however often it is
+loaded. A maxMemory or maxAge of zero or less disables the cache, which then stores nothing, so that a config can
+turn it off. The name tells the microservice's caches apart: a letter followed by letters or digits, used once,
+regardless of case.
+Create the cache in OnStartup and close it in OnShutdown. A cache left open when OnShutdown returns is taken off the
+bus and reported.
+
+A distributed cache is slower than a local cache, since its operations cross the network, but its capacity grows
+with the number of replicas. A load never returns a value older than one that a completed store or delete left.
+Elements can be lost at any time, among others whenever a replica joins or leaves, so cache only what can be
+computed again, and do not use the cache to share state among replicas.
+*/
 func (c *Connector) NewDistribCache(ctx context.Context, name string, maxMemory int, maxAge time.Duration) (cache *dlru.Cache, err error) {
 	key := strings.ToLower(name)
 	c.distribCacheLock.Lock()

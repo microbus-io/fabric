@@ -34,12 +34,14 @@ import (
 // maxResponseHeaderBytes limits the headers of a response.
 const maxResponseHeaderBytes = 32 << 10 // Same for all ingress and egress microservices
 
-// newEgressTransport creates the transport of an egress client, which sends each request through the proxy that the
-// proxy config selects for it, if any.
-//
-// A guarded transport refuses non-public destinations. It checks the IP of every connection it dials directly, and
-// the host in the URL of every request it sends through a proxy, which then resolves and connects to the
-// destination and is trusted to enforce the rest of the policy. It also refuses a direct request to a proxy itself.
+/*
+newEgressTransport creates the transport of an egress client, which sends each request through the proxy that the
+proxy config selects for it, if any.
+
+A guarded transport refuses non-public destinations. It checks the IP of every connection it dials directly, and
+the host in the URL of every request it sends through a proxy, which then resolves and connects to the
+destination and is trusted to enforce the rest of the policy. It also refuses a direct request to a proxy itself.
+*/
 func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 	transport := defaultTransport()
 	transport.MaxIdleConnsPerHost = transport.MaxIdleConns

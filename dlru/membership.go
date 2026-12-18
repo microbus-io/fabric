@@ -268,19 +268,21 @@ const silentRepeats = 2
 // deploymentTesting is the name of the deployment of a testing app, as the connector names it.
 const deploymentTesting = "TESTING"
 
-// join announces this replica and activates it once its peers agree with it on the view: every member in its view has
-// answered this attempt's announce, and every answer carries the digest of the joiner's own view. A member answers
-// only once it has dropped the keys that move to this replica, or its whole shard if clear is set. While the views
-// disagree, the joiner repeats the announce, by broadcast, a short while later. A repeat carries the joiner's digest,
-// and a member whose view differs rediscovers its peers, so that a member that others still list after a crash is
-// removed, and a member whose answer went unheard is heard. A member of the joiner's own view that leaves a few
-// broadcasts unanswered is taken to be gone and removed from it, as a broadcast takes a silent member to be gone. A
-// joiner never activates while an answer reports another view, and keeps repeating instead. Answers from members known
-// to have said goodbye are ignored. A join that is refused, or that hears from a member this replica had dropped,
-// starts over as one that clears the cache.
-//
-// A join that heard from no peer, or dropped a silent member, may have left a live replica out, so outside a testing
-// app it rediscovers a few seconds after it activates.
+/*
+join announces this replica and activates it once its peers agree with it on the view: every member in its view has
+answered this attempt's announce, and every answer carries the digest of the joiner's own view. A member answers
+only once it has dropped the keys that move to this replica, or its whole shard if clear is set. While the views
+disagree, the joiner repeats the announce, by broadcast, a short while later. A repeat carries the joiner's digest,
+and a member whose view differs rediscovers its peers, so that a member that others still list after a crash is
+removed, and a member whose answer went unheard is heard. A member of the joiner's own view that leaves a few
+broadcasts unanswered is taken to be gone and removed from it, as a broadcast takes a silent member to be gone. A
+joiner never activates while an answer reports another view, and keeps repeating instead. Answers from members known
+to have said goodbye are ignored. A join that is refused, or that hears from a member this replica had dropped,
+starts over as one that clears the cache.
+
+A join that heard from no peer, or dropped a silent member, may have left a live replica out, so outside a testing
+app it rediscovers a few seconds after it activates.
+*/
 func (c *Cache) join(ctx context.Context, attempt uint64, clear bool) {
 	self := c.svc.ID()
 	round := 0

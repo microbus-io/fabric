@@ -39,16 +39,18 @@ const maxSubjectLength = 1024
 // constraint.
 const subjectHexDigits = "0123456789abcdef"
 
-// escapeHostname encodes a hostname for placement in a single NATS subject segment.
-//
-// Encoding rules:
-//   - '.' becomes '_' (keeps typical microservice identities like "payments.core"
-//     readable).
-//   - '_' and the URL-special characters that the route validator allows (e.g. '$',
-//     '!', '~') are percent-encoded as %xx with lowercase hex digits.
-//   - The canonical alphanumerics + '-' pass through unchanged.
-//
-// Different lowercase hostnames have different encodings.
+/*
+escapeHostname encodes a hostname for placement in a single NATS subject segment.
+
+Encoding rules:
+  - '.' becomes '_' (keeps typical microservice identities like "payments.core"
+    readable).
+  - '_' and the URL-special characters that the route validator allows (e.g. '$',
+    '!', '~') are percent-encoded as %xx with lowercase hex digits.
+  - The canonical alphanumerics + '-' pass through unchanged.
+
+Different lowercase hostnames have different encodings.
+*/
 func escapeHostname(hostname string) string {
 	if !needsHostnameEscape(hostname) {
 		return hostname

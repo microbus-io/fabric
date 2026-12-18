@@ -70,15 +70,17 @@ var bodilessExcludeHeader = map[string]bool{
 	"Trailer":           true,
 }
 
-// ReadResponse parses an HTTP response from a byte buffer emitted by the Microbus transport. The body comes back as a
-// [BodyReader] with an exact length, which makes it reusable ([BodyReader.Reset]) and lets [Copy] and
-// [NewFragResponse] use its bytes without copying them. A body framed by Content-Length is not copied.
-//
-// The buffer must hold exactly one complete response. A body must have exactly the length that its Content-Length
-// header declares. A response without a body keeps the Content-Length header it declares, or has none when it declares
-// none, while its ContentLength field is 0. A response whose status has no body (1xx, 204 and 304) has none, whatever
-// follows its header. A chunked body must end the buffer and carry no trailers. The Close field is always false, since
-// it describes a connection, which a response on the bus does not have.
+/*
+ReadResponse parses an HTTP response from a byte buffer emitted by the Microbus transport. The body comes back as a
+[BodyReader] with an exact length, which makes it reusable ([BodyReader.Reset]) and lets [Copy] and
+[NewFragResponse] use its bytes without copying them. A body framed by Content-Length is not copied.
+
+The buffer must hold exactly one complete response. A body must have exactly the length that its Content-Length
+header declares. A response without a body keeps the Content-Length header it declares, or has none when it declares
+none, while its ContentLength field is 0. A response whose status has no body (1xx, 204 and 304) has none, whatever
+follows its header. A chunked body must end the buffer and carry no trailers. The Close field is always false, since
+it describes a connection, which a response on the bus does not have.
+*/
 func ReadResponse(data []byte) (*http.Response, error) {
 	src := bytes.NewReader(data)
 	buf := bufio.NewReader(src)

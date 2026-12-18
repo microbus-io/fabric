@@ -212,17 +212,19 @@ func (app *Application) Interrupt() {
 	}
 }
 
-// Run starts up all microservices included in this app, waits for interrupt, then shuts them down.
-// Startup takes as long as it needs, unless the env var MICROBUS_STARTUP_TIME_BUDGET limits it. Shutdown has
-// 28 seconds, or the duration in MICROBUS_SHUTDOWN_TIME_BUDGET. A budget is the deadline of the ctx passed to
-// each microservice's OnStartup or OnShutdown.
-//
-// A SIGINT or SIGTERM received during startup cancels it, and the microservices that started are shut
-// down again, as after any failed startup. After the first signal, a second one ends the process at once
-// with exit code 128 plus the signal number, unless it arrives within a second of the first, which is taken
-// as the same interrupt delivered twice. Only OS signals count: a shutdown begun by [Application.Interrupt] is
-// ended by the second OS signal, not the first. Otherwise, Run waits for every callback to return.
-// For programmatic control, use [Application.Startup] and [Application.Shutdown] directly.
+/*
+Run starts up all microservices included in this app, waits for interrupt, then shuts them down.
+Startup takes as long as it needs, unless the env var MICROBUS_STARTUP_TIME_BUDGET limits it. Shutdown has
+28 seconds, or the duration in MICROBUS_SHUTDOWN_TIME_BUDGET. A budget is the deadline of the ctx passed to
+each microservice's OnStartup or OnShutdown.
+
+A SIGINT or SIGTERM received during startup cancels it, and the microservices that started are shut
+down again, as after any failed startup. After the first signal, a second one ends the process at once
+with exit code 128 plus the signal number, unless it arrives within a second of the first, which is taken
+as the same interrupt delivered twice. Only OS signals count: a shutdown begun by [Application.Interrupt] is
+ended by the second OS signal, not the first. Otherwise, Run waits for every callback to return.
+For programmatic control, use [Application.Startup] and [Application.Shutdown] directly.
+*/
 func (app *Application) Run() error {
 	osSig := make(chan os.Signal, 1)
 	signal.Notify(osSig, syscall.SIGINT, syscall.SIGTERM)

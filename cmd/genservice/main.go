@@ -14,13 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command genservice generates a microservice's boilerplate from its api package definition.go: client.go,
-// intermediate.go, mock.go, mock_test.go, and manifest.yaml. It also syncs the godoc of each hand-written
-// *Service handler method to its feature's description.
-//
-// Usage: genservice [-check] <dir> [<dir>...]. Each dir is a microservice directory <x>, which holds
-// <x>api/definition.go. With -check, nothing is written; the command exits 2 if any output is out of date (a CI
-// guard), 1 on error, 0 when everything is current.
+/*
+Command genservice generates a microservice's boilerplate from its api package definition.go: client.go,
+intermediate.go, mock.go, mock_test.go, and manifest.yaml. It also syncs the godoc of each hand-written
+*Service handler method to its feature's description.
+
+Usage: genservice [-check] <dir> [<dir>...]. Each dir is a microservice directory <x>, which holds
+<x>api/definition.go. With -check, nothing is written; the command exits 2 if any output is out of date (a CI
+guard), 1 on error, 0 when everything is current.
+*/
 package main
 
 import (
