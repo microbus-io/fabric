@@ -92,6 +92,8 @@ func install(src, dst string) error {
 	for _, name := range shipped {
 		err = copyDir(filepath.Join(srcSkills, name), filepath.Join(dstSkills, name))
 		if err != nil {
+			// Half a skill could pass for the project's own in the next run
+			os.RemoveAll(filepath.Join(dstSkills, name))
 			return err
 		}
 	}

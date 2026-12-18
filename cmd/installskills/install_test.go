@@ -116,6 +116,35 @@ func TestInstall_NameClashChangesNothing(t *testing.T) {
 	}
 }
 
+func TestInstall_FailedCopyCanRunAgain(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	src := writeTree(t, map[string]string{
+		"go.mod":                       "module framework",
+		".claude/rules/microbus.md":    "rules",
+		".claude/skills/kept/notes.md": "notes",
+	})
+	dst := writeTree(t, map[string]string{"go.mod": "module project"})
+
+	// The copy fails at the dangling link, before it reaches notes.md
+	skill := filepath.Join(src, ".claude", "skills", "kept", "SKILL.md")
+	err := os.Symlink("missing", skill)
+	assert.NoError(err)
+	err = install(src, dst)
+	assert.Error(err)
+	_, err = os.Stat(filepath.Join(dst, ".claude", "skills", "kept"))
+	assert.True(os.IsNotExist(err))
+
+	err = os.Remove(skill)
+	assert.NoError(err)
+	err = os.WriteFile(skill, []byte(frameworkSkill), 0o644)
+	assert.NoError(err)
+	err = install(src, dst)
+	assert.NoError(err)
+	assert.Equal(frameworkSkill, readTree(t, dst)[".claude/skills/kept/SKILL.md"])
+}
+
 func TestInstall_RefusesWrongDirectory(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
