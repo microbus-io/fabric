@@ -716,6 +716,70 @@ func TestForemanIntegration_CrossReplica(t *testing.T) {
 	assert.Equal(25, out.State.GetInt("n"))
 }
 
+// TestForemanIntegration_ShutdownHandsBackTask checks that a foreman shut down while a task runs longer than its
+// shutdown budget returns within the budget, and leaves the flow open, its step handed back to run again later rather
+// than failed.
+func TestForemanIntegration_ShutdownHandsBackTask(t *testing.T) {
+	ctx := context.Background()
+	assert := testarossa.For(t)
+	const host = "inttest.handback"
+
+	entered := make(chan bool, 1)
+	release := make(chan bool)
+	defer close(release)
+	wf := connector.New(host).Init(func(c *connector.Connector) error {
+		subscribeGraph(c, "SlowGraph", ":428/slow", func() *workflow.Graph {
+			g := workflow.NewGraph("Slow")
+			g.SetURL("Slow", host+":428/slow-task")
+			g.AddTransition("Slow", workflow.End)
+			return g
+		})
+		subscribeTask(c, "Slow", ":428/slow-task", func(f *workflow.Flow) error {
+			select {
+			case entered <- true:
+			default:
+			}
+			<-release // Longer than the foreman's shutdown, whatever becomes of its caller
+			return nil
+		})
+		return nil
+	})
+	first := NewService()
+	tester := connector.New("inttest.handback.client")
+	app := application.New()
+	app.Add(first, wf, tester)
+	app.RunInTest(t)
+
+	client := foremanapi.NewClient(tester)
+	flowKey, err := client.Create(ctx, host+":428/slow", nil, nil)
+	assert.MustNoError(err)
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the task did not start")
+	}
+
+	// Another replica, which keeps the testing database open, a closed one being dropped. The step runs on the first
+	second := NewService()
+	app.Add(second)
+	err = second.Startup(ctx)
+	assert.MustNoError(err)
+
+	// The foreman's shutdown keeps to its budget, though the task runs on
+	shutdownCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	first.Shutdown(shutdownCtx)
+	elapsed := time.Since(t0)
+	assert.True(elapsed < 3*time.Second, "shutdown took %v", elapsed)
+
+	// The other replica finds the flow still open: its step was handed back, not failed
+	outcome, err := client.Snapshot(ctx, flowKey)
+	if assert.NoError(err) {
+		assert.Equal(workflow.StatusRunning, outcome.Status)
+	}
+}
+
 // TestForemanIntegration_SubgraphRequiredClaims checks that a workflow with requiredClaims runs as a subgraph when the
 // actor of the flow has the claims, and not otherwise.
 func TestForemanIntegration_SubgraphRequiredClaims(t *testing.T) {

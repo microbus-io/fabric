@@ -12,7 +12,7 @@ all orchestration logic — scheduling, execution, fan-out/fan-in, transitions, 
 schema, metrics, and tracing. This service owns only the Microbus seam:
 
 - **Bus endpoints** delegate 1:1 to engine methods (`Create`, `Run`, `Resume`, `Cancel`, `Terminate`, …). The
-  service struct holds the engine as a member (`svc.engine`), built in `OnStartup`, drained in `OnShutdown`.
+  service struct holds the engine as a member (`svc.engine`), built in `OnStartup`, shut down in `OnShutdown`.
 - **`engine.Host` implementation** (`host.go`): two methods - `LoadGraph` (GET the graph over the bus) and
   `ExecuteTask` (mint the actor token from baggage, POST the flow to the task URL, return any transport error
   undecorated). The engine has no stop-notification callback and no cross-replica transport, so `Host`
@@ -257,6 +257,16 @@ in practice the generated workflow endpoints yield the 503.
 **`Cancel` and `Terminate` only record the request.** The engine marks the root and returns, and the tree drains as its
 steps come up for dispatch, so the flow is still open when the call returns. The endpoints do not wait for the close: a
 caller that needs it calls `Await`, which treats an interrupted flow on its way down as not stopped.
+
+**The engine's shutdown keeps to `OnShutdown`'s deadline.** `OnShutdown` passes its context to `engine.Shutdown`, which
+takes no new work, cancels the calls to tasks still running at 80% of the time to the deadline, and returns by it. The
+task of a call it cancelled is not told and may run on, so the engine hands its step back to run again no sooner than
+its time budget plus 30 seconds, by when that run is over unless it ignores its context. `ExecuteTask` meets what the
+engine asks of a host for this: a call on a context that has ended is not sent, the time budget travels with the call to
+the task and ends it there, and a call cancelled while it waits returns an error that wraps `context.Canceled`, never a
+success. A call cancelled within its ack window ends as an ack timeout, for which `ExecuteTask` arms `flow.Redeliver`;
+the engine still waits the time budget plus 30 seconds, since its `Shutdown` cancelled the call
+(`TestForemanIntegration_ShutdownHandsBackTask`).
 
 **`Startup`'s context bounds the engine's schema migrations.** `OnStartup` passes its own, so that a signal during the
 startup stops a migration. The context has a deadline only if `MICROBUS_STARTUP_TIME_BUDGET` sets one, and a release

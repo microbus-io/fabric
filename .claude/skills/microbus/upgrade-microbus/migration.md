@@ -28,7 +28,7 @@ of the flow options passed to `Create` and `Run` (2). A few other changes can al
 The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat` rejects tool URLs
 with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant, and requires a
 metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and `genservice` checks a
-few more things, each with the fix in its message (8). The workflow engine moves to Dwarf v0.19.0: `flow.Retry` returns an
+few more things, each with the fix in its message (8). The workflow engine moves to Dwarf v0.20.1: `flow.Retry` returns an
 error with its `yield` (9), and the foreman's existing databases need an upgrade (10). `Application.AddAndStartup` is removed (11), and
 so are the distributed cache's `SetOffloadDuration` and `OffloadDuration`, and its `ConsistencyCheck` and `Replicate`
 options (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13). A web
@@ -693,9 +693,9 @@ after the block. A statement call with an unlimited horizon, such as `flow.Retry
 
 ### 10. Tell the User How to Upgrade the Foreman's Databases
 
-The foreman embeds Dwarf v0.19.0, up from v0.16.0. A database it creates is ready. An existing one needs the statements
+The foreman embeds Dwarf v0.20.1, up from v0.16.0. A database it creates is ready. An existing one needs the statements
 in the "Breaking" section of each of these release notes, in this order, for its live tables and for those of every
-archive day:
+archive day. Dwarf v0.20 changes no schema:
 
 1. https://github.com/microbus-io/dwarf/releases/tag/v0.17.0 adds the `deferrals` column.
 2. https://github.com/microbus-io/dwarf/releases/tag/v0.18.0 renames it, adds columns, and converts the payload columns.

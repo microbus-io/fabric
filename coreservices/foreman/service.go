@@ -26,14 +26,14 @@ Service implements the foreman.core microservice.
 
 The foreman orchestrates agentic workflow execution. It is a thin Microbus adapter over an embedded
 dwarf workflow engine: the engine owns all orchestration logic (scheduling, execution, fan-out/fan-in,
-transitions, retries, subgraphs, breakers, backpressure), while this service translates bus endpoints to
-engine calls and injects bus-flavored implementations of the engine's Host interface.
+transitions, retries, subgraphs), while this service translates bus endpoints to engine calls and injects
+bus-flavored implementations of the engine's Host interface.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
 
 	// engine is the embedded dwarf workflow engine. All orchestration logic lives here; the service
-	// is a thin adapter. Built and started in OnStartup, drained in OnShutdown. The service itself
+	// is a thin adapter. Built and started in OnStartup, shut down in OnShutdown. The service itself
 	// implements engine.Host (see host.go), so it is injected via SetHost(svc).
 	engine *engine.Engine
 }
@@ -105,8 +105,9 @@ func engineID(id string) int64 {
 	return int64(binary.BigEndian.Uint64(sum[:8])&math.MaxInt64) | 1
 }
 
-// OnShutdown is called when the microservice is shut down. It shuts down the engine, which finishes the steps in
-// flight and closes its database connections.
+// OnShutdown is called when the microservice is shut down. It shuts down the engine within the deadline of ctx: the
+// engine takes no new work, cancels the calls to tasks still running at 80% of the time to the deadline, hands their
+// steps back to run again later, and closes its database connections.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	if svc.engine != nil {
 		err = svc.engine.Shutdown(ctx)
