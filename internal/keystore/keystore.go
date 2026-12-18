@@ -129,7 +129,7 @@ func New(fetch Fetcher, launch Launcher, options ...Option) *Store {
 // and no longer than ctx allows. Any fetch it starts runs on ctx without its cancellation and with an empty frame.
 //
 // It returns [ErrUnknownKey] if the latest fetch succeeded but no valid key has the ID, the error of the latest fetch
-// if it failed, or a 408 if ctx ends first.
+// if it failed, or the error of ctx if it ends first: a 408 marked time_budget for a deadline that passed.
 func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519.PublicKey, err error) {
 	s.mu.Lock()
 	state := s.issuerLocked(issuer)

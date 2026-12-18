@@ -1243,7 +1243,7 @@ func (c *Connector) verifyToken(ctx context.Context, token string, requiredClaim
 		return key, nil
 	}, jwt.WithValidMethods(validMethods))
 	if err != nil {
-		if fetchErr != nil && ctx.Err() != nil {
+		if ctx.Err() != nil && errors.Is(fetchErr, ctx.Err()) {
 			return nil, errors.Trace(fetchErr) // The request ended while it waited for the key, which says nothing of the token
 		}
 		if fetchErr != nil {

@@ -49,9 +49,11 @@ returns `nil`, and the engine sends the step again as it stands. It reads the co
 
 Anything else is the task's answer, a `408` marked `time_budget` included: a task that ran past its deadline while its
 microservice kept sending heartbeats is too slow or does not end, and another run would most likely end the same way and
-hold back the flow's `onError` route. Do not use `flow.Retry` to send a step again: it starts the step over, so a task
-whose microservice went away after a human answered its `Interrupt`, or after its subgraph returned, would ask again or
-run a new child.
+hold back the flow's `onError` route. Below the heartbeats' threshold, a budget of 20 seconds or less or in `LOCAL`, a
+`408` cannot tell a task that does not end from a host that crashed or a reply that was lost, so a crash then fails the
+step too, the safer guess when it may be the task that does not end. Do not use `flow.Retry` to send a step again: it
+starts the step over, so a task whose microservice went away after a human answered its `Interrupt`, or after its
+subgraph returned, would ask again or run a new child.
 
 **One backoff for every cause, bounded by `RedeliveryHorizon`.** The backoff starts at about a second, randomized by 20%
 either way so that the steps that waited on one microservice do not all arrive when it returns, and doubles up to an
@@ -104,7 +106,8 @@ sum.)
 failed (the alertable "a microservice is missing" signal). It lives here, not in the engine, because the engine is
 host-agnostic and never sees the ack-timeout: it counts a redelivery, as
 `dwarf_steps_executed_total{status="redelivered"}`, but not for which task, nor that the last one gave up, which is a
-failure like any other. The label is `task_url`, the dispatch URL `ExecuteTask` receives.
+failure like any other. The label is `task_url`, the dispatch URL `ExecuteTask` receives. A call that the engine's
+`Shutdown` cancels within its ack window also ends as an ack timeout, and counts as a `retry`.
 
 The name parallels the framework's own `microbus_client_timeout_requests`, which the connector already increments
 for *every* downstream timeout. We do not just filter that by `service="foreman.core"` because (a) it conflates the
@@ -249,9 +252,9 @@ a 503 it may wait out with `flow.Retry`. A `404` returned by a responding endpoi
 reported to the engine as `(nil, nil)`, which it turns into its own 404. An ack timeout that the endpoint ran into on a
 call of its own arrives as a `502` and is returned as it is: a 503 would have the calling task wait out what may be a
 mistake in a URL for as long as it retries. An unknown route on a live host also ack-times out on the bus, so in
-practice the generated workflow endpoints yield the 503. A graph host that is `severed` while it serves the graph is a
-503 without the fault code: the spawn fails, and a redelivery of the calling task would only replay the failure, where
-its `flow.Retry` spawns anew.
+practice the generated workflow endpoints yield the 503. A graph host that is `severed` while it serves the graph, or a
+mint of the token for it, is a 503 without the fault code: the spawn fails, and a redelivery of the calling task would
+only replay the failure, where its `flow.Retry` spawns anew.
 
 **`Cancel` and `Terminate` only record the request.** The engine marks the root and returns, and the tree drains as its
 steps come up for dispatch, so the flow is still open when the call returns. The endpoints do not wait for the close: a

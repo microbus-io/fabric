@@ -41,6 +41,9 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 		if errors.FaultCode(err) == "ack_timeout" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)
 		}
+		if errors.FaultCode(err) == "severed" {
+			return nil, failedForGood(err) // The spawn fails, and a redelivery of the calling task replays its failure
+		}
 		if err != nil {
 			return nil, errors.Trace(err)
 		}

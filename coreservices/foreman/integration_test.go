@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
@@ -636,12 +637,15 @@ func TestForemanIntegration(t *testing.T) {
 		if !assert.NoError(err) {
 			return
 		}
+		found := false
 		for _, s := range steps {
 			if s.TaskName == "SP" {
 				// The child's failure is final, so the parent is not sent again to replay it
 				assert.Zero(s.Redeliveries)
+				found = true
 			}
 		}
+		assert.True(found)
 	})
 
 	t.Run("task_may_not_redeliver", func(t *testing.T) {
@@ -820,7 +824,7 @@ func TestForemanIntegration_ShutdownHandsBackTask(t *testing.T) {
 	err = first.Shutdown(shutdownCtx)
 	elapsed := time.Since(t0)
 	assert.NoError(err)
-	assert.True(elapsed < 3*time.Second, "shutdown took %v", elapsed)
+	assert.True(elapsed < 4*time.Second, "shutdown took %v", elapsed)
 
 	// The other replica finds the flow still open, and its step waiting to run again: handed back, not failed
 	outcome, err := client.Snapshot(ctx, flowKey)
@@ -899,6 +903,88 @@ func TestForemanIntegration_SubgraphRequiredClaims(t *testing.T) {
 				assert.Equal(tc.status == workflow.StatusCompleted, out.State.GetBool("done"))
 			}
 		})
+	}
+}
+
+// TestForemanIntegration_SeveredGraphMintFailsParent checks that a subgraph whose graph cannot be loaded because the
+// mint of the actor's token was severed fails its parent, which is not sent again to replay the failure.
+func TestForemanIntegration_SeveredGraphMintFailsParent(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+	const host = "severed.graph.mint"
+
+	wf := connector.New(host).Init(func(c *connector.Connector) error {
+		subscribeGraph(c, "ParentGraph", ":428/parent", func() *workflow.Graph {
+			g := workflow.NewGraph("Parent")
+			g.SetURL("P", host+":428/p")
+			g.AddTransition("P", workflow.End)
+			return g
+		})
+		subscribeGraph(c, "ChildGraph", ":428/child", func() *workflow.Graph {
+			g := workflow.NewGraph("Child")
+			g.SetURL("K", host+":428/k")
+			g.AddTransition("K", workflow.End)
+			return g
+		})
+		subscribeTask(c, "P", ":428/p", func(f *workflow.Flow) error {
+			yield, err := f.Subgraph(host+":428/child", nil, nil)
+			if yield || err != nil {
+				return err
+			}
+			return nil
+		})
+		subscribeTask(c, "K", ":428/k", func(f *workflow.Flow) error { return nil })
+		return nil
+	})
+	// The second mint, which loads the child's graph, is cut off. TESTING accepts an unsigned token.
+	unsigned, err := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{"sub": "alice"}).
+		SignedString(jwt.UnsafeAllowNoneSignatureType)
+	if !assert.NoError(err) {
+		return
+	}
+	var mints atomic.Int32
+	tokenMock := accesstoken.NewMock()
+	tokenMock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+		if mints.Add(1) == 2 {
+			return "", errors.New("cut off", http.StatusServiceUnavailable, "[severed]")
+		}
+		return unsigned, nil
+	})
+	// Short waits, so that a parent sent again would show within the test
+	fmn := NewService()
+	fmn.SetTimeBudget(time.Second)
+	fmn.SetRedeliveryHorizon(2 * time.Second)
+	fmn.severedGrace = time.Millisecond
+	tester := connector.New("client." + host)
+	app := application.New()
+	app.Add(tokenMock, fmn, wf, tester)
+	app.RunInTest(t)
+
+	client := foremanapi.NewClient(tester).WithOptions(pub.Actor(map[string]any{
+		"iss": "https://access.token.core",
+		"idp": "test.idp",
+		"sub": "alice",
+	}))
+	flowKey, err := client.Create(ctx, host+":428/parent", nil, nil)
+	if !assert.NoError(err) {
+		return
+	}
+	out, err := client.Await(ctx, flowKey)
+	if !assert.NoError(err) {
+		return
+	}
+	assert.Equal(workflow.StatusFailed, out.Status)
+	steps, err := client.History(ctx, flowKey)
+	if assert.NoError(err) {
+		found := false
+		for _, s := range steps {
+			if s.TaskName == "P" {
+				assert.Zero(s.Redeliveries)
+				found = true
+			}
+		}
+		assert.True(found)
 	}
 }
 

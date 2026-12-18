@@ -341,12 +341,15 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   takes, or whose actor's token no `access.token.core` mints, was sent again for up to the step's time budget, and then
   failed. It is now sent again with a backoff that doubles from a second to an hour, for up to the foreman's new
   `RedeliveryHorizon` config, 96 hours by default, and so is a step whose microservice shut down or went away while it
-  ran, once the step's deadline has passed. So a restart or a deploy of a microservice no longer fails the flows whose
-  tasks run on it. A task may thus run long after its flow reached it, and run again after a first run that was cut off:
-  tell the user to check that each task's work still makes sense when it runs, and is safe to repeat. A missing
-  microservice, or a task URL that does not exist, now fails its flows after days rather than minutes: an alert on the
-  `giveup` outcome of `microbus_foreman_timeout_requests` fires that late, so watch the age of the oldest pending step,
-  `dwarf_steps_oldest_pending_age_seconds`, too.
+  ran, once the step's deadline has passed. So a restart or a deploy of a microservice that shuts down in order no
+  longer fails the flows whose tasks run on it. This holds once every microservice runs v1.52.0: an older one answers
+  its shutdown with a `503` that the foreman does not recognize, and the step fails. A microservice that crashes, or a
+  reply that is lost, is noticed by its heartbeats only for a step whose time budget is over 20 seconds, outside
+  `LOCAL`; with a shorter budget the step fails at its deadline. A task may thus run long after its flow reached it, and
+  run again after a first run that was cut off: tell the user to check that each task's work still makes sense when it
+  runs, and is safe to repeat. A missing microservice, or a task URL that does not exist, now fails its flows after days
+  rather than minutes: an alert on the `giveup` outcome of `microbus_foreman_timeout_requests` fires that late, so watch
+  the age of the oldest pending step, `dwarf_steps_oldest_pending_age_seconds`, too.
 - **The `ChatLoop` workflow retries a rate-limited provider for up to 96 hours.** Its `CallLLM` task waited out a
   provider's `Retry-After` for up to the step's time budget, 2 minutes by default, and then failed. It now backs off
   from a second, doubling to an hour, and waits for the `Retry-After` on top, for up to the new `RateLimitHorizon`
@@ -366,13 +369,13 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
 - **The default time budget is 15 minutes, and a responder that goes away, or a reply that is lost on the bus, is
   noticed within 20 seconds.** A request on a `ctx` without a deadline, such as one that `OnStartup`, a ticker or
   `svc.Go` makes, had 20 seconds. A request whose time budget is longer than 20 seconds now asks its responder to ack it
-  again every 5 seconds while it works on it, outside `LOCAL`, and fails with a `503` and the fault code
-  `severed` when the responder goes silent for 20 seconds after its ack, because its process went away or its
-  reply was lost. The responder may still be running. Look for calls on such a `ctx` that relied on the 20 seconds to
-  bound them, such as a ticker that must not run long, and give them a `pub.Timeout`, as in
-  `myserviceapi.NewClient(svc).WithOptions(pub.Timeout(20*time.Second))`. Code that checks for the fault codes of the
-  framework can check for `severed` too. An access token minted on such a `ctx`, such as for an actor that a
-  ticker impersonates, lives as long as the time budget, so up to 15 minutes where it lived 20 seconds.
+  again every 5 seconds while it works on it, outside `LOCAL`, and fails with a `503` and the fault code `severed` when
+  the responder goes silent for 20 seconds after its ack, because its process went away or its reply was lost. The
+  responder may still be running. Look for calls on such a `ctx` that relied on the 20 seconds to bound them, such as a
+  ticker that must not run long, and give them a `pub.Timeout`, as in
+  `myserviceapi.NewClient(svc).WithOptions(pub.Timeout(20*time.Second))`. An access token minted on such a `ctx`, such
+  as for an actor that a ticker impersonates, lives as long as the time budget, so up to 15 minutes where it lived 20
+  seconds.
 - **A call ends with its `ctx`.** A call to another microservice whose `ctx` is cancelled used to wait for the reply or
   the time budget. It now returns an error that wraps `context.Canceled`, or the usual `404` ack timeout if no
   microservice took the request, within an ack timeout of the cancellation. One made on a `ctx` that is already

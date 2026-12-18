@@ -469,7 +469,7 @@ found unavailable. So the connector marks the errors it raises that a caller dec
   to serve it (`handleRequest`), one that ran out while awaiting the response, and a transfer that outlived it.
   `handleRequest` gives it also to the error of a handler that returned because its budget ran out: one that wraps
   `context.DeadlineExceeded`, once the deadline of the request's context has passed, and has the default status. The key
-  stores raise it too, when the context is done while a request waits for keys.
+  stores raise it too, when the deadline passes while a request waits for keys.
 
 A fault code exists only for an error that a caller acts on, where its status alone does not say what happened. Do not
 mark every error the framework raises: the `508` of a call depth overflow is the framework's alone, and nothing decides
