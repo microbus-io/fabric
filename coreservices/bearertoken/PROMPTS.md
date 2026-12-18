@@ -2,7 +2,7 @@
 
 Create a core microservice at hostname `bearer.token.core` that issues long-lived JWTs signed with Ed25519 keys for external actor authentication.
 
-The service holds up to two key entries (primary and alternative) to support graceful key rotation. Each key entry stores the parsed Ed25519 private/public key pair and a `kid` derived from the first 8 bytes of the SHA-256 hash of the public key. Keys are loaded from `PrivateKey` and `AltPrivateKey` secret config properties, which accept either full PEM format or raw base64-encoded DER. Both configs have `OnChanged` callbacks that reload the respective key entry without restart. In `LOCAL` and `TESTING` deployments, if no primary key is configured, an ephemeral key is auto-generated at startup.
+The service holds up to two key entries (primary and alternative) to support graceful key rotation. Each key entry stores the parsed Ed25519 private/public key pair and a `kid` derived from the first 8 bytes of the SHA-256 hash of the public key. Keys are loaded from `PrivateKey` and `AltPrivateKey` secret config properties, which accept either full PEM format or raw base64-encoded DER. Both configs have `OnChanged` callbacks that reload the respective key entry without restart. When `PrivateKey` changes, record the time with the new key under one lock; for 5 minutes after it, `Mint` signs with the alternative key if there is one, so that the change reaches every replica before any signs with the new key. In `LOCAL` and `TESTING` deployments, if no primary key is configured, an ephemeral key is auto-generated at startup.
 
 Expose two endpoints:
 

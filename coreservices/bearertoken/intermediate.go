@@ -125,7 +125,10 @@ sent the request, and must not trust it longer unless a later response renews it
 	)
 	svc.DefineConfig( // MARKER: AltPrivateKey
 		bearertokenapi.AltPrivateKey.Name,
-		cfg.Description(`AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.`),
+		cfg.Description(`AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
+JWKS publishes it beside PrivateKey, and it signs for 5 minutes after PrivateKey changes, while the change
+reaches every replica. To rotate keys, set PrivateKey to the new key and AltPrivateKey to the old one, and
+remove AltPrivateKey once the tokens of the old key expire.`),
 		cfg.Secret(),
 		cfg.OnChanged(svc.OnChangedAltPrivateKey),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -237,6 +240,9 @@ func (svc *Intermediate) SetPrivateKey(value bearertokenapi.PrivateKeyStr) (err 
 }
 
 // AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
+// JWKS publishes it beside PrivateKey, and it signs for 5 minutes after PrivateKey changes, while the change
+// reaches every replica. To rotate keys, set PrivateKey to the new key and AltPrivateKey to the old one, and
+// remove AltPrivateKey once the tokens of the old key expire.
 func (svc *Intermediate) AltPrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: AltPrivateKey
 	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.AltPrivateKey.Name))
 }

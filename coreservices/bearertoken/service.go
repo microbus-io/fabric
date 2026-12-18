@@ -42,9 +42,9 @@ var (
 	_ bearertokenapi.Client
 )
 
-// keyActivationDelay is how long a newly configured primary key is published in JWKS before it
-// signs any token. During the window the alternate (outgoing) key keeps signing.
-const keyActivationDelay = 10 * time.Second
+// keyActivationDelay is how long a primary key that changed at runtime is published in JWKS before it signs any token,
+// if there is an alternate key, which signs in its place.
+const keyActivationDelay = 5 * time.Minute
 
 // keyEntry holds a parsed Ed25519 key pair and its metadata.
 type keyEntry struct {
@@ -87,32 +87,27 @@ func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.issClaim = "https://" + svc.Hostname()
-	primary, err := svc.PrivateKey().Key()
+	primaryKey, err := svc.PrivateKey().Key()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	svc.loadKey(primary, &svc.primary)
-	alt, err := svc.AltPrivateKey().Key()
+	altKey, err := svc.AltPrivateKey().Key()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	svc.loadKey(alt, &svc.alt)
 	// Auto-generate a key in LOCAL or TESTING if none is configured
-	if svc.primary == nil && (svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING) {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if primaryKey == nil && (svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING) {
+		_, primaryKey, err = ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return errors.Trace(err)
 		}
-		hash := sha256.Sum256(pub)
-		kid := base64.RawURLEncoding.EncodeToString(hash[:8])
-		svc.mu.Lock()
-		svc.primary = &keyEntry{
-			kid:        kid,
-			privateKey: priv,
-			publicKey:  pub,
-		}
-		svc.mu.Unlock()
 	}
+	primary := newKeyEntry(primaryKey)
+	alt := newKeyEntry(altKey)
+	svc.mu.Lock()
+	svc.primary = primary
+	svc.alt = alt
+	svc.mu.Unlock()
 	return nil
 }
 
@@ -121,22 +116,16 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 	return nil
 }
 
-// loadKey stores an Ed25519 private key in the target, or clears the target if the key is nil.
-func (svc *Service) loadKey(edKey ed25519.PrivateKey, target **keyEntry) {
-	svc.mu.Lock()
-	defer svc.mu.Unlock()
+// newKeyEntry returns the entry of an Ed25519 private key, with a kid derived from its public key, or nil if the key is
+// nil.
+func newKeyEntry(edKey ed25519.PrivateKey) *keyEntry {
 	if edKey == nil {
-		*target = nil
-		return
+		return nil
 	}
 	pubKey := edKey.Public().(ed25519.PublicKey)
-
-	// Derive a stable kid from the public key
 	hash := sha256.Sum256(pubKey)
-	kid := base64.RawURLEncoding.EncodeToString(hash[:8])
-
-	*target = &keyEntry{
-		kid:        kid,
+	return &keyEntry{
+		kid:        base64.RawURLEncoding.EncodeToString(hash[:8]),
 		privateKey: edKey,
 		publicKey:  pubKey,
 	}
@@ -148,24 +137,16 @@ OnChangedPrivateKey is called when the PrivateKey config property changes.
 PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
 */
 func (svc *Service) OnChangedPrivateKey(ctx context.Context) (err error) { // MARKER: PrivateKey
-	svc.mu.RLock()
-	oldKID := ""
-	if svc.primary != nil {
-		oldKID = svc.primary.kid
-	}
-	svc.mu.RUnlock()
-
 	key, err := svc.PrivateKey().Key()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	svc.loadKey(key, &svc.primary)
+	primary := newKeyEntry(key)
 
-	// A change between two distinct keys is a rotation; mark it for the activation delay.
+	// Mint reads the key and the time it changed together, so set them together
 	svc.mu.Lock()
-	if oldKID != "" && svc.primary != nil && svc.primary.kid != oldKID {
-		svc.primaryRotatedAt = time.Now().UTC()
-	}
+	svc.primary = primary
+	svc.primaryRotatedAt = time.Now()
 	svc.mu.Unlock()
 	return nil
 }
@@ -174,13 +155,19 @@ func (svc *Service) OnChangedPrivateKey(ctx context.Context) (err error) { // MA
 OnChangedAltPrivateKey is called when the AltPrivateKey config property changes.
 
 AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
+JWKS publishes it beside PrivateKey, and it signs for 5 minutes after PrivateKey changes, while the change
+reaches every replica. To rotate keys, set PrivateKey to the new key and AltPrivateKey to the old one, and
+remove AltPrivateKey once the tokens of the old key expire.
 */
 func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { // MARKER: AltPrivateKey
 	key, err := svc.AltPrivateKey().Key()
 	if err != nil {
 		return errors.Trace(err)
 	}
-	svc.loadKey(key, &svc.alt)
+	alt := newKeyEntry(key)
+	svc.mu.Lock()
+	svc.alt = alt
+	svc.mu.Unlock()
 	return nil
 }
 
@@ -198,7 +185,7 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 		return "", errors.New("no signing key configured", http.StatusServiceUnavailable)
 	}
 
-	// During the activation delay after a rotation, keep signing with the alternate (outgoing) key.
+	// A primary key that changed recently may not be published by every replica yet
 	if alt != nil && time.Since(rotatedAt) < keyActivationDelay {
 		key = alt
 	}

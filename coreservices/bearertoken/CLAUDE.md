@@ -24,17 +24,31 @@ controls.
 
 ### Rotation delays activating the new primary key
 
-When `PrivateKey` changes to a different key at runtime, `OnChangedPrivateKey` records the rotation time, and `Mint`
-keeps signing with the alternate key (`AltPrivateKey`) for `keyActivationDelay` (10s) before switching to the new
-primary. The new primary is published in JWKS immediately, so verifiers fetch it in advance of the first token it
-signs. This mirrors the access token service's delayed activation and is what keeps the ingress's JWKS fetch limit
-safe (the coupling is documented in `internal/keystore`, under "One fetch per issuer, at most one a second").
+When `PrivateKey` changes at runtime, `OnChangedPrivateKey` records the time, and for `keyActivationDelay` (5 minutes)
+after it `Mint` signs with `AltPrivateKey`, if there is one, rather than with the new primary. JWKS publishes the new
+primary at once. Replicas apply a change at different times: the configurator asks every microservice to fetch its
+values when it starts and every 5 minutes, and a fetch can reach a configurator replica that does not have the change
+yet. A verifier asks one replica for the keys and takes its response as the complete key set, so it refuses a token
+signed with a key that the replica it asked does not publish yet. The delay gives the change time to reach every replica
+before any signs with the new key, unless the configurator's own deployment takes longer. `Mint` reads `AltPrivateKey`
+when it signs, so the delay does not depend on which of the two configs changes first. Without an alternate key the new
+primary signs at once, as when a compromised key is replaced.
 
-The rotation procedure follows from this: set `AltPrivateKey` to the outgoing key, then set `PrivateKey` to the
-incoming key. The alternate must hold the *outgoing* key for the delay to help; if the alternate is set to the
-incoming key instead, the delay signs with a key verifiers may not yet have, which is the opposite of the intent. If
-no alternate is configured, the new primary signs immediately with no overlap. The delay triggers only on a runtime
-change between two distinct keys, never at startup.
+Rotate keys in one config change: `PrivateKey` to the incoming key and `AltPrivateKey` to the outgoing one. Remove
+`AltPrivateKey` once the tokens that the outgoing key signed have expired, `AuthTokenTTL` after the change. Removing it
+sooner signs out the users that hold them, so rotate keys no more often than `AuthTokenTTL`, or accept the sign-outs.
+
+The delay does not apply at startup: a replica that starts cannot tell a rotation from a restart, and delaying every
+startup would sign with the outgoing key for as long as `AltPrivateKey` is set. A replica that starts during the change,
+such as in a deployment of its bundle, signs with the incoming key at once, and a verifier that asks a replica still on
+the outgoing config refuses its tokens. When that can happen, rotate in two changes: first set `AltPrivateKey` to the
+incoming key, so that every replica publishes it, then swap the two.
+
+Do not have verifiers multicast to every replica for its keys instead: a multicast goes over NATS whenever it is
+connected, so an ingress bundled with the bearer token service could no longer reach it in process.
+
+The delay also keeps the verifiers' JWKS fetch limit safe (`internal/keystore`, under "One fetch per issuer, at most one
+a second").
 
 ### JWKS is the replica's complete key set, with a max age
 

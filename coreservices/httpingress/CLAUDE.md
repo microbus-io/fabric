@@ -618,11 +618,11 @@ time, at most once a second, under the rules in `internal/keystore/CLAUDE.md`. T
 so the one-a-second limit is what keeps tokens with made-up kids from turning into a bus call each.
 
 A `bearer.token.core` response is the complete key set of the replica that answers, so the fetcher reports it as
-complete and the store drops a key the moment a fetch omits it. Bearer keys are rotated by hand: the operator sets
-`AltPrivateKey` to the outgoing key and `PrivateKey` to the incoming one, then drops the outgoing key. Bearer tokens
-live 720 hours by default and keep presenting the dropped key's `kid`, so no new `kid` ever prompts a fetch, and it is
-the store's refresh before each key's max age that evicts the dropped key
-(`TestHTTPIngress_BearerKeyRotationEvictsStaleKey`).
+complete and the store drops a key the moment a fetch omits it. Bearer keys are rotated by hand, in steps that the
+bearer token service's notes give, and the last drops the outgoing key. Bearer tokens live 720 hours by default and keep
+presenting the dropped key's `kid`, so no new `kid` ever prompts a fetch, and it is the store's refresh before each
+key's max age that evicts the dropped key. The ingress's part is to report the response as complete, which
+`TestHTTPIngress_BearerKeyRotationEvictsStaleKey` checks; the eviction by a refresh is tested with the store.
 
 The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
 a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid

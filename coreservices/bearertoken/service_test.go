@@ -176,7 +176,9 @@ func TestBearerToken_Mint(t *testing.T) { // MARKER: Mint
 		// Load the raw base64 key
 		key, err := bearertokenapi.PrivateKeyStr(rawBase64).Key()
 		assert.NoError(err)
-		svc.loadKey(key, &svc.primary)
+		svc.mu.Lock()
+		svc.primary = newKeyEntry(key)
+		svc.mu.Unlock()
 
 		// Mint a token with the raw key
 		claims := map[string]any{"sub": "raw-key-user"}
@@ -199,7 +201,9 @@ func TestBearerToken_Mint(t *testing.T) { // MARKER: Mint
 		// Restore the original PEM key
 		key, err = bearertokenapi.PrivateKeyStr(testPEM).Key()
 		assert.NoError(err)
-		svc.loadKey(key, &svc.primary)
+		svc.mu.Lock()
+		svc.primary = newKeyEntry(key)
+		svc.mu.Unlock()
 	})
 
 	t.Run("no_key_configured", func(t *testing.T) {
@@ -280,6 +284,29 @@ func TestBearerToken_DelayedKeyActivation(t *testing.T) { // MARKER: Mint
 		svc.mu.Lock()
 		svc.primaryRotatedAt = svc.primaryRotatedAt.Add(-2 * keyActivationDelay)
 		svc.mu.Unlock()
+		token, err := client.Mint(ctx, map[string]any{"sub": "u"})
+		if assert.NoError(err) {
+			assert.Expect(kidOf(token), newKid)
+		}
+	})
+
+	t.Run("alt_set_after_primary", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// The alternate key signs during the delay, whichever of the two was set first
+		assert.NoError(svc.SetAltPrivateKey(""))
+		assert.NoError(svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(oldPEM)))
+		assert.NoError(svc.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(newPEM)))
+		token, err := client.Mint(ctx, map[string]any{"sub": "u"})
+		if assert.NoError(err) {
+			assert.Expect(kidOf(token), newKid)
+		}
+	})
+
+	t.Run("signs_with_primary_without_alt", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// Without an alternate key, as when a compromised key is replaced, the new primary key signs at once
+		assert.NoError(svc.SetAltPrivateKey(""))
+		assert.NoError(svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(newPEM)))
 		token, err := client.Mint(ctx, map[string]any{"sub": "u"})
 		if assert.NoError(err) {
 			assert.Expect(kidOf(token), newKid)

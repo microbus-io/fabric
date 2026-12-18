@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 6
+const Version = 7
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -54,7 +54,12 @@ var PrivateKey = define.Config{ // MARKER: PrivateKey
 	Callback: true,
 }
 
-// AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
+/*
+AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
+JWKS publishes it beside PrivateKey, and it signs for 5 minutes after PrivateKey changes, while the change
+reaches every replica. To rotate keys, set PrivateKey to the new key and AltPrivateKey to the old one, and
+remove AltPrivateKey once the tokens of the old key expire.
+*/
 var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
 	Name:     "AltPrivateKey",
 	Value:    PrivateKeyStr(""),

@@ -1531,10 +1531,8 @@ func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MA
 	})
 }
 
-// TestHTTPIngress_BearerKeyRotationEvictsStaleKey verifies that a successful bearer-token JWKS fetch
-// replaces the issuer's cached key set rather than merging into it, so a kid the issuer has rotated
-// out of its JWKS stops being trusted. Without eviction a rotated-out (e.g. compromised) bearer key
-// would remain usable for the life of the process.
+// TestHTTPIngress_BearerKeyRotationEvictsStaleKey verifies that the ingress reports a bearer token JWKS response as
+// complete, so that a fetch that omits a key drops it at once.
 func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
