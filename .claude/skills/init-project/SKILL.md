@@ -15,7 +15,7 @@ Copy this checklist and track your progress:
 ```
 Initialize a project to use Microbus:
 - [ ] Step 1: Check if a Microbus project
-- [ ] Step 2: Download agent rules and skills
+- [ ] Step 2: Install agent rules and skills
 - [ ] Step 3: Scaffold the project
 - [ ] Step 4: Verify the build
 - [ ] Step 5: Offer the tour
@@ -29,16 +29,15 @@ If `go.mod` does not include a reference to `github.com/microbus-io/fabric`, thi
 
 Note whether `main/main.go` already exists. If it does not, this is a **new install** - remember this for Step 5.
 
-#### Step 2: Download Agent Rules and Skills
+#### Step 2: Install Agent Rules and Skills
 
-Copy the agent rules and skills from the pinned Microbus version already in the Go module cache. This is version-matched to `go.mod` and needs no network access. The module cache is read-only, so make the copies writable.
+Install the agent rules and skills of the Microbus version in `go.mod`:
 
 ```shell
-src="$(go list -m -f '{{.Dir}}' github.com/microbus-io/fabric)"
-mkdir -p .claude
-cp -R "$src/.claude/rules" "$src/.claude/skills" .claude/
-chmod -R u+w .claude/rules .claude/skills
+go run github.com/microbus-io/fabric/cmd/installskills
 ```
+
+It replaces the framework's rules and skills in the project, if any, and keeps the project's own. If it reports that the project has skills of its own with the names of Microbus skills, ask the user for another name for each, rename the skill's folder and the `name` in its `SKILL.md`, and run it again.
 
 #### Step 3: Scaffold the Project
 

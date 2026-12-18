@@ -33,7 +33,6 @@ func TestSkills(t *testing.T) {
 
 	nameRegexp := regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	resourceRegexp := regexp.MustCompile("`((?:assets|references|scripts)/[^`<>*]+)`")
-	authorRegexp := regexp.MustCompile(`(?m)^  author: microbus\.io$`)
 	specFields := map[string]bool{
 		"name":          true,
 		"description":   true,
@@ -56,22 +55,22 @@ func TestSkills(t *testing.T) {
 		t.Run(dir, func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			content := readFile(t, root, dir+"/SKILL.md")
-			content = strings.ReplaceAll(content, "\r\n", "\n")
+			raw, err := os.ReadFile(filepath.Join(root, dir, "SKILL.md"))
+			assert.NoError(err)
+			content := strings.ReplaceAll(string(raw), "\r\n", "\n")
 			rest, ok := strings.CutPrefix(content, "---\n")
 			assert.True(ok, "no frontmatter")
 			frontmatter, body, ok := strings.Cut(rest, "\n---\n")
 			assert.True(ok, "unterminated frontmatter")
 
 			var fields map[string]any
-			err := yaml.Unmarshal([]byte(frontmatter), &fields)
+			err = yaml.Unmarshal([]byte(frontmatter), &fields)
 			assert.NoError(err)
 			for field := range fields {
 				assert.True(specFields[field], "field %s is not in the specification", field)
 			}
 
-			// The handoff of upgrade-microbus finds the framework's skills by this line
-			assert.True(authorRegexp.MatchString(frontmatter), "no author: microbus.io in the metadata")
+			assert.True(isFrameworkSkill(filepath.Join(root, dir)), "no author: microbus.io in the metadata")
 			metadata, _ := fields["metadata"].(map[string]any)
 			assert.Equal("microbus.io", metadata["author"])
 
@@ -91,4 +90,15 @@ func TestSkills(t *testing.T) {
 		})
 	}
 	testarossa.For(t).True(count > 0, "no skills found")
+}
+
+// TestGoMod checks that go run accepts a package of the framework at a version, which the handoff of an upgrade needs.
+func TestGoMod(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	content, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	assert.NoError(err)
+	directive := regexp.MustCompile(`(?m)^\s*(replace|exclude)\b`)
+	assert.False(directive.Match(content), "go.mod has a replace or exclude directive")
 }

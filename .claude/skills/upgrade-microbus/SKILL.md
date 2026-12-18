@@ -104,41 +104,16 @@ go test ./...
 
 If `CURRENT` is still below `TARGET` here, `TARGET` names no published release the chain could reach (for example a version that was never published); say so and leave the project at `CURRENT`.
 
-**If `NEXT` exists**, hand off to it. Install `NEXT`'s agent rules and skills, which include `NEXT`'s copy of this skill. Run the commands as one script, with `NEXT` replaced by its version (it already carries its `v` prefix, e.g. `v1.46.0`):
+**If `NEXT` exists**, hand off to it. Install `NEXT`'s agent rules and skills, which include `NEXT`'s copy of this skill. From the project root, run the command with `NEXT` replaced by its version (it already carries its `v` prefix, e.g. `v1.46.0`):
 
 ```shell
-tmp=$(mktemp -d)
-if git -c advice.detachedHead=false clone --quiet --depth 1 --branch NEXT https://github.com/microbus-io/fabric "$tmp"; then
-  if grep -sqE '^DEST *= *NEXT$' "$tmp/.claude/skills/upgrade-microbus/migration.md"; then
-    ok=1
-    tag='^  author: microbus\.io[[:space:]]*$'
-    for src in "$tmp"/.claude/skills/*/; do
-      dst=".claude/skills/$(basename "$src")"
-      if [ -f "$dst/SKILL.md" ] && ! grep -qE "$tag" "$dst/SKILL.md"; then
-        echo "$dst is the project's own skill, and has the name of a skill of NEXT"
-        ok=0
-      fi
-    done
-    if [ "$ok" = 1 ]; then
-      mkdir -p .claude/rules && cp "$tmp"/.claude/rules/* .claude/rules/ || ok=0
-      for dst in .claude/skills/*/; do
-        if grep -sqE "$tag" "${dst}SKILL.md"; then rm -rf "$dst" || ok=0; fi
-      done
-      for src in "$tmp"/.claude/skills/*/; do
-        dst=".claude/skills/$(basename "$src")"
-        { rm -rf "$dst" && mkdir -p "$dst" && cp -R "$src". "$dst"; } || ok=0
-      done
-    fi
-    [ "$ok" = 1 ] && echo "Installed the rules and skills of NEXT. Next, read .claude/skills/upgrade-microbus/SKILL.md"
-  fi
-fi
-rm -rf "$tmp"
+go run github.com/microbus-io/fabric/cmd/installskills@NEXT
 ```
 
-The script changes nothing until the download succeeded and its `migration.md` names `NEXT` as its `DEST`. It then overwrites each rules file that `NEXT` ships, deletes the framework's skills, which are the ones with `author: microbus.io` in the `metadata` of their `SKILL.md`, and installs those of `NEXT`. Nothing else under `.claude` is touched, so the project's own rules and skills stay as they are. A rules file that `NEXT` no longer ships is not removed here; `NEXT`'s migration removes it.
+It overwrites each rules file that `NEXT` ships, deletes the framework's skills, which are the ones with `author: microbus.io` in the `metadata` of their `SKILL.md`, and installs those of `NEXT`. The project's own rules and skills stay as they are. A rules file that `NEXT` no longer ships is not removed here; `NEXT`'s migration removes it.
 
-If the script reports that a skill of the project's own has the name of a skill of `NEXT`, it changed nothing. Ask the user for another name, rename the skill's folder and the `name` in its `SKILL.md`, and run the script again.
+If it reports that the project has skills of its own with the names of Microbus skills, it changed nothing. Ask the user for another name for each, rename the skill's folder and the `name` in its `SKILL.md`, and run the command again.
 
-If the script does not print the confirmation for any other reason, stop and tell the user what failed. A failed download changes nothing, so the handoff can be run again, for example after a network error, and so can a copy that failed partway.
+If it fails for any other reason, stop and tell the user what failed. The command can be run again, for example after a network error, or after a copy that failed partway.
 
-**CRITICAL**: The copy just installed `NEXT`'s copy of this skill, over this file. Now **Read** `.claude/skills/upgrade-microbus/SKILL.md` (the new content) and follow it from Step 1, which a continued chain skips, **carrying the same `TARGET` forward** - if the user supplied a specific `TARGET`, it stays the `TARGET` for `NEXT` and every later hop; only an unspecified `TARGET` defaults to "latest". Do not continue from this in-context copy, or from the `migration.md` read earlier, because `NEXT`'s `SOURCE`/`DEST` and migration are what must run next. `CURRENT` is now `DEST`, which is `NEXT`'s `SOURCE`, so `NEXT`'s Phase 1 fires and advances one more increment. The chain ends at the hop that finds no `NEXT` in range.
+**CRITICAL**: The command just installed `NEXT`'s copy of this skill, over this file. Now **Read** `.claude/skills/upgrade-microbus/SKILL.md` (the new content) and follow it from Step 1, which a continued chain skips, **carrying the same `TARGET` forward** - if the user supplied a specific `TARGET`, it stays the `TARGET` for `NEXT` and every later hop; only an unspecified `TARGET` defaults to "latest". Do not continue from this in-context copy, or from the `migration.md` read earlier, because `NEXT`'s `SOURCE`/`DEST` and migration are what must run next. `CURRENT` is now `DEST`, which is `NEXT`'s `SOURCE`, so `NEXT`'s Phase 1 fires and advances one more increment. The chain ends at the hop that finds no `NEXT` in range.

@@ -29,7 +29,7 @@ notes end their other changes with a line that lists the notable dependencies an
 
 Every release ships exactly one upgrade skill, [upgrade-microbus](.claude/skills/upgrade-microbus), and it is
 self-propagating: its Phase 1 pins `go.mod` to `DEST` and migrates a project by the single increment `SOURCE -> DEST`,
-and its Phase 2 installs the next release's `.claude` from git and runs that release's copy of the same skill, chaining
+and its Phase 2 installs the next release's rules and skills and runs that release's copy of the same skill, chaining
 one increment at a time until it reaches the target. There is no separate orchestrator and no numbered per-version
 skills.
 
@@ -38,17 +38,12 @@ every release, and `migration.md` holds what differs: the release constants and 
 skill's folder ships into every project that upgrades, so guidance for the release's author, such as this file, stays
 out of it.
 
-`migration.md` stays at the root of the skill's folder, rather than in `references/`: the handoff of v1.52.0 looks for
-it there, and finding none, installs no skills.
-
 **Cutting a release replaces `migration.md` and the migration's Go tools, and nothing else:**
 
 1. The **release constants** - set `SOURCE` to the immediately-preceding published release and `DEST` to the
    release being cut. The chain fires a hop's Phase 1 only when the project's version equals that hop's `SOURCE`,
    and it steps through every published version in order, so `SOURCE` must be the exact release before `DEST` (the
-   latest patch included) or that hop's migration is silently skipped. Keep the form of the constants block, with
-   `DEST   = vX.Y.Z` on a line of its own: the previous release's `SKILL.md` greps it to check that it downloaded
-   the right release before it replaces anything.
+   latest patch included) or that hop's migration is silently skipped.
 2. **The migration** - the source edits that take a project from `SOURCE` to `DEST`, chosen by the nature of
    the change:
    - a pure rename is `sed`/`perl` in the skill;
@@ -73,28 +68,24 @@ The machinery leans on git for recovery rather than resuming. An upgrade starts 
 stops partway leaves the tree dirty, and the next attempt stops there instead of finding `go.mod` already at `DEST`
 and skipping the unfinished migration.
 
-The handoff installs exactly what the next release ships, taken from the download rather than from a list in `SKILL.md`:
-each of its rules files is overwritten, and the framework's skills in the project are deleted and replaced by its own,
-so neither a skill it dropped nor a file dropped from inside a skill lingers. A list in `SKILL.md` would be the previous
-release's list, since the previous release runs the handoff, and would never install a rules file or skill the next
-release adds.
-
-The handoff tells the framework's skills from a project's own, which share `.claude/skills`, by the line `author:
-microbus.io` in the `metadata` of their `SKILL.md`. Every skill of the framework carries it, or the next upgrade would
-take the skill for the project's own and stop. Nothing else under `.claude` is touched, and a project's own skill with
-the name of a framework skill stops the handoff, before it changes anything, until the user renames it.
+The handoff runs the next release's copy of [installskills](cmd/installskills), which overwrites the framework's rules
+files in the project, and deletes the framework's skills and installs its own, so neither a skill it dropped nor a file
+dropped from inside a skill lingers. The project's own rules and skills, which share the folders, are left alone. Every
+skill of the framework has `author: microbus.io` in the `metadata` of its `SKILL.md`, which is how the program tells the
+two apart, and a project's own skill with the name of a framework skill stops it, before it changes anything, until the
+user renames it.
 
 Each skill is a folder directly under `.claude/skills`, the only place where Claude Code discovers project skills, and
-follows the [Agent Skills specification](https://agentskills.io/specification), which `TestSkills` of `cmd/geninit`
-checks. Do not group the skills in subfolders: Claude Code would not load them, and the handoff would install each group
-as if it were a skill.
+follows the [Agent Skills specification](https://agentskills.io/specification), which `TestSkills` of
+`cmd/installskills` checks. Do not group the skills in subfolders: Claude Code would not load them, and `installskills`
+would install each group as if it were a skill.
 
 A change to `SKILL.md` is deliberate and takes effect from the release that ships it. Each hop runs its own release's
-copy, so the early hops of a project several releases behind still run older machinery, and the handoff must keep
-working from every older copy: an older `SKILL.md` deletes the managed rules files and skill folders, copies the next
-release's whole `.claude`, and reads its `SKILL.md`. A continued chain skips the steps that run only at its start,
-such as Step 1, so such a step added to `SKILL.md` does not run when an older copy started the chain, and a migration
-that needs it on the first hop after it was added runs it itself.
+copy, so the early hops of a project several releases behind still run older machinery. Every `SKILL.md` from v1.53.0 on
+runs `installskills` of the next release and then reads `.claude/skills/upgrade-microbus/SKILL.md`, so neither path can
+change. A continued chain skips the steps that run only at its start, such as Step 1, so such a step added to `SKILL.md`
+does not run when an older copy started the chain, and a migration that needs it on the first hop after it was added
+runs it itself.
 
 Two invariants keep the chain intact:
 
