@@ -76,7 +76,11 @@ Every member in the joiner's view must answer this attempt, even one whose own a
 announce may have been delivered after its sender activated, so its sender is not necessarily waiting for the joiner. A
 member of the joiner's view that leaves the last few broadcasts unanswered is taken to be gone and removed from the
 view, as a broadcast takes a silent member to be gone. Without this, a crashed replica that the joiner had learned of
-would stay in its view, which pending replicas do not rediscover, and keep it pending forever.
+would stay in its view, which pending replicas do not rediscover, and keep it pending forever. A member that the joiner
+learned of from its announce, rather than from an answer, counts as silent only from the tally that first finds it: its
+announce may have arrived while the joiner's latest broadcast was out, before it could answer one. Counting it from
+the join's first broadcast instead drops it at that tally from the third broadcast on, and the joiner activates beside
+a live replica that it does not list. The stress tests showed this.
 
 A member refuses an announce of an attempt that has ended, as its sender's goodbye or a later announce shows, and one
 of a member that it dropped, unless the announce clears the cache ("One way back", below). Either refusal makes the
@@ -214,6 +218,10 @@ is the stall "Where the guarantee ends" lists.
 
 - **A live replica removed from a view**, after it failed two probes (a stall, or a slow answer), accepts and serves
   its keys alongside their new owner until the disagreement is found and the cache cleared.
+- **A live member that misses a pending joiner's repeats.** A joiner drops a member of its view that leaves its last few
+  broadcasts unanswered, with no probe, and a member that stalls, or misses the announces, for that long is dropped as a
+  crashed one would be. If the joiner then activates, it serves the dropped member's keys alongside it until the
+  disagreement is found and the cache cleared.
 - **A replica cut off from NATS** serves its own process values superseded elsewhere: once its probes fail, it removes
   its peers and owns every key. Its peers are not misled: their requests to it go unacked, so they rediscover and
   remove it within seconds. On a disconnect the replica should stop serving and accepting, and rejoin when it

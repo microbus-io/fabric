@@ -285,6 +285,7 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool) {
 	self := c.svc.ID()
 	round := 0
 	heard := map[string]int{}      // The round of each member's latest answer
+	found := map[string]int{}      // The round of the tally that first found each member that has not answered
 	digests := map[string]string{} // The view digest in each member's latest answer
 	q := url.Values{}
 	q.Set("do", "announce")
@@ -340,12 +341,20 @@ func (c *Cache) join(ctx context.Context, attempt uint64, clear bool) {
 			}
 			last, ok := heard[id]
 			if !ok {
-				last = -1
+				// A member that announced while this round's broadcast was out had no chance to answer it
+				first, seen := found[id]
+				if !seen {
+					first = round
+					found[id] = round
+				}
+				last = first - 1
 			}
 			switch {
 			case round-last > silentRepeats:
 				c.known[id] = c.members[id]
 				c.removeMemberLocked(id)
+				delete(heard, id)
+				delete(found, id)
 				delete(digests, id)
 				dropped = true
 			case !ok:

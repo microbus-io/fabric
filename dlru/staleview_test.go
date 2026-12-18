@@ -145,6 +145,62 @@ func TestDLRU_ReplacedJoinLeavesTheViewAlone(t *testing.T) {
 	assert.Equal(dlru.StatePending, a.State())
 }
 
+// TestDLRU_JoinKeepsAMemberThatAnnouncedDuringItsBroadcast checks that a join does not drop, at the tally that first
+// finds it in the view, a member whose announce arrived while the join's latest broadcast was out, and which therefore
+// had no chance to answer that broadcast. Dropping it would let the joiner activate beside a live replica that it
+// does not list.
+func TestDLRU_JoinKeepsAMemberThatAnnouncedDuringItsBroadcast(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+	const host = "announced-during-broadcast.dlru"
+	alpha := startConn(t, ctx, host)
+	defer alpha.Shutdown(context.Background())
+	a := newProtocolTestCache(t, alpha)
+	a.SetTiming(100*time.Millisecond, 0, 0)
+	silent := startConn(t, ctx, host) // Announces itself, and runs no cache to answer with
+	defer silent.Shutdown(context.Background())
+	late := startConn(t, ctx, host) // Announces itself while the join's third broadcast is out
+	defer late.Shutdown(context.Background())
+
+	seams := a.Seams()
+	holdAt := func(visits int) bool {
+		t.Helper()
+		for {
+			if !seams.WaitTimeout(ctx, dlru.CheckpointBeforeTally, 2*time.Second) {
+				return false
+			}
+			if seams.Visits(dlru.CheckpointBeforeTally) >= visits {
+				return true
+			}
+			seams.Resume(dlru.CheckpointBeforeTally)
+			seams.Break(dlru.CheckpointBeforeTally)
+		}
+	}
+	base := seams.Visits(dlru.CheckpointBeforeTally)
+	seams.Break(dlru.CheckpointBeforeTally)
+	defer seams.Resume(dlru.CheckpointBeforeTally)
+	resetAttempt(t, silent, alpha, a)
+	if !holdAt(base + 1) {
+		t.Fatal("the join did not reach its first tally")
+	}
+	// A silent member keeps the join pending until its third broadcast
+	err := sendTestAnnounce(ctx, silent, alpha, 5)
+	assert.NoError(err)
+	if !holdAt(base + 3) {
+		t.Fatal("the join did not reach its third tally")
+	}
+	err = sendTestAnnounce(ctx, late, alpha, 5)
+	assert.NoError(err)
+	assert.Equal(uint64(5), a.AttemptOf(late.ID()))
+
+	// The tally drops the silent member, and keeps the late one, which has yet to leave a broadcast unanswered
+	assert.True(holdAt(base+4), "the join activated after its third tally")
+	assert.Equal(dlru.StatePending, a.State())
+	assert.Zero(a.AttemptOf(silent.ID()))
+	assert.Equal(uint64(5), a.AttemptOf(late.ID()))
+}
+
 // heldPingTransport holds the next ping once, before or after its answers are in, and counts the prompts to rejoin.
 type heldPingTransport struct {
 	*connector.Connector
