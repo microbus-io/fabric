@@ -367,11 +367,15 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 	turnItems, stopReason, turnUsage, err := svc.turn(ctx, provider, model, convo, tools, turnOpts)
 	if err != nil {
 		// A rate-limited error carries a retryAfter, whose presence is the signal to retry, whatever the status code.
-		// The step backs off from about a second, randomized so that the steps that a throttle held do not all arrive
-		// together, doubling to an hour, and also waits for retryAfter, which the horizon does not count.
+		// The step backs off from about a second, doubling to about an hour, both scaled by one random factor so that the
+		// steps that a throttle held do not all arrive together, and also waits for retryAfter, which the horizon does not
+		// count.
 		if wait, retryable := llmapi.RetryAfter(err); retryable {
-			initialDelay := time.Duration(float64(time.Second) * (0.8 + 0.4*rand.Float64()))
-			yield, err := flow.Retry(initialDelay, 2.0, time.Hour, svc.RateLimitHorizon())
+			spread := 0.8 + 0.4*rand.Float64()
+			yield, err := flow.Retry(
+				time.Duration(float64(time.Second)*spread), 2.0, time.Duration(float64(time.Hour)*spread),
+				svc.RateLimitHorizon(),
+			)
 			if err != nil {
 				return nil, nil, llmapi.Usage{}, errors.Trace(err)
 			}

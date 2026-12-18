@@ -55,15 +55,16 @@ step too, the safer guess when it may be the task that does not end. Do not use 
 starts the step over, so a task whose microservice went away after a human answered its `Interrupt`, or after its
 subgraph returned, would ask again or run a new child.
 
-**One backoff for every cause, bounded by `RedeliveryHorizon`.** The backoff starts at about a second, randomized by 20%
-either way so that the steps that waited on one microservice do not all arrive when it returns, and doubles up to an
-hour: dense early, to catch a restart or a deploy, and no step waits more than an hour after its microservice returns.
-The horizon bounds the total of the backoff delays, not the waits past a deadline, and its default of 96 hours, about
-107 deliveries, covers an outage over a long weekend. Past it the step fails with a 503, what Dwarf's `Host` contract
-asks of a host that waited for a worker. With one policy, a step's count of redeliveries means one thing, whatever the
-cause. The step fails without the fault code of the error that kept it from being delivered, which keeps its status. A
-parent flow whose task returns that error from its `flow.Subgraph` would otherwise take it for one to send again, and
-every redelivery would replay the same result of the child, for another whole horizon.
+**One backoff for every cause, bounded by `RedeliveryHorizon`.** The backoff starts at about a second and doubles up to
+about an hour, both scaled by one random factor between 0.8 and 1.2, so that the steps that waited on one microservice
+do not all arrive when it returns, also once they reach the cap: dense early, to catch a restart or a deploy, and no
+step waits more than an hour after its microservice returns. The horizon bounds the total of the backoff delays, not the
+waits past a deadline, and its default of 96 hours, about 107 deliveries, covers an outage over a long weekend. Past it
+the step fails with a 503, what Dwarf's `Host` contract asks of a host that waited for a worker. With one policy, a
+step's count of redeliveries means one thing, whatever the cause. The step fails without the fault code of the error
+that kept it from being delivered, which keeps its status. A parent flow whose task returns that error from its
+`flow.Subgraph` would otherwise take it for one to send again, and every redelivery would replay the same result of the
+child, for another whole horizon.
 
 Do not bound the redelivery by the step's time budget: the budget says how long a task may run once it started, not how
 long its microservice may be missing, and a task with a short `sub.TimeBudget` would fail its flow in any deploy that
