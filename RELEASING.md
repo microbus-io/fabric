@@ -5,6 +5,26 @@ notes, and the updates to the documentation site. Each is written once the chang
 and the release notes and the documentation site are published only when the release is cut, so that neither
 describes behavior that is not yet released.
 
+## Dependencies
+
+Before a release is cut, its dependencies are brought up to date, so that a project that upgrades gets current versions
+of what fabric pulls in, security fixes included:
+
+```shell
+go get -u -t ./...
+go mod tidy
+```
+
+Then run `go vet ./...` and the whole test suite under `-race`, and again over NATS, since a new version of the NATS
+client or server, or of the OpenTelemetry SDK, can change behavior that only the tests of the transport and the
+connector show. Commit the update on its own, so that a regression it brings can be told from the release's other
+changes, and reverted without them.
+
+The sweep updates the modules of the Microbus project too, such as Dwarf, Sequel and errors. Read the release notes of
+each new version of them: a new Dwarf can need an upgrade of the foreman's databases, and a change of theirs that a
+project sees is described in the release notes and, when it needs an edit, in the upgrade skill's migration. The release
+notes end their other changes with a line that lists the notable dependencies and their versions.
+
 ## The upgrade skill
 
 Every release ships exactly one upgrade skill, [upgrade-microbus](.claude/skills/microbus/upgrade-microbus), and it is
@@ -97,3 +117,20 @@ A change reworked by later commits is described as it is at release, not as the 
 User-facing documentation lives on a documentation site maintained apart from this repo. A release updates the pages
 its changes affect, including the upgrade page for anything a user must do before upgrading, such as a backup the
 release notes ask for.
+
+## The final pass
+
+The drafts are written as the changes land, and a later commit can make them stale. Once the last change is on the main
+branch, and before the release is cut, check all of the prose against the code:
+
+- **The release notes and `migration.md`**, against every commit since the previous release. Look for a change that
+  neither mentions, a breaking change that only one of them does, and a description of a design that a later commit
+  reworked.
+- **The whole documentation site**, not only the pages that the release edited, since a page that no one touched is the
+  likeliest to be stale. Check the names, signatures, defaults and sample code against the code, and run the commands
+  that a page has its reader rely on, such as a security audit or a CI gate.
+- **The prose added since the previous release**, against the documentation conventions in `CLAUDE.md`: godocs,
+  comments, `CLAUDE.md` files, rules and skills. Look for statements that the last changes made false, too.
+
+The release notes and the release's page on the documentation site hold the same text. Edit the release notes, and carry
+them over to the page.
