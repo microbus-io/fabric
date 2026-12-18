@@ -157,8 +157,11 @@ func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519
 		case <-ctx.Done():
 		}
 		// Both may be ready at once, and the context takes precedence
-		if ctx.Err() != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, errors.Trace(ctx.Err(), http.StatusRequestTimeout, "[time_budget]")
+		}
+		if ctx.Err() != nil {
+			return nil, errors.Trace(ctx.Err())
 		}
 	}
 

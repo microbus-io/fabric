@@ -1963,6 +1963,83 @@ func TestConnector_ActorKeyFetchDuringShutdown(t *testing.T) {
 	assert.NoError(fetchErr)
 }
 
+// TestConnector_ActorKeyWaitSeveredByShutdown verifies that a request whose actor key is still being fetched when its
+// microservice shuts down is answered as severed, not as a token that failed to verify.
+func TestConnector_ActorKeyWaitSeveredByShutdown(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	_, priv25519, err := ed25519.GenerateKey(rand.Reader)
+	if !assert.NoError(err) {
+		return
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{"iss": "https://access.token.core", "sub": "alice"})
+	token.Header["kid"] = "unknown"
+	signed, err := token.SignedString(priv25519)
+	if !assert.NoError(err) {
+		return
+	}
+
+	// The issuer holds the fetch of its keys until the test ends
+	fetching := make(chan struct{}, 1)
+	release := make(chan struct{})
+	defer close(release)
+	issuer := New("access.token.core")
+	issuer.Subscribe("JWKS",
+		func(w http.ResponseWriter, r *http.Request) error {
+			select {
+			case fetching <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return errors.New("held", http.StatusServiceUnavailable)
+		},
+		sub.At("GET", ":888/jwks"),
+		sub.Web(),
+	)
+	con := New("actor.key.wait.severed.connector")
+	con.Subscribe("Who",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "who"),
+		sub.Web(),
+	)
+	client := New("client.actor.key.wait.severed.connector")
+	for _, c := range []*Connector{issuer, con, client} {
+		err = c.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer c.Shutdown(ctx)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.Request(ctx, pub.GET("https://actor.key.wait.severed.connector/who"), pub.Token(signed))
+		done <- err
+	}()
+	select {
+	case <-fetching:
+	case <-time.After(8 * time.Second):
+		t.Fatal("the key was not fetched")
+	}
+	shutdownCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	con.Shutdown(shutdownCtx)
+	select {
+	case err = <-done:
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+		assert.Equal("severed", errors.FaultCode(err))
+	case <-time.After(8 * time.Second):
+		t.Fatal("the caller did not hear of the shutdown")
+	}
+}
+
 // TestConnector_ActorPinnedIssuer verifies that the JWKS-pinning gate rejects tokens
 // whose iss claim points at a hostname that is not on the framework's pinned-issuer list,
 // even when the token would otherwise be syntactically valid and signed correctly. The

@@ -698,6 +698,7 @@ func TestConnector_PartialResponseFails(t *testing.T) {
 	}{
 		{"stalled", []int{1, 2}, true, http.StatusServiceUnavailable, "severed"},
 		{"duplicate", []int{1, 2, 2}, false, http.StatusBadRequest, ""},
+		{"missing", []int{2, 3}, false, http.StatusServiceUnavailable, "severed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

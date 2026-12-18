@@ -503,13 +503,21 @@ func TestKeystore_EndedContextTakesPrecedence(t *testing.T) {
 	inlineLauncher := func(ctx context.Context, f func(ctx context.Context) error) error {
 		return f(ctx)
 	}
-	ctx, cancel := context.WithCancel(t.Context())
+	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
 
 	// The fetch completes before the lookup waits on it, so both the fetch and the ended context are ready
 	for range 100 {
 		s := New(issuer.Fetch, inlineLauncher)
-		_, err := s.Key(ctx, "issuer", "k1")
+		_, err := s.Key(cancelled, "issuer", "k1")
+		assert.True(errors.Is(err, context.Canceled))
+		assert.Equal("", errors.FaultCode(err))
+
+		s = New(issuer.Fetch, inlineLauncher)
+		_, err = s.Key(expired, "issuer", "k1")
 		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
+		assert.Equal("time_budget", errors.FaultCode(err))
 	}
 }

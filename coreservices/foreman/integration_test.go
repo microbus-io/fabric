@@ -817,14 +817,19 @@ func TestForemanIntegration_ShutdownHandsBackTask(t *testing.T) {
 	shutdownCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	t0 := time.Now()
-	first.Shutdown(shutdownCtx)
+	err = first.Shutdown(shutdownCtx)
 	elapsed := time.Since(t0)
+	assert.NoError(err)
 	assert.True(elapsed < 3*time.Second, "shutdown took %v", elapsed)
 
-	// The other replica finds the flow still open: its step was handed back, not failed
+	// The other replica finds the flow still open, and its step waiting to run again: handed back, not failed
 	outcome, err := client.Snapshot(ctx, flowKey)
 	if assert.NoError(err) {
 		assert.Equal(workflow.StatusRunning, outcome.Status)
+	}
+	steps, err := client.History(ctx, flowKey)
+	if assert.NoError(err) && assert.Len(steps, 1) {
+		assert.Equal(workflow.StatusPending, steps[0].Status)
 	}
 }
 

@@ -926,7 +926,10 @@ its time budget.
 
 A response is assembled only while its request awaits it. `handleResponse` looks the request up for every fragment, and
 drops the transfer of one that is over, so that what late responses hold does not grow with their size and number. The
-first fragment found to be late stands for the response in `handleLateResponse`, which reads only its headers.
+first fragment found to be late stands for the response in `handleLateResponse`, which reads only its headers. A
+fragment that finds no transfer while its request awaits the response, because the first fragment was lost or the
+transfer was dropped, tells the request that the response cannot be assembled (`deliverResponseError`), so that it does
+not wait out its budget. A responder whose error the request already has is not counted twice.
 
 A request that is still arriving when its subscription goes off the bus cannot arrive in full, since its other fragments
 are addressed to that subscription. Its sender was acked and would wait out its whole time budget, so
@@ -1309,12 +1312,14 @@ issuer before the lookup. Since a present actor token is verified even under emp
 are verified whenever present"), any mesh peer can present a token with a made-up kid, and the store's one-a-second
 limit is what keeps that from turning into a bus call per request.
 
-The connector's fetcher is a raw `GET :888/jwks`, since the connector cannot import the token services' api packages.
-It reports a `bearer.token.core` response as complete, so a key the operator withdrew is dropped at the next fetch,
-and an `access.token.core` response as incomplete, since its multicast can miss a replica. Its timeout is four
-network round trips, and at least a second: an access-token fetch is four hops plus the ack window of the issuer's
-own multicast, and the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup
-failure of any kind is a 401, with the fetch's error wrapped when there is one.
+The connector's fetcher is a raw `GET :888/jwks`, since the connector cannot import the token services' api packages. It
+reports a `bearer.token.core` response as complete, so a key the operator withdrew is dropped at the next fetch, and an
+`access.token.core` response as incomplete, since its multicast can miss a replica. Its timeout is four network round
+trips, and at least a second: an access-token fetch is four hops plus the ack window of the issuer's own multicast, and
+the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup failure of any kind
+is a 401, with the fetch's error wrapped when there is one, except when the request's own context ends while it waits
+for the key: that is the request's error, not the token's, and it is returned as it is, so that a shutdown that cancels
+the request answers `severed`, and a budget that runs out a `408` (`TestConnector_ActorKeyWaitSeveredByShutdown`).
 
 The 401 is the caller's answer, and the request's log and trace follow its status: a warning, no forced trace. A failed
 fetch is the operator's concern, so `fetchActorKeys` logs it as an error and forces the trace of the request that

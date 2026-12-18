@@ -1193,10 +1193,15 @@ func (c *Connector) handleResponse(msg *transport.Msg) error {
 	}
 
 	// Integrate fragments together
-	response, err = c.defragResponse(response)
+	integrated, err := c.defragResponse(response)
 	if err != nil {
-		return errors.Trace(err)
+		// The request is told that its response cannot be assembled, rather than wait out its budget. A responder whose
+		// error it already has, from the transfer that was dropped, is not counted twice.
+		err = errors.Trace(err)
+		c.deliverResponseError(response.Header, err)
+		return err // No trace
 	}
+	response = integrated
 	if response == nil {
 		// Not all fragments arrived yet
 		return nil
