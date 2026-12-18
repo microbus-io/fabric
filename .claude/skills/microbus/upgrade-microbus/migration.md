@@ -51,7 +51,8 @@ a validation rule may be prefixed with `optional` (30). A few smaller changes to
 uses them (31), and an api package without a microservice beside it is no longer generated on its own (32). In tests, an
 `Executor` runs a workflow without a workflow runner (33). A microservice that the `import-openapi-microservice` skill
 generated passed the cookies of its callers to the remote API (34). A task's write to a state field with a reducer now
-replaces the field, where it was added to it (35). `Migrate` of a SQL database takes a context (36).
+replaces the field, where it was added to it (35). `Migrate` of a SQL database takes a context (36). The foreman moves
+to a group of its own in `main/main.go` (37).
 
 ### Before Step 1: Check for Uncommitted Changes
 
@@ -1504,3 +1505,30 @@ grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Migrate
 
 In `OnStartup`, pass its `ctx`: `svc.db.Migrate(ctx, "myservice", migrations)`. The migration then stops when the
 startup is cancelled or runs out of time, as step 3 tells the user. In a test, pass `t.Context()`.
+
+### 37. Move the Foreman to a Group of Its Own
+
+The foreman goes in a group of its own in `main/main.go`, after the microservices of the solution and before the
+ingresses. The application starts its groups in order and shuts them down in reverse, so the foreman then starts once
+the microservices that host its tasks are up, and stops before them, so that the tasks in flight finish while their
+hosts are still up. Find where the project adds it:
+
+```bash
+grep -rn --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'foreman.NewService()' main/
+```
+
+Remove `foreman.NewService()` from the group it is in, and add it alone, in a group just before the one of the HTTP
+ingress, or the SMTP ingress if there is no HTTP ingress:
+
+```go
+app.Add(
+	// The foreman starts once the microservices that host tasks are up, and stops before them
+	foreman.NewService(),
+)
+```
+
+Leave a project that does not add the foreman as it is. A microservice that calls the foreman in its `OnStartup` no
+longer finds it up: find such calls, `foremanapi.NewClient` in an `OnStartup`, and tell the user, since the call fails
+with an ack timeout until the foreman starts. In production, tell the user to consider running the foreman in a process
+of its own, with a shutdown budget (`MICROBUS_SHUTDOWN_TIME_BUDGET`) and a termination grace period long enough for its
+longest task, so that a deployment of the other microservices does not restart it.

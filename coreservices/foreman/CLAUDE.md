@@ -268,6 +268,15 @@ success. A call cancelled within its ack window ends as an ack timeout, for whic
 the engine still waits the time budget plus 30 seconds, since its `Shutdown` cancelled the call
 (`TestForemanIntegration_ShutdownHandsBackTask`).
 
+**The foreman has a group of its own in the application.** It comes after the microservices that host tasks and before
+the ingresses. The application shuts its groups down in reverse, so the foreman stops first: its shutdown hands back the
+steps whose tasks run past it, while their hosts are still up and finish them, and no task fails because its host
+stopped under it. It also starts once the hosts are up, so that it sends them no step before they can take it. In the
+group of the core microservices, it would stop after the hosts, which would cancel its tasks first. A microservice that
+calls the foreman in its `OnStartup` does not find it up. In production, an application of its own for the foreman, with
+a shutdown budget and a grace period long enough for its longest task, keeps a deployment of the other microservices
+from restarting it.
+
 **`Startup`'s context bounds the engine's schema migrations.** `OnStartup` passes its own, so that a signal during the
 startup stops a migration. The context has a deadline only if `MICROBUS_STARTUP_TIME_BUDGET` sets one, and a release
 whose migrations outlast it fails to start until it is raised.

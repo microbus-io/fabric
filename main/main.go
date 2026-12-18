@@ -88,7 +88,6 @@ func main() {
 			})
 			return nil
 		}),
-		foreman.NewService(),
 		llm.NewService(),
 		claudellm.NewService(),
 		chatgptllm.NewService(),
@@ -120,6 +119,10 @@ func main() {
 	)
 	app.Add(
 	// HINT: Add solution microservices here
+	)
+	app.Add(
+		// The foreman starts once the microservices that host tasks are up, and stops before them
+		foreman.NewService(),
 	)
 	app.Add(
 		// When everything is ready, begin to accept external requests

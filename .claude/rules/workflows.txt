@@ -605,6 +605,9 @@ A separate "kick off the job" task should run before the polling task in the gra
 
 ## Running Workflows
 
+The Foreman core service orchestrates workflow execution. In `main/main.go`, add it in a group of its own, after the
+microservices that host tasks and before the ingresses, so that it starts once they are up and stops before them.
+
 The Foreman core service orchestrates workflow execution. Use `foremanapi.NewClient(svc)` to interact with it:
 
 ```go
