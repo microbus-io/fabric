@@ -50,12 +50,20 @@ The machinery leans on git for recovery rather than resuming. An upgrade starts 
 stops partway leaves the tree dirty, and the next attempt stops there instead of finding `go.mod` already at `DEST`
 and skipping the unfinished migration.
 
-The handoff installs exactly what the next release ships, taken from the download rather than from a list in
-`SKILL.md`: each of its rules files is overwritten, and each of its skill folders (`.claude/skills/<group>/<skill>`)
-is replaced whole, so a file dropped from inside a skill does not linger. Nothing else under `.claude` is touched,
-so a project's own rules and skills survive, even inside `.claude/skills/microbus`. A list in `SKILL.md` would be
-the previous release's list, since the previous release runs the handoff, and would never install a rules file or
-skill group the next release adds.
+The handoff installs exactly what the next release ships, taken from the download rather than from a list in `SKILL.md`:
+each of its rules files is overwritten, and each of its skill folders is replaced whole, so a file dropped from inside a
+skill does not linger. Nothing else under `.claude` is touched, so a project's own rules and skills survive, even inside
+`.claude/skills/microbus`. A list in `SKILL.md` would be the previous release's list, since the previous release runs
+the handoff, and would never install a rules file or skill group the next release adds.
+
+The handoff takes the skills as the next release lays them out: in a folder each under `.claude/skills`
+(`.claude/skills/<skill>`), or grouped one level deeper (`.claude/skills/<group>/<skill>`), as releases up to the one
+that flattens them do. It tells the two apart by where the next release keeps `upgrade-microbus`, copies the folders of
+that layout, and prints the path of the `SKILL.md` to read next. A release that moves its skills from one layout to the
+other therefore needs no copy of the skill at the old path, as long as the release before it runs a handoff that knows
+the new one, which every release from v1.52.0 on does. Its migration deletes the folders of the old layout that it no
+longer ships. Do not install both layouts with one glob: on a release that groups its skills, the glob of the flat
+layout matches the group folder, such as `microbus`, and replacing it whole deletes the project's own skills inside it.
 
 A change to `SKILL.md` is deliberate and takes effect from the release that ships it. Each hop runs its own release's
 copy, so the early hops of a project several releases behind still run older machinery, and the handoff must keep

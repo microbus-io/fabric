@@ -105,21 +105,29 @@ If `CURRENT` is still below `TARGET` here, `TARGET` names no published release t
 
 ```shell
 tmp=$(mktemp -d)
-if git -c advice.detachedHead=false clone --quiet --depth 1 --branch NEXT https://github.com/microbus-io/fabric "$tmp" \
-  && grep -qE '^DEST *= *NEXT$' "$tmp/.claude/skills/microbus/upgrade-microbus/migration.md"; then
-  ok=1
-  mkdir -p .claude/rules && cp "$tmp"/.claude/rules/* .claude/rules/ || ok=0
-  for src in "$tmp"/.claude/skills/*/*/; do
-    dst=".claude/skills/${src#"$tmp/.claude/skills/"}"
-    { rm -rf "$dst" && mkdir -p "$dst" && cp -R "$src". "$dst"; } || ok=0
-  done
-  [ "$ok" = 1 ] && echo "Installed the rules and skills of NEXT"
+if git -c advice.detachedHead=false clone --quiet --depth 1 --branch NEXT https://github.com/microbus-io/fabric "$tmp"; then
+  skill=.claude/skills/upgrade-microbus
+  [ -f "$tmp/$skill/migration.md" ] || skill=.claude/skills/microbus/upgrade-microbus
+  if grep -sqE '^DEST *= *NEXT$' "$tmp/$skill/migration.md"; then
+    ok=1
+    mkdir -p .claude/rules && cp "$tmp"/.claude/rules/* .claude/rules/ || ok=0
+    if [ "$skill" = .claude/skills/upgrade-microbus ]; then
+      set -- "$tmp"/.claude/skills/*/
+    else
+      set -- "$tmp"/.claude/skills/*/*/
+    fi
+    for src in "$@"; do
+      dst=".claude/skills/${src#"$tmp/.claude/skills/"}"
+      { rm -rf "$dst" && mkdir -p "$dst" && cp -R "$src". "$dst"; } || ok=0
+    done
+    [ "$ok" = 1 ] && echo "Installed the rules and skills of NEXT. Next, read $skill/SKILL.md"
+  fi
 fi
 rm -rf "$tmp"
 ```
 
-The script changes nothing until the download succeeded and its `migration.md` names `NEXT` as its `DEST`. It then installs only what `NEXT` ships: it overwrites each of its rules files, and replaces each of its skill folders, such as `.claude/skills/microbus/add-config`, whole. Nothing else under `.claude` is touched, so the project's own rules and skills stay as they are, including any inside `.claude/skills/microbus`. A rule or skill that `NEXT` no longer ships is not removed here; `NEXT`'s migration removes it.
+The script changes nothing until the download succeeded and its `migration.md` names `NEXT` as its `DEST`. It then installs only what `NEXT` ships: it overwrites each of its rules files, and replaces each of its skill folders whole. `NEXT` keeps its skills either in a folder each under `.claude/skills`, such as `.claude/skills/add-config`, or grouped one level deeper, such as `.claude/skills/microbus/add-config`, and the script copies them as `NEXT` lays them out, which it tells by where `NEXT` keeps this skill. Nothing else under `.claude` is touched, so the project's own rules and skills stay as they are, including any inside `.claude/skills/microbus`. A rule or skill that `NEXT` no longer ships is not removed here, the folders of a layout `NEXT` left included; `NEXT`'s migration removes them.
 
 If the script does not print the confirmation, stop and tell the user what failed. A failed download changes nothing, so the handoff can be run again, for example after a network error, and so can a copy that failed partway.
 
-**CRITICAL**: The copy just overwrote this skill on disk with `NEXT`'s copy. Now **Read** `.claude/skills/microbus/upgrade-microbus/SKILL.md` (the new content) and follow it from Step 1, which a continued chain skips, **carrying the same `TARGET` forward** - if the user supplied a specific `TARGET`, it stays the `TARGET` for `NEXT` and every later hop; only an unspecified `TARGET` defaults to "latest". Do not continue from this in-context copy, or from the `migration.md` read earlier, because `NEXT`'s `SOURCE`/`DEST` and migration are what must run next. `CURRENT` is now `DEST`, which is `NEXT`'s `SOURCE`, so `NEXT`'s Phase 1 fires and advances one more increment. The chain ends at the hop that finds no `NEXT` in range.
+**CRITICAL**: The copy just installed `NEXT`'s copy of this skill, at the path the script printed, which is this file's path unless `NEXT` moved its skills. Now **Read** the `SKILL.md` at that path (the new content) and follow it from Step 1, which a continued chain skips, **carrying the same `TARGET` forward** - if the user supplied a specific `TARGET`, it stays the `TARGET` for `NEXT` and every later hop; only an unspecified `TARGET` defaults to "latest". Do not continue from this in-context copy, or from the `migration.md` read earlier, because `NEXT`'s `SOURCE`/`DEST` and migration are what must run next. `CURRENT` is now `DEST`, which is `NEXT`'s `SOURCE`, so `NEXT`'s Phase 1 fires and advances one more increment. The chain ends at the hop that finds no `NEXT` in range.
