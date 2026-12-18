@@ -167,6 +167,30 @@ func TestForemanIntegration(t *testing.T) {
 		})
 		subscribeTask(c, "K", ":428/k", func(f *workflow.Flow) error { f.SetInt("w", f.GetInt("v")*2); return nil })
 
+		// SeveredParent: SP -> END, where SP returns the error of its child, whose task SK is always cut off
+		subscribeGraph(c, "SeveredParentGraph", ":428/severed-parent", func() *workflow.Graph {
+			g := workflow.NewGraph("SeveredParent")
+			g.SetURL("SP", host+":428/sp")
+			g.AddTransition("SP", workflow.End)
+			return g
+		})
+		subscribeGraph(c, "SeveredChildGraph", ":428/severed-child", func() *workflow.Graph {
+			g := workflow.NewGraph("SeveredChild")
+			g.SetURL("SK", host+":428/sk")
+			g.AddTransition("SK", workflow.End)
+			return g
+		})
+		subscribeTask(c, "SP", ":428/sp", func(f *workflow.Flow) error {
+			yield, err := f.Subgraph(host+":428/severed-child", nil, nil)
+			if yield || err != nil {
+				return err
+			}
+			return nil
+		})
+		subscribeTask(c, "SK", ":428/sk", func(f *workflow.Flow) error {
+			return errors.New("cut off", http.StatusServiceUnavailable, "[severed]")
+		})
+
 		// Interrupt: I -> END. First pass parks via flow.Interrupt; on resume it records the answer.
 		subscribeGraph(c, "InterruptGraph", ":428/interrupt", func() *workflow.Graph {
 			g := workflow.NewGraph("Interrupt")
@@ -326,6 +350,7 @@ func TestForemanIntegration(t *testing.T) {
 	fmn.SetTimeBudget(time.Second)
 	// The first redelivery waits about a second, the second two more, so a step whose task is absent fails after one
 	fmn.SetRedeliveryHorizon(2 * time.Second)
+	fmn.severedGrace = time.Millisecond
 
 	app := application.New()
 	app.Add(fmn, wf, tester, accesstoken.NewService())
@@ -594,6 +619,29 @@ func TestForemanIntegration(t *testing.T) {
 			assert.Equal(0, s.Attempt)
 		}
 		assert.True(redeliveries >= 1, "expected at least one redelivery, got %d", redeliveries)
+	})
+
+	t.Run("severed_child_that_gave_up_fails_its_parent", func(t *testing.T) {
+		assert := testarossa.For(t)
+		flowKey, err := client.Create(ctx, host+":428/severed-parent", nil, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		out, err := client.Await(ctx, flowKey)
+		if !assert.NoError(err) {
+			return
+		}
+		assert.Equal(workflow.StatusFailed, out.Status)
+		steps, err := client.History(ctx, flowKey)
+		if !assert.NoError(err) {
+			return
+		}
+		for _, s := range steps {
+			if s.TaskName == "SP" {
+				// The child's failure is final, so the parent is not sent again to replay it
+				assert.Zero(s.Redeliveries)
+			}
+		}
 	})
 
 	t.Run("task_may_not_redeliver", func(t *testing.T) {
@@ -915,7 +963,11 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	runs := make(chan *connector.Connector, 10)
+	type run struct {
+		replica *connector.Connector
+		at      time.Time
+	}
+	runs := make(chan run, 10)
 	newReplica := func() *connector.Connector {
 		return connector.New(host).Init(func(c *connector.Connector) error {
 			subscribeGraph(c, "Graph", ":428/graph", func() *workflow.Graph {
@@ -930,7 +982,7 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 				if err != nil {
 					return errors.Trace(err)
 				}
-				runs <- c
+				runs <- run{c, time.Now()}
 				if flow.Redeliveries() == 0 {
 					return wait(c, r)
 				}
@@ -946,8 +998,9 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 			return errors.Trace(r.Context().Err())
 		}, sub.At("GET", "/slow"), sub.Web())
 	})
+	const budget = 4 * time.Second
 	fmn := NewService()
-	fmn.SetTimeBudget(4 * time.Second)
+	fmn.SetTimeBudget(budget)
 	fmn.severedGrace = time.Millisecond
 	tester := connector.New("client." + host)
 	app := application.New()
@@ -959,10 +1012,10 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 	if !assert.NoError(err) {
 		return
 	}
-	replica := <-runs
+	first := <-runs
 	shutdownCtx, cancelShutdown := context.WithTimeout(ctx, 2*time.Second)
 	defer cancelShutdown()
-	err = replica.Shutdown(shutdownCtx)
+	err = first.replica.Shutdown(shutdownCtx)
 	assert.NoError(err)
 
 	out, err := client.Await(ctx, flowKey)
@@ -970,7 +1023,10 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 		assert.Equal(workflow.StatusCompleted, out.Status, out.Error)
 		assert.Equal(1, out.State.GetInt("redeliveries"))
 		assert.Equal(0, out.State.GetInt("attempt")) // Sent again as it stood, not started over
-		assert.True(<-runs != replica)
+		second := <-runs
+		assert.True(second.replica != first.replica)
+		// The step is sent again only once the first delivery's deadline has passed, so the two runs do not overlap
+		assert.True(second.at.Sub(first.at) >= budget, "sent again %v after the first run", second.at.Sub(first.at))
 	}
 }
 
@@ -1022,8 +1078,25 @@ func TestForemanIntegration_MintRedelivered(t *testing.T) {
 		return
 	}
 
-	// The token service comes up after the first delivery failed to mint
-	time.Sleep(1500 * time.Millisecond)
+	// The token service comes up once a delivery failed to mint and the step waits to be sent again
+	redelivered := func() bool {
+		steps, err := client.History(ctx, flowKey)
+		if err != nil {
+			return false
+		}
+		for _, s := range steps {
+			if s.Redeliveries > 0 {
+				return true
+			}
+		}
+		return false
+	}
+	for !redelivered() {
+		if !assert.NoError(ctx.Err()) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	tokens := accesstoken.NewService()
 	app.Add(tokens)
 	err = tokens.Startup(ctx)

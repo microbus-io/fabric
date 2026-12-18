@@ -488,7 +488,8 @@ external clients outside `LOCAL` and `TESTING`. The framework marks three of the
 
 - `ack_timeout`, a `404`: no microservice took the request, so nothing ran.
 - `severed`, a `503`: the work was cut off and may run again, because the microservice that took the request shut down
-  or went away, or the request or its reply was lost on the bus. The work may have been done, and may still be running.
+  or went away, its reply was lost on the bus, or a request or reply sent in fragments stopped arriving. The work may
+  have been done, and may still be running.
 - `time_budget`, a `408`: the time budget of the call chain ran out.
 
 A request whose time budget is longer than 20 seconds asks its responder to ack it again every 5 seconds while it works

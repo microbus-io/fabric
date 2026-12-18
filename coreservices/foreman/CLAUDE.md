@@ -28,13 +28,13 @@ and the decisions that are non-obvious *because* the foreman is now a delegating
 
 ## Non-obvious decisions
 
-**The foreman does NOT classify task errors.** `ExecuteTask` returns every transport error **undecorated**
-(`errors.Trace(err)`), which the engine treats as an ordinary failure - routed via the graph's `onError`
-transition if one exists, else it fails the step. There are no engine-side backpressure dispositions to wrap into:
-dwarf has no adaptive valve or circuit breaker (they were removed). Backpressure is owned by the layer that holds
-the resource identity, not the engine: a task that wants to back off reads its own signal (e.g. an LLM provider's
-`retryAfter`) and arms `flow.Retry` itself (carrying the wait in Retry's `initialDelay`) - see `coreservices/llm`
-`CallLLM`. The status code is preserved on the error (a 429 stays a 429) - it is just not a control signal.
+**The foreman classifies an error only as delivered or not.** `ExecuteTask` returns every error of a task that it
+delivered **undecorated** (`errors.Trace(err)`), which the engine treats as an ordinary failure, routed via the graph's
+`onError` transition if one exists, else failing the step. It does not tell a task that should back off: there are no
+engine-side backpressure dispositions, since Dwarf has no adaptive valve or circuit breaker. Backpressure is owned by
+the layer that holds the resource identity: a task that wants to back off reads its own signal, such as an LLM
+provider's `retryAfter`, and arms `flow.Retry` itself, as `CallLLM` in `coreservices/llm` does. The status code is
+preserved on the error (a 429 stays a 429), but it is not a control signal.
 
 **The one exception: the foreman sends again a step it could not deliver.** When the step did not reach its task, or its
 work was cut off, the task could not arm its own `flow.Retry`, so `ExecuteTask` arms `flow.Redeliver` on the carrier and
@@ -59,7 +59,9 @@ hour: dense early, to catch a restart or a deploy, and no step waits more than a
 The horizon bounds the total of the backoff delays, not the waits past a deadline, and its default of 96 hours, about
 107 deliveries, covers an outage over a long weekend. Past it the step fails with a 503, what Dwarf's `Host` contract
 asks of a host that waited for a worker. With one policy, a step's count of redeliveries means one thing, whatever the
-cause.
+cause. The step fails without the fault code of the error that kept it from being delivered, which keeps its status. A
+parent flow whose task returns that error from its `flow.Subgraph` would otherwise take it for one to send again, and
+every redelivery would replay the same result of the child, for another whole horizon.
 
 Do not bound the redelivery by the step's time budget: the budget says how long a task may run once it started, not how
 long its microservice may be missing, and a task with a short `sub.TimeBudget` would fail its flow in any deploy that
@@ -247,7 +249,9 @@ a 503 it may wait out with `flow.Retry`. A `404` returned by a responding endpoi
 reported to the engine as `(nil, nil)`, which it turns into its own 404. An ack timeout that the endpoint ran into on a
 call of its own arrives as a `502` and is returned as it is: a 503 would have the calling task wait out what may be a
 mistake in a URL for as long as it retries. An unknown route on a live host also ack-times out on the bus, so in
-practice the generated workflow endpoints yield the 503.
+practice the generated workflow endpoints yield the 503. A graph host that is `severed` while it serves the graph is a
+503 without the fault code: the spawn fails, and a redelivery of the calling task would only replay the failure, where
+its `flow.Retry` spawns anew.
 
 **`Cancel` and `Terminate` only record the request.** The engine marks the root and returns, and the tree drains as its
 steps come up for dispatch, so the flow is still open when the call returns. The endpoints do not wait for the close: a

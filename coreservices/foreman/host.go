@@ -53,6 +53,9 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 		if errors.FaultCode(err) == "ack_timeout" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)
 		}
+		if errors.FaultCode(err) == "severed" {
+			return nil, failedForGood(err) // The spawn fails, and a redelivery of the calling task replays its failure
+		}
 		if errors.StatusCode(err) == http.StatusNotFound {
 			return nil, nil
 		}
@@ -84,7 +87,8 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 	if err != nil {
 		switch errors.FaultCode(err) {
 		case "ack_timeout", "severed":
-			return svc.redeliver(flow, err, 0)
+			_, err = svc.redeliver(flow, err, 0)
+			return err // No trace
 		}
 		return errors.Trace(err)
 	}
@@ -111,12 +115,12 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 		switch errors.FaultCode(err) {
 		case "ack_timeout":
 			// The task never ran. The engine cannot count this - it never sees the ack timeout.
-			err = svc.redeliver(flow, err, 0)
-			outcome := "retry"
-			if err != nil {
-				outcome = "giveup"
+			gaveUp, err := svc.redeliver(flow, err, 0)
+			if err == nil {
+				svc.IncrementAckTimeouts(ctx, 1, taskURL, "retry")
+			} else if gaveUp {
+				svc.IncrementAckTimeouts(ctx, 1, taskURL, "giveup")
 			}
-			svc.IncrementAckTimeouts(ctx, 1, taskURL, outcome)
 			return err // No trace
 		case "severed":
 			// The task may still run until its deadline, and what it started a little longer, so wait 30 seconds more as
@@ -125,7 +129,8 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 			if deadline, ok := ctx.Deadline(); ok {
 				wait = time.Until(deadline) + cmp.Or(svc.severedGrace, 30*time.Second)
 			}
-			return svc.redeliver(flow, err, wait)
+			_, err = svc.redeliver(flow, err, wait)
+			return err // No trace
 		}
 		return errors.Trace(err)
 	}
@@ -141,21 +146,29 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 	return errors.Trace(err)
 }
 
-// redeliver has the engine send the step again after its backoff plus wait, and returns nil, or fails the step with
-// the error that kept it from being delivered, as a 503, once the backoff would pass the RedeliveryHorizon. The
+// redeliver has the engine send the step again after its backoff plus wait, and returns nil. Once the backoff would
+// pass the RedeliveryHorizon, it gives up and fails the step with the error that kept it from being delivered. The
 // backoff starts at about a second, randomized so that the steps that waited on one microservice do not all arrive
-// when it returns, and doubles up to an hour.
-func (svc *Service) redeliver(flow *workflow.Flow, err error, wait time.Duration) error {
+// when it returns, and doubles up to an hour. It returns the flow's cancellation as is.
+func (svc *Service) redeliver(flow *workflow.Flow, err error, wait time.Duration) (gaveUp bool, _ error) {
 	initialDelay := time.Duration(float64(time.Second) * (0.8 + 0.4*rand.Float64()))
 	yield, redeliverErr := flow.Redeliver(initialDelay, 2.0, time.Hour, svc.RedeliveryHorizon())
 	if redeliverErr != nil {
-		return errors.Trace(redeliverErr)
+		return false, errors.Trace(redeliverErr)
 	}
 	if !yield {
-		return errors.Trace(err, http.StatusServiceUnavailable)
+		return true, failedForGood(err)
 	}
 	flow.Sleep(wait)
-	return nil
+	return false, nil
+}
+
+// failedForGood returns err as a 503 without its fault code. The step fails with it for good, so that a parent flow
+// that returns it from its flow.Subgraph, which a redelivery replays, does not take it for one to send again.
+func failedForGood(err error) error {
+	tracedErr := *errors.Convert(errors.Trace(err, http.StatusServiceUnavailable))
+	tracedErr.FaultCode = ""
+	return &tracedErr
 }
 
 // mintActorToken mints a fresh access token from the actor claims carried in the flow's baggage (captured
