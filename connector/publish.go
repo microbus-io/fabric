@@ -109,7 +109,6 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 		err := errors.New(
 			"call depth overflow",
 			http.StatusLoopDetected,
-			"[loop_detected]",
 			c.Span(ctx).TraceID(),
 		)
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
@@ -198,7 +197,7 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 			return rr
 		}
 		res, err := firstResponse(queue).Get()
-		if lastKnownLocality != "" && errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
+		if lastKnownLocality != "" && errors.FaultCode(err) == "ack_timeout" {
 			// No responder at the localized URL so retry at the original URL
 			c.localResponder.Delete(localityCacheKey)
 			lastKnownLocality = ""
@@ -772,8 +771,8 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				)
 				err := errors.New(
 					"lost heartbeat: %s", req.Canonical(),
-					http.StatusGone,
-					"[lost_heartbeat]",
+					http.StatusServiceUnavailable,
+					"[severed]",
 					c.Span(ctx).TraceID(),
 				)
 				soloResponse = pub.NewErrorResponse(b.ack, err)
@@ -782,7 +781,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					ctx,
 					"microbus_client_timeout_requests",
 					1,
-					"code", http.StatusGone,
+					"code", http.StatusServiceUnavailable,
 				)
 				if !req.Multicast {
 					return true
@@ -975,7 +974,9 @@ func decodeResponseError(body io.Reader, canonical string, traceID string) error
 		)
 	}
 	envelope.Err.Trace = traceID
-	envelope.Err.Hop++
+	if envelope.Err.FaultCode == "ack_timeout" {
+		envelope.Err.FaultCode = "" // Only the caller's own connector raises it
+	}
 	if envelope.Err.StatusCode == 0 {
 		envelope.Err.StatusCode = http.StatusInternalServerError
 	}

@@ -35,7 +35,6 @@ func TestGatewayErrors_StatusCode(t *testing.T) {
 		faultCode  string
 	}{
 		{errors.New("timeout", http.StatusRequestTimeout, "[time_budget]"), http.StatusGatewayTimeout, "time_budget"},
-		{errors.New("timeout", http.StatusRequestTimeout, "[transfer_expired]"), http.StatusGatewayTimeout, "transfer_expired"},
 		// A 408 that is the client's doing, or that a handler returned as its own answer
 		{errors.New("timeout", http.StatusRequestTimeout), http.StatusRequestTimeout, ""},
 		// A handler that gave the error a status of its own

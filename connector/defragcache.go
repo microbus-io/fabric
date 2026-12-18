@@ -200,17 +200,27 @@ func (dc *defragCache[T]) rejectActivation(activation uint64, err error) {
 // sweep drops and rejects transfers that have stalled (no fragment within inactivity) or outlived their deadline. The
 // sweeper goroutine calls it with the configured timing, and tests to drive expiry deterministically.
 func (dc *defragCache[T]) sweep(now time.Time, inactivity time.Duration) {
-	var rejects []func(err error)
+	type rejection struct {
+		reject func(err error)
+		err    error
+	}
+	var rejects []rejection
 	dc.mu.Lock()
 	for key, entry := range dc.entries {
-		if entry.defragger.LastActivity() > inactivity || now.After(entry.deadline) {
-			rejects = append(rejects, entry.reject)
-			delete(dc.entries, key)
+		var err error
+		if now.After(entry.deadline) {
+			err = errors.New("transfer outlived its time budget", http.StatusRequestTimeout, "[time_budget]")
+		} else if entry.defragger.LastActivity() > inactivity {
+			err = errors.New("transfer stalled", http.StatusServiceUnavailable, "[severed]")
+		} else {
+			continue
 		}
+		rejects = append(rejects, rejection{entry.reject, err})
+		delete(dc.entries, key)
 	}
 	dc.mu.Unlock()
-	for _, reject := range rejects {
-		reject(errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]"))
+	for _, r := range rejects {
+		r.reject(r.err)
 	}
 }
 

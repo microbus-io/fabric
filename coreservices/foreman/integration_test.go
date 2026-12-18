@@ -612,16 +612,16 @@ func TestForemanIntegration(t *testing.T) {
 		if !assert.NoError(err) {
 			return
 		}
-		// The task ran and returned the ack timeout of its own downstream call, at hop 1, which the foreman does not
-		// take for an ack timeout of its dispatch
+		// The task ran and returned the ack timeout of its own downstream call, which reaches the foreman as a 502, not
+		// as an ack timeout of its dispatch
 		assert.Equal(workflow.StatusFailed, out.Status)
 		assert.Equal(int32(1), relayAttempts.Load())
 	})
 
-	t.Run("graph_dependency_ack_timeout_is_unavailable", func(t *testing.T) {
+	t.Run("graph_dependency_ack_timeout_is_bad_gateway", func(t *testing.T) {
 		assert := testarossa.For(t)
 		_, err := client.Create(ctx, host+":428/dependent-graph", nil, nil)
-		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+		assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
 	})
 
 	t.Run("continue_builds_on_the_given_flow", func(t *testing.T) {

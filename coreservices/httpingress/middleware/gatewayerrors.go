@@ -24,7 +24,7 @@ import (
 )
 
 // GatewayErrors returns a middleware that gives an error raised behind the ingress the status code of a gateway. A 408
-// that the framework raised when a time budget or a transfer ran out is returned as a 504, and any other error as is.
+// that the framework raised when a time budget ran out is returned as a 504, and any other error as is.
 func GatewayErrors() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
@@ -33,7 +33,7 @@ func GatewayErrors() Middleware {
 				return err // No trace
 			}
 			switch errors.FaultCode(err) {
-			case "time_budget", "transfer_expired":
+			case "time_budget":
 				return errors.Trace(err, http.StatusGatewayTimeout)
 			}
 			return err // No trace

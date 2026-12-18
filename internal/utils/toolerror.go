@@ -30,8 +30,7 @@ func ToolError(err error, redact bool) (statusCode int, message string) {
 	if !redact {
 		return statusCode, err.Error()
 	}
-	if faultCode := errors.FaultCode(err); statusCode == http.StatusRequestTimeout &&
-		(faultCode == "time_budget" || faultCode == "transfer_expired") {
+	if statusCode == http.StatusRequestTimeout && errors.FaultCode(err) == "time_budget" {
 		statusCode = http.StatusGatewayTimeout
 	}
 	if statusCode >= 400 && statusCode < 500 {

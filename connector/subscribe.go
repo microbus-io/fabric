@@ -956,7 +956,7 @@ func (c *Connector) handleRequest(
 
 	// A request that reaches its handler after the shutdown drain ended must not run during OnShutdown
 	if handlerErr == nil && stopping() {
-		handlerErr = errors.New("shutting down", http.StatusServiceUnavailable)
+		handlerErr = errors.New("shutting down", http.StatusServiceUnavailable, "[severed]")
 	}
 
 	// Call the handler
@@ -983,6 +983,7 @@ func (c *Connector) handleRequest(
 		if shutDown && convertedErr.StatusCode == http.StatusInternalServerError {
 			// The microservice is shutting down
 			convertedErr.StatusCode = http.StatusServiceUnavailable
+			convertedErr.FaultCode = cmp.Or(convertedErr.FaultCode, "severed")
 		}
 		if convertedErr.FaultCode == "ack_timeout" && convertedErr.StatusCode == http.StatusNotFound {
 			// No one acked a request that the handler sent, which is not a 404 of the URL that its caller requested

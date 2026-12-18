@@ -42,8 +42,6 @@ func TestUtils_ToolError(t *testing.T) {
 		{"not_found", errors.New("no such order", 404), 404, "no such order", 404, "no such order"},
 		{"time_budget", errors.New("SELECT secret", context.DeadlineExceeded, 408, "[time_budget]"),
 			408, "SELECT secret: context deadline exceeded", 504, "gateway timeout"},
-		{"transfer_expired", errors.New("transfer secret", 408, "[transfer_expired]"),
-			408, "transfer secret", 504, "gateway timeout"},
 		{"own_timeout", errors.New("took too long", 408), 408, "took too long", 408, "took too long"},
 		{"impossible_status", errors.New("secret", 999), 999, "secret", 500, "internal server error"},
 	} {

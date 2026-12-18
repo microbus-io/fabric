@@ -429,9 +429,9 @@ func TestConnector_DefragRequestOfAnother(t *testing.T) {
 
 	// The same IDs, from another host or on another activation
 	_, err = con.defragRequest(makeFragment("another.connector", 2, "injected"), 1)
-	assert.Equal("transfer_expired", errors.FaultCode(err))
+	assert.Equal("severed", errors.FaultCode(err))
 	_, err = con.defragRequest(makeFragment("sender.connector", 2, "injected"), 2)
-	assert.Equal("transfer_expired", errors.FaultCode(err))
+	assert.Equal("severed", errors.FaultCode(err))
 
 	integrated, err = con.defragRequest(makeFragment("sender.connector", 2, "second"), 1)
 	if assert.NoError(err) && assert.NotNil(integrated) {
@@ -627,9 +627,8 @@ func TestConnector_DefragExpiredTransferReachesCaller(t *testing.T) {
 	_, err = client.POST(ctx, "https://defrag.expired.server/big", body)
 	if assert.Error(err) {
 		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
-		assert.Contains(err.Error(), "unknown or expired transfer")
-		assert.Equal("transfer_expired", errors.FaultCode(err))
-		assert.Equal(1, errors.Hop(err))
+		assert.Contains(err.Error(), "transfer outlived its time budget")
+		assert.Equal("time_budget", errors.FaultCode(err))
 	}
 }
 
@@ -675,7 +674,7 @@ func TestConnector_FragMulticastExpiredTransfer(t *testing.T) {
 		_, err := e.Get()
 		if err != nil {
 			errCount++
-			assert.Equal("transfer_expired", errors.FaultCode(err))
+			assert.Equal("time_budget", errors.FaultCode(err))
 		} else {
 			okCount++
 		}
@@ -697,7 +696,7 @@ func TestConnector_PartialResponseFails(t *testing.T) {
 		status    int
 		fault     string
 	}{
-		{"stalled", []int{1, 2}, true, http.StatusRequestTimeout, "transfer_expired"},
+		{"stalled", []int{1, 2}, true, http.StatusServiceUnavailable, "severed"},
 		{"duplicate", []int{1, 2, 2}, false, http.StatusBadRequest, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -754,7 +753,7 @@ func TestConnector_PartialResponseFails(t *testing.T) {
 			}
 			if tc.sweep {
 				assert.Equal(1, client.responseDefrags.len())
-				client.responseDefrags.sweep(time.Now().Add(time.Hour), 0)
+				client.responseDefrags.sweep(time.Now(), 0)
 			}
 			select {
 			case err = <-called:

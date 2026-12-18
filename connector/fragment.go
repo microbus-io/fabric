@@ -68,7 +68,7 @@ func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription, act
 // time budget.
 func (c *Connector) rejectPartialRequests(activations ...uint64) {
 	for _, activation := range activations {
-		err := errors.New("endpoint went off before the request arrived in full", http.StatusServiceUnavailable)
+		err := errors.New("endpoint went off before the request arrived in full", http.StatusServiceUnavailable, "[severed]")
 		c.requestDefrags.rejectActivation(activation, err)
 	}
 }
@@ -86,7 +86,7 @@ func (c *Connector) defragRequest(r *http.Request, activation uint64) (integrate
 	d, ok := c.requestDefrags.defragger(key)
 	if !ok {
 		// Reject if no live entry (never admitted, or already swept)
-		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+		return nil, errors.New("unknown transfer", http.StatusServiceUnavailable, "[severed]")
 	}
 	integrated, err = c.addRequestFragment(key, d, r)
 	return integrated, errors.Trace(err)
@@ -106,7 +106,7 @@ func (c *Connector) addRequestFragment(key transferKey, d *httpx.DefragRequest, 
 	entry := c.requestDefrags.remove(key)
 	if entry == nil {
 		// The sender was already told that the request failed
-		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+		return nil, errors.New("unknown transfer", http.StatusServiceUnavailable, "[severed]")
 	}
 	integrated, err = d.Integrated()
 	if err != nil {
@@ -115,7 +115,7 @@ func (c *Connector) addRequestFragment(key transferKey, d *httpx.DefragRequest, 
 	// The budget is what remains of the transfer's, which counts from the arrival of the first fragment
 	remaining := time.Until(entry.deadline)
 	if remaining <= 0 {
-		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+		return nil, errors.New("transfer outlived its time budget", http.StatusRequestTimeout, "[time_budget]")
 	}
 	frame.Of(integrated).SetTimeBudget(remaining)
 	return integrated, nil
@@ -154,7 +154,7 @@ func (c *Connector) defragResponse(r *http.Response) (integrated *http.Response,
 
 	d, ok := c.responseDefrags.defragger(key)
 	if !ok {
-		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+		return nil, errors.New("unknown transfer", http.StatusServiceUnavailable, "[severed]")
 	}
 	integrated, err = c.addResponseFragment(key, d, r)
 	return integrated, errors.Trace(err)
@@ -173,7 +173,7 @@ func (c *Connector) addResponseFragment(key transferKey, d *httpx.DefragResponse
 	}
 	if c.responseDefrags.remove(key) == nil {
 		// The caller was already told that the response failed
-		return nil, errors.New("unknown or expired transfer", http.StatusRequestTimeout, "[transfer_expired]")
+		return nil, errors.New("unknown transfer", http.StatusServiceUnavailable, "[severed]")
 	}
 	integrated, err = d.Integrated()
 	return integrated, errors.Trace(err)

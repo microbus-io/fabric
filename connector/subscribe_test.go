@@ -1154,7 +1154,6 @@ func TestConnector_SubscriptionTimeBudgetReject(t *testing.T) {
 	assert.Error(err)
 	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
 	assert.Equal("time_budget", errors.FaultCode(err))
-	assert.Equal(1, errors.Hop(err))
 	assert.True(elapsed < 2*time.Second,
 		"caller must fail fast on a rejected budget, not block until pub.Timeout (%v); took %v",
 		callerTimeout, elapsed)
@@ -2831,6 +2830,7 @@ func TestConnector_DeactivationDuringShutdownLeavesTime(t *testing.T) {
 	assert.NoError(otherErr) // Another subscription is not affected
 	if err = <-called; assert.Error(err) {
 		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+		assert.Equal("severed", errors.FaultCode(err))
 	}
 }
 
@@ -2934,6 +2934,7 @@ func TestConnector_PartialRequestRejected(t *testing.T) {
 			case err = <-called:
 				if assert.Error(err) {
 					assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+					assert.Equal("severed", errors.FaultCode(err))
 				}
 			case <-time.After(10 * time.Second):
 				assert.True(false, "still waiting")

@@ -39,8 +39,9 @@ the resource identity, not the engine: a task that wants to back off reads its o
 **The one exception: the foreman redelivers on a `404` ack-timeout itself.** A `404` ack-timeout means *no
 microservice acked the task dispatch* - the task host is absent (a deploy gap, a not-yet-started replica), not a
 task that ran and returned `404`. Because the task body never executed, it could not arm its own `flow.Retry`,
-so the foreman arms `flow.Redeliver` on the carrier (it checks for the connector's `ack_timeout` fault code at hop 0, so
-an ack timeout that a task ran into on a call of its own, and returned, is an ordinary failure) and returns `nil`.
+so the foreman arms `flow.Redeliver` on the carrier (it checks for the connector's `ack_timeout` fault code, which only
+its own connector raises: an ack timeout that a task ran into on a call of its own, and returned, arrives as a `502` and
+is an ordinary failure) and returns `nil`.
 The engine then sends the step again as it stands. Do not use `flow.Retry` here: it starts the step over, so a task whose
 microservice went away after a human answered its `Interrupt`, or after its subgraph returned, would ask again or run a
 new child. **The retry horizon is the step's own time budget** -
@@ -246,13 +247,13 @@ flow's baggage and no actor, so a workflow with `requiredClaims` would refuse ev
 from the baggage, as `ExecuteTask` does. At `Create` and `Run` the context is that of the caller, who is the flow's
 actor, so the request passes the actor on and nothing is minted.
 
-**`LoadGraph` tells a missing worker from a missing graph.** An ack-timeout on the graph's URL means no
-microservice answered, which the engine hands back to a calling task's `flow.Subgraph` as a 503 it may wait out
-with `flow.Retry`. So is an ack-timeout that the endpoint ran into on a call of its own and returned, at any hop: a
-missing dependency, not a missing graph. Unlike the dispatch retry, loading a graph runs nothing twice, so the hop
-does not matter here. Any other `404` returned by a responding endpoint means there is no such graph, reported to
-the engine as `(nil, nil)`, which it turns into its own 404. An unknown route on a live host also ack-times out on the bus, so
-in practice the generated workflow endpoints yield the 503.
+**`LoadGraph` tells a missing worker from a missing graph.** An ack timeout of the graph's URL means no microservice
+answered, which the engine hands back to a calling task's `flow.Subgraph` as a 503 it may wait out with `flow.Retry`. A
+`404` returned by a responding endpoint means there is no such graph, reported to the engine as `(nil, nil)`, which it
+turns into its own 404. An ack timeout that the endpoint ran into on a call of its own arrives as a `502` and is
+returned as it is: a 503 would have the calling task wait out what may be a mistake in a URL for as long as it retries.
+An unknown route on a live host also ack-times out on the bus, so in practice the generated workflow endpoints yield the
+503.
 
 **`Cancel` and `Terminate` only record the request.** The engine marks the root and returns, and the tree drains as its
 steps come up for dispatch, so the flow is still open when the call returns. The endpoints do not wait for the close: a

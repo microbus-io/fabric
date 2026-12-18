@@ -422,10 +422,10 @@ failed, and `ERROR` marks a failure of the ingress itself.
 ### A time budget that runs out behind the ingress is a `504`
 
 On the bus, the framework raises a `408` when a time budget runs out, the ingress's own `TimeBudget` or a
-microservice's further in, and when a fragmented transfer expires between two microservices. To an external client,
+microservice's further in, and when a fragmented transfer between two microservices outlives it. To an external client,
 a `408` means that the server did not receive the complete request in time, which is the client's doing, and RFC 9110
 lets the client send the request again. So the ingress answers a `408` that carries the framework's fault code
-`time_budget` or `transfer_expired` with a `504`, as a gateway whose upstream did not answer in time
+`time_budget` with a `504`, as a gateway whose upstream did not answer in time
 (`TestHTTPIngress_DownstreamTimeoutIs504`), and leaves the `408` for a request the client was slow to send. The
 `GatewayErrors` middleware does it. It runs right after `Logger`, so the log and the response have the `504`, and it
 covers the middleware after it, such as the token exchange's wait for keys in `Authorization`, as well as the request
@@ -433,10 +433,10 @@ over the bus. The middleware after it sees the `408`. As a 5xx, the `504` forces
 timeout that no microservice forces: a microservice that ignores its context and answers after the ingress has given
 up.
 
-The fault code is what tells the two apart, at any hop: it survives wrapping, so a handler that passes on a time
-budget that ran out further down passes on its fault code too, and its `408` becomes a `504`. A `408` that a handler
-returns as its own answer, whether as an error without either fault code or as a response it writes, passes through to
-the client.
+The fault code is what tells the two apart, wherever it was raised: it survives wrapping, so a handler that passes on a
+time budget that ran out further down passes on its fault code too, and its `408` becomes a `504`. A `408` that a
+handler returns as its own answer, whether as an error without the fault code or as a response it writes, passes through
+to the client.
 
 ### A missing microservice is a `404` only when the client addressed it
 

@@ -491,6 +491,7 @@ func TestConnector_NoHandlerAfterDrain(t *testing.T) {
 	assert.False(handlerRanInOnShutdown)
 	if assert.Error(resultInOnShutdown) {
 		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(resultInOnShutdown))
+		assert.Equal("severed", errors.FaultCode(resultInOnShutdown))
 	}
 }
 
@@ -558,6 +559,7 @@ func TestConnector_RequestsDrainBeforeOnShutdown(t *testing.T) {
 	err = <-longErr
 	if assert.Error(err) {
 		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+		assert.Equal("severed", errors.FaultCode(err))
 	}
 }
 

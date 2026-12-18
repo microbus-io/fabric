@@ -30,8 +30,8 @@ import (
 const ackTimeoutRetryProbes = 8
 
 // LoadGraph fetches a workflow graph by issuing a GET to its URL over the bus, as the flow's actor, and decoding the
-// {"graph": ...} wrapper the workflow endpoint serves. An ack-timeout, of the URL or of a call the endpoint made, is a
-// 503, and any other 404 returned by the endpoint means no such graph. Implements engine.Host.
+// {"graph": ...} wrapper the workflow endpoint serves. An ack timeout of the URL is a 503, and a 404 returned by the
+// endpoint means no such graph. Implements engine.Host.
 func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflow.Graph, error) {
 	u := workflowURL
 	if !strings.Contains(u, "://") {
@@ -121,7 +121,7 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 		// with a 503 after N probes instead of looping. The ack-timeout is recorded either way: "retry" while
 		// re-probing, "giveup" when the horizon is spent (the alertable "a microservice is missing" signal). The
 		// engine cannot emit this - it never sees the ack-timeout.
-		if errors.FaultCode(err) == "ack_timeout" && errors.Hop(err) == 0 {
+		if errors.FaultCode(err) == "ack_timeout" {
 			if retryHorizon > 0 {
 				yield, err := flow.Redeliver(retryHorizon/ackTimeoutRetryProbes, 1.0, 0, retryHorizon)
 				if err != nil {

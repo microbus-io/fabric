@@ -46,20 +46,23 @@ func TestConnector_DecodeResponseError(t *testing.T) {
 	assert := testarossa.For(t)
 	const traceID = "0123456789abcdef0123456789abcdef"
 	for _, test := range []struct {
-		body io.Reader
-		code int
-		hop  int
+		body      io.Reader
+		code      int
+		faultCode string
 	}{
-		{body: nil, code: http.StatusInternalServerError, hop: 0},
-		{body: strings.NewReader("{}"), code: http.StatusInternalServerError, hop: 0},
-		{body: strings.NewReader(`{"err":{"error":"failure"}}`), code: http.StatusInternalServerError, hop: 1},
-		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":409}}`), code: http.StatusConflict, hop: 1},
-		{body: strings.NewReader(`{"err":{"error":"failure","hop":2}}`), code: http.StatusInternalServerError, hop: 3},
+		{body: nil, code: http.StatusInternalServerError},
+		{body: strings.NewReader("{}"), code: http.StatusInternalServerError},
+		{body: strings.NewReader(`{"err":{"error":"failure"}}`), code: http.StatusInternalServerError},
+		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":409}}`), code: http.StatusConflict},
+		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":408,"faultCode":"time_budget"}}`), code: http.StatusRequestTimeout, faultCode: "time_budget"},
+		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":503,"faultCode":"severed"}}`), code: http.StatusServiceUnavailable, faultCode: "severed"},
+		// Only the caller's own connector raises an ack timeout
+		{body: strings.NewReader(`{"err":{"error":"failure","statusCode":404,"faultCode":"ack_timeout"}}`), code: http.StatusNotFound},
 	} {
 		err := errors.Convert(decodeResponseError(test.body, "GET /example", traceID))
 		assert.Equal(test.code, err.StatusCode)
 		assert.Equal(traceID, err.Trace)
-		assert.Equal(test.hop, err.Hop)
+		assert.Equal(test.faultCode, err.FaultCode)
 	}
 }
 
@@ -981,8 +984,7 @@ func TestConnector_CallDepth(t *testing.T) {
 			_, err := con.GET(r.Context(), "https://call.depth.connector/next?step="+strconv.Itoa(step+1))
 			assert.Error(err)
 			assert.Contains(err.Error(), "call depth overflow")
-			assert.Equal("loop_detected", errors.FaultCode(err))
-			assert.Equal(con.maxCallDepth-step, errors.Hop(err))
+			assert.Equal(http.StatusLoopDetected, errors.StatusCode(err))
 			return errors.Trace(err)
 		},
 		sub.At("GET", "next"),
@@ -997,8 +999,7 @@ func TestConnector_CallDepth(t *testing.T) {
 	_, err = con.GET(ctx, "https://call.depth.connector/next?step=1")
 	assert.Error(err)
 	assert.Contains(err.Error(), "call depth overflow")
-	assert.Equal("loop_detected", errors.FaultCode(err))
-	assert.Equal(con.maxCallDepth, errors.Hop(err))
+	assert.Equal(http.StatusLoopDetected, errors.StatusCode(err))
 	assert.Equal(con.maxCallDepth, depth)
 }
 
@@ -1071,7 +1072,6 @@ func TestConnector_TimeoutReachesCaller(t *testing.T) {
 	assert.Error(err)
 	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
 	assert.Equal("time_budget", errors.FaultCode(err))
-	assert.Equal(1, errors.Hop(err))
 
 	// A budget that is the margin, once rounded down to whole milliseconds, is refused before it is sent
 	calls.Store(0)
@@ -1081,7 +1081,6 @@ func TestConnector_TimeoutReachesCaller(t *testing.T) {
 	assert.Error(err)
 	assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
 	assert.Equal("time_budget", errors.FaultCode(err))
-	assert.Equal(0, errors.Hop(err))
 	assert.Zero(calls.Load())
 }
 
@@ -1155,7 +1154,6 @@ func TestConnector_TimeoutNotFound(t *testing.T) {
 	assert.Error(err)
 	assert.Equal(http.StatusNotFound, errors.Convert(err).StatusCode)
 	assert.Equal("ack_timeout", errors.FaultCode(err))
-	assert.Equal(0, errors.Hop(err))
 	assert.True(dur >= con.ackTimeout && dur < con.ackTimeout+time.Second)
 }
 
@@ -1462,7 +1460,6 @@ func TestConnector_MulticastPartialTimeout(t *testing.T) {
 		} else {
 			assert.Equal(http.StatusRequestTimeout, errors.Convert(err).StatusCode)
 			assert.Equal("time_budget", errors.FaultCode(err))
-			assert.Equal(0, errors.Hop(err))
 			respondedErr++
 		}
 	}
@@ -2927,7 +2924,6 @@ func TestConnector_LocalityLearnedFromAck(t *testing.T) {
 		_, err := alpha.Request(ctx, pub.GET(url), pub.Timeout(4*alpha.networkRoundtrip))
 		<-entered
 		assert.Equal(http.StatusRequestTimeout, errors.StatusCode(err))
-		assert.Equal(0, errors.Hop(err))
 		locality, _ := alpha.localResponder.Load(url)
 		assert.Equal("us-west-dc2-az1", locality)
 	})
@@ -3011,7 +3007,6 @@ func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
 			mux.Unlock()
 			_, err := beta.GET(r.Context(), "https://nowhere.locality.no.retry.ack.timeout.connector/x")
 			assert.Equal("ack_timeout", errors.FaultCode(err))
-			assert.Equal(0, errors.Hop(err))
 			return errors.Trace(err)
 		},
 		sub.At("GET", "relay"),
@@ -3034,8 +3029,7 @@ func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
 	_, err = alpha.GET(ctx, "https://"+betaHost+"/relay")
 	assert.Error(err)
 	assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
-	assert.Equal("ack_timeout", errors.FaultCode(err))
-	assert.Equal(1, errors.Hop(err))
+	assert.Equal("", errors.FaultCode(err))
 	mux.Lock()
 	if assert.Equal(1, len(hosts)) {
 		assert.True(strings.HasPrefix(hosts[0], "loc-us-west-dc2-az1."), "%s", hosts[0])
@@ -3043,8 +3037,9 @@ func TestConnector_LocalityNoRetryOnHandlerAckTimeout(t *testing.T) {
 	mux.Unlock()
 }
 
-// TestConnector_AckTimeoutPastFirstHop verifies that a request that no one acks is a 404 to the microservice that sent
-// it, and a 502 to those up the call chain, unless a handler gives the error a status of its own.
+// TestConnector_AckTimeoutPastFirstHop verifies that a request that no one acks is a 404 marked ack_timeout to the
+// microservice that sent it, and a 502 without the mark to those up the call chain, unless a handler gives the error a
+// status of its own.
 func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -3060,8 +3055,7 @@ func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) error {
 			_, err := beta.GET(r.Context(), "https://gamma.ack.timeout.past.first.hop.connector/relay")
 			assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
-			assert.Equal("ack_timeout", errors.FaultCode(err))
-			assert.Equal(1, errors.Hop(err))
+			assert.Equal("", errors.FaultCode(err))
 			return errors.Trace(err)
 		},
 		sub.At("GET", "relay"),
@@ -3072,7 +3066,6 @@ func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 			_, err := gamma.GET(r.Context(), "https://delta.ack.timeout.past.first.hop.connector/x")
 			assert.Equal(http.StatusNotFound, errors.StatusCode(err))
 			assert.Equal("ack_timeout", errors.FaultCode(err))
-			assert.Equal(0, errors.Hop(err))
 			return errors.Trace(err)
 		},
 		sub.At("GET", "relay"),
@@ -3103,8 +3096,7 @@ func TestConnector_AckTimeoutPastFirstHop(t *testing.T) {
 
 	_, err := alpha.GET(ctx, "https://beta.ack.timeout.past.first.hop.connector/relay")
 	assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
-	assert.Equal("ack_timeout", errors.FaultCode(err))
-	assert.Equal(2, errors.Hop(err))
+	assert.Equal("", errors.FaultCode(err))
 
 	_, err = alpha.GET(ctx, "https://gamma.ack.timeout.past.first.hop.connector/own-status")
 	assert.Equal(http.StatusConflict, errors.StatusCode(err))
@@ -3393,7 +3385,6 @@ func TestConnector_UnicastCancelled(t *testing.T) {
 	}
 	assert.True(errors.Is(err, context.Canceled))
 	assert.Equal(server.ID(), frame.Of(res).FromID()) // The responder that may still complete the request
-	assert.Equal(0, errors.Hop(err))
 	assert.Contains(err.Error(), "https://unicast.cancelled.server/slow")
 	assert.NotContains(err.Error(), "secret")
 	assert.Equal(http.StatusInternalServerError, errors.StatusCode(err)) // As for any context.Canceled that a handler returns
@@ -4489,6 +4480,7 @@ func TestConnector_ShutdownEndsWaitingHandler(t *testing.T) {
 	select {
 	case err = <-done:
 		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+		assert.Equal("severed", errors.FaultCode(err))
 	case <-time.After(8 * time.Second):
 		t.Fatal("the caller did not hear of the shutdown")
 	}

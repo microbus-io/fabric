@@ -106,9 +106,8 @@ func TestConnector_LostHeartbeat(t *testing.T) {
 	)
 	elapsed := time.Since(t0)
 	if assert.Error(err) {
-		assert.Equal(http.StatusGone, errors.StatusCode(err))
-		assert.Equal("lost_heartbeat", errors.FaultCode(err))
-		assert.Zero(errors.Hop(err))
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+		assert.Equal("severed", errors.FaultCode(err))
 	}
 	assert.True(elapsed >= 200*time.Millisecond && elapsed < 5*time.Second, "elapsed %v", elapsed)
 	assert.True(responder.seams.Trips(faultDropHeartbeats("Work")) > 0)
@@ -134,7 +133,7 @@ func TestConnector_LostReply(t *testing.T) {
 	)
 	elapsed := time.Since(t0)
 	if assert.Error(err) {
-		assert.Equal("lost_heartbeat", errors.FaultCode(err))
+		assert.Equal("severed", errors.FaultCode(err))
 	}
 	assert.True(elapsed < 5*time.Second, "elapsed %v", elapsed)
 	assert.Equal(1, responder.seams.Trips(faultDropResponse("Work")))
@@ -174,7 +173,7 @@ func TestConnector_LostHeartbeatMulticast(t *testing.T) {
 	) {
 		res, err := r.Get()
 		if err != nil {
-			assert.Equal("lost_heartbeat", errors.FaultCode(err))
+			assert.Equal("severed", errors.FaultCode(err))
 			assert.Equal(silent.ID(), frame.Of(res).FromID()) // The ack names the responder
 			lost++
 		} else {
@@ -246,7 +245,7 @@ func TestConnector_HeartbeatAfterLastResponse(t *testing.T) {
 	) {
 		_, err := r.Get()
 		if err != nil {
-			assert.Equal("lost_heartbeat", errors.FaultCode(err))
+			assert.Equal("severed", errors.FaultCode(err))
 			lost++
 		} else {
 			responses++
