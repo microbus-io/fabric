@@ -27,7 +27,7 @@ notes end their other changes with a line that lists the notable dependencies an
 
 ## The upgrade skill
 
-Every release ships exactly one upgrade skill, [upgrade-microbus](.claude/skills/microbus/upgrade-microbus), and it is
+Every release ships exactly one upgrade skill, [upgrade-microbus](.claude/skills/upgrade-microbus), and it is
 self-propagating: its Phase 1 pins `go.mod` to `DEST` and migrates a project by the single increment `SOURCE -> DEST`,
 and its Phase 2 installs the next release's `.claude` from git and runs that release's copy of the same skill, chaining
 one increment at a time until it reaches the target. There is no separate orchestrator and no numbered per-version
@@ -37,6 +37,9 @@ The skill is two files, beside any Go tool its migration ships. `SKILL.md` holds
 every release, and `migration.md` holds what differs: the release constants and the migration. Everything in the
 skill's folder ships into every project that upgrades, so guidance for the release's author, such as this file, stays
 out of it.
+
+`migration.md` stays at the root of the skill's folder, rather than in `references/`: the handoff of v1.52.0 looks for
+it there, and finding none, installs no skills.
 
 **Cutting a release replaces `migration.md` and the migration's Go tools, and nothing else:**
 
@@ -51,16 +54,16 @@ out of it.
    - a pure rename is `sed`/`perl` in the skill;
    - a rewrite that needs judgment is a grep-guided manual step: grep the old shape, rewrite each site, and ask the
      user when the correct new shape is a design choice rather than mechanical;
-   - a transform that must parse or synthesize Go ships as a small Go program **in the skill's own directory**, run
-     with `go run ./<tool>.go`. It is versioned with the skill and deleted by the next release; migration tooling is
-     per-skill, never central.
+   - a transform that must parse or synthesize Go ships as a small Go program **in the skill's `scripts/` folder**, run
+     with `go run ./.claude/skills/upgrade-microbus/scripts/<tool>.go`. It is versioned with the skill and deleted by
+     the next release; migration tooling is per-skill, never central.
 
-   Confine the migration to source edits, with one exception: a release that stops shipping a rules file or a skill
-   folder deletes it in its migration, since the handoff only overwrites and adds what the release ships. If the
-   release has no breaking change, the migration is empty, and the skill's whole job is the verification the
-   machinery already runs. A migration never runs a generator or a verify step itself: Phase 1 regenerates the
-   boilerplate and runs `go vet`, the deterministic compile gate the chain relies on, at every increment, and the hop
-   that ends the chain runs `go test` once, as a best-effort check.
+   Confine the migration to source edits, with one exception: a release that stops shipping a rules file deletes it in
+   its migration, since the handoff only overwrites and adds the rules files that the release ships. If the release has
+   no breaking change, the migration is empty, and the skill's whole job is the verification the machinery already runs.
+   A migration never runs a generator or a verify step itself: Phase 1 regenerates the boilerplate and runs `go vet`,
+   the deterministic compile gate the chain relies on, at every increment, and the hop that ends the chain runs `go
+   test` once, as a best-effort check.
 
 Leave `SKILL.md` alone; it is identical in every release. Target propagation (a target the user named is carried across
 every hop, and only an unnamed one defaults to "latest") and self-propagation (Phase 2 overwrites the skill on disk
@@ -71,19 +74,20 @@ stops partway leaves the tree dirty, and the next attempt stops there instead of
 and skipping the unfinished migration.
 
 The handoff installs exactly what the next release ships, taken from the download rather than from a list in `SKILL.md`:
-each of its rules files is overwritten, and each of its skill folders is replaced whole, so a file dropped from inside a
-skill does not linger. Nothing else under `.claude` is touched, so a project's own rules and skills survive, even inside
-`.claude/skills/microbus`. A list in `SKILL.md` would be the previous release's list, since the previous release runs
-the handoff, and would never install a rules file or skill group the next release adds.
+each of its rules files is overwritten, and the framework's skills in the project are deleted and replaced by its own,
+so neither a skill it dropped nor a file dropped from inside a skill lingers. A list in `SKILL.md` would be the previous
+release's list, since the previous release runs the handoff, and would never install a rules file or skill the next
+release adds.
 
-The handoff takes the skills as the next release lays them out: in a folder each under `.claude/skills`
-(`.claude/skills/<skill>`), or grouped one level deeper (`.claude/skills/<group>/<skill>`), as releases up to the one
-that flattens them do. It tells the two apart by where the next release keeps `upgrade-microbus`, copies the folders of
-that layout, and prints the path of the `SKILL.md` to read next. A release that moves its skills from one layout to the
-other therefore needs no copy of the skill at the old path, as long as the release before it runs a handoff that knows
-the new one, which every release from v1.52.0 on does. Its migration deletes the folders of the old layout that it no
-longer ships. Do not install both layouts with one glob: on a release that groups its skills, the glob of the flat
-layout matches the group folder, such as `microbus`, and replacing it whole deletes the project's own skills inside it.
+The handoff tells the framework's skills from a project's own, which share `.claude/skills`, by the line `author:
+microbus.io` in the `metadata` of their `SKILL.md`. Every skill of the framework carries it, or the next upgrade would
+take the skill for the project's own and stop. Nothing else under `.claude` is touched, and a project's own skill with
+the name of a framework skill stops the handoff, before it changes anything, until the user renames it.
+
+Each skill is a folder directly under `.claude/skills`, the only place where Claude Code discovers project skills, and
+follows the [Agent Skills specification](https://agentskills.io/specification), which `TestSkills` of `cmd/geninit`
+checks. Do not group the skills in subfolders: Claude Code would not load them, and the handoff would install each group
+as if it were a skill.
 
 A change to `SKILL.md` is deliberate and takes effect from the release that ships it. Each hop runs its own release's
 copy, so the early hops of a project several releases behind still run older machinery, and the handoff must keep

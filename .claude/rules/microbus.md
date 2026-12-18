@@ -4,7 +4,7 @@
 
 **CRITICAL**: This project follows a microservices architecture based on the Microbus framework. Always follow the patterns and conventions in this file.
 
-**CRITICAL**: Before performing any task, check for pertinent skills in `.claude/skills/` and its subdirectories. Follow the workflow of the most relevant skill.
+**CRITICAL**: Before performing any task, check for pertinent skills in `.claude/skills/`. Follow the workflow of the most relevant skill.
 
 **CRITICAL**: After completing any change to a microservice, always follow the `housekeeping` skill.
 
@@ -650,6 +650,8 @@ type LoadOut struct {
 ### Building a Microservice With Skills
 
 Always use skills in `.claude/skills/` to build microservices. Scaffold with `add-microservice`, then use `add-feature` skills for each feature.
+
+The skills with `author: microbus.io` in the `metadata` of their `SKILL.md` belong to the framework, and upgrading Microbus deletes and replaces them. Do not edit them. A project's own skill goes in a folder of its own under `.claude/skills/`, without that line, also when it starts as a copy of a framework skill.
 
 The available feature skills are:
 

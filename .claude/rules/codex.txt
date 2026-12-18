@@ -23,10 +23,10 @@ rg --hidden -n '^description:' .claude/skills -g SKILL.md
 If `rg` is not installed, list them with another tool, such as `find` and `grep`, or `Get-ChildItem` and
 `Select-String` in PowerShell.
 
-Microbus skills live in `.claude/skills/microbus/`, and Python-backed microservice skills live in
-`.claude/skills/python/`. Use the `description` in each skill's YAML front matter to choose the relevant workflow.
-Read and follow its `SKILL.md`, including references to other skills, rules, and templates. When a step calls for
-a Claude Code-specific tool, use the equivalent Codex tool or shell command.
+Each skill is a folder under `.claude/skills/`. Use the `description` in each skill's YAML front matter to choose the
+relevant workflow. Read and follow its `SKILL.md`, including references to other skills, rules, and templates. A path
+such as `assets/service.go` or `references/code-quality.md` in a skill is relative to the skill's folder. When a step
+calls for a Claude Code-specific tool, use the equivalent Codex tool or shell command.
 
 ## Finding project rules
 

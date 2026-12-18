@@ -1,0 +1,49 @@
+# Release Migration
+
+*This release's part of the `upgrade-microbus` skill, read by `SKILL.md` next to it.*
+
+## Release Constants
+
+- **`SOURCE`** = the version this release upgrades **from** (the previous release), e.g. `v1.44.0`.
+- **`DEST`** = this release's own version, e.g. `v1.45.0`.
+
+```
+SOURCE = v1.52.0
+DEST   = v1.53.0
+```
+
+## Migration (v1.52.0 -> v1.53.0)
+
+*Phase 1 of `SKILL.md` applies this after it pins `go.mod` to `DEST`, and then regenerates the boilerplate and runs
+`go vet` itself.*
+
+The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/skills/python/<skill>` to
+`.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
+which this migration deletes (1). The project's own files may name the old paths (2).
+
+### 1. Delete the Old Folders of the Skills
+
+Both folders held only the framework's skills. Run from the project root:
+
+```bash
+rm -rf .claude/skills/microbus .claude/skills/python
+```
+
+### 2. Update References to the Old Paths (Grep-Guided)
+
+Find the files of the project that name the old folders:
+
+```bash
+grep -rnIE --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=upgrade-microbus \
+  '\.claude/skills/(microbus|python)\b' .
+```
+
+Remove the `microbus/` or `python/` element from each path to a skill that moved, and rewrite a mention of the folder
+itself to `.claude/skills/`. Leave historical records, such as a changelog or a `PROMPTS.md`, as they are.
+
+### 3. Tell the User
+
+Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
+follow one when a request matches its description. A session that started before the upgrade may need a restart to list
+them. The framework's skills carry `author: microbus.io` in the `metadata` of their `SKILL.md`, and every later upgrade
+deletes and replaces the skills that do, so a skill the project copies from one of them must drop that line.

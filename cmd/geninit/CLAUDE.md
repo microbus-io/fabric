@@ -6,7 +6,7 @@ before invoking `geninit` to scaffold the project.
 ## Codex
 
 A Microbus project is laid out for Claude Code: `CLAUDE.md` files throughout the tree, rules in `.claude/rules/`, and
-skills in `.claude/skills/<group>/<skill>/`. Codex reads none of these on its own. It loads `AGENTS.md` files from the
+skills in `.claude/skills/<skill>/`. Codex reads none of these on its own. It loads `AGENTS.md` files from the
 repository root down to the directory it starts in, and discovers repository skills only in `.agents/skills/`.
 
 `geninit` bridges the gap with the same one-line `AGENTS.md` used in the framework root, which points Codex to

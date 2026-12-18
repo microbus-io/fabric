@@ -4,7 +4,7 @@
 
 **CRITICAL**: These instructions pertain to microservices that call Python via the `github.com/microbus-io/pyvenv` module. Do not apply them to microservices that do not use Python.
 
-**CRITICAL**: When scaffolding or extending a Python-backed microservice, prefer the dedicated skills in `.claude/skills/python/` (`add-python-microservice`, `add-python-function`, `add-python-task`). They generate the lifecycle wiring, manual-subscription bookkeeping, and embedded Python source layout correctly. Hand-rolling is error-prone.
+**CRITICAL**: When scaffolding or extending a Python-backed microservice, prefer the dedicated skills in `.claude/skills/` (`add-python-microservice`, `add-python-function`, `add-python-task`). They generate the lifecycle wiring, manual-subscription bookkeeping, and embedded Python source layout correctly. Hand-rolling is error-prone.
 
 ## Overview
 
