@@ -83,7 +83,7 @@ func (c *Connector) initMeter(ctx context.Context) (err error) {
 			)
 		} else {
 			exp, err = otlpmetrichttp.New(ctx,
-				otlpmetrichttp.WithEndpointURL(endpoint),
+				otlpmetrichttp.WithEndpointURL(otlpHTTPSignalURL("METRICS", endpoint)),
 				otlpmetrichttp.WithHTTPClient(conn.http),
 				otlpmetrichttp.WithRetry(otlpmetrichttp.RetryConfig{Enabled: false}),
 			)

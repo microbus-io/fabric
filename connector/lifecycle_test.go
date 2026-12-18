@@ -1062,6 +1062,42 @@ func TestConnector_ShutdownStopsTelemetryWorkers(t *testing.T) {
 	assert.True(stopped, "%d telemetry workers still running", workers()-before)
 }
 
+// TestConnector_GenericOTLPEndpointOverHTTP checks that, over HTTP, each signal is exported to its own path under the
+// generic OTLP endpoint, which keeps the path it names.
+func TestConnector_GenericOTLPEndpointOverHTTP(t *testing.T) {
+	// No parallel - Setting envars
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var mux sync.Mutex
+	paths := map[string]bool{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.Lock()
+		paths[r.URL.Path] = true
+		mux.Unlock()
+	}))
+	defer server.Close()
+	env.Push("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	defer env.Pop("OTEL_EXPORTER_OTLP_PROTOCOL")
+	env.Push("OTEL_EXPORTER_OTLP_ENDPOINT", server.URL+"/otlp/")
+	defer env.Pop("OTEL_EXPORTER_OTLP_ENDPOINT")
+
+	con := New("generic.otlp.endpoint.over.http.connector")
+	err := con.Startup(ctx)
+	assert.NoError(err)
+	shutdownCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	err = con.Shutdown(shutdownCtx)
+	assert.NoError(err)
+
+	mux.Lock()
+	defer mux.Unlock()
+	for _, path := range []string{"/otlp/v1/logs", "/otlp/v1/traces", "/otlp/v1/metrics"} {
+		assert.True(paths[path], "nothing exported to %s, only to %v", path, paths)
+	}
+	assert.Len(paths, 3)
+}
+
 // TestConnector_ShutdownFlushesFinalTelemetry pins that the teardown, which flushes the three signals at once, still
 // exports the last log of the shutdown, its count and the span of the shutdown.
 func TestConnector_ShutdownFlushesFinalTelemetry(t *testing.T) {

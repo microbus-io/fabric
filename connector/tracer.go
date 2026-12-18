@@ -63,7 +63,7 @@ func (c *Connector) initTracer(ctx context.Context) (err error) {
 			)
 		} else {
 			exp, err = otlptracehttp.New(ctx,
-				otlptracehttp.WithEndpointURL(endpoint),
+				otlptracehttp.WithEndpointURL(otlpHTTPSignalURL("TRACES", endpoint)),
 				otlptracehttp.WithHTTPClient(conn.http),
 				otlptracehttp.WithRetry(otlptracehttp.RetryConfig{Enabled: false}),
 			)

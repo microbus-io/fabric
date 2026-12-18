@@ -52,6 +52,22 @@ func resolveOTLPEndpoint(signal string) string {
 	return resolveOTLPSetting(signal, "ENDPOINT")
 }
 
+// otlpHTTPSignalURL returns the URL to which an OTLP exporter over HTTP posts the given signal, from the endpoint that
+// resolveOTLPEndpoint returned. A signal's own endpoint is used as it is, and the generic one is a base URL to which the
+// signal's path, such as /v1/traces, is appended.
+// https://opentelemetry.io/docs/specs/otel/protocol/exporter/#endpoint-urls-for-otlphttp
+func otlpHTTPSignalURL(signal string, endpoint string) string {
+	if env.Get("OTEL_EXPORTER_OTLP_"+signal+"_ENDPOINT") != "" {
+		return endpoint
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return endpoint // The exporter reports the bad URL
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/") + "/v1/" + strings.ToLower(signal)
+	return u.String()
+}
+
 // resolveOTLPProtocol returns the OTLP exporter protocol for the given signal. A gRPC endpoint on the conventional
 // port :4317 is detected when no protocol is explicitly set. An empty result means the caller should default to HTTP.
 func resolveOTLPProtocol(signal string, endpoint string) string {

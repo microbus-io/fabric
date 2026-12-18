@@ -247,7 +247,7 @@ func (c *Connector) initLogExporter(ctx context.Context) (slog.Handler, error) {
 		)
 	} else {
 		exp, err = otlploghttp.New(ctx,
-			otlploghttp.WithEndpointURL(endpoint),
+			otlploghttp.WithEndpointURL(otlpHTTPSignalURL("LOGS", endpoint)),
 			otlploghttp.WithHTTPClient(conn.http),
 			otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}),
 		)
