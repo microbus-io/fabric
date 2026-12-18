@@ -13,9 +13,9 @@ schema, metrics, and tracing. This service owns only the Microbus seam:
 
 - **Bus endpoints** delegate 1:1 to engine methods (`Create`, `Run`, `Resume`, `Cancel`, `Terminate`, …). The
   service struct holds the engine as a member (`svc.engine`), built in `OnStartup`, shut down in `OnShutdown`.
-- **`engine.Host` implementation** (`host.go`): two methods - `LoadGraph` (GET the graph over the bus) and
-  `ExecuteTask` (mint the actor token from baggage, POST the flow to the task URL, return any transport error
-  undecorated). The engine has no stop-notification callback and no cross-replica transport, so `Host`
+- **`engine.Host` implementation** (`host.go`): two methods - `LoadGraph` (GET the graph over the bus) and `ExecuteTask`
+  (mint the actor token from baggage, POST the flow to the task URL, send again a step it could not deliver, and return
+  any other error undecorated). The engine has no stop-notification callback and no cross-replica transport, so `Host`
   carries neither.
 - **Identity**: actor claims + tenant are read from `frame.Of(ctx)` at `Create`/`Run` and passed to the
   engine as opaque `FlowOptions.Baggage`; the engine never interprets them. Baggage sent by the caller is always
@@ -36,44 +36,38 @@ the resource identity, not the engine: a task that wants to back off reads its o
 `retryAfter`) and arms `flow.Retry` itself (carrying the wait in Retry's `initialDelay`) - see `coreservices/llm`
 `CallLLM`. The status code is preserved on the error (a 429 stays a 429) - it is just not a control signal.
 
-**The one exception: the foreman redelivers on a `404` ack-timeout itself.** A `404` ack-timeout means *no
-microservice acked the task dispatch* - the task host is absent (a deploy gap, a not-yet-started replica), not a
-task that ran and returned `404`. Because the task body never executed, it could not arm its own `flow.Retry`,
-so the foreman arms `flow.Redeliver` on the carrier (it checks for the connector's `ack_timeout` fault code, which only
-its own connector raises: an ack timeout that a task ran into on a call of its own, and returned, arrives as a `502` and
-is an ordinary failure) and returns `nil`.
-The engine then sends the step again as it stands. Do not use `flow.Retry` here: it starts the step over, so a task whose
-microservice went away after a human answered its `Interrupt`, or after its subgraph returned, would ask again or run a
-new child. **The retry horizon is the step's own time budget** -
-not a config. The engine bounds the dispatch ctx
-with the step's `TimeBudget` (foreman config, default 2m, capped 15m, or a task's shorter `sub.TimeBudget`);
-`ExecuteTask` reads it from `ctx.Deadline()` (not `frame.TimeBudget` - the engine sets a ctx deadline, not a
-frame header) and passes it as `flow.Redeliver`'s `giveUpAfter`, which bounds the total of the probe delays. So "how long to
-keep probing a missing host" rides on the same knob that says "how long is this task worth running," with **zero
-new configs** - and a task that declares a short `sub.TimeBudget` automatically gets a short ack-timeout horizon.
-The re-probe *cadence* is fixed: a missing host is absent, not overloaded (a probe is a cheap ack-timeout that
-runs no handler), so there is nothing to back off from - we want fast, uniform recovery detection. The interval
-is `budget / ackTimeoutRetryProbes` (const, 8), so exactly 8 re-probes whatever the budget's length: `flow.Redeliver`
-gives up once the delays would add up to more than the budget, and time the step spends queued or in a probe does
-not count. This is the **only**
-adapter/engine-level retry; every other backoff is task-owned. It replaces the deleted breaker's missing-host
-handling, and the give-up is an ordinary step failure with status 503 (what dwarf's `Host` contract asks of a host
-that waited for a worker), so an `onError` handler or a recovery query/alert can find it by the failed status and
-ack-timeout error text. For longer-than-budget tolerance, the *caller* owns the retry (re-run with a longer
-budget or its own loop) - the framework deliberately does not park work past the task's stated worth.
+**The one exception: the foreman sends again a step it could not deliver.** When the step did not reach its task, or its
+work was cut off, the task could not arm its own `flow.Retry`, so `ExecuteTask` arms `flow.Redeliver` on the carrier and
+returns `nil`, and the engine sends the step again as it stands. It reads the connector's fault codes:
 
-The retry horizon is the task's **time budget**, not a config and not a flow-wide deadline. A config was rejected
-because the real bound is *staleness* ("is this work still worth finishing?"), which the time budget already
-expresses, so reusing it means zero new knobs, per-task granularity (a short `sub.TimeBudget` yields a short
-horizon), and one unified rule for the 404 and 429 paths. A flow-wide deadline (a `FlowOption` "fail the whole flow
-after T") was rejected because a HITL flow parked on an interrupt for days, or a legitimate long `flow.Sleep`, is
-indistinguishable by its age from one stuck retrying - the age cannot tell "still waiting" from "still failing."
-(`FlowExpiration` is not that deadline: it is an operator's backstop that bounds what abandoned flows leave in the
-live tables, off by default.) Splitting ownership sidesteps that: the engine owns the **short-term** retry (bounded
-by the per-task budget, which only counts a task that is actively trying), and the **caller** owns the long-term,
-staleness-aware retry (it alone knows whether the work is still relevant). The 429 path in `coreservices/llm`
-`CallLLM` resolves identically - same budget-as-horizon, caller-owned long retry via `Chat` returning its partial
-messages plus `llmapi.RetryAfter`.
+- `ack_timeout` of the task: no microservice took it, so nothing ran. Only the foreman's own connector raises it: an ack
+  timeout that a task ran into on a call of its own, and returned, arrives as a `502`, an ordinary failure.
+- `ack_timeout` or `severed` of the mint of the actor's token: the task was not sent.
+- `severed` of the task, raised at any depth: a microservice shut down or went silent, or a reply was lost. The task may
+  still run until its deadline, so the step waits for that, plus 30 seconds of padding, before its backoff, and two runs
+  do not overlap unless the first ignores its context.
+
+Anything else is the task's answer, a `408` marked `time_budget` included: a task that ran past its deadline while its
+microservice kept sending heartbeats is too slow or does not end, and another run would most likely end the same way and
+hold back the flow's `onError` route. Do not use `flow.Retry` to send a step again: it starts the step over, so a task
+whose microservice went away after a human answered its `Interrupt`, or after its subgraph returned, would ask again or
+run a new child.
+
+**One backoff for every cause, bounded by `RedeliveryHorizon`.** The backoff starts at about a second, randomized by 20%
+either way so that the steps that waited on one microservice do not all arrive when it returns, and doubles up to an
+hour: dense early, to catch a restart or a deploy, and no step waits more than an hour after its microservice returns.
+The horizon bounds the total of the backoff delays, not the waits past a deadline, and its default of 96 hours, about
+107 deliveries, covers an outage over a long weekend. Past it the step fails with a 503, what Dwarf's `Host` contract
+asks of a host that waited for a worker. With one policy, a step's count of redeliveries means one thing, whatever the
+cause.
+
+Do not bound the redelivery by the step's time budget: the budget says how long a task may run once it started, not how
+long its microservice may be missing, and a task with a short `sub.TimeBudget` would fail its flow in any deploy that
+takes longer. Nor by the age of the flow or the step: a flow parked on an interrupt for days looks the same by its age
+as one stuck retrying. Whether the work still makes sense when it finally runs is the task's to check, by its age or by
+the state it acts on. The cost of the long horizon is that a task URL that never existed, from a bug, waits for days
+rather than failing in minutes: `giveup` shows it only at the end, and the age of the oldest pending step long before. A
+flow that gave up is recovered with `Fork` at the step that failed.
 
 **There is no cross-replica messaging.** The engine sends nothing to its peers: replicas sharing a database
 discover pending work, flow outcomes, and fleet membership entirely by polling it. The foreman therefore wires
@@ -104,7 +98,7 @@ sum.)
 **The foreman emits exactly one microbus metric of its own: `AckTimeouts`** (OTel name
 `microbus_foreman_timeout_requests`; the Prometheus exporter appends `_total`, so it queries as
 `microbus_foreman_timeout_requests_total`, labeled `task_url`, `outcome`). It records the 404 ack-timeout path in
-`ExecuteTask` - `outcome="retry"` on each re-probe, `outcome="giveup"` when the horizon is spent and the step is
+`ExecuteTask` - `outcome="retry"` on each redelivery, `outcome="giveup"` when the horizon is spent and the step is
 failed (the alertable "a microservice is missing" signal). It lives here, not in the engine, because the engine is
 host-agnostic and never sees the ack-timeout: it counts a redelivery, as
 `dwarf_steps_executed_total{status="redelivered"}`, but not for which task, nor that the last one gave up, which is a
@@ -247,13 +241,13 @@ flow's baggage and no actor, so a workflow with `requiredClaims` would refuse ev
 from the baggage, as `ExecuteTask` does. At `Create` and `Run` the context is that of the caller, who is the flow's
 actor, so the request passes the actor on and nothing is minted.
 
-**`LoadGraph` tells a missing worker from a missing graph.** An ack timeout of the graph's URL means no microservice
-answered, which the engine hands back to a calling task's `flow.Subgraph` as a 503 it may wait out with `flow.Retry`. A
-`404` returned by a responding endpoint means there is no such graph, reported to the engine as `(nil, nil)`, which it
-turns into its own 404. An ack timeout that the endpoint ran into on a call of its own arrives as a `502` and is
-returned as it is: a 503 would have the calling task wait out what may be a mistake in a URL for as long as it retries.
-An unknown route on a live host also ack-times out on the bus, so in practice the generated workflow endpoints yield the
-503.
+**`LoadGraph` tells a missing worker from a missing graph.** An ack timeout of the graph's URL, or of the mint of the
+actor's token for it, means no microservice answered, which the engine hands back to a calling task's `flow.Subgraph` as
+a 503 it may wait out with `flow.Retry`. A `404` returned by a responding endpoint means there is no such graph,
+reported to the engine as `(nil, nil)`, which it turns into its own 404. An ack timeout that the endpoint ran into on a
+call of its own arrives as a `502` and is returned as it is: a 503 would have the calling task wait out what may be a
+mistake in a URL for as long as it retries. An unknown route on a live host also ack-times out on the bus, so in
+practice the generated workflow endpoints yield the 503.
 
 **`Cancel` and `Terminate` only record the request.** The engine marks the root and returns, and the tree drains as its
 steps come up for dispatch, so the flow is still open when the call returns. The endpoints do not wait for the close: a

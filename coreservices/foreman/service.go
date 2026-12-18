@@ -36,6 +36,10 @@ type Service struct {
 	// is a thin adapter. Built and started in OnStartup, shut down in OnShutdown. The service itself
 	// implements engine.Host (see host.go), so it is injected via SetHost(svc).
 	engine *engine.Engine
+
+	// severedGrace replaces the 30 seconds that a step whose work was cut off waits past its deadline, when set before
+	// startup.
+	severedGrace time.Duration
 }
 
 // OnStartup is called when the microservice is started up. It builds the dwarf engine from the current

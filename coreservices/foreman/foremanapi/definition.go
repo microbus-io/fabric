@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 63
+const Version = 64
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -78,6 +78,19 @@ var FlowExpiration = define.Config{ // MARKER: FlowExpiration
 	Value:      time.Duration(0),
 	Default:    "0",
 	Validation: "dur [0s,]",
+}
+
+/*
+RedeliveryHorizon is how long the foreman keeps sending a step again while its task cannot be delivered: no
+microservice takes it, the token of its actor cannot be minted, or its work was cut off before it replied. It counts
+the waits between attempts, from 1 second doubling to 1 hour, so the default of 96 hours covers an outage over a long
+weekend. A step past it fails with a 503.
+*/
+var RedeliveryHorizon = define.Config{ // MARKER: RedeliveryHorizon
+	Name:       "RedeliveryHorizon",
+	Value:      time.Duration(0),
+	Default:    "96h",
+	Validation: "dur [1s,]",
 }
 
 // Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
@@ -453,7 +466,7 @@ var HistoryMermaid = define.Web{ // MARKER: HistoryMermaid
 	Host: Hostname, Method: "GET", Route: ":444/history-mermaid",
 }
 
-// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman re-probed within the step's time budget, "giveup" when the budget horizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
 var AckTimeouts = define.Metric{ // MARKER: AckTimeouts
 	Name: "AckTimeouts",
 	Kind: define.Counter, Value: int(0), Labels: []string{"task_url", "outcome"},

@@ -27,6 +27,8 @@ foreman.core:
   # Workers: -1
   # MaxPriority is the number of priority levels; set the same value on every replica.
   # MaxPriority: 5
+  # RedeliveryHorizon is how long a step that cannot be delivered is sent again, in the waits between attempts.
+  # RedeliveryHorizon: 96h
 
 llm.core:
   # MaxToolRounds: 10

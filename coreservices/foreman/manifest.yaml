@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-14T01:14:57Z"
+  modifiedAt: "2026-12-18T05:18:51Z"
 
 configs:
   Shards:
@@ -47,11 +47,20 @@ configs:
     description: FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.
     validation: dur [0s,]
     default: "0"
+  RedeliveryHorizon:
+    signature: RedeliveryHorizon() (value time.Duration)
+    description: |-
+      RedeliveryHorizon is how long the foreman keeps sending a step again while its task cannot be delivered: no
+      microservice takes it, the token of its actor cannot be minted, or its work was cut off before it replied. It counts
+      the waits between attempts, from 1 second doubling to 1 hour, so the default of 96 hours covers an outage over a long
+      weekend. A step past it fails with a 503.
+    validation: dur [1s,]
+    default: 96h
 
 metrics:
   AckTimeouts:
     signature: AckTimeouts(value int, task_url string, outcome string)
-    description: "AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: \"retry\" when the foreman re-probed within the step's time budget, \"giveup\" when the budget horizon was spent and the step was failed. The \"giveup\" series is the alertable \"a microservice is missing\" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix."
+    description: "AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: \"retry\" when the foreman sent the step again, \"giveup\" when the RedeliveryHorizon was spent and the step was failed. The \"giveup\" series is the alertable \"a microservice is missing\" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix."
     kind: counter
     otelName: microbus_foreman_timeout_requests
 

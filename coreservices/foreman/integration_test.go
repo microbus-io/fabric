@@ -323,9 +323,9 @@ func TestForemanIntegration(t *testing.T) {
 	tester := connector.New("inttest.client")
 
 	fmn := NewService()
-	// The ack-timeout retry horizon is the task's time budget, and the re-probe interval is budget/N - so a
-	// small TimeBudget tightens the whole cadence. 1s budget => ~125ms probes, give-up in ~1s, no test seam.
 	fmn.SetTimeBudget(time.Second)
+	// The first redelivery waits about a second, the second two more, so a step whose task is absent fails after one
+	fmn.SetRedeliveryHorizon(2 * time.Second)
 
 	app := application.New()
 	app.Add(fmn, wf, tester, accesstoken.NewService())
@@ -886,4 +886,162 @@ func TestForemanIntegration_GraphLoadedAsCaller(t *testing.T) {
 
 	_, err = client.Create(ctx, host+":428/protected", nil, nil)
 	assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+}
+
+// TestForemanIntegration_TaskReplicaShutdown checks that a task whose microservice shuts down before it completes runs
+// again on another replica, rather than fail its flow, whether the task waits on its context or on another
+// microservice.
+func TestForemanIntegration_TaskReplicaShutdown(t *testing.T) {
+	t.Parallel()
+	t.Run("waiting_on_context", func(t *testing.T) {
+		t.Parallel()
+		testTaskReplicaShutdown(t, "ctx.replica.shutdown", func(c *connector.Connector, r *http.Request) error {
+			<-r.Context().Done()
+			return errors.Trace(r.Context().Err())
+		})
+	})
+	t.Run("waiting_on_request", func(t *testing.T) {
+		t.Parallel()
+		testTaskReplicaShutdown(t, "req.replica.shutdown", func(c *connector.Connector, r *http.Request) error {
+			_, err := c.GET(r.Context(), "https://slow."+c.Hostname()+"/slow")
+			return errors.Trace(err)
+		})
+	})
+}
+
+// testTaskReplicaShutdown shuts down the replica that runs the first delivery of a task, while the task waits.
+func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.Connector, r *http.Request) error) {
+	assert := testarossa.For(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	runs := make(chan *connector.Connector, 10)
+	newReplica := func() *connector.Connector {
+		return connector.New(host).Init(func(c *connector.Connector) error {
+			subscribeGraph(c, "Graph", ":428/graph", func() *workflow.Graph {
+				g := workflow.NewGraph("Shutdown")
+				g.SetURL("S", host+":428/s")
+				g.AddTransition("S", workflow.End)
+				return g
+			})
+			return c.Subscribe("S", func(w http.ResponseWriter, r *http.Request) error {
+				var flow workflow.Flow
+				err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+				if err != nil {
+					return errors.Trace(err)
+				}
+				runs <- c
+				if flow.Redeliveries() == 0 {
+					return wait(c, r)
+				}
+				flow.SetInt("redeliveries", flow.Redeliveries())
+				flow.SetInt("attempt", flow.Attempt())
+				return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+			}, sub.At("POST", ":428/s"), sub.Task(struct{}{}, struct{}{}))
+		})
+	}
+	slow := connector.New("slow." + host).Init(func(c *connector.Connector) error {
+		return c.Subscribe("Slow", func(w http.ResponseWriter, r *http.Request) error {
+			<-r.Context().Done()
+			return errors.Trace(r.Context().Err())
+		}, sub.At("GET", "/slow"), sub.Web())
+	})
+	fmn := NewService()
+	fmn.SetTimeBudget(4 * time.Second)
+	fmn.severedGrace = time.Millisecond
+	tester := connector.New("client." + host)
+	app := application.New()
+	app.Add(fmn, slow, newReplica(), newReplica(), tester)
+	app.RunInTest(t)
+
+	client := foremanapi.NewClient(tester)
+	flowKey, err := client.Create(ctx, host+":428/graph", nil, nil)
+	if !assert.NoError(err) {
+		return
+	}
+	replica := <-runs
+	shutdownCtx, cancelShutdown := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelShutdown()
+	err = replica.Shutdown(shutdownCtx)
+	assert.NoError(err)
+
+	out, err := client.Await(ctx, flowKey)
+	if assert.NoError(err) {
+		assert.Equal(workflow.StatusCompleted, out.Status, out.Error)
+		assert.Equal(1, out.State.GetInt("redeliveries"))
+		assert.Equal(0, out.State.GetInt("attempt")) // Sent again as it stood, not started over
+		assert.True(<-runs != replica)
+	}
+}
+
+// TestForemanIntegration_MintRedelivered checks that a step whose actor's token cannot be minted, because no
+// microservice takes the mint, is sent again until it can be.
+func TestForemanIntegration_MintRedelivered(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const host = "mint.redelivered"
+
+	wf := connector.New(host).Init(func(c *connector.Connector) error {
+		subscribeGraph(c, "Graph", ":428/graph", func() *workflow.Graph {
+			g := workflow.NewGraph("Mint")
+			g.SetURL("W", host+":428/w")
+			g.AddTransition("W", workflow.End)
+			return g
+		})
+		return c.Subscribe("W", func(w http.ResponseWriter, r *http.Request) error {
+			var flow workflow.Flow
+			err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+			if err != nil {
+				return errors.Trace(err)
+			}
+			var actor struct {
+				Sub string `json:"sub"`
+			}
+			_, err = frame.Of(r).ParseActor(&actor)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			flow.SetString("sub", actor.Sub)
+			return errors.Trace(json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow)))
+		}, sub.At("POST", ":428/w"), sub.Task(struct{}{}, struct{}{}))
+	})
+	tester := connector.New("client." + host)
+	app := application.New()
+	app.Add(NewService(), wf, tester)
+	app.RunInTest(t)
+
+	client := foremanapi.NewClient(tester).WithOptions(pub.Actor(map[string]any{
+		"iss": "https://access.token.core",
+		"idp": "test.idp",
+		"sub": "alice",
+	}))
+	flowKey, err := client.Create(ctx, host+":428/graph", nil, nil)
+	if !assert.NoError(err) {
+		return
+	}
+
+	// The token service comes up after the first delivery failed to mint
+	time.Sleep(1500 * time.Millisecond)
+	tokens := accesstoken.NewService()
+	app.Add(tokens)
+	err = tokens.Startup(ctx)
+	if !assert.NoError(err) {
+		return
+	}
+
+	out, err := client.Await(ctx, flowKey)
+	if assert.NoError(err) {
+		assert.Equal(workflow.StatusCompleted, out.Status, out.Error)
+		assert.Equal("alice", out.State.GetString("sub"))
+	}
+	steps, err := client.History(ctx, flowKey)
+	if assert.NoError(err) {
+		redeliveries := 0
+		for _, s := range steps {
+			redeliveries = max(redeliveries, s.Redeliveries)
+		}
+		assert.True(redeliveries >= 1, "expected at least one redelivery, got %d", redeliveries)
+	}
 }

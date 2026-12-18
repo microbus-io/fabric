@@ -252,8 +252,8 @@ bridging an open-ended flow to a bounded request can answer within its budget an
 		sub.Description(`HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.`),
 		sub.Web(),
 	)
-	svc.DescribeCounter(foremanapi.AckTimeouts.OTelName, `AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman re-probed within the step's time budget, "giveup" when the budget horizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.`) // MARKER: AckTimeouts
-	svc.DefineConfig(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             // MARKER: Shards
+	svc.DescribeCounter(foremanapi.AckTimeouts.OTelName, `AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.`) // MARKER: AckTimeouts
+	svc.DefineConfig(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            // MARKER: Shards
 		foremanapi.Shards.Name,
 		cfg.Description(`Shards declares the database shards that hold flows and steps, one entry per shard. Each carries its own
 Index (>= 1, unique, stable across restarts and identical on every replica), DSN (used verbatim, no
@@ -304,6 +304,15 @@ file shard.`),
 		cfg.Description(`FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.`),
 		cfg.DefaultValue(foremanapi.FlowExpiration.Default),
 		cfg.Validation(foremanapi.FlowExpiration.Validation),
+	)
+	svc.DefineConfig( // MARKER: RedeliveryHorizon
+		foremanapi.RedeliveryHorizon.Name,
+		cfg.Description(`RedeliveryHorizon is how long the foreman keeps sending a step again while its task cannot be delivered: no
+microservice takes it, the token of its actor cannot be minted, or its work was cut off before it replied. It counts
+the waits between attempts, from 1 second doubling to 1 hour, so the default of 96 hours covers an outage over a long
+weekend. A step past it fails with a 503.`),
+		cfg.DefaultValue(foremanapi.RedeliveryHorizon.Default),
+		cfg.Validation(foremanapi.RedeliveryHorizon.Validation),
 	)
 
 	return svc
@@ -589,7 +598,7 @@ func (svc *Intermediate) doContinue(w http.ResponseWriter, r *http.Request) (err
 	return err // No trace
 }
 
-// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman re-probed within the step's time budget, "giveup" when the budget horizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
 func (svc *Intermediate) IncrementAckTimeouts(ctx context.Context, value int, task_url string, outcome string) (err error) { // MARKER: AckTimeouts
 	return svc.IncrementCounter(ctx, foremanapi.AckTimeouts.OTelName, float64(value),
 		"task_url", task_url,
@@ -679,4 +688,19 @@ func (svc *Intermediate) FlowExpiration() (value time.Duration) { // MARKER: Flo
 // SetFlowExpiration sets the value of the configuration property.
 func (svc *Intermediate) SetFlowExpiration(value time.Duration) (err error) { // MARKER: FlowExpiration
 	return svc.SetConfig(foremanapi.FlowExpiration.Name, value.String())
+}
+
+// RedeliveryHorizon is how long the foreman keeps sending a step again while its task cannot be delivered: no
+// microservice takes it, the token of its actor cannot be minted, or its work was cut off before it replied. It counts
+// the waits between attempts, from 1 second doubling to 1 hour, so the default of 96 hours covers an outage over a long
+// weekend. A step past it fails with a 503.
+func (svc *Intermediate) RedeliveryHorizon() (value time.Duration) { // MARKER: RedeliveryHorizon
+	_val := svc.Config(foremanapi.RedeliveryHorizon.Name)
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetRedeliveryHorizon sets the value of the configuration property.
+func (svc *Intermediate) SetRedeliveryHorizon(value time.Duration) (err error) { // MARKER: RedeliveryHorizon
+	return svc.SetConfig(foremanapi.RedeliveryHorizon.Name, value.String())
 }

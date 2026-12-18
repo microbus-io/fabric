@@ -1,9 +1,11 @@
 package foreman
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -19,15 +21,7 @@ import (
 // This file implements the dwarf engine.Host interface for the Microbus transport. The engine owns the
 // orchestration; these two methods are the only seam to the bus:
 //   - LoadGraph   - GET the workflow graph over the bus.
-//   - ExecuteTask - mint the actor token from baggage, POST the flow to the task, redeliver on ack-timeout.
-
-// ackTimeoutRetryProbes is how many times a task dispatch that keeps hitting a 404 ack-timeout is re-probed
-// across the step's time budget: the re-probe interval is budget/ackTimeoutRetryProbes, fixed (not
-// exponential). A missing host is absent, not overloaded - probing is a cheap ack-timeout that runs no
-// handler - so there is nothing to back off from; what matters is detecting its return quickly and
-// uniformly. Deriving the interval from the budget keeps the cadence proportional to any horizon and needs
-// no operator config: the horizon is simply the task's own time budget.
-const ackTimeoutRetryProbes = 8
+//   - ExecuteTask - mint the actor token from baggage, POST the flow to the task, redeliver what was not delivered.
 
 // LoadGraph fetches a workflow graph by issuing a GET to its URL over the bus, as the flow's actor, and decoding the
 // {"graph": ...} wrapper the workflow endpoint serves. An ack timeout of the URL is a 503, and a 404 returned by the
@@ -44,6 +38,9 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	// A subgraph is loaded on the engine's context, which carries the flow's baggage but no actor
 	if frame.Of(ctx).Get(frame.HeaderActor) == "" {
 		actorToken, err := svc.mintActorToken(ctx)
+		if errors.FaultCode(err) == "ack_timeout" {
+			return nil, errors.Trace(err, http.StatusServiceUnavailable)
+		}
 		if err != nil {
 			return nil, errors.Trace(err)
 		}
@@ -78,21 +75,17 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 // ExecuteTask dispatches one task over the bus: it mints an actor token from the flow's baggage, POSTs
 // the flow's request carrier to the task URL, and reads the task's result carrier back onto the flow so the
 // engine sees the changes and any control signals (goto/retry/sleep/interrupt/subgraph) the task armed.
-// A transport error is returned undecorated, with one exception: a 404 ack-timeout (no microservice
-// hosting the task) arms flow.Redeliver on the carrier and returns nil, so the engine re-probes a fixed number
-// of times across the step's time budget, then fails the step with a 503. Every other backoff (rate-limit,
-// availability) is owned by the task, which reads its own signal and arms flow.Retry. A task that arms
-// flow.Redeliver itself fails, since that is the host's alone. Implements engine.Host.
+// A step that was not delivered is sent again later with flow.Redeliver, and fails with a 503 once the waits pass
+// the RedeliveryHorizon: when no microservice takes the task or the mint of its token, or when its work was cut off,
+// which waits past the step's deadline too. Every other error is the task's, and is returned undecorated. A task that
+// arms flow.Redeliver itself fails, since that is the host's alone. Implements engine.Host.
 func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workflow.Flow) error {
-	// The step's time budget is the ack-timeout retry horizon. The engine bounded ctx with it (the dispatch
-	// deadline); read it here, before any work consumes the dispatch, as the full budget. (Not frame.TimeBudget:
-	// the engine sets a ctx deadline, not a frame header - that header only exists on the task handler's side.)
-	var retryHorizon time.Duration
-	if deadline, ok := ctx.Deadline(); ok {
-		retryHorizon = time.Until(deadline)
-	}
 	actorToken, err := svc.mintActorToken(ctx)
 	if err != nil {
+		switch errors.FaultCode(err) {
+		case "ack_timeout", "severed":
+			return svc.redeliver(flow, err, 0)
+		}
 		return errors.Trace(err)
 	}
 	body, err := json.Marshal(workflow.RequestCarrier(flow))
@@ -115,25 +108,24 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 	// The engine already bounded ctx with the step's time budget; svc.Request honors that deadline.
 	httpRes, err := svc.Request(ctx, opts...)
 	if err != nil {
-		// The task body never ran on an ack-timeout, so it cannot arm its own retry; the foreman redelivers the step
-		// as it stands and returns nil, re-probing at a fixed budget/N interval. flow.Redeliver stops yielding once the
-		// probe delays would add up to more than the budget, so a permanently-missing microservice fails the step
-		// with a 503 after N probes instead of looping. The ack-timeout is recorded either way: "retry" while
-		// re-probing, "giveup" when the horizon is spent (the alertable "a microservice is missing" signal). The
-		// engine cannot emit this - it never sees the ack-timeout.
-		if errors.FaultCode(err) == "ack_timeout" {
-			if retryHorizon > 0 {
-				yield, err := flow.Redeliver(retryHorizon/ackTimeoutRetryProbes, 1.0, 0, retryHorizon)
-				if err != nil {
-					return errors.Trace(err)
-				}
-				if yield {
-					svc.IncrementAckTimeouts(ctx, 1, taskURL, "retry")
-					return nil
-				}
+		switch errors.FaultCode(err) {
+		case "ack_timeout":
+			// The task never ran. The engine cannot count this - it never sees the ack timeout.
+			err = svc.redeliver(flow, err, 0)
+			outcome := "retry"
+			if err != nil {
+				outcome = "giveup"
 			}
-			svc.IncrementAckTimeouts(ctx, 1, taskURL, "giveup")
-			return errors.Trace(err, http.StatusServiceUnavailable)
+			svc.IncrementAckTimeouts(ctx, 1, taskURL, outcome)
+			return err // No trace
+		case "severed":
+			// The task may still run until its deadline, and what it started a little longer, so wait 30 seconds more as
+			// padding for safety
+			var wait time.Duration
+			if deadline, ok := ctx.Deadline(); ok {
+				wait = time.Until(deadline) + cmp.Or(svc.severedGrace, 30*time.Second)
+			}
+			return svc.redeliver(flow, err, wait)
 		}
 		return errors.Trace(err)
 	}
@@ -147,6 +139,23 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 	}
 	err = workflow.ValidateResult(flow)
 	return errors.Trace(err)
+}
+
+// redeliver has the engine send the step again after its backoff plus wait, and returns nil, or fails the step with
+// the error that kept it from being delivered, as a 503, once the backoff would pass the RedeliveryHorizon. The
+// backoff starts at about a second, randomized so that the steps that waited on one microservice do not all arrive
+// when it returns, and doubles up to an hour.
+func (svc *Service) redeliver(flow *workflow.Flow, err error, wait time.Duration) error {
+	initialDelay := time.Duration(float64(time.Second) * (0.8 + 0.4*rand.Float64()))
+	yield, redeliverErr := flow.Redeliver(initialDelay, 2.0, time.Hour, svc.RedeliveryHorizon())
+	if redeliverErr != nil {
+		return errors.Trace(redeliverErr)
+	}
+	if !yield {
+		return errors.Trace(err, http.StatusServiceUnavailable)
+	}
+	flow.Sleep(wait)
+	return nil
 }
 
 // mintActorToken mints a fresh access token from the actor claims carried in the flow's baggage (captured

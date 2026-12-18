@@ -587,7 +587,9 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
 
 **A step is what `Retry` repeats.** The next run starts over: its `Interrupt` asks the human again, and its `Subgraph` runs a new child. So a task that must keep an answer does only the asking, and the work that may need retrying, such as a call that can be rate-limited, goes in the next step, which reads the answer from the state.
 
-`flow.Redeliver` is not for tasks. The foreman uses it to send a step again when no microservice answered for its task, and a task that calls it fails its step.
+`flow.Redeliver` is not for tasks. The foreman uses it to send a step again when it could not deliver it: no microservice took the task or the mint of its actor's token, or the task's work was cut off, because its microservice shut down or went away. It keeps trying, with a backoff that doubles from a second to an hour, for up to its `RedeliveryHorizon` config, 96 hours by default, and waits past the step's deadline after work that was cut off. A task that calls it fails its step.
+
+**A task may run long after its flow reached it**: after an outage, a backoff, an interrupt, or a step sent again after its microservice shut down. When it runs, check that its work still makes sense, by its age (`flow.StepCreatedAt()`) or, more often, by the state it acts on, such as an order that was cancelled or a price that changed meanwhile. A step sent again may also have run before, in part or in full, so make its work safe to repeat.
 
 A separate "kick off the job" task should run before the polling task in the graph, writing `jobID` into state for the poller to read. The two patterns can be combined: trigger work in one task, then either interrupt-and-resume or poll in a downstream task to await completion.
 

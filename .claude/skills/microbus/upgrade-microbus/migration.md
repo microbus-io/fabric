@@ -337,6 +337,16 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   earlier step from the fork reads it from the original flow.
 - **Workflows have new limits.** Subgraphs nest at most 64 levels below the root flow, past which `flow.Subgraph` returns a
   `508`. A fan-out spreads to at most 1,000,000 branches, past which its step fails with a `413`.
+- **The foreman keeps sending a step it could not deliver, for up to 96 hours.** A step whose task no microservice
+  takes, or whose actor's token no `access.token.core` mints, was sent again for up to the step's time budget, and then
+  failed. It is now sent again with a backoff that doubles from a second to an hour, for up to the foreman's new
+  `RedeliveryHorizon` config, 96 hours by default, and so is a step whose microservice shut down or went away while it
+  ran, once the step's deadline has passed. So a restart or a deploy of a microservice no longer fails the flows whose
+  tasks run on it. A task may thus run long after its flow reached it, and run again after a first run that was cut off:
+  tell the user to check that each task's work still makes sense when it runs, and is safe to repeat. A missing
+  microservice, or a task URL that does not exist, now fails its flows after days rather than minutes: an alert on the
+  `giveup` outcome of `microbus_foreman_timeout_requests` fires that late, so watch the age of the oldest pending step,
+  `dwarf_steps_oldest_pending_age_seconds`, too.
 - **The foreman's `dwarf_*` metrics lost labels.** The flow counters carry no `workflow` label, and
   `dwarf_steps_executed` and `dwarf_steps_write_failed` carry no `task_name`. A `priority` above 5 is recorded as
   `other`. A dashboard or an alert of the project that groups by them reads one series. Count tasks and workflows by
