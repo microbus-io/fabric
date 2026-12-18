@@ -202,24 +202,28 @@ attaches `retryAfter` only on a genuine, transient throttle. Presence ⇒ retrya
 wait; absence ⇒ permanent. This fails closed - an error nobody could classify simply has no `retryAfter`
 and is not retried.
 
-**Short-term retry is the engine's, bounded by the task's time budget.** When `turn` returns a
-`retryAfter` error, `CallLLM` arms `flow.Retry` with the wait carried in the initial delay (multiplier
-1.0, no cap - a rate limit is a known-reset condition, not something to exponentially back off). The
-horizon is `frame.Of(ctx).TimeBudget()` - the task's own time budget, read from the inbound frame, *not*
-a config. `flow.Retry`'s `giveUpAfter` bounds the total of the waits it has asked for, not the time since the
-step was created, so the turn retries while the waits add up to at most one budget and gives up the moment the
-next wait would overshoot it (a `retryAfter` longer than the budget never parks). Time the step spends queued or
-running does not count. There is **no** rate-limit retry config - the budget is the one
-knob, and it is the same one that already says "how long is this task worth."
+**In the `ChatLoop` workflow, `CallLLM` retries.** When `turn` returns a `retryAfter` error, `CallLLM` arms `flow.Retry`
+with the same backoff as the foreman's redelivery: from about a second, randomized by 20% either way so that the steps a
+throttle held do not all arrive together, doubling up to an hour. It also sleeps for the `retryAfter`, so each wait is
+at least what the provider asked for. The horizon is the `RateLimitHorizon` config, 96 hours by default, and counts only
+the backoff, so a `retryAfter` that varies from call to call does not distort it: Dwarf recomputes the total of earlier
+delays from the current call's arguments, and a `retryAfter` passed as the delay would be multiplied by the number of
+attempts. The cost is that a wait can run up to an hour past the provider's reset, and that a provider throttling for
+days on end stretches the wall time past the horizon.
 
-**Long-term retry is the caller's.** A patient, no-HITL workload (e.g. async document extraction) that
-would rather finish late than fail wraps `Chat` in its own retry loop with whatever policy it likes. Two
-affordances make that cheap and correct: `Chat` returns the **items accumulated before the failure**
-(so the caller resumes from them instead of restarting the conversation and re-paying for prior turns
-and tool calls), and `llmapi.RetryAfter(err) (wait, retryable)` is the typed accessor for the
-`retryAfter` signal (so the caller decides whether and how long to wait without spelunking the error's
-properties or trusting the `429` status). The caller owns the attempt cap; the framework supplies the
-facts.
+Do not bound the retry by the task's time budget: the budget says how long a call may run, not how long a provider may
+throttle, and a quota that resets daily, or the backlog after it, takes far longer than a 2-minute budget. Only a
+throttle that will pass carries `retryAfter`, since each provider classifies its own errors, so the long horizon does
+not hold a request that can never succeed. The waits are cheap: a step that wakes while its model is still blocked meets
+the provider's preemption gate below and makes no call.
+
+**The caller of `Chat` owns its retry.** `Chat` is synchronous and does not retry. A patient workload that would rather
+finish late than fail wraps `Chat` in its own retry loop with whatever policy it likes. Two affordances make that cheap
+and correct: `Chat` returns the **items accumulated before the failure** (so the caller resumes from them instead of
+restarting the conversation and re-paying for prior turns and tool calls), and `llmapi.RetryAfter(err) (wait,
+retryable)` is the typed accessor for the `retryAfter` signal (so the caller decides whether and how long to wait
+without spelunking the error's properties or trusting the `429` status). The caller owns the attempt cap; the framework
+supplies the facts.
 
 **Provider-side preemption gate.** Each provider microservice also keeps an in-memory
 `map[model]blockedUntil`: on a `retryAfter`-bearing throttle it records the block and, at the top of

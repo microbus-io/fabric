@@ -347,6 +347,11 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   microservice, or a task URL that does not exist, now fails its flows after days rather than minutes: an alert on the
   `giveup` outcome of `microbus_foreman_timeout_requests` fires that late, so watch the age of the oldest pending step,
   `dwarf_steps_oldest_pending_age_seconds`, too.
+- **The `ChatLoop` workflow retries a rate-limited provider for up to 96 hours.** Its `CallLLM` task waited out a
+  provider's `Retry-After` for up to the step's time budget, 2 minutes by default, and then failed. It now backs off
+  from a second, doubling to an hour, and waits for the `Retry-After` on top, for up to the new `RateLimitHorizon`
+  config of `llm.core`, 96 hours by default. A flow that ran into a quota now finishes late rather than failing. `Chat`
+  does not retry, as before.
 - **The foreman's `dwarf_*` metrics lost labels.** The flow counters carry no `workflow` label, and
   `dwarf_steps_executed` and `dwarf_steps_write_failed` carry no `task_name`. A `priority` above 5 is recorded as
   `other`. A dashboard or an alert of the project that groups by them reads one series. Count tasks and workflows by

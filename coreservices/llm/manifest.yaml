@@ -19,9 +19,18 @@ general:
   hostname: llm.core
   description: The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.
   package: github.com/microbus-io/fabric/coreservices/llm
-  modifiedAt: "2026-12-14T01:14:57Z"
+  modifiedAt: "2026-12-18T05:44:30Z"
 
 configs:
+  RateLimitHorizon:
+    signature: RateLimitHorizon() (value time.Duration)
+    description: |-
+      RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
+      counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
+      hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
+      provider, which the horizon does not count. A step past it fails with the provider's error.
+    validation: dur [1s,]
+    default: 96h
   MaxToolRounds:
     signature: MaxToolRounds() (value int)
     description: MaxToolRounds is the maximum number of tool call round-trips per invocation.

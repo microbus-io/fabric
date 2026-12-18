@@ -32,6 +32,8 @@ foreman.core:
 
 llm.core:
   # MaxToolRounds: 10
+  # RateLimitHorizon is how long the ChatLoop workflow retries a provider that rate-limits it, in the backoff.
+  # RateLimitHorizon: 96h
 
 http.ingress.core:
   # Ports: 8080

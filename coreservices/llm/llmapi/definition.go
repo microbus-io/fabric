@@ -17,6 +17,8 @@ limitations under the License.
 package llmapi
 
 import (
+	"time"
+
 	"github.com/microbus-io/fabric/define"
 )
 
@@ -31,7 +33,7 @@ const Hostname = "llm.core"
 const Name = "LLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 24
+const Version = 25
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.`
@@ -48,6 +50,19 @@ const (
 	ModelDefault = "default"
 	ModelSmart   = "smart"
 )
+
+/*
+RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
+counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
+hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
+provider, which the horizon does not count. A step past it fails with the provider's error.
+*/
+var RateLimitHorizon = define.Config{ // MARKER: RateLimitHorizon
+	Name:       "RateLimitHorizon",
+	Value:      time.Duration(0),
+	Default:    "96h",
+	Validation: "dur [1s,]",
+}
 
 // MaxToolRounds is the maximum number of tool call round-trips per invocation.
 var MaxToolRounds = define.Config{ // MARKER: MaxToolRounds

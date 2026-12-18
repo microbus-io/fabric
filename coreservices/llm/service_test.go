@@ -625,20 +625,17 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 }
 
 // TestLLM_CallLLMRateLimitRetry verifies CallLLM's reactive backoff: a provider error carrying a retryAfter is
-// retried (the property survives the bus round-trip and drives flow.Retry), bounded by the task's time budget -
-// once the next wait would overshoot it the flow fails rather than looping forever. An error without a retryAfter
-// is permanent. The horizon is the foreman's TimeBudget (min 1s), set small here so the test resolves quickly.
+// retried (the property survives the bus round-trip and drives flow.Retry) after the backoff plus the retryAfter, until
+// the backoff passes the RateLimitHorizon. An error without a retryAfter is permanent.
 func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
 	svc := NewService()
+	// The first retry backs off about a second, the second two more, so a throttle that does not end fails after one
+	svc.SetRateLimitHorizon(2 * time.Second)
 	providerMock := claudellm.NewMock()
-
-	// The CallLLM retry horizon is the task's time budget. Pin it to the 1s floor so the exhaust path resolves
-	// in ~1s instead of the production default.
 	fmn := foreman.NewService()
-	fmn.SetTimeBudget(time.Second)
 
 	tester := connector.New("tester.client")
 	exec := llmapi.NewExecutor(tester)
@@ -654,7 +651,7 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			callCount++
 			if callCount == 1 {
-				return nil, "", llmapi.Usage{}, errors.New("rate limited", http.StatusTooManyRequests, "retryAfter", "200ms")
+				return nil, "", llmapi.Usage{}, errors.New("rate limited", http.StatusTooManyRequests, "retryAfter", "1500ms")
 			}
 			return []llmapi.Item{llmapi.NewMessage("assistant", "Recovered after backoff").AsItem()}, llmapi.StopReasonEndTurn, llmapi.Usage{InputTokens: 5, OutputTokens: 5, Model: model, Turns: 1}, nil
 		})
@@ -669,9 +666,8 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 			status, workflow.StatusCompleted,
 			callCount, 2,
 		)
-		// The retry must actually wait ~retryAfter before re-dispatching (guards against the engine dropping the
-		// delay - the wait is carried in flow.Retry's initialDelay precisely so it is honored).
-		assert.True(elapsed >= 150*time.Millisecond, "retry should wait ~retryAfter (200ms), waited %v", elapsed)
+		// The retry waits for the backoff, at least 800ms, and the retryAfter on top of it
+		assert.True(elapsed >= 2300*time.Millisecond, "retry should wait the backoff plus retryAfter, waited %v", elapsed)
 		// The conversation survives the wait
 		if assert.Len(out, 2) {
 			assert.Expect(
@@ -683,8 +679,7 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 
 	t.Run("exhausts_and_fails", func(t *testing.T) {
 		assert := testarossa.For(t)
-		// retryAfter (200ms) is well under the 1s budget, so the call retries repeatedly and then fails once the
-		// budget horizon is reached. It must have retried at least once before giving up.
+		// The call retries once, and fails when the next backoff would pass the horizon
 		callCount := 0
 		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 			callCount++
@@ -696,26 +691,6 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 		_, _, status, _ := exec.ChatLoop(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, nil, nil)
 		assert.Expect(status, workflow.StatusFailed)
 		assert.True(callCount >= 2, "expected at least one retry before giving up, got %d calls", callCount)
-	})
-
-	t.Run("retry_after_exceeds_budget_fails_fast", func(t *testing.T) {
-		assert := testarossa.For(t)
-		// retryAfter (5s) exceeds the 1s budget, so the very first wait would overshoot the horizon: flow.Retry
-		// gives up immediately rather than parking a doomed wait. One call, fast failure (no 5s park).
-		callCount := 0
-		providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
-			callCount++
-			return nil, "", llmapi.Usage{}, errors.New("rate limited", http.StatusTooManyRequests, "retryAfter", "5s")
-		})
-		defer providerMock.MockTurn(nil)
-
-		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
-		started := time.Now()
-		_, _, status, _ := exec.ChatLoop(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, nil, nil)
-		elapsed := time.Since(started)
-		assert.Expect(status, workflow.StatusFailed)
-		assert.Expect(callCount, 1)
-		assert.True(elapsed < 2*time.Second, "should fail fast without parking the 5s retryAfter, took %v", elapsed)
 	})
 
 	t.Run("no_retry_after_is_permanent", func(t *testing.T) {

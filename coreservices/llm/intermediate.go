@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/microbus-io/dv8"
 	"github.com/microbus-io/dwarf/workflow"
@@ -151,7 +152,16 @@ toolResults state key, which the next CallLLM folds into the conversation.`),
 	)
 	svc.DescribeCounter(llmapi.LLMTokens.OTelName, `LLMTokens counts tokens consumed per LLM turn`)                                                                                                         // MARKER: LLMTokens
 	svc.DescribeCounter(llmapi.ToolCalls.OTelName, `ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/web/workflow), and the outcome (ok/error)`) // MARKER: ToolCalls
-	svc.DefineConfig(                                                                                                                                                                                       // MARKER: MaxToolRounds
+	svc.DefineConfig(                                                                                                                                                                                       // MARKER: RateLimitHorizon
+		llmapi.RateLimitHorizon.Name,
+		cfg.Description(`RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
+counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
+hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
+provider, which the horizon does not count. A step past it fails with the provider's error.`),
+		cfg.DefaultValue(llmapi.RateLimitHorizon.Default),
+		cfg.Validation(llmapi.RateLimitHorizon.Validation),
+	)
+	svc.DefineConfig( // MARKER: MaxToolRounds
 		llmapi.MaxToolRounds.Name,
 		cfg.Description(`MaxToolRounds is the maximum number of tool call round-trips per invocation.`),
 		cfg.DefaultValue(llmapi.MaxToolRounds.Default),
@@ -422,6 +432,21 @@ func (svc *Intermediate) IncrementToolCalls(ctx context.Context, value int, tool
 		"tool_type", tool_type,
 		"outcome", outcome,
 	)
+}
+
+// RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
+// counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
+// hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
+// provider, which the horizon does not count. A step past it fails with the provider's error.
+func (svc *Intermediate) RateLimitHorizon() (value time.Duration) { // MARKER: RateLimitHorizon
+	_val := svc.Config(llmapi.RateLimitHorizon.Name)
+	_dur, _ := time.ParseDuration(_val)
+	return _dur
+}
+
+// SetRateLimitHorizon sets the value of the configuration property.
+func (svc *Intermediate) SetRateLimitHorizon(value time.Duration) (err error) { // MARKER: RateLimitHorizon
+	return svc.SetConfig(llmapi.RateLimitHorizon.Name, value.String())
 }
 
 // MaxToolRounds is the maximum number of tool call round-trips per invocation.

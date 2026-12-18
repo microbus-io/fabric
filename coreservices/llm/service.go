@@ -366,28 +366,19 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 	svc.logPrompt(ctx, convo)
 	turnItems, stopReason, turnUsage, err := svc.turn(ctx, provider, model, convo, tools, turnOpts)
 	if err != nil {
-		// A rate-limited error carries a retryAfter (a duration string); its presence is the retry signal, not the
-		// status code. Re-dispatch this step after exactly that wait. The wait goes in Retry's initialDelay with
-		// multiplier 1.0 and no per-interval cap, so every attempt waits exactly retryAfter with no exponential
-		// growth on top (rate limits are a known-reset condition). Any error without a retryAfter is permanent and
-		// fails the step. The horizon is the task's own time budget (read from the inbound frame): the waits may add
-		// up to at most that budget, so a misclassified-permanent or poison 429 cannot loop forever. A caller needing
-		// longer-than-budget patience owns the retry itself (see Chat, which returns its accumulated items on error
-		// so the caller can resume rather than restart).
+		// A rate-limited error carries a retryAfter, whose presence is the signal to retry, whatever the status code.
+		// The step backs off from about a second, randomized so that the steps that a throttle held do not all arrive
+		// together, doubling to an hour, and also waits for retryAfter, which the horizon does not count.
 		if wait, retryable := llmapi.RetryAfter(err); retryable {
-			if wait <= 0 {
-				wait = time.Minute // provider marked it retryable but sent a malformed or non-positive retryAfter
+			initialDelay := time.Duration(float64(time.Second) * (0.8 + 0.4*rand.Float64()))
+			yield, err := flow.Retry(initialDelay, 2.0, time.Hour, svc.RateLimitHorizon())
+			if err != nil {
+				return nil, nil, llmapi.Usage{}, errors.Trace(err)
 			}
-			if budget := frame.Of(ctx).TimeBudget(); budget > 0 {
-				yield, err := flow.Retry(wait, 1.0, 0, budget)
-				if err != nil {
-					return nil, nil, llmapi.Usage{}, errors.Trace(err)
-				}
-				if yield {
-					// Clean rewind: leave `items` as they were, and toolResults untouched so the re-dispatched
-					// call re-folds them
-					return items, nil, llmapi.Usage{}, nil
-				}
+			if yield {
+				flow.Sleep(wait)
+				// Leave items as they were, and toolResults untouched so the next run folds them in again
+				return items, nil, llmapi.Usage{}, nil
 			}
 		}
 		return nil, nil, llmapi.Usage{}, errors.Trace(err)
