@@ -189,8 +189,8 @@ func MustNewRequest(method string, url string, body any) *http.Request {
 }
 
 // ReadRequest parses an HTTP request from a byte buffer emitted by the Microbus transport. The body comes back as a
-// [BodyReader] with an exact length, which makes it reusable ([BodyReader.Reset]) and hands its raw bytes to the
-// fast paths in [Copy] and [NewFragRequest]. A body framed by Content-Length is not copied.
+// [BodyReader] with an exact length, which makes it reusable ([BodyReader.Reset]) and lets [Copy] and
+// [NewFragRequest] use its bytes without copying them. A body framed by Content-Length is not copied.
 //
 // The buffer must hold exactly one complete request, or the request is rejected with a 400. A body framed by
 // Content-Length must have exactly its declared length. A chunked body must end the buffer and carry no trailers.

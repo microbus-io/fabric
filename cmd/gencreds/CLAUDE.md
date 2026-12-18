@@ -107,7 +107,7 @@ the microservice. It leaves out tests, `mock.go` and the `*api` package.
 
 - **Own routes** - every `svc.Subscribe(...)` call, in every file: the
   generated ones in `intermediate.go`, resolved to (Method, Route) via the
-  service's own `*api/definition.go`, and those written by hand with a
+  microservice's own `*api/definition.go`, and those written by hand with a
   literal route.
 - **Outbound events** - `define.*` vars in `*api/definition.go` that
   appear as `MulticastTrigger.OnX` methods in `*api/client.go`. Builder

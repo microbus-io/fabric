@@ -273,7 +273,7 @@ the fan-out branch of `deliverWithShortCircuit`, which builds a `Msg` per handle
 and `QueueSubscribe` for NATS. The contract is unconditional: receivers can rely on `Msg.Subject` being non-empty for
 any normally-delivered message.
 
-This exists because NATS PUB ACLs in production pin each NATS user to publish only under their own source-segment
+This exists because NATS `PUB` ACLs in production pin each NATS user to publish only under their own source-segment
 prefix. The framework's connector reads the source segment off `Msg.Subject` to recover an ACL-verified sender identity,
 then overwrites the `Microbus-From-Host` header with that value before dispatch - see "Verified source on receive" in
 `connector/CLAUDE.md`. Without `Msg.Subject`, the connector would have no transport-side handle for the verified

@@ -71,8 +71,8 @@ var bodilessExcludeHeader = map[string]bool{
 }
 
 // ReadResponse parses an HTTP response from a byte buffer emitted by the Microbus transport. The body comes back as a
-// [BodyReader] with an exact length, which makes it reusable ([BodyReader.Reset]) and hands its raw bytes to the
-// fast paths in [Copy] and [NewFragResponse]. A body framed by Content-Length is not copied.
+// [BodyReader] with an exact length, which makes it reusable ([BodyReader.Reset]) and lets [Copy] and
+// [NewFragResponse] use its bytes without copying them. A body framed by Content-Length is not copied.
 //
 // The buffer must hold exactly one complete response. A body must have exactly the length that its Content-Length
 // header declares. A response without a body keeps the Content-Length header it declares, or has none when it declares

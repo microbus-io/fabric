@@ -44,8 +44,8 @@ var openaiTPMRE = regexp.MustCompile(`Limit (\d+), Requested (\d+)`)
 const maxRetryAfter = 24 * time.Hour
 
 // openaiRetryAfter returns the wait a genuine throttle should observe, at most 24 hours, as a duration string, or ""
-// when no header gives one. It prefers an explicit retry-after-ms, then Retry-After (seconds, or an HTTP date), then the
-// longest positive X-Ratelimit-Reset-* duration (tokens or requests).
+// when no header gives one. It prefers an explicit retry-after-ms, then Retry-After (seconds, or an HTTP date), then
+// the longest positive X-Ratelimit-Reset-* duration (tokens or requests).
 func openaiRetryAfter(h http.Header) string {
 	wait, ok := retryAfterMillis(h.Get("retry-after-ms"))
 	if !ok {

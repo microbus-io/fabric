@@ -65,7 +65,8 @@ func (svc *Service) activatePythonSubs() error {
 }
 
 // deactivatePythonSubs takes every "python"-tagged subscription off the bus, and waits for the calls in flight to
-// complete: for as long as ctx allows, or for a few seconds during shutdown, after which they are cancelled.
+// complete: for as long as ctx allows, or during shutdown for up to half of the time left of its budget, after which
+// they are cancelled.
 // Non-Python subs stay reachable so the microservice can keep serving control-plane and UI traffic while the venv
 // recovers.
 func (svc *Service) deactivatePythonSubs(ctx context.Context) error {

@@ -185,7 +185,7 @@ func (svc *Service) Collect(w http.ResponseWriter, r *http.Request) (err error) 
 
 	w.Header().Set("Content-Type", string(expfmt.FmtText))
 
-	// Compress, except on local to avoid special characters when running NATS is debug mode
+	// Compress, except on local to avoid special characters when running NATS in debug mode
 	var writer io.Writer
 	var wCloser io.Closer
 	writer = w

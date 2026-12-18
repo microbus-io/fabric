@@ -919,8 +919,8 @@ func (s *panicService) Shutdown(ctx context.Context) error {
 	return err
 }
 
-// TestApplication_Panic checks that a panic in the Startup or Shutdown of a microservice fails that microservice like an
-// error, and that the others are still shut down.
+// TestApplication_Panic checks that a panic in the Startup or Shutdown of a microservice fails that microservice like
+// an error, and that the others are still shut down.
 func TestApplication_Panic(t *testing.T) {
 	// No parallel - Setting envars
 	ctx := t.Context()

@@ -1,7 +1,7 @@
 # cmd/gentopology
 
 Renders the application's topology diagram (a Mermaid graph) by walking
-the bundle's source. For each microservice, detects what other microservices it
+the bundle's source code. For each microservice, detects what other microservices it
 depends on, what events it hooks, whether it touches SQL, and whether
 it makes HTTP egress calls + which external host(s).
 
@@ -47,7 +47,7 @@ subdirectories (`pkgresolver.GoFiles`, which gencreds uses too):
   anything under `pyvenv/`).
 - **HTTP egress + external host** - presence of `httpegressapi` import
   triggers a URL-literal scan: every `https?://<host>` in non-test
-  source, and in the `Default` of the configs declared in the
+  source code, and in the `Default` of the configs declared in the
   microservice's own `definition.go`, is collected, hostnames matching
   bundle microservices are filtered out, and the result determines the
   cloud value. The rest of the `*api` package is not scanned: the URLs in
@@ -114,11 +114,18 @@ mentions use the bare hostname.
 
 ## Trust-root highlighting
 
-A microservice that exposes any endpoint on port `:666` (the trust-root port, such as token minting) is rendered with `classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|` label. Event edges into a danger microservice are also labeled.
+A microservice that exposes any endpoint on port `:666` (the trust-root port, such as token minting) is rendered with
+`classDef danger` (orange `#f15922`) instead of `svc`/`core`, and every dep edge pointing at it carries a `|danger|`
+label. Event edges into a danger microservice are also labeled.
 
-Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the microservice if any route's port is `:666`, on its own hostname or on another (`//host:666/path`). Outbound and inbound events are excluded — those are conventionally on `:417`, and the trust-root capability is about caller-reachable RPC/web/task/workflow endpoints, not event subscriptions.
+Detection is manifest-driven: `serviceFromDir` reads `webs`, `functions`, `tasks`, and `workflows` and flags the
+microservice if any route's port is `:666`, on its own hostname or on another (`//host:666/path`). Outbound and inbound
+events are excluded, since those are conventionally on `:417`, and the trust-root capability is about caller-reachable
+RPC/web/task/workflow endpoints, not event subscriptions.
 
-The danger class overrides the `.core` suffix rule, so trust-root core microservices (e.g. `access.token.core`, `bearer.token.core`) appear orange rather than pink. This is intentional — a reader scanning the diagram for elevated-privilege microservices should see them at a glance.
+The danger class overrides the `.core` suffix rule, so trust-root core microservices (e.g. `access.token.core`,
+`bearer.token.core`) appear orange rather than pink. This is intentional: a reader scanning the diagram for
+elevated-privilege microservices should see them at a glance.
 
 ## `--check` mode
 
@@ -140,7 +147,7 @@ gentopology with `--check` to flag unrendered drift.
   The tool sets it via `cmd.Dir = workDir` so callers don't have to.
 - **`go list` failures abort with a real error.** With the `-e` flag set,
   `go list` itself succeeds for missing packages (returned `Dir` is
-  empty), so an error from `goListDir` represents a genuine toolchain
+  empty), so an error from `goListDirs` represents a genuine toolchain
   failure (broken module, missing `go`, malformed `go.mod`) rather than
   a missing dependency. Do not skip on it: that would leave edges out of the
   diagram and hide a broken environment.

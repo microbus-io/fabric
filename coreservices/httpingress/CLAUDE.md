@@ -163,7 +163,7 @@ drain nothing, cutting off every request in flight. It covers the ingress's tele
 last request completes, so it takes the budget only when a request outlasts it.
 
 A shutdown context with no deadline, which only code that calls `Shutdown` itself passes, bounds the drain at 20
-seconds (`drainTimeoutNoDeadline`, `TestHTTPIngress_DrainContext`), the default application budget less the reserve.
+seconds (`drainTimeoutNoDeadline`, `TestHTTPIngress_DrainContext`).
 An unbounded drain would wait forever on a request stuck on something that ends only after `OnShutdown` returns, such
 as the microservice's lifetime context. The connector's drains likewise fall back to fixed durations without a
 deadline.
@@ -599,7 +599,7 @@ and four allocations for the parse (`BenchmarkHttpingress_ValidHost`). The scan 
 The checks are not middleware because the chain is customizable and what they protect is read throughout it:
 `SecureRedirect` and the same-origin rules of CORS read the port in `Host`, the `Logger` and the span read the path,
 and an unknown method would otherwise reach the token exchange and the bus. A method in lowercase is uppercased, as
-`Publish` always did, so the middleware sees the method the microservice will.
+`Publish` does, so the middleware sees the method the microservice will.
 
 `501` is what RFC 9110 gives a method that the server supports for no resource. A `405` must carry an `Allow` header
 listing the methods of the target, which only the microservice downstream knows. A refused request does not force a
@@ -613,8 +613,8 @@ whatever port the ingress listens on.
 ### Bearer keys come from the key store
 
 `exchangeToken` resolves an external bearer token's `kid` to a public key through `bearerKeys`, an
-`internal/keystore` store, which caches the bearer token service's keys until their max age and fetches them one at a
-time, at most once a second; the store's `CLAUDE.md` explains its rules. The ingress is the internet-facing verifier,
+`internal/keystore` store, which caches the keys of `bearer.token.core` until their max age and fetches them one at a
+time, at most once a second, under the rules in `internal/keystore/CLAUDE.md`. The ingress is the internet-facing verifier,
 so the one-a-second limit is what keeps tokens with made-up kids from turning into a bus call each.
 
 A `bearer.token.core` response is the complete key set of the replica that answers, so the fetcher reports it as
@@ -656,8 +656,8 @@ The chain begins `CharsetUTF8 -> ErrorPrinter -> InternalHeaders -> ClientIP -> 
   baggage, and `Authorization` setting the actor. It also strips `Connection` and `Keep-Alive` both ways, since
   they are about one connection. `net/http` closes the client's connection over a response's `Connection: close`, or
   sends a `GOAWAY` on HTTP/2, and that connection carries the client's requests to every microservice, so one of them
-  must not end it. HTTP/2 allows neither header in a response, and `net/http` removes only `Connection`. Do not strip the
-  headers that `Connection` names, which RFC 9110, section 7.6.1, asks of a proxy: the client writes that list, and with
+  must not end it. HTTP/2 allows neither header in a response, and `net/http` removes only `Connection`. Do not strip
+  the headers that `Connection` names, which RFC 9110, section 7.6.1, asks of a proxy: the client writes that list, and with
   `Connection: X-Forwarded-For` it would have the ingress drop what a trusted proxy recorded, which leaves its IP
   unknown to `ClientIP`.
 - `ClientIP` resolves the client IP, before `BlockedPaths`, `Hosts` and CORS, so requests they refuse are attributed

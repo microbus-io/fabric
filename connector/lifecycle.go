@@ -353,7 +353,7 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 
 	// Drain what runs on the runtime context: the requests on the automatic subscriptions, the ticker invocations
 	// and the goroutines launched with Go. Then cancel it, and give what still runs a moment to observe the
-	// cancellation, so that none of it overlaps OnShutdown.
+	// cancellation, so that none of it overlaps OnShutdown unless it ignores the cancellation.
 	runtimeSoftDrain, runtimeHardDrain := c.requestDrainBudgets(ctx)
 	drainOps(ctx, time.Now().Add(runtimeSoftDrain), c.runtimeOps.Load)
 	c.runtimeCancel()
@@ -366,9 +366,9 @@ func (c *Connector) shutdown(ctx context.Context) (err error) {
 	}
 
 	// Call OnShutdown to clean up while the lifetime context is still valid, the transport
-	// is up and outbound calls work. The requests on the automatic subscriptions have completed, and
-	// Go refuses to launch goroutines. User code that owns input of its own, or manual subscriptions,
-	// drains them here, bounded by ctx.
+	// is up and outbound calls work. The requests on the automatic subscriptions have completed, other
+	// than any that outlasted the drain, and Go refuses to launch goroutines. User code that owns input of its own, or
+	// manual subscriptions, drains them here, bounded by ctx.
 	if c.onStartupCalled && c.onShutdown != nil {
 		stopWatch := c.logOverdue(ctx, "OnShutdown")
 		err = errors.CatchPanic(func() error {

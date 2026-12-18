@@ -2,7 +2,7 @@
 
 Create a core microservice at hostname `configurator.core` that centralizes configuration value distribution to all microservices in the application.
 
-The service maintains an in-memory repository, a `cfg.ConfigStore` that is replaced whole whenever its values change, protected by a `sync.RWMutex`.
+The microservice maintains an in-memory repository, a `cfg.ConfigStore` that is replaced whole whenever its values change, protected by a `sync.RWMutex`.
 
 On startup, read the config files with `cfg.ReadConfigStore` on the current working directory, concealing the reason why a file does not parse in LAB and PROD: `config.yaml` and then `config.local.yaml`, in each directory from the filesystem root down to the working directory, a later file overriding the values of an earlier one, so a file closer to the working directory wins. After loading, go live with `svc.ActivateAutomaticSubscriptions()` so that `Values` and `SyncRepo` can answer, since the microservices fetch from `Values` as soon as they are asked to refresh. Then broadcast the repository to replica peers via `SyncRepo`, waiting 5 seconds at most and logging the peers that fail to answer, and launch `Refresh` with `svc.Go`, logging its error, so that the startup neither fails on a microservice's error nor waits for the microservices' answers.
 

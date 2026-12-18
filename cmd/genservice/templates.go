@@ -22,8 +22,8 @@ import (
 	"text/template"
 )
 
-// templatesFS holds a template for each generated Go file (client.txt, intermediate.txt, mock.txt and mock_test.txt) and
-// for what is scaffolded into the hand-written ones (service_handler.txt and service_test.txt).
+// templatesFS holds a template for each generated Go file (client.txt, intermediate.txt, mock.txt and mock_test.txt)
+// and for what is scaffolded into the hand-written ones (service_handler.txt and service_test.txt).
 //
 //go:embed templates/*.txt
 var templatesFS embed.FS

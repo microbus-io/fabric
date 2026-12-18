@@ -102,8 +102,8 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	assert.Equal("{{plane}}.safe.417.*.*.*.POST.on-c", subject)
 }
 
-// scanSnippet returns the rules and the broad-grant warnings of a microservice whose service.go has the given functions.
-// The first line of the functions is line 12.
+// scanSnippet returns the rules and the broad-grant warnings of a microservice whose service.go has the given
+// functions. The first line of the functions is line 12.
 func scanSnippet(t *testing.T, functions string) (rules []string, warnings []string) {
 	t.Helper()
 	assert := testarossa.For(t)

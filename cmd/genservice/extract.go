@@ -324,7 +324,7 @@ func validateParamNames(svc *service, ft feature) error {
 }
 
 // validateDurations rejects a TimeBudget or Interval that time.ParseDuration does not accept or that is not
-// positive, and a ticker without an Interval. An empty TimeBudget means the framework default. validateAttrs has
+// positive, and a ticker without an Interval. An empty TimeBudget declares none. validateAttrs has
 // checked that each is a string literal.
 func validateDurations(ft feature) error {
 	for _, field := range []string{"TimeBudget", "Interval"} {
@@ -743,8 +743,8 @@ func collectConsts(svc *service, f *ast.File) {
 	}
 }
 
-// collectFeatures records every feature, each declared as var X = define.<Kind>{...} at the package level. It returns an
-// error if the file mentions a kind of feature in any other form, which would otherwise go missing.
+// collectFeatures records every feature, each declared as var X = define.<Kind>{...} at the package level. It returns
+// an error if the file mentions a kind of feature in any other form, which would otherwise go missing.
 func collectFeatures(svc *service, f *ast.File, file *fileImports) error {
 	declared := map[*ast.SelectorExpr]bool{}
 	for _, decl := range f.Decls {

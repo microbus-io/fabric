@@ -7,9 +7,9 @@ startup is sequential. This is the entire dependency-ordering API - there is no 
 microservice that must come up after another goes in a later `Add` call:
 
 ```go
-app.Add(httpingress)            // group 0
-app.Add(authn, authz)           // group 1: parallel, after group 0
-app.Add(myservice)              // group 2: after group 1
+app.Add(configurator)           // group 0
+app.Add(authn, myservice)       // group 1: parallel, after group 0
+app.Add(httpingress)            // group 2: after group 1
 ```
 
 Shutdown reverses this: groups shut down in reverse order, microservices within each group in parallel. So a

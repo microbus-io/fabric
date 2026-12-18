@@ -494,8 +494,8 @@ func signTestJWT(t *testing.T, claims jwt.MapClaims) string {
 	return signed
 }
 
-// TestPub_PathArgumentsInAnyOrder checks that a path argument is filled whether its value is set before or after the URL,
-// with every option that sets the URL.
+// TestPub_PathArgumentsInAnyOrder checks that a path argument is filled whether its value is set before or after the
+// URL, with every option that sets the URL.
 func TestPub_PathArgumentsInAnyOrder(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

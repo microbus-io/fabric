@@ -1147,8 +1147,8 @@ func TestHttpx_DeepObjectUnmarshalerKeepsInput(t *testing.T) {
 
 var deepTestNumberRegexp = regexp.MustCompile(`^(\-?)(0|([1-9][0-9]*))(\.[0-9]+)?([eE][\+\-]?[0-9]+)?$`)
 
-// decodeDeepObjectReference is the decoder that preceded the direct JSON writer, without its string retry. A number
-// beyond float64 is kept as a string, as the decoder does for an untyped target.
+// decodeDeepObjectReference decodes by building a tree and passing it through encoding/json, as a reference for
+// DecodeDeepObject. A number beyond float64 is kept as a string, as the decoder does for an untyped target.
 func decodeDeepObjectReference(values url.Values, obj any) error {
 	tree := make(map[string]any)
 	for k, vv := range values {

@@ -88,7 +88,7 @@ A method may be written in any case, as `sub` and `pub` accept it, and the code 
 the generated client, `webShape`, `httpx.MethodWithBody` and `gencreds`. The manifest shows it as written.
 
 `Host` is not checked: it is idiomatically `Host: Hostname` (an `*ast.Ident`), and genservice ignores the per-feature
-`Host` attr entirely, using the service's `Hostname` const instead. `Source` is checked where it is resolved.
+`Host` attr entirely, using the microservice's `Hostname` const instead. `Source` is checked where it is resolved.
 
 `In` and `Out` are checked by `validateCarriers`. A function, task, workflow and outbound event must set both, each
 to a literal `X{}` of a struct declared in the api package as `type X struct {...}`, with no anonymous members, and
@@ -135,13 +135,12 @@ collision normally fails to compile, which tells the agent to rename the feature
 
 `TimeBudget` and `Interval` are duration strings (`"5s"`, `"1m30s"`), string literals like `Method`, so a value cannot
 be computed by a function or a constant. `validateDurations` parses each with `time.ParseDuration` and rejects a value
-it cannot parse or that is not positive, and a ticker without an `Interval`; an empty `TimeBudget` means the
-framework default. The manifest shows the string as written. Generated code writes the parsed value as Go
+it cannot parse or that is not positive, and a ticker without an `Interval`; an empty `TimeBudget` declares
+none. The manifest shows the string as written. Generated code writes the parsed value as Go
 (`goDuration`): a count of the largest unit that divides it exactly (`"90s"` is `90 * time.Second`, `"1.5s"` is
-`1500 * time.Millisecond`), or the bare unit for a count of one (`"1s"` is `time.Second`), so the generated code of a
-microservice that wrote `time.Second` before is unchanged.
+`1500 * time.Millisecond`), or the bare unit for a count of one (`"1s"` is `time.Second`).
 
-Do not make them `time.Duration` expressions again: copied into `intermediate.go`, they make the generated code
+Do not make them `time.Duration` expressions: copied into `intermediate.go`, they make the generated code
 depend on how the api package names the time package, and showing them in the manifest takes an evaluator of Go's
 typed constant arithmetic, which a `go/constant` evaluator got wrong (`time.Duration(1) / 2.0 * time.Second` rendered
 `500ms`; Go computes `0s`). They are parsed at generation rather than at run time: genservice reads the literal
@@ -647,7 +646,7 @@ that compiles but fails at startup, as one did when a duration config was classi
 
 ## Fixtures
 
-- `testdata/svc` is a full service exercising every feature kind: functions (with magic HTTP args, a route on another
+- `testdata/svc` is a full microservice exercising every feature kind: functions (with magic HTTP args, a route on another
   host, and the `xxxOut` task suffix), a web handler, tasks, a workflow, a cross-package inbound event (sourced from
   `testdata/src`), an outbound event (`OnPeerSeen`), counter/gauge(observable)/histogram metrics,
   secret/callback/duration configs, a ticker, plus a domain type (`Pet`), an alias of another api package's type

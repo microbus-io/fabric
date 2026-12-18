@@ -36,7 +36,7 @@ type service struct {
 	Danger   bool   // whether any exposed route (webs, functions, tasks, workflows) is on the trust-root port :666
 }
 
-// resolveBundle returns the bundle's services.
+// resolveBundle returns the bundle's microservices.
 func resolveBundle(mainGo string, manifests string) ([]service, error) {
 	bundled, err := bundle.Resolve(mainGo, manifests, func(pos token.Position) {
 		fmt.Fprintf(os.Stderr, "gentopology: warning: %s:%d: cannot resolve app.Add argument to a package; service will be omitted\n", pos.Filename, pos.Line)

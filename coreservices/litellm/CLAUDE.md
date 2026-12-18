@@ -96,10 +96,10 @@ LiteLLM fronts many upstream accounts behind one key/hostname, so the body-parsi
 providers use is upstream-specific and not worth replicating here. Instead this provider treats **every `429` as
 retryable**: it attaches a `retryAfter` (from OpenAI's `retry-after-ms` or `Retry-After`, the same two as LiteLLM
 forwards them with an `llm_provider-` prefix, the OpenAI-style `X-Ratelimit-Reset-*`, or a 60s default - see
-`litellmRetryAfter`) and arms the same per-model preemption gate as the other providers. A genuine throttle (the common case) is therefore retried; a poison request
-(rare) is retried too, but **bounded** by `CallLLM`'s finite retry cap and surfaced via metrics, so an operator sees
-it and raises quota or shrinks the prompt. This is only safe because that cap is finite - it must never regress to an
-unbounded retry, or a poison request would loop forever.
+`litellmRetryAfter`) and arms the same per-model preemption gate as the other providers. A genuine throttle (the common
+case) is therefore retried; a poison request (rare) is retried too, but **bounded** by `CallLLM`'s finite retry cap and
+surfaced via metrics, so an operator sees it and raises quota or shrinks the prompt. This is only safe because that cap
+is finite - it must never regress to an unbounded retry, or a poison request would loop forever.
 
 The wait is capped at 24 hours, since the headers come from outside the application, and the gate refuses every call
 to the model for as long as they say.

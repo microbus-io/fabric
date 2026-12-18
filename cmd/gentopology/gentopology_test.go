@@ -103,8 +103,8 @@ func TestRun_RealBundle(t *testing.T) {
 	}
 }
 
-// TestRun_ReviewFixture checks the manifest and topology inputs used for an architectural review.
-func TestRun_ReviewFixture(t *testing.T) {
+// TestRun_KitchenFixture checks the manifest and the topology of the kitchen fixture.
+func TestRun_KitchenFixture(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 

@@ -23,7 +23,7 @@ import (
 	"sync"
 )
 
-// egressClient is the HTTP client of one lifetime of the microservice.
+// egressClient is the HTTP client of the microservice.
 // Once retired, it closes every connection it dialed as soon as it has no requests in flight.
 type egressClient struct {
 	*http.Client

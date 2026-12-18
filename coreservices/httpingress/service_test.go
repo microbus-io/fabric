@@ -1126,7 +1126,7 @@ func TestHTTPIngress_ConfigValidation(t *testing.T) { // MARKER: AllowedOrigins,
 	t.Parallel()
 	ctx := t.Context()
 
-	// Each config's named type rejects a value, with the message its check gave before it moved into validation
+	// Each config's named type rejects an invalid value with a message that names the problem
 	invalid := []struct {
 		name    string
 		set     func(svc *Service) error
@@ -1601,13 +1601,13 @@ func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	_, err = svc.bearerKeys.Key(ctx, host, kid2)
 	assert.NoError(err, "key2 should be cached after the rotation fetch")
 
-	// The bearer token service returns its complete key set, so key1 is evicted at once
+	// bearer.token.core returns its complete key set, so key1 is evicted at once
 	_, err = svc.bearerKeys.Key(ctx, host, kid1)
 	assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must be evicted once the issuer stops publishing it")
 }
 
 // TestHTTPIngress_ExchangeTokenOutcomes verifies how the exchange treats each outcome of looking up the bearer
-// token's key: an unknown key and an absent bearer token service leave the request anonymous, while any other
+// token's key: an unknown key and an absent bearer.token.core leave the request anonymous, while any other
 // failure, including the request's deadline passing while it waits for the keys, is returned with its status.
 func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 	t.Parallel()
@@ -1800,7 +1800,7 @@ func TestHTTPIngress_MissingMicroservice(t *testing.T) {
 	assert.Equal(http.StatusNotFound, sendWithHost("GET", base+"/missing.example/x", "app.example"))
 	assert.Equal(http.StatusNotFound, sendWithHost("GET", base+"/present.example/typo", "app.example"))
 	assert.Equal(http.StatusBadGateway, sendWithHost("GET", base+"/present.example/relay", "app.example"))
-	// The access token service is not running
+	// access.token.core is not running
 	assert.Equal(http.StatusBadGateway,
 		sendWithHost("GET", base+"/present.example/ok", "app.example", "Authorization", authorization))
 }
@@ -2636,9 +2636,8 @@ func awaitHandler(t *testing.T, entered <-chan bool, done <-chan getResult) {
 	}
 }
 
-// TestHTTPIngress_PortInUse verifies that startHTTPServers reports a bind failure rather than
-// falsely reporting a healthy start. A first ingress binds :22000; a second ingress on the same
-// port must fail Startup because the bind (net.Listen) now surfaces synchronously.
+// TestHTTPIngress_PortInUse verifies that an ingress whose port is in use fails its startup, rather than report a
+// healthy start.
 func TestHTTPIngress_PortInUse(t *testing.T) {
 	// No t.Parallel: binds a real OS port
 	assert := testarossa.For(t)
@@ -3149,8 +3148,8 @@ func TestHTTPIngress_DeclaredContentLength(t *testing.T) {
 	}
 }
 
-// TestHTTPIngress_TLSPortAddedByConfigChange checks that a port that a config change makes TLS serves the pair that made
-// it TLS at once, rather than once the certificate store next polls the directory.
+// TestHTTPIngress_TLSPortAddedByConfigChange checks that a port that a config change makes TLS serves the pair that
+// made it TLS at once, rather than once the certificate store next polls the directory.
 func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 	// No parallel - the certificate store reads the working directory
 	t.Chdir(t.TempDir())

@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-18T05:18:51Z"
+  modifiedAt: "2026-12-18T13:56:56Z"
 
 configs:
   Shards:
@@ -24,27 +24,42 @@ configs:
     secret: true
   Workers:
     signature: Workers() (value int)
-    description: Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits, and serves reads but never executes a task.
+    description: |-
+      Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the
+      ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits,
+      and serves reads but never executes a task.
     validation: int [-1,]
     default: "-1"
   TimeBudget:
     signature: TimeBudget() (value time.Duration)
-    description: TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare a shorter budget of its own via sub.TimeBudget.
+    description: |-
+      TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch
+      call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare
+      a shorter budget of its own via sub.TimeBudget.
     validation: dur [1s,15m]
     default: 2m
   MaxPriority:
     signature: MaxPriority() (value int)
-    description: MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
+    description: |-
+      MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a
+      flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
     validation: int [1,100]
     default: "5"
   Retention:
     signature: Retention() (value int)
-    description: "Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted instead. Set the same value on every replica; it takes effect on restart."
+    description: |-
+      Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it
+      closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted
+      instead. Set the same value on every replica; it takes effect on restart.
     validation: int [0,]
     default: "30"
   FlowExpiration:
     signature: FlowExpiration() (value time.Duration)
-    description: FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.
+    description: |-
+      FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs,
+      and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow
+      is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes
+      effect on restart.
     validation: dur [0s,]
     default: "0"
   RedeliveryHorizon:
@@ -60,14 +75,21 @@ configs:
 metrics:
   AckTimeouts:
     signature: AckTimeouts(value int, task_url string, outcome string)
-    description: "AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: \"retry\" when the foreman sent the step again, \"giveup\" when the RedeliveryHorizon was spent and the step was failed. The \"giveup\" series is the alertable \"a microservice is missing\" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix."
+    description: |-
+      AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
+      endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
+      and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
+      framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
     kind: counter
     otelName: microbus_foreman_timeout_requests
 
 functions:
   Create:
     signature: Create(workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string)
-    description: Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
+    description: |-
+      Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
+      start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
+      as the caller's actor, or with no actor if the caller has none.
     method: ANY
     route: :444/create
   Snapshot:
@@ -89,17 +111,29 @@ functions:
     route: :444/resume
   Cancel:
     signature: Cancel(flowKey string, reason string)
-    description: "Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes."
+    description: |-
+      Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
+      task already running finishes, and each step that would start after the call receives the cancellation on its onError
+      transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
+      it. A flow whose last step is running completes.
     method: POST
     route: :444/cancel
   Terminate:
     signature: Terminate(flowKey string, reason string)
-    description: "Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state."
+    description: |-
+      Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
+      onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
+      the outcome reports Terminating. A terminated flow has no final state.
     method: POST
     route: :444/terminate
   Fork:
     signature: Fork(stepKey string, stateOverrides any) (newFlowKey string)
-    description: Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.
+    description: |-
+      Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
+      there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
+      be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
+      history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
+      baggage.
     method: POST
     route: :444/fork
   History:
@@ -109,42 +143,63 @@ functions:
     route: :444/history
   Step:
     signature: Step(stepKey string) (step *FlowStep)
-    description: Step returns the full detail of one execution step, including the state, changes and interrupt payload that History omits.
+    description: |-
+      Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
+      omits.
     method: GET
     route: :444/step
   ListOpen:
     signature: ListOpen(query Query) (flows []FlowSummary)
-    description: ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this list at once for ListRecentlyClosed.
+    description: |-
+      ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
+      required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
+      list at once for ListRecentlyClosed.
     method: GET
     route: :444/list-open
   ListClosed:
     signature: ListClosed(query Query) (flows []FlowSummary)
-    description: ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit, Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+    description: |-
+      ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
+      archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
+      Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
     method: GET
     route: :444/list-closed
   ListRecentlyClosed:
     signature: ListRecentlyClosed(query Query) (flows []FlowSummary)
-    description: ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later, and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+    description: |-
+      ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
+      query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
+      and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+      FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
     method: GET
     route: :444/list-recently-closed
   Summary:
     signature: Summary(flowKey string) (summary *FlowSummary)
-    description: Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An unknown key is a 404.
+    description: |-
+      Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
+      unknown key is a 404.
     method: GET
     route: :444/summary
   Delete:
     signature: Delete(flowKey string)
-    description: "Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes."
+    description: |-
+      Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
+      terminated is removed once it closes.
     method: POST
     route: :444/delete
   Purge:
     signature: Purge(query Query) (removed int, done bool)
-    description: Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first. Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done is true. Open flows are never touched.
+    description: |-
+      Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
+      Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
+      is true. Open flows are never touched.
     method: POST
     route: :444/purge
   PurgeBefore:
     signature: PurgeBefore(before time.Time)
-    description: PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard, whatever the retention. A time after today is a 400.
+    description: |-
+      PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
+      whatever the retention. A time after today is a 400.
     method: POST
     route: :444/purge-before
   ShardInfo:
@@ -154,7 +209,9 @@ functions:
     route: :444/shard-info
   Await:
     signature: Await(flowKey string) (outcome *workflow.FlowOutcome)
-    description: Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.
+    description: |-
+      Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
+      flow that is being terminated or cancelled has not stopped yet.
     method: POST
     route: :444/wait-for-stop
   Poll:
@@ -167,12 +224,19 @@ functions:
     route: :444/poll
   Run:
     signature: Run(workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome)
-    description: Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
+    description: |-
+      Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
+      caller's actor, or with no actor if the caller has none.
     method: POST
     route: :444/run
   Continue:
     signature: Continue(flowKey string, additionalState any) (newFlowKey string)
-    description: Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with additional state folded in through the graph's reducers. The new flow inherits its policy (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead. Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A flow that is not completed is a 409.
+    description: |-
+      Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
+      additional state folded in through the graph's reducers. The new flow inherits its policy
+      (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
+      Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
+      flow that is not completed is a 409.
     method: POST
     route: :444/continue
 

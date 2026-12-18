@@ -62,9 +62,8 @@ func newDefragCache[T defraggable]() *defragCache[T] {
 }
 
 // configureSweeper sets the inactivity threshold (derived from the connector's measured round-trip). Called at startup,
-// before any fragment can arrive. The
-// sweeper ticks at the same interval: there is no point checking for staleness more often than a transfer can
-// become stale.
+// before any fragment can arrive. The sweeper ticks at the same interval: there is no point checking for staleness more
+// often than a transfer can become stale.
 func (dc *defragCache[T]) configureSweeper(inactivity time.Duration) {
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
@@ -180,8 +179,8 @@ func (dc *defragCache[T]) fail(key transferKey, err error) {
 	}
 }
 
-// rejectActivation drops the transfers of the requests that arrive on an activation of a subscription, and answers their
-// senders with err.
+// rejectActivation drops the transfers of the requests that arrive on an activation of a subscription, and answers
+// their senders with err.
 func (dc *defragCache[T]) rejectActivation(activation uint64, err error) {
 	var rejects []func(err error)
 	dc.mu.Lock()

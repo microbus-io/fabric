@@ -120,7 +120,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Create
 		foremanapi.Create.Name, svc.doCreate,
 		sub.At(foremanapi.Create.Method, foremanapi.Create.Route),
-		sub.Description(`Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.`),
+		sub.Description(`Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
+start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
+as the caller's actor, or with no actor if the caller has none.`),
 		sub.Function(foremanapi.CreateIn{}, foremanapi.CreateOut{}),
 	)
 	svc.Subscribe( // MARKER: Snapshot
@@ -145,19 +147,28 @@ steps was last updated changes, across the flow and its nested subgraphs.`),
 	svc.Subscribe( // MARKER: Cancel
 		foremanapi.Cancel.Name, svc.doCancel,
 		sub.At(foremanapi.Cancel.Method, foremanapi.Cancel.Route),
-		sub.Description(`Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.`),
+		sub.Description(`Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
+task already running finishes, and each step that would start after the call receives the cancellation on its onError
+transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
+it. A flow whose last step is running completes.`),
 		sub.Function(foremanapi.CancelIn{}, foremanapi.CancelOut{}),
 	)
 	svc.Subscribe( // MARKER: Terminate
 		foremanapi.Terminate.Name, svc.doTerminate,
 		sub.At(foremanapi.Terminate.Method, foremanapi.Terminate.Route),
-		sub.Description(`Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.`),
+		sub.Description(`Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
+onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
+the outcome reports Terminating. A terminated flow has no final state.`),
 		sub.Function(foremanapi.TerminateIn{}, foremanapi.TerminateOut{}),
 	)
 	svc.Subscribe( // MARKER: Fork
 		foremanapi.Fork.Name, svc.doFork,
 		sub.At(foremanapi.Fork.Method, foremanapi.Fork.Route),
-		sub.Description(`Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.`),
+		sub.Description(`Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
+there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
+be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
+history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
+baggage.`),
 		sub.Function(foremanapi.ForkIn{}, foremanapi.ForkOut{}),
 	)
 	svc.Subscribe( // MARKER: History
@@ -169,49 +180,62 @@ steps was last updated changes, across the flow and its nested subgraphs.`),
 	svc.Subscribe( // MARKER: Step
 		foremanapi.Step.Name, svc.doStep,
 		sub.At(foremanapi.Step.Method, foremanapi.Step.Route),
-		sub.Description(`Step returns the full detail of one execution step, including the state, changes and interrupt payload that History omits.`),
+		sub.Description(`Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
+omits.`),
 		sub.Function(foremanapi.StepIn{}, foremanapi.StepOut{}),
 	)
 	svc.Subscribe( // MARKER: ListOpen
 		foremanapi.ListOpen.Name, svc.doListOpen,
 		sub.At(foremanapi.ListOpen.Method, foremanapi.ListOpen.Route),
-		sub.Description(`ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this list at once for ListRecentlyClosed.`),
+		sub.Description(`ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
+required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
+list at once for ListRecentlyClosed.`),
 		sub.Function(foremanapi.ListOpenIn{}, foremanapi.ListOpenOut{}),
 	)
 	svc.Subscribe( // MARKER: ListClosed
 		foremanapi.ListClosed.Name, svc.doListClosed,
 		sub.At(foremanapi.ListClosed.Method, foremanapi.ListClosed.Route),
-		sub.Description(`ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit, Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.`),
+		sub.Description(`ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
+archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
+Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.`),
 		sub.Function(foremanapi.ListClosedIn{}, foremanapi.ListClosedOut{}),
 	)
 	svc.Subscribe( // MARKER: ListRecentlyClosed
 		foremanapi.ListRecentlyClosed.Name, svc.doListRecentlyClosed,
 		sub.At(foremanapi.ListRecentlyClosed.Method, foremanapi.ListRecentlyClosed.Route),
-		sub.Description(`ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later, and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.`),
+		sub.Description(`ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
+query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
+and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.`),
 		sub.Function(foremanapi.ListRecentlyClosedIn{}, foremanapi.ListRecentlyClosedOut{}),
 	)
 	svc.Subscribe( // MARKER: Summary
 		foremanapi.Summary.Name, svc.doSummary,
 		sub.At(foremanapi.Summary.Method, foremanapi.Summary.Route),
-		sub.Description(`Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An unknown key is a 404.`),
+		sub.Description(`Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
+unknown key is a 404.`),
 		sub.Function(foremanapi.SummaryIn{}, foremanapi.SummaryOut{}),
 	)
 	svc.Subscribe( // MARKER: Delete
 		foremanapi.Delete.Name, svc.doDelete,
 		sub.At(foremanapi.Delete.Method, foremanapi.Delete.Route),
-		sub.Description(`Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.`),
+		sub.Description(`Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
+terminated is removed once it closes.`),
 		sub.Function(foremanapi.DeleteIn{}, foremanapi.DeleteOut{}),
 	)
 	svc.Subscribe( // MARKER: Purge
 		foremanapi.Purge.Name, svc.doPurge,
 		sub.At(foremanapi.Purge.Method, foremanapi.Purge.Route),
-		sub.Description(`Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first. Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done is true. Open flows are never touched.`),
+		sub.Description(`Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
+Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
+is true. Open flows are never touched.`),
 		sub.Function(foremanapi.PurgeIn{}, foremanapi.PurgeOut{}),
 	)
 	svc.Subscribe( // MARKER: PurgeBefore
 		foremanapi.PurgeBefore.Name, svc.doPurgeBefore,
 		sub.At(foremanapi.PurgeBefore.Method, foremanapi.PurgeBefore.Route),
-		sub.Description(`PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard, whatever the retention. A time after today is a 400.`),
+		sub.Description(`PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
+whatever the retention. A time after today is a 400.`),
 		sub.Function(foremanapi.PurgeBeforeIn{}, foremanapi.PurgeBeforeOut{}),
 	)
 	svc.Subscribe( // MARKER: ShardInfo
@@ -223,7 +247,8 @@ steps was last updated changes, across the flow and its nested subgraphs.`),
 	svc.Subscribe( // MARKER: Await
 		foremanapi.Await.Name, svc.doAwait,
 		sub.At(foremanapi.Await.Method, foremanapi.Await.Route),
-		sub.Description(`Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.`),
+		sub.Description(`Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
+flow that is being terminated or cancelled has not stopped yet.`),
 		sub.Function(foremanapi.AwaitIn{}, foremanapi.AwaitOut{}),
 	)
 	svc.Subscribe( // MARKER: Poll
@@ -237,13 +262,18 @@ bridging an open-ended flow to a bounded request can answer within its budget an
 	svc.Subscribe( // MARKER: Run
 		foremanapi.Run.Name, svc.doRun,
 		sub.At(foremanapi.Run.Method, foremanapi.Run.Route),
-		sub.Description(`Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.`),
+		sub.Description(`Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
+caller's actor, or with no actor if the caller has none.`),
 		sub.Function(foremanapi.RunIn{}, foremanapi.RunOut{}),
 	)
 	svc.Subscribe( // MARKER: Continue
 		foremanapi.Continue.Name, svc.doContinue,
 		sub.At(foremanapi.Continue.Method, foremanapi.Continue.Route),
-		sub.Description(`Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with additional state folded in through the graph's reducers. The new flow inherits its policy (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead. Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A flow that is not completed is a 409.`),
+		sub.Description(`Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
+additional state folded in through the graph's reducers. The new flow inherits its policy
+(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
+Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
+flow that is not completed is a 409.`),
 		sub.Function(foremanapi.ContinueIn{}, foremanapi.ContinueOut{}),
 	)
 	svc.Subscribe( // MARKER: HistoryMermaid
@@ -252,8 +282,11 @@ bridging an open-ended flow to a bounded request can answer within its budget an
 		sub.Description(`HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.`),
 		sub.Web(),
 	)
-	svc.DescribeCounter(foremanapi.AckTimeouts.OTelName, `AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.`) // MARKER: AckTimeouts
-	svc.DefineConfig(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            // MARKER: Shards
+	svc.DescribeCounter(foremanapi.AckTimeouts.OTelName, `AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
+endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
+and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
+framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.`) // MARKER: AckTimeouts
+	svc.DefineConfig( // MARKER: Shards
 		foremanapi.Shards.Name,
 		cfg.Description(`Shards declares the database shards that hold flows and steps, one entry per shard. Each carries its own
 Index (>= 1, unique, stable across restarts and identical on every replica), DSN (used verbatim, no
@@ -277,31 +310,41 @@ file shard.`),
 	)
 	svc.DefineConfig( // MARKER: Workers
 		foremanapi.Workers.Name,
-		cfg.Description(`Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits, and serves reads but never executes a task.`),
+		cfg.Description(`Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the
+ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits,
+and serves reads but never executes a task.`),
 		cfg.DefaultValue(foremanapi.Workers.Default),
 		cfg.Validation(foremanapi.Workers.Validation),
 	)
 	svc.DefineConfig( // MARKER: TimeBudget
 		foremanapi.TimeBudget.Name,
-		cfg.Description(`TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare a shorter budget of its own via sub.TimeBudget.`),
+		cfg.Description(`TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch
+call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare
+a shorter budget of its own via sub.TimeBudget.`),
 		cfg.DefaultValue(foremanapi.TimeBudget.Default),
 		cfg.Validation(foremanapi.TimeBudget.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxPriority
 		foremanapi.MaxPriority.Name,
-		cfg.Description(`MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.`),
+		cfg.Description(`MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a
+flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.`),
 		cfg.DefaultValue(foremanapi.MaxPriority.Default),
 		cfg.Validation(foremanapi.MaxPriority.Validation),
 	)
 	svc.DefineConfig( // MARKER: Retention
 		foremanapi.Retention.Name,
-		cfg.Description(`Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted instead. Set the same value on every replica; it takes effect on restart.`),
+		cfg.Description(`Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it
+closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted
+instead. Set the same value on every replica; it takes effect on restart.`),
 		cfg.DefaultValue(foremanapi.Retention.Default),
 		cfg.Validation(foremanapi.Retention.Validation),
 	)
 	svc.DefineConfig( // MARKER: FlowExpiration
 		foremanapi.FlowExpiration.Name,
-		cfg.Description(`FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.`),
+		cfg.Description(`FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs,
+and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow
+is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes
+effect on restart.`),
 		cfg.DefaultValue(foremanapi.FlowExpiration.Default),
 		cfg.Validation(foremanapi.FlowExpiration.Validation),
 	)
@@ -598,7 +641,10 @@ func (svc *Intermediate) doContinue(w http.ResponseWriter, r *http.Request) (err
 	return err // No trace
 }
 
-// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
+// endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
+// and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
+// framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
 func (svc *Intermediate) IncrementAckTimeouts(ctx context.Context, value int, task_url string, outcome string) (err error) { // MARKER: AckTimeouts
 	return svc.IncrementCounter(ctx, foremanapi.AckTimeouts.OTelName, float64(value),
 		"task_url", task_url,
@@ -630,7 +676,9 @@ func (svc *Intermediate) SetShards(value []foremanapi.ShardSpec) (err error) { /
 	return svc.SetConfig(foremanapi.Shards.Name, string(_data))
 }
 
-// Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits, and serves reads but never executes a task.
+// Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the
+// ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits,
+// and serves reads but never executes a task.
 func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
 	_val := svc.Config(foremanapi.Workers.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -642,7 +690,9 @@ func (svc *Intermediate) SetWorkers(value int) (err error) { // MARKER: Workers
 	return svc.SetConfig(foremanapi.Workers.Name, strconv.Itoa(value))
 }
 
-// TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare a shorter budget of its own via sub.TimeBudget.
+// TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch
+// call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare
+// a shorter budget of its own via sub.TimeBudget.
 func (svc *Intermediate) TimeBudget() (value time.Duration) { // MARKER: TimeBudget
 	_val := svc.Config(foremanapi.TimeBudget.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -654,7 +704,8 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 	return svc.SetConfig(foremanapi.TimeBudget.Name, value.String())
 }
 
-// MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
+// MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a
+// flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
 func (svc *Intermediate) MaxPriority() (value int) { // MARKER: MaxPriority
 	_val := svc.Config(foremanapi.MaxPriority.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -666,7 +717,9 @@ func (svc *Intermediate) SetMaxPriority(value int) (err error) { // MARKER: MaxP
 	return svc.SetConfig(foremanapi.MaxPriority.Name, strconv.Itoa(value))
 }
 
-// Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted instead. Set the same value on every replica; it takes effect on restart.
+// Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it
+// closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted
+// instead. Set the same value on every replica; it takes effect on restart.
 func (svc *Intermediate) Retention() (value int) { // MARKER: Retention
 	_val := svc.Config(foremanapi.Retention.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -678,7 +731,10 @@ func (svc *Intermediate) SetRetention(value int) (err error) { // MARKER: Retent
 	return svc.SetConfig(foremanapi.Retention.Name, strconv.Itoa(value))
 }
 
-// FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.
+// FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs,
+// and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow
+// is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes
+// effect on restart.
 func (svc *Intermediate) FlowExpiration() (value time.Duration) { // MARKER: FlowExpiration
 	_val := svc.Config(foremanapi.FlowExpiration.Name)
 	_dur, _ := time.ParseDuration(_val)

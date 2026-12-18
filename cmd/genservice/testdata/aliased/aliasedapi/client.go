@@ -204,7 +204,7 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 // marshalWorkflow supports workflow execution via the Executor.
-// It calls the Run endpoint of the foreman by its URL, since foremanapi links the workflow engine and its SQL drivers.
+// It calls the Run endpoint of the foreman by its URL.
 func marshalWorkflow(ctx context.Context, svc service.Publisher, opts []pub.Option, flowOptions *workflow.FlowOptions, workflowURL string, in any, out any) (status string, err error) {
 	body, err := json.Marshal(map[string]any{
 		"workflowURL":  workflowURL,

@@ -130,7 +130,7 @@ ahead of time, under file names of its own: written over the files of the curren
 until it is valid. An expired certificate gives way to a valid one, the exact match to the wildcard and the port's
 default to the server-wide one, and is served only where there is none.
 
-The active index is swapped atomically so resolution stays lock-free on the handshake path. Watch
+A store is safe for concurrent use. Watch
 checks the directory periodically, once a minute by default, and reloads it when the contents of
 the files changed, which picks up any kind of rotation: a rewritten file, a new file renamed over
 an old one, or a swap of a directory the files link through, as a Kubernetes Secret volume does.
@@ -256,7 +256,7 @@ func (cs *CertStore) Load(ctx context.Context) {
 	cs.reload(ctx, true, false)
 }
 
-// ReloadIfChanged rebuilds and atomically swaps the index when the contents of the source files have
+// ReloadIfChanged reloads the certificates when the contents of their files have
 // changed since the last load, logging an info record when it does. It returns true if a reload occurred.
 func (cs *CertStore) ReloadIfChanged(ctx context.Context) bool {
 	return cs.reload(ctx, false, false).published

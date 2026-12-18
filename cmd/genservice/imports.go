@@ -162,7 +162,8 @@ func checkTimeImports(file *fileImports) error {
 	return nil
 }
 
-// checkDefineImport rejects an alias on the define package, whose declarations genservice recognizes by the name define.
+// checkDefineImport rejects an alias on the define package, whose declarations genservice recognizes by the name
+// define.
 func checkDefineImport(file *fileImports) error {
 	for _, s := range file.specs {
 		if s.path == impDefine && s.alias != "" && s.alias != "define" && s.alias != "_" {

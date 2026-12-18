@@ -49,7 +49,8 @@ func requestTransferKey(r *http.Request, activation uint64) transferKey {
 }
 
 // admitFirstFragment creates the reassembly entry for a multi-fragment request that arrives on an activation of a
-// subscription, carrying the lifetime deadline. It returns false if an entry for the key already exists (a duplicate first fragment).
+// subscription, carrying the lifetime deadline. It returns false if an entry for the key already exists (a duplicate
+// first fragment).
 func (c *Connector) admitFirstFragment(r *http.Request, s *sub.Subscription, activation uint64) (admitted bool) {
 	key := requestTransferKey(r, activation)
 	d := httpx.NewDefragRequest()

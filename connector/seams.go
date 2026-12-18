@@ -28,7 +28,8 @@ func faultDropAck(subName string) string {
 }
 
 // faultDropResponse names the fault that makes handleRequest skip sending the response for one
-// subscription, leaving the caller to wait out its full time budget (408).
+// subscription, leaving the caller to wait out its full time budget (408), or to fail with a 503 once the heartbeats
+// stop, if it asked for them.
 func faultDropResponse(subName string) string {
 	return "dropResponse:" + subName
 }

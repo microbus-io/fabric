@@ -317,7 +317,8 @@ func (svc *Service) redactErrors() bool {
 }
 
 // errorContent wraps an error in MCP's content-block shape with `isError: true`. The message is prefixed with the HTTP
-// status code, so the model can distinguish retryable failures (5XX) from permanent ones (4XX) without parsing structure.
+// status code, so the model can distinguish retryable failures (5XX) from permanent ones (4XX) without parsing
+// structure.
 func (svc *Service) errorContent(err error) map[string]any {
 	code, message := utils.ToolError(err, svc.redactErrors())
 	msg := fmt.Sprintf("[%d] %s", code, message)

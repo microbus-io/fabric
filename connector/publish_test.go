@@ -3437,9 +3437,9 @@ func TestConnector_UnicastCancelled(t *testing.T) {
 	assert.Equal("ack_timeout", errors.FaultCode(<-done))
 }
 
-// TestConnector_OutstandingResponders checks that a multicast that is cancelled or times out ends with an error for each
-// responder that acked and did not respond, after the responses that arrived.
-// awaitVisits waits until the connector reached the checkpoint n times in all, for up to 8 seconds.
+// TestConnector_OutstandingResponders checks that a multicast that is cancelled or times out ends with an error for
+// each responder that acked and did not respond, after the responses that arrived. awaitVisits waits until the
+// connector reached the checkpoint n times in all, for up to 8 seconds.
 func awaitVisits(con *Connector, checkpoint string, n int) bool {
 	timeout := time.After(8 * time.Second)
 	for {
@@ -3456,8 +3456,8 @@ func awaitVisits(con *Connector, checkpoint string, n int) bool {
 }
 
 // awaitSent waits until each of n requests reached checkpointAwaitingResponses, counting from awaiting visits, or
-// returned without it, as a request does whose time budget runs out while it is prepared, under a heavy load. It returns
-// the results of those that returned, which it takes from results, and fails if none reached the checkpoint.
+// returned without it, as a request does whose time budget runs out while it is prepared, under a heavy load. It
+// returns the results of those that returned, which it takes from results, and fails if none reached the checkpoint.
 func awaitSent[T any](con *Connector, awaiting int, n int, results chan T) (returned []T, ok bool) {
 	timeout := time.After(8 * time.Second)
 	for {
@@ -3752,9 +3752,9 @@ func TestConnector_CancellationBeforeTimeout(t *testing.T) {
 	}
 }
 
-// TestConnector_TimersInDeadlineOrder checks that a multicast that is cancelled, and whose deadlines have both passed by
-// the time it reads its timer, ends as the first of the two decides: cancelled if the ack window closed first, and timed
-// out if the time budget ran out first.
+// TestConnector_TimersInDeadlineOrder checks that a multicast that is cancelled, and whose deadlines have both passed
+// by the time it reads its timer, ends as the first of the two decides: cancelled if the ack window closed first, and
+// timed out if the time budget ran out first.
 func TestConnector_TimersInDeadlineOrder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -3875,8 +3875,8 @@ func TestConnector_TimersInDeadlineOrder(t *testing.T) {
 	})
 }
 
-// TestConnector_CancellationReadAfterTimer checks that a unicast that is cancelled, and whose time budget then runs out,
-// ends cancelled when it reads the timer before the cancellation.
+// TestConnector_CancellationReadAfterTimer checks that a unicast that is cancelled, and whose time budget then runs
+// out, ends cancelled when it reads the timer before the cancellation.
 func TestConnector_CancellationReadAfterTimer(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -3979,8 +3979,8 @@ func TestConnector_BudgetRunsOutBeforeSend(t *testing.T) {
 	assert.Equal(delivered, server.seams.Visits(checkpointBeforeRequestCounted("Handle"))) // Not sent
 }
 
-// TestConnector_FragmentedRequestBudget checks that the handler of a request that arrives in fragments gets what remains
-// of the budget when the last fragment arrives, counted from the first, not the budget again.
+// TestConnector_FragmentedRequestBudget checks that the handler of a request that arrives in fragments gets what
+// remains of the budget when the last fragment arrives, counted from the first, not the budget again.
 func TestConnector_FragmentedRequestBudget(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -4096,8 +4096,9 @@ func TestConnector_AckAfterBodyReleased(t *testing.T) {
 	assert.True(time.Since(t0) < 2*time.Second, "the multicast took %v", time.Since(t0))
 }
 
-// TestConnector_FragmentsCancelled checks that a caller that is cancelled before it reads the ack of a responder does not
-// send it the rest of the body, so the handler never runs, and that one cancelled after it does sends the body whole.
+// TestConnector_FragmentsCancelled checks that a caller that is cancelled before it reads the ack of a responder does
+// not send it the rest of the body, so the handler never runs, and that one cancelled after it does sends the body
+// whole.
 func TestConnector_FragmentsCancelled(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -4192,8 +4193,8 @@ func TestConnector_FragmentsCancelled(t *testing.T) {
 	assert.Equal(int32(2), calls.Load())
 }
 
-// TestConnector_TimedOutFragments checks that a caller whose time budget runs out before it reads the ack of a responder
-// does not send it the rest of the body, so the handler never runs.
+// TestConnector_TimedOutFragments checks that a caller whose time budget runs out before it reads the ack of a
+// responder does not send it the rest of the body, so the handler never runs.
 func TestConnector_TimedOutFragments(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -4306,8 +4307,8 @@ func TestConnector_LeftLoopLearnsResponders(t *testing.T) {
 	assert.Len(responders, 2)
 }
 
-// TestConnector_AnsweredUnicastSendsTheWholeBody checks that every replica that acked a unicast gets the whole body, though
-// the context of the caller is cancelled once the first of them responded.
+// TestConnector_AnsweredUnicastSendsTheWholeBody checks that every replica that acked a unicast gets the whole body,
+// though the context of the caller is cancelled once the first of them responded.
 func TestConnector_AnsweredUnicastSendsTheWholeBody(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -4324,8 +4325,8 @@ func TestConnector_AnsweredUnicastSendsTheWholeBody(t *testing.T) {
 	client.maxFragmentSize = 1024
 	const fragments = 64
 
-	// Two replicas that ack, of which the first responds before it received the body. Neither is a real microservice, so that
-	// the order is certain
+	// Two replicas that ack, of which the first responds before it received the body. Neither is a real microservice, so
+	// that the order is certain
 	received := make(chan string, 2*fragments)
 	cancelled := make(chan struct{})
 	for _, id := range []string{"id-first", "id-second"} {
@@ -4375,8 +4376,8 @@ func TestConnector_AnsweredUnicastSendsTheWholeBody(t *testing.T) {
 	}
 }
 
-// TestConnector_FiredEventInGo checks that an event fired in a goroutine launched with Go is delivered whole, though the
-// context of the handler that launched it ends right after.
+// TestConnector_FiredEventInGo checks that an event fired in a goroutine launched with Go is delivered whole, though
+// the context of the handler that launched it ends right after.
 func TestConnector_FiredEventInGo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

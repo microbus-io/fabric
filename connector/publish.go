@@ -56,7 +56,9 @@ func (c *Connector) POST(ctx context.Context, url string, body any) (*http.Respo
 }
 
 // Request makes an HTTP request then awaits and returns a single response synchronously.
-// If no response is received, an ack timeout (404) error is returned.
+// If no microservice acknowledges the request, it returns a 404 error with the fault code ack_timeout. If one does but
+// its response does not arrive, it returns a 408 marked time_budget when the time budget runs out, or a 503 marked
+// severed when the responder goes silent.
 // If ctx is cancelled, Request returns an error that wraps [context.Canceled]: at once if it was cancelled before the
 // call, which then sends nothing, and otherwise once a responder acknowledged the request, or the ack timeout error if
 // none did. The responder is not told, and may still complete the request. If one acknowledged the request before it
@@ -78,7 +80,8 @@ func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.R
 // [context.Canceled]. If the request times out, or ctx is cancelled after it is sent, the iteration ends with an error
 // for each responder that acknowledged the request and did not respond yet, which comes with an http.Response whose
 // frame identifies it. The error of a cancellation wraps [context.Canceled]. The responders are not told, and may still
-// complete the request.
+// complete the request. A responder that goes silent yields such an error on its own, a 503 marked severed, while the
+// others are still awaited.
 // With pub.Unicast(), Publish performs a unicast. It blocks until the response arrives, as [Connector.Request] does,
 // also if the response is not iterated.
 func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq[*pub.Response] {

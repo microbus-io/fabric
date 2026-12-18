@@ -72,16 +72,13 @@ Tool names are made unique during resolution: the operation name followed by an 
 the method and canonical URL (the document's path key without the leading slash), e.g. `Arithmetic_770e749299d7`.
 Feature names are unique only within a microservice, so this lets callers concatenate URLs across multiple `*api`
 packages without collision, and a tool's name never depends on which other URLs share the call. Hashing the canonical
-URL also gives an endpoint the same name however the caller spelled its URL, and the same name the MCP portal gives it.
-The operation name is trimmed to 24 characters (`utils.ToolName`), so a name is at most 37 characters: provider APIs
-accept at most 64 characters of letters, digits, `_` and `-`, and the same names reach MCP clients that prefix them,
-which leaves 27 characters for the prefix (see the MCP portal's notes). Gemini also requires
-a leading letter, which the operation name supplies since subscription names are upper-case identifiers. The tool's
+URL also gives an endpoint the same name however the caller spelled its URL, and the same name the MCP portal gives it,
+whose notes explain the length of the name and of the hash. The tool's
 description is the operation's description, the endpoint's godoc. A URL repeated in the list resolves to the same name
 and is included once. Two different operations under one name fail the call with an error that names both, for the
 same reason resolution is strict elsewhere: the LLM would otherwise get a shorter tool list than the caller asked for.
-Only a collision of the 48-bit hash between operations whose names trim to the same prefix can cause it, about
-n^2/2^49 among n such operations, so the check guards against silence rather than against a likely event.
+The check guards against silence rather than against a likely event: among n operations whose names trim to the same
+prefix, the odds of a collision of the 48-bit hash are about n^2/2^49.
 
 The internal `ChatLoop` workflow and `InitChat`/`ExecuteTool` tasks carry already-resolved `[]llmapi.Tool` between steps via flow state - only the caller-facing `Chat` shape is `[]string`. `ExecuteTool` branches on `Tool.Type == FeatureWorkflow` to dispatch workflow tools as dynamic subgraphs; all other types go through a direct bus call.
 
@@ -108,7 +105,7 @@ It is emitted at the two places a tool actually resolves, so the live `Chat` Go 
 - **Direct bus tools** (`executeTool` in `tools.go`) - used by the live `Chat` loop for every tool and by the `ExecuteTool` task for non-workflow tools. `executeTool` folds transport errors and `>=400` responses into the tool-result JSON (returning a nil Go error so one bad tool doesn't fail the whole chat), so the outcome can only be read *inside* `executeTool`; a deferred increment flips to `error` on any of those failure branches. The `tool not found` early return is not counted (it has no URL to attribute).
 - **Workflow tools** (the `ExecuteTool` task's subgraph branch) - counted on resolution, never on the park. `flow.Subgraph` yields (parks) on the first call and re-enters on the child's terminal state; the increment fires on re-entry (`ok`) or on a subgraph error (`error`), so a parked-but-not-yet-finished tool is not counted until it actually settles.
 
-This is the LLM service's tool-use signal; it is distinct from the engine's `dwarf_steps_executed_total` (which does not tell a tool call from any other step) and the connector's generic `microbus_client_*` downstream metrics.
+This is the tool-use signal; it is distinct from the engine's `dwarf_steps_executed_total` (which does not tell a tool call from any other step) and the connector's generic `microbus_client_*` downstream metrics.
 
 ### A failed tool is described to the LLM without internal details
 
@@ -140,8 +137,8 @@ round's fan-in does not add to this round's results), calls the provider, and wr
 `items`. A write replaces its field, so `CallLLM` must return the history along with the new turn. The engine stores
 only the items that the write added, not the full list at every step. The rate-limit retry path in `CallLLM` returns
 `items` as they were, since a nil would delete the conversation, and leaves `toolResults` in place to be re-folded on
-re-dispatch. No branch writes `items`. Its append reducer is there for `Continue`: a `Continue` of a completed `ChatLoop`
-flow adds the `items` it is given to the conversation.
+re-dispatch. No branch writes `items`. Its append reducer is there for `Continue`: a `Continue` of a completed
+`ChatLoop` flow adds the `items` it is given to the conversation.
 
 `FirstLLM` and `NextLLM` are two graph positions sharing one task URL (`CallLLM`). `FirstLLM` is the initial sequential call after `InitChat`; `NextLLM` is the fan-in nexus that closes each per-round tool cohort. The split is forced by the lineage validator: a fan-in target requires a stack frame to pop, so the initial entry (which has no frame) cannot also be the fan-in. Both nodes dispatch to the same task; the foreman runs `CallLLM` once at each visit. See `exampleservices/creditflow` for the same pattern (the `ReviewJoin` / `ReviewCredit` split).
 
@@ -214,8 +211,8 @@ days on end stretches the wall time past the horizon.
 Do not bound the retry by the task's time budget: the budget says how long a call may run, not how long a provider may
 throttle, and a quota that resets daily, or the backlog after it, takes far longer than a 2-minute budget. Only a
 throttle that will pass carries `retryAfter`, since each provider classifies its own errors, so the long horizon does
-not hold a request that can never succeed. The waits are cheap: a step that wakes while its model is still blocked meets
-the provider's preemption gate below and makes no call.
+not hold a request that can never succeed. A wait makes no call to the provider: a step that wakes while its model is still blocked meets
+the provider's preemption gate below.
 
 **The caller of `Chat` owns its retry.** `Chat` is synchronous and does not retry. A patient workload that would rather
 finish late than fail wraps `Chat` in its own retry loop with whatever policy it likes. Two affordances make that cheap

@@ -26,7 +26,7 @@ Service implements the foreman.core microservice.
 
 The foreman orchestrates agentic workflow execution. It is a thin Microbus adapter over an embedded
 dwarf workflow engine: the engine owns all orchestration logic (scheduling, execution, fan-out/fan-in,
-transitions, retries, subgraphs), while this service translates bus endpoints to engine calls and injects
+transitions, retries, subgraphs), while this microservice translates bus endpoints to engine calls and injects
 bus-flavored implementations of the engine's Host interface.
 */
 type Service struct {
@@ -43,8 +43,8 @@ type Service struct {
 }
 
 // OnStartup is called when the microservice is started up. It builds the dwarf engine from the current
-// config, injects this service as the engine's Host plus the connector's observability providers, and
-// starts it against the shards that resolveShards returns.
+// config, injects this microservice as the engine's Host plus the connector's observability providers, and
+// starts it against the configured shards.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	// All of the setters below are construction-time (pre-Startup), so their error returns are always nil
 	// here; the real failure surfaces from Startup. The exception is SetShard, which validates the operator's
@@ -150,7 +150,9 @@ func (svc *Service) resolveOptions(ctx context.Context, opts *workflow.FlowOptio
 }
 
 /*
-Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
+Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
+start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
+as the caller's actor, or with no actor if the caller has none.
 */
 func (svc *Service) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) { // MARKER: Create
 	ro, err := svc.resolveOptions(ctx, opts)
@@ -183,14 +185,21 @@ func (svc *Service) Resume(ctx context.Context, flowKey string, resumeData any) 
 }
 
 /*
-Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.
+Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
+task already running finishes, and each step that would start after the call receives the cancellation on its onError
+transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
+it. A flow whose last step is running completes.
 */
 func (svc *Service) Cancel(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Cancel
 	return svc.engine.Cancel(ctx, flowKey, reason)
 }
 
 /*
-Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.
+Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
+there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
+be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
+history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
+baggage.
 */
 func (svc *Service) Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) { // MARKER: Fork
 	// A fork inherits the origin flow's scheduling and baggage (so it re-runs as the original actor); it
@@ -206,42 +215,51 @@ func (svc *Service) History(ctx context.Context, flowKey string) (steps []forema
 }
 
 /*
-Step returns the full detail of one execution step, including the state, changes and interrupt payload that History omits.
+Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
+omits.
 */
 func (svc *Service) Step(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error) { // MARKER: Step
 	return svc.engine.Step(ctx, stepKey)
 }
 
 /*
-ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this list at once for ListRecentlyClosed.
+ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
+required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
+list at once for ListRecentlyClosed.
 */
 func (svc *Service) ListOpen(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) { // MARKER: ListOpen
 	return svc.engine.ListOpen(ctx, query)
 }
 
 /*
-ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit, Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
+archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
+Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
 */
 func (svc *Service) ListClosed(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) { // MARKER: ListClosed
 	return svc.engine.ListClosed(ctx, query)
 }
 
 /*
-Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.
+Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
+terminated is removed once it closes.
 */
 func (svc *Service) Delete(ctx context.Context, flowKey string) (err error) { // MARKER: Delete
 	return svc.engine.Delete(ctx, flowKey)
 }
 
 /*
-Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first. Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done is true. Open flows are never touched.
+Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
+Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
+is true. Open flows are never touched.
 */
 func (svc *Service) Purge(ctx context.Context, query foremanapi.Query) (removed int, done bool, err error) { // MARKER: Purge
 	return svc.engine.Purge(ctx, query)
 }
 
 /*
-PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard, whatever the retention. A time after today is a 400.
+PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
+whatever the retention. A time after today is a 400.
 */
 func (svc *Service) PurgeBefore(ctx context.Context, before time.Time) (err error) { // MARKER: PurgeBefore
 	return svc.engine.PurgeBefore(ctx, before)
@@ -255,7 +273,8 @@ func (svc *Service) ShardInfo(ctx context.Context) (shards []foremanapi.ShardSum
 }
 
 /*
-Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.
+Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
+flow that is being terminated or cancelled has not stopped yet.
 */
 func (svc *Service) Await(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Await
 	return svc.engine.Await(ctx, flowKey)
@@ -283,7 +302,8 @@ func (svc *Service) Poll(ctx context.Context, flowKey string) (outcome *workflow
 }
 
 /*
-Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
+Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
+caller's actor, or with no actor if the caller has none.
 */
 func (svc *Service) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	ro, err := svc.resolveOptions(ctx, opts)
@@ -297,7 +317,11 @@ func (svc *Service) Run(ctx context.Context, workflowURL string, initialState an
 }
 
 /*
-Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with additional state folded in through the graph's reducers. The new flow inherits its policy (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead. Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A flow that is not completed is a 409.
+Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
+additional state folded in through the graph's reducers. The new flow inherits its policy
+(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
+Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
+flow that is not completed is a 409.
 */
 func (svc *Service) Continue(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) { // MARKER: Continue
 	return svc.engine.Continue(ctx, flowKey, additionalState)
@@ -348,21 +372,27 @@ body { font-family: sans-serif; margin: 2em; background: #fafafa; }
 }
 
 /*
-Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.
+Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
+onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
+the outcome reports Terminating. A terminated flow has no final state.
 */
 func (svc *Service) Terminate(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Terminate
 	return svc.engine.Terminate(ctx, flowKey, reason)
 }
 
 /*
-ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later, and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
+query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
+and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
 */
 func (svc *Service) ListRecentlyClosed(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error) { // MARKER: ListRecentlyClosed
 	return svc.engine.ListRecentlyClosed(ctx, query)
 }
 
 /*
-Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An unknown key is a 404.
+Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
+unknown key is a 404.
 */
 func (svc *Service) Summary(ctx context.Context, flowKey string) (summary *foremanapi.FlowSummary, err error) { // MARKER: Summary
 	return svc.engine.Summary(ctx, flowKey)

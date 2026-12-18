@@ -18,8 +18,8 @@ package main
 
 // Per-service AST scan. Cheaper than cmd/gencreds's scan because the
 // topology only needs to know:
-//   - which other services are dependencies (any client or subgraph of an *api import)
-//   - which services we hook events from (any NewHook call)
+//   - which other microservices are dependencies (any client or subgraph of an *api import)
+//   - which microservices we hook events from (any NewHook call)
 //   - whether the service touches SQL (database/sql, sequel, or dwarf engine imports)
 //   - whether the service runs a Python venv (pyvenv import)
 //   - whether the service uses HTTP egress + which external host(s)
@@ -189,8 +189,8 @@ type apiUsage struct {
 	hook   bool // hooks its events
 }
 
-// scanAPIUsage walks every non-test .go file in serviceDir for the calls that create a proxy of an *api package, such as
-// `<alias>.NewClient(...)`, and returns what the microservice uses each package for, by import path.
+// scanAPIUsage walks every non-test .go file in serviceDir for the calls that create a proxy of an *api package, such
+// as `<alias>.NewClient(...)`, and returns what the microservice uses each package for, by import path.
 func scanAPIUsage(serviceDir string) (map[string]apiUsage, error) {
 	usage := map[string]apiUsage{}
 	paths, err := pkgresolver.GoFiles(serviceDir)

@@ -911,10 +911,10 @@ func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // 
 	return nil
 }
 
-// bearerKeysFetchTimeout is the timeout of a fetch of the bearer token service's JWKS.
+// bearerKeysFetchTimeout is the timeout of a fetch of the JWKS of bearer.token.core.
 const bearerKeysFetchTimeout = 2 * time.Second
 
-// fetchBearerTokenKeys fetches the JWKS of the bearer token service at the given host. Its response is the complete
+// fetchBearerTokenKeys fetches the JWKS of bearer.token.core at the given host. Its response is the complete
 // key set of the replica that answers.
 func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string) (
 	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
@@ -968,7 +968,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 		return "", nil
 	}
 
-	// Look up the public key. An unknown key, or an absent bearer token service, leaves the request anonymous
+	// Look up the public key. An unknown key, or an absent bearer.token.core, leaves the request anonymous
 	key, err := svc.bearerKeys.Key(ctx, issuerHost, kid)
 	if errors.Is(err, keystore.ErrUnknownKey) || errors.StatusCode(err) == http.StatusNotFound {
 		return "", nil
@@ -992,7 +992,7 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 	// Mint an internal access token JWT with the validated claims
 	accessToken, err = accesstokenapi.NewClient(svc).Mint(ctx, map[string]any(verifiedClaims))
 	if errors.FaultCode(err) == "ack_timeout" {
-		// The access token service is not running, which says nothing of the URL that the client requested
+		// access.token.core is not running, which says nothing of the URL that the client requested
 		return "", errors.Trace(err, http.StatusBadGateway)
 	}
 	if err != nil {

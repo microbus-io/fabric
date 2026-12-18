@@ -115,8 +115,8 @@ func TestParseServiceRejectsConnectorConfigNames(t *testing.T) {
 	assert.NoError(err)
 }
 
-// TestParseServiceRejectsOtherDeclarationForms pins that a feature declared in a form that genservice does not read fails
-// the generation, rather than go missing from it.
+// TestParseServiceRejectsOtherDeclarationForms pins that a feature declared in a form that genservice does not read
+// fails the generation, rather than go missing from it.
 func TestParseServiceRejectsOtherDeclarationForms(t *testing.T) {
 	assert := testarossa.For(t)
 	tick := "define.Ticker{Name: \"Tick\", Interval: \"1m\"}"
@@ -668,8 +668,8 @@ func TestParseServiceRejectsUnusableFieldNames(t *testing.T) {
 	assert.NoError(err, "a parameter may be named after a predeclared function")
 }
 
-// TestParseServiceRejectsTaggedMagicFields pins that a magic HTTP field of a function or an event is tagged json:"-", so
-// that it is not also sent among the other arguments. The same name elsewhere is a field like any other.
+// TestParseServiceRejectsTaggedMagicFields pins that a magic HTTP field of a function or an event is tagged json:"-",
+// so that it is not also sent among the other arguments. The same name elsewhere is a field like any other.
 func TestParseServiceRejectsTaggedMagicFields(t *testing.T) {
 	assert := testarossa.For(t)
 	parse := func(kind, in, out string) error {
@@ -702,8 +702,8 @@ func TestParseServiceRejectsTaggedMagicFields(t *testing.T) {
 	assert.NoError(parse("Task", "", "\tHTTPStatusCode int `json:\"httpStatusCode\"`\n"))
 }
 
-// TestParseServiceRejectsBodyOfBodilessMethod pins that a function takes an HTTPRequestBody only with a method that has a
-// body, since the generated client would drop it.
+// TestParseServiceRejectsBodyOfBodilessMethod pins that a function takes an HTTPRequestBody only with a method that has
+// a body, since the generated client would drop it.
 func TestParseServiceRejectsBodyOfBodilessMethod(t *testing.T) {
 	assert := testarossa.For(t)
 	for method, ok := range map[string]bool{
@@ -776,8 +776,8 @@ func TestParseServiceRejectsCommentEndInGodoc(t *testing.T) {
 	}
 }
 
-// TestParseServiceFieldTypes pins the types of In and Out fields that generated code can write, and how it writes them in
-// the service package.
+// TestParseServiceFieldTypes pins the types of In and Out fields that generated code can write, and how it writes them
+// in the service package.
 func TestParseServiceFieldTypes(t *testing.T) {
 	assert := testarossa.For(t)
 	for _, tc := range []struct{ typ, want string }{

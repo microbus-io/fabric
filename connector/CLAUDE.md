@@ -109,7 +109,8 @@ budget, so time spent on one microservice's forgotten subscription is lost to ev
 left open is caught the same way.
 
 Manual subscriptions behave the same in every deployment, `TESTING` included, so that a test runs the lifecycle that
-is deployed and can catch a bug in the code that activates them. The generated `Mock` activates its manual subscriptions as it starts, since it has no resource to wait for.
+is deployed and can catch a bug in the code that activates them. The generated `Mock` activates its manual
+subscriptions as it starts, since it has no resource to wait for.
 
 ### Distributed caches are the microservice's
 
@@ -1032,10 +1033,10 @@ An error a handler returns forces its trace only with a 5xx or a `408` status. M
 a `404` from a lookup, a `401` or `403`, a `400` from validating what a user sent. A client can set them off at will on
 any public endpoint, and each forced trace costs a broadcast to every microservice. A `408` is a time budget that ran
 out, which a client cannot set, since the HTTP ingress strips the `Microbus-` headers, and its trace shows where the
-time went. The ack timeout, a `404`, does not force the trace either. A handler that builds a downstream URL from what
-the client sent lets the client set off ack timeouts at will, and the trace holds nothing of the responder that did not
-answer. A handler that counts a missing dependency as a failure returns a 5xx, as `refreshConfig` turns an ack timeout
-from the configurator into a `503`, and the trace is forced.
+time went. An ack timeout that a handler returns forces the trace too, since the handler's reply is a `502` (see "Fault
+codes mark the errors that callers decide on"): the endpoint exists, so a dependency that does not answer is a bug to
+report. Do not exempt a handler that builds a downstream URL from what the client sent. One that returns the ack timeout
+without handling it has a bug too, even though a client can then set it off at will.
 
 The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx or a `408`
 is logged as an error, a `404` as info and any other 4xx as a warning, as the HTTP ingress's `Logger` middleware grades
@@ -1305,8 +1306,8 @@ passed validation, and from then on it hears every refresh.
 ### Actor keys come from the key store
 
 `verifyToken` resolves an actor token's `kid` to a public key through `actorKeys`, an `internal/keystore` store,
-which caches each issuer's keys until their max age and fetches them one at a time, at most once a second; the
-store's `CLAUDE.md` explains its rules. Only an EdDSA token with a `kid` from a pinned issuer reaches the store: the
+which caches each issuer's keys until their max age and fetches them one at a time, at most once a second, under the
+rules in `internal/keystore/CLAUDE.md`. Only an EdDSA token with a `kid` from a pinned issuer reaches the store: the
 parser rejects other algorithms before the key callback runs, and the callback rejects a missing `kid` and an unpinned
 issuer before the lookup. Since a present actor token is verified even under empty `requiredClaims` (see "Actor tokens
 are verified whenever present"), any mesh peer can present a token with a made-up kid, and the store's one-a-second

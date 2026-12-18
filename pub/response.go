@@ -21,9 +21,9 @@ import (
 )
 
 // Response is a union of an http.Response and an error.
-// An error that a responder returned comes with the http.Response it was decoded from, and the error of a responder that
-// acknowledged the request but did not respond to it in time, with that of the acknowledgement. The frame of either
-// identifies the responder, such as by frame.Of(res).FromHost().
+// An error that a responder returned comes with the http.Response it was decoded from, and the error of a responder
+// that acknowledged the request but did not respond to it in time, with that of the acknowledgement. The frame of
+// either identifies the responder, such as by frame.Of(res).FromHost().
 type Response struct {
 	res *http.Response
 	err error
@@ -35,8 +35,8 @@ func (r *Response) Get() (*http.Response, error) {
 	return r.res, r.err
 }
 
-// NewErrorResponse creates a new response containing an error, and an http.Response whose frame identifies the responder
-// that the error is of, or nil if it is not that of a responder.
+// NewErrorResponse creates a new response containing an error, and an http.Response whose frame identifies the
+// responder that the error is of, or nil if it is not that of a responder.
 func NewErrorResponse(res *http.Response, err error) *Response {
 	return &Response{res: res, err: err}
 }

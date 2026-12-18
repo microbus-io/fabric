@@ -163,7 +163,7 @@ A subscription can be registered with the `sub.Manual()` option, in which case t
 
 Useful when a handler depends on a heavy resource (Python venv, database connection, ML model load) that isn't ready by the end of `OnStartup`, or that may need to be rebuilt mid-lifecycle (e.g. on a `410 Gone` from an upstream allocator). The microservice goes live on the bus immediately for control-plane reachability while the manual handler stays off-bus until the resource is provisioned. Unicast callers' load balancing routes around the cold replica until the sub activates.
 
-Activation is valid while the connector is `startingUp` or `startedUp`, and refused once shutdown begins, so that a late callback of a resource cannot put a subscription back on the bus. Deactivation is valid through `OnShutdown` too, which is where a microservice takes its manual subscriptions off before it releases what they use.
+Activation is valid from `OnStartup` until shutdown begins, and refused from then on, so that a late callback of a resource cannot put a subscription back on the bus. Deactivation is valid through `OnShutdown` too, which is where a microservice takes its manual subscriptions off before it releases what they use.
 
 To act on a group of related subscriptions, tag them at registration with `sub.Tag("name")` (multiple tags allowed) and iterate `svc.Subscriptions()` to filter by tag, type, or any other field on `connector.SubscriptionInfo`. `svc.ActivateSubscription(names...)` is idempotent, and activating the group in one call waits once for all of it.
 

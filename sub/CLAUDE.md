@@ -102,8 +102,7 @@ distributed cache, an ML model load, a database pool, anything not ready by the 
 be rebuilt mid-lifecycle (e.g. on a `410 Gone` from an upstream allocator).
 
 Pair with `Tag(...)` to group related subscriptions and operate on them as a set by iterating
-`Connector.Subscriptions()`. See `connector/CLAUDE.md` for the precise lifecycle window in which activation/deactivation
-is valid.
+`Connector.Subscriptions()`.
 
 ### `RequiredClaims` is parsed at Subscribe-time, evaluated per-request
 
@@ -160,8 +159,7 @@ waiting its own configured timeout. The value protects the endpoint that declare
 
 This is acceptable rather than a gap because in the normal case the handler observes `ctx.Done()` and returns
 promptly, so the upstream sees the error well inside its own budget - propagation is achieved through the fast
-return, not through the caller knowing the number. The only residual long wait is a callee that never responds
-at all (a crashed or wedged replica), which is bounded by the caller's own timeout exactly as it was before
-this option existed. The connector applies the clamp in `handleRequest` (after the caller-budget and
-`maxTimeBudget` clamps, before the `networkRoundtrip` floor check); the foreman's per-dispatch ceiling and the
+return, not through the caller knowing the number. A callee that goes away is noticed by its missing
+heartbeats, or by the caller's own timeout where none are sent. The connector applies the clamp in `handleRequest` (after the caller-budget and
+`maxTimeBudget` clamps, before the `timeBudgetMargin` check); the foreman's per-dispatch ceiling and the
 matching crash-recovery-latency trade-off are documented in `coreservices/foreman/CLAUDE.md`.

@@ -298,8 +298,8 @@ func (svc *Service) recordRefusal(ctx context.Context, reason string, err error)
 	_ = svc.IncrementRefusedEmails(ctx, 1, reason)
 }
 
-// malformedCause names what the parser could not parse, such as a header, from a fixed set of names that hold nothing of
-// the message.
+// malformedCause names what the parser could not parse, such as a header, from a fixed set of names that hold nothing
+// of the message.
 func malformedCause(err error) string {
 	text := err.Error()
 	for _, known := range []struct{ phrase, cause string }{

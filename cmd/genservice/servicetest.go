@@ -39,7 +39,7 @@ type scaffoldView struct {
 	Kind     string    // the feature's kind, such as "Function"
 	FuncName string    // full test function name, e.g. TestMyService_MyFunction; also the coverage key
 	Marker   string    // the feature name, emitted as the // MARKER comment for feature-code navigation
-	APIPkg   string    // this service's api package alias, e.g. myserviceapi
+	APIPkg   string    // this microservice's api package alias, e.g. myserviceapi
 	SrcPkg   string    // inbound only: the source event's api package alias
 	Claims   string    // the claims that the feature requires, as they can be written in a block comment
 	WebShape string    // web only: the shape of the client's method, as webShape returns it
@@ -205,10 +205,10 @@ func createGoFile(pkg string, needed importSet, decls []byte) ([]byte, error) {
 }
 
 // appendGoDecls appends the rendered scaffolds to an existing service_test.go and adds any imports they
-// reference that the file does not already bind, by name and path. The added imports go into the existing import block; the
-// final gofmt sorts them into their group without disturbing the file's other imports or hand-written
-// code. gofmt operates on source text (not an AST reprint), so comments are preserved. Shared by the
-// service_test.go and service.go emitters.
+// reference that the file does not already bind, by name and path. The added imports go into the existing import block;
+// the final gofmt sorts them into their group without disturbing the file's other imports or hand-written code. gofmt
+// operates on source text (not an AST reprint), so comments are preserved. Shared by the service_test.go and service.go
+// emitters.
 func appendGoDecls(orig []byte, needed importSet, decls []byte) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", orig, parser.ParseComments)

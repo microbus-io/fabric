@@ -53,7 +53,7 @@ type Function struct {
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
-	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty keeps the caller's budget
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
 	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
@@ -71,7 +71,7 @@ type Web struct {
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
-	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty keeps the caller's budget
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
 	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
@@ -87,7 +87,7 @@ type Task struct {
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
-	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty keeps the caller's budget
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
 	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
@@ -105,7 +105,7 @@ type Workflow struct {
 	Method         string   // GET, POST, ..., or ANY
 	Route          string   // e.g. ":443/my-func" or "//host/path"
 	RequiredClaims string   // boolean expression over JWT claims; empty means open
-	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	TimeBudget     string   // per-endpoint max duration, e.g. "5s"; empty keeps the caller's budget
 	LoadBalancing  string   // "" (default), define.None, or a custom queue name
 	Manual         bool     // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string // sub.Tag labels for grouping subscriptions (e.g. "python")
@@ -137,7 +137,7 @@ type InboundEvent struct {
 	Name           string        // the name of the var that declares the feature, e.g. "MyFeature"
 	Source         OutboundEvent // the source microservice's OutboundEvent var
 	RequiredClaims string        // boolean expression over JWT claims; empty means open
-	TimeBudget     string        // per-endpoint max duration, e.g. "5s"; empty means the framework default
+	TimeBudget     string        // per-endpoint max duration, e.g. "5s"; empty keeps the caller's budget
 	LoadBalancing  string        // "" (default), define.None, or a custom queue name
 	Manual         bool          // registered via sub.Manual(); brought online later with svc.ActivateSubscription
 	Tags           []string      // sub.Tag labels for grouping subscriptions (e.g. "python")

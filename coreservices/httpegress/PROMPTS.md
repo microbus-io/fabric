@@ -38,4 +38,4 @@ The client wraps the transport's dialer to track every connection it dials. Each
 
 ### Usage Pattern
 
-Callers use the generated `httpegressapi.NewClient(svc).Do(ctx, req)` helper, which serializes the `*http.Request` into wire format and posts it to `:444/make-request`. The client refuses with a 400 a request whose `Host` is not that of its URL, and sends the user and password of the URL as basic authentication, unless the request sets `Authorization`. Only use this service for outbound internet requests - Microbus-internal calls should use the bus directly.
+Callers use the generated `httpegressapi.NewClient(svc).Do(ctx, req)` helper, which serializes the `*http.Request` into wire format and posts it to `:444/make-request`. The client refuses with a 400 a request whose `Host` is not that of its URL, and sends the user and password of the URL as basic authentication, unless the request sets `Authorization`. Only use this microservice for outbound internet requests - Microbus-internal calls should use the bus directly.

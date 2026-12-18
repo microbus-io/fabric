@@ -27,11 +27,10 @@ All but one of the strict rules exist to keep the wire format unambiguous:
 `ValidateHostname` is intentionally narrow. It does not have variants for "loose" or "route" hostnames, and `httpx`
 exposes no other hostname helpers - the package owns the *what* of a valid Microbus identity and nothing more.
 Higher-level packages (notably `sub` for subscription route hostnames) sometimes need to accept a slightly looser shape;
-they handle that with their own preprocessing on top of this validator. See `sub/CLAUDE.md` for how subscription routes
-wrap a translation step around the strict check.
+they handle that with their own preprocessing on top of this validator.
 
-The HTTP ingress proxy, by contrast, does not validate the internal hostname in the path of an external URL - it
-lowercases it and lets `Publish` fail naturally when an unrecognized hostname produces no responders. The external
+The HTTP ingress applies a looser check of its own to the internal hostname in the path of an external URL, which admits
+underscores (`coreservices/httpingress/CLAUDE.md`). The external
 `Host` is another matter, which the ingress checks against its `AllowedHosts` config.
 
 ### Three magic field names drive reflection-based payload routing
@@ -93,8 +92,8 @@ the other and cannot be rewound, and a request without a body may carry `http.No
 The bytes behind `Bytes()` are shared, and read-only by contract. The short-circuit transport hands a single
 in-process recipient the sender's own `*http.Request`, so its `BodyReader` wraps the caller's bytes, which
 `pub.Body` takes without copying. When several in-process handlers match, the request is serialized once and every
-recipient's `BodyReader` wraps the same buffer. Sharing is what makes in-process delivery cheap, so the bytes are not
-copied per recipient. Instead, framework code reads them and never writes them, and the usual ways of reading a body
+recipient's `BodyReader` wraps the same buffer. Sharing spares in-process delivery a copy of the body per
+recipient. Framework code reads them and never writes them, and the usual ways of reading a body
 (`io.ReadAll`, `ReadInputPayload`, a JSON decoder) copy whatever they keep. `Copy` is the one exception, adopting a
 response's bytes under an explicit ownership transfer. `TestConnector_FanOutSharesBodyBytes` decodes one fanned-out
 request in two recipients under `-race`, which flags a write in place anywhere on the receive path.
@@ -427,8 +426,8 @@ This is what allows the connector's NATS subscriber to call `Add` from its recei
 declared fragment count (`connector/CLAUDE.md`, "Fragment reassembly"). The count is pinned from the first fragment
 seen: a later fragment declaring a different `max`, an index outside `1..max`, or a duplicate index is rejected instead
 of silently rewriting the declared size or double-counting `arrived` (which would let completion fire with fragments
-genuinely missing). `DefragResponse.Add` enforces the same. A rejection is the connector's cue to tombstone the whole
-transfer.
+genuinely missing). `DefragResponse.Add` enforces the same. On a rejection, the connector drops the whole
+transfer and fails it with the error.
 
 ### `SetRequestBody` sets `GetBody`
 

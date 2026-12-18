@@ -48,8 +48,8 @@ var (
 const maxRetryAfter = 24 * time.Hour
 
 // litellmRetryAfter derives the wait to observe after a LiteLLM 429, at most 24 hours. It prefers an explicit
-// retry-after-ms, then Retry-After (seconds, or an HTTP date), then the same two as LiteLLM forwards them from upstream,
-// then the OpenAI-style reset durations, and finally a 60s default so a throttle is always retryable.
+// retry-after-ms, then Retry-After (seconds, or an HTTP date), then the same two as LiteLLM forwards them from
+// upstream, then the OpenAI-style reset durations, and finally a 60s default so a throttle is always retryable.
 func litellmRetryAfter(h http.Header) string {
 	for _, prefix := range []string{"", "llm_provider-"} {
 		wait, ok := retryAfterMillis(h.Get(prefix + "retry-after-ms"))

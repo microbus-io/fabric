@@ -18,7 +18,7 @@ package main
 
 // Source-driven AST scan: walks a service's directory and produces an
 // aclInput populated entirely from code (no manifest reads). Detects
-// every call pattern that produces a NATS PUB or SUB rule:
+// every call pattern that produces a NATS `PUB` or `SUB` rule:
 //
 //   - Typed-client method calls (`pkgapi.NewClient(svc).Method(...)`),
 //     including ForHost variants. A client that is not called in the
@@ -130,7 +130,7 @@ func scanService(serviceDir, fromDir string, resolver *pkgresolver.Resolver) (ac
 	}
 
 	// Inbound events: each Hook call resolves to an *api package + event
-	// Def name. A hook on the service's own event resolves like any other.
+	// Def name. A hook on the microservice's own event resolves like any other.
 	for _, h := range hookCalls {
 		api, err := loadAPIPackage(h.importPath, fromDir, resolver)
 		if err != nil {
@@ -333,8 +333,8 @@ func relPath(dir string, path string) string {
 
 // scanOwnRoutes walks the microservice's code and returns the (Method, Route) of every
 // svc.Subscribe(...) call: those of intermediate.go, and those written by hand. It returns a warning for each whose
-// route may be on another hostname, or on the trust root port, but is out of sight. Such a route is granted nothing more
-// than every microservice has, since a broad grant would let the microservice receive the requests of any other.
+// route may be on another hostname, or on the trust root port, but is out of sight. Such a route is granted nothing
+// more than every microservice has, since a broad grant would let the microservice receive the requests of any other.
 func scanOwnRoutes(dir string, ownDefs map[string]def, ownAPIName string) (own []aclOwnRoute, warnings []string, err error) {
 	paths, err := sourceFiles(dir)
 	if err != nil {
@@ -441,8 +441,8 @@ func optionName(arg ast.Expr, pkgAlias string) string {
 	return sel.Sel.Name
 }
 
-// isOwnHostPrefix reports whether a route that starts with the literal prefix is on the microservice's own hostname, and
-// not on the trust root port, whatever follows.
+// isOwnHostPrefix reports whether a route that starts with the literal prefix is on the microservice's own hostname,
+// and not on the trust root port, whatever follows.
 func isOwnHostPrefix(prefix string) bool {
 	if strings.HasPrefix(prefix, ":") {
 		port, _, ok := strings.Cut(prefix[1:], "/")
@@ -452,8 +452,8 @@ func isOwnHostPrefix(prefix string) bool {
 }
 
 // resolveOwnString resolves a string literal, or an expression like `xxxapi.MyEndpoint.Method` to the field of the
-// feature's Def literal in ownDefs. If the expression is of another form, inSight is false, and the value is the literal
-// that a concatenation starts with, if any.
+// feature's Def literal in ownDefs. If the expression is of another form, inSight is false, and the value is the
+// literal that a concatenation starts with, if any.
 func resolveOwnString(e ast.Expr, ownDefs map[string]def, ownAPIAlias string) (value string, inSight bool) {
 	switch x := e.(type) {
 	case *ast.BasicLit:

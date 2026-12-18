@@ -198,8 +198,8 @@ func TestDLRU_JoinWaitsForPeersToForgetACrashedMember(t *testing.T) {
 	assert.True(time.Since(start) < 3*time.Second, "the joiner ran out of repeats rather than reaching agreement")
 }
 
-// TestDLRU_PendingJoinerRefusesWrites pins gap 1 of the earlier design. A joiner accepts nothing until every member
-// has given up its keys, so an old owner that has not processed the announce yet stays the only replica that
+// TestDLRU_PendingJoinerRefusesWrites checks that a pending joiner refuses writes. A joiner accepts nothing until every
+// member has given up its keys, so an old owner that has not processed the announce yet stays the only replica that
 // accepts its key, and a write sent to the joiner meanwhile removes the old owner's copy.
 func TestDLRU_PendingJoinerRefusesWrites(t *testing.T) {
 	t.Parallel()
@@ -410,8 +410,8 @@ func TestDLRU_SurvivorKeepsItsKeys(t *testing.T) {
 	assert.Equal(owned, alphaCache.LocalCache().Len())
 }
 
-// TestDLRU_StaleGoodbyeIgnored checks that a goodbye delayed past the creation of a new cache under the same name on the
-// same connector, which names an earlier attempt, does not remove the cache that replaced it.
+// TestDLRU_StaleGoodbyeIgnored checks that a goodbye delayed past the creation of a new cache under the same name on
+// the same connector, which names an earlier attempt, does not remove the cache that replaced it.
 func TestDLRU_StaleGoodbyeIgnored(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

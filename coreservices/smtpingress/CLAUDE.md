@@ -139,7 +139,7 @@ chunk. That is accepted, as it can shorten only its own message.
 
 ### Certificates come from `httpx.CertStore`
 
-The store's `CLAUDE.md` in `httpx` explains its rules. It outlives the servers, and `OnShutdown` waits for its `Watch`
+The store outlives the servers, and `OnShutdown` waits for its `Watch`
 only as long as its context allows, as a scan of a stalled network filesystem does not observe the cancellation.
 
 A port offers `STARTTLS` only when `Ports` marks it `tls`, and then starts only if a client without SNI is served a

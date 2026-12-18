@@ -98,8 +98,8 @@ type issuerState struct {
 //
 // Each key is trusted until the max age after the request of the latest fetch that returned it, and for
 // [MaxTokenLifetime] more if the fetch was not complete. A lookup of a valid key returns at once, and starts a fetch if
-// the key is past its refresh point. A lookup with no valid key waits for a fetch, no longer than its context allows. At
-// most one fetch per issuer is in flight, and at most one starts per [MinFetchInterval].
+// the key is past its refresh point. A lookup with no valid key waits for a fetch, no longer than its context allows.
+// At most one fetch per issuer is in flight, and at most one starts per [MinFetchInterval].
 type Store struct {
 	fetch        Fetcher
 	launch       Launcher

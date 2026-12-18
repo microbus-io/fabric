@@ -32,8 +32,8 @@ import (
 )
 
 // knownMethods is the set of HTTP method tokens accepted on subscriptions: the standard
-// methods per RFC 9110 §9, other than CONNECT, plus the framework-specific "ANY" wildcard meaning "match any method".
-// Lookup expects the caller to have already uppercased the input.
+// methods per RFC 9110 section 9, other than CONNECT, plus the framework-specific "ANY" wildcard meaning "match any
+// method". Lookup expects the caller to have already uppercased the input.
 var knownMethods = map[string]bool{
 	http.MethodGet:     true,
 	http.MethodHead:    true,

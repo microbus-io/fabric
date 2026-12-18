@@ -94,10 +94,10 @@ straight through the connector's OTEL pipeline. (The Grafana dashboard at
 `setup/grafana/dashboards/workflow-overview.json` reads the `dwarf_*` names, and covers the engine's whole
 instrument set. The engine's instruments name no workflow and no task, whose values would be unbounded, so the panels
 by workflow and by task count the requests to those endpoints in the connector's own metric. The aggregation rules for
-the per-shard gauges are load-bearing rather than cosmetic: `dwarf_steps_pending` and `dwarf_steps_oldest_pending_age_seconds` are reported every 30 seconds by one leading
-replica per shard, so `dwarf_steps_pending` aggregates with `max` per shard and priority, then `sum` across shards,
-and the oldest-pending age and `dwarf_steps_dispatch_lag_seconds` aggregate with `max`. The per-replica gauges
-sum.)
+the per-shard gauges are load-bearing rather than cosmetic: `dwarf_steps_pending` and
+`dwarf_steps_oldest_pending_age_seconds` are reported every 30 seconds by one leading replica per shard, so
+`dwarf_steps_pending` aggregates with `max` per shard and priority, then `sum` across shards, and the oldest-pending age
+and `dwarf_steps_dispatch_lag_seconds` aggregate with `max`. The per-replica gauges sum.)
 
 **The foreman emits exactly one microbus metric of its own: `AckTimeouts`** (OTel name
 `microbus_foreman_timeout_requests`; the Prometheus exporter appends `_total`, so it queries as

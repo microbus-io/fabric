@@ -525,7 +525,7 @@ Pure computation can simply recompute its output.
 
 Each task step has an execution time budget enforced by the foreman as an HTTP call timeout. The foreman's `TimeBudget` config is the hard ceiling applied to every task dispatch: it defaults to `2m`, and its validation rejects anything outside `1s`-`15m`. A task endpoint declares its own, shorter budget on its subscription with the framework option `sub.TimeBudget(duration)`; the connector then shortens that task handler's context deadline to the smaller of the caller-provided budget and the declared one, so the task is cancelled at its declared bound. The budget is a property of the task endpoint, not of the workflow graph - the graph carries no timing.
 
-If a task exceeds its budget, the call to it ends with a `408`, which takes the task's `onError` transition or fails the step. If the foreman replica running a step crashes, another runs the step again, about two minutes later. A task that intrinsically needs more than 15 minutes to finish must not block the worker - instead, use one of the two patterns below to free the worker between work and completion.
+If a task exceeds its budget, the call to it ends with a `408`, which takes the task's `onError` transition or fails the step. If the foreman replica running a step crashes, another runs the step again, after about two minutes or once the step's time budget has passed, whichever is later. A task that intrinsically needs more than 15 minutes to finish must not block the worker - instead, use one of the two patterns below to free the worker between work and completion.
 
 ### Pattern 1: Interrupt and External Resume
 

@@ -1169,7 +1169,7 @@ func TestForemanIntegration_MintRedelivered(t *testing.T) {
 		return
 	}
 
-	// The token service comes up once a delivery failed to mint and the step waits to be sent again
+	// access.token.core comes up once a delivery failed to mint and the step waits to be sent again
 	redelivered := func() bool {
 		steps, err := client.History(ctx, flowKey)
 		if err != nil {

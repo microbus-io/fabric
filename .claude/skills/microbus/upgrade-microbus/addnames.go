@@ -104,14 +104,14 @@ func run(roots []string) (written []string, err error) {
 	return written, nil
 }
 
-// insertion is text to insert at an offset of the source.
+// insertion is text to insert at an offset of the source code.
 type insertion struct {
 	offset int
 	text   string
 }
 
-// addNames returns the source with a Name field added to every define.* declaration that has none. It returns an
-// error, rather than a changed source, if the result would leave a declaration without its Name or change any string
+// addNames returns the source code with a Name field added to every define.* declaration that has none. It returns an
+// error, rather than changed source code, if the result would leave a declaration without its Name or change any string
 // literal other than adding the names.
 func addNames(src []byte) ([]byte, error) {
 	fset := token.NewFileSet()
@@ -221,7 +221,7 @@ func unnamed(f *ast.File) []target {
 	return targets
 }
 
-// stringLiterals returns the source text of every string literal in the file.
+// stringLiterals returns the source code text of every string literal in the file.
 func stringLiterals(f *ast.File) []string {
 	var lits []string
 	ast.Inspect(f, func(n ast.Node) bool {

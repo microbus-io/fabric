@@ -186,8 +186,9 @@ func TestConnector_LostHeartbeatMulticast(t *testing.T) {
 	assert.Zero(caller.knownResponders.Len()) // The set names a responder that went away
 }
 
-// TestConnector_HeartbeatAfterLastResponse checks that a multicast completes when a heartbeat is the last message in its
-// inbox: here, of a responder presumed lost that sends heartbeats again, which queue behind the response of the other.
+// TestConnector_HeartbeatAfterLastResponse checks that a multicast completes when a heartbeat is the last message in
+// its inbox: here, of a responder presumed lost that sends heartbeats again, which queue behind the response of the
+// other.
 func TestConnector_HeartbeatAfterLastResponse(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

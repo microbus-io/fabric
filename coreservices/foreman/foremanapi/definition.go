@@ -40,7 +40,11 @@ var Shards = define.Config{ // MARKER: Shards
 	Validation: "json",
 }
 
-// Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits, and serves reads but never executes a task.
+/*
+Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the
+ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits,
+and serves reads but never executes a task.
+*/
 var Workers = define.Config{ // MARKER: Workers
 	Name:       "Workers",
 	Value:      int(0),
@@ -48,7 +52,11 @@ var Workers = define.Config{ // MARKER: Workers
 	Validation: "int [-1,]",
 }
 
-// TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare a shorter budget of its own via sub.TimeBudget.
+/*
+TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch
+call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare
+a shorter budget of its own via sub.TimeBudget.
+*/
 var TimeBudget = define.Config{ // MARKER: TimeBudget
 	Name:       "TimeBudget",
 	Value:      time.Duration(0),
@@ -56,7 +64,10 @@ var TimeBudget = define.Config{ // MARKER: TimeBudget
 	Validation: "dur [1s,15m]",
 }
 
-// MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
+/*
+MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a
+flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
+*/
 var MaxPriority = define.Config{ // MARKER: MaxPriority
 	Name:       "MaxPriority",
 	Value:      int(0),
@@ -64,7 +75,11 @@ var MaxPriority = define.Config{ // MARKER: MaxPriority
 	Validation: "int [1,100]",
 }
 
-// Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted instead. Set the same value on every replica; it takes effect on restart.
+/*
+Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it
+closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted
+instead. Set the same value on every replica; it takes effect on restart.
+*/
 var Retention = define.Config{ // MARKER: Retention
 	Name:       "Retention",
 	Value:      int(0),
@@ -72,7 +87,12 @@ var Retention = define.Config{ // MARKER: Retention
 	Validation: "int [0,]",
 }
 
-// FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs, and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes effect on restart.
+/*
+FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs,
+and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow
+is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes
+effect on restart.
+*/
 var FlowExpiration = define.Config{ // MARKER: FlowExpiration
 	Name:       "FlowExpiration",
 	Value:      time.Duration(0),
@@ -93,7 +113,11 @@ var RedeliveryHorizon = define.Config{ // MARKER: RedeliveryHorizon
 	Validation: "dur [1s,]",
 }
 
-// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
+/*
+Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
+start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
+as the caller's actor, or with no actor if the caller has none.
+*/
 var Create = define.Function{ // MARKER: Create
 	Name: "Create",
 	Host: Hostname, Method: "ANY", Route: ":444/create",
@@ -165,7 +189,12 @@ type ResumeIn struct { // MARKER: Resume
 type ResumeOut struct { // MARKER: Resume
 }
 
-// Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A task already running finishes, and each step that would start after the call receives the cancellation on its onError transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive it. A flow whose last step is running completes.
+/*
+Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
+task already running finishes, and each step that would start after the call receives the cancellation on its onError
+transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
+it. A flow whose last step is running completes.
+*/
 var Cancel = define.Function{ // MARKER: Cancel
 	Name: "Cancel",
 	Host: Hostname, Method: "POST", Route: ":444/cancel",
@@ -182,7 +211,11 @@ type CancelIn struct { // MARKER: Cancel
 type CancelOut struct { // MARKER: Cancel
 }
 
-// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then, the outcome reports Terminating. A terminated flow has no final state.
+/*
+Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
+onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
+the outcome reports Terminating. A terminated flow has no final state.
+*/
 var Terminate = define.Function{ // MARKER: Terminate
 	Name: "Terminate",
 	Host: Hostname, Method: "POST", Route: ":444/terminate",
@@ -199,7 +232,13 @@ type TerminateIn struct { // MARKER: Terminate
 type TerminateOut struct { // MARKER: Terminate
 }
 
-// Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and baggage.
+/*
+Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
+there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
+be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
+history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
+baggage.
+*/
 var Fork = define.Function{ // MARKER: Fork
 	Name: "Fork",
 	Host: Hostname, Method: "POST", Route: ":444/fork",
@@ -234,7 +273,10 @@ type HistoryOut struct { // MARKER: History
 	Steps []FlowStep `json:"steps,omitzero"`
 }
 
-// Step returns the full detail of one execution step, including the state, changes and interrupt payload that History omits.
+/*
+Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
+omits.
+*/
 var Step = define.Function{ // MARKER: Step
 	Name: "Step",
 	Host: Hostname, Method: "GET", Route: ":444/step",
@@ -251,7 +293,11 @@ type StepOut struct { // MARKER: Step
 	Step *FlowStep `json:"step,omitzero"`
 }
 
-// ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this list at once for ListRecentlyClosed.
+/*
+ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
+required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
+list at once for ListRecentlyClosed.
+*/
 var ListOpen = define.Function{ // MARKER: ListOpen
 	Name: "ListOpen",
 	Host: Hostname, Method: "GET", Route: ":444/list-open",
@@ -268,7 +314,11 @@ type ListOpenOut struct { // MARKER: ListOpen
 	Flows []FlowSummary `json:"flows,omitzero"`
 }
 
-// ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit, Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+/*
+ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
+archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
+Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+*/
 var ListClosed = define.Function{ // MARKER: ListClosed
 	Name: "ListClosed",
 	Host: Hostname, Method: "GET", Route: ":444/list-closed",
@@ -285,7 +335,12 @@ type ListClosedOut struct { // MARKER: ListClosed
 	Flows []FlowSummary `json:"flows,omitzero"`
 }
 
-// ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later, and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+/*
+ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
+query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
+and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+*/
 var ListRecentlyClosed = define.Function{ // MARKER: ListRecentlyClosed
 	Name: "ListRecentlyClosed",
 	Host: Hostname, Method: "GET", Route: ":444/list-recently-closed",
@@ -302,7 +357,10 @@ type ListRecentlyClosedOut struct { // MARKER: ListRecentlyClosed
 	Flows []FlowSummary `json:"flows,omitzero"`
 }
 
-// Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An unknown key is a 404.
+/*
+Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
+unknown key is a 404.
+*/
 var Summary = define.Function{ // MARKER: Summary
 	Name: "Summary",
 	Host: Hostname, Method: "GET", Route: ":444/summary",
@@ -319,7 +377,10 @@ type SummaryOut struct { // MARKER: Summary
 	Summary *FlowSummary `json:"summary,omitzero"`
 }
 
-// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being terminated is removed once it closes.
+/*
+Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
+terminated is removed once it closes.
+*/
 var Delete = define.Function{ // MARKER: Delete
 	Name: "Delete",
 	Host: Hostname, Method: "POST", Route: ":444/delete",
@@ -335,7 +396,11 @@ type DeleteIn struct { // MARKER: Delete
 type DeleteOut struct { // MARKER: Delete
 }
 
-// Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first. Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done is true. Open flows are never touched.
+/*
+Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
+Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
+is true. Open flows are never touched.
+*/
 var Purge = define.Function{ // MARKER: Purge
 	Name: "Purge",
 	Host: Hostname, Method: "POST", Route: ":444/purge",
@@ -353,7 +418,10 @@ type PurgeOut struct { // MARKER: Purge
 	Done    bool `json:"done,omitzero"`
 }
 
-// PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard, whatever the retention. A time after today is a 400.
+/*
+PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
+whatever the retention. A time after today is a 400.
+*/
 var PurgeBefore = define.Function{ // MARKER: PurgeBefore
 	Name: "PurgeBefore",
 	Host: Hostname, Method: "POST", Route: ":444/purge-before",
@@ -385,7 +453,10 @@ type ShardInfoOut struct { // MARKER: ShardInfo
 	Shards []ShardSummary `json:"shards,omitzero"`
 }
 
-// Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted flow that is being terminated or cancelled has not stopped yet.
+/*
+Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
+flow that is being terminated or cancelled has not stopped yet.
+*/
 var Await = define.Function{ // MARKER: Await
 	Name: "Await",
 	Host: Hostname, Method: "POST", Route: ":444/wait-for-stop",
@@ -423,7 +494,10 @@ type PollOut struct { // MARKER: Poll
 	Outcome *workflow.FlowOutcome `json:"outcome,omitzero"`
 }
 
-// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the caller's actor, or with no actor if the caller has none.
+/*
+Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
+caller's actor, or with no actor if the caller has none.
+*/
 var Run = define.Function{ // MARKER: Run
 	Name: "Run",
 	Host: Hostname, Method: "POST", Route: ":444/run",
@@ -442,7 +516,13 @@ type RunOut struct { // MARKER: Run
 	Outcome *workflow.FlowOutcome `json:"outcome,omitzero"`
 }
 
-// Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with additional state folded in through the graph's reducers. The new flow inherits its policy (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead. Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A flow that is not completed is a 409.
+/*
+Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
+additional state folded in through the graph's reducers. The new flow inherits its policy
+(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
+Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
+flow that is not completed is a 409.
+*/
 var Continue = define.Function{ // MARKER: Continue
 	Name: "Continue",
 	Host: Hostname, Method: "POST", Route: ":444/continue",
@@ -466,7 +546,12 @@ var HistoryMermaid = define.Web{ // MARKER: HistoryMermaid
 	Host: Hostname, Method: "GET", Route: ":444/history-mermaid",
 }
 
-// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+/*
+AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
+endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
+and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
+framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+*/
 var AckTimeouts = define.Metric{ // MARKER: AckTimeouts
 	Name: "AckTimeouts",
 	Kind: define.Counter, Value: int(0), Labels: []string{"task_url", "outcome"},

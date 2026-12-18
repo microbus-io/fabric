@@ -157,8 +157,8 @@ func proxyRoot(expr ast.Expr, aliasToPath map[string]string) (root *ast.CallExpr
 }
 
 // expandKeptProxies replaces each client and hook that is not called in the expression that creates it with a call of
-// every feature its package declares, on any host if the code sets the host of a kept one, since what is called on it is
-// out of sight. Endpoints on the trust root port are left out. It returns a warning for each.
+// every feature its package declares, on any host if the code sets the host of a kept one, since what is called on it
+// is out of sight. Endpoints on the trust root port are left out. It returns a warning for each.
 func expandKeptProxies(calls []proxyCall, looseForHost bool, listDir string, resolver *pkgresolver.Resolver) (expanded []proxyCall, warnings []string, err error) {
 	for _, c := range calls {
 		if c.method != "" {

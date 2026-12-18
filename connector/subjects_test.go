@@ -247,7 +247,7 @@ func TestConnector_subjectOfResponseSub(t *testing.T) {
 	assert := testarossa.For(t)
 
 	// Reply subjects use `reply._` for trust+port; the trust segment alone
-	// identifies the channel. Hostnames keep the legacy '.' to '_' flattening.
+	// identifies the channel. Hostnames are flattened from '.' to '_'.
 	assert.Equal("p0.reply._.*.example_com.id-1234", subjectOfResponseSub("p0", "example.com", "id-1234"))
 	assert.Equal("p0.reply._.*.www_example_com.id-abcd1234", subjectOfResponseSub("p0", "www.example.com", "id-abcd1234"))
 	assert.Equal("p0.reply._.*.www_example_com.id-abcd1234", subjectOfResponseSub("p0", "www.EXAMPLE.com", "ID-ABCD1234"))

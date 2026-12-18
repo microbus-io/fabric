@@ -1152,8 +1152,8 @@ func TestHttpegress_HeadContentLength(t *testing.T) { // MARKER: MakeRequest
 	}
 }
 
-// TestHttpegress_ConnectionHeader checks that the Connection and Keep-Alive headers of the upstream, which are about its
-// connection to the egress, are not passed on.
+// TestHttpegress_ConnectionHeader checks that the Connection and Keep-Alive headers of the upstream, which are about
+// its connection to the egress, are not passed on.
 func TestHttpegress_ConnectionHeader(t *testing.T) { // MARKER: MakeRequest
 	t.Parallel()
 	ctx := t.Context()
@@ -1571,7 +1571,8 @@ func TestHttpegress_LargeResponseHeaders(t *testing.T) { // MARKER: MakeRequest
 	}
 }
 
-// TestHttpegress_FragmentedRequestBuffer checks that a request that is not in one buffer is copied into one of its size.
+// TestHttpegress_FragmentedRequestBuffer checks that a request that is not in one buffer is copied into one of its
+// size.
 func TestHttpegress_FragmentedRequestBuffer(t *testing.T) { // MARKER: MakeRequest
 	assert := testarossa.For(t)
 
@@ -1601,8 +1602,8 @@ func TestHttpegress_FragmentedRequestBuffer(t *testing.T) { // MARKER: MakeReque
 	}
 }
 
-// TestHttpegress_ReplacedDefaultTransport checks that the egress has a transport of its own when the application replaced
-// Go's default with a round tripper of another type.
+// TestHttpegress_ReplacedDefaultTransport checks that the egress has a transport of its own when the application
+// replaced Go's default with a round tripper of another type.
 func TestHttpegress_ReplacedDefaultTransport(t *testing.T) { // MARKER: MakeRequest
 	// No parallel - Replaces http.DefaultTransport
 	assert := testarossa.For(t)

@@ -20,22 +20,22 @@ DEST   = v1.52.0
 v1.52.0 is mostly stability fixes, which need no edit. It cannot be rolled out across a mix of versions. Tell the user
 to deploy it in this order: let every open flow finish, stop every microservice, upgrade the foreman's existing
 databases (10), then start every microservice on v1.52.0 together, since a rolling upgrade can serve inconsistent
-results until every replica runs it (3). It moves three framework packages under `internal/`, where a project can no longer import them:
-`github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
+results until every replica runs it (3). It moves three framework packages under `internal/`, where a project can no
+longer import them: `github.com/microbus-io/fabric/transport`, `github.com/microbus-io/fabric/utils` and
 `github.com/microbus-io/fabric/mem`. The generated `mock.go` of a microservice with a workflow imported `utils`, and
 Phase 1's `genservice` rewrites it, so only hand-written code needs an edit (1). The foreman now ignores the `Baggage`
 of the flow options passed to `Create` and `Run` (2). A few other changes can alter what a project sees at runtime (3).
 The token services' `JWKS` endpoint gains an output (4). LLM and MCP tool names change, and `Chat` rejects tool URLs
 with query arguments (5). `genservice` rejects a `definition.go` field set from a named constant, and requires a
 metric's `Kind` (6). `TimeBudget` and `Interval` become duration strings such as `"5s"` (7), and `genservice` checks a
-few more things, each with the fix in its message (8). The workflow engine moves to Dwarf v0.20.1: `flow.Retry` returns an
-error with its `yield` (9), and the foreman's existing databases need an upgrade (10). `Application.AddAndStartup` is removed (11), and
-so are the distributed cache's `SetOffloadDuration` and `OffloadDuration`, and its `ConsistencyCheck` and `Replicate`
-options (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it (13). A web
-client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name the default
-port (15). A generated client refuses a request that leaves its endpoint (16). The HTTP ingress no longer trusts or
-forwards the `X-Forwarded` headers, makes links relative, and passes the client IP in a header of its own, and a few
-APIs that served the forwarding headers change (17). The ingress requires `AllowedHosts` in LAB and PROD (18).
+few more things, each with the fix in its message (8). The workflow engine moves to Dwarf v0.20.1: `flow.Retry` returns
+an error with its `yield` (9), and the foreman's existing databases need an upgrade (10). `Application.AddAndStartup` is
+removed (11), and so are the distributed cache's `SetOffloadDuration` and `OffloadDuration`, and its `ConsistencyCheck`
+and `Replicate` options (12). A new rules file guides Codex, and the project's `AGENTS.md` needs a line pointing to it
+(13). A web client's relative URL may no longer name a scheme or host (14). A request's URL and `Host` no longer name
+the default port (15). A generated client refuses a request that leaves its endpoint (16). The HTTP ingress no longer
+trusts or forwards the `X-Forwarded` headers, makes links relative, and passes the client IP in a header of its own, and
+a few APIs that served the forwarding headers change (17). The ingress requires `AllowedHosts` in LAB and PROD (18).
 `ActivateSubscription` takes several names, and the subscriber interface gains `ActivateAutomaticSubscriptions` (19).
 Every declaration in `definition.go` sets a `Name` field (20). `DeactivateSubscription` takes a context and several
 names, and drains what it takes off (21). Shutdown ends the requests in flight and the goroutines of `svc.Go` before it
@@ -301,8 +301,8 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   the message needs to change.
 - **A failed tool tells an MCP client or an LLM less in LAB and PROD.** The message of an error that is not a 4xx is
   replaced by the standard text of its status, such as `internal server error`, as the HTTP ingress does for its
-  clients. The MCP portal and the tools of `Chat` and `ChatLoop` passed it on whole. If a model acts on the message of an
-  error, such as invalid input, have the endpoint return the error with a 4xx.
+  clients. The MCP portal and the tools of `Chat` and `ChatLoop` passed it on whole. If a model acts on the message of
+  an error, such as invalid input, have the endpoint return the error with a 4xx.
 - **An endpoint whose body is a list or a scalar is not a tool.** A function whose `httpRequestBody` is neither an
   object nor untyped is left out of the MCP portal's tools, and `Chat` and `ChatLoop` refuse its URL with a `400`. The
   arguments of a tool call are always an object, so such a tool could not work. To offer one to a model, add an
@@ -315,9 +315,9 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   no replica running, such as one scaled to zero, and for one of an application without
   `MICROBUS_PROMETHEUS_EXPORTER`.
 - **The egress client refuses a request whose `Host` is not that of its URL**, with a `400`. The request used to go to
-  its `Host` rather than to the URL. Code that changes the host of `req.URL` after `http.NewRequest` also sets `req.Host`
-  to it, or to the empty string. The client also sends the user and password of a URL as basic authentication, where it
-  dropped them.
+  its `Host` rather than to the URL. Code that changes the host of `req.URL` after `http.NewRequest` also sets
+  `req.Host` to it, or to the empty string. The client also sends the user and password of a URL as basic
+  authentication, where it dropped them.
 - **The egress refuses responses that the bus cannot carry**, with a `502`: one with more than 32 KB of headers, and a
   `101 Switching Protocols`. Over NATS, both used to time out.
 - **The egress keeps the headers of the bus to itself.** It removes the headers that begin with `Microbus-`,
@@ -335,8 +335,8 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   that is sleeping or interrupted to receive the cancellation, where an interrupted flow used to stay so until resumed.
 - **A fork holds only what re-running its step needs.** Its `History` starts at the forked step. Code that reads an
   earlier step from the fork reads it from the original flow.
-- **Workflows have new limits.** Subgraphs nest at most 64 levels below the root flow, past which `flow.Subgraph` returns a
-  `508`. A fan-out spreads to at most 1,000,000 branches, past which its step fails with a `413`.
+- **Workflows have new limits.** Subgraphs nest at most 64 levels below the root flow, past which `flow.Subgraph`
+  returns a `508`. A fan-out spreads to at most 1,000,000 branches, past which its step fails with a `413`.
 - **The foreman keeps sending a step it could not deliver, for up to 96 hours.** A step whose task no microservice
   takes, or whose actor's token no `access.token.core` mints, was sent again for up to the step's time budget, and then
   failed. It is now sent again with a backoff that doubles from a second to an hour, for up to the foreman's new
@@ -425,30 +425,46 @@ ports of the HTTP ingress that serve TLS, and the SMTP ingress's `Ports`.
   times out; the framework never sends one. A microservice on an earlier release cannot read a response to `HEAD`
   from a microservice on this one, so rebuild every microservice and redeploy them together, rather than rolling the
   release out across mixed versions.
+- **Query and path arguments are read more strictly.** A functional endpoint answers a `400` to a query that cannot be
+  parsed, such as `?discount=100%`, to a value that does not fit its argument, such as `?count=abc` for an `int`, and to
+  keys that conflict, such as `a=1&a[b]=2`. It used to ignore the malformed arguments, or answer a `500`. A path
+  argument wins over an argument of the same name in the body or the query, which used to override it. `?name=null` is
+  the text `null` in a `string`, which used to arrive empty. A request between microservices whose URL has whitespace in
+  its query, such as `pub.GET("https://x.example/search?q=red shoes")`, is refused with a `400`: pass the value with
+  `pub.QueryArg`.
+- **An element of a distributed cache counts for the memory that it takes** toward `maxMemory`: its key, its value and
+  about 160 bytes more, where only its value counted. A cache of many small values now holds fewer of them, and needs a
+  larger `maxMemory` to hold as many as before. A key longer than 16 KB is refused with a `400`: use a hash of it.
+- **The egress follows a `307` or a `308` of a request with a body**, sending the body again to the new address, where
+  it returned the redirect to its caller. Code that handles such a redirect on its own no longer sees it.
+- **`Connection` and `Keep-Alive` stop at the ingress and the egress**, in requests and in responses. A handler can no
+  longer close the external client's connection with `Connection: close`.
 - **The SMTP ingress runs on go-smtp.** `smtp.ingress.core` replaces go-guerrilla with `emersion/go-smtp`, with the same
   `OnIncomingEmail` event. A sink of the event that returns an error now gets its sender a transient `451`, which the
   sender retries, rather than a permanent `554`, and every sink receives the message again: tell the user that the sinks
   must tolerate a message delivered twice, and that a sink that means to refuse a message for good logs it and returns
   nil. A new `MemoryLimit` config (256 MB by default) bounds the memory of the messages being received, and a message
-  that does not fit, or whose declared `SIZE` does not, is deferred with a transient `452`. Four more new configs bound
-  the lines and the structure of a message: `MaxLineLength` (100 KB by default), `MaxHeaderSize` (100 KB), `MaxParts`
-  (100) and `MaxNesting` (10). A message past one of them is refused with a permanent `554`, and logged with the name of
-  the config: tell the user to raise them if the application receives mail with more than 100 attachments and inline
-  images, or with HTML on one line of more than 100 KB. A message whose address headers are malformed, such as `From:
-  root`, is now delivered rather than refused, with the text as the `Name` of an address whose `Address` is empty: tell
-  the user to check the sinks that read the `Address` without testing it. The new `microbus_smtp_refused_emails` metric
-  counts the messages that are refused, by reason. A message now has 5 minutes to arrive, which the new `ReadTimeout`
-  config sets, rather than 30 seconds, and a client that sends nothing for 30 seconds is disconnected. A port in use now
-  fails its startup, or the config change, with an error, where it could crash the process, and two SMTP ingresses in
-  one process no longer share their mail. A `MaxSize` of 0 now refuses every message, where it meant the default of 10
-  MB. Stopping it, on shutdown or a config change, closes every connection at once, so the sender of a message in
-  progress retries it. The `Received` header it prepends no longer carries an `id`, and names the protocol `ESMTP` even
-  for a client that greeted with `HELO`. It advertises `CHUNKING`, and go-guerrilla's log lines are replaced by warnings
-  for the errors of the SMTP server. Its `STARTTLS` serves certificates from the same certificate store as the HTTP
-  ingress: it reloads a renewed certificate without a restart, matches a certificate to the name the client asks for,
-  falls back to the server-wide `cert.pem`, and also takes a pair named `{port}-cert.pem` and `{port}-key.pem`. A pair
-  that does not load is skipped with a warning, and a `tls` port left with no certificate that a sender without SNI is
-  served does not start.
+  that does not fit, or whose declared `SIZE` does not, is deferred with a transient `452`. It processes up to 32
+  messages at once by default, where it processed 8, so tell the user to set `Workers` if the sinks cannot take as many.
+  A new `TimeBudget` config bounds the time of the sinks, 20 seconds by default, as before. A message has at most 100
+  recipients. Four more new configs bound the lines and the structure of a message: `MaxLineLength` (100 KB by default),
+  `MaxHeaderSize` (100 KB), `MaxParts` (100) and `MaxNesting` (10). A message past one of them is refused with a
+  permanent `554`, and logged with the name of the config: tell the user to raise them if the application receives mail
+  with more than 100 attachments and inline images, or with HTML on one line of more than 100 KB. A message whose
+  address headers are malformed, such as `From: root`, is now delivered rather than refused, with the text as the `Name`
+  of an address whose `Address` is empty: tell the user to check the sinks that read the `Address` without testing it.
+  The new `microbus_smtp_refused_emails` metric counts the messages that are refused, by reason. A message now has 5
+  minutes to arrive, which the new `ReadTimeout` config sets, rather than 30 seconds, and a client that sends nothing
+  for 30 seconds is disconnected. A port in use now fails its startup, or the config change, with an error, where it
+  could crash the process, and two SMTP ingresses in one process no longer share their mail. A `MaxSize` of 0 now
+  refuses every message, where it meant the default of 10 MB. Stopping it, on shutdown or a config change, closes every
+  connection at once, so the sender of a message in progress retries it. The `Received` header it prepends no longer
+  carries an `id`, and names the protocol `ESMTP` even for a client that greeted with `HELO`. It advertises `CHUNKING`,
+  and go-guerrilla's log lines are replaced by warnings for the errors of the SMTP server. Its `STARTTLS` serves
+  certificates from the same certificate store as the HTTP ingress: it reloads a renewed certificate without a restart,
+  matches a certificate to the name the client asks for, falls back to the server-wide `cert.pem`, and also takes a pair
+  named `{port}-cert.pem` and `{port}-key.pem`. A pair that does not load is skipped with a warning, and a `tls` port
+  left with no certificate that a sender without SNI is served does not start.
 
 ### 4. Adapt Calls to the Token Services' `JWKS` (Grep-Guided)
 
@@ -590,9 +606,9 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   `OnStartup` or `OnShutdown`. Rename the source event as the previous message says, then rename the inbound event as
   the next message says.
 - **"rename config Plane"**: a config named `Deployment`, `Description`, `Hostname`, `ID`, `IsStarted`, `Locality` or
-  `Plane`, whose getter and setter hid the microservice's own. Rename it, with its `Name`, its `MARKER` comments, its `OnChanged`
-  callback and the code that reads or sets it, and rename the property in the project's config files. Tell the user, who
-  must rename it in the configuration of each deployment too.
+  `Plane`, whose getter and setter hid the microservice's own. Rename it, with its `Name`, its `MARKER` comments, its
+  `OnChanged` callback and the code that reads or sets it, and rename the property in the project's config files. Tell
+  the user, who must rename it in the configuration of each deployment too.
 - **"rename inbound event OnX1 to OnX"**: a `define.InboundEvent` named differently from its source event, the name
   after the dot in its `Source`. The source's hook names the subscription after the event, so the sink's `Name` did
   not name it. First look for a declaration named `OnX` anywhere in the microservice's api package, not only among
@@ -608,7 +624,8 @@ or a config or metric value type) under the name its `definition.go` uses. Nothi
   another name.
 - **"must be tagged json:"-""** on `HTTPRequestBody`, `HTTPResponseBody` or `HTTPStatusCode`: a magic HTTP field without
   the tag was also sent among the other arguments, in the URL or in the response body. Replace its `json` tag with
-  `json:"-"`, or add it, and keep its other tags, such as `jsonschema_description`. The generated clients need no change.
+  `json:"-"`, or add it, and keep its other tags, such as `jsonschema_description`. The generated clients need no
+  change.
 - **"magic field HTTPRequestBody of ... is not sent with the method GET"**, or another method without a body: the
   generated client dropped the body, so the function always got an empty one. If nothing uses it, remove the field and
   the handler's argument. Otherwise ask the user whether to change the method to `POST`, which changes the API, or to
@@ -1341,10 +1358,20 @@ grep -rlE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '^package 
   | xargs -r grep -HnE '\.Set[A-Z][A-Za-z0-9]*\(|SetConfig\('
 grep -rnE --include='*.go' --include='*.yaml' --exclude-dir=vendor --exclude-dir=.claude \
   'Hostname *= *"ext-|"(https?:)?//ext-|ForHost\("ext-|^ext-[^ ]*:' .
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude \
+  '\.Set(Plane|Deployment|Locality|Version)\(|OTelName: *"microbus_|Describe(Counter|Gauge|Histogram)\("microbus_' . \
+  | grep -v '/intermediate.go:\|/mock.go:\|/mock_test.go:'
 ```
 
 - **`Values443`, `Refresh443` and `Sync443`**, client methods of `configurator.core`, are removed. Call `Values`,
   `Refresh` or `SyncRepo` instead.
+- **`SetPlane`, `SetDeployment`, `SetLocality` and `SetVersion`** return an error in `OnStartup`, where they used to be
+  accepted although the microservice had already connected. Call them before the microservice starts, such as in an
+  `Init` callback.
+- **A metric of the project under a name of the framework's**, such as `microbus_callback_duration_seconds`, fails the
+  startup of its microservice with "already defined", where it replaced the framework's. Rename it.
+- **An `HTTPStatusCode` below 200** fails the request, where it reached the caller as a `200`. Return a status that a
+  response can have.
 - **The `CONNECT` method** is not accepted by microservices: a subscription to it fails to register, and a request with
   it is answered with a `501`, also by the HTTP ingress and on an `ANY` route. Ask the user what the endpoint is for,
   and give it another method, such as `POST`, in its declaration and in its callers. A `CONNECT` that does not go over
@@ -1469,18 +1496,18 @@ the cookies and tokens of the application's users, so that they can decide wheth
 ### 35. Write Whole Values to Reduced State Fields (Grep-Guided)
 
 A task's write to a state field now replaces the field, whatever reducer the graph sets for it. A reducer combines only
-the values that parallel branches hand their fan-in, and the additional state of `Continue`. Until now, a write to a field
-with a reducer was folded into the field at every step, so a task outside a fan-out wrote only what it added. That code
-still compiles, and now drops what the field held. Find the fields that have a reducer, and the uses of `Overwrite`,
-which is removed:
+the values that parallel branches hand their fan-in, and the additional state of `Continue`. Until now, a write to a
+field with a reducer was folded into the field at every step, so a task outside a fan-out wrote only what it added. That
+code still compiles, and now drops what the field held. Find the fields that have a reducer, and the uses of
+`Overwrite`, which is removed:
 
 ```bash
 grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.SetReducer\(|\.Overwrite\(' .
 ```
 
-If nothing prints, there is nothing to do. For each field, find every task of the graph that writes it: an output of that
-JSON name, with or without the `Out` suffix on its Go name, or a `flow.Set` or a typed setter such as `flow.SetInt`. Decide
-by where the task stands in the graph:
+If nothing prints, there is nothing to do. For each field, find every task of the graph that writes it: an output of
+that JSON name, with or without the `Out` suffix on its Go name, or a `flow.Set` or a typed setter such as
+`flow.SetInt`. Decide by where the task stands in the graph:
 
 - **Outside a fan-out, or past its fan-in**, write the whole value. Read the field, as an input of the task or with
   `flow.Get`, add to it, and write it back:
@@ -1511,8 +1538,8 @@ workflow.
 
 `workflow.StatusCreated` is removed, since no flow or step is in that status. Drop it from a `switch` or a comparison.
 
-The compiler reports only `Overwrite` and `StatusCreated`. List for the user each workflow that has a reducer, and what you
-changed in it, and ask for a test of it that checks the whole value of the field, not only its last element.
+The compiler reports only `Overwrite` and `StatusCreated`. List for the user each workflow that has a reducer, and what
+you changed in it, and ask for a test of it that checks the whole value of the field, not only its last element.
 
 ### 36. Pass a Context to `Migrate` (Grep-Guided)
 
