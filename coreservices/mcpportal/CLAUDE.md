@@ -79,10 +79,15 @@ of any other error with the standard text of its status, as the HTTP ingress doe
 so itself: the ingress cannot tell an error inside a reply with a `200`. The JSON-RPC errors follow the same rule, and
 the portal logs what they leave out. In LOCAL and TESTING the message is whole.
 
-### A reply that is not text is base64
+### Images and audio are content of their own
 
-A function that returns `[]byte` replies with the bytes themselves, such as an image, which a JSON string cannot hold.
-`utils.ToolText` encodes a reply that is not text, for the portal and `llm.core` alike.
+A function that returns `[]byte` replies with the bytes themselves, labeled with the content type detected from them. An
+image or audio becomes an `image` or `audio` item, which a model can see or hear, rather than text. Revision `2024-11-05`
+has no `audio`, and gets it nonetheless: a client of that revision names none in its requests, and the spec has a server
+take such a client for one of `2025-03-26`, which has it.
+
+JSON cannot hold other bytes that are not text, such as a PDF, and MCP has no item for them without the `resources`
+capability. `utils.ToolText` encodes them in base64, for the portal and `llm.core` alike.
 
 ### `isError` only when `Request` returned an error
 

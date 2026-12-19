@@ -7,6 +7,10 @@ A client sees, and can call, only the tools whose `requiredClaims` its token mee
 by default. A function without `requiredClaims` is a tool for everyone. `/mcp` itself is open: a client without a token
 gets the open tools there, not a `401`.
 
+A function that returns an image or audio as a `[]byte` in `httpResponseBody` gives the model the image or the audio
+itself, if its format is detected from the bytes: PNG, JPEG, GIF, WebP and WAV are, but SVG reaches the model as text, and
+FLAC as base64. Any other reply reaches it as text.
+
 ## An MCP Endpoint of Your Own
 
 To require a token, or to offer several MCP servers, add a web handler for each with the `add-web` skill, and have it
