@@ -156,8 +156,10 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Turn executes a single LLM turn using the chatbox demo provider.
-// It pattern-matches math questions and generates tool calls to the calculator.
+/*
+Turn executes a single LLM turn using the chatbox demo provider.
+It pattern-matches math questions and generates tool calls to the calculator.
+*/
 func (_c Client) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
 	_out := TurnOut{}
@@ -174,8 +176,10 @@ func (_res *TurnResponse) Get() (itemsOut []llmapi.Item, stopReason string, usag
 	return _d.ItemsOut, _d.StopReason, _d.Usage, _res.err
 }
 
-// Turn executes a single LLM turn using the chatbox demo provider.
-// It pattern-matches math questions and generates tool calls to the calculator.
+/*
+Turn executes a single LLM turn using the chatbox demo provider.
+It pattern-matches math questions and generates tool calls to the calculator.
+*/
 func (_c MulticastClient) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) iter.Seq[*TurnResponse] { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
 	_out := TurnOut{}
@@ -191,7 +195,9 @@ func (_c MulticastClient) Turn(ctx context.Context, model string, items []llmapi
 	}
 }
 
-// Demo serves the interactive demo page for the chatbox.
+/*
+Demo serves the interactive demo page for the chatbox.
+*/
 func (_c Client) Demo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Demo
 	if method == "" {
 		method = Demo.Method
@@ -210,7 +216,9 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 	)
 }
 
-// Demo serves the interactive demo page for the chatbox.
+/*
+Demo serves the interactive demo page for the chatbox.
+*/
 func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Demo
 	if method == "" {
 		method = Demo.Method

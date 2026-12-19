@@ -76,7 +76,9 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// Browse shows a simple address bar and the source code of a URL.
+/*
+Browse shows a simple address bar and the source code of a URL.
+*/
 func (_c Client) Browse(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Browse
 	if method == "" {
 		method = Browse.Method
@@ -95,7 +97,9 @@ func (_c Client) Browse(ctx context.Context, method string, relativeURL string, 
 	)
 }
 
-// Browse shows a simple address bar and the source code of a URL.
+/*
+Browse shows a simple address bar and the source code of a URL.
+*/
 func (_c MulticastClient) Browse(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Browse
 	if method == "" {
 		method = Browse.Method

@@ -221,12 +221,16 @@ func (svc *Intermediate) doFlow(w http.ResponseWriter, r *http.Request) (err err
 	return nil
 }
 
-// Lag is a gauge whose value is a duration.
+/*
+Lag is a gauge whose value is a duration.
+*/
 func (svc *Intermediate) RecordLag(ctx context.Context, value time.Duration) (err error) { // MARKER: Lag
 	return svc.RecordGauge(ctx, aliasedapi.Lag.OTelName, value.Seconds())
 }
 
-// Timeout is a duration config.
+/*
+Timeout is a duration config.
+*/
 func (svc *Intermediate) Timeout() (value time.Duration) { // MARKER: Timeout
 	_val := svc.Config(aliasedapi.Timeout.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -238,7 +242,9 @@ func (svc *Intermediate) SetTimeout(value time.Duration) (err error) { // MARKER
 	return svc.SetConfig(aliasedapi.Timeout.Name, value.String())
 }
 
-// Endpoint is a struct config of a standard library type.
+/*
+Endpoint is a struct config of a standard library type.
+*/
 func (svc *Intermediate) Endpoint() (value url.URL) { // MARKER: Endpoint
 	_val := svc.Config(aliasedapi.Endpoint.Name)
 	_ = json.Unmarshal([]byte(_val), &value)
@@ -255,7 +261,9 @@ func (svc *Intermediate) SetEndpoint(value url.URL) (err error) { // MARKER: End
 	return svc.SetConfig(aliasedapi.Endpoint.Name, string(_data))
 }
 
-// Origin is a struct config of a package imported under the name of a parameter of the generated code.
+/*
+Origin is a struct config of a package imported under the name of a parameter of the generated code.
+*/
 func (svc *Intermediate) Origin() (value value.Point) { // MARKER: Origin
 	_val := svc.Config(aliasedapi.Origin.Name)
 	_ = json.Unmarshal([]byte(_val), &value)

@@ -155,7 +155,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Create creates a new person, returning its key.
+/*
+Create creates a new person, returning its key.
+*/
 func (_c Client) Create(ctx context.Context, person *Person) (key int, err error) { // MARKER: Create
 	_in := CreateIn{Person: person}
 	_out := CreateOut{}
@@ -172,7 +174,9 @@ func (_res *CreateResponse) Get() (key int, err error) { // MARKER: Create
 	return _d.Key, _res.err
 }
 
-// Create creates a new person, returning its key.
+/*
+Create creates a new person, returning its key.
+*/
 func (_c MulticastClient) Create(ctx context.Context, person *Person) iter.Seq[*CreateResponse] { // MARKER: Create
 	_in := CreateIn{Person: person}
 	_out := CreateOut{}
@@ -188,7 +192,9 @@ func (_c MulticastClient) Create(ctx context.Context, person *Person) iter.Seq[*
 	}
 }
 
-// Load returns the person with the given key, and whether it was found.
+/*
+Load returns the person with the given key, and whether it was found.
+*/
 func (_c Client) Load(ctx context.Context, key int) (person *Person, found bool, err error) { // MARKER: Load
 	_in := LoadIn{Key: key}
 	_out := LoadOut{}
@@ -205,7 +211,9 @@ func (_res *LoadResponse) Get() (person *Person, found bool, err error) { // MAR
 	return _d.Person, _d.Found, _res.err
 }
 
-// Load returns the person with the given key, and whether it was found.
+/*
+Load returns the person with the given key, and whether it was found.
+*/
 func (_c MulticastClient) Load(ctx context.Context, key int) iter.Seq[*LoadResponse] { // MARKER: Load
 	_in := LoadIn{Key: key}
 	_out := LoadOut{}
@@ -221,7 +229,9 @@ func (_c MulticastClient) Load(ctx context.Context, key int) iter.Seq[*LoadRespo
 	}
 }
 
-// Store updates an existing person, identified by its key, and reports whether it was found.
+/*
+Store updates an existing person, identified by its key, and reports whether it was found.
+*/
 func (_c Client) Store(ctx context.Context, person *Person) (stored bool, err error) { // MARKER: Store
 	_in := StoreIn{Person: person}
 	_out := StoreOut{}
@@ -238,7 +248,9 @@ func (_res *StoreResponse) Get() (stored bool, err error) { // MARKER: Store
 	return _d.Stored, _res.err
 }
 
-// Store updates an existing person, identified by its key, and reports whether it was found.
+/*
+Store updates an existing person, identified by its key, and reports whether it was found.
+*/
 func (_c MulticastClient) Store(ctx context.Context, person *Person) iter.Seq[*StoreResponse] { // MARKER: Store
 	_in := StoreIn{Person: person}
 	_out := StoreOut{}
@@ -254,7 +266,9 @@ func (_c MulticastClient) Store(ctx context.Context, person *Person) iter.Seq[*S
 	}
 }
 
-// Delete deletes the person with the given key, and reports whether it was found.
+/*
+Delete deletes the person with the given key, and reports whether it was found.
+*/
 func (_c Client) Delete(ctx context.Context, key int) (deleted bool, err error) { // MARKER: Delete
 	_in := DeleteIn{Key: key}
 	_out := DeleteOut{}
@@ -271,7 +285,9 @@ func (_res *DeleteResponse) Get() (deleted bool, err error) { // MARKER: Delete
 	return _d.Deleted, _res.err
 }
 
-// Delete deletes the person with the given key, and reports whether it was found.
+/*
+Delete deletes the person with the given key, and reports whether it was found.
+*/
 func (_c MulticastClient) Delete(ctx context.Context, key int) iter.Seq[*DeleteResponse] { // MARKER: Delete
 	_in := DeleteIn{Key: key}
 	_out := DeleteOut{}
@@ -287,7 +303,9 @@ func (_c MulticastClient) Delete(ctx context.Context, key int) iter.Seq[*DeleteR
 	}
 }
 
-// List returns the persons matching the query, ordered by key.
+/*
+List returns the persons matching the query, ordered by key.
+*/
 func (_c Client) List(ctx context.Context, query Query) (persons []*Person, err error) { // MARKER: List
 	_in := ListIn{Query: query}
 	_out := ListOut{}
@@ -304,7 +322,9 @@ func (_res *ListResponse) Get() (persons []*Person, err error) { // MARKER: List
 	return _d.Persons, _res.err
 }
 
-// List returns the persons matching the query, ordered by key.
+/*
+List returns the persons matching the query, ordered by key.
+*/
 func (_c MulticastClient) List(ctx context.Context, query Query) iter.Seq[*ListResponse] { // MARKER: List
 	_in := ListIn{Query: query}
 	_out := ListOut{}
@@ -320,7 +340,9 @@ func (_c MulticastClient) List(ctx context.Context, query Query) iter.Seq[*ListR
 	}
 }
 
-// CreateREST creates a new person via REST, returning its key.
+/*
+CreateREST creates a new person via REST, returning its key.
+*/
 func (_c Client) CreateREST(ctx context.Context, httpRequestBody *Person) (key int, httpStatusCode int, err error) { // MARKER: CreateREST
 	_in := CreateRESTIn{HTTPRequestBody: httpRequestBody}
 	_out := CreateRESTOut{}
@@ -337,7 +359,9 @@ func (_res *CreateRESTResponse) Get() (key int, httpStatusCode int, err error) {
 	return _d.Key, _d.HTTPStatusCode, _res.err
 }
 
-// CreateREST creates a new person via REST, returning its key.
+/*
+CreateREST creates a new person via REST, returning its key.
+*/
 func (_c MulticastClient) CreateREST(ctx context.Context, httpRequestBody *Person) iter.Seq[*CreateRESTResponse] { // MARKER: CreateREST
 	_in := CreateRESTIn{HTTPRequestBody: httpRequestBody}
 	_out := CreateRESTOut{}
@@ -353,7 +377,9 @@ func (_c MulticastClient) CreateREST(ctx context.Context, httpRequestBody *Perso
 	}
 }
 
-// LoadREST loads a person by key via REST.
+/*
+LoadREST loads a person by key via REST.
+*/
 func (_c Client) LoadREST(ctx context.Context, key int) (httpResponseBody *Person, httpStatusCode int, err error) { // MARKER: LoadREST
 	_in := LoadRESTIn{Key: key}
 	_out := LoadRESTOut{}
@@ -370,7 +396,9 @@ func (_res *LoadRESTResponse) Get() (httpResponseBody *Person, httpStatusCode in
 	return _d.HTTPResponseBody, _d.HTTPStatusCode, _res.err
 }
 
-// LoadREST loads a person by key via REST.
+/*
+LoadREST loads a person by key via REST.
+*/
 func (_c MulticastClient) LoadREST(ctx context.Context, key int) iter.Seq[*LoadRESTResponse] { // MARKER: LoadREST
 	_in := LoadRESTIn{Key: key}
 	_out := LoadRESTOut{}
@@ -386,7 +414,9 @@ func (_c MulticastClient) LoadREST(ctx context.Context, key int) iter.Seq[*LoadR
 	}
 }
 
-// StoreREST updates an existing person via REST.
+/*
+StoreREST updates an existing person via REST.
+*/
 func (_c Client) StoreREST(ctx context.Context, key int, httpRequestBody *Person) (httpStatusCode int, err error) { // MARKER: StoreREST
 	_in := StoreRESTIn{Key: key, HTTPRequestBody: httpRequestBody}
 	_out := StoreRESTOut{}
@@ -403,7 +433,9 @@ func (_res *StoreRESTResponse) Get() (httpStatusCode int, err error) { // MARKER
 	return _d.HTTPStatusCode, _res.err
 }
 
-// StoreREST updates an existing person via REST.
+/*
+StoreREST updates an existing person via REST.
+*/
 func (_c MulticastClient) StoreREST(ctx context.Context, key int, httpRequestBody *Person) iter.Seq[*StoreRESTResponse] { // MARKER: StoreREST
 	_in := StoreRESTIn{Key: key, HTTPRequestBody: httpRequestBody}
 	_out := StoreRESTOut{}
@@ -419,7 +451,9 @@ func (_c MulticastClient) StoreREST(ctx context.Context, key int, httpRequestBod
 	}
 }
 
-// DeleteREST deletes an existing person via REST.
+/*
+DeleteREST deletes an existing person via REST.
+*/
 func (_c Client) DeleteREST(ctx context.Context, key int) (httpStatusCode int, err error) { // MARKER: DeleteREST
 	_in := DeleteRESTIn{Key: key}
 	_out := DeleteRESTOut{}
@@ -436,7 +470,9 @@ func (_res *DeleteRESTResponse) Get() (httpStatusCode int, err error) { // MARKE
 	return _d.HTTPStatusCode, _res.err
 }
 
-// DeleteREST deletes an existing person via REST.
+/*
+DeleteREST deletes an existing person via REST.
+*/
 func (_c MulticastClient) DeleteREST(ctx context.Context, key int) iter.Seq[*DeleteRESTResponse] { // MARKER: DeleteREST
 	_in := DeleteRESTIn{Key: key}
 	_out := DeleteRESTOut{}
@@ -452,7 +488,9 @@ func (_c MulticastClient) DeleteREST(ctx context.Context, key int) iter.Seq[*Del
 	}
 }
 
-// ListREST lists persons matching the query via REST.
+/*
+ListREST lists persons matching the query via REST.
+*/
 func (_c Client) ListREST(ctx context.Context, q Query) (httpResponseBody []*Person, httpStatusCode int, err error) { // MARKER: ListREST
 	_in := ListRESTIn{Q: q}
 	_out := ListRESTOut{}
@@ -469,7 +507,9 @@ func (_res *ListRESTResponse) Get() (httpResponseBody []*Person, httpStatusCode 
 	return _d.HTTPResponseBody, _d.HTTPStatusCode, _res.err
 }
 
-// ListREST lists persons matching the query via REST.
+/*
+ListREST lists persons matching the query via REST.
+*/
 func (_c MulticastClient) ListREST(ctx context.Context, q Query) iter.Seq[*ListRESTResponse] { // MARKER: ListREST
 	_in := ListRESTIn{Q: q}
 	_out := ListRESTOut{}
@@ -485,7 +525,9 @@ func (_c MulticastClient) ListREST(ctx context.Context, q Query) iter.Seq[*ListR
 	}
 }
 
-// Demo serves a web page for trying out the REST API.
+/*
+Demo serves a web page for trying out the REST API.
+*/
 func (_c Client) Demo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Demo
 	if method == "" {
 		method = Demo.Method
@@ -504,7 +546,9 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 	)
 }
 
-// Demo serves a web page for trying out the REST API.
+/*
+Demo serves a web page for trying out the REST API.
+*/
 func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Demo
 	if method == "" {
 		method = Demo.Method

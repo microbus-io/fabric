@@ -124,13 +124,17 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 	return svc.OnShutdown(ctx) // No trace
 }
 
-// ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
-// is the only thing in this fixture that requires the time import in the generated recorder.
+/*
+ReconcileDuration records how long a reconciliation took, as a duration. Its time.Duration value type
+is the only thing in this fixture that requires the time import in the generated recorder.
+*/
 func (svc *Intermediate) RecordReconcileDuration(ctx context.Context, value time.Duration) (err error) { // MARKER: ReconcileDuration
 	return svc.RecordHistogram(ctx, configonlyapi.ReconcileDuration.OTelName, value.Seconds())
 }
 
-// Threshold is a plain integer config.
+/*
+Threshold is a plain integer config.
+*/
 func (svc *Intermediate) Threshold() (value int) { // MARKER: Threshold
 	_val := svc.Config(configonlyapi.Threshold.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -142,7 +146,9 @@ func (svc *Intermediate) SetThreshold(value int) (err error) { // MARKER: Thresh
 	return svc.SetConfig(configonlyapi.Threshold.Name, strconv.Itoa(value))
 }
 
-// DenyList is a multi-line config default; changes fire OnChangedDenyList.
+/*
+DenyList is a multi-line config default; changes fire OnChangedDenyList.
+*/
 func (svc *Intermediate) DenyList() (value string) { // MARKER: DenyList
 	return svc.Config(configonlyapi.DenyList.Name)
 }
@@ -152,8 +158,10 @@ func (svc *Intermediate) SetDenyList(value string) (err error) { // MARKER: Deny
 	return svc.SetConfig(configonlyapi.DenyList.Name, value)
 }
 
-// Retry is a structured (JSON) config whose value carrier is a struct, exercising the json getter/setter
-// and the qualification of the value type into the service package.
+/*
+Retry is a structured (JSON) config whose value carrier is a struct, exercising the json getter/setter
+and the qualification of the value type into the service package.
+*/
 func (svc *Intermediate) Retry() (value configonlyapi.RetryPolicy) { // MARKER: Retry
 	_val := svc.Config(configonlyapi.Retry.Name)
 	_ = json.Unmarshal([]byte(_val), &value)

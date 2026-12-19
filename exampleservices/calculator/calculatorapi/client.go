@@ -155,7 +155,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+/*
+Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+*/
 func (_c Client) Arithmetic(ctx context.Context, x int, op string, y int) (xEcho int, opEcho string, yEcho int, result int, err error) { // MARKER: Arithmetic
 	_in := ArithmeticIn{X: x, Op: op, Y: y}
 	_out := ArithmeticOut{}
@@ -172,7 +174,9 @@ func (_res *ArithmeticResponse) Get() (xEcho int, opEcho string, yEcho int, resu
 	return _d.XEcho, _d.OpEcho, _d.YEcho, _d.Result, _res.err
 }
 
-// Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+/*
+Arithmetic performs an arithmetic operation between two integers x and y given an operator op.
+*/
 func (_c MulticastClient) Arithmetic(ctx context.Context, x int, op string, y int) iter.Seq[*ArithmeticResponse] { // MARKER: Arithmetic
 	_in := ArithmeticIn{X: x, Op: op, Y: y}
 	_out := ArithmeticOut{}
@@ -188,7 +192,9 @@ func (_c MulticastClient) Arithmetic(ctx context.Context, x int, op string, y in
 	}
 }
 
-// Square prints the square of the integer x.
+/*
+Square prints the square of the integer x.
+*/
 func (_c Client) Square(ctx context.Context, x int) (xEcho int, result int, err error) { // MARKER: Square
 	_in := SquareIn{X: x}
 	_out := SquareOut{}
@@ -205,7 +211,9 @@ func (_res *SquareResponse) Get() (xEcho int, result int, err error) { // MARKER
 	return _d.XEcho, _d.Result, _res.err
 }
 
-// Square prints the square of the integer x.
+/*
+Square prints the square of the integer x.
+*/
 func (_c MulticastClient) Square(ctx context.Context, x int) iter.Seq[*SquareResponse] { // MARKER: Square
 	_in := SquareIn{X: x}
 	_out := SquareOut{}
@@ -221,7 +229,9 @@ func (_c MulticastClient) Square(ctx context.Context, x int) iter.Seq[*SquareRes
 	}
 }
 
-// Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+/*
+Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+*/
 func (_c Client) Distance(ctx context.Context, p1 Point, p2 Point) (d float64, err error) { // MARKER: Distance
 	_in := DistanceIn{P1: p1, P2: p2}
 	_out := DistanceOut{}
@@ -238,7 +248,9 @@ func (_res *DistanceResponse) Get() (d float64, err error) { // MARKER: Distance
 	return _d.D, _res.err
 }
 
-// Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+/*
+Distance calculates the distance between two points. It demonstrates the use of the defined type Point.
+*/
 func (_c MulticastClient) Distance(ctx context.Context, p1 Point, p2 Point) iter.Seq[*DistanceResponse] { // MARKER: Distance
 	_in := DistanceIn{P1: p1, P2: p2}
 	_out := DistanceOut{}

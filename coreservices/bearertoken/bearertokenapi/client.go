@@ -155,7 +155,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Mint signs a JWT with the given claims.
+/*
+Mint signs a JWT with the given claims.
+*/
 func (_c Client) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	_in := MintIn{Claims: claims}
 	_out := MintOut{}
@@ -172,7 +174,9 @@ func (_res *MintResponse) Get() (token string, err error) { // MARKER: Mint
 	return _d.Token, _res.err
 }
 
-// Mint signs a JWT with the given claims.
+/*
+Mint signs a JWT with the given claims.
+*/
 func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintResponse] { // MARKER: Mint
 	_in := MintIn{Claims: claims}
 	_out := MintOut{}
@@ -188,9 +192,11 @@ func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintRe
 	}
 }
 
-// JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-// The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-// sent the request, and must not trust it longer unless a later response renews it.
+/*
+JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
+The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
+sent the request, and must not trust it longer unless a later response renews it.
+*/
 func (_c Client) JWKS(ctx context.Context) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	_in := JWKSIn{}
 	_out := JWKSOut{}
@@ -207,9 +213,11 @@ func (_res *JWKSResponse) Get() (keys []JWK, maxAgeSeconds int, err error) { // 
 	return _d.Keys, _d.MaxAgeSeconds, _res.err
 }
 
-// JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-// The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-// sent the request, and must not trust it longer unless a later response renews it.
+/*
+JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
+The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
+sent the request, and must not trust it longer unless a later response renews it.
+*/
 func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { // MARKER: JWKS
 	_in := JWKSIn{}
 	_out := JWKSOut{}

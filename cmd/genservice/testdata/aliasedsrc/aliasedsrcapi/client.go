@@ -147,7 +147,9 @@ func (_res *OnTockResponse) Get() (delay time.Duration, err error) { // MARKER: 
 	return _d.Delay, _res.err
 }
 
-// OnTock fires on each tock.
+/*
+OnTock fires on each tock.
+*/
 func (_c MulticastTrigger) OnTock(ctx context.Context, origin u.URL) iter.Seq[*OnTockResponse] { // MARKER: OnTock
 	_in := OnTockIn{Origin: origin}
 	_out := OnTockOut{}
@@ -163,7 +165,9 @@ func (_c MulticastTrigger) OnTock(ctx context.Context, origin u.URL) iter.Seq[*O
 	}
 }
 
-// OnTock fires on each tock.
+/*
+OnTock fires on each tock.
+*/
 func (c Hook) OnTock(handler func(ctx context.Context, origin u.URL) (delay time.Duration, err error)) (unsub func() error, err error) { // MARKER: OnTock
 	doOnTock := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnTockIn

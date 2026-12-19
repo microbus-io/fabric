@@ -75,7 +75,9 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+/*
+Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+*/
 func (_c Client) Document(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Document
 	return _c.svc.Request(
 		ctx,
@@ -87,7 +89,9 @@ func (_c Client) Document(ctx context.Context, relativeURL string) (res *http.Re
 	)
 }
 
-// Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+/*
+Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+*/
 func (_c MulticastClient) Document(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Document
 	return _c.svc.Publish(
 		ctx,
@@ -99,7 +103,9 @@ func (_c MulticastClient) Document(ctx context.Context, relativeURL string) iter
 	)
 }
 
-// Explorer renders a human-friendly HTML browser for the OpenAPI documents on the bus. Without ?hostname=<host>, lists every service. With ?hostname=<host>, shows that service's endpoints.
+/*
+Explorer renders a human-friendly HTML browser for the OpenAPI documents on the bus. Without ?hostname=<host>, lists every service. With ?hostname=<host>, shows that service's endpoints.
+*/
 func (_c Client) Explorer(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Explorer
 	return _c.svc.Request(
 		ctx,
@@ -111,7 +117,9 @@ func (_c Client) Explorer(ctx context.Context, relativeURL string) (res *http.Re
 	)
 }
 
-// Explorer renders a human-friendly HTML browser for the OpenAPI documents on the bus. Without ?hostname=<host>, lists every service. With ?hostname=<host>, shows that service's endpoints.
+/*
+Explorer renders a human-friendly HTML browser for the OpenAPI documents on the bus. Without ?hostname=<host>, lists every service. With ?hostname=<host>, shows that service's endpoints.
+*/
 func (_c MulticastClient) Explorer(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Explorer
 	return _c.svc.Publish(
 		ctx,

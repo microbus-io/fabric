@@ -229,7 +229,9 @@ func (svc *Intermediate) doLocalKeys(w http.ResponseWriter, r *http.Request) (er
 	return err // No trace
 }
 
-// KeyRotationInterval is the duration between Ed25519 key rotations.
+/*
+KeyRotationInterval is the duration between Ed25519 key rotations.
+*/
 func (svc *Intermediate) KeyRotationInterval() (value time.Duration) { // MARKER: KeyRotationInterval
 	_val := svc.Config(accesstokenapi.KeyRotationInterval.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -241,7 +243,9 @@ func (svc *Intermediate) SetKeyRotationInterval(value time.Duration) (err error)
 	return svc.SetConfig(accesstokenapi.KeyRotationInterval.Name, value.String())
 }
 
-// DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.
+/*
+DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.
+*/
 func (svc *Intermediate) DefaultTokenLifetime() (value time.Duration) { // MARKER: DefaultTokenLifetime
 	_val := svc.Config(accesstokenapi.DefaultTokenLifetime.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -253,7 +257,9 @@ func (svc *Intermediate) SetDefaultTokenLifetime(value time.Duration) (err error
 	return svc.SetConfig(accesstokenapi.DefaultTokenLifetime.Name, value.String())
 }
 
-// MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
+/*
+MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
+*/
 func (svc *Intermediate) MaxTokenLifetime() (value time.Duration) { // MARKER: MaxTokenLifetime
 	_val := svc.Config(accesstokenapi.MaxTokenLifetime.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -265,7 +271,9 @@ func (svc *Intermediate) SetMaxTokenLifetime(value time.Duration) (err error) { 
 	return svc.SetConfig(accesstokenapi.MaxTokenLifetime.Name, value.String())
 }
 
-// JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+/*
+JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+*/
 func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
 	_val := svc.Config(accesstokenapi.JWKSMaxAge.Name)
 	_dur, _ := time.ParseDuration(_val)

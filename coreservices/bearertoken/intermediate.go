@@ -216,7 +216,9 @@ func (svc *Intermediate) doJWKS(w http.ResponseWriter, r *http.Request) (err err
 	return err // No trace
 }
 
-// AuthTokenTTL sets the TTL of the JWT.
+/*
+AuthTokenTTL sets the TTL of the JWT.
+*/
 func (svc *Intermediate) AuthTokenTTL() (value time.Duration) { // MARKER: AuthTokenTTL
 	_val := svc.Config(bearertokenapi.AuthTokenTTL.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -228,7 +230,9 @@ func (svc *Intermediate) SetAuthTokenTTL(value time.Duration) (err error) { // M
 	return svc.SetConfig(bearertokenapi.AuthTokenTTL.Name, value.String())
 }
 
-// PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
+/*
+PrivateKey is the Ed25519 private key used to sign JWTs, in PEM or raw base64 format.
+*/
 func (svc *Intermediate) PrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: PrivateKey
 	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.PrivateKey.Name))
 }
@@ -238,9 +242,11 @@ func (svc *Intermediate) SetPrivateKey(value bearertokenapi.PrivateKeyStr) (err 
 	return svc.SetConfig(bearertokenapi.PrivateKey.Name, string(value))
 }
 
-// AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-// JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
-// then remove it once the tokens of the old key expire, each step on every replica before the next.
+/*
+AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
+JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
+then remove it once the tokens of the old key expire, each step on every replica before the next.
+*/
 func (svc *Intermediate) AltPrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: AltPrivateKey
 	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.AltPrivateKey.Name))
 }
@@ -250,7 +256,9 @@ func (svc *Intermediate) SetAltPrivateKey(value bearertokenapi.PrivateKeyStr) (e
 	return svc.SetConfig(bearertokenapi.AltPrivateKey.Name, string(value))
 }
 
-// JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+/*
+JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
+*/
 func (svc *Intermediate) JWKSMaxAge() (value time.Duration) { // MARKER: JWKSMaxAge
 	_val := svc.Config(bearertokenapi.JWKSMaxAge.Name)
 	_dur, _ := time.ParseDuration(_val)

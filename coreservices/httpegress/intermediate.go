@@ -132,7 +132,9 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 	return svc.OnShutdown(ctx) // No trace
 }
 
-// ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.
+/*
+ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.
+*/
 func (svc *Intermediate) ResponseMemoryLimit() (value int) { // MARKER: ResponseMemoryLimit
 	_val := svc.Config(httpegressapi.ResponseMemoryLimit.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

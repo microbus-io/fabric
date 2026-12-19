@@ -341,7 +341,9 @@ func (svc *Intermediate) doListREST(w http.ResponseWriter, r *http.Request) (err
 	return err // No trace
 }
 
-// SQLDataSourceName is the connection string of the SQL database.
+/*
+SQLDataSourceName is the connection string of the SQL database.
+*/
 func (svc *Intermediate) SQLDataSourceName() (value string) { // MARKER: SQLDataSourceName
 	return svc.Config(yellowpagesapi.SQLDataSourceName.Name)
 }

@@ -76,9 +76,11 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// Login renders a simple login screen that authenticates a user.
-// Known users are hardcoded as "admin", "manager" and "user".
-// The password is "password".
+/*
+Login renders a simple login screen that authenticates a user.
+Known users are hardcoded as "admin", "manager" and "user".
+The password is "password".
+*/
 func (_c Client) Login(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Login
 	if method == "" {
 		method = Login.Method
@@ -97,9 +99,11 @@ func (_c Client) Login(ctx context.Context, method string, relativeURL string, b
 	)
 }
 
-// Login renders a simple login screen that authenticates a user.
-// Known users are hardcoded as "admin", "manager" and "user".
-// The password is "password".
+/*
+Login renders a simple login screen that authenticates a user.
+Known users are hardcoded as "admin", "manager" and "user".
+The password is "password".
+*/
 func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Login
 	if method == "" {
 		method = Login.Method
@@ -118,7 +122,9 @@ func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL 
 	)
 }
 
-// Logout renders a page that logs out the user.
+/*
+Logout renders a page that logs out the user.
+*/
 func (_c Client) Logout(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Logout
 	if method == "" {
 		method = Logout.Method
@@ -137,7 +143,9 @@ func (_c Client) Logout(ctx context.Context, method string, relativeURL string, 
 	)
 }
 
-// Logout renders a page that logs out the user.
+/*
+Logout renders a page that logs out the user.
+*/
 func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Logout
 	if method == "" {
 		method = Logout.Method
@@ -156,8 +164,10 @@ func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL
 	)
 }
 
-// Welcome renders a page that is shown to the user after a successful login.
-// Rendering is adjusted based on the user's roles.
+/*
+Welcome renders a page that is shown to the user after a successful login.
+Rendering is adjusted based on the user's roles.
+*/
 func (_c Client) Welcome(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Welcome
 	if method == "" {
 		method = Welcome.Method
@@ -176,8 +186,10 @@ func (_c Client) Welcome(ctx context.Context, method string, relativeURL string,
 	)
 }
 
-// Welcome renders a page that is shown to the user after a successful login.
-// Rendering is adjusted based on the user's roles.
+/*
+Welcome renders a page that is shown to the user after a successful login.
+Rendering is adjusted based on the user's roles.
+*/
 func (_c MulticastClient) Welcome(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Welcome
 	if method == "" {
 		method = Welcome.Method
@@ -196,7 +208,9 @@ func (_c MulticastClient) Welcome(ctx context.Context, method string, relativeUR
 	)
 }
 
-// AdminOnly is only accessible by admins.
+/*
+AdminOnly is only accessible by admins.
+*/
 func (_c Client) AdminOnly(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: AdminOnly
 	return _c.svc.Request(
 		ctx,
@@ -208,7 +222,9 @@ func (_c Client) AdminOnly(ctx context.Context, relativeURL string) (res *http.R
 	)
 }
 
-// AdminOnly is only accessible by admins.
+/*
+AdminOnly is only accessible by admins.
+*/
 func (_c MulticastClient) AdminOnly(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: AdminOnly
 	return _c.svc.Publish(
 		ctx,
@@ -220,7 +236,9 @@ func (_c MulticastClient) AdminOnly(ctx context.Context, relativeURL string) ite
 	)
 }
 
-// ManagerOnly is only accessible by managers.
+/*
+ManagerOnly is only accessible by managers.
+*/
 func (_c Client) ManagerOnly(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: ManagerOnly
 	return _c.svc.Request(
 		ctx,
@@ -232,7 +250,9 @@ func (_c Client) ManagerOnly(ctx context.Context, relativeURL string) (res *http
 	)
 }
 
-// ManagerOnly is only accessible by managers.
+/*
+ManagerOnly is only accessible by managers.
+*/
 func (_c MulticastClient) ManagerOnly(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: ManagerOnly
 	return _c.svc.Publish(
 		ctx,

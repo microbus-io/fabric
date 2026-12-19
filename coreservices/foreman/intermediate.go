@@ -641,10 +641,12 @@ func (svc *Intermediate) doContinue(w http.ResponseWriter, r *http.Request) (err
 	return err // No trace
 }
 
-// AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
-// endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
-// and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
-// framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+/*
+AckTimeouts counts task dispatches that hit a 404 ack-timeout (no microservice acked the dispatch), keyed by the task
+endpoint and the outcome: "retry" when the foreman sent the step again, "giveup" when the RedeliveryHorizon was spent
+and the step was failed. The "giveup" series is the alertable "a microservice is missing" signal. Named to parallel the
+framework's microbus_client_timeout_requests; the Prometheus exporter appends the _total suffix.
+*/
 func (svc *Intermediate) IncrementAckTimeouts(ctx context.Context, value int, task_url string, outcome string) (err error) { // MARKER: AckTimeouts
 	return svc.IncrementCounter(ctx, foremanapi.AckTimeouts.OTelName, float64(value),
 		"task_url", task_url,
@@ -652,14 +654,16 @@ func (svc *Intermediate) IncrementAckTimeouts(ctx context.Context, value int, ta
 	)
 }
 
-// Shards declares the database shards that hold flows and steps, one entry per shard. Each carries its own
-// Index (>= 1, unique, stable across restarts and identical on every replica), DSN (used verbatim, no
-// templating), MaxConnections (the connection budget shared by the replicas that dispatch the shard, 0 to let the
-// engine derive it), Weight (the shard's relative share of new-flow placement; any weight other than 1 switches the
-// fleet to weighted placement), and Cordoned (excludes the shard from new-flow placement while everything already
-// resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
-// after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
-// file shard.
+/*
+Shards declares the database shards that hold flows and steps, one entry per shard. Each carries its own
+Index (>= 1, unique, stable across restarts and identical on every replica), DSN (used verbatim, no
+templating), MaxConnections (the connection budget shared by the replicas that dispatch the shard, 0 to let the
+engine derive it), Weight (the shard's relative share of new-flow placement; any weight other than 1 switches the
+fleet to weighted placement), and Cordoned (excludes the shard from new-flow placement while everything already
+resident keeps running). Shards can be added but never removed, and a change takes effect only on restart,
+after a coordinated restart of every replica. Left empty, a LOCAL deployment falls back to a single SQLite
+file shard.
+*/
 func (svc *Intermediate) Shards() (value []foremanapi.ShardSpec) { // MARKER: Shards
 	_val := svc.Config(foremanapi.Shards.Name)
 	_ = json.Unmarshal([]byte(_val), &value)
@@ -676,9 +680,11 @@ func (svc *Intermediate) SetShards(value []foremanapi.ShardSpec) (err error) { /
 	return svc.SetConfig(foremanapi.Shards.Name, string(_data))
 }
 
-// Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the
-// ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits,
-// and serves reads but never executes a task.
+/*
+Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the
+ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits,
+and serves reads but never executes a task.
+*/
 func (svc *Intermediate) Workers() (value int) { // MARKER: Workers
 	_val := svc.Config(foremanapi.Workers.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -690,9 +696,11 @@ func (svc *Intermediate) SetWorkers(value int) (err error) { // MARKER: Workers
 	return svc.SetConfig(foremanapi.Workers.Name, strconv.Itoa(value))
 }
 
-// TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch
-// call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare
-// a shorter budget of its own via sub.TimeBudget.
+/*
+TimeBudget is the default time budget for a single task step's execution, applied as the timeout on the task dispatch
+call. A flow may override it per-flow via FlowOptions.TimeBudget, up to a hard 15m ceiling; a task endpoint may declare
+a shorter budget of its own via sub.TimeBudget.
+*/
 func (svc *Intermediate) TimeBudget() (value time.Duration) { // MARKER: TimeBudget
 	_val := svc.Config(foremanapi.TimeBudget.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -704,8 +712,10 @@ func (svc *Intermediate) SetTimeBudget(value time.Duration) (err error) { // MAR
 	return svc.SetConfig(foremanapi.TimeBudget.Name, value.String())
 }
 
-// MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a
-// flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
+/*
+MaxPriority is the number of priority levels flows may use. Priorities run from 1 (served first) to MaxPriority, and a
+flow that sets none gets the midpoint. Set the same value on every replica; it takes effect on restart.
+*/
 func (svc *Intermediate) MaxPriority() (value int) { // MARKER: MaxPriority
 	_val := svc.Config(foremanapi.MaxPriority.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -717,9 +727,11 @@ func (svc *Intermediate) SetMaxPriority(value int) (err error) { // MARKER: MaxP
 	return svc.SetConfig(foremanapi.MaxPriority.Name, strconv.Itoa(value))
 }
 
-// Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it
-// closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted
-// instead. Set the same value on every replica; it takes effect on restart.
+/*
+Retention is the number of days the archive keeps closed flows. A flow moves to the archive about a minute after it
+closes, and is dropped with its archive day once the retention has passed. 0 keeps no archive: a closed flow is deleted
+instead. Set the same value on every replica; it takes effect on restart.
+*/
 func (svc *Intermediate) Retention() (value int) { // MARKER: Retention
 	_val := svc.Config(foremanapi.Retention.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -731,10 +743,12 @@ func (svc *Intermediate) SetRetention(value int) (err error) { // MARKER: Retent
 	return svc.SetConfig(foremanapi.Retention.Name, strconv.Itoa(value))
 }
 
-// FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs,
-// and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow
-// is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes
-// effect on restart.
+/*
+FlowExpiration terminates a flow that is still running or interrupted this long after its creation, with its subgraphs,
+and deletes it without archiving. The check runs hourly, or every half of the expiration when that is shorter, so a flow
+is terminated up to that long after it expires. 0 never expires a flow. Set the same value on every replica; it takes
+effect on restart.
+*/
 func (svc *Intermediate) FlowExpiration() (value time.Duration) { // MARKER: FlowExpiration
 	_val := svc.Config(foremanapi.FlowExpiration.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -746,10 +760,12 @@ func (svc *Intermediate) SetFlowExpiration(value time.Duration) (err error) { //
 	return svc.SetConfig(foremanapi.FlowExpiration.Name, value.String())
 }
 
-// RedeliveryHorizon is how long the foreman keeps sending a step again while its task cannot be delivered: no
-// microservice takes it, the token of its actor cannot be minted, or its work was cut off before it replied. It counts
-// the waits between attempts, from 1 second doubling to 1 hour, so the default of 96 hours covers an outage over a long
-// weekend. A step past it fails with a 503.
+/*
+RedeliveryHorizon is how long the foreman keeps sending a step again while its task cannot be delivered: no
+microservice takes it, the token of its actor cannot be minted, or its work was cut off before it replied. It counts
+the waits between attempts, from 1 second doubling to 1 hour, so the default of 96 hours covers an outage over a long
+weekend. A step past it fails with a 503.
+*/
 func (svc *Intermediate) RedeliveryHorizon() (value time.Duration) { // MARKER: RedeliveryHorizon
 	_val := svc.Config(foremanapi.RedeliveryHorizon.Name)
 	_dur, _ := time.ParseDuration(_val)

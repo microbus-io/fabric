@@ -155,7 +155,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Registered returns the list of registered users.
+/*
+Registered returns the list of registered users.
+*/
 func (_c Client) Registered(ctx context.Context) (emails []string, err error) { // MARKER: Registered
 	_in := RegisteredIn{}
 	_out := RegisteredOut{}
@@ -172,7 +174,9 @@ func (_res *RegisteredResponse) Get() (emails []string, err error) { // MARKER: 
 	return _d.Emails, _res.err
 }
 
-// Registered returns the list of registered users.
+/*
+Registered returns the list of registered users.
+*/
 func (_c MulticastClient) Registered(ctx context.Context) iter.Seq[*RegisteredResponse] { // MARKER: Registered
 	_in := RegisteredIn{}
 	_out := RegisteredOut{}

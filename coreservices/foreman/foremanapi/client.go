@@ -141,9 +141,11 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
-// start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
-// as the caller's actor, or with no actor if the caller has none.
+/*
+Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
+start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
+as the caller's actor, or with no actor if the caller has none.
+*/
 func (_c Client) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) { // MARKER: Create
 	_in := CreateIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := CreateOut{}
@@ -160,9 +162,11 @@ func (_res *CreateResponse) Get() (flowKey string, err error) { // MARKER: Creat
 	return _d.FlowKey, _res.err
 }
 
-// Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
-// start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
-// as the caller's actor, or with no actor if the caller has none.
+/*
+Create creates a flow for a workflow and immediately runs it, returning the running flow's key. There is no separate
+start step; for a deferred start, have the entry task call flow.Interrupt and Resume it when ready. The flow's tasks run
+as the caller's actor, or with no actor if the caller has none.
+*/
 func (_c MulticastClient) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) iter.Seq[*CreateResponse] { // MARKER: Create
 	_in := CreateIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := CreateOut{}
@@ -178,7 +182,9 @@ func (_c MulticastClient) Create(ctx context.Context, workflowURL string, initia
 	}
 }
 
-// Snapshot returns the current outcome of a flow.
+/*
+Snapshot returns the current outcome of a flow.
+*/
 func (_c Client) Snapshot(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Snapshot
 	_in := SnapshotIn{FlowKey: flowKey}
 	_out := SnapshotOut{}
@@ -195,7 +201,9 @@ func (_res *SnapshotResponse) Get() (outcome *workflow.FlowOutcome, err error) {
 	return _d.Outcome, _res.err
 }
 
-// Snapshot returns the current outcome of a flow.
+/*
+Snapshot returns the current outcome of a flow.
+*/
 func (_c MulticastClient) Snapshot(ctx context.Context, flowKey string) iter.Seq[*SnapshotResponse] { // MARKER: Snapshot
 	_in := SnapshotIn{FlowKey: flowKey}
 	_out := SnapshotOut{}
@@ -211,8 +219,10 @@ func (_c MulticastClient) Snapshot(ctx context.Context, flowKey string) iter.Seq
 	}
 }
 
-// Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the time any of its
-// steps was last updated changes, across the flow and its nested subgraphs.
+/*
+Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the time any of its
+steps was last updated changes, across the flow and its nested subgraphs.
+*/
 func (_c Client) Fingerprint(ctx context.Context, flowKey string) (fingerprint string, status string, err error) { // MARKER: Fingerprint
 	_in := FingerprintIn{FlowKey: flowKey}
 	_out := FingerprintOut{}
@@ -229,8 +239,10 @@ func (_res *FingerprintResponse) Get() (fingerprint string, status string, err e
 	return _d.Fingerprint, _d.Status, _res.err
 }
 
-// Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the time any of its
-// steps was last updated changes, across the flow and its nested subgraphs.
+/*
+Fingerprint returns a short opaque hash that changes when the flow's status, its step count, or the time any of its
+steps was last updated changes, across the flow and its nested subgraphs.
+*/
 func (_c MulticastClient) Fingerprint(ctx context.Context, flowKey string) iter.Seq[*FingerprintResponse] { // MARKER: Fingerprint
 	_in := FingerprintIn{FlowKey: flowKey}
 	_out := FingerprintOut{}
@@ -246,7 +258,9 @@ func (_c MulticastClient) Fingerprint(ctx context.Context, flowKey string) iter.
 	}
 }
 
-// Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+/*
+Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+*/
 func (_c Client) Resume(ctx context.Context, flowKey string, resumeData any) (err error) { // MARKER: Resume
 	_in := ResumeIn{FlowKey: flowKey, ResumeData: resumeData}
 	_out := ResumeOut{}
@@ -262,7 +276,9 @@ func (_res *ResumeResponse) Get() (err error) { // MARKER: Resume
 	return _res.err
 }
 
-// Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+/*
+Resume continues an interrupted flow, delivering resumeData to the task that armed flow.Interrupt.
+*/
 func (_c MulticastClient) Resume(ctx context.Context, flowKey string, resumeData any) iter.Seq[*ResumeResponse] { // MARKER: Resume
 	_in := ResumeIn{FlowKey: flowKey, ResumeData: resumeData}
 	_out := ResumeOut{}
@@ -278,10 +294,12 @@ func (_c MulticastClient) Resume(ctx context.Context, flowKey string, resumeData
 	}
 }
 
-// Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
-// task already running finishes, and each step that would start after the call receives the cancellation on its onError
-// transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
-// it. A flow whose last step is running completes.
+/*
+Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
+task already running finishes, and each step that would start after the call receives the cancellation on its onError
+transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
+it. A flow whose last step is running completes.
+*/
 func (_c Client) Cancel(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Cancel
 	_in := CancelIn{FlowKey: flowKey, Reason: reason}
 	_out := CancelOut{}
@@ -297,10 +315,12 @@ func (_res *CancelResponse) Get() (err error) { // MARKER: Cancel
 	return _res.err
 }
 
-// Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
-// task already running finishes, and each step that would start after the call receives the cancellation on its onError
-// transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
-// it. A flow whose last step is running completes.
+/*
+Cancel gracefully stops a flow. It returns once the request is recorded, not when the flow stops: use Await for that. A
+task already running finishes, and each step that would start after the call receives the cancellation on its onError
+transition instead, so the workflow can react. A step that is sleeping, backing off or interrupted is woken to receive
+it. A flow whose last step is running completes.
+*/
 func (_c MulticastClient) Cancel(ctx context.Context, flowKey string, reason string) iter.Seq[*CancelResponse] { // MARKER: Cancel
 	_in := CancelIn{FlowKey: flowKey, Reason: reason}
 	_out := CancelOut{}
@@ -316,9 +336,11 @@ func (_c MulticastClient) Cancel(ctx context.Context, flowKey string, reason str
 	}
 }
 
-// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
-// onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
-// the outcome reports Terminating. A terminated flow has no final state.
+/*
+Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
+onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
+the outcome reports Terminating. A terminated flow has no final state.
+*/
 func (_c Client) Terminate(ctx context.Context, flowKey string, reason string) (err error) { // MARKER: Terminate
 	_in := TerminateIn{FlowKey: flowKey, Reason: reason}
 	_out := TerminateOut{}
@@ -334,9 +356,11 @@ func (_res *TerminateResponse) Get() (err error) { // MARKER: Terminate
 	return _res.err
 }
 
-// Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
-// onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
-// the outcome reports Terminating. A terminated flow has no final state.
+/*
+Terminate forcefully and unconditionally stops a running or interrupted flow and its subgraph hierarchy, taking no
+onError transition. It returns once the request is recorded, not when the flow stops: use Await for that. Until then,
+the outcome reports Terminating. A terminated flow has no final state.
+*/
 func (_c MulticastClient) Terminate(ctx context.Context, flowKey string, reason string) iter.Seq[*TerminateResponse] { // MARKER: Terminate
 	_in := TerminateIn{FlowKey: flowKey, Reason: reason}
 	_out := TerminateOut{}
@@ -352,11 +376,13 @@ func (_c MulticastClient) Terminate(ctx context.Context, flowKey string, reason 
 	}
 }
 
-// Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
-// there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
-// be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-// history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-// baggage.
+/*
+Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
+there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
+be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
+history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
+baggage.
+*/
 func (_c Client) Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) { // MARKER: Fork
 	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides}
 	_out := ForkOut{}
@@ -373,11 +399,13 @@ func (_res *ForkResponse) Get() (newFlowKey string, err error) { // MARKER: Fork
 	return _d.NewFlowKey, _res.err
 }
 
-// Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
-// there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
-// be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-// history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-// baggage.
+/*
+Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
+there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
+be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
+history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
+baggage.
+*/
 func (_c MulticastClient) Fork(ctx context.Context, stepKey string, stateOverrides any) iter.Seq[*ForkResponse] { // MARKER: Fork
 	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides}
 	_out := ForkOut{}
@@ -393,7 +421,9 @@ func (_c MulticastClient) Fork(ctx context.Context, stepKey string, stateOverrid
 	}
 }
 
-// History returns the step-by-step execution history of a flow.
+/*
+History returns the step-by-step execution history of a flow.
+*/
 func (_c Client) History(ctx context.Context, flowKey string) (steps []FlowStep, err error) { // MARKER: History
 	_in := HistoryIn{FlowKey: flowKey}
 	_out := HistoryOut{}
@@ -410,7 +440,9 @@ func (_res *HistoryResponse) Get() (steps []FlowStep, err error) { // MARKER: Hi
 	return _d.Steps, _res.err
 }
 
-// History returns the step-by-step execution history of a flow.
+/*
+History returns the step-by-step execution history of a flow.
+*/
 func (_c MulticastClient) History(ctx context.Context, flowKey string) iter.Seq[*HistoryResponse] { // MARKER: History
 	_in := HistoryIn{FlowKey: flowKey}
 	_out := HistoryOut{}
@@ -426,8 +458,10 @@ func (_c MulticastClient) History(ctx context.Context, flowKey string) iter.Seq[
 	}
 }
 
-// Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
-// omits.
+/*
+Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
+omits.
+*/
 func (_c Client) Step(ctx context.Context, stepKey string) (step *FlowStep, err error) { // MARKER: Step
 	_in := StepIn{StepKey: stepKey}
 	_out := StepOut{}
@@ -444,8 +478,10 @@ func (_res *StepResponse) Get() (step *FlowStep, err error) { // MARKER: Step
 	return _d.Step, _res.err
 }
 
-// Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
-// omits.
+/*
+Step returns the full detail of one execution step, including the state, changes and interrupt payload that History
+omits.
+*/
 func (_c MulticastClient) Step(ctx context.Context, stepKey string) iter.Seq[*StepResponse] { // MARKER: Step
 	_in := StepIn{StepKey: stepKey}
 	_out := StepOut{}
@@ -461,9 +497,11 @@ func (_c MulticastClient) Step(ctx context.Context, stepKey string) iter.Seq[*St
 	}
 }
 
-// ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
-// required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
-// list at once for ListRecentlyClosed.
+/*
+ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
+required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
+list at once for ListRecentlyClosed.
+*/
 func (_c Client) ListOpen(ctx context.Context, query Query) (flows []FlowSummary, err error) { // MARKER: ListOpen
 	_in := ListOpenIn{Query: query}
 	_out := ListOpenOut{}
@@ -480,9 +518,11 @@ func (_res *ListOpenResponse) Get() (flows []FlowSummary, err error) { // MARKER
 	return _d.Flows, _res.err
 }
 
-// ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
-// required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
-// list at once for ListRecentlyClosed.
+/*
+ListOpen lists the open (running or interrupted) flows matching the query, most recently updated first. Query.Limit is
+required. Query.FromTime and Query.ToTime optionally bound when a flow was last updated. A flow that closes leaves this
+list at once for ListRecentlyClosed.
+*/
 func (_c MulticastClient) ListOpen(ctx context.Context, query Query) iter.Seq[*ListOpenResponse] { // MARKER: ListOpen
 	_in := ListOpenIn{Query: query}
 	_out := ListOpenOut{}
@@ -498,9 +538,11 @@ func (_c MulticastClient) ListOpen(ctx context.Context, query Query) iter.Seq[*L
 	}
 }
 
-// ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
-// archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
-// Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+/*
+ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
+archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
+Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+*/
 func (_c Client) ListClosed(ctx context.Context, query Query) (flows []FlowSummary, err error) { // MARKER: ListClosed
 	_in := ListClosedIn{Query: query}
 	_out := ListClosedOut{}
@@ -517,9 +559,11 @@ func (_res *ListClosedResponse) Get() (flows []FlowSummary, err error) { // MARK
 	return _d.Flows, _res.err
 }
 
-// ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
-// archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
-// Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+/*
+ListClosed lists the closed (completed, failed, terminated or cancelled) flows matching the query, most recently
+archived first. A flow is archived about a minute after it closes, and is in ListRecentlyClosed until then. Query.Limit,
+Query.FromTime and Query.ToTime are required, and the window may reach at most 31 days of the archive.
+*/
 func (_c MulticastClient) ListClosed(ctx context.Context, query Query) iter.Seq[*ListClosedResponse] { // MARKER: ListClosed
 	_in := ListClosedIn{Query: query}
 	_out := ListClosedOut{}
@@ -535,10 +579,12 @@ func (_c MulticastClient) ListClosed(ctx context.Context, query Query) iter.Seq[
 	}
 }
 
-// ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
-// query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
-// and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
-// FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+/*
+ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
+query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
+and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+*/
 func (_c Client) ListRecentlyClosed(ctx context.Context, query Query) (flows []FlowSummary, err error) { // MARKER: ListRecentlyClosed
 	_in := ListRecentlyClosedIn{Query: query}
 	_out := ListRecentlyClosedOut{}
@@ -555,10 +601,12 @@ func (_res *ListRecentlyClosedResponse) Get() (flows []FlowSummary, err error) {
 	return _d.Flows, _res.err
 }
 
-// ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
-// query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
-// and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
-// FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+/*
+ListRecentlyClosed lists the closed (completed, failed, terminated or cancelled) flows not archived yet matching the
+query, most recently closed first. A flow is listed here from when it closes until it is archived, about a minute later,
+and then in ListClosed. To list every closed flow, call ListRecentlyClosed and then ListClosed, and drop duplicates by
+FlowKey. Query.Limit is required. Query.FromTime and Query.ToTime optionally bound when a flow closed.
+*/
 func (_c MulticastClient) ListRecentlyClosed(ctx context.Context, query Query) iter.Seq[*ListRecentlyClosedResponse] { // MARKER: ListRecentlyClosed
 	_in := ListRecentlyClosedIn{Query: query}
 	_out := ListRecentlyClosedOut{}
@@ -574,8 +622,10 @@ func (_c MulticastClient) ListRecentlyClosed(ctx context.Context, query Query) i
 	}
 }
 
-// Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
-// unknown key is a 404.
+/*
+Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
+unknown key is a 404.
+*/
 func (_c Client) Summary(ctx context.Context, flowKey string) (summary *FlowSummary, err error) { // MARKER: Summary
 	_in := SummaryIn{FlowKey: flowKey}
 	_out := SummaryOut{}
@@ -592,8 +642,10 @@ func (_res *SummaryResponse) Get() (summary *FlowSummary, err error) { // MARKER
 	return _d.Summary, _res.err
 }
 
-// Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
-// unknown key is a 404.
+/*
+Summary returns the summary of one flow by its key, as the lists return it, whether open or closed, archived or not. An
+unknown key is a 404.
+*/
 func (_c MulticastClient) Summary(ctx context.Context, flowKey string) iter.Seq[*SummaryResponse] { // MARKER: Summary
 	_in := SummaryIn{FlowKey: flowKey}
 	_out := SummaryOut{}
@@ -609,8 +661,10 @@ func (_c MulticastClient) Summary(ctx context.Context, flowKey string) iter.Seq[
 	}
 }
 
-// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
-// terminated is removed once it closes.
+/*
+Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
+terminated is removed once it closes.
+*/
 func (_c Client) Delete(ctx context.Context, flowKey string) (err error) { // MARKER: Delete
 	_in := DeleteIn{FlowKey: flowKey}
 	_out := DeleteOut{}
@@ -626,8 +680,10 @@ func (_res *DeleteResponse) Get() (err error) { // MARKER: Delete
 	return _res.err
 }
 
-// Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
-// terminated is removed once it closes.
+/*
+Delete removes a closed flow and its subgraphs. An open flow is a 409: Terminate it first. A flow that is being
+terminated is removed once it closes.
+*/
 func (_c MulticastClient) Delete(ctx context.Context, flowKey string) iter.Seq[*DeleteResponse] { // MARKER: Delete
 	_in := DeleteIn{FlowKey: flowKey}
 	_out := DeleteOut{}
@@ -643,9 +699,11 @@ func (_c MulticastClient) Delete(ctx context.Context, flowKey string) iter.Seq[*
 	}
 }
 
-// Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
-// Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
-// is true. Open flows are never touched.
+/*
+Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
+Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
+is true. Open flows are never touched.
+*/
 func (_c Client) Purge(ctx context.Context, query Query) (removed int, done bool, err error) { // MARKER: Purge
 	_in := PurgeIn{Query: query}
 	_out := PurgeOut{}
@@ -662,9 +720,11 @@ func (_res *PurgeResponse) Get() (removed int, done bool, err error) { // MARKER
 	return _d.Removed, _d.Done, _res.err
 }
 
-// Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
-// Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
-// is true. Open flows are never touched.
+/*
+Purge removes the closed flows that ListClosed lists for the query, and their subgraphs, oldest archived first.
+Query.Limit, Query.FromTime and Query.ToTime are required, and Limit caps the flows removed per call. Call it until done
+is true. Open flows are never touched.
+*/
 func (_c MulticastClient) Purge(ctx context.Context, query Query) iter.Seq[*PurgeResponse] { // MARKER: Purge
 	_in := PurgeIn{Query: query}
 	_out := PurgeOut{}
@@ -680,8 +740,10 @@ func (_c MulticastClient) Purge(ctx context.Context, query Query) iter.Seq[*Purg
 	}
 }
 
-// PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
-// whatever the retention. A time after today is a 400.
+/*
+PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
+whatever the retention. A time after today is a 400.
+*/
 func (_c Client) PurgeBefore(ctx context.Context, before time.Time) (err error) { // MARKER: PurgeBefore
 	_in := PurgeBeforeIn{Before: before}
 	_out := PurgeBeforeOut{}
@@ -697,8 +759,10 @@ func (_res *PurgeBeforeResponse) Get() (err error) { // MARKER: PurgeBefore
 	return _res.err
 }
 
-// PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
-// whatever the retention. A time after today is a 400.
+/*
+PurgeBefore drops the archive's records of every UTC day before the one containing the given time, on every shard,
+whatever the retention. A time after today is a 400.
+*/
 func (_c MulticastClient) PurgeBefore(ctx context.Context, before time.Time) iter.Seq[*PurgeBeforeResponse] { // MARKER: PurgeBefore
 	_in := PurgeBeforeIn{Before: before}
 	_out := PurgeBeforeOut{}
@@ -714,7 +778,9 @@ func (_c MulticastClient) PurgeBefore(ctx context.Context, before time.Time) ite
 	}
 }
 
-// ShardInfo returns per-shard health (latency, error) for every database shard.
+/*
+ShardInfo returns per-shard health (latency, error) for every database shard.
+*/
 func (_c Client) ShardInfo(ctx context.Context) (shards []ShardSummary, err error) { // MARKER: ShardInfo
 	_in := ShardInfoIn{}
 	_out := ShardInfoOut{}
@@ -731,7 +797,9 @@ func (_res *ShardInfoResponse) Get() (shards []ShardSummary, err error) { // MAR
 	return _d.Shards, _res.err
 }
 
-// ShardInfo returns per-shard health (latency, error) for every database shard.
+/*
+ShardInfo returns per-shard health (latency, error) for every database shard.
+*/
 func (_c MulticastClient) ShardInfo(ctx context.Context) iter.Seq[*ShardInfoResponse] { // MARKER: ShardInfo
 	_in := ShardInfoIn{}
 	_out := ShardInfoOut{}
@@ -747,8 +815,10 @@ func (_c MulticastClient) ShardInfo(ctx context.Context) iter.Seq[*ShardInfoResp
 	}
 }
 
-// Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-// flow that is being terminated or cancelled has not stopped yet.
+/*
+Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
+flow that is being terminated or cancelled has not stopped yet.
+*/
 func (_c Client) Await(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Await
 	_in := AwaitIn{FlowKey: flowKey}
 	_out := AwaitOut{}
@@ -765,8 +835,10 @@ func (_res *AwaitResponse) Get() (outcome *workflow.FlowOutcome, err error) { //
 	return _d.Outcome, _res.err
 }
 
-// Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
-// flow that is being terminated or cancelled has not stopped yet.
+/*
+Await blocks until the flow stops, that is, until it closes or is interrupted, then returns the outcome. An interrupted
+flow that is being terminated or cancelled has not stopped yet.
+*/
 func (_c MulticastClient) Await(ctx context.Context, flowKey string) iter.Seq[*AwaitResponse] { // MARKER: Await
 	_in := AwaitIn{FlowKey: flowKey}
 	_out := AwaitOut{}
@@ -782,9 +854,11 @@ func (_c MulticastClient) Await(ctx context.Context, flowKey string) iter.Seq[*A
 	}
 }
 
-// Poll returns a flow's current outcome, waiting up to the request's time budget for it to stop. Unlike Await, a
-// timeout is not an error: a still-running flow returns a running outcome (Outcome.Stopped() is false) so a caller
-// bridging an open-ended flow to a bounded request can answer within its budget and re-poll immediately.
+/*
+Poll returns a flow's current outcome, waiting up to the request's time budget for it to stop. Unlike Await, a
+timeout is not an error: a still-running flow returns a running outcome (Outcome.Stopped() is false) so a caller
+bridging an open-ended flow to a bounded request can answer within its budget and re-poll immediately.
+*/
 func (_c Client) Poll(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error) { // MARKER: Poll
 	_in := PollIn{FlowKey: flowKey}
 	_out := PollOut{}
@@ -801,9 +875,11 @@ func (_res *PollResponse) Get() (outcome *workflow.FlowOutcome, err error) { // 
 	return _d.Outcome, _res.err
 }
 
-// Poll returns a flow's current outcome, waiting up to the request's time budget for it to stop. Unlike Await, a
-// timeout is not an error: a still-running flow returns a running outcome (Outcome.Stopped() is false) so a caller
-// bridging an open-ended flow to a bounded request can answer within its budget and re-poll immediately.
+/*
+Poll returns a flow's current outcome, waiting up to the request's time budget for it to stop. Unlike Await, a
+timeout is not an error: a still-running flow returns a running outcome (Outcome.Stopped() is false) so a caller
+bridging an open-ended flow to a bounded request can answer within its budget and re-poll immediately.
+*/
 func (_c MulticastClient) Poll(ctx context.Context, flowKey string) iter.Seq[*PollResponse] { // MARKER: Poll
 	_in := PollIn{FlowKey: flowKey}
 	_out := PollOut{}
@@ -819,8 +895,10 @@ func (_c MulticastClient) Poll(ctx context.Context, flowKey string) iter.Seq[*Po
 	}
 }
 
-// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
-// caller's actor, or with no actor if the caller has none.
+/*
+Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
+caller's actor, or with no actor if the caller has none.
+*/
 func (_c Client) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := RunOut{}
@@ -837,8 +915,10 @@ func (_res *RunResponse) Get() (outcome *workflow.FlowOutcome, err error) { // M
 	return _d.Outcome, _res.err
 }
 
-// Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
-// caller's actor, or with no actor if the caller has none.
+/*
+Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
+caller's actor, or with no actor if the caller has none.
+*/
 func (_c MulticastClient) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) iter.Seq[*RunResponse] { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
 	_out := RunOut{}
@@ -854,11 +934,13 @@ func (_c MulticastClient) Run(ctx context.Context, workflowURL string, initialSt
 	}
 }
 
-// Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-// additional state folded in through the graph's reducers. The new flow inherits its policy
-// (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-// Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-// flow that is not completed is a 409.
+/*
+Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
+additional state folded in through the graph's reducers. The new flow inherits its policy
+(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
+Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
+flow that is not completed is a 409.
+*/
 func (_c Client) Continue(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) { // MARKER: Continue
 	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState}
 	_out := ContinueOut{}
@@ -875,11 +957,13 @@ func (_res *ContinueResponse) Get() (newFlowKey string, err error) { // MARKER: 
 	return _d.NewFlowKey, _res.err
 }
 
-// Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-// additional state folded in through the graph's reducers. The new flow inherits its policy
-// (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-// Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-// flow that is not completed is a 409.
+/*
+Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
+additional state folded in through the graph's reducers. The new flow inherits its policy
+(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
+Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
+flow that is not completed is a 409.
+*/
 func (_c MulticastClient) Continue(ctx context.Context, flowKey string, additionalState any) iter.Seq[*ContinueResponse] { // MARKER: Continue
 	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState}
 	_out := ContinueOut{}
@@ -895,7 +979,9 @@ func (_c MulticastClient) Continue(ctx context.Context, flowKey string, addition
 	}
 }
 
-// HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
+/*
+HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
+*/
 func (_c Client) HistoryMermaid(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: HistoryMermaid
 	return _c.svc.Request(
 		ctx,
@@ -907,7 +993,9 @@ func (_c Client) HistoryMermaid(ctx context.Context, relativeURL string) (res *h
 	)
 }
 
-// HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
+/*
+HistoryMermaid renders an HTML page with a Mermaid diagram of the flow's execution history.
+*/
 func (_c MulticastClient) HistoryMermaid(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: HistoryMermaid
 	return _c.svc.Publish(
 		ctx,

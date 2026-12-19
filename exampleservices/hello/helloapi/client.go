@@ -76,7 +76,9 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// Hello prints a greeting.
+/*
+Hello prints a greeting.
+*/
 func (_c Client) Hello(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Hello
 	if method == "" {
 		method = Hello.Method
@@ -95,7 +97,9 @@ func (_c Client) Hello(ctx context.Context, method string, relativeURL string, b
 	)
 }
 
-// Hello prints a greeting.
+/*
+Hello prints a greeting.
+*/
 func (_c MulticastClient) Hello(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Hello
 	if method == "" {
 		method = Hello.Method
@@ -114,7 +118,9 @@ func (_c MulticastClient) Hello(ctx context.Context, method string, relativeURL 
 	)
 }
 
-// Echo back the incoming request in wire format.
+/*
+Echo back the incoming request in wire format.
+*/
 func (_c Client) Echo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Echo
 	if method == "" {
 		method = Echo.Method
@@ -133,7 +139,9 @@ func (_c Client) Echo(ctx context.Context, method string, relativeURL string, bo
 	)
 }
 
-// Echo back the incoming request in wire format.
+/*
+Echo back the incoming request in wire format.
+*/
 func (_c MulticastClient) Echo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Echo
 	if method == "" {
 		method = Echo.Method
@@ -152,7 +160,9 @@ func (_c MulticastClient) Echo(ctx context.Context, method string, relativeURL s
 	)
 }
 
-// Ping all microservices and list them.
+/*
+Ping all microservices and list them.
+*/
 func (_c Client) Ping(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Ping
 	if method == "" {
 		method = Ping.Method
@@ -171,7 +181,9 @@ func (_c Client) Ping(ctx context.Context, method string, relativeURL string, bo
 	)
 }
 
-// Ping all microservices and list them.
+/*
+Ping all microservices and list them.
+*/
 func (_c MulticastClient) Ping(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Ping
 	if method == "" {
 		method = Ping.Method
@@ -190,7 +202,9 @@ func (_c MulticastClient) Ping(ctx context.Context, method string, relativeURL s
 	)
 }
 
-// Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+/*
+Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+*/
 func (_c Client) Calculator(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Calculator
 	if method == "" {
 		method = Calculator.Method
@@ -209,7 +223,9 @@ func (_c Client) Calculator(ctx context.Context, method string, relativeURL stri
 	)
 }
 
-// Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+/*
+Calculator renders a UI for a calculator. The calculation operation is delegated to another microservice in order to demonstrate a call from one microservice to another.
+*/
 func (_c MulticastClient) Calculator(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Calculator
 	if method == "" {
 		method = Calculator.Method
@@ -228,7 +244,9 @@ func (_c MulticastClient) Calculator(ctx context.Context, method string, relativ
 	)
 }
 
-// BusPNG serves an image from the embedded resources.
+/*
+BusPNG serves an image from the embedded resources.
+*/
 func (_c Client) BusPNG(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: BusPNG
 	return _c.svc.Request(
 		ctx,
@@ -240,7 +258,9 @@ func (_c Client) BusPNG(ctx context.Context, relativeURL string) (res *http.Resp
 	)
 }
 
-// BusPNG serves an image from the embedded resources.
+/*
+BusPNG serves an image from the embedded resources.
+*/
 func (_c MulticastClient) BusPNG(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: BusPNG
 	return _c.svc.Publish(
 		ctx,
@@ -252,7 +272,9 @@ func (_c MulticastClient) BusPNG(ctx context.Context, relativeURL string) iter.S
 	)
 }
 
-// Localization prints hello in the language best matching the request's Accept-Language header.
+/*
+Localization prints hello in the language best matching the request's Accept-Language header.
+*/
 func (_c Client) Localization(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Localization
 	if method == "" {
 		method = Localization.Method
@@ -271,7 +293,9 @@ func (_c Client) Localization(ctx context.Context, method string, relativeURL st
 	)
 }
 
-// Localization prints hello in the language best matching the request's Accept-Language header.
+/*
+Localization prints hello in the language best matching the request's Accept-Language header.
+*/
 func (_c MulticastClient) Localization(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Localization
 	if method == "" {
 		method = Localization.Method
@@ -290,7 +314,9 @@ func (_c MulticastClient) Localization(ctx context.Context, method string, relat
 	)
 }
 
-// Root is the top-most root page.
+/*
+Root is the top-most root page.
+*/
 func (_c Client) Root(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Root
 	if method == "" {
 		method = Root.Method
@@ -309,7 +335,9 @@ func (_c Client) Root(ctx context.Context, method string, relativeURL string, bo
 	)
 }
 
-// Root is the top-most root page.
+/*
+Root is the top-most root page.
+*/
 func (_c MulticastClient) Root(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Root
 	if method == "" {
 		method = Root.Method

@@ -182,7 +182,9 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 	return err // No trace
 }
 
-// MessagesURL is the URL of the Claude messages endpoint.
+/*
+MessagesURL is the URL of the Claude messages endpoint.
+*/
 func (svc *Intermediate) MessagesURL() (value string) { // MARKER: MessagesURL
 	return svc.Config(claudellmapi.MessagesURL.Name)
 }
@@ -192,7 +194,9 @@ func (svc *Intermediate) SetMessagesURL(value string) (err error) { // MARKER: M
 	return svc.SetConfig(claudellmapi.MessagesURL.Name, value)
 }
 
-// ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.
+/*
+ModelsURL is the URL of the Claude models-list endpoint, used to refresh the alias table with the current catalog.
+*/
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
 	return svc.Config(claudellmapi.ModelsURL.Name)
 }
@@ -202,7 +206,9 @@ func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: Mod
 	return svc.SetConfig(claudellmapi.ModelsURL.Name, value)
 }
 
-// APIKey is the API key for the Claude API.
+/*
+APIKey is the API key for the Claude API.
+*/
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(claudellmapi.APIKey.Name)
 }

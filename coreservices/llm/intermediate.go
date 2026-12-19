@@ -416,7 +416,9 @@ func (svc *Intermediate) doChatLoop(w http.ResponseWriter, r *http.Request) (err
 	return nil
 }
 
-// LLMTokens counts tokens consumed per LLM turn
+/*
+LLMTokens counts tokens consumed per LLM turn
+*/
 func (svc *Intermediate) IncrementLLMTokens(ctx context.Context, value int, provider string, model string, direction string) (err error) { // MARKER: LLMTokens
 	return svc.IncrementCounter(ctx, llmapi.LLMTokens.OTelName, float64(value),
 		"provider", provider,
@@ -425,7 +427,9 @@ func (svc *Intermediate) IncrementLLMTokens(ctx context.Context, value int, prov
 	)
 }
 
-// ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/web/workflow), and the outcome (ok/error)
+/*
+ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/web/workflow), and the outcome (ok/error)
+*/
 func (svc *Intermediate) IncrementToolCalls(ctx context.Context, value int, tool_url string, tool_type string, outcome string) (err error) { // MARKER: ToolCalls
 	return svc.IncrementCounter(ctx, llmapi.ToolCalls.OTelName, float64(value),
 		"tool_url", tool_url,
@@ -434,10 +438,12 @@ func (svc *Intermediate) IncrementToolCalls(ctx context.Context, value int, tool
 	)
 }
 
-// RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
-// counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
-// hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
-// provider, which the horizon does not count. A step past it fails with the provider's error.
+/*
+RateLimitHorizon is how long the CallLLM task of the ChatLoop workflow keeps trying a provider that rate-limits it. It
+counts the backoff between attempts, which starts at about a second and doubles up to an hour, so the default of 96
+hours covers a quota that resets daily and the backlog after it. Each attempt also waits for the Retry-After of the
+provider, which the horizon does not count. A step past it fails with the provider's error.
+*/
 func (svc *Intermediate) RateLimitHorizon() (value time.Duration) { // MARKER: RateLimitHorizon
 	_val := svc.Config(llmapi.RateLimitHorizon.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -449,7 +455,9 @@ func (svc *Intermediate) SetRateLimitHorizon(value time.Duration) (err error) { 
 	return svc.SetConfig(llmapi.RateLimitHorizon.Name, value.String())
 }
 
-// MaxToolRounds is the maximum number of tool call round-trips per invocation.
+/*
+MaxToolRounds is the maximum number of tool call round-trips per invocation.
+*/
 func (svc *Intermediate) MaxToolRounds() (value int) { // MARKER: MaxToolRounds
 	_val := svc.Config(llmapi.MaxToolRounds.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

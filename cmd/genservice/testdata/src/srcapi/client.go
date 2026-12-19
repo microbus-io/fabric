@@ -146,7 +146,9 @@ func (_res *OnSrcEventResponse) Get() (ok bool, err error) { // MARKER: OnSrcEve
 	return _d.OK, _res.err
 }
 
-// OnSrcEvent fires when the source observes something noteworthy.
+/*
+OnSrcEvent fires when the source observes something noteworthy.
+*/
 func (_c MulticastTrigger) OnSrcEvent(ctx context.Context, detail string, origin url.URL) iter.Seq[*OnSrcEventResponse] { // MARKER: OnSrcEvent
 	_in := OnSrcEventIn{Detail: detail, Origin: origin}
 	_out := OnSrcEventOut{}
@@ -162,7 +164,9 @@ func (_c MulticastTrigger) OnSrcEvent(ctx context.Context, detail string, origin
 	}
 }
 
-// OnSrcEvent fires when the source observes something noteworthy.
+/*
+OnSrcEvent fires when the source observes something noteworthy.
+*/
 func (c Hook) OnSrcEvent(handler func(ctx context.Context, detail string, origin url.URL) (ok bool, err error)) (unsub func() error, err error) { // MARKER: OnSrcEvent
 	doOnSrcEvent := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnSrcEventIn

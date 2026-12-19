@@ -126,9 +126,11 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 	return svc.OnShutdown(ctx) // No trace
 }
 
-// SecretKey must be provided with the request to collect the metrics, preferably in an "Authorization: Bearer" header,
-// or in a "secretKey" query argument.
-// This key is required except in local development and tests.
+/*
+SecretKey must be provided with the request to collect the metrics, preferably in an "Authorization: Bearer" header,
+or in a "secretKey" query argument.
+This key is required except in local development and tests.
+*/
 func (svc *Intermediate) SecretKey() (value string) { // MARKER: SecretKey
 	return svc.Config(metricsapi.SecretKey.Name)
 }

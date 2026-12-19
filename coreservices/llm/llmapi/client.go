@@ -384,7 +384,9 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 	return flow.Subgraph(url, in, out)
 }
 
-// Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. opus), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. On error it still returns the items accumulated before the failure, so a caller running its own retry can resume from them (e.g. wait llmapi.RetryAfter(err) and re-call with the returned items) instead of restarting the conversation.
+/*
+Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. opus), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. On error it still returns the items accumulated before the failure, so a caller running its own retry can resume from them (e.g. wait llmapi.RetryAfter(err) and re-call with the returned items) instead of restarting the conversation.
+*/
 func (_c Client) Chat(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (itemsOut []Item, usage Usage, resolvedProvider string, err error) { // MARKER: Chat
 	_in := ChatIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}
 	_out := ChatOut{}
@@ -401,7 +403,9 @@ func (_res *ChatResponse) Get() (itemsOut []Item, usage Usage, resolvedProvider 
 	return _d.ItemsOut, _d.Usage, _d.ResolvedProvider, _res.err
 }
 
-// Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. opus), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. On error it still returns the items accumulated before the failure, so a caller running its own retry can resume from them (e.g. wait llmapi.RetryAfter(err) and re-call with the returned items) instead of restarting the conversation.
+/*
+Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. opus), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. On error it still returns the items accumulated before the failure, so a caller running its own retry can resume from them (e.g. wait llmapi.RetryAfter(err) and re-call with the returned items) instead of restarting the conversation.
+*/
 func (_c MulticastClient) Chat(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) iter.Seq[*ChatResponse] { // MARKER: Chat
 	_in := ChatIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}
 	_out := ChatOut{}
@@ -417,7 +421,9 @@ func (_c MulticastClient) Chat(ctx context.Context, provider string, model strin
 	}
 }
 
-// Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+/*
+Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+*/
 func (_c Client) Turn(ctx context.Context, model string, items []Item, tools []Tool, options *TurnOptions) (itemsOut []Item, stopReason string, usage Usage, err error) { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
 	_out := TurnOut{}
@@ -434,7 +440,9 @@ func (_res *TurnResponse) Get() (itemsOut []Item, stopReason string, usage Usage
 	return _d.ItemsOut, _d.StopReason, _d.Usage, _res.err
 }
 
-// Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+/*
+Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
+*/
 func (_c MulticastClient) Turn(ctx context.Context, model string, items []Item, tools []Tool, options *TurnOptions) iter.Seq[*TurnResponse] { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
 	_out := TurnOut{}
@@ -450,46 +458,58 @@ func (_c MulticastClient) Turn(ctx context.Context, model string, items []Item, 
 	}
 }
 
-// InitChat resolves caller-supplied tool URLs into LLM tool schemas via each host's OpenAPI document and stores them, along with chat options, in flow state for use by the rest of the chat loop.
+/*
+InitChat resolves caller-supplied tool URLs into LLM tool schemas via each host's OpenAPI document and stores them, along with chat options, in flow state for use by the rest of the chat loop.
+*/
 func (_c Executor) InitChat(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (err error) { // MARKER: InitChat
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, InitChat.Method, InitChat.Route, InitChatIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}, nil, _c.inFlow, _c.outFlow)
 	return err // No trace
 }
 
-// CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
-// results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
-// and writes the conversation back to items with the folded tool results and the new turn at its end.
+/*
+CallLLM is the sole writer of the items conversation state key. It folds the prior round's tool
+results (accumulated in the toolResults key by the fan-in) into the conversation, calls the provider,
+and writes the conversation back to items with the folded tool results and the new turn at its end.
+*/
 func (_c Executor) CallLLM(ctx context.Context, provider string, model string, items []Item, toolResults []ToolResult) (itemsOut []Item, pendingToolCalls []ToolCall, turnUsage Usage, err error) { // MARKER: CallLLM
 	var _out CallLLMOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, CallLLM.Method, CallLLM.Route, CallLLMIn{Provider: provider, Model: model, Items: items, ToolResults: toolResults}, &_out, _c.inFlow, _c.outFlow)
 	return _out.ItemsOut, _out.PendingToolCalls, _out.TurnUsage, err // No trace
 }
 
-// ProcessResponse accumulates usage and routes the loop: it fans out one ExecuteTool per pending tool
-// call, or ends the loop. It does not write the conversation - CallLLM owns the items state key.
+/*
+ProcessResponse accumulates usage and routes the loop: it fans out one ExecuteTool per pending tool
+call, or ends the loop. It does not write the conversation - CallLLM owns the items state key.
+*/
 func (_c Executor) ProcessResponse(ctx context.Context, pendingToolCalls []ToolCall, turnUsage Usage, toolRounds int) (toolsRequested bool, toolRoundsOut int, usageOut Usage, err error) { // MARKER: ProcessResponse
 	var _out ProcessResponseOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProcessResponse.Method, ProcessResponse.Route, ProcessResponseIn{PendingToolCalls: pendingToolCalls, TurnUsage: turnUsage, ToolRounds: toolRounds}, &_out, _c.inFlow, _c.outFlow)
 	return _out.ToolsRequested, _out.ToolRoundsOut, _out.UsageOut, err // No trace
 }
 
-// ExecuteTool executes a single tool call, identified by the currentTool forEach variable, and returns
-// its result. The results of all fanned-out ExecuteTool branches are Append-reduced into the
-// toolResults state key, which the next CallLLM folds into the conversation.
+/*
+ExecuteTool executes a single tool call, identified by the currentTool forEach variable, and returns
+its result. The results of all fanned-out ExecuteTool branches are Append-reduced into the
+toolResults state key, which the next CallLLM folds into the conversation.
+*/
 func (_c Executor) ExecuteTool(ctx context.Context, currentTool ToolCall) (toolResults []ToolResult, err error) { // MARKER: ExecuteTool
 	var _out ExecuteToolOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ExecuteTool.Method, ExecuteTool.Route, ExecuteToolIn{CurrentTool: currentTool}, &_out, _c.inFlow, _c.outFlow)
 	return _out.ToolResults, err // No trace
 }
 
-// ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
+/*
+ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
+*/
 func (_c Executor) ChatLoop(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (itemsOut []Item, usage Usage, status string, err error) { // MARKER: ChatLoop
 	var _out ChatLoopOut
 	status, err = marshalWorkflow(ctx, _c.svc, _c.opts, _c.flowOptions, httpx.JoinHostAndPath(_c.host, ChatLoop.Route), ChatLoopIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}, &_out)
 	return _out.ItemsOut, _out.Usage, status, err
 }
 
-// ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
+/*
+ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
+*/
 func (_sg Subgraph) ChatLoop(ctx context.Context, provider string, model string, items []Item, toolURLs []string, options *ChatOptions) (itemsOut []Item, usage Usage, yield bool, err error) { // MARKER: ChatLoop
 	var _out ChatLoopOut
 	yield, err = marshalSubgraph(_sg.flow, ChatLoop.URL(), ChatLoopIn{Provider: provider, Model: model, Items: items, ToolURLs: toolURLs, Options: options}, &_out)
@@ -508,7 +528,9 @@ func (_res *OnResolveProviderResponse) Get() (ok bool, err error) { // MARKER: O
 	return _d.OK, _res.err
 }
 
-// OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. Each provider microservice sinks it and answers ok=true when it is configured (holds an API key) and its catalog recognizes the model. llm.core reads the responder's hostname from the response frame and routes the turn there; the simulated chatbox provider does not subscribe, so it never participates in resolution.
+/*
+OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. Each provider microservice sinks it and answers ok=true when it is configured (holds an API key) and its catalog recognizes the model. llm.core reads the responder's hostname from the response frame and routes the turn there; the simulated chatbox provider does not subscribe, so it never participates in resolution.
+*/
 func (_c MulticastTrigger) OnResolveProvider(ctx context.Context, model string) iter.Seq[*OnResolveProviderResponse] { // MARKER: OnResolveProvider
 	_in := OnResolveProviderIn{Model: model}
 	_out := OnResolveProviderOut{}
@@ -524,7 +546,9 @@ func (_c MulticastTrigger) OnResolveProvider(ctx context.Context, model string) 
 	}
 }
 
-// OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. Each provider microservice sinks it and answers ok=true when it is configured (holds an API key) and its catalog recognizes the model. llm.core reads the responder's hostname from the response frame and routes the turn there; the simulated chatbox provider does not subscribe, so it never participates in resolution.
+/*
+OnResolveProvider is fired by llm.core to resolve which provider serves a given model alias or name. Each provider microservice sinks it and answers ok=true when it is configured (holds an API key) and its catalog recognizes the model. llm.core reads the responder's hostname from the response frame and routes the turn there; the simulated chatbox provider does not subscribe, so it never participates in resolution.
+*/
 func (c Hook) OnResolveProvider(handler func(ctx context.Context, model string) (ok bool, err error)) (unsub func() error, err error) { // MARKER: OnResolveProvider
 	doOnResolveProvider := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnResolveProviderIn

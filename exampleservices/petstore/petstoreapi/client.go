@@ -139,7 +139,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// AddPet adds a new pet to the store.
+/*
+AddPet adds a new pet to the store.
+*/
 func (_c Client) AddPet(ctx context.Context, httpRequestBody *Pet) (httpResponseBody *Pet, httpStatusCode int, err error) { // MARKER: AddPet
 	_in := AddPetIn{HTTPRequestBody: httpRequestBody}
 	_out := AddPetOut{}
@@ -156,7 +158,9 @@ func (_res *AddPetResponse) Get() (httpResponseBody *Pet, httpStatusCode int, er
 	return _d.HTTPResponseBody, _d.HTTPStatusCode, _res.err
 }
 
-// AddPet adds a new pet to the store.
+/*
+AddPet adds a new pet to the store.
+*/
 func (_c MulticastClient) AddPet(ctx context.Context, httpRequestBody *Pet) iter.Seq[*AddPetResponse] { // MARKER: AddPet
 	_in := AddPetIn{HTTPRequestBody: httpRequestBody}
 	_out := AddPetOut{}
@@ -172,7 +176,9 @@ func (_c MulticastClient) AddPet(ctx context.Context, httpRequestBody *Pet) iter
 	}
 }
 
-// GetPetById returns a single pet.
+/*
+GetPetById returns a single pet.
+*/
 func (_c Client) GetPetById(ctx context.Context, petId int64) (httpResponseBody *Pet, httpStatusCode int, err error) { // MARKER: GetPetById
 	_in := GetPetByIdIn{PetId: petId}
 	_out := GetPetByIdOut{}
@@ -189,7 +195,9 @@ func (_res *GetPetByIdResponse) Get() (httpResponseBody *Pet, httpStatusCode int
 	return _d.HTTPResponseBody, _d.HTTPStatusCode, _res.err
 }
 
-// GetPetById returns a single pet.
+/*
+GetPetById returns a single pet.
+*/
 func (_c MulticastClient) GetPetById(ctx context.Context, petId int64) iter.Seq[*GetPetByIdResponse] { // MARKER: GetPetById
 	_in := GetPetByIdIn{PetId: petId}
 	_out := GetPetByIdOut{}
@@ -205,7 +213,9 @@ func (_c MulticastClient) GetPetById(ctx context.Context, petId int64) iter.Seq[
 	}
 }
 
-// UploadFile uploads an image of the pet.
+/*
+UploadFile uploads an image of the pet.
+*/
 func (_c Client) UploadFile(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: UploadFile
 	return _c.svc.Request(
 		ctx,
@@ -218,7 +228,9 @@ func (_c Client) UploadFile(ctx context.Context, relativeURL string, body any) (
 	)
 }
 
-// UploadFile uploads an image of the pet.
+/*
+UploadFile uploads an image of the pet.
+*/
 func (_c MulticastClient) UploadFile(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: UploadFile
 	return _c.svc.Publish(
 		ctx,

@@ -179,7 +179,9 @@ func (svc *Intermediate) doGetPetById(w http.ResponseWriter, r *http.Request) (e
 	return err // No trace
 }
 
-// RemoteBaseURL is the base URL of the remote Swagger Petstore API.
+/*
+RemoteBaseURL is the base URL of the remote Swagger Petstore API.
+*/
 func (svc *Intermediate) RemoteBaseURL() (value string) { // MARKER: RemoteBaseURL
 	return svc.Config(petstoreapi.RemoteBaseURL.Name)
 }
@@ -189,7 +191,9 @@ func (svc *Intermediate) SetRemoteBaseURL(value string) (err error) { // MARKER:
 	return svc.SetConfig(petstoreapi.RemoteBaseURL.Name, value)
 }
 
-// BearerToken is the OAuth2 bearer token presented to the remote Swagger Petstore API.
+/*
+BearerToken is the OAuth2 bearer token presented to the remote Swagger Petstore API.
+*/
 func (svc *Intermediate) BearerToken() (value string) { // MARKER: BearerToken
 	return svc.Config(petstoreapi.BearerToken.Name)
 }

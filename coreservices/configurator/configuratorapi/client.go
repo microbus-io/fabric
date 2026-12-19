@@ -156,7 +156,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Values returns the values associated with the specified config property names for the caller microservice.
+/*
+Values returns the values associated with the specified config property names for the caller microservice.
+*/
 func (_c Client) Values(ctx context.Context, names []string) (values map[string]string, err error) { // MARKER: Values
 	_in := ValuesIn{Names: names}
 	_out := ValuesOut{}
@@ -173,7 +175,9 @@ func (_res *ValuesResponse) Get() (values map[string]string, err error) { // MAR
 	return _d.Values, _res.err
 }
 
-// Values returns the values associated with the specified config property names for the caller microservice.
+/*
+Values returns the values associated with the specified config property names for the caller microservice.
+*/
 func (_c MulticastClient) Values(ctx context.Context, names []string) iter.Seq[*ValuesResponse] { // MARKER: Values
 	_in := ValuesIn{Names: names}
 	_out := ValuesOut{}
@@ -189,8 +193,10 @@ func (_c MulticastClient) Values(ctx context.Context, names []string) iter.Seq[*
 	}
 }
 
-// Refresh tells all microservices to contact the configurator and refresh their configs.
-// An error is returned if any of the microservices fails to refresh its configs.
+/*
+Refresh tells all microservices to contact the configurator and refresh their configs.
+An error is returned if any of the microservices fails to refresh its configs.
+*/
 func (_c Client) Refresh(ctx context.Context) (err error) { // MARKER: Refresh
 	_in := RefreshIn{}
 	_out := RefreshOut{}
@@ -206,8 +212,10 @@ func (_res *RefreshResponse) Get() (err error) { // MARKER: Refresh
 	return _res.err
 }
 
-// Refresh tells all microservices to contact the configurator and refresh their configs.
-// An error is returned if any of the microservices fails to refresh its configs.
+/*
+Refresh tells all microservices to contact the configurator and refresh their configs.
+An error is returned if any of the microservices fails to refresh its configs.
+*/
 func (_c MulticastClient) Refresh(ctx context.Context) iter.Seq[*RefreshResponse] { // MARKER: Refresh
 	_in := RefreshIn{}
 	_out := RefreshOut{}
@@ -223,7 +231,9 @@ func (_c MulticastClient) Refresh(ctx context.Context) iter.Seq[*RefreshResponse
 	}
 }
 
-// SyncRepo is used to synchronize values among replica peers of the configurator.
+/*
+SyncRepo is used to synchronize values among replica peers of the configurator.
+*/
 func (_c Client) SyncRepo(ctx context.Context, timestamp time.Time, values map[string]map[string]string) (err error) { // MARKER: SyncRepo
 	_in := SyncRepoIn{Timestamp: timestamp, Values: values}
 	_out := SyncRepoOut{}
@@ -239,7 +249,9 @@ func (_res *SyncRepoResponse) Get() (err error) { // MARKER: SyncRepo
 	return _res.err
 }
 
-// SyncRepo is used to synchronize values among replica peers of the configurator.
+/*
+SyncRepo is used to synchronize values among replica peers of the configurator.
+*/
 func (_c MulticastClient) SyncRepo(ctx context.Context, timestamp time.Time, values map[string]map[string]string) iter.Seq[*SyncRepoResponse] { // MARKER: SyncRepo
 	_in := SyncRepoIn{Timestamp: timestamp, Values: values}
 	_out := SyncRepoOut{}

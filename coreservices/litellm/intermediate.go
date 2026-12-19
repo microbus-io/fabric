@@ -182,7 +182,9 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 	return err // No trace
 }
 
-// ResponsesURL is the URL of the LiteLLM proxy responses endpoint.
+/*
+ResponsesURL is the URL of the LiteLLM proxy responses endpoint.
+*/
 func (svc *Intermediate) ResponsesURL() (value string) { // MARKER: ResponsesURL
 	return svc.Config(litellmapi.ResponsesURL.Name)
 }
@@ -192,7 +194,9 @@ func (svc *Intermediate) SetResponsesURL(value string) (err error) { // MARKER: 
 	return svc.SetConfig(litellmapi.ResponsesURL.Name, value)
 }
 
-// ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.
+/*
+ModelsURL is the URL of the LiteLLM proxy models-list endpoint, whose model_name entries are this provider's aliases.
+*/
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
 	return svc.Config(litellmapi.ModelsURL.Name)
 }
@@ -202,7 +206,9 @@ func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: Mod
 	return svc.SetConfig(litellmapi.ModelsURL.Name, value)
 }
 
-// APIKey is the virtual key for the LiteLLM proxy.
+/*
+APIKey is the virtual key for the LiteLLM proxy.
+*/
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(litellmapi.APIKey.Name)
 }

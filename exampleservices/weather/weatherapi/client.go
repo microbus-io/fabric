@@ -298,7 +298,9 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 	return flow.Subgraph(url, in, out)
 }
 
-// LatLng geocodes a location name into its latitude and longitude coordinates.
+/*
+LatLng geocodes a location name into its latitude and longitude coordinates.
+*/
 func (_c Client) LatLng(ctx context.Context, location string) (lat float64, lng float64, err error) { // MARKER: LatLng
 	_in := LatLngIn{Location: location}
 	_out := LatLngOut{}
@@ -315,7 +317,9 @@ func (_res *LatLngResponse) Get() (lat float64, lng float64, err error) { // MAR
 	return _d.Lat, _d.Lng, _res.err
 }
 
-// LatLng geocodes a location name into its latitude and longitude coordinates.
+/*
+LatLng geocodes a location name into its latitude and longitude coordinates.
+*/
 func (_c MulticastClient) LatLng(ctx context.Context, location string) iter.Seq[*LatLngResponse] { // MARKER: LatLng
 	_in := LatLngIn{Location: location}
 	_out := LatLngOut{}
@@ -331,7 +335,9 @@ func (_c MulticastClient) LatLng(ctx context.Context, location string) iter.Seq[
 	}
 }
 
-// Forecast returns the current weather forecast for a latitude/longitude coordinate.
+/*
+Forecast returns the current weather forecast for a latitude/longitude coordinate.
+*/
 func (_c Client) Forecast(ctx context.Context, lat float64, lng float64) (summary string, temperatureC float64, precipitationChance int, err error) { // MARKER: Forecast
 	_in := ForecastIn{Lat: lat, Lng: lng}
 	_out := ForecastOut{}
@@ -348,7 +354,9 @@ func (_res *ForecastResponse) Get() (summary string, temperatureC float64, preci
 	return _d.Summary, _d.TemperatureC, _d.PrecipitationChance, _res.err
 }
 
-// Forecast returns the current weather forecast for a latitude/longitude coordinate.
+/*
+Forecast returns the current weather forecast for a latitude/longitude coordinate.
+*/
 func (_c MulticastClient) Forecast(ctx context.Context, lat float64, lng float64) iter.Seq[*ForecastResponse] { // MARKER: Forecast
 	_in := ForecastIn{Lat: lat, Lng: lng}
 	_out := ForecastOut{}
@@ -364,9 +372,11 @@ func (_c MulticastClient) Forecast(ctx context.Context, lat float64, lng float64
 	}
 }
 
-// Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-// the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
-// than as a durable workflow, giving the tour one browser-clickable endpoint.
+/*
+Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
+the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
+than as a durable workflow, giving the tour one browser-clickable endpoint.
+*/
 func (_c Client) Ask(ctx context.Context, q string) (answer string, err error) { // MARKER: Ask
 	_in := AskIn{Q: q}
 	_out := AskOut{}
@@ -383,9 +393,11 @@ func (_res *AskResponse) Get() (answer string, err error) { // MARKER: Ask
 	return _d.Answer, _res.err
 }
 
-// Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
-// the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
-// than as a durable workflow, giving the tour one browser-clickable endpoint.
+/*
+Ask runs the weather agent synchronously for a natural-language question and returns its answer. It executes
+the same tool-calling loop as the AskAgent workflow, but in-process via a single llm.core Chat call rather
+than as a durable workflow, giving the tour one browser-clickable endpoint.
+*/
 func (_c MulticastClient) Ask(ctx context.Context, q string) iter.Seq[*AskResponse] { // MARKER: Ask
 	_in := AskIn{Q: q}
 	_out := AskOut{}
@@ -401,21 +413,27 @@ func (_c MulticastClient) Ask(ctx context.Context, q string) iter.Seq[*AskRespon
 	}
 }
 
-// Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
+/*
+Answer runs the LLM tool-calling loop for a weather question, chaining the LatLng and Forecast tools, and returns the agent's reply.
+*/
 func (_c Executor) Answer(ctx context.Context, question string) (answer string, err error) { // MARKER: Answer
 	var _out AnswerOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, Answer.Method, Answer.Route, AnswerIn{Question: question}, &_out, _c.inFlow, _c.outFlow)
 	return _out.Answer, err // No trace
 }
 
-// AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
+/*
+AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
+*/
 func (_c Executor) AskAgent(ctx context.Context, question string) (answer string, status string, err error) { // MARKER: AskAgent
 	var _out AskAgentOut
 	status, err = marshalWorkflow(ctx, _c.svc, _c.opts, _c.flowOptions, httpx.JoinHostAndPath(_c.host, AskAgent.Route), AskAgentIn{Question: question}, &_out)
 	return _out.Answer, status, err
 }
 
-// AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
+/*
+AskAgent answers a natural-language weather question. It runs the LLM tool-calling loop as a durable workflow, letting the model geocode a location with LatLng and fetch its forecast with Forecast before composing a reply.
+*/
 func (_sg Subgraph) AskAgent(ctx context.Context, question string) (answer string, yield bool, err error) { // MARKER: AskAgent
 	var _out AskAgentOut
 	yield, err = marshalSubgraph(_sg.flow, AskAgent.URL(), AskAgentIn{Question: question}, &_out)

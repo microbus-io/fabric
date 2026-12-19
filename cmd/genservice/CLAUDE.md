@@ -157,10 +157,12 @@ generated code cannot drift from `definition.go`. genservice still reads each va
 and for the manifest.
 
 A feature's godoc is not in its var, so it is copied, into a raw string literal (`sub.Description(`...`)`,
-`cfg.Description(`...`)`, the metric describe calls) and into the `/* */` godoc of its handler in `service.go`. A
-backtick would close the literal early, and a `*/` the comment, each surfacing only as an opaque `format.Source` parse
-error, so `parseService` rejects both with a message naming the feature. The `service_test.go` scaffold quotes a
-feature's `RequiredClaims` inside a `/* */` HINT, so it writes a `*/` in them as `* /`.
+`cfg.Description(`...`)`, the metric describe calls) and into the `/* */` godoc of its handler in `service.go` and of
+the methods that `client.go` and `intermediate.go` generate for it (`docComment`), one-line descriptions included, as
+they are, so that a description reads the same wherever it is copied. A backtick would close the literal early, and a
+`*/` the comment, each surfacing only as an opaque `format.Source` parse error, so `parseService` rejects both with a
+message naming the feature. The `service_test.go` scaffold quotes a feature's `RequiredClaims` inside a `/* */` HINT, so
+it writes a `*/` in them as `* /`.
 
 ## Why text/template for the Go files but a hand emitter for YAML
 

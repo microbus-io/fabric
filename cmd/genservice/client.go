@@ -89,7 +89,7 @@ func (m *clientModel) NeedResponse() bool { return m.HasFunc() || m.HasEvent() }
 type featureView struct {
 	Name       string
 	Doc        string   // raw godoc text, or "" when undocumented
-	DocComment string   // "// ...\n" lines, or "" when undocumented
+	DocComment string   // the doc as a /* */ godoc, or "" when undocumented
 	In         string   // In struct type name
 	Out        string   // Out struct type name
 	SrcPkg     string   // InboundEvent only: source api package alias
@@ -314,18 +314,13 @@ func webShape(method string) string {
 	}
 }
 
-// docComment renders a godoc block, one // line per source line; "" when the doc is empty.
+// docComment renders a description of definition.go as a /* */ godoc, its lines as they are, or "" when it is empty.
+// The description cannot contain */, which the extraction refuses.
 func docComment(doc string) string {
 	if doc == "" {
 		return ""
 	}
-	var b strings.Builder
-	for _, line := range strings.Split(doc, "\n") {
-		b.WriteString("// ")
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-	return b.String()
+	return "/*\n" + doc + "\n*/\n"
 }
 
 // goGeneratedLineRE matches a Go "Code generated ... DO NOT EDIT." marker line, regardless of which

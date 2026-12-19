@@ -75,7 +75,9 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// Home demonstrates making requests using multicast and unicast request/response patterns.
+/*
+Home demonstrates making requests using multicast and unicast request/response patterns.
+*/
 func (_c Client) Home(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Home
 	return _c.svc.Request(
 		ctx,
@@ -87,7 +89,9 @@ func (_c Client) Home(ctx context.Context, relativeURL string) (res *http.Respon
 	)
 }
 
-// Home demonstrates making requests using multicast and unicast request/response patterns.
+/*
+Home demonstrates making requests using multicast and unicast request/response patterns.
+*/
 func (_c MulticastClient) Home(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Home
 	return _c.svc.Publish(
 		ctx,
@@ -99,9 +103,11 @@ func (_c MulticastClient) Home(ctx context.Context, relativeURL string) iter.Seq
 	)
 }
 
-// NoQueue demonstrates how the NoQueue subscription option is used to create
-// a multicast request/response communication pattern.
-// All instances of this microservice will respond to each request.
+/*
+NoQueue demonstrates how the NoQueue subscription option is used to create
+a multicast request/response communication pattern.
+All instances of this microservice will respond to each request.
+*/
 func (_c Client) NoQueue(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: NoQueue
 	return _c.svc.Request(
 		ctx,
@@ -113,9 +119,11 @@ func (_c Client) NoQueue(ctx context.Context, relativeURL string) (res *http.Res
 	)
 }
 
-// NoQueue demonstrates how the NoQueue subscription option is used to create
-// a multicast request/response communication pattern.
-// All instances of this microservice will respond to each request.
+/*
+NoQueue demonstrates how the NoQueue subscription option is used to create
+a multicast request/response communication pattern.
+All instances of this microservice will respond to each request.
+*/
 func (_c MulticastClient) NoQueue(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: NoQueue
 	return _c.svc.Publish(
 		ctx,
@@ -127,9 +135,11 @@ func (_c MulticastClient) NoQueue(ctx context.Context, relativeURL string) iter.
 	)
 }
 
-// DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
-// a unicast request/response communication pattern.
-// Only one of the instances of this microservice will respond to each request.
+/*
+DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
+a unicast request/response communication pattern.
+Only one of the instances of this microservice will respond to each request.
+*/
 func (_c Client) DefaultQueue(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: DefaultQueue
 	return _c.svc.Request(
 		ctx,
@@ -141,9 +151,11 @@ func (_c Client) DefaultQueue(ctx context.Context, relativeURL string) (res *htt
 	)
 }
 
-// DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
-// a unicast request/response communication pattern.
-// Only one of the instances of this microservice will respond to each request.
+/*
+DefaultQueue demonstrates how the DefaultQueue subscription option is used to create
+a unicast request/response communication pattern.
+Only one of the instances of this microservice will respond to each request.
+*/
 func (_c MulticastClient) DefaultQueue(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: DefaultQueue
 	return _c.svc.Publish(
 		ctx,
@@ -155,7 +167,9 @@ func (_c MulticastClient) DefaultQueue(ctx context.Context, relativeURL string) 
 	)
 }
 
-// CacheLoad looks up an element in the distributed cache of the microservice.
+/*
+CacheLoad looks up an element in the distributed cache of the microservice.
+*/
 func (_c Client) CacheLoad(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: CacheLoad
 	return _c.svc.Request(
 		ctx,
@@ -167,7 +181,9 @@ func (_c Client) CacheLoad(ctx context.Context, relativeURL string) (res *http.R
 	)
 }
 
-// CacheLoad looks up an element in the distributed cache of the microservice.
+/*
+CacheLoad looks up an element in the distributed cache of the microservice.
+*/
 func (_c MulticastClient) CacheLoad(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: CacheLoad
 	return _c.svc.Publish(
 		ctx,
@@ -179,7 +195,9 @@ func (_c MulticastClient) CacheLoad(ctx context.Context, relativeURL string) ite
 	)
 }
 
-// CacheStore stores an element in the distributed cache of the microservice.
+/*
+CacheStore stores an element in the distributed cache of the microservice.
+*/
 func (_c Client) CacheStore(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: CacheStore
 	return _c.svc.Request(
 		ctx,
@@ -191,7 +209,9 @@ func (_c Client) CacheStore(ctx context.Context, relativeURL string) (res *http.
 	)
 }
 
-// CacheStore stores an element in the distributed cache of the microservice.
+/*
+CacheStore stores an element in the distributed cache of the microservice.
+*/
 func (_c MulticastClient) CacheStore(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: CacheStore
 	return _c.svc.Publish(
 		ctx,

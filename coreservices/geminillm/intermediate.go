@@ -176,7 +176,9 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 	return err // No trace
 }
 
-// ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.
+/*
+ModelsURL is the base URL of the Gemini models endpoint; the model and action (generateContent, countTokens) are appended per request.
+*/
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
 	return svc.Config(geminillmapi.ModelsURL.Name)
 }
@@ -186,7 +188,9 @@ func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: Mod
 	return svc.SetConfig(geminillmapi.ModelsURL.Name, value)
 }
 
-// APIKey is the API key for the Gemini API.
+/*
+APIKey is the API key for the Gemini API.
+*/
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(geminillmapi.APIKey.Name)
 }

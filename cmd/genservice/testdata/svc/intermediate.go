@@ -479,7 +479,9 @@ func (svc *Intermediate) doMainFlow(w http.ResponseWriter, r *http.Request) (err
 	return nil
 }
 
-// RequestsTotal counts requests handled, labelled by status.
+/*
+RequestsTotal counts requests handled, labelled by status.
+*/
 func (svc *Intermediate) IncrementRequestsTotal(ctx context.Context, value int, status string, error string) (err error) { // MARKER: RequestsTotal
 	return svc.IncrementCounter(ctx, svcapi.RequestsTotal.OTelName, float64(value),
 		"status", status,
@@ -487,17 +489,23 @@ func (svc *Intermediate) IncrementRequestsTotal(ctx context.Context, value int, 
 	)
 }
 
-// QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.
+/*
+QueueDepth records the current queue depth, observed just-in-time via OnObserveQueueDepth.
+*/
 func (svc *Intermediate) RecordQueueDepth(ctx context.Context, value int) (err error) { // MARKER: QueueDepth
 	return svc.RecordGauge(ctx, svcapi.QueueDepth.OTelName, float64(value))
 }
 
-// LatencySeconds records request latency in seconds.
+/*
+LatencySeconds records request latency in seconds.
+*/
 func (svc *Intermediate) RecordLatencySeconds(ctx context.Context, value float64) (err error) { // MARKER: LatencySeconds
 	return svc.RecordHistogram(ctx, svcapi.LatencySeconds.OTelName, value)
 }
 
-// Zone is a string config whose type is an alias.
+/*
+Zone is a string config whose type is an alias.
+*/
 func (svc *Intermediate) Zone() (value string) { // MARKER: Zone
 	return svc.Config(svcapi.Zone.Name)
 }
@@ -507,7 +515,9 @@ func (svc *Intermediate) SetZone(value string) (err error) { // MARKER: Zone
 	return svc.SetConfig(svcapi.Zone.Name, value)
 }
 
-// Grace is a duration config whose type is an alias.
+/*
+Grace is a duration config whose type is an alias.
+*/
 func (svc *Intermediate) Grace() (value time.Duration) { // MARKER: Grace
 	_val := svc.Config(svcapi.Grace.Name)
 	_dur, _ := time.ParseDuration(_val)
@@ -519,7 +529,9 @@ func (svc *Intermediate) SetGrace(value time.Duration) (err error) { // MARKER: 
 	return svc.SetConfig(svcapi.Grace.Name, value.String())
 }
 
-// APIKey is a stored credential; never logged.
+/*
+APIKey is a stored credential; never logged.
+*/
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(svcapi.APIKey.Name)
 }
@@ -529,7 +541,9 @@ func (svc *Intermediate) SetAPIKey(value string) (err error) { // MARKER: APIKey
 	return svc.SetConfig(svcapi.APIKey.Name, value)
 }
 
-// MaxItems caps the number of items processed per run; changes fire OnChangedMaxItems.
+/*
+MaxItems caps the number of items processed per run; changes fire OnChangedMaxItems.
+*/
 func (svc *Intermediate) MaxItems() (value int) { // MARKER: MaxItems
 	_val := svc.Config(svcapi.MaxItems.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)
@@ -541,8 +555,10 @@ func (svc *Intermediate) SetMaxItems(value int) (err error) { // MARKER: MaxItem
 	return svc.SetConfig(svcapi.MaxItems.Name, strconv.Itoa(value))
 }
 
-// DenyList is a newline-separated denylist; exercises a multi-line config default round-tripping
-// through a backtick raw string (real newlines, not a literal \n) into the manifest and getter.
+/*
+DenyList is a newline-separated denylist; exercises a multi-line config default round-tripping
+through a backtick raw string (real newlines, not a literal \n) into the manifest and getter.
+*/
 func (svc *Intermediate) DenyList() (value string) { // MARKER: DenyList
 	return svc.Config(svcapi.DenyList.Name)
 }
@@ -552,7 +568,9 @@ func (svc *Intermediate) SetDenyList(value string) (err error) { // MARKER: Deny
 	return svc.SetConfig(svcapi.DenyList.Name, value)
 }
 
-// Region is the region the microservice serves; exercises a named string config validated by its type's method.
+/*
+Region is the region the microservice serves; exercises a named string config validated by its type's method.
+*/
 func (svc *Intermediate) Region() (value svcapi.RegionCode) { // MARKER: Region
 	return svcapi.RegionCode(svc.Config(svcapi.Region.Name))
 }
@@ -562,7 +580,9 @@ func (svc *Intermediate) SetRegion(value svcapi.RegionCode) (err error) { // MAR
 	return svc.SetConfig(svcapi.Region.Name, string(value))
 }
 
-// Mascot is the pet representing the microservice; exercises a struct-valued config.
+/*
+Mascot is the pet representing the microservice; exercises a struct-valued config.
+*/
 func (svc *Intermediate) Mascot() (value svcapi.Pet) { // MARKER: Mascot
 	_val := svc.Config(svcapi.Mascot.Name)
 	_ = json.Unmarshal([]byte(_val), &value)
@@ -579,7 +599,9 @@ func (svc *Intermediate) SetMascot(value svcapi.Pet) (err error) { // MARKER: Ma
 	return svc.SetConfig(svcapi.Mascot.Name, string(_data))
 }
 
-// RefreshInterval controls how often state is refreshed.
+/*
+RefreshInterval controls how often state is refreshed.
+*/
 func (svc *Intermediate) RefreshInterval() (value time.Duration) { // MARKER: RefreshInterval
 	_val := svc.Config(svcapi.RefreshInterval.Name)
 	_dur, _ := time.ParseDuration(_val)

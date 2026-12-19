@@ -172,7 +172,9 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 	return svc.OnShutdown(ctx) // No trace
 }
 
-// Greeting to use.
+/*
+Greeting to use.
+*/
 func (svc *Intermediate) Greeting() (value string) { // MARKER: Greeting
 	return svc.Config(helloapi.Greeting.Name)
 }
@@ -182,7 +184,9 @@ func (svc *Intermediate) SetGreeting(value string) (err error) { // MARKER: Gree
 	return svc.SetConfig(helloapi.Greeting.Name, value)
 }
 
-// Repeat indicates how many times to display the greeting.
+/*
+Repeat indicates how many times to display the greeting.
+*/
 func (svc *Intermediate) Repeat() (value int) { // MARKER: Repeat
 	_val := svc.Config(helloapi.Repeat.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

@@ -156,7 +156,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Turn executes a single LLM turn through the LiteLLM proxy.
+/*
+Turn executes a single LLM turn through the LiteLLM proxy.
+*/
 func (_c Client) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (itemsOut []llmapi.Item, stopReason string, usage llmapi.Usage, err error) { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
 	_out := TurnOut{}
@@ -173,7 +175,9 @@ func (_res *TurnResponse) Get() (itemsOut []llmapi.Item, stopReason string, usag
 	return _d.ItemsOut, _d.StopReason, _d.Usage, _res.err
 }
 
-// Turn executes a single LLM turn through the LiteLLM proxy.
+/*
+Turn executes a single LLM turn through the LiteLLM proxy.
+*/
 func (_c MulticastClient) Turn(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) iter.Seq[*TurnResponse] { // MARKER: Turn
 	_in := TurnIn{Model: model, Items: items, Tools: tools, Options: options}
 	_out := TurnOut{}

@@ -182,7 +182,9 @@ func (svc *Intermediate) doTurn(w http.ResponseWriter, r *http.Request) (err err
 	return err // No trace
 }
 
-// ResponsesURL is the URL of the OpenAI responses endpoint.
+/*
+ResponsesURL is the URL of the OpenAI responses endpoint.
+*/
 func (svc *Intermediate) ResponsesURL() (value string) { // MARKER: ResponsesURL
 	return svc.Config(chatgptllmapi.ResponsesURL.Name)
 }
@@ -192,7 +194,9 @@ func (svc *Intermediate) SetResponsesURL(value string) (err error) { // MARKER: 
 	return svc.SetConfig(chatgptllmapi.ResponsesURL.Name, value)
 }
 
-// ModelsURL is the URL of the OpenAI models-list endpoint, used to refresh the alias table with the current catalog.
+/*
+ModelsURL is the URL of the OpenAI models-list endpoint, used to refresh the alias table with the current catalog.
+*/
 func (svc *Intermediate) ModelsURL() (value string) { // MARKER: ModelsURL
 	return svc.Config(chatgptllmapi.ModelsURL.Name)
 }
@@ -202,7 +206,9 @@ func (svc *Intermediate) SetModelsURL(value string) (err error) { // MARKER: Mod
 	return svc.SetConfig(chatgptllmapi.ModelsURL.Name, value)
 }
 
-// APIKey is the API key for the OpenAI API.
+/*
+APIKey is the API key for the OpenAI API.
+*/
 func (svc *Intermediate) APIKey() (value string) { // MARKER: APIKey
 	return svc.Config(chatgptllmapi.APIKey.Name)
 }

@@ -75,11 +75,13 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-// across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
-// aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
-// it fails with a 503.
-// The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
+/*
+Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
+across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
+it fails with a 503.
+The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
+*/
 func (_c Client) Collect(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Collect
 	return _c.svc.Request(
 		ctx,
@@ -91,11 +93,13 @@ func (_c Client) Collect(ctx context.Context, relativeURL string) (res *http.Res
 	)
 }
 
-// Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
-// across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
-// aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
-// it fails with a 503.
-// The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
+/*
+Collect returns the latest aggregated metrics in the Prometheus text exposition format, merging each metric family
+across replicas. A replica that fails to respond in time, or whose metrics cannot be read, is left out of the
+aggregate. If no replica is left, as when the microservice named by the "service" query argument has none running,
+it fails with a 503.
+The secret key must be provided in an "Authorization: Bearer" header (preferred), or in a "secretKey" query argument.
+*/
 func (_c MulticastClient) Collect(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Collect
 	return _c.svc.Publish(
 		ctx,

@@ -225,7 +225,9 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 	return nil
 }
 
-// Ping responds to the message with a pong.
+/*
+Ping responds to the message with a pong.
+*/
 func (_c Client) Ping(ctx context.Context) (pong int, err error) { // MARKER: Ping
 	_in := PingIn{}
 	_out := PingOut{}
@@ -242,7 +244,9 @@ func (_res *PingResponse) Get() (pong int, err error) { // MARKER: Ping
 	return _d.Pong, _res.err
 }
 
-// Ping responds to the message with a pong.
+/*
+Ping responds to the message with a pong.
+*/
 func (_c MulticastClient) Ping(ctx context.Context) iter.Seq[*PingResponse] { // MARKER: Ping
 	_in := PingIn{}
 	_out := PingOut{}
@@ -258,7 +262,9 @@ func (_c MulticastClient) Ping(ctx context.Context) iter.Seq[*PingResponse] { //
 	}
 }
 
-// ConfigRefresh pulls the latest config values from the configurator microservice.
+/*
+ConfigRefresh pulls the latest config values from the configurator microservice.
+*/
 func (_c Client) ConfigRefresh(ctx context.Context) (err error) { // MARKER: ConfigRefresh
 	_in := ConfigRefreshIn{}
 	_out := ConfigRefreshOut{}
@@ -274,7 +280,9 @@ func (_res *ConfigRefreshResponse) Get() (err error) { // MARKER: ConfigRefresh
 	return _res.err
 }
 
-// ConfigRefresh pulls the latest config values from the configurator microservice.
+/*
+ConfigRefresh pulls the latest config values from the configurator microservice.
+*/
 func (_c MulticastClient) ConfigRefresh(ctx context.Context) iter.Seq[*ConfigRefreshResponse] { // MARKER: ConfigRefresh
 	_in := ConfigRefreshIn{}
 	_out := ConfigRefreshOut{}
@@ -290,7 +298,9 @@ func (_c MulticastClient) ConfigRefresh(ctx context.Context) iter.Seq[*ConfigRef
 	}
 }
 
-// Trace forces exporting the indicated tracing span.
+/*
+Trace forces exporting the indicated tracing span.
+*/
 func (_c Client) Trace(ctx context.Context, id string) (err error) { // MARKER: Trace
 	_in := TraceIn{ID: id}
 	_out := TraceOut{}
@@ -306,7 +316,9 @@ func (_res *TraceResponse) Get() (err error) { // MARKER: Trace
 	return _res.err
 }
 
-// Trace forces exporting the indicated tracing span.
+/*
+Trace forces exporting the indicated tracing span.
+*/
 func (_c MulticastClient) Trace(ctx context.Context, id string) iter.Seq[*TraceResponse] { // MARKER: Trace
 	_in := TraceIn{ID: id}
 	_out := TraceOut{}
@@ -322,7 +334,9 @@ func (_c MulticastClient) Trace(ctx context.Context, id string) iter.Seq[*TraceR
 	}
 }
 
-// OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.
+/*
+OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.
+*/
 func (_c Client) OpenAPI(ctx context.Context) (httpResponseBody *Document, httpStatusCode int, err error) { // MARKER: OpenAPI
 	_in := OpenAPIIn{}
 	_out := OpenAPIOut{}
@@ -339,7 +353,9 @@ func (_res *OpenAPIResponse) Get() (httpResponseBody *Document, httpStatusCode i
 	return _d.HTTPResponseBody, _d.HTTPStatusCode, _res.err
 }
 
-// OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.
+/*
+OpenAPI returns the OpenAPI 3.1 document of the microservice. Returns endpoints across all ports filtered by the caller's claims; consumers (portal/MCP) apply any port-based filtering at their ingress boundary.
+*/
 func (_c MulticastClient) OpenAPI(ctx context.Context) iter.Seq[*OpenAPIResponse] { // MARKER: OpenAPI
 	_in := OpenAPIIn{}
 	_out := OpenAPIOut{}
@@ -355,7 +371,9 @@ func (_c MulticastClient) OpenAPI(ctx context.Context) iter.Seq[*OpenAPIResponse
 	}
 }
 
-// Metrics returns the Prometheus metrics collected by the microservice.
+/*
+Metrics returns the Prometheus metrics collected by the microservice.
+*/
 func (_c Client) Metrics(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Metrics
 	if method == "" {
 		method = Metrics.Method
@@ -374,7 +392,9 @@ func (_c Client) Metrics(ctx context.Context, method string, relativeURL string,
 	)
 }
 
-// Metrics returns the Prometheus metrics collected by the microservice.
+/*
+Metrics returns the Prometheus metrics collected by the microservice.
+*/
 func (_c MulticastClient) Metrics(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Metrics
 	if method == "" {
 		method = Metrics.Method
@@ -401,7 +421,9 @@ func (_res *OnNewSubsResponse) Get() (err error) { // MARKER: OnNewSubs
 	return _res.err
 }
 
-// OnNewSubs informs of new subscriptions.
+/*
+OnNewSubs informs of new subscriptions.
+*/
 func (_c MulticastTrigger) OnNewSubs(ctx context.Context) iter.Seq[*OnNewSubsResponse] { // MARKER: OnNewSubs
 	_in := OnNewSubsIn{}
 	_out := OnNewSubsOut{}
@@ -417,7 +439,9 @@ func (_c MulticastTrigger) OnNewSubs(ctx context.Context) iter.Seq[*OnNewSubsRes
 	}
 }
 
-// OnNewSubs informs of new subscriptions.
+/*
+OnNewSubs informs of new subscriptions.
+*/
 func (c Hook) OnNewSubs(handler func(ctx context.Context) (err error)) (unsub func() error, err error) { // MARKER: OnNewSubs
 	doOnNewSubs := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnNewSubsIn

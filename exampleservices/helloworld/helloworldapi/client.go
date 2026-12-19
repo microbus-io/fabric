@@ -75,7 +75,9 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 	return MulticastClient{svc: _c.svc, host: _c.host, opts: slices.Concat(_c.opts, opts)}
 }
 
-// HelloWorld prints the classic greeting.
+/*
+HelloWorld prints the classic greeting.
+*/
 func (_c Client) HelloWorld(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: HelloWorld
 	return _c.svc.Request(
 		ctx,
@@ -87,7 +89,9 @@ func (_c Client) HelloWorld(ctx context.Context, relativeURL string) (res *http.
 	)
 }
 
-// HelloWorld prints the classic greeting.
+/*
+HelloWorld prints the classic greeting.
+*/
 func (_c MulticastClient) HelloWorld(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: HelloWorld
 	return _c.svc.Publish(
 		ctx,

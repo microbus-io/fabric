@@ -155,8 +155,10 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 	}
 }
 
-// Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-// falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+/*
+Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
+falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+*/
 func (_c Client) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	_in := MintIn{Claims: claims}
 	_out := MintOut{}
@@ -173,8 +175,10 @@ func (_res *MintResponse) Get() (token string, err error) { // MARKER: Mint
 	return _d.Token, _res.err
 }
 
-// Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-// falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+/*
+Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
+falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+*/
 func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintResponse] { // MARKER: Mint
 	_in := MintIn{Claims: claims}
 	_out := MintOut{}
@@ -190,11 +194,13 @@ func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintRe
 	}
 }
 
-// JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-// caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-// response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-// within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-// minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+/*
+JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
+response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
+within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
+minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+*/
 func (_c Client) JWKS(ctx context.Context) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	_in := JWKSIn{}
 	_out := JWKSOut{}
@@ -211,11 +217,13 @@ func (_res *JWKSResponse) Get() (keys []JWK, maxAgeSeconds int, err error) { // 
 	return _d.Keys, _d.MaxAgeSeconds, _res.err
 }
 
-// JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-// caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-// response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-// within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-// minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+/*
+JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
+caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
+response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
+within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
+minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+*/
 func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { // MARKER: JWKS
 	_in := JWKSIn{}
 	_out := JWKSOut{}
@@ -231,7 +239,9 @@ func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { //
 	}
 }
 
-// LocalKeys returns this replica's current and previous public keys in JWKS format.
+/*
+LocalKeys returns this replica's current and previous public keys in JWKS format.
+*/
 func (_c Client) LocalKeys(ctx context.Context) (keys []JWK, err error) { // MARKER: LocalKeys
 	_in := LocalKeysIn{}
 	_out := LocalKeysOut{}
@@ -248,7 +258,9 @@ func (_res *LocalKeysResponse) Get() (keys []JWK, err error) { // MARKER: LocalK
 	return _d.Keys, _res.err
 }
 
-// LocalKeys returns this replica's current and previous public keys in JWKS format.
+/*
+LocalKeys returns this replica's current and previous public keys in JWKS format.
+*/
 func (_c MulticastClient) LocalKeys(ctx context.Context) iter.Seq[*LocalKeysResponse] { // MARKER: LocalKeys
 	_in := LocalKeysIn{}
 	_out := LocalKeysOut{}

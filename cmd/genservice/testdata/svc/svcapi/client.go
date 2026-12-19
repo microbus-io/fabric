@@ -370,7 +370,9 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 	return flow.Subgraph(url, in, out)
 }
 
-// Greet returns a greeting for a name.
+/*
+Greet returns a greeting for a name.
+*/
 func (_c Client) Greet(ctx context.Context, name string, max int) (greeting string, err error) { // MARKER: Greet
 	_in := GreetIn{Name: name, Max: max}
 	_out := GreetOut{}
@@ -387,7 +389,9 @@ func (_res *GreetResponse) Get() (greeting string, err error) { // MARKER: Greet
 	return _d.Greeting, _res.err
 }
 
-// Greet returns a greeting for a name.
+/*
+Greet returns a greeting for a name.
+*/
 func (_c MulticastClient) Greet(ctx context.Context, name string, max int) iter.Seq[*GreetResponse] { // MARKER: Greet
 	_in := GreetIn{Name: name, Max: max}
 	_out := GreetOut{}
@@ -403,8 +407,10 @@ func (_c MulticastClient) Greet(ctx context.Context, name string, max int) iter.
 	}
 }
 
-// Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
-// (Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.
+/*
+Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
+(Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.
+*/
 func (_c Client) Adopt(ctx context.Context, pet Pet) (since time.Time, err error) { // MARKER: Adopt
 	_in := AdoptIn{Pet: pet}
 	_out := AdoptOut{}
@@ -421,8 +427,10 @@ func (_res *AdoptResponse) Get() (since time.Time, err error) { // MARKER: Adopt
 	return _d.Since, _res.err
 }
 
-// Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
-// (Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.
+/*
+Adopt registers a pet and returns the adoption time. It exercises qualification of a domain type
+(Pet -> svcapi.Pet) and an external type (time.Time) in the generated service-package files.
+*/
 func (_c MulticastClient) Adopt(ctx context.Context, pet Pet) iter.Seq[*AdoptResponse] { // MARKER: Adopt
 	_in := AdoptIn{Pet: pet}
 	_out := AdoptOut{}
@@ -438,7 +446,9 @@ func (_c MulticastClient) Adopt(ctx context.Context, pet Pet) iter.Seq[*AdoptRes
 	}
 }
 
-// Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+/*
+Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+*/
 func (_c Client) Browse(ctx context.Context, digest [4]byte, after string) (found Page[Pet], err error) { // MARKER: Browse
 	_in := BrowseIn{Digest: digest, After: after}
 	_out := BrowseOut{}
@@ -455,7 +465,9 @@ func (_res *BrowseResponse) Get() (found Page[Pet], err error) { // MARKER: Brow
 	return _d.Found, _res.err
 }
 
-// Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+/*
+Browse exercises a method in lowercase, an array, and a generic type over a domain type.
+*/
 func (_c MulticastClient) Browse(ctx context.Context, digest [4]byte, after string) iter.Seq[*BrowseResponse] { // MARKER: Browse
 	_in := BrowseIn{Digest: digest, After: after}
 	_out := BrowseOut{}
@@ -471,7 +483,9 @@ func (_c MulticastClient) Browse(ctx context.Context, digest [4]byte, after stri
 	}
 }
 
-// Ping checks liveness; it takes and returns nothing.
+/*
+Ping checks liveness; it takes and returns nothing.
+*/
 func (_c Client) Ping(ctx context.Context) (err error) { // MARKER: Ping
 	_in := PingIn{}
 	_out := PingOut{}
@@ -487,7 +501,9 @@ func (_res *PingResponse) Get() (err error) { // MARKER: Ping
 	return _res.err
 }
 
-// Ping checks liveness; it takes and returns nothing.
+/*
+Ping checks liveness; it takes and returns nothing.
+*/
 func (_c MulticastClient) Ping(ctx context.Context) iter.Seq[*PingResponse] { // MARKER: Ping
 	_in := PingIn{}
 	_out := PingOut{}
@@ -503,7 +519,9 @@ func (_c MulticastClient) Ping(ctx context.Context) iter.Seq[*PingResponse] { //
 	}
 }
 
-// CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+/*
+CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+*/
 func (_c Client) CreatePet(ctx context.Context, httpRequestBody *Pet) (key string, httpStatusCode int, err error) { // MARKER: CreatePet
 	_in := CreatePetIn{HTTPRequestBody: httpRequestBody}
 	_out := CreatePetOut{}
@@ -520,7 +538,9 @@ func (_res *CreatePetResponse) Get() (key string, httpStatusCode int, err error)
 	return _d.Key, _d.HTTPStatusCode, _res.err
 }
 
-// CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+/*
+CreatePet exercises the httpRequestBody / httpStatusCode magic arguments (REST create).
+*/
 func (_c MulticastClient) CreatePet(ctx context.Context, httpRequestBody *Pet) iter.Seq[*CreatePetResponse] { // MARKER: CreatePet
 	_in := CreatePetIn{HTTPRequestBody: httpRequestBody}
 	_out := CreatePetOut{}
@@ -536,7 +556,9 @@ func (_c MulticastClient) CreatePet(ctx context.Context, httpRequestBody *Pet) i
 	}
 }
 
-// LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+/*
+LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+*/
 func (_c Client) LoadPet(ctx context.Context, petID int64) (httpResponseBody *Pet, httpStatusCode int, err error) { // MARKER: LoadPet
 	_in := LoadPetIn{PetID: petID}
 	_out := LoadPetOut{}
@@ -553,7 +575,9 @@ func (_res *LoadPetResponse) Get() (httpResponseBody *Pet, httpStatusCode int, e
 	return _d.HTTPResponseBody, _d.HTTPStatusCode, _res.err
 }
 
-// LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+/*
+LoadPet exercises the httpResponseBody / httpStatusCode magic arguments (REST load).
+*/
 func (_c MulticastClient) LoadPet(ctx context.Context, petID int64) iter.Seq[*LoadPetResponse] { // MARKER: LoadPet
 	_in := LoadPetIn{PetID: petID}
 	_out := LoadPetOut{}
@@ -569,8 +593,10 @@ func (_c MulticastClient) LoadPet(ctx context.Context, petID int64) iter.Seq[*Lo
 	}
 }
 
-// AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
-// package's type.
+/*
+AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+package's type.
+*/
 func (_c Client) AltHost(ctx context.Context) (thing SrcThing, err error) { // MARKER: AltHost
 	_in := AltHostIn{}
 	_out := AltHostOut{}
@@ -587,8 +613,10 @@ func (_res *AltHostResponse) Get() (thing SrcThing, err error) { // MARKER: AltH
 	return _d.Thing, _res.err
 }
 
-// AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
-// package's type.
+/*
+AltHost registers on another host via the //host:port/path form. Its output is a type alias of another api
+package's type.
+*/
 func (_c MulticastClient) AltHost(ctx context.Context) iter.Seq[*AltHostResponse] { // MARKER: AltHost
 	_in := AltHostIn{}
 	_out := AltHostOut{}
@@ -604,7 +632,9 @@ func (_c MulticastClient) AltHost(ctx context.Context) iter.Seq[*AltHostResponse
 	}
 }
 
-// Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
+/*
+Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
+*/
 func (_c Client) Dashboard(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Dashboard
 	if method == "" {
 		method = Dashboard.Method
@@ -623,7 +653,9 @@ func (_c Client) Dashboard(ctx context.Context, method string, relativeURL strin
 	)
 }
 
-// Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
+/*
+Dashboard serves an HTML dashboard on any method (ANY -> 4-arg web client).
+*/
 func (_c MulticastClient) Dashboard(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Dashboard
 	if method == "" {
 		method = Dashboard.Method
@@ -642,7 +674,9 @@ func (_c MulticastClient) Dashboard(ctx context.Context, method string, relative
 	)
 }
 
-// Status serves a plain status page (GET -> 2-arg web client, no body).
+/*
+Status serves a plain status page (GET -> 2-arg web client, no body).
+*/
 func (_c Client) Status(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Status
 	return _c.svc.Request(
 		ctx,
@@ -654,7 +688,9 @@ func (_c Client) Status(ctx context.Context, relativeURL string) (res *http.Resp
 	)
 }
 
-// Status serves a plain status page (GET -> 2-arg web client, no body).
+/*
+Status serves a plain status page (GET -> 2-arg web client, no body).
+*/
 func (_c MulticastClient) Status(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Status
 	return _c.svc.Publish(
 		ctx,
@@ -666,8 +702,10 @@ func (_c MulticastClient) Status(ctx context.Context, relativeURL string) iter.S
 	)
 }
 
-// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
-// the end of a block comment.
+/*
+Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+the end of a block comment.
+*/
 func (_c Client) Upload(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Upload
 	return _c.svc.Request(
 		ctx,
@@ -680,8 +718,10 @@ func (_c Client) Upload(ctx context.Context, relativeURL string, body any) (res 
 	)
 }
 
-// Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
-// the end of a block comment.
+/*
+Upload accepts a file upload (POST -> 3-arg web client, with body), gated by claims that hold a backtick, quotes and
+the end of a block comment.
+*/
 func (_c MulticastClient) Upload(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Upload
 	return _c.svc.Publish(
 		ctx,
@@ -694,28 +734,36 @@ func (_c MulticastClient) Upload(ctx context.Context, relativeURL string, body a
 	)
 }
 
-// ProcessStep is a workflow task that processes an item.
+/*
+ProcessStep is a workflow task that processes an item.
+*/
 func (_c Executor) ProcessStep(ctx context.Context, item string) (done bool, err error) { // MARKER: ProcessStep
 	var _out ProcessStepOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ProcessStep.Method, ProcessStep.Route, ProcessStepIn{Item: item}, &_out, _c.inFlow, _c.outFlow)
 	return _out.Done, err // No trace
 }
 
-// ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.
+/*
+ReviewStep is a workflow task whose output read-modify-writes the shared "count" state field.
+*/
 func (_c Executor) ReviewStep(ctx context.Context, count int) (countOut int, err error) { // MARKER: ReviewStep
 	var _out ReviewStepOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, ReviewStep.Method, ReviewStep.Route, ReviewStepIn{Count: count}, &_out, _c.inFlow, _c.outFlow)
 	return _out.CountOut, err // No trace
 }
 
-// MainFlow is the top-level workflow graph.
+/*
+MainFlow is the top-level workflow graph.
+*/
 func (_c Executor) MainFlow(ctx context.Context, item string, pet Pet) (done bool, since time.Time, status string, err error) { // MARKER: MainFlow
 	var _out MainFlowOut
 	status, err = marshalWorkflow(ctx, _c.svc, _c.opts, _c.flowOptions, httpx.JoinHostAndPath(_c.host, MainFlow.Route), MainFlowIn{Item: item, Pet: pet}, &_out)
 	return _out.Done, _out.Since, status, err
 }
 
-// MainFlow is the top-level workflow graph.
+/*
+MainFlow is the top-level workflow graph.
+*/
 func (_sg Subgraph) MainFlow(ctx context.Context, item string, pet Pet) (done bool, since time.Time, yield bool, err error) { // MARKER: MainFlow
 	var _out MainFlowOut
 	yield, err = marshalSubgraph(_sg.flow, MainFlow.URL(), MainFlowIn{Item: item, Pet: pet}, &_out)
@@ -734,9 +782,11 @@ func (_res *OnPeerSeenResponse) Get() (ack bool, err error) { // MARKER: OnPeerS
 	return _d.Ack, _res.err
 }
 
-// OnPeerSeen fires when a peer is observed. Peer is a non-scalar field whose package (net/netip) is
-// imported by no other feature, pinning that an outbound event's field types reach client.go (its
-// Trigger) but never intermediate.go, which generates no handler for an outbound event.
+/*
+OnPeerSeen fires when a peer is observed. Peer is a non-scalar field whose package (net/netip) is
+imported by no other feature, pinning that an outbound event's field types reach client.go (its
+Trigger) but never intermediate.go, which generates no handler for an outbound event.
+*/
 func (_c MulticastTrigger) OnPeerSeen(ctx context.Context, peer netip.Addr) iter.Seq[*OnPeerSeenResponse] { // MARKER: OnPeerSeen
 	_in := OnPeerSeenIn{Peer: peer}
 	_out := OnPeerSeenOut{}
@@ -752,9 +802,11 @@ func (_c MulticastTrigger) OnPeerSeen(ctx context.Context, peer netip.Addr) iter
 	}
 }
 
-// OnPeerSeen fires when a peer is observed. Peer is a non-scalar field whose package (net/netip) is
-// imported by no other feature, pinning that an outbound event's field types reach client.go (its
-// Trigger) but never intermediate.go, which generates no handler for an outbound event.
+/*
+OnPeerSeen fires when a peer is observed. Peer is a non-scalar field whose package (net/netip) is
+imported by no other feature, pinning that an outbound event's field types reach client.go (its
+Trigger) but never intermediate.go, which generates no handler for an outbound event.
+*/
 func (c Hook) OnPeerSeen(handler func(ctx context.Context, peer netip.Addr) (ack bool, err error)) (unsub func() error, err error) { // MARKER: OnPeerSeen
 	doOnPeerSeen := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnPeerSeenIn

@@ -298,8 +298,10 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 	return flow.Subgraph(url, in, out)
 }
 
-// Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
-// from an argument, and is exposed to the LLM as a tool.
+/*
+Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
+from an argument, and is exposed to the LLM as a tool.
+*/
 func (_c Client) Balance(ctx context.Context) (balanceCents int, holder string, err error) { // MARKER: Balance
 	_in := BalanceIn{}
 	_out := BalanceOut{}
@@ -316,8 +318,10 @@ func (_res *BalanceResponse) Get() (balanceCents int, holder string, err error) 
 	return _d.BalanceCents, _d.Holder, _res.err
 }
 
-// Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
-// from an argument, and is exposed to the LLM as a tool.
+/*
+Balance returns the signed-in customer's current balance. It derives the customer from the actor claim, never
+from an argument, and is exposed to the LLM as a tool.
+*/
 func (_c MulticastClient) Balance(ctx context.Context) iter.Seq[*BalanceResponse] { // MARKER: Balance
 	_in := BalanceIn{}
 	_out := BalanceOut{}
@@ -333,8 +337,10 @@ func (_c MulticastClient) Balance(ctx context.Context) iter.Seq[*BalanceResponse
 	}
 }
 
-// Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
-// actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.
+/*
+Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
+actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.
+*/
 func (_c Client) Transactions(ctx context.Context, fromDate string, toDate string) (transactions []TxnView, err error) { // MARKER: Transactions
 	_in := TransactionsIn{FromDate: fromDate, ToDate: toDate}
 	_out := TransactionsOut{}
@@ -351,8 +357,10 @@ func (_res *TransactionsResponse) Get() (transactions []TxnView, err error) { //
 	return _d.Transactions, _res.err
 }
 
-// Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
-// actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.
+/*
+Transactions returns the signed-in customer's transactions in a date range. It derives the customer from the
+actor claim, never from an argument, and is exposed to the LLM as a tool for spend analysis over time.
+*/
 func (_c MulticastClient) Transactions(ctx context.Context, fromDate string, toDate string) iter.Seq[*TransactionsResponse] { // MARKER: Transactions
 	_in := TransactionsIn{FromDate: fromDate, ToDate: toDate}
 	_out := TransactionsOut{}
@@ -368,8 +376,10 @@ func (_c MulticastClient) Transactions(ctx context.Context, fromDate string, toD
 	}
 }
 
-// DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
-// when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
+/*
+DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
+when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
+*/
 func (_c Client) DemoStatus(ctx context.Context, flowKey string) (status string, advice string, blockCard bool, risk int, errorMsg string, err error) { // MARKER: DemoStatus
 	_in := DemoStatusIn{FlowKey: flowKey}
 	_out := DemoStatusOut{}
@@ -386,8 +396,10 @@ func (_res *DemoStatusResponse) Get() (status string, advice string, blockCard b
 	return _d.Status, _d.Advice, _d.BlockCard, _d.Risk, _d.ErrorMsg, _res.err
 }
 
-// DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
-// when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
+/*
+DemoStatus long-polls a launched Support workflow via the foreman's Poll and returns the structured verdict
+when the flow has stopped, or a running status so the demo page can re-poll immediately with no client delay.
+*/
 func (_c MulticastClient) DemoStatus(ctx context.Context, flowKey string) iter.Seq[*DemoStatusResponse] { // MARKER: DemoStatus
 	_in := DemoStatusIn{FlowKey: flowKey}
 	_out := DemoStatusOut{}
@@ -403,7 +415,9 @@ func (_c MulticastClient) DemoStatus(ctx context.Context, flowKey string) iter.S
 	}
 }
 
-// Login renders the login screen and, on valid credentials, mints a customer bearer token and redirects to the demo.
+/*
+Login renders the login screen and, on valid credentials, mints a customer bearer token and redirects to the demo.
+*/
 func (_c Client) Login(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Login
 	if method == "" {
 		method = Login.Method
@@ -422,7 +436,9 @@ func (_c Client) Login(ctx context.Context, method string, relativeURL string, b
 	)
 }
 
-// Login renders the login screen and, on valid credentials, mints a customer bearer token and redirects to the demo.
+/*
+Login renders the login screen and, on valid credentials, mints a customer bearer token and redirects to the demo.
+*/
 func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Login
 	if method == "" {
 		method = Login.Method
@@ -441,7 +457,9 @@ func (_c MulticastClient) Login(ctx context.Context, method string, relativeURL 
 	)
 }
 
-// Logout clears the customer session cookie and returns to the login screen.
+/*
+Logout clears the customer session cookie and returns to the login screen.
+*/
 func (_c Client) Logout(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Logout
 	if method == "" {
 		method = Logout.Method
@@ -460,7 +478,9 @@ func (_c Client) Logout(ctx context.Context, method string, relativeURL string, 
 	)
 }
 
-// Logout clears the customer session cookie and returns to the login screen.
+/*
+Logout clears the customer session cookie and returns to the login screen.
+*/
 func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Logout
 	if method == "" {
 		method = Logout.Method
@@ -479,7 +499,9 @@ func (_c MulticastClient) Logout(ctx context.Context, method string, relativeURL
 	)
 }
 
-// Demo is the signed-in support console where a customer asks natural-language banking questions.
+/*
+Demo is the signed-in support console where a customer asks natural-language banking questions.
+*/
 func (_c Client) Demo(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: Demo
 	if method == "" {
 		method = Demo.Method
@@ -498,7 +520,9 @@ func (_c Client) Demo(ctx context.Context, method string, relativeURL string, bo
 	)
 }
 
-// Demo is the signed-in support console where a customer asks natural-language banking questions.
+/*
+Demo is the signed-in support console where a customer asks natural-language banking questions.
+*/
 func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: Demo
 	if method == "" {
 		method = Demo.Method
@@ -517,30 +541,36 @@ func (_c MulticastClient) Demo(ctx context.Context, method string, relativeURL s
 	)
 }
 
-// RunSupport is the single task of the Support workflow. It runs llm.core's ChatLoop as a subgraph with the
-// Balance and Transactions tools and parses the model's final message into the structured verdict.
+/*
+RunSupport is the single task of the Support workflow. It runs llm.core's ChatLoop as a subgraph with the
+Balance and Transactions tools and parses the model's final message into the structured verdict.
+*/
 func (_c Executor) RunSupport(ctx context.Context, query string) (advice string, blockCard bool, risk int, err error) { // MARKER: RunSupport
 	var _out RunSupportOut
 	err = marshalTask(ctx, _c.svc, _c.opts, _c.host, RunSupport.Method, RunSupport.Route, RunSupportIn{Query: query}, &_out, _c.inFlow, _c.outFlow)
 	return _out.Advice, _out.BlockCard, _out.Risk, err // No trace
 }
 
-// Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
-// tool-calling loop (ChatLoop) with the Balance and Transactions endpoints as tools and produces a structured
-// verdict: advice text, whether the card should be blocked, and a 0-10 risk score. It is a workflow rather than a
-// synchronous call because the multi-turn agent conversation routinely exceeds a single request's time budget;
-// each turn is its own durable, independently-budgeted foreman step.
+/*
+Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
+tool-calling loop (ChatLoop) with the Balance and Transactions endpoints as tools and produces a structured
+verdict: advice text, whether the card should be blocked, and a 0-10 risk score. It is a workflow rather than a
+synchronous call because the multi-turn agent conversation routinely exceeds a single request's time budget;
+each turn is its own durable, independently-budgeted foreman step.
+*/
 func (_c Executor) Support(ctx context.Context, query string) (advice string, blockCard bool, risk int, status string, err error) { // MARKER: Support
 	var _out SupportOut
 	status, err = marshalWorkflow(ctx, _c.svc, _c.opts, _c.flowOptions, httpx.JoinHostAndPath(_c.host, Support.Route), SupportIn{Query: query}, &_out)
 	return _out.Advice, _out.BlockCard, _out.Risk, status, err
 }
 
-// Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
-// tool-calling loop (ChatLoop) with the Balance and Transactions endpoints as tools and produces a structured
-// verdict: advice text, whether the card should be blocked, and a 0-10 risk score. It is a workflow rather than a
-// synchronous call because the multi-turn agent conversation routinely exceeds a single request's time budget;
-// each turn is its own durable, independently-budgeted foreman step.
+/*
+Support is the durable workflow that answers a customer's banking question. Its RunSupport task runs the LLM
+tool-calling loop (ChatLoop) with the Balance and Transactions endpoints as tools and produces a structured
+verdict: advice text, whether the card should be blocked, and a 0-10 risk score. It is a workflow rather than a
+synchronous call because the multi-turn agent conversation routinely exceeds a single request's time budget;
+each turn is its own durable, independently-budgeted foreman step.
+*/
 func (_sg Subgraph) Support(ctx context.Context, query string) (advice string, blockCard bool, risk int, yield bool, err error) { // MARKER: Support
 	var _out SupportOut
 	yield, err = marshalSubgraph(_sg.flow, Support.URL(), SupportIn{Query: query}, &_out)

@@ -250,7 +250,9 @@ func marshalSubgraph(flow *workflow.Flow, url string, in any, out any) (yield bo
 	return flow.Subgraph(url, in, out)
 }
 
-// Wait waits within a fractional time budget.
+/*
+Wait waits within a fractional time budget.
+*/
 func (_c Client) Wait(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) (at time.Time, span *trace.Span, err error) { // MARKER: Wait
 	_in := WaitIn{Delay: delay, Claims: claims, Doc: doc}
 	_out := WaitOut{}
@@ -267,7 +269,9 @@ func (_res *WaitResponse) Get() (at time.Time, span *trace.Span, err error) { //
 	return _d.At, _d.Span, _res.err
 }
 
-// Wait waits within a fractional time budget.
+/*
+Wait waits within a fractional time budget.
+*/
 func (_c MulticastClient) Wait(ctx context.Context, delay time.Duration, claims jwt.MapClaims, doc *yaml.Node) iter.Seq[*WaitResponse] { // MARKER: Wait
 	_in := WaitIn{Delay: delay, Claims: claims, Doc: doc}
 	_out := WaitOut{}
@@ -283,16 +287,20 @@ func (_c MulticastClient) Wait(ctx context.Context, delay time.Duration, claims 
 	}
 }
 
-// Flow is a workflow whose input names a package that no other feature uses, which intermediate.go, referring to
-// the workflow's In and Out only as api types, must not import.
+/*
+Flow is a workflow whose input names a package that no other feature uses, which intermediate.go, referring to
+the workflow's In and Out only as api types, must not import.
+*/
 func (_c Executor) Flow(ctx context.Context, addr netip.Addr) (status string, err error) { // MARKER: Flow
 	var _out FlowOut
 	status, err = marshalWorkflow(ctx, _c.svc, _c.opts, _c.flowOptions, httpx.JoinHostAndPath(_c.host, Flow.Route), FlowIn{Addr: addr}, &_out)
 	return status, err
 }
 
-// Flow is a workflow whose input names a package that no other feature uses, which intermediate.go, referring to
-// the workflow's In and Out only as api types, must not import.
+/*
+Flow is a workflow whose input names a package that no other feature uses, which intermediate.go, referring to
+the workflow's In and Out only as api types, must not import.
+*/
 func (_sg Subgraph) Flow(ctx context.Context, addr netip.Addr) (yield bool, err error) { // MARKER: Flow
 	yield, err = marshalSubgraph(_sg.flow, Flow.URL(), FlowIn{Addr: addr}, nil)
 	if yield || err != nil {

@@ -218,7 +218,9 @@ func (svc *Intermediate) doSimilarity(w http.ResponseWriter, r *http.Request) (e
 	return err // No trace
 }
 
-// MaxWorkers caps how many calls into the Python venv may run concurrently.
+/*
+MaxWorkers caps how many calls into the Python venv may run concurrently.
+*/
 func (svc *Intermediate) MaxWorkers() (value int) { // MARKER: MaxWorkers
 	_val := svc.Config(embedderapi.MaxWorkers.Name)
 	_i, _ := strconv.ParseInt(_val, 10, 64)

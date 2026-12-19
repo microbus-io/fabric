@@ -199,14 +199,18 @@ func (svc *Intermediate) doDistance(w http.ResponseWriter, r *http.Request) (err
 	return err // No trace
 }
 
-// UsedOperators tracks the types of the arithmetic operators used.
+/*
+UsedOperators tracks the types of the arithmetic operators used.
+*/
 func (svc *Intermediate) IncrementUsedOperators(ctx context.Context, value int, op string) (err error) { // MARKER: UsedOperators
 	return svc.IncrementCounter(ctx, calculatorapi.UsedOperators.OTelName, float64(value),
 		"op", op,
 	)
 }
 
-// SumOperations tracks the total sum of the results of all operators.
+/*
+SumOperations tracks the total sum of the results of all operators.
+*/
 func (svc *Intermediate) RecordSumOperations(ctx context.Context, value int, op string) (err error) { // MARKER: SumOperations
 	return svc.RecordGauge(ctx, calculatorapi.SumOperations.OTelName, float64(value),
 		"op", op,

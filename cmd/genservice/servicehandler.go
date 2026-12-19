@@ -170,12 +170,8 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 		imports.addPaths(impContext)
 		imports.add(mv.importRefs(params, results)...)
 	}
-	godocBlock := ""
-	if godoc != "" {
-		godocBlock = "/*\n" + godoc + "\n*/\n"
-	}
 	return handlerStub{
-		Godoc: godocBlock, FuncName: name, Params: params, Results: results,
+		Godoc: docComment(godoc), FuncName: name, Params: params, Results: results,
 		Marker: f.name, Kind: kind, Name: f.name, NameRef: svc.apiPkg + "." + f.name + ".Name", imports: imports,
 	}, nil
 }
