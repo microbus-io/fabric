@@ -63,8 +63,12 @@ them, such as `image/png`, where it replied with a JSON string in base64. Find t
 grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'HTTPResponseBody\s+\[\](byte|uint8)' .
 ```
 
-A field whose type is an alias of `[]byte`, declared as `type Name = []byte`, counts too. A defined type, as in
-`type Name []byte`, does not.
+A field whose type is an alias of `[]byte` counts too. Find the aliases, which are rare, and then the `HTTPResponseBody`
+fields of their types. A defined type, as in `type Name []byte`, does not count.
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '^\s*(type\s+)?\w+\s*=\s*\[\](byte|uint8)\s*(//.*)?$' .
+```
 
 The generated clients read the new reply. Any other caller, such as a web page, an outside client or a call with
 `svc.Request`, must read the body as it is rather than decode JSON: fix those in the project, and tell the user about
