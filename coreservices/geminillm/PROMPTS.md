@@ -16,7 +16,7 @@ Expose one endpoint:
    - Default: pass role through with a text part.
 2. Convert `[]llmapi.Tool` to a `[]geminiToolDec` with a single entry containing all function declarations (name, description, parameters as `json.RawMessage`).
 3. POST to `svc.ModelsURL() + "/" + model + ":generateContent"`, with the API key in the `X-Goog-Api-Key` header. Never put the key in the URL, which logs and errors can quote.
-4. On non-200 status, return an error with the status code and response body.
+4. On non-200 status, return an error with the status code and response body. A refusal of the API key or its account (`401`, `402`, `403` or `407`, or a `400` with the reason `API_KEY_INVALID`) is returned as a `502`.
 5. Parse the first candidate's content parts: accumulate `text` parts, convert `functionCall` parts to `llmapi.ToolCall` (using the function name as both `ID` and `Name`).
 
 ### Config Properties

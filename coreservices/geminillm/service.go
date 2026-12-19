@@ -87,7 +87,7 @@ var (
 	_ geminillmapi.Client
 )
 
-// errorDetailAttrs returns the raw upstream response as error attributes for caller introspection: the full headers
+// errorDetailAttrs returns the raw response of the API as error attributes for caller introspection: the full headers
 // (minus the egress proxy's own Microbus-* additions) and the body truncated to 16KB.
 func errorDetailAttrs(h http.Header, body []byte) []any {
 	headers := map[string]string{}
@@ -531,6 +531,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				Message string `json:"message"`
 				Details []struct {
 					Type       string `json:"@type"`
+					Reason     string `json:"reason"`     // google.rpc.ErrorInfo
 					RetryDelay string `json:"retryDelay"` // google.rpc.RetryInfo
 					Violations []struct {
 						QuotaID    string `json:"quotaId"`
@@ -547,8 +548,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		// Parse only what the retry decision needs; the full body and headers are attached raw below.
 		var retryDelay, quotaID string
 		var quotaValue int64
+		var keyInvalid bool
 		for _, d := range apiErr.Error.Details {
 			switch {
+			case strings.HasSuffix(d.Type, "ErrorInfo"):
+				keyInvalid = d.Reason == "API_KEY_INVALID" // Reported with a 400
 			case strings.HasSuffix(d.Type, "RetryInfo"):
 				retryDelay = d.RetryDelay
 			case strings.HasSuffix(d.Type, "QuotaFailure"):
@@ -561,6 +565,15 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			}
 		}
 		props := []any{httpResp.StatusCode}
+		switch {
+		case keyInvalid,
+			httpResp.StatusCode == http.StatusUnauthorized,
+			httpResp.StatusCode == http.StatusPaymentRequired,
+			httpResp.StatusCode == http.StatusForbidden,
+			httpResp.StatusCode == http.StatusProxyAuthRequired:
+			// The provider refuses the API key or its account, not the caller
+			props = []any{http.StatusBadGateway}
+		}
 		// retryAfter is the retry signal to ChatLoop; attached only for a retryable per-minute overflow (the request
 		// fits the quota, not a PerDay quota), with a 1s margin for retryDelay's truncation. A token spans at least
 		// one byte, so the marshaled request length is a hard ceiling on its token count: when even that ceiling fits

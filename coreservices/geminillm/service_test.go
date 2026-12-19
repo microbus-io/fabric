@@ -28,6 +28,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/microbus-io/dwarf/workflow"
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
@@ -660,4 +661,47 @@ func TestGeminiLLM_OnResolveProvider(t *testing.T) { // MARKER: OnResolveProvide
 			}
 		})
 	*/
+}
+
+// TestGeminiLLM_RefusedKey checks that a refusal of the API key is not reported as the fault of the caller.
+func TestGeminiLLM_RefusedKey(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	const body = `{"error":{"message":"message of the API"}}`
+	for _, tc := range []struct {
+		status   int
+		body     string
+		expected int
+	}{
+		{http.StatusUnauthorized, body, http.StatusBadGateway},
+		{http.StatusPaymentRequired, body, http.StatusBadGateway},
+		{http.StatusForbidden, body, http.StatusBadGateway},
+		{http.StatusProxyAuthRequired, body, http.StatusBadGateway},
+		{http.StatusBadRequest, `{"error":{"message":"bad key","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID"}]}}`, http.StatusBadGateway},
+		{http.StatusBadRequest, body, http.StatusBadRequest},
+		{http.StatusNotFound, body, http.StatusNotFound},
+	} {
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			w.WriteHeader(tc.status)
+			w.Write([]byte(tc.body))
+			return nil
+		})
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+		_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+		if assert.Error(err) {
+			assert.Equal(tc.expected, errors.StatusCode(err), "status %d", tc.status)
+			_, retryable := errors.Convert(err).Properties["retryAfter"]
+			assert.False(retryable)
+		}
+	}
 }

@@ -32,7 +32,7 @@ const Hostname = "claude.llm.core"
 const Name = "ClaudeLLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 7
+const Version = 8
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The Claude LLM provider microservice implements the Turn endpoint for the Anthropic Claude API.`

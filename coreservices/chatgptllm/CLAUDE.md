@@ -121,11 +121,14 @@ a silent completion.
 
 The provider-to-ChatLoop contract is a single attribute, **`retryAfter`**: present => retryable (and that is the
 wait), absent => permanent. ChatLoop holds no policy and never inspects the status code; the provider makes the call.
-The upstream status code is left **authentic** (never remapped) - it is for HTTP semantics and observability.
+The API's status code is kept, except that a refusal of the API key or of its account (`401`, `402`, `403`, `407`)
+becomes a `502`. The key is a config of this microservice, so its refusal is not the fault of the caller: passed on as a
+`401`, it would tell a signed-in user to sign in, and the ingress would show them the provider's message, which is meant
+for the owner of the key.
 
 On a non-OK response the provider parses OpenAI's `{error:{message,type,code,param}}` body and constitutes a
-`TracedError` via `errors.New`: the text is the body's `error.message`; the attributes are the authentic upstream
-status code, `type`, `code`, `param` (only when non-null), `organization` (extracted from the message with the regex
+`TracedError` via `errors.New`: the text is the body's `error.message`; the attributes are the status
+code, `type`, `code`, `param` (only when non-null), `organization` (extracted from the message with the regex
 `org-[A-Za-z0-9]+` - OpenAI puts the org id in the prose, not a header), `X-Request-Id`, and the **entire
 `X-Ratelimit-*` header family** (`HeaderAttrs`: limit/remaining/reset for both requests and tokens) so a caller of
 `Chat` can make its own retry decision from the raw values.

@@ -95,11 +95,14 @@ outcome, and surfacing it lets the operator notice.
 
 The provider-to-ChatLoop contract is a single attribute, **`retryAfter`**: present => retryable (and that is the
 wait), absent => permanent. ChatLoop holds no policy and never inspects the status code; the provider makes the call.
-The upstream status code is left **authentic** (never remapped) - it is for HTTP semantics and observability.
+The API's status code is kept, except that a refusal of the API key or of its account (`401`, `402`, `403`, `407`, or a
+`400` whose `ErrorInfo` has the reason `API_KEY_INVALID`) becomes a `502`. The key is a config of this microservice, so
+its refusal is not the fault of the caller: passed on as a `401`, it would tell a signed-in user to sign in, and the
+ingress would show them the provider's message, which is meant for the owner of the key.
 
 On a non-OK response the provider parses Gemini's `{error:{message,status,details[]}}` body and constitutes a
-`TracedError` via `errors.New`: the text is the body's `error.message`; the attributes are the authentic upstream
-status code, `status` (e.g. `RESOURCE_EXHAUSTED`), `quotaId` and `quotaValue` (from `details[].google.rpc.QuotaFailure`),
+`TracedError` via `errors.New`: the text is the body's `error.message`; the attributes are the status
+code, `status` (e.g. `RESOURCE_EXHAUSTED`), `quotaId` and `quotaValue` (from `details[].google.rpc.QuotaFailure`),
 `retryDelay` (the raw, second-truncated value from `details[].google.rpc.RetryInfo`), and `retryAfter` (the retry
 signal, only when retryable). Gemini returns **no rate-limit headers** - the wait and the quota detail live only in
 the body's `details[]` array, a heterogeneous list of typed objects keyed by `@type` (`google.rpc.Help`,

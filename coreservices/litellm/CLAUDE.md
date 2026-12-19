@@ -107,3 +107,9 @@ to the model for as long as they say.
 The gate is keyed by the `model` string (the value sent to the proxy). Non-429 errors carry no `retryAfter` and are
 permanent. Everything else (raw `body` truncated to 16KB + filtered `headers`) is attached for caller introspection,
 identical to the other providers.
+
+The API's status code is kept, except that a refusal of the API key or of its account (`401`, `402`, `403`, `407`)
+becomes a `502`. LiteLLM reports a refusal of its own key and one of the key of a provider behind it alike. The key is a
+config of this microservice, so its refusal is not the fault of the caller: passed on as a `401`, it would tell a
+signed-in user to sign in, and the ingress would show them the provider's message, which is meant for the owner of the
+key.

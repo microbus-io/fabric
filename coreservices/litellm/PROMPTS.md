@@ -23,7 +23,7 @@ Identical to the ChatGPT provider (OpenAI Responses schema):
 3. Always send `num_retries: 0` to disable LiteLLM's internal retries. Map `options.MaxTokens` to
    `max_output_tokens`.
 4. POST the request to `svc.ResponsesURL()` with `Authorization: Bearer <APIKey>`.
-5. On non-200, return an error with the status code and body; attach `retryAfter` on any `429`.
+5. On non-200, return an error with the status code and body; attach `retryAfter` on any `429`. A refusal of the API key or its account (`401`, `402`, `403` or `407`) is returned as a `502`.
 6. Walk the response `output` array (join `output_text` parts, collect `function_call` items); derive
    `stopReason` from `status` / `incomplete_details.reason` / presence of tool calls; map the Responses
    `usage` block into `llmapi.Usage`.

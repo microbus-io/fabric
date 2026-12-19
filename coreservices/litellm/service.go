@@ -109,7 +109,7 @@ func retryAfterSeconds(v string) (wait time.Duration, ok bool) {
 	return min(max(time.Until(date), 0), maxRetryAfter), true
 }
 
-// errorDetailAttrs returns the raw upstream response as error attributes for caller introspection: the full headers
+// errorDetailAttrs returns the raw response of the API as error attributes for caller introspection: the full headers
 // (minus the egress proxy's own Microbus-* additions) and the body truncated to 16KB.
 func errorDetailAttrs(h http.Header, body []byte) []any {
 	headers := map[string]string{}
@@ -439,6 +439,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			message = "LiteLLM API error"
 		}
 		props := []any{httpResp.StatusCode}
+		switch httpResp.StatusCode {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusProxyAuthRequired:
+			// The provider refuses the API key or its account, not the caller
+			props = []any{http.StatusBadGateway}
+		}
 		// retryAfter is the retry signal to ChatLoop. LiteLLM's retry decision is status-code-only and cannot detect
 		// the poison case, so we treat any 429 as retryable and rely on CallLLM's bounded retry cap plus metrics to
 		// contain a permanently-too-large request (the litellm exception - no per-upstream poison heuristic here).

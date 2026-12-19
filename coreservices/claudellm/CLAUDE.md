@@ -105,11 +105,15 @@ The provider-to-ChatLoop contract is a single attribute, **`retryAfter`**: an er
 duration is retryable (and that is the wait); an error without one is permanent. ChatLoop holds no policy and never
 inspects the status code - the provider, which alone sees the status, body, and headers, makes the decision and
 expresses it as `retryAfter`. This mirrors the dwarf/foreman split where the task expresses backoff via
-`flow.Sleep`+`flow.Retry` and the engine just executes it. The upstream status code is left **authentic** (never
-remapped) - it is for HTTP semantics and observability, not the retry decision.
+`flow.Sleep`+`flow.Retry` and the engine just executes it.
+
+The API's status code is kept, except that a refusal of the API key or of its account (`401`, `402`, `403`, `407`)
+becomes a `502`. The key is a config of this microservice, so its refusal is not the fault of the caller: passed on as a
+`401`, it would tell a signed-in user to sign in, and the ingress would show them the provider's message, which is meant
+for the owner of the key.
 
 On a non-OK response the provider parses Anthropic's `{error:{type,message}}` body and constitutes a `TracedError`
-via `errors.New`: the text is the body's `error.message`; the attributes are the authentic upstream status code,
+via `errors.New`: the text is the body's `error.message`; the attributes are the status code,
 `type` (body `error.type`), `Request-Id` and `Traceresponse` headers, and the **entire `Anthropic-*` header family**
 (`HeaderAttrs`) - the organization id (`Anthropic-Organization-Id`, the per-org account identifier, returned on every
 response) plus every `Anthropic-Ratelimit-*` dimension. Capturing the full header set lets a caller of `Chat` make

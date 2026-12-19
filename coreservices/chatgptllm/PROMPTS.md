@@ -16,7 +16,7 @@ Expose one endpoint:
 2. Convert `[]llmapi.Tool` to the flat Responses tool shape: `type: "function"` with `name`, `description`, and `parameters` (as `json.RawMessage`) directly on the object (no nested `function` wrapper).
 3. Map `options.MaxTokens` to `max_output_tokens`.
 4. POST to `svc.ResponsesURL()` with `Authorization: Bearer <APIKey>`.
-5. On non-200 status, parse OpenAI's `{error:{message,type,code}}` envelope and attach `retryAfter` only on a genuinely transient `429 rate_limit_exceeded` (see the error-classification and rate-limit-preemption notes in `CLAUDE.md`).
+5. On non-200 status, parse OpenAI's `{error:{message,type,code}}` envelope and attach `retryAfter` only on a genuinely transient `429 rate_limit_exceeded` (see the error-classification and rate-limit-preemption notes in `CLAUDE.md`). A refusal of the API key or its account (`401`, `402`, `403` or `407`) is returned as a `502`.
 6. Parse the response `output` array: join `output_text` parts of `message` items into `content`, and read each `function_call` item into `[]llmapi.ToolCall` (its `call_id` is the `ID`). Derive the normalized `stopReason` from `status`, `incomplete_details.reason`, and whether any tool calls were emitted. Populate `usage` from the `usage` block (`input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens`, `output_tokens_details.reasoning_tokens`).
 
 ### Config Properties
