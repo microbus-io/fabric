@@ -781,7 +781,10 @@ func attachmentsToParts(atts []llmapi.Attachment) (parts []geminiPart, err error
 // takesInToolResult reports whether the API is known to take the media type. One that it refuses would fail the
 // conversation, over a tool that the model called.
 func takesInToolResult(mediaType string) bool {
-	mediaType, _, _ = mime.ParseMediaType(mediaType)
+	mediaType, _, err := mime.ParseMediaType(mediaType)
+	if err != nil {
+		return false // It can be returned along with an error over its parameters
+	}
 	switch mediaType {
 	case "image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "image/gif", "image/bmp", "image/tiff",
 		"image/avif", "image/svg+xml", "application/pdf":

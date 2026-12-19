@@ -751,6 +751,7 @@ func TestGeminiLLM_ToolResultAttachments(t *testing.T) {
 				{Name: "voice", MediaType: "audio/wav", Data: []byte("WAV")},
 				{Name: "zip", MediaType: "application/zip", Data: []byte("PK")},
 				{Name: "icon", MediaType: "image/x-icon", Data: []byte("ICO")},
+				{Name: "malformed", MediaType: "image/png; charset", Data: []byte("?")},
 				{Name: "unknown", Data: []byte("?")},
 				{Name: "photo", MediaType: "image/png", URI: "https://x/y.png"},
 				{Name: "page", MediaType: "text/html", URI: "https://x"},
@@ -759,7 +760,7 @@ func TestGeminiLLM_ToolResultAttachments(t *testing.T) {
 	}
 	_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
 	assert.NoError(err)
-	assert.Contains(sent, `{"functionResponse":{"name":"look","response":{"result":"T"}}},{"text":"cover:"},{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}},{"inlineData":{"mimeType":"application/pdf","data":"UERG"}},{"text":"voice:"},{"inlineData":{"mimeType":"audio/wav","data":"V0FW"}},{"text":"zip: application/zip, not shown"},{"text":"icon: image/x-icon, not shown"},{"text":"unknown: attachment, not shown"},{"text":"photo:"},{"fileData":{"mimeType":"image/png","fileUri":"https://x/y.png"}},{"text":"page:"},{"fileData":{"mimeType":"text/plain","fileUri":"https://x"}}]`)
+	assert.Contains(sent, `{"functionResponse":{"name":"look","response":{"result":"T"}}},{"text":"cover:"},{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}},{"inlineData":{"mimeType":"application/pdf","data":"UERG"}},{"text":"voice:"},{"inlineData":{"mimeType":"audio/wav","data":"V0FW"}},{"text":"zip: application/zip, not shown"},{"text":"icon: image/x-icon, not shown"},{"text":"malformed: image/png; charset, not shown"},{"text":"unknown: attachment, not shown"},{"text":"photo:"},{"fileData":{"mimeType":"image/png","fileUri":"https://x/y.png"}},{"text":"page:"},{"fileData":{"mimeType":"text/plain","fileUri":"https://x"}}]`)
 }
 
 // TestGeminiLLM_QuotaOfMedia checks that a request with an attachment, whose tokens its bytes do not bound, is retried only
