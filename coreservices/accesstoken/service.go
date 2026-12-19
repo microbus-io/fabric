@@ -73,6 +73,10 @@ type Service struct {
 // AddClaimsTransformer registers a function that transforms JWT claims before token signing.
 // Transformers are called in the order they were added. Must be called during initialization,
 // before the service starts.
+//
+// Transformers run at every mint, which includes one for each step of a workflow, from the claims that they produced when
+// the workflow started. So a transformer should set or delete every claim that it manages, rather than only add those that
+// apply, or else a claim outlives its reason.
 func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 	if svc.IsStarted() {
 		return errors.New("claims transformer must be added before the service starts")

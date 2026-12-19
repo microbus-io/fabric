@@ -3,6 +3,7 @@ package foreman
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"io"
 	"math"
 	"net/http"
@@ -22,6 +23,8 @@ import (
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 
+	"github.com/microbus-io/fabric/coreservices/accesstoken"
+	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 )
 
@@ -882,4 +885,67 @@ func TestForeman_WorkersLimit(t *testing.T) {
 	assert.Error(start(math.MaxInt32 + 1))
 	assert.NoError(engine.NewEngine().SetWorkers(math.MaxInt32))
 	assert.Error(engine.NewEngine().SetWorkers(math.MaxInt32 + 1))
+}
+
+// TestForeman_ClaimsOfEachStep checks that each step runs with the claims that the transformers of the access token give
+// its actor at the time, and that a claim which they leave alone stays as it was when the flow was created.
+func TestForeman_ClaimsOfEachStep(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	role := "manager"
+	tokens := accesstoken.NewService().Init(func(svc *accesstoken.Service) error {
+		return svc.AddClaimsTransformer(func(ctx context.Context, claims jwt.MapClaims) error {
+			claims["role"] = role
+			if role == "manager" {
+				claims["added"] = true
+			}
+			return nil
+		})
+	})
+	var seen []map[string]any
+	step := func(w http.ResponseWriter, r *http.Request) error {
+		var flow workflow.Flow
+		err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		var claims map[string]any
+		_, err = frame.Of(r).ParseActor(&claims)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		seen = append(seen, map[string]any{"sub": claims["sub"], "role": claims["role"], "added": claims["added"]})
+		role = "user"
+		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	}
+	steps := connector.New("claims.steps.test")
+	err := steps.Subscribe("Steps", func(w http.ResponseWriter, r *http.Request) error {
+		graph := workflow.NewGraph("Steps")
+		graph.SetURL("A", "https://claims.steps.test:428/step")
+		graph.SetURL("B", "https://claims.steps.test:428/step")
+		graph.AddTransition("A", "B")
+		graph.AddTransition("B", workflow.End)
+		return json.NewEncoder(w).Encode(map[string]any{"graph": graph})
+	}, sub.At("GET", ":428/steps"), sub.Workflow(struct{}{}, struct{}{}))
+	assert.NoError(err)
+	err = steps.Subscribe("Step", step, sub.At("POST", ":428/step"), sub.Task(struct{}{}, struct{}{}))
+	assert.NoError(err)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(tokens, NewService(), steps, tester)
+	app.RunInTest(t)
+
+	token, err := accesstokenapi.NewClient(tester).Mint(t.Context(), map[string]any{"iss": "bearer.token.core", "sub": "someone"})
+	assert.NoError(err)
+	outcome, err := foremanapi.NewClient(tester).
+		WithOptions(pub.Token(token)).
+		Run(t.Context(), "https://claims.steps.test:428/steps", nil, nil)
+	if assert.NoError(err) {
+		assert.Equal(workflow.StatusCompleted, outcome.Status)
+	}
+	assert.Equal([]map[string]any{
+		{"sub": "someone", "role": "manager", "added": true},
+		{"sub": "someone", "role": "user", "added": true},
+	}, seen)
 }

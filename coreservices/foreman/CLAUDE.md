@@ -137,6 +137,11 @@ the original actor, even hours later. The `iss`/`idp` swap sets the minted token
 original identity provider, so the downstream authorizes against the right issuer. No claims → empty token →
 unauthenticated dispatch.
 
+The claims transformers of `access.token.core` run at each of these mints, so a step has the claims that the application
+gives the actor when it runs, such as the roles of that day. The baggage itself is written once and stays as it was, which
+also tells who started the flow. Do not keep a bearer token in it instead: the foreman sees only the access token, so it
+would have to mint one from the same claims, and a token at rest is a credential where claims are not.
+
 Because `access.token.core` signs whatever claims it is given, the baggage must hold only claims the connector has
 verified. `resolveOptions` therefore replaces any `Baggage` in the caller's options, leaving it empty for a caller with
 no actor, and works on a copy so an in-process caller's options are not modified. Replacing it only when the caller had
