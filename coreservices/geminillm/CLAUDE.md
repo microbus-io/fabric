@@ -221,8 +221,8 @@ the whole request with a `400` over a keyword that it does not list, such as the
 ### A tool call that Gemini did not make gets a placeholder signature
 
 Gemini fails a request with a `400` if the first function call of a turn in the history has no signature. A conversation
-that another provider started has none, so the converter puts `noThoughtSignature` there, the placeholder that Google
-documents. The other calls of the turn need none: Gemini signs only the first of its own parallel calls. A result
+that another provider started has none, so the converter puts `skip_thought_signature_validator` there, the placeholder that
+Google documents. The other calls of the turn need none: Gemini signs only the first of its own parallel calls. A result
 names the function of its call, which the converter looks up by the ID that the other provider gave the call.
 
 ### Gemini rounds numbers, so tool results are sent as text

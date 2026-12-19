@@ -339,15 +339,6 @@ func geminiTextModelIDs(models []listedModel) []string {
 	return ids
 }
 
-// noThoughtSignature is what Gemini takes in place of the signature of a function call that it did not make. It refuses
-// a turn whose first function call has none.
-const noThoughtSignature = "skip_thought_signature_validator"
-
-// isFunctionCall reports whether the part is a function call.
-func isFunctionCall(part geminiPart) bool {
-	return part.FunctionCall != nil
-}
-
 /*
 Turn executes a single LLM turn using the Gemini provider.
 */
@@ -441,8 +432,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				contents = append(contents, geminiContent{Role: "model"})
 			}
 			turn := &contents[len(contents)-1]
-			if part.ThoughtSignature == "" && !slices.ContainsFunc(turn.Parts, isFunctionCall) {
-				part.ThoughtSignature = noThoughtSignature
+			firstCall := !slices.ContainsFunc(turn.Parts, func(p geminiPart) bool { return p.FunctionCall != nil })
+			if firstCall && part.ThoughtSignature == "" {
+				// Gemini takes this in place of the signature of a function call that it did not make. It refuses a turn
+				// whose first function call has none.
+				part.ThoughtSignature = "skip_thought_signature_validator"
 			}
 			turn.Parts = append(turn.Parts, part)
 		case llmapi.ItemToolResult:
