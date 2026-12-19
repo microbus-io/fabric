@@ -259,6 +259,46 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		assert.Expect(foundSig, "SIG-ABC")
 	})
 
+	t.Run("interleaved_turn_is_one_content", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Gemini pairs the function responses with the calls of the one model content before them
+		const modelParts = `[{"text":"First"},{"functionCall":{"name":"A","args":{"x":1}},"thoughtSignature":"SIG-A"},` +
+			`{"text":"Then"},{"functionCall":{"name":"B","args":{"x":2}},"thoughtSignature":"SIG-B"}]`
+		var sent struct {
+			Contents []struct {
+				Role  string          `json:"role"`
+				Parts json.RawMessage `json:"parts"`
+			} `json:"contents"`
+		}
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			err = json.NewDecoder(req.Body).Decode(&sent)
+			assert.NoError(err)
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":` + modelParts + `},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash"}`))
+			return nil
+		})
+		defer httpEgressMock.MockMakeRequest(nil)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "Go").AsItem()}
+		out, _, _, err := client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
+		assert.NoError(err)
+		items = append(items, out...)
+		items = append(items, llmapi.NewToolResult("A", `{"y":1}`).AsItem(), llmapi.NewToolResult("B", `{"y":2}`).AsItem())
+		sent.Contents = nil
+		_, _, _, err = client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
+		assert.NoError(err)
+		if assert.Len(sent.Contents, 3) {
+			assert.Equal("model", sent.Contents[1].Role)
+			var expected, actual any
+			assert.NoError(json.Unmarshal([]byte(modelParts), &expected))
+			assert.NoError(json.Unmarshal(sent.Contents[1].Parts, &actual))
+			assert.Equal(expected, actual)
+			assert.Equal("user", sent.Contents[2].Role)
+		}
+	})
+
 	t.Run("thinking_tokens_in_usage", func(t *testing.T) {
 		assert := testarossa.For(t)
 

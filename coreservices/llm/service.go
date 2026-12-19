@@ -84,10 +84,11 @@ func (svc *Service) logPrompt(ctx context.Context, items []llmapi.Item) {
 // can carry sensitive content and every turn hits this path, so the content log is Debug-only; the
 // prod-observable signal is the LLMTokens metric below, not a per-call INFO line.
 func (svc *Service) logCompletion(ctx context.Context, provider string, turnItems []llmapi.Item, usage llmapi.Usage) {
-	toolCalls := llmapi.PendingToolCalls(turnItems)
-	toolNames := make([]string, len(toolCalls))
-	for i, tc := range toolCalls {
-		toolNames[i] = tc.Name
+	var toolNames []string
+	for _, item := range turnItems {
+		if item.ToolCall != nil {
+			toolNames = append(toolNames, item.ToolCall.Name)
+		}
 	}
 	svc.LogDebug(ctx, "LLM answered",
 		"reply", llmapi.LastAssistantMessage(turnItems),
@@ -180,6 +181,48 @@ func stopReasonError(stopReason, provider, model string) error {
 	}
 }
 
+// requestedToolCalls returns the tool calls that the LLM made in a turn and awaits the results of, in order. A turn
+// that did not stop to use tools, such as one that was refused, awaits none. Unlike llmapi.PendingToolCalls, it takes
+// the items of one turn only, and finds the calls that text follows too.
+func requestedToolCalls(turnItems []llmapi.Item, stopReason string) (toolCalls []llmapi.ToolCall) {
+	if stopReason != llmapi.StopReasonToolUse {
+		return nil
+	}
+	for _, item := range turnItems {
+		if item.ToolCall != nil {
+			toolCalls = append(toolCalls, *item.ToolCall)
+		}
+	}
+	return toolCalls
+}
+
+// skippedToolCalls returns a result for each tool call of a turn that did not stop to use tools, which says that it was
+// not executed. Providers refuse a conversation that holds a call without a result.
+func skippedToolCalls(turnItems []llmapi.Item, stopReason string) (results []llmapi.Item) {
+	if stopReason == llmapi.StopReasonToolUse {
+		return nil
+	}
+	for _, item := range turnItems {
+		if item.ToolCall != nil {
+			results = append(results, llmapi.NewToolResult(item.ToolCall.ID, `{"error":"tool call not executed"}`).AsItem())
+		}
+	}
+	return results
+}
+
+// finalTurnError returns an error if the LLM called a tool in the final turn of a conversation, which offers it none.
+// The LLM has not given its answer, and cannot be given the result of the call.
+func finalTurnError(turnItems []llmapi.Item, stopReason, provider, model string) error {
+	if len(requestedToolCalls(turnItems, stopReason)) == 0 {
+		return nil
+	}
+	return errors.New("LLM called a tool after the limit of tool rounds",
+		http.StatusBadGateway,
+		"provider", provider,
+		"model", model,
+	)
+}
+
 /*
 Turn executes a single LLM turn. On llm.core it is a stub returning 501 Not Implemented; the actual implementation lives in each provider microservice (claudellm, chatgptllm, geminillm). Call ForHost(<providerHostname>).Turn to reach a specific provider directly, or use Chat for the full conversation loop.
 */
@@ -255,9 +298,10 @@ func (svc *Service) Chat(ctx context.Context, provider string, model string, ite
 
 		// end_turn / stop_sequence / refusal: the model is done. Emit the assistant turn
 		// and exit. tool_use without any tool calls is a provider bug; treat as done too.
-		toolCalls := llmapi.PendingToolCalls(turnItems)
-		if stopReason != llmapi.StopReasonToolUse || len(toolCalls) == 0 {
+		toolCalls := requestedToolCalls(turnItems, stopReason)
+		if len(toolCalls) == 0 {
 			itemsOut = append(itemsOut, turnItems...)
+			itemsOut = append(itemsOut, skippedToolCalls(turnItems, stopReason)...)
 			return itemsOut, usage, resolvedProvider, nil
 		}
 
@@ -289,7 +333,12 @@ func (svc *Service) Chat(ctx context.Context, provider string, model string, ite
 	if err != nil {
 		return itemsOut, usage, resolvedProvider, errors.Trace(err)
 	}
+	err = finalTurnError(turnItems, stopReason, provider, model)
+	if err != nil {
+		return itemsOut, usage, resolvedProvider, errors.Trace(err)
+	}
 	itemsOut = append(itemsOut, turnItems...)
+	itemsOut = append(itemsOut, skippedToolCalls(turnItems, stopReason)...)
 	return itemsOut, usage, resolvedProvider, nil
 }
 
@@ -397,6 +446,12 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 	if err != nil {
 		return nil, nil, llmapi.Usage{}, errors.Trace(err)
 	}
+	if finalCall {
+		err = finalTurnError(turnItems, stopReason, provider, model)
+		if err != nil {
+			return nil, nil, llmapi.Usage{}, errors.Trace(err)
+		}
+	}
 
 	// Commit: the fold is now permanent, so clear the reduced toolResults key (else the next round's
 	// fan-in would fold onto this round's results), and write the whole conversation back to `items`
@@ -404,7 +459,8 @@ func (svc *Service) CallLLM(ctx context.Context, flow *workflow.Flow, provider s
 		flow.Del("toolResults")
 	}
 	itemsOut = append(convo, turnItems...)
-	return itemsOut, llmapi.PendingToolCalls(turnItems), turnUsage, nil
+	itemsOut = append(itemsOut, skippedToolCalls(turnItems, stopReason)...)
+	return itemsOut, requestedToolCalls(turnItems, stopReason), turnUsage, nil
 }
 
 /*
@@ -426,9 +482,8 @@ func (svc *Service) ProcessResponse(ctx context.Context, flow *workflow.Flow, pe
 	// ExecuteTool branches write the `toolResults` state key (Append-reduced at the fan-in), which the
 	// next CallLLM folds into `items`.
 
-	// Done when the model returned no tool calls (natural completion), or the round limit has already
-	// been reached. The latter is only hit if the final tool-less call still came back with tool calls -
-	// a failsafe against an unbounded loop, not the normal exit.
+	// Done when the model returned no tool calls (natural completion). The round limit is a failsafe against
+	// an unbounded loop: CallLLM fails if the final tool-less call still comes back with tool calls.
 	done := len(pendingToolCalls) == 0 || toolRounds >= maxToolRounds
 	if done {
 		toolsRequested = false
@@ -476,16 +531,13 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 	var toolSchemas []llmapi.Tool
 	flow.Get("toolSchemas", &toolSchemas)
 
-	// Find the tool definition
+	// Find the tool definition. executeTool tells the LLM if there is none.
 	var def llmapi.Tool
 	for _, t := range toolSchemas {
 		if t.Name == currentTool.Name {
 			def = t
 			break
 		}
-	}
-	if def.URL == "" {
-		return nil, errors.New("tool not found: %s", currentTool.Name)
 	}
 
 	// Workflow tools are executed as dynamic subgraphs. flow.Subgraph parks the step on the first
@@ -499,7 +551,8 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 		yield, err := flow.Subgraph(def.URL, inputState, &out)
 		if err != nil {
 			svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "error")
-			return nil, errors.Trace(err)
+			// Return the error as a tool result rather than failing the whole conversation
+			return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(svc.toolErrorResult(err))}}, nil
 		}
 		if yield {
 			return nil, nil // parked, child workflow running; counted on re-entry

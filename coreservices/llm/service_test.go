@@ -1163,3 +1163,252 @@ func TestLLM_ToolBinaryReply(t *testing.T) {
 		}
 	}
 }
+
+// TestLLM_ToolLoop runs each case through both Chat and ChatLoop, which run the tools of a conversation alike.
+func TestLLM_ToolLoop(t *testing.T) {
+	t.Parallel()
+
+	toolCall := func(id string, name string) llmapi.Item {
+		return llmapi.ToolCall{
+			ID:        id,
+			Name:      name,
+			Arguments: json.RawMessage(`{"x":3,"op":"+","y":5}`),
+		}.AsItem()
+	}
+	message := func(content string) llmapi.Item {
+		return llmapi.NewMessage("assistant", content).AsItem()
+	}
+	type turn struct {
+		items      []llmapi.Item
+		stopReason string
+	}
+	arithmetic := utils.ToolName("Arithmetic", "GET", "calculator.example:443/arithmetic")
+	const sum = `{"xEcho":3,"opEcho":"+","yEcho":5,"result":8}`
+
+	for _, tc := range []struct {
+		name         string
+		turns        []turn
+		maxRounds    int
+		conversation []string // After the user's message
+		failure      string
+	}{
+		{
+			name: "text_after_tool_call",
+			turns: []turn{
+				{[]llmapi.Item{toolCall("a", arithmetic), message("let me see")}, llmapi.StopReasonToolUse},
+				{[]llmapi.Item{message("8")}, llmapi.StopReasonEndTurn},
+			},
+			conversation: []string{"call a", "let me see", "result a " + sum, "8"},
+		},
+		{
+			name: "text_between_tool_calls",
+			turns: []turn{
+				{[]llmapi.Item{toolCall("a", arithmetic), message("and"), toolCall("b", arithmetic)}, llmapi.StopReasonToolUse},
+				{[]llmapi.Item{message("8")}, llmapi.StopReasonEndTurn},
+			},
+			conversation: []string{"call a", "and", "call b", "result a " + sum, "result b " + sum, "8"},
+		},
+		{
+			name: "unknown_tool",
+			turns: []turn{
+				{[]llmapi.Item{toolCall("a", "Arithmetic")}, llmapi.StopReasonToolUse},
+				{[]llmapi.Item{toolCall("b", arithmetic)}, llmapi.StopReasonToolUse},
+				{[]llmapi.Item{message("8")}, llmapi.StopReasonEndTurn},
+			},
+			conversation: []string{
+				"call a", `result a {"error":"tool not found: Arithmetic"}`,
+				"call b", "result b " + sum,
+				"8",
+			},
+		},
+		{
+			name: "refused_turn",
+			turns: []turn{
+				{[]llmapi.Item{toolCall("a", arithmetic)}, llmapi.StopReasonRefusal},
+			},
+			conversation: []string{"call a", `result a {"error":"tool call not executed"}`},
+		},
+		{
+			name: "tool_calls_in_ended_turn",
+			turns: []turn{
+				{[]llmapi.Item{toolCall("a", arithmetic), message("8"), toolCall("b", arithmetic)}, llmapi.StopReasonEndTurn},
+			},
+			conversation: []string{
+				"call a", "8", "call b",
+				`result a {"error":"tool call not executed"}`, `result b {"error":"tool call not executed"}`,
+			},
+		},
+		{
+			name:      "tool_call_in_ended_final_turn",
+			maxRounds: 1,
+			turns: []turn{
+				{[]llmapi.Item{toolCall("a", arithmetic)}, llmapi.StopReasonToolUse},
+				{[]llmapi.Item{message("8"), toolCall("b", arithmetic)}, llmapi.StopReasonEndTurn},
+			},
+			conversation: []string{"call a", "result a " + sum, "8", "call b", `result b {"error":"tool call not executed"}`},
+		},
+		{
+			name:      "tool_call_in_final_turn",
+			maxRounds: 1,
+			turns: []turn{
+				{[]llmapi.Item{toolCall("a", arithmetic)}, llmapi.StopReasonToolUse},
+				{[]llmapi.Item{message("more"), toolCall("b", arithmetic)}, llmapi.StopReasonToolUse},
+			},
+			failure: "LLM called a tool after the limit of tool rounds",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			assert := testarossa.For(t)
+
+			taken := 0
+			providerMock := claudellm.NewMock()
+			providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+				if taken == len(tc.turns) {
+					return nil, "", llmapi.Usage{}, errors.New("unexpected turn", http.StatusTeapot)
+				}
+				turn := tc.turns[taken]
+				taken++
+				return turn.items, turn.stopReason, llmapi.Usage{Model: model, Turns: 1}, nil
+			})
+			tester := connector.New("tester.client")
+			app := application.New()
+			app.Add(NewService(), providerMock, calculator.NewService(), foreman.NewService(), tester)
+			app.RunInTest(t)
+
+			prompt := []llmapi.Item{llmapi.NewMessage("user", "What is 3 + 5?").AsItem()}
+			toolURLs := []string{calculatorapi.Arithmetic.URL()}
+			options := &llmapi.ChatOptions{MaxToolRounds: tc.maxRounds}
+			check := func(items []llmapi.Item, failure string) {
+				assert.Equal(len(tc.turns), taken)
+				taken = 0
+				if tc.failure != "" {
+					assert.Contains(failure, tc.failure)
+					return
+				}
+				if !assert.Equal("", failure) || !assert.True(len(items) > 0) {
+					return
+				}
+				var conversation []string
+				for _, item := range items[1:] {
+					switch item.Type() {
+					case llmapi.ItemMessage:
+						conversation = append(conversation, item.Message.Content)
+					case llmapi.ItemToolCall:
+						conversation = append(conversation, "call "+item.ToolCall.ID)
+					case llmapi.ItemToolResult:
+						output := strings.TrimSpace(item.ToolResult.Output)
+						conversation = append(conversation, "result "+item.ToolResult.CallID+" "+output)
+					}
+				}
+				assert.Equal(tc.conversation, conversation)
+			}
+
+			items, _, _, err := llmapi.NewClient(tester).Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", prompt, toolURLs, options)
+			failure := ""
+			if err != nil {
+				failure = err.Error()
+				assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+			}
+			check(items, failure)
+
+			fm := foremanapi.NewClient(tester)
+			flowKey, err := fm.Create(ctx, llmapi.ChatLoop.URL(), llmapi.ChatLoopIn{
+				Provider: claudellmapi.Hostname,
+				Model:    "claude-haiku-4-5",
+				Items:    prompt,
+				ToolURLs: toolURLs,
+				Options:  options,
+			}, nil)
+			assert.Must(assert.NoError(err))
+			outcome, err := fm.Await(ctx, flowKey)
+			assert.Must(assert.NoError(err))
+			var out llmapi.ChatLoopOut
+			if outcome.Status == workflow.StatusCompleted {
+				assert.NoError(outcome.State.Parse(&out))
+			} else {
+				assert.Equal(workflow.StatusFailed, outcome.Status)
+			}
+			check(out.ItemsOut, outcome.Error)
+		})
+	}
+}
+
+// TestLLM_WorkflowToolFailure checks that the LLM is told of a workflow tool that failed, and that a cancellation of the
+// conversation while the workflow runs ends it.
+func TestLLM_WorkflowToolFailure(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// The conversation calls another ChatLoop as its tool
+	var arguments string
+	var results []string
+	childTurn := make(chan bool)
+	release := make(chan bool)
+	providerMock := claudellm.NewMock()
+	providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+		usage = llmapi.Usage{Model: model, Turns: 1}
+		if model == "child" {
+			childTurn <- true
+			<-release
+			return []llmapi.Item{llmapi.NewMessage("assistant", "done").AsItem()}, llmapi.StopReasonEndTurn, usage, nil
+		}
+		last := items[len(items)-1]
+		if last.ToolResult != nil {
+			results = append(results, last.ToolResult.Output)
+			return []llmapi.Item{llmapi.NewMessage("assistant", "sorry").AsItem()}, llmapi.StopReasonEndTurn, usage, nil
+		}
+		return []llmapi.Item{llmapi.ToolCall{
+			ID:        "a",
+			Name:      tools[0].Name,
+			Arguments: json.RawMessage(arguments),
+		}.AsItem()}, llmapi.StopReasonToolUse, usage, nil
+	})
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), providerMock, calculator.NewService(), foreman.NewService(), tester)
+	app.RunInTest(t)
+
+	fm := foremanapi.NewClient(tester)
+	create := func() (flowKey string) {
+		flowKey, err := fm.Create(ctx, llmapi.ChatLoop.URL(), llmapi.ChatLoopIn{
+			Provider: claudellmapi.Hostname,
+			Model:    "parent",
+			Items:    []llmapi.Item{llmapi.NewMessage("user", "go").AsItem()},
+			ToolURLs: []string{llmapi.ChatLoop.URL()},
+		}, nil)
+		assert.Must(assert.NoError(err))
+		return flowKey
+	}
+
+	// The child fails with a 400
+	arguments = `{"provider":"claude.llm.core","toolURLs":["https://calculator.example/arithmetic?x=1"]}`
+	outcome, err := fm.Await(ctx, create())
+	assert.Must(assert.NoError(err))
+	assert.Equal(workflow.StatusCompleted, outcome.Status)
+	if assert.Len(results, 1) {
+		assert.Contains(results[0], "query arguments not allowed")
+		assert.Contains(results[0], `{"error":`)
+	}
+
+	// The conversation is cancelled while the child runs
+	results = nil
+	arguments = `{"provider":"claude.llm.core","model":"child"}`
+	flowKey := create()
+	<-childTurn
+	err = fm.Cancel(ctx, flowKey, "enough")
+	assert.NoError(err)
+	close(release) // A task that is running is not interrupted
+	outcome, err = fm.Await(ctx, flowKey)
+	assert.Must(assert.NoError(err))
+	assert.Equal(workflow.StatusCancelled, outcome.Status)
+	assert.Len(results, 0)
+	steps, err := fm.History(ctx, flowKey)
+	if assert.NoError(err) && assert.True(len(steps) > 0) {
+		last := steps[len(steps)-1]
+		assert.Equal("ExecuteTool", last.TaskName)
+		assert.Equal(workflow.StatusCancelled, last.Status)
+	}
+}

@@ -362,9 +362,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	// Convert the item log to Gemini's two-level shape. System messages hoist into the dedicated
 	// systemInstruction field (blank-line joined). Reasoning items carry a thought signature that binds
 	// to the item that follows them: pendingSig holds it until the next text/functionCall part consumes
-	// it, re-gluing the signature Gemini requires on that exact part. An assistant text item and the
-	// tool_call items after it coalesce into one model content; tool_result items coalesce into one user
-	// content, matching Gemini's call/response pairing.
+	// it, re-gluing the signature Gemini requires on that exact part. The assistant text and tool_call items of a
+	// turn, in any order, coalesce into one model content; tool_result items coalesce into one user content,
+	// matching Gemini's call/response pairing.
 	var systemInstruction *geminiContent
 	var systemParts []string
 	contents := make([]geminiContent, 0, len(items))
@@ -394,7 +394,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				if len(parts) == 0 {
 					continue
 				}
-				contents = append(contents, geminiContent{Role: "model", Parts: parts})
+				if n := len(contents); n > 0 && contents[n-1].Role == "model" {
+					contents[n-1].Parts = append(contents[n-1].Parts, parts...)
+				} else {
+					contents = append(contents, geminiContent{Role: "model", Parts: parts})
+				}
 			default:
 				parts := make([]geminiPart, 0, 1+len(it.Message.Attachments))
 				if it.Message.Content != "" {

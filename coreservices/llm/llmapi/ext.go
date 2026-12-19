@@ -34,7 +34,8 @@ func LastAssistantMessage(items []Item) string {
 }
 
 // PendingToolCalls returns the tool_call items that appear after the last message item, i.e. the calls
-// the most recent assistant turn is still waiting on. Reasoning items are ignored.
+// the most recent assistant turn is still waiting on. Reasoning items are ignored. A call that the assistant followed
+// with text in the same turn is not returned, since the message ends the search.
 func PendingToolCalls(items []Item) []ToolCall {
 	var calls []ToolCall
 	for i := len(items) - 1; i >= 0; i-- {

@@ -98,6 +98,13 @@ follow one when a request matches its description. A session that started before
 them. The framework's skills carry `author: microbus.io` in the `metadata` of their `SKILL.md`, and every later upgrade
 deletes and replaces the skills that do, so a skill the project copies from one of them must drop that line.
 
+`Chat` and `ChatLoop` now tell the LLM when it calls a tool that does not exist, and `ChatLoop` when a workflow tool
+fails, where the conversation failed. Both fail with a `502` if the LLM's final turn, after the limit of tool rounds,
+stops to use a tool (`tool_use`), where they returned the conversation as if it were done. A tool call in a turn that
+stops for another reason, such as a refusal, is not run, and gets a result that says so. `ChatLoop` used to run it. If the
+project has an LLM provider of its own, a microservice that implements `Turn`, check that it returns
+`llmapi.StopReasonToolUse` with every turn that calls tools.
+
 The MCP portal now supports revision `2026-07-28` of MCP beside the older ones, with nothing to configure. It lists only
 functions as tools, where it listed web handlers too. Ask whether MCP clients use a web handler of the project as a tool:
 if one is to stay a tool, add a function that does its work.

@@ -107,6 +107,14 @@ It is emitted at the two places a tool actually resolves, so the live `Chat` Go 
 
 This is the tool-use signal; it is distinct from the engine's `dwarf_steps_executed_total` (which does not tell a tool call from any other step) and the connector's generic `microbus_client_*` downstream metrics.
 
+### A failed tool is a result, not a failure of the conversation
+
+A tool that fails, a workflow included, or whose name the model got wrong, gives the model a result of `{"error": ...}`,
+which it can act on, such as by correcting the arguments or the name. Failing the conversation would lose the turns that
+were already paid for. A model that keeps calling a wrong name is stopped by the limit of tool rounds. `ExecuteTool` does
+not tell the cancellation of the conversation apart from a failure of its workflow, since the engine ends a cancelled flow
+whatever the task returns.
+
 ### A failed tool is described to the LLM without internal details
 
 The provider of an LLM is outside the application, so in LAB and PROD `executeTool` gives it the message of a tool's
@@ -123,12 +131,19 @@ The chat loop is `InitChat → FirstLLM → ProcessResponse → forEach pendingT
   transition is skipped. A truncation / pause_turn / unknown `stopReason` never reaches
   `ProcessResponse` — `CallLLM` fails the step before that, so the workflow's `OnError` route (if any)
   handles it.
+- A tool call counts only in a turn that stopped with `tool_use`. A provider that refuses a turn after a tool call withdrew
+  the call, maybe with incomplete arguments, so it is not run. It gets a result that says so (`skippedToolCalls`), since
+  providers refuse a conversation that holds a call without a result. Do not remove the call instead: a reasoning item
+  that came with it is refused without it. `requestedToolCalls` applies this for `Chat` too. It takes
+  the calls of the one turn, wherever its text is, since a model may write text after a call. `llmapi.PendingToolCalls`,
+  which reads a whole conversation, ends at that text.
 - Otherwise the forEach fans out one ExecuteTool per pending tool call. On the last permitted round
   (`toolRounds+1 >= maxToolRounds`) ProcessResponse also sets the ambient `finalCall` flag, so the next
   `CallLLM` offers no tools and the model must return a text answer instead of the loop ending on
   dangling, unexecuted `tool_use` items. This mirrors the live `Chat` loop's post-limit "one final call
-  without tools". The `toolRounds >= maxToolRounds` done-check remains as a failsafe against an unbounded
-  loop if that tool-less call still returns tool calls.
+  without tools". If the model stops that turn to use a tool nonetheless, the conversation fails with a `502` in
+  both, since it has no answer. The `toolRounds >= maxToolRounds` done-check is a
+  failsafe against an unbounded loop.
 
 **`CallLLM` is the sole writer of `items`, and only `toolResults` is folded at the fan-in.** Each forEach branch
 (`ExecuteTool`) writes its own single `ToolResult` to `toolResults`, and the append reducer concatenates them at
@@ -143,8 +158,8 @@ re-dispatch. No branch writes `items`. Its append reducer is there for `Continue
 `FirstLLM` and `NextLLM` are two graph positions sharing one task URL (`CallLLM`). `FirstLLM` is the initial sequential call after `InitChat`; `NextLLM` is the fan-in nexus that closes each per-round tool cohort. The split is forced by the lineage validator: a fan-in target requires a stack frame to pop, so the initial entry (which has no frame) cannot also be the fan-in. Both nodes dispatch to the same task; the foreman runs `CallLLM` once at each visit. See `exampleservices/creditflow` for the same pattern (the `ReviewJoin` / `ReviewCredit` split).
 
 `ExecuteTool` dispatches a workflow tool via `flow.Subgraph(def.URL, input, &out)`, which returns `(yield, err)`. On
-the first call it yields (the foreman parks the step and runs the child); on re-entry it fills `out` with the child's
-final state, which `ExecuteTool` wraps into a `tool_result` and returns as its single-element
+the first call it yields (the foreman parks the step and runs the child); on re-entry it returns the child's failure, or
+fills `out` with its final state, which `ExecuteTool` wraps into a `tool_result` and returns as its single-element
 `toolResults` output (merged into the `toolResults` state key by the append reducer). Re-entry is detected purely by
 `flow.Subgraph`'s `yield`, so no state field or snapshot-diff tracks it.
 

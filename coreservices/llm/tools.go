@@ -262,7 +262,8 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		}
 	}
 	if def.URL == "" {
-		return nil, errors.New("tool not found: %s", tc.Name)
+		// Tell the LLM, which can correct the name, rather than failing the whole chat
+		return svc.toolErrorResult(errors.New("tool not found: %s", tc.Name, http.StatusNotFound)), nil
 	}
 
 	// Count this invocation regardless of the dispatch path; outcome is flipped to "error" on any failure,
