@@ -1,23 +1,16 @@
 # MCP Servers
 
-The `mcp.core` microservice (`coreservices/mcpportal`) serves the functions and web handlers of the application as tools
-to MCP clients, such as Claude, at `/mcp` of the HTTP ingress. It gets the tools from `openapi.core`
-(`coreservices/openapiportal`), so the main app needs both.
+`mcp.core` serves the functions and web handlers of the application as tools to MCP clients, at `/mcp` of the HTTP
+ingress. It needs `openapi.core` in the main app too.
 
-## Which Tools a Client Sees
+A client sees, and can call, only the tools whose `requiredClaims` its token meets, on the port of its request, `:443`
+by default. An endpoint without `requiredClaims` is a tool for everyone. `/mcp` itself is open: a client without a token
+gets the open tools there, not a `401`.
 
-A client sees, and can call, only the tools that its token allows: an endpoint whose `requiredClaims` the caller does
-not meet is left out. An endpoint without `requiredClaims` is a tool for everyone, anonymous callers included. Tasks and
-workflows are not tools. The tools are also those of the port of the request, which is `:443` through the ingress unless
-its URL names another, so an endpoint on `:444` is not a tool there.
+## An MCP Endpoint of Your Own
 
-`/mcp` itself requires no claims. A client without a token gets no `401` there, only the tools that are open to
-everyone.
-
-## An MCP Server of Your Own Path and Claims
-
-To require a token, or to offer several MCP servers, add a web handler for each with the `add-web` skill, gate it with
-`requiredClaims`, and have it forward to the portal:
+To require a token, or to offer several MCP servers, add a web handler for each with the `add-web` skill, and have it
+forward to the portal:
 
 ```go
 // SupportMCP is the MCP server of the support team.
@@ -41,37 +34,26 @@ func (svc *Service) SupportMCP(w http.ResponseWriter, r *http.Request) (err erro
 }
 ```
 
-- A caller without a token gets a `401`, and one whose claims do not match a `403`.
-- Set the method to `ANY`, since MCP clients also send `GET` and `DELETE`, which the portal answers.
-- Keep `pub.URL` with the port of the tools. Without it, the request goes to port `:0`, and the tools on `:443` are
-  missing from the list.
-- Keep `pub.CopyHeaders`. The portal refuses a request whose MCP headers do not match its body.
-- To close `/mcp`, so that only your own path is left, add it to the `BlockedPaths` of `http.ingress.core`.
+- The method is `ANY` because MCP clients also send `GET` and `DELETE`, which the portal answers.
+- Without `pub.URL`, the tools on `:443` are missing. Without `pub.CopyHeaders`, the portal refuses the request.
+- To leave only your own endpoints, add `/mcp` to the `BlockedPaths` of `http.ingress.core`.
 
 ## Different Tools for Different Clients
 
-The path decides who gets in, not which tools they see. Narrow the tools in one of two ways, or both.
+**By claims.** Set `requiredClaims` on the endpoints that are the tools. On the MCP endpoint, they decide only who gets
+in. Use the claims that fit the application, such as:
 
-**By claims.** Set `requiredClaims` on the endpoints that are the tools. The portal leaves out those that the caller does
-not meet, on any path, and the endpoints refuse such a caller however they are called. Use the claims that the
-application already has, such as:
-
-- `roles`, for what the user may do, e.g. `roles.support`, or `roles.support || roles.sales` for a tool of both.
+- `roles`, for what the user may do, e.g. `roles.support || roles.sales`.
 - `scope`, for what the user let the client do. OAuth has it as one string separated by spaces, of which `scope.support`
-  is always false: match it with `scope=~"(^| )support( |$)"`.
-- `toolset`, or another claim of your own, for which tools a token is for, where one user connects clients that should
-  see different tools. Issue a token for each client, e.g. with `"toolset": ["support"]`, and require `toolset.support`.
+  is always false: use `scope=~"(^| )support( |$)"`.
+- `toolset`, or another claim of your own, for which tools a token is for, where the clients of one user should see
+  different tools. Issue each a token of its own, e.g. with `"toolset": ["support"]`, and require `toolset.support`.
 
-An endpoint without `requiredClaims` is a tool of every client.
-
-**In your own MCP endpoint.** The handler can filter what it forwards, where the choice does not follow from the claims,
-such as a short list of tools for one product. Remove the other tools from the result of `tools/list`, and refuse a
-`tools/call` that names one of them, since a client can call a tool that it was not shown. This is not access control:
-the same caller reaches those endpoints at `/mcp`, and directly through the ingress. Set `requiredClaims` on an endpoint
-that the caller must not reach.
+**In your own MCP endpoint**, where the choice does not follow from the claims. Remove the other tools from the result
+of `tools/list`, and refuse a `tools/call` that names one of them. This is not access control, since the caller can
+still reach those endpoints at `/mcp` and directly through the ingress.
 
 ## Connecting a Client
 
-The user configures the client with the URL of the server and a bearer token, which the client sends in the
-`Authorization: Bearer <token>` header. The portal does not point a client to a page to sign in to, so the user needs
-to get the token from the authenticator of the application, which `.claude/rules/auth.txt` describes.
+The user configures the client with the URL and an `Authorization: Bearer <token>` header. The portal does not point a
+client to a sign-in page: the token comes from the application's authenticator, described in `.claude/rules/auth.txt`.
