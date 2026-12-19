@@ -229,7 +229,9 @@ throttle that will pass carries `retryAfter`, since each provider classifies its
 not hold a request that can never succeed. A wait makes no call to the provider: a step that wakes while its model is still blocked meets
 the provider's preemption gate below.
 
-**The caller of `Chat` owns its retry.** `Chat` is synchronous and does not retry. `llmapi.RetryAfter(err) (wait,
+**The caller of `Chat` owns its retry.** `Chat` is synchronous and does not retry. Do not have it wait out a `retryAfter`
+itself: the wait takes from the time budget of the turns still to come, and holds the worker of a task that calls `Chat`,
+where a retry of the task yields to the engine. `llmapi.RetryAfter(err) (wait,
 retryable)` is the typed accessor for the `retryAfter` signal, so the caller decides whether and how long to wait without
 spelunking the error's properties or trusting the `429` status, and owns the attempt cap. A functional endpoint sends
 either its outputs or its error, so an error of `Chat` carries no items, and a retry pays for the earlier turns again and

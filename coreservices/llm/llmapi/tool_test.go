@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package utils
+package llmapi
 
 import (
 	"testing"
@@ -22,21 +22,10 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-func TestUtils_ToolArguments(t *testing.T) {
+func TestLlmapi_ToolArguments(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 	assert.Equal(`{"x":1}`, string(ToolArguments(`{"x":1}`)))
 	assert.Equal(`{}`, string(ToolArguments("")))
 	assert.Equal(`"{\"x\":"`, string(ToolArguments(`{"x":`)))
-}
-
-func TestUtils_IsJSONObject(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-	for _, text := range []string{`{}`, " {\"x\":1}\n"} {
-		assert.True(IsJSONObject([]byte(text)), text)
-	}
-	for _, text := range []string{``, `null`, `[]`, `"{}"`, `{"x":`, `{}{}`} {
-		assert.False(IsJSONObject([]byte(text)), text)
-	}
 }

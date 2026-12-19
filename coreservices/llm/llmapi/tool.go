@@ -39,6 +39,21 @@ type ToolCall struct {
 	Arguments json.RawMessage `json:"arguments,omitzero" jsonschema_description:"Arguments is the JSON-encoded arguments for the tool call"`
 }
 
+// ToolArguments returns the Arguments of a ToolCall for the text that an LLM wrote as them. It is for a provider whose
+// API gives the arguments as text, which may be empty or malformed, rather than as JSON. No text is an empty object, and
+// text that is not valid JSON is returned as a JSON string. llm.core does not run a tool with it, and asks the LLM to
+// correct it.
+func ToolArguments(text string) json.RawMessage {
+	if text == "" {
+		return json.RawMessage("{}")
+	}
+	if json.Valid([]byte(text)) {
+		return json.RawMessage(text)
+	}
+	encoded, _ := json.Marshal(text)
+	return encoded
+}
+
 // AsItem wraps the tool call as an Item, for building a conversation slice.
 func (tc ToolCall) AsItem() Item {
 	return Item{ToolCall: &tc}

@@ -169,3 +169,14 @@ func TestUtils_TruncateString(t *testing.T) {
 		assert.True(len(cut) <= n, n)
 	}
 }
+
+func TestUtils_IsJSONObject(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for _, text := range []string{`{}`, " {\"x\":1}\n"} {
+		assert.True(IsJSONObject([]byte(text)), text)
+	}
+	for _, text := range []string{``, `null`, `[]`, `"{}"`, `{"x":`, `{}{}`} {
+		assert.False(IsJSONObject([]byte(text)), text)
+	}
+}

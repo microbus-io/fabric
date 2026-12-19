@@ -17,7 +17,9 @@ limitations under the License.
 package utils
 
 import (
+	"bytes"
 	"encoding"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"regexp"
@@ -217,4 +219,9 @@ func TruncateString(s string, maxLen int) string {
 		cut--
 	}
 	return s[:cut] + ellipsis
+}
+
+// IsJSONObject reports whether the text is a JSON object.
+func IsJSONObject(text []byte) bool {
+	return bytes.HasPrefix(bytes.TrimSpace(text), []byte("{")) && json.Valid(text)
 }
