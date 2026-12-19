@@ -117,6 +117,15 @@ configured stop string both surface as `completed`, so both map to `StopReasonEn
 unrecognized value reaches `llm.core` as `StopReasonUnknown` and surfaces as a `502` rather than as
 a silent completion.
 
+## Attachments
+
+`attachmentPart` gives the attachments of a message the form that the Responses API has for them: `input_image`,
+`input_audio`, and `input_file` for anything else, each as a data URL or by its URL. A file needs a name, whose value the API does not
+go by.
+
+No list of supported types is kept here. The API refuses what it or the model does not take with a `400` that says so, such
+as audio for a model without it, and that changes from model to model.
+
 ## Error Classification
 
 The provider-to-ChatLoop contract is a single attribute, **`retryAfter`**: present => retryable (and that is the

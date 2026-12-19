@@ -19,9 +19,11 @@ package chatgptllm
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"math"
+	"mime"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -274,6 +276,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				continue
 			}
 			if it.Message.Role == "system" {
+				if len(it.Message.Attachments) > 0 {
+					return nil, "", llmapi.Usage{}, errors.New("a system message cannot have attachments", http.StatusBadRequest)
+				}
 				if instructions != "" {
 					instructions += "\n\n"
 				}
@@ -284,10 +289,24 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			if it.Message.Role == "assistant" {
 				partType = "output_text"
 			}
+			var parts []openaiContent
+			if it.Message.Content != "" {
+				parts = append(parts, openaiContent{Type: partType, Text: it.Message.Content})
+			}
+			for _, a := range it.Message.Attachments {
+				part, err := attachmentPart(a)
+				if err != nil {
+					return nil, "", llmapi.Usage{}, errors.Trace(err)
+				}
+				parts = append(parts, part)
+			}
+			if len(parts) == 0 {
+				continue
+			}
 			oaiInput = append(oaiInput, openaiItem{
 				Type:    "message",
 				Role:    it.Message.Role,
-				Content: []openaiContent{{Type: partType, Text: it.Message.Content}},
+				Content: parts,
 			})
 		case llmapi.ItemToolCall:
 			if it.ToolCall == nil {
@@ -664,4 +683,29 @@ func mapStopReason(status, incompleteReason string, hasToolCalls bool) string {
 	default:
 		return llmapi.StopReasonUnknown
 	}
+}
+
+// attachmentPart returns the content part of an attachment. The API itself refuses a type that it, or the model, does not
+// support.
+func attachmentPart(a llmapi.Attachment) (part openaiContent, err error) {
+	if len(a.Data) == 0 && a.URI == "" {
+		return part, errors.New("attachment has neither data nor a URI", http.StatusBadRequest)
+	}
+	mediaType, _, err := mime.ParseMediaType(a.MediaType)
+	if err != nil {
+		return part, errors.New("attachment has an invalid media type '%s'", a.MediaType, http.StatusBadRequest)
+	}
+	address := a.URI
+	if len(a.Data) > 0 {
+		address = "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(a.Data)
+	}
+	switch {
+	case strings.HasPrefix(mediaType, "image/"):
+		return openaiContent{Type: "input_image", ImageURL: address}, nil
+	case strings.HasPrefix(mediaType, "audio/"):
+		return openaiContent{Type: "input_audio", AudioURL: address}, nil
+	case len(a.Data) > 0:
+		return openaiContent{Type: "input_file", FileData: address, Filename: "attachment"}, nil
+	}
+	return openaiContent{Type: "input_file", FileURL: address}, nil
 }

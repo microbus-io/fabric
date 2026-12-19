@@ -492,6 +492,15 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		file, _ := parts[2].(map[string]any)["fileData"].(map[string]any)
 		assert.Expect(file["mimeType"], "application/pdf")
 		assert.Expect(file["fileUri"], "https://generativelanguage.googleapis.com/v1beta/files/abc-123")
+
+		// Not ignored
+		items[0].Message.Attachments = []llmapi.Attachment{{MediaType: "image/png"}}
+		_, _, _, err = client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		items[0].Message.Attachments = []llmapi.Attachment{{MediaType: "image/png", Data: imageBytes}}
+		items[0].Message.Role = "system"
+		_, _, _, err = client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 
 	t.Run("empty_response_warn_no_error", func(t *testing.T) {

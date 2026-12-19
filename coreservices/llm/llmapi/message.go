@@ -22,9 +22,9 @@ type Message struct {
 	Role    string `json:"role,omitzero" jsonschema_description:"Role is the message role: user, assistant, or system"`
 	Content string `json:"content,omitzero" jsonschema_description:"Content is the text content of the message"`
 	// Attachments are non-text parts (images, audio, video, documents) attached to the message.
-	// Order is preserved on the wire; providers that don't support multi-modal input silently
-	// drop them. See the Attachment type for inline vs URI semantics.
-	Attachments []Attachment `json:"attachments,omitzero" jsonschema_description:"Attachments are non-text parts (images/audio/video/documents) attached to this message; ignored by providers without multi-modal support"`
+	// Order is preserved on the wire. One that the provider or the model does not take fails the turn
+	// with a 400. See the Attachment type for inline vs URI semantics.
+	Attachments []Attachment `json:"attachments,omitzero" jsonschema_description:"Attachments are non-text parts (images/audio/video/documents) attached to this message; refused by providers or models that do not take them"`
 }
 
 // NewMessage builds a message. Call AsItem on the result to place it in a conversation.

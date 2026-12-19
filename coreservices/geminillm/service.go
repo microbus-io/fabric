@@ -383,6 +383,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			}
 			switch it.Message.Role {
 			case "system":
+				if len(it.Message.Attachments) > 0 {
+					return nil, "", llmapi.Usage{}, errors.New("a system message cannot have attachments", http.StatusBadRequest)
+				}
 				if it.Message.Content != "" {
 					systemParts = append(systemParts, it.Message.Content)
 				}
@@ -392,7 +395,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 					parts = append(parts, geminiPart{Text: it.Message.Content, ThoughtSignature: pendingSig})
 					pendingSig = ""
 				}
-				parts = append(parts, attachmentsToParts(it.Message.Attachments)...)
+				attached, err := attachmentsToParts(it.Message.Attachments)
+				if err != nil {
+					return nil, "", llmapi.Usage{}, errors.Trace(err)
+				}
+				parts = append(parts, attached...)
 				if len(parts) == 0 {
 					continue
 				}
@@ -406,7 +413,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				if it.Message.Content != "" {
 					parts = append(parts, geminiPart{Text: it.Message.Content})
 				}
-				parts = append(parts, attachmentsToParts(it.Message.Attachments)...)
+				attached, err := attachmentsToParts(it.Message.Attachments)
+				if err != nil {
+					return nil, "", llmapi.Usage{}, errors.Trace(err)
+				}
+				parts = append(parts, attached...)
 				if len(parts) == 0 {
 					// Skip silently rather than emit a content with no parts -- Gemini rejects
 					// empty-parts contents with an INVALID_ARGUMENT error.
@@ -727,25 +738,23 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 // attachmentsToParts converts llmapi.Attachment values into Gemini parts. An attachment
 // with Data set produces an inlineData part (raw bytes; encoding/json handles base64);
 // an attachment with URI set produces a fileData part (Gemini File API URI or public HTTPS).
-// Attachments missing both are silently skipped - they carry no transportable payload.
-func attachmentsToParts(atts []llmapi.Attachment) []geminiPart {
-	if len(atts) == 0 {
-		return nil
-	}
-	out := make([]geminiPart, 0, len(atts))
+// One with neither is an error with status 400. The API itself refuses a media type that it does not support.
+func attachmentsToParts(atts []llmapi.Attachment) (parts []geminiPart, err error) {
 	for _, a := range atts {
 		switch {
 		case len(a.Data) > 0:
-			out = append(out, geminiPart{
+			parts = append(parts, geminiPart{
 				InlineData: &geminiInlineData{MimeType: a.MediaType, Data: a.Data},
 			})
 		case a.URI != "":
-			out = append(out, geminiPart{
+			parts = append(parts, geminiPart{
 				FileData: &geminiFileData{MimeType: a.MediaType, FileURI: a.URI},
 			})
+		default:
+			return nil, errors.New("attachment has neither data nor a URI", http.StatusBadRequest)
 		}
 	}
-	return out
+	return parts, nil
 }
 
 // mapFinishReason translates Gemini's finishReason field to the normalized llmapi value.

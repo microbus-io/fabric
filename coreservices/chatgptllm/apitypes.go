@@ -61,8 +61,13 @@ type openaiItem struct {
 // openaiContent is a typed content part of a message item. Input text uses input_text; assistant text
 // echoed back uses output_text.
 type openaiContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitzero"`
+	ImageURL string `json:"image_url,omitzero"` // input_image
+	AudioURL string `json:"audio_url,omitzero"` // input_audio
+	FileURL  string `json:"file_url,omitzero"`  // input_file by its URL
+	FileData string `json:"file_data,omitzero"` // input_file as a data URL
+	Filename string `json:"filename,omitzero"`  // input_file, required with file_data
 }
 
 // openaiSummary is a summarized-reasoning part of a reasoning item.

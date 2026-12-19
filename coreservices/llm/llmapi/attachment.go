@@ -30,7 +30,9 @@ package llmapi
 // A function can return one, or a list or a map of them, under any name. A client of the MCP portal then gets it as an
 // image, audio, a file or a link, rather than as JSON. Chat and ChatLoop tell the model only that it is there.
 //
-// Of the providers, only geminillm sends the attachments of a Message to the model. The others ignore them.
+// The attachments of a Message are sent to the model in the form that its API has for their media type. Images, PDFs and
+// text are taken by all, other than text by its URI by Claude. Audio and video depend on the provider and the model. One
+// that the provider, its API or the model does not take fails the turn with a 400.
 type Attachment struct {
 	MediaType string `json:"mediaType,omitzero" jsonschema_description:"MediaType is the IANA mime type (e.g. image/png, image/jpeg, application/pdf)"`
 	Data      []byte `json:"data,omitzero" jsonschema_description:"Data carries inline raw bytes; mutually exclusive with URI"`

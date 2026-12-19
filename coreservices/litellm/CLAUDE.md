@@ -90,6 +90,13 @@ the exception: it sends `x-should-retry: false`, which LiteLLM honors.) Retries 
 rather than rely on a default because the proxy's router can be configured with retries, so the per-request `0` is the
 safe override.
 
+### Attachments
+
+`attachmentPart` gives the attachments of a message the form that the Responses API has for them: `input_image`,
+`input_audio`, and `input_file` for anything else, each as a data URL or by its URL. No list of supported types is kept
+here: the proxy, or the provider behind it, refuses what it or the model does not take. How LiteLLM translates each part
+for other providers than OpenAI was not tested.
+
 ### Rate-limit handling: accept the poison risk (no per-upstream heuristic)
 
 LiteLLM fronts many upstream accounts behind one key/hostname, so the body-parsing poison heuristic the other three

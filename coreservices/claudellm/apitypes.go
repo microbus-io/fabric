@@ -45,7 +45,16 @@ type claudeContentBlock struct {
 	Input        json.RawMessage     `json:"input,omitzero"`
 	ToolUseID    string              `json:"tool_use_id,omitzero"`
 	Content      string              `json:"content,omitzero"`
+	Source       *claudeSource       `json:"source,omitzero"`
 	CacheControl *claudeCacheControl `json:"cache_control,omitzero"`
+}
+
+// claudeSource is the content of an image or a document block.
+type claudeSource struct {
+	Type      string `json:"type"`                // base64, text or url
+	MediaType string `json:"media_type,omitzero"` // base64, text
+	Data      string `json:"data,omitzero"`       // base64, text
+	URL       string `json:"url,omitzero"`        // url
 }
 
 type claudeTool struct {

@@ -19,8 +19,10 @@ package claudellm
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"sort"
 	"strconv"
@@ -371,6 +373,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			if it.Message == nil {
 				continue
 			}
+			if len(it.Message.Attachments) > 0 && it.Message.Role != "user" {
+				return nil, "", llmapi.Usage{}, errors.New("Claude takes attachments only in user messages", http.StatusBadRequest)
+			}
 			switch it.Message.Role {
 			case "system":
 				if systemMsg != "" {
@@ -386,9 +391,21 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 					Content: []claudeContentBlock{{Type: "text", Text: it.Message.Content}},
 				})
 			default:
+				// Claude works best with the attachments before the text
+				blocks := make([]claudeContentBlock, 0, len(it.Message.Attachments)+1)
+				for _, a := range it.Message.Attachments {
+					block, err := attachmentBlock(a)
+					if err != nil {
+						return nil, "", llmapi.Usage{}, errors.Trace(err)
+					}
+					blocks = append(blocks, block)
+				}
+				if it.Message.Content != "" || len(blocks) == 0 {
+					blocks = append(blocks, claudeContentBlock{Type: "text", Text: it.Message.Content})
+				}
 				claudeMsgs = append(claudeMsgs, claudeMessage{
 					Role:    it.Message.Role,
-					Content: []claudeContentBlock{{Type: "text", Text: it.Message.Content}},
+					Content: blocks,
 				})
 			}
 		case llmapi.ItemToolCall:
@@ -603,4 +620,33 @@ func mapStopReason(s string) string {
 	default:
 		return llmapi.StopReasonUnknown
 	}
+}
+
+// attachmentBlock returns the content block of an attachment, or an error with status 400 if Claude has none for it. The
+// API itself refuses an image of a type that it does not support.
+func attachmentBlock(a llmapi.Attachment) (block claudeContentBlock, err error) {
+	if len(a.Data) == 0 && a.URI == "" {
+		return block, errors.New("attachment has neither data nor a URI", http.StatusBadRequest)
+	}
+	mediaType, _, err := mime.ParseMediaType(a.MediaType)
+	if err != nil {
+		return block, errors.New("attachment has an invalid media type '%s'", a.MediaType, http.StatusBadRequest)
+	}
+	source := &claudeSource{Type: "url", URL: a.URI}
+	if len(a.Data) > 0 {
+		source = &claudeSource{Type: "base64", MediaType: mediaType, Data: base64.StdEncoding.EncodeToString(a.Data)}
+	}
+	switch {
+	case strings.HasPrefix(mediaType, "image/"):
+		return claudeContentBlock{Type: "image", Source: source}, nil
+	case mediaType == "application/pdf":
+		return claudeContentBlock{Type: "document", Source: source}, nil
+	case strings.HasPrefix(mediaType, "text/") && len(a.Data) > 0:
+		// The only type that the API takes for text
+		source = &claudeSource{Type: "text", MediaType: "text/plain", Data: string(a.Data)}
+		return claudeContentBlock{Type: "document", Source: source}, nil
+	case strings.HasPrefix(mediaType, "text/"):
+		return block, errors.New("Claude takes text attachments only as data", http.StatusBadRequest)
+	}
+	return block, errors.New("Claude does not take attachments of type '%s'", mediaType, http.StatusBadRequest)
 }

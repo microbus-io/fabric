@@ -314,3 +314,85 @@ func TestClaudeLLM_RefusedKey(t *testing.T) {
 		}
 	}
 }
+
+// TestClaudeLLM_Attachments checks the form in which the attachments of a message are sent, and those that are refused.
+func TestClaudeLLM_Attachments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := claudellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		var body struct {
+			Messages []struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		json.NewDecoder(req.Body).Decode(&body)
+		sent = string(body.Messages[0].Content)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","model":"claude-haiku-4-5"}`))
+		return nil
+	})
+	turn := func(role string, text string, attachments ...llmapi.Attachment) error {
+		sent = ""
+		items := []llmapi.Item{{
+			Message: &llmapi.Message{
+				Role:        role,
+				Content:     text,
+				Attachments: attachments,
+			},
+		}}
+		_, _, _, err := client.Turn(t.Context(), "claude-haiku-4-5", items, nil, nil)
+		return err
+	}
+	for _, tc := range []struct {
+		attachment llmapi.Attachment
+		expected   string
+	}{
+		{llmapi.Attachment{MediaType: "image/png", Data: []byte("\x89PNG")},
+			`[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="},"cache_control":{"type":"ephemeral"}}]`},
+		{llmapi.Attachment{MediaType: "image/png", URI: "https://x/y.png"},
+			`[{"type":"image","source":{"type":"url","url":"https://x/y.png"},"cache_control":{"type":"ephemeral"}}]`},
+		{llmapi.Attachment{MediaType: "application/pdf", Data: []byte("\x89PNG")},
+			`[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"iVBORw=="},"cache_control":{"type":"ephemeral"}}]`},
+		{llmapi.Attachment{MediaType: "application/pdf", URI: "https://x/y.pdf"},
+			`[{"type":"document","source":{"type":"url","url":"https://x/y.pdf"},"cache_control":{"type":"ephemeral"}}]`},
+		{llmapi.Attachment{MediaType: "text/csv; charset=utf-8", Data: []byte("a,b")},
+			`[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"a,b"},"cache_control":{"type":"ephemeral"}}]`},
+	} {
+		err := turn("user", "", tc.attachment)
+		assert.NoError(err, tc.attachment.MediaType)
+		assert.Equal(tc.expected, sent)
+	}
+	// The text comes last
+	err := turn("user", "Look", llmapi.Attachment{MediaType: "image/png", URI: "https://x/1"}, llmapi.Attachment{MediaType: "image/png", URI: "https://x/2"})
+	assert.NoError(err)
+	assert.Equal(`[{"type":"image","source":{"type":"url","url":"https://x/1"}},{"type":"image","source":{"type":"url","url":"https://x/2"}},`+
+		`{"type":"text","text":"Look","cache_control":{"type":"ephemeral"}}]`, sent)
+
+	for _, attachment := range []llmapi.Attachment{
+		{MediaType: "audio/mpeg", Data: []byte("ID3")},
+		{MediaType: "application/zip", Data: []byte("PK")},
+		{MediaType: "text/plain", URI: "https://x/y.txt"},
+		{MediaType: "image/png"},
+		{Data: []byte("x")},
+	} {
+		err := turn("user", "Look", attachment)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), attachment.MediaType)
+		assert.Equal("", sent)
+	}
+	for _, role := range []string{"system", "assistant"} {
+		err := turn(role, "Look", llmapi.Attachment{MediaType: "image/png", Data: []byte("\x89PNG")})
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), role)
+	}
+}

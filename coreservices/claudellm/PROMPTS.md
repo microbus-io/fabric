@@ -14,7 +14,7 @@ Expose one endpoint:
    - `assistant` messages with `ToolCalls` JSON: unmarshal the tool calls and emit a `content` array of blocks - a `text` block if there is content, plus one `tool_use` block per tool call (carrying `id`, `name`, and `input` as `json.RawMessage`).
    - `assistant` messages without tool calls: emit a simple JSON-encoded string content.
    - `tool` messages: emit a `user` message with a single `tool_result` block, carrying `tool_use_id` and `content`.
-   - All other roles: emit as-is with JSON-encoded string content.
+   - All other roles: emit as-is with JSON-encoded string content. Put the attachments of a user message before its text: an image as an `image` block, a PDF or text as a `document` block. Refuse any other with a `400`, and any of another role.
 3. Convert `[]llmapi.Tool` to `[]claudeTool` (name, description, input_schema as `json.RawMessage`).
 4. Build a `claudeRequest` with `model`, `max_tokens: 4096`, `messages`, `tools`, and `system`.
 5. POST to `svc.MessagesURL()` via `httpegressapi.NewClient(svc).Do(ctx, req)` with headers `Content-Type: application/json`, `x-api-key`, and `anthropic-version: 2023-06-01`.

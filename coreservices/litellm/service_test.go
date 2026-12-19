@@ -19,6 +19,7 @@ package litellm
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -238,5 +239,84 @@ func TestLiteLLM_RefusedKey(t *testing.T) {
 			_, retryable := errors.Convert(err).Properties["retryAfter"]
 			assert.False(retryable)
 		}
+	}
+}
+
+// TestLiteLLM_Attachments checks the form in which the attachments of a message are sent, and those that are refused.
+func TestLiteLLM_Attachments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := litellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		var body struct {
+			Input []struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"input"`
+		}
+		json.NewDecoder(req.Body).Decode(&body)
+		sent = string(body.Input[0].Content)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"status":"completed","model":"m"}`))
+		return nil
+	})
+	turn := func(role string, text string, attachments ...llmapi.Attachment) error {
+		sent = ""
+		items := []llmapi.Item{{
+			Message: &llmapi.Message{
+				Role:        role,
+				Content:     text,
+				Attachments: attachments,
+			},
+		}}
+		_, _, _, err := client.Turn(t.Context(), "gpt-4o", items, nil, nil)
+		return err
+	}
+	for _, tc := range []struct {
+		attachment llmapi.Attachment
+		expected   string
+	}{
+		{llmapi.Attachment{MediaType: "image/png", Data: []byte("\x89PNG")},
+			`[{"type":"input_image","image_url":"data:image/png;base64,iVBORw=="}]`},
+		{llmapi.Attachment{MediaType: "image/png", URI: "https://x/y.png"},
+			`[{"type":"input_image","image_url":"https://x/y.png"}]`},
+		{llmapi.Attachment{MediaType: "audio/wav", Data: []byte("\x89PNG")},
+			`[{"type":"input_audio","audio_url":"data:audio/wav;base64,iVBORw=="}]`},
+		{llmapi.Attachment{MediaType: "application/pdf", Data: []byte("\x89PNG")},
+			`[{"type":"input_file","file_data":"data:application/pdf;base64,iVBORw==","filename":"attachment"}]`},
+		{llmapi.Attachment{MediaType: "application/pdf", URI: "https://x/y.pdf"},
+			`[{"type":"input_file","file_url":"https://x/y.pdf"}]`},
+		{llmapi.Attachment{MediaType: "text/csv; charset=utf-8", Data: []byte("a,b")},
+			`[{"type":"input_file","file_data":"data:text/csv;base64,YSxi","filename":"attachment"}]`},
+	} {
+		err := turn("user", "", tc.attachment)
+		assert.NoError(err, tc.attachment.MediaType)
+		assert.Equal(tc.expected, sent)
+	}
+	err := turn("user", "Look", llmapi.Attachment{MediaType: "image/png", URI: "https://x/1"})
+	assert.NoError(err)
+	assert.Equal(`[{"type":"input_text","text":"Look"},{"type":"input_image","image_url":"https://x/1"}]`, sent)
+
+	for _, attachment := range []llmapi.Attachment{
+		{MediaType: "image/png"},
+		{Data: []byte("x")},
+	} {
+		err := turn("user", "Look", attachment)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), attachment.MediaType)
+		assert.Equal("", sent)
+	}
+	for _, role := range []string{"system"} {
+		err := turn(role, "Look", llmapi.Attachment{MediaType: "image/png", Data: []byte("\x89PNG")})
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), role)
 	}
 }

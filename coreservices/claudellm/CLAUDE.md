@@ -99,6 +99,16 @@ Cache hits depend on the request bytes being identical across calls. Three thing
 
 If a caller explicitly needs to bypass caching, the cleanest workaround today is to set `cache_control` to nil at the call site by patching `claudellm/service.go` - we'll add the option when there's actual demand.
 
+## Attachments
+
+`attachmentBlock` gives the attachments of a user message the form that the Messages API has for them: an `image` block, or a
+`document` block for a PDF or text. The API takes text only as `text/plain`, so any `text/*` is sent as that, and only as
+data: it reads the URL of a document as a PDF. Attachments go before the text of the message, as Anthropic recommends, and
+an empty text is left out, since the API refuses an empty block.
+
+What the API has no form for, such as audio, is refused here with a `400`, as is an attachment of an assistant message,
+which the API does not allow. The types of images are left to the API, whose own `400` names those that it takes.
+
 ## Error Classification
 
 The provider-to-ChatLoop contract is a single attribute, **`retryAfter`**: an error that carries a `retryAfter`

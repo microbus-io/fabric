@@ -96,6 +96,10 @@ stops for another reason, such as a refusal, is not run, and gets a result that 
 project has an LLM provider of its own, a microservice that implements `Turn`, check that it returns
 `llmapi.StopReasonToolUse` with every turn that calls tools.
 
+The providers of Claude, ChatGPT and LiteLLM now send the attachments of a message to the model, where they ignored them. If
+the project sets `Attachments`, tell the user that the model now sees them, at the cost of their tokens, and that a turn
+fails with a `400` if the provider or the model does not take one, such as audio with Claude.
+
 A workflow that `ChatLoop` runs as a tool now gets only the arguments that its `In` struct declares, and the LLM gets only
 the fields that its `Out` struct declares, where both were the whole state. For each workflow of the project in a list of
 tools, check that its tasks do not read from the initial state a field that `In` lacks, and that `Out` has all that the
