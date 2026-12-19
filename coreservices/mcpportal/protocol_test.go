@@ -262,7 +262,7 @@ func TestMcpportal_OwnPaths(t *testing.T) {
 		err = httpx.Copy(w, res)
 		return errors.Trace(err)
 	}
-	support, sales := sub.RequiredClaims(`realm=="support"`), sub.RequiredClaims(`realm=="sales"`)
+	support, sales := sub.RequiredClaims("roles.support"), sub.RequiredClaims("roles.sales")
 	assert.NoError(toolSvc.Subscribe("OpenTool", double, sub.Function(doubleIn{}, doubleOut{})))
 	assert.NoError(toolSvc.Subscribe("SupportTool", double, sub.Function(doubleIn{}, doubleOut{}), support))
 	assert.NoError(toolSvc.Subscribe("SalesTool", double, sub.Function(doubleIn{}, doubleOut{}), sales))
@@ -274,8 +274,8 @@ func TestMcpportal_OwnPaths(t *testing.T) {
 	app.Add(accesstoken.NewService(), openapiportal.NewService(), NewService(), toolSvc, tester)
 	app.RunInTest(t)
 
-	actor := func(realm string) pub.Option {
-		return pub.Actor(jwt.MapClaims{"iss": "access.token.core", "idp": "tester", "realm": realm})
+	actor := func(roles ...string) pub.Option {
+		return pub.Actor(jwt.MapClaims{"iss": "access.token.core", "idp": "tester", "roles": roles})
 	}
 	const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{` +
 		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
@@ -313,6 +313,9 @@ func TestMcpportal_OwnPaths(t *testing.T) {
 	tools, err = list("https://sales-mcp", actor("sales"))
 	assert.NoError(err)
 	assert.True(tools[openTool] && tools[salesTool] && !tools[supportTool], tools)
+	tools, err = list("https://sales-mcp", actor("sales", "support"))
+	assert.NoError(err)
+	assert.True(tools[openTool] && tools[salesTool] && tools[supportTool], tools)
 
 	_, err = list("https://support-mcp")
 	assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))

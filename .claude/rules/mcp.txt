@@ -24,7 +24,7 @@ To require a token, or to offer several MCP servers, add a web handler for each 
 var SupportMCP = define.Web{ // MARKER: SupportMCP
 	Name: "SupportMCP",
 	Host: Hostname, Method: "ANY", Route: "//support-mcp",
-	RequiredClaims: `realm=="support"`,
+	RequiredClaims: "roles.support",
 }
 ```
 
@@ -48,12 +48,27 @@ func (svc *Service) SupportMCP(w http.ResponseWriter, r *http.Request) (err erro
 - Keep `pub.CopyHeaders`. The portal refuses a request whose MCP headers do not match its body.
 - To close `/mcp`, so that only your own path is left, add it to the `BlockedPaths` of `http.ingress.core`.
 
-## Different Tools on Each Server
+## Different Tools for Different Clients
 
-The path decides who gets in, not which tools they see: the claims of the caller do, on any path. To give each server
-tools of its own, issue a token for each, with a claim that names it, such as `realm`, and require the claim both on the
-path and on the endpoints that are its tools, e.g. `realm=="support"`. An endpoint that belongs to two of them requires
-`realm=="support" || realm=="sales"`, and one without `requiredClaims` is a tool of every server.
+The path decides who gets in, not which tools they see. Narrow the tools in one of two ways, or both.
+
+**By claims.** Set `requiredClaims` on the endpoints that are the tools. The portal leaves out those that the caller does
+not meet, on any path, and the endpoints refuse such a caller however they are called. Use the claims that the
+application already has, such as:
+
+- `roles`, for what the user may do, e.g. `roles.support`, or `roles.support || roles.sales` for a tool of both.
+- `scope`, for what the user let the client do. OAuth has it as one string separated by spaces, of which `scope.support`
+  is always false: match it with `scope=~"(^| )support( |$)"`.
+- `toolset`, or another claim of your own, for which tools a token is for, where one user connects clients that should
+  see different tools. Issue a token for each client, e.g. with `"toolset": ["support"]`, and require `toolset.support`.
+
+An endpoint without `requiredClaims` is a tool of every client.
+
+**In your own MCP endpoint.** The handler can filter what it forwards, where the choice does not follow from the claims,
+such as a short list of tools for one product. Remove the other tools from the result of `tools/list`, and refuse a
+`tools/call` that names one of them, since a client can call a tool that it was not shown. This is not access control:
+the same caller reaches those endpoints at `/mcp`, and directly through the ingress. Set `requiredClaims` on an endpoint
+that the caller must not reach.
 
 ## Connecting a Client
 
