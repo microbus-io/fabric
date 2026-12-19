@@ -18,8 +18,7 @@ import time
 
 from sentence_transformers import SentenceTransformer, util
 
-# Log to stderr so messages reach the framework's stderrRing buffer. stdout is reserved for
-# worker.py's JSON frame protocol with Go; writing to it would corrupt that stream.
+# Log to stderr, whose latest output the Go side reads with TailStdErr and shows on the demo page.
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s.%(msecs)03d %(levelname)s %(message)s",

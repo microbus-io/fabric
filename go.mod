@@ -15,7 +15,7 @@ require (
 	github.com/microbus-io/dv8 v0.4.0
 	github.com/microbus-io/dwarf v0.20.3
 	github.com/microbus-io/errors v1.3.0
-	github.com/microbus-io/pyvenv v1.1.0
+	github.com/microbus-io/pyvenv v1.2.0
 	github.com/microbus-io/seamster v0.5.0
 	github.com/microbus-io/sequel v1.21.0
 	github.com/microbus-io/testarossa v0.7.5

@@ -98,8 +98,8 @@ github.com/microbus-io/dwarf v0.20.3 h1:QSBvEO6xjEwS0hMllwvtjZpV9ZY5mGwe5LUCwAju
 github.com/microbus-io/dwarf v0.20.3/go.mod h1:CQy48RdbyWUBXYbzvxRU/Hkw0Jzy7lnWFlSyliJnft8=
 github.com/microbus-io/errors v1.3.0 h1:Cb/OQx03IY0UsZ22cqy2Z/fHkwQWa5N+1g0mdO/VRtc=
 github.com/microbus-io/errors v1.3.0/go.mod h1:NZTmmm+wxKQ8JFCeOMWWj+oqGylYsMKmS1YXysHZASM=
-github.com/microbus-io/pyvenv v1.1.0 h1:GgARgwc+gkGwCfpFWfN0F3PNNiabSXIWhO3wYFPC21I=
-github.com/microbus-io/pyvenv v1.1.0/go.mod h1:V9nonAtqy+vkhZd3DSYyenJmvdsrf/YHJegc6kFkbQo=
+github.com/microbus-io/pyvenv v1.2.0 h1:BqJ9sc/ZXRsEwm84PHDtPZ2z1fI5/2uqwvorXQpolQc=
+github.com/microbus-io/pyvenv v1.2.0/go.mod h1:V9nonAtqy+vkhZd3DSYyenJmvdsrf/YHJegc6kFkbQo=
 github.com/microbus-io/seamster v0.5.0 h1:ByM09K8dwD/OmbHSdC6IvdQ4gpLzYAh6uHckZbgwRYI=
 github.com/microbus-io/seamster v0.5.0/go.mod h1:IlCTdnLEOqfaFXd+ctNVC7tmn2GFQquQVcUYljbzZjw=
 github.com/microbus-io/sequel v1.21.0 h1:19e01nFpQid1l7mVl4T02m1HBA8Z9HKr+OUQfKLkY4k=

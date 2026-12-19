@@ -118,6 +118,11 @@ one alone if the URL has others too. To continue such a conversation with the ri
 the foreman's `Continue`, beside the `items`, as `"toolURLs"` with the `MethodURL()` of each, which replaces the saved
 list.
 
+If the project runs Python with `pyvenv`, which is now v1.2.0, tell the user what changed in the behavior of their Python
+code. A result with a `NaN` or an `Infinity` fails the call with a `ValueError`, where the caller waited for a reply that
+never came: return `None` in its place. Integers beyond 2^53 are no longer rounded. A `print` no longer corrupts the results,
+and reading stdin gets an end of file.
+
 The MCP portal now supports revision `2026-07-28` of MCP beside the older ones, with nothing to configure. It lists only
 functions as tools, where it listed web handlers too. Ask whether MCP clients use a web handler of the project as a tool:
 if one is to stay a tool, add a function that does its work.
