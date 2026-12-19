@@ -24,7 +24,7 @@ message, and tool_call items in order); `Chat`/`ChatLoop` return the full accumu
 
 - **`provider`** is a provider microservice hostname; empty or `"any"` triggers resolution. **`model`** is a
   capability-tier alias (`fast`/`default`/`smart`, exported as `llmapi.ModelFast`/`ModelDefault`/`ModelSmart`), a
-  provider family alias (`opus`, `flash`, `mini`, ...), or a concrete model name; empty defaults to `"default"`.
+  provider family alias (`claude-opus-latest`, `gpt-mini-latest`, ...; a bare word such as `opus` is not one), or a concrete model name; empty defaults to `"default"`.
 - **Model is still a cost choice** (Opus is ~100x the cost of Haiku), so it stays visible at the call site - but as a
   portable *tier* rather than a vendor-specific string, so an example runs on whatever single provider a user
   configured. There is no `DefaultProvider`/`DefaultTier` config: an llm.core-side default would hide the cost knob
@@ -229,13 +229,12 @@ throttle that will pass carries `retryAfter`, since each provider classifies its
 not hold a request that can never succeed. A wait makes no call to the provider: a step that wakes while its model is still blocked meets
 the provider's preemption gate below.
 
-**The caller of `Chat` owns its retry.** `Chat` is synchronous and does not retry. A patient workload that would rather
-finish late than fail wraps `Chat` in its own retry loop with whatever policy it likes. Two affordances make that cheap
-and correct: `Chat` returns the **items accumulated before the failure** (so the caller resumes from them instead of
-restarting the conversation and re-paying for prior turns and tool calls), and `llmapi.RetryAfter(err) (wait,
-retryable)` is the typed accessor for the `retryAfter` signal (so the caller decides whether and how long to wait
-without spelunking the error's properties or trusting the `429` status). The caller owns the attempt cap; the framework
-supplies the facts.
+**The caller of `Chat` owns its retry.** `Chat` is synchronous and does not retry. `llmapi.RetryAfter(err) (wait,
+retryable)` is the typed accessor for the `retryAfter` signal, so the caller decides whether and how long to wait without
+spelunking the error's properties or trusting the `429` status, and owns the attempt cap. A functional endpoint sends
+either its outputs or its error, so an error of `Chat` carries no items, and a retry pays for the earlier turns again and
+repeats their tool calls. Do not attach the items to the error: its properties go to the logs and to clients. A
+conversation that must survive a failure belongs in `ChatLoop`, which keeps its items in the flow.
 
 **Provider-side preemption gate.** Each provider microservice also keeps an in-memory
 `map[model]blockedUntil`: on a `retryAfter`-bearing throttle it records the block and, at the top of

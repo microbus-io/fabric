@@ -60,8 +60,8 @@ func PendingToolCalls(items []Item) []ToolCall {
 // same 429 can also report a request the provider will never accept, so gating on the status alone would
 // retry calls that cannot succeed. Retrying is at the caller's discretion: cap the attempts and set an
 // overall give-up duration so a provider that stays throttled is not retried forever. A present but
-// unparseable delay reports (0, true) - retryable, with a wait of your choosing. Pair this with the
-// messages Chat returns on error to resume the conversation rather than restart it.
+// unparseable delay reports (0, true) - retryable, with a wait of your choosing. Calling Chat again starts the
+// conversation over, and runs its tools again. The ChatLoop workflow retries by itself, and keeps the conversation.
 func RetryAfter(err error) (wait time.Duration, retryable bool) {
 	ra, ok := errors.Convert(err).Properties["retryAfter"].(string)
 	if !ok || ra == "" {

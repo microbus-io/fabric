@@ -33,7 +33,7 @@ const Hostname = "llm.core"
 const Name = "LLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 26
+const Version = 27
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.`
@@ -42,7 +42,7 @@ const Description = `The LLM microservice bridges LLM tool-calling protocols wit
 // empty string) as the provider argument to Chat or ChatLoop to let llm.core resolve a provider that holds a key.
 const ProviderAny = "any"
 
-// Generic capability-tier model aliases. A caller passes one of these (or a provider family alias like opus, or a
+// Generic capability-tier model aliases. A caller passes one of these (or a provider family alias like claude-opus-latest, or a
 // concrete model name) as the model argument; the resolved provider maps it to a concrete model. ModelDefault is
 // the fallback when no model is given.
 const (
@@ -103,7 +103,7 @@ type OnResolveProviderOut struct { // MARKER: OnResolveProvider
 	OK bool `json:"ok,omitzero"`
 }
 
-// Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. opus), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. On error it still returns the items accumulated before the failure, so a caller running its own retry can resume from them (e.g. wait llmapi.RetryAfter(err) and re-call with the returned items) instead of restarting the conversation.
+// Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. claude-opus-latest), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. An error comes without the items of the turns before it, so a retry starts the conversation over and runs its tools again; llmapi.RetryAfter tells whether the error is a rate limit and how long to wait. Run the ChatLoop workflow for a conversation that must survive a failure.
 var Chat = define.Function{ // MARKER: Chat
 	Name: "Chat",
 	Host: Hostname, Method: "POST", Route: ":444/chat",
