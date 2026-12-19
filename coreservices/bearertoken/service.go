@@ -44,7 +44,7 @@ var (
 
 // keyActivationDelay is how long a primary key that changed at runtime is published in JWKS before it signs any token,
 // if there is an alternate key, which signs in its place.
-const keyActivationDelay = 5 * time.Minute
+const keyActivationDelay = 10 * time.Second
 
 // keyEntry holds a parsed Ed25519 key pair and its metadata.
 type keyEntry struct {
@@ -155,9 +155,8 @@ func (svc *Service) OnChangedPrivateKey(ctx context.Context) (err error) { // MA
 OnChangedAltPrivateKey is called when the AltPrivateKey config property changes.
 
 AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey, and it signs for 5 minutes after PrivateKey changes, while the change
-reaches every replica. To rotate keys, set PrivateKey to the new key and AltPrivateKey to the old one, and
-remove AltPrivateKey once the tokens of the old key expire.
+JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
+then remove it once the tokens of the old key expire, each step on every replica before the next.
 */
 func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { // MARKER: AltPrivateKey
 	key, err := svc.AltPrivateKey().Key()

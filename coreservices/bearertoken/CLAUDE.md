@@ -24,31 +24,29 @@ controls.
 
 ### Rotation delays activating the new primary key
 
-When `PrivateKey` changes at runtime, `OnChangedPrivateKey` records the time, and for `keyActivationDelay` (5 minutes)
-after it `Mint` signs with `AltPrivateKey`, if there is one, rather than with the new primary. JWKS publishes the new
-primary at once. Replicas apply a change at different times: the configurator asks every microservice to fetch its
-values when it starts and every 5 minutes, and a fetch can reach a configurator replica that does not have the change
-yet. A verifier asks one replica for the keys and takes its response as the complete key set, so it refuses a token
-signed with a key that the replica it asked does not publish yet. The delay gives the change time to reach every replica
-before any signs with the new key, unless the configurator's own deployment takes longer. `Mint` reads `AltPrivateKey`
-when it signs, so the delay does not depend on which of the two configs changes first. Without an alternate key the new
-primary signs at once, as when a compromised key is replaced.
+When `PrivateKey` changes at runtime, `OnChangedPrivateKey` records the time, and for `keyActivationDelay` (10s) after
+it `Mint` signs with `AltPrivateKey`, if there is one, rather than with the new primary. JWKS publishes the new primary
+at once, so verifiers can fetch it before the first token it signs. This mirrors the access token service's delayed
+activation and is what keeps the verifiers' JWKS fetch limit safe (`internal/keystore`, under "One fetch per issuer, at
+most one a second"). `Mint` reads `AltPrivateKey` when it signs, so the delay does not depend on which of the two
+configs changes first. Without an alternate key the new primary signs at once, as when a compromised key is replaced.
+The delay does not apply at startup, since a replica that starts cannot tell a rotation from a restart.
 
-Rotate keys in one config change: `PrivateKey` to the incoming key and `AltPrivateKey` to the outgoing one. Remove
-`AltPrivateKey` once the tokens that the outgoing key signed have expired, `AuthTokenTTL` after the change. Removing it
-sooner signs out the users that hold them, so rotate keys no more often than `AuthTokenTTL`, or accept the sign-outs.
+The delay coordinates a replica only with itself. Replicas apply a change at different times, through a deployment or a
+refresh, and a verifier asks one replica for the keys and takes its response as the complete key set. So a replica that
+signs with a key that another does not publish yet has its tokens refused wherever a verifier asked the other, which
+signs their users out, until every replica has the key. Rotate in three steps, each complete only once every replica has
+applied it:
 
-The delay does not apply at startup: a replica that starts cannot tell a rotation from a restart, and delaying every
-startup would sign with the outgoing key for as long as `AltPrivateKey` is set. A replica that starts during the change,
-such as in a deployment of its bundle, signs with the incoming key at once, and a verifier that asks a replica still on
-the outgoing config refuses its tokens. When that can happen, rotate in two changes: first set `AltPrivateKey` to the
-incoming key, so that every replica publishes it, then swap the two.
+1. Set `AltPrivateKey` to the incoming key. Every replica publishes it, and still signs with the outgoing key.
+2. Swap the two: `PrivateKey` to the incoming key, `AltPrivateKey` to the outgoing one. Every replica publishes both
+   throughout.
+3. Remove `AltPrivateKey` once the tokens that the outgoing key signed have expired, `AuthTokenTTL` after step 2.
+   Removing it sooner, as for a compromised key, signs out the users that hold them. So rotate keys no more often than
+   `AuthTokenTTL`, or accept the sign-outs.
 
 Do not have verifiers multicast to every replica for its keys instead: a multicast goes over NATS whenever it is
 connected, so an ingress bundled with the bearer token service could no longer reach it in process.
-
-The delay also keeps the verifiers' JWKS fetch limit safe (`internal/keystore`, under "One fetch per issuer, at most one
-a second").
 
 ### JWKS is the replica's complete key set, with a max age
 
