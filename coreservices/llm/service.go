@@ -29,7 +29,6 @@ import (
 
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 )
 
@@ -315,7 +314,7 @@ func (svc *Service) Chat(ctx context.Context, provider string, model string, ite
 			if err != nil {
 				return itemsOut, usage, resolvedProvider, errors.Trace(err)
 			}
-			resultItem := llmapi.NewToolResult(tc.ID, utils.ToolText(result))
+			resultItem := llmapi.NewToolResult(tc.ID, string(result))
 			itemsOut = append(itemsOut, resultItem.AsItem())
 			currentItems = append(currentItems, resultItem.AsItem())
 		}
@@ -575,7 +574,7 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 	}
 
 	// Single-element delta; the fan-in appends it into the `toolResults` state key (Append-reduced).
-	return []llmapi.ToolResult{{CallID: currentTool.ID, Output: utils.ToolText(result)}}, nil
+	return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(result)}}, nil
 }
 
 /*

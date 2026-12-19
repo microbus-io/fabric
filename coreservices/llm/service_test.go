@@ -1130,40 +1130,6 @@ func TestLLM_ToolErrorDetails(t *testing.T) {
 	}
 }
 
-// TestLLM_ToolBinaryReply checks that the bytes of a reply that is not text are kept, whatever its status.
-func TestLLM_ToolBinaryReply(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	svc := NewService()
-	tool := connector.New("binary.reply.test")
-	err := tool.Subscribe("Image", func(w http.ResponseWriter, r *http.Request) error {
-		if r.URL.Query().Get("missing") != "" {
-			w.WriteHeader(http.StatusNotFound)
-		}
-		_, err := w.Write([]byte("\x89PNG"))
-		return errors.Trace(err)
-	}, sub.At("POST", ":443/image"), sub.Web())
-	assert.NoError(err)
-	app := application.New()
-	app.Add(svc, tool)
-	app.RunInTest(t)
-
-	for url, expected := range map[string]string{
-		"https://binary.reply.test/image":           "iVBORw==",
-		"https://binary.reply.test/image?missing=1": `{"error":"iVBORw=="}`,
-	} {
-		result, err := svc.executeTool(
-			t.Context(),
-			llmapi.ToolCall{Name: "Image", Arguments: json.RawMessage("{}")},
-			[]llmapi.Tool{{Name: "Image", URL: url, Method: "POST"}},
-		)
-		if assert.NoError(err) {
-			assert.Equal(expected, utils.ToolText(result))
-		}
-	}
-}
-
 // TestLLM_ToolLoop runs each case through both Chat and ChatLoop, which run the tools of a conversation alike.
 func TestLLM_ToolLoop(t *testing.T) {
 	t.Parallel()

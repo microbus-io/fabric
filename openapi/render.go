@@ -163,12 +163,7 @@ func Render(s *Service) *Document {
 			var schemaOut *jsonschema.Schema
 			if field, ok := reflect.TypeOf(outputArgs).FieldByName("HTTPResponseBody"); ok {
 				// httpResponseBody argument overrides the response body and preempts all other return values
-				if field.Type == reflect.TypeFor[[]byte]() {
-					// The body is the bytes themselves, of a content type known only when they are returned
-					op.Responses["2XX"].Content = map[string]*MediaType{"*/*": {}}
-				} else {
-					schemaOut = jsonschemaReflectFromType(field.Type)
-				}
+				schemaOut = jsonschemaReflectFromType(field.Type)
 				// The body schema is reflected from the field's type alone, which drops the field-level
 				// tag, so read the description directly and set it on the response node.
 				if desc := fieldTagDescription(field); desc != "" {
@@ -177,10 +172,8 @@ func Render(s *Service) *Document {
 			} else {
 				schemaOut = jsonschemaReflect(outputArgs)
 			}
-			if schemaOut != nil {
-				resolveRefs(doc, schemaOut, epKey+"_OUT")
-				doc.Components.Schemas[epKey+"_OUT"] = schemaOut
-			}
+			resolveRefs(doc, schemaOut, epKey+"_OUT")
+			doc.Components.Schemas[epKey+"_OUT"] = schemaOut
 
 			// httpRequestBody argument overrides the request body and forces all other arguments to be in the query or path
 			httpRequestBodyExists := false

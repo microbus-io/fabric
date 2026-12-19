@@ -340,7 +340,7 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 	if resp.StatusCode >= http.StatusBadRequest {
 		outcome = "error"
 		body, _ := io.ReadAll(resp.Body)
-		errResult, _ := json.Marshal(map[string]string{"error": utils.ToolText(body)})
+		errResult, _ := json.Marshal(map[string]string{"error": string(body)})
 		return errResult, nil
 	}
 

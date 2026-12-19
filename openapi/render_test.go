@@ -611,32 +611,3 @@ func TestOpenAPI_MapValueRefs(t *testing.T) {
 	// The schema that a map with integer keys gives to other keys is shared by all documents, and stays unchanged
 	assert.Len(jsonschema.FalseSchema.Examples, 0)
 }
-
-// TestRender_BytesResponseBody checks that a function that returns bytes is not documented as returning JSON.
-func TestRender_BytesResponseBody(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	type ImageOut struct {
-		HTTPResponseBody []byte `json:"-" jsonschema_description:"The image"`
-	}
-	doc := Render(&Service{
-		ServiceName: "image.test",
-		Endpoints: []*Endpoint{
-			{
-				Type:       FeatureFunction,
-				Name:       "Image",
-				Method:     "GET",
-				Route:      ":443/image",
-				InputArgs:  struct{}{},
-				OutputArgs: ImageOut{},
-			},
-		},
-	})
-	res := doc.Paths["/image.test:443/image"]["get"].Responses["2XX"]
-	assert.Equal("The image", res.Description)
-	assert.Equal(map[string]*MediaType{"*/*": {}}, res.Content)
-	for name := range doc.Components.Schemas {
-		assert.False(strings.HasSuffix(name, "_OUT"), name)
-	}
-}

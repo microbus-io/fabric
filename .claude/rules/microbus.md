@@ -92,16 +92,13 @@ caller bundles, and keep trust-root microservices isolated from untrusted caller
 Functional endpoints use typed Go function signatures for their inputs and outputs. Three special argument names - `httpRequestBody`, `httpResponseBody` and `httpStatusCode` - provide direct control over HTTP request/response semantics from within a functional endpoint.
 
 - **`httpRequestBody`** - Input argument deserialized directly from the HTTP request body. Other inputs come from query/path arguments.
-- **`httpResponseBody`** - Output argument serialized as the sole HTTP response body. Other outputs are excluded. A `[]byte` is sent as it is, such as an image or a file, with the content type detected from its bytes. Any other type, `string` included, is sent as JSON.
+- **`httpResponseBody`** - Output argument serialized as the sole HTTP response body. Other outputs are excluded. It is JSON whatever its type, so use a web handler to return an image or a file.
 - **`httpStatusCode`** - `int` output argument that sets the HTTP status code (defaults to `200`).
 
 Used together they expose a functional endpoint as a REST API - e.g. a `POST` create taking
 `httpRequestBody *Object` and returning `(key ObjectKey, httpStatusCode int, err error)` with
 `http.StatusCreated`, or a `GET` load returning `(httpResponseBody *Object, httpStatusCode int, err error)`
 with `http.StatusNotFound` when absent.
-
-A browser shows a `[]byte` that is detected as HTML as a page, scripts included. To return content that users supplied,
-use a web handler, which sets the `Content-Type` itself.
 
 ### Authentication and Authorization
 

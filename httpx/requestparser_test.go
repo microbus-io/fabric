@@ -793,66 +793,26 @@ func TestHttpx_ReadOutputPayloadNotStruct(t *testing.T) {
 	assert.Equal([]string{"a"}, list)
 }
 
-// TestHttpx_OutputPayloadBytes checks that an HTTPResponseBody of type []byte is the body itself, and that one of any
-// other type is JSON.
+// TestHttpx_OutputPayloadBytes checks that an HTTPResponseBody of type []byte is JSON, as one of any other type.
 func TestHttpx_OutputPayloadBytes(t *testing.T) {
 	t.Parallel()
+	assert := testarossa.For(t)
 
 	type bytesOut struct {
 		HTTPResponseBody []byte `json:"-"`
-		HTTPStatusCode   int    `json:"-"`
 	}
-	for _, tc := range []struct {
-		name        string
-		body        []byte
-		contentType string
-	}{
-		{"png", []byte("\x89PNG\r\n\x1a\n\x00\xff"), "image/png"},
-		{"text", []byte("Hello"), "text/plain; charset=utf-8"},
-		{"json_object", []byte(`{"a":1}`), "application/json"},
-		{"json_array", []byte(`[1,2]`), "application/json"},
-		{"binary", []byte{0, 1, 2}, "application/octet-stream"},
-		{"nil", nil, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert := testarossa.For(t)
-			for _, status := range []int{0, http.StatusCreated} {
-				w := NewResponseRecorder()
-				err := WriteOutputPayload(w, &bytesOut{HTTPResponseBody: tc.body, HTTPStatusCode: status})
-				assert.NoError(err)
-				res := w.Result()
-				assert.Equal(tc.contentType, res.Header.Get("Content-Type"))
+	w := NewResponseRecorder()
+	err := WriteOutputPayload(w, bytesOut{HTTPResponseBody: []byte("\x89PNG")})
+	assert.NoError(err)
+	res := w.Result()
+	assert.Equal("application/json", res.Header.Get("Content-Type"))
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	assert.Equal(`"iVBORw=="`, strings.TrimSpace(string(body)))
 
-				out := bytesOut{HTTPResponseBody: []byte("stale")}
-				err = ReadOutputPayload(res, &out)
-				assert.NoError(err)
-				assert.Equal(tc.body, out.HTTPResponseBody)
-				assert.Equal(res.StatusCode, out.HTTPStatusCode)
-			}
-		})
-	}
-
-	t.Run("other_types_are_json", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		w := NewResponseRecorder()
-		err := WriteOutputPayload(w, struct{ HTTPResponseBody string }{"Hello"})
-		assert.NoError(err)
-		res := w.Result()
-		assert.Equal("application/json", res.Header.Get("Content-Type"))
-		var stringOut struct{ HTTPResponseBody string }
-		err = ReadOutputPayload(res, &stringOut)
-		assert.NoError(err)
-		assert.Equal("Hello", stringOut.HTTPResponseBody)
-
-		w = NewResponseRecorder()
-		err = WriteOutputPayload(w, struct{ HTTPResponseBody json.RawMessage }{json.RawMessage(`"Hello"`)})
-		assert.NoError(err)
-		res = w.Result()
-		assert.Equal("application/json", res.Header.Get("Content-Type"))
-		var rawOut struct{ HTTPResponseBody json.RawMessage }
-		err = ReadOutputPayload(res, &rawOut)
-		assert.NoError(err)
-		assert.Equal(`"Hello"`, string(rawOut.HTTPResponseBody))
-	})
+	res.Body = io.NopCloser(bytes.NewReader(body))
+	var out bytesOut
+	err = ReadOutputPayload(res, &out)
+	assert.NoError(err)
+	assert.Equal([]byte("\x89PNG"), out.HTTPResponseBody)
 }

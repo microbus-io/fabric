@@ -18,11 +18,9 @@ package mcpportal
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"sort"
 	"strconv"
@@ -342,26 +340,8 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 	}
 	respBody, _ := io.ReadAll(res.Body)
 	return map[string]any{
-		"content": []map[string]any{contentItem(res.Header.Get("Content-Type"), respBody)},
+		"content": []map[string]any{{"type": "text", "text": string(respBody)}},
 	}, nil
-}
-
-// contentItem returns the body of a tool's reply as an item of MCP's `content` array: an image or audio by its content
-// type, and text otherwise.
-func contentItem(contentType string, body []byte) map[string]any {
-	mediaType, _, _ := mime.ParseMediaType(contentType)
-	kind, _, ok := strings.Cut(mediaType, "/")
-	if ok && len(body) > 0 && (kind == "image" || kind == "audio") {
-		return map[string]any{
-			"type":     kind,
-			"data":     base64.StdEncoding.EncodeToString(body),
-			"mimeType": mediaType,
-		}
-	}
-	return map[string]any{
-		"type": "text",
-		"text": utils.ToolText(body),
-	}
 }
 
 // fetchAggregate retrieves the OpenAPI portal's aggregate doc for the port of the request, which defaults to 443.

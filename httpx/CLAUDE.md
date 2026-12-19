@@ -45,10 +45,6 @@ well-known *string* names that the reflection layer matches against:
   ignores the `text/plain` that `SetRequestBody` would label raw bytes with. Only its `json:"-"` tag keeps it out of the
   query, which `genservice` requires.
 - **`HTTPResponseBody`** on an output struct reroutes response-body decoding into that field instead of the parent.
-  One of type `[]byte` is the body itself, labeled with the content type that `SetRequestBody` would detect, so that a
-  function can return an image or a file. Both sides go by the declared type of the field, not by the content type, so
-  they always agree. Only `[]byte` itself counts: a `json.RawMessage` is JSON already, and a `string` stays a JSON
-  string, which is what a REST API that declares one returns.
 - **`HTTPStatusCode`** on an output struct receives the response status code (read side) or sets the response status
   code (write side) via `Int` semantics, so the field type must be a signed integer; any other type is an error on
   either side.

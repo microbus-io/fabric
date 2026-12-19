@@ -34,7 +34,6 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/openapiportal"
 	"github.com/microbus-io/fabric/frame"
-	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
@@ -660,97 +659,5 @@ func TestMcpportal_ErrorDetails(t *testing.T) {
 	for _, deployment := range []string{connector.LOCAL, connector.TESTING} {
 		assert.Equal("[500] SELECT secret", message(deployment, errors.New("SELECT secret")))
 		assert.Equal(invalid, message(deployment, errors.New("city is required", http.StatusBadRequest)))
-	}
-}
-
-type bytesOut struct {
-	HTTPResponseBody []byte `json:"-"`
-}
-
-// TestMcpportal_BytesReply checks the content item of a tool that returns bytes.
-func TestMcpportal_BytesReply(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	replies := map[string]struct {
-		body []byte
-		item map[string]any
-	}{
-		"Markdown": {[]byte("# Title"), map[string]any{"type": "text", "text": "# Title"}},
-		"Empty":    {nil, map[string]any{"type": "text", "text": ""}},
-		"Binary":   {[]byte{0, 1, 2}, map[string]any{"type": "text", "text": "AAEC"}},
-		"Image": {
-			[]byte("\x89PNG\r\n\x1a\n"),
-			map[string]any{"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"},
-		},
-		"Audio": {
-			[]byte("ID3\x03"),
-			map[string]any{"type": "audio", "data": "SUQzAw==", "mimeType": "audio/mpeg"},
-		},
-	}
-	toolSvc := connector.New("bytes.reply.test")
-	for name, reply := range replies {
-		err := toolSvc.Subscribe(name, func(w http.ResponseWriter, r *http.Request) error {
-			return httpx.WriteOutputPayload(w, bytesOut{HTTPResponseBody: reply.body})
-		}, sub.At("POST", ":443/"+strings.ToLower(name)), sub.Function(struct{}{}, bytesOut{}))
-		assert.NoError(err)
-	}
-	tester := connector.New("tester.client")
-	app := application.New()
-	app.Add(NewService(), openapiportal.NewService(), toolSvc, tester)
-	app.RunInTest(t)
-
-	for name, reply := range replies {
-		resp, _, err := rpcCall(t.Context(), tester, map[string]any{
-			"jsonrpc": "2.0",
-			"id":      1,
-			"method":  "tools/call",
-			"params": map[string]any{
-				"name": utils.ToolName(name, "POST", "bytes.reply.test:443/"+strings.ToLower(name)),
-			},
-		})
-		if assert.NoError(err) {
-			assert.Equal([]any{reply.item}, resp["result"].(map[string]any)["content"], name)
-		}
-	}
-}
-
-func TestMcpportal_ContentItem(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	for contentType, expected := range map[string]string{
-		"image/png":             "image/png",
-		"IMAGE/PNG":             "image/png",
-		"audio/wave; codecs=1":  "audio/wave",
-		"image":                 "",
-		"imagery/png":           "",
-		"text/plain; charset=x": "",
-		"application/json":      "",
-		"":                      "",
-	} {
-		item := contentItem(contentType, []byte("x"))
-		if expected == "" {
-			assert.Equal(map[string]any{"type": "text", "text": "x"}, item, contentType)
-		} else {
-			assert.Equal(expected, item["mimeType"], contentType)
-			assert.Equal("eA==", item["data"], contentType)
-		}
-	}
-
-	// The formats that .claude/rules/mcp.txt names
-	for signature, expected := range map[string]string{
-		"\x89PNG\r\n\x1a\n":          "image",
-		"\xff\xd8\xff":               "image",
-		"GIF89a":                     "image",
-		"RIFF\x00\x00\x00\x00WEBPVP": "image",
-		"RIFF\x00\x00\x00\x00WAVE":   "audio",
-		"<svg></svg>":                "text",
-		"fLaC\x00\x00\x00\x22":       "text",
-	} {
-		w := httpx.NewResponseRecorder()
-		err := httpx.WriteOutputPayload(w, bytesOut{HTTPResponseBody: []byte(signature)})
-		assert.NoError(err)
-		assert.Equal(expected, contentItem(w.Header().Get("Content-Type"), []byte(signature))["type"], signature)
 	}
 }

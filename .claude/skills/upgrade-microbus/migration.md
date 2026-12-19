@@ -20,8 +20,8 @@ DEST   = v1.53.0
 The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/skills/python/<skill>` to
 `.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
 which this migration deletes (1). The project's own files may name the old paths (2). The generated client of the MCP
-portal takes the HTTP method (3). A function that returns `[]byte` as its `httpResponseBody` replies with the bytes
-themselves (4). An error no longer counts hops (5). A tool of an LLM is named by its method and URL (6).
+portal takes the HTTP method (3). An error no longer counts hops (4). A tool of an LLM is named by its method and URL
+(5).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -54,34 +54,7 @@ grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'mcpportal
 
 At each call of `MCP(ctx, relativeURL, body)`, pass the method: `MCP(ctx, "POST", relativeURL, body)`.
 
-### 4. Check the Callers of Functions That Return Bytes (Grep-Guided)
-
-A function whose `httpResponseBody` is a `[]byte` now replies with the bytes themselves, and a content type detected from
-them, such as `image/png`, where it replied with a JSON string in base64. Find them:
-
-```bash
-grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'HTTPResponseBody\s+\[\](byte|uint8)' .
-```
-
-A field whose type is an alias of `[]byte` counts too. Find the aliases, which are rare, and then the `HTTPResponseBody`
-fields of their types. A defined type, as in `type Name []byte`, does not count.
-
-```bash
-grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '^\s*(type\s+)?\w+\s*=\s*\[\](byte|uint8)\s*(//.*)?$' .
-```
-
-The generated clients read the new reply. Any other caller, such as a web page, an outside client or a call with
-`svc.Request`, must read the body as it is rather than decode JSON: fix those in the project, and tell the user about
-the endpoints that outside clients call. If one must keep its JSON reply, change the type of its `HTTPResponseBody` to
-`string`, and encode the bytes with `base64.StdEncoding`. Tell the user to deploy these microservices together with the
-ones that call them, since a generated client of an older release cannot read the new reply.
-
-**Check each of them for content that users supply**, such as an uploaded file. Bytes that look like HTML are now sent as
-`text/html`, and a browser that opens the endpoint runs the scripts in them, with the cookies of the application's site.
-If browsers can reach such an endpoint, show it to the user, and offer to replace it with a web handler that sets a
-`Content-Type` of its own and `Content-Disposition: attachment`, or to keep the JSON reply as above.
-
-### 5. Remove Uses of an Error's Hop (Grep-Guided)
+### 4. Remove Uses of an Error's Hop (Grep-Guided)
 
 The `errors` module v1.3.0 removes `TracedError.Hop` and `errors.Hop`, which Microbus did not set. Remove any use:
 
@@ -91,7 +64,7 @@ grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\berrors\
 
 A match on a type of the project's own is unrelated: leave it.
 
-### 6. Name the Tools of an LLM by Method and URL (Grep-Guided)
+### 5. Name the Tools of an LLM by Method and URL (Grep-Guided)
 
 The `toolURLs` of `Chat` and `ChatLoop` take the method of each endpoint with its URL, such as
 `GET https://my.service/path`. A URL without one stands for `POST`, and fails with a `400` if the endpoint takes another
@@ -109,7 +82,7 @@ database, tell the user to add their methods.
 A web handler is refused as a tool with a `400`, since nothing describes its input to the LLM. Replace one with a function
 that does its work.
 
-### 7. Tell the User
+### 6. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
