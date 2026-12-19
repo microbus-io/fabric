@@ -94,12 +94,22 @@ func TestBuildClaudeMaxTokens(t *testing.T) {
 	t.Parallel()
 	models := []listedModel{
 		{id: "claude-opus-4-8", maxTokens: 128000},
-		{id: "claude-haiku-4-5", maxTokens: 64000},
+		{id: "claude-haiku-4-5-20251001", maxTokens: 64000},
+		{id: "claude-opus-4-5-20251101", created: 2, maxTokens: 64000}, // two that differ in their date
+		{id: "claude-opus-4-5-20250901", created: 1, maxTokens: 32000},
+		{id: "claude-sonnet-9", created: 1, maxTokens: 9000}, // listed by the name without a date too
+		{id: "claude-sonnet-9-20270101", created: 2, maxTokens: 9999},
 		{id: "claude-no-limit"}, // no max_tokens reported, omitted from the map
 	}
 	want := map[string]int{
-		"claude-opus-4-8":  128000,
-		"claude-haiku-4-5": 64000,
+		"claude-opus-4-8":           128000,
+		"claude-haiku-4-5-20251001": 64000,
+		"claude-haiku-4-5":          64000,
+		"claude-opus-4-5-20251101":  64000,
+		"claude-opus-4-5-20250901":  32000,
+		"claude-opus-4-5":           64000,
+		"claude-sonnet-9":           9000,
+		"claude-sonnet-9-20270101":  9999,
 	}
 	if got := buildClaudeMaxTokens(models); !maps.Equal(got, want) {
 		t.Errorf("buildClaudeMaxTokens = %v, want %v", got, want)

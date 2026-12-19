@@ -24,6 +24,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -232,9 +233,26 @@ func (svc *Service) RefreshModels(ctx context.Context) (err error) { // MARKER: 
 	return nil
 }
 
-// buildClaudeMaxTokens maps each listed model to its max output tokens, used as the default max_tokens for that model.
+// modelDateRE matches the date at the end of the name of a model, such as claude-haiku-4-5-20251001.
+var modelDateRE = regexp.MustCompile(`-\d{8}$`)
+
+// buildClaudeMaxTokens maps each listed model to its max output tokens, used as the default max_tokens for that model. One
+// that is listed by a dated name is mapped by its name without the date too, which the API also takes. If several differ
+// only in their date, that name has the limit of the newest.
 func buildClaudeMaxTokens(models []listedModel) map[string]int {
 	m := map[string]int{}
+	newest := map[string]int64{}
+	for _, lm := range models {
+		if lm.maxTokens <= 0 {
+			continue
+		}
+		undated := modelDateRE.ReplaceAllString(lm.id, "")
+		created, ok := newest[undated]
+		if undated != lm.id && (!ok || lm.created > created) {
+			newest[undated] = lm.created
+			m[undated] = lm.maxTokens
+		}
+	}
 	for _, lm := range models {
 		if lm.maxTokens > 0 {
 			m[lm.id] = lm.maxTokens
