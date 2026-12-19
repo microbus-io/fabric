@@ -169,6 +169,13 @@ fills `out` with its final state, which `ExecuteTool` wraps into a `tool_result`
 `toolResults` output (merged into the `toolResults` state key by the append reducer). Re-entry is detected purely by
 `flow.Subgraph`'s `yield`, so no state field or snapshot-diff tracks it.
 
+Only the fields that the workflow declares pass between the LLM and the child: those of its `In` struct from the arguments,
+and those of its `Out` struct to the result. The state of a flow takes any field, so without this a model, or a text that
+steers it, could set from the start a field that one task sets for another, such as `approved`, and whatever the child
+leaves in its state would go to the provider, which is outside the application. The structs are the interface that
+`NewSubgraph` enforces too, and a function's do the same for a function tool. The names come from the `InputSchema` and the
+`OutputSchema` of the tool. One without an `OutputSchema` was resolved by a release that had none, and its result is whole.
+
 **The live `Chat` entry point does not use this workflow.** `Chat` implements the loop entirely in Go for the synchronous request/response case, and therefore rejects workflow tools with a `400`. A workflow is asynchronous, so running one inside a synchronous `Chat` call would implicitly turn it into a synchronous call bounded by the request's time budget; and running it at all would mean llm.core calling the foreman, inverting the dependency (the foreman drives llm.core's tasks, not the other way around). Posting the workflow URL directly is not an option either, since that returns the graph rather than running it. `ChatLoop` runs workflow tools as subgraphs, inside a flow the foreman already owns. `ChatLoop` is exposed as a workflow so it can be invoked via `foremanapi.Run` (or composed as a subgraph) when the caller wants the foreman's persistence, fork/resume, and observability for an LLM conversation. The graph is part of the API contract whether or not it's exercised by every test.
 
 ### Options Layering

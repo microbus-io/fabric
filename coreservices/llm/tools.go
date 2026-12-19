@@ -230,13 +230,22 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 	if err != nil {
 		return llmapi.Tool{}, errors.Trace(err)
 	}
+	var outputSchema json.RawMessage
+	output := toolschema.Output(doc, op)
+	if output != nil {
+		outputSchema, err = json.Marshal(output)
+		if err != nil {
+			return llmapi.Tool{}, errors.Trace(err)
+		}
+	}
 	return llmapi.Tool{
-		Name:        name,
-		Description: op.Description,
-		InputSchema: schema,
-		URL:         toolURL,
-		Method:      strings.ToUpper(method),
-		Type:        op.XFeatureType,
+		Name:         name,
+		Description:  op.Description,
+		InputSchema:  schema,
+		OutputSchema: outputSchema,
+		URL:          toolURL,
+		Method:       strings.ToUpper(method),
+		Type:         op.XFeatureType,
 	}, nil
 }
 
@@ -282,6 +291,28 @@ func toolArguments(tc llmapi.ToolCall) (arguments json.RawMessage, err error) {
 		return nil, errors.New("tool arguments are not a JSON object", http.StatusBadRequest)
 	}
 	return tc.Arguments, nil
+}
+
+// declaredFields returns the fields that the schema of an object declares. Without a schema, it returns them all.
+func declaredFields(fields map[string]json.RawMessage, schema json.RawMessage) (map[string]json.RawMessage, error) {
+	if len(schema) == 0 {
+		return fields, nil
+	}
+	var object struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	err := json.Unmarshal(schema, &object)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	declared := map[string]json.RawMessage{}
+	for name, value := range fields {
+		_, ok := object.Properties[name]
+		if ok {
+			declared[name] = value
+		}
+	}
+	return declared, nil
 }
 
 // executeTool invokes a Microbus endpoint over the bus with the given arguments and returns the body of its reply.

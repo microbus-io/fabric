@@ -547,8 +547,18 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 			svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "error")
 			return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(svc.toolErrorResult(err))}}, nil
 		}
+		// The state of a flow can hold any field, so only those that the workflow declares pass to and from the LLM
+		var in map[string]json.RawMessage
+		err = json.Unmarshal(arguments, &in)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		in, err = declaredFields(in, def.InputSchema)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
 		var out map[string]json.RawMessage
-		yield, err := flow.Subgraph(def.URL, arguments, &out)
+		yield, err := flow.Subgraph(def.URL, in, &out)
 		if err != nil {
 			svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "error")
 			// Return the error as a tool result rather than failing the whole conversation
@@ -557,8 +567,13 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 		if yield {
 			return nil, nil // parked, child workflow running; counted on re-entry
 		}
+		// A tool resolved by an earlier release has no OutputSchema
+		out, err = declaredFields(out, def.OutputSchema)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
 		svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "ok")
-		// Re-entry: the child's final state is the tool result. Return a single-element delta that the
+		// Re-entry: the child's declared outputs are the tool result. Return a single-element delta that the
 		// fan-in appends into the `toolResults` state key (Append-reduced).
 		if len(out) == 0 {
 			out = map[string]json.RawMessage{"status": json.RawMessage(`"completed"`)}

@@ -159,9 +159,12 @@ func Render(s *Service) *Document {
 				},
 			}
 
+			// The fields of a workflow or a task are its state, which the magic HTTP arguments and the path do not affect
+			isFunction := ep.Type == FeatureFunction
+
 			// OUT is JSON in the response body
 			var schemaOut *jsonschema.Schema
-			if field, ok := reflect.TypeOf(outputArgs).FieldByName("HTTPResponseBody"); ok {
+			if field, ok := reflect.TypeOf(outputArgs).FieldByName("HTTPResponseBody"); ok && isFunction {
 				// httpResponseBody argument overrides the response body and preempts all other return values
 				schemaOut = jsonschemaReflectFromType(field.Type)
 				// The body schema is reflected from the field's type alone, which drops the field-level
@@ -177,7 +180,7 @@ func Render(s *Service) *Document {
 
 			// httpRequestBody argument overrides the request body and forces all other arguments to be in the query or path
 			httpRequestBodyExists := false
-			if field, ok := reflect.TypeOf(inputArgs).FieldByName("HTTPRequestBody"); ok {
+			if field, ok := reflect.TypeOf(inputArgs).FieldByName("HTTPRequestBody"); ok && isFunction {
 				httpRequestBodyExists = true // Makes all other args query or path args
 				if methodHasBody(method) {   // Only works if the method has a body
 					schemaIn := jsonschemaReflectFromType(field.Type)
@@ -211,14 +214,14 @@ func Render(s *Service) *Document {
 				for i := range inType.NumField() {
 					field := inType.Field(i)
 					name := fieldName(field)
-					if name == "" || name == "httpRequestBody" {
+					if name == "" || name == "httpRequestBody" && isFunction {
 						continue
 					}
 					parameter := &Parameter{
 						In:   "query",
 						Name: name,
 					}
-					if pathArgs[name] != nil {
+					if pathArgs[name] != nil && isFunction {
 						parameter.In = "path"
 						parameter.Required = true
 						delete(pathArgs, name)

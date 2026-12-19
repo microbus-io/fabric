@@ -96,6 +96,13 @@ stops for another reason, such as a refusal, is not run, and gets a result that 
 project has an LLM provider of its own, a microservice that implements `Turn`, check that it returns
 `llmapi.StopReasonToolUse` with every turn that calls tools.
 
+A workflow that `ChatLoop` runs as a tool now gets only the arguments that its `In` struct declares, and the LLM gets only
+the fields that its `Out` struct declares, where both were the whole state. For each workflow of the project in a list of
+tools, check that its tasks do not read from the initial state a field that `In` lacks, and that `Out` has all that the
+LLM needs. Ask before adding a field to `Out`, since it goes to the provider of the LLM. Tell the user that a conversation
+that is running during the upgrade keeps its tools as they were resolved before it, until it ends: their old input
+schemas, and no output schemas, so the LLM still gets the whole final state of its workflow tools.
+
 A conversation of `ChatLoop` that was saved before the upgrade holds its tools without their methods. When it is
 continued, each stands for the `POST` endpoint at its URL: the conversation fails if there is none, and is offered that
 one alone if the URL has others too. To continue such a conversation with the right tools, pass them in the state given to

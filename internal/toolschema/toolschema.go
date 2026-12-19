@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package toolschema describes the input of an endpoint offered as a tool to an LLM or an MCP client, as a JSON Schema
-// derived from the endpoint's operation in an OpenAPI document.
+// Package toolschema describes the input and output of an endpoint offered as a tool to an LLM or an MCP client, as JSON
+// Schemas derived from the endpoint's operation in an OpenAPI document.
 package toolschema
 
 import (
@@ -74,19 +74,47 @@ func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 	return schema
 }
 
+// Output returns the JSON Schema of the JSON that an operation returns when it succeeds, or nil if the document does not
+// describe any. It stands on its own, as that of Input does, but need not be of an object.
+func Output(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
+	res := op.Responses["2XX"]
+	if res == nil {
+		return nil
+	}
+	output := contentSchema(doc, res.Content)
+	if output == nil {
+		return nil
+	}
+	in := &inliner{
+		doc:       doc,
+		recursive: map[string]bool{},
+		defs:      jsonschema.Definitions{},
+	}
+	schema := in.inline(output)
+	if len(in.defs) > 0 {
+		schema.Definitions = in.defs
+	}
+	return schema
+}
+
 // isBoolean reports whether the schema is the given boolean: true admits any value, and false none.
 func isBoolean(schema *jsonschema.Schema, value bool) bool {
 	b, err := json.Marshal(schema)
 	return err == nil && string(b) == strconv.FormatBool(value)
 }
 
-// bodySchema returns the schema of the operation's request body, or nil if it has none. A reference is followed to the
-// type it names.
+// bodySchema returns the schema of the operation's request body, or nil if it has none.
 func bodySchema(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 	if op.RequestBody == nil {
 		return nil
 	}
-	media := op.RequestBody.Content["application/json"]
+	return contentSchema(doc, op.RequestBody.Content)
+}
+
+// contentSchema returns the schema of the JSON of a request or a response, or nil if it has none. A reference is followed
+// to the type it names.
+func contentSchema(doc *openapi.Document, content map[string]*openapi.MediaType) *jsonschema.Schema {
+	media := content["application/json"]
 	if media == nil {
 		return nil
 	}
@@ -103,7 +131,8 @@ func bodySchema(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema
 	return schema
 }
 
-// parametersSchema returns the schema of an object whose properties are the operation's parameters.
+// parametersSchema returns the schema of an object whose properties are the operation's parameters. Those in the path of a
+// workflow are left out, since they are not fields of its state.
 func parametersSchema(op *openapi.Operation) *jsonschema.Schema {
 	schema := &jsonschema.Schema{
 		Type:       "object",
@@ -111,6 +140,9 @@ func parametersSchema(op *openapi.Operation) *jsonschema.Schema {
 	}
 	for _, p := range op.Parameters {
 		if p == nil || p.Name == "" {
+			continue
+		}
+		if op.XFeatureType == openapi.FeatureWorkflow && p.In == "path" {
 			continue
 		}
 		prop := jsonschema.Schema{Type: "string"}

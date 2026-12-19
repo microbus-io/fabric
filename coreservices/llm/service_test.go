@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -1384,6 +1385,20 @@ func TestLLM_WorkflowToolFailure(t *testing.T) {
 		assert.Contains(results[0], `"arguments":{"id":`+id+`}`)
 	}
 
+	// The child is not given the fields that it does not declare, and they are not returned
+	results = nil
+	arguments = `{"provider":"claude.llm.core","model":"echo","approved":true,"usage":{"inputTokens":5000}}`
+	outcome, err = fm.Await(ctx, create())
+	assert.Must(assert.NoError(err))
+	assert.Equal(workflow.StatusCompleted, outcome.Status)
+	if assert.Len(results, 1) {
+		var result map[string]json.RawMessage
+		err = json.Unmarshal([]byte(results[0]), &result)
+		assert.NoError(err)
+		assert.Equal([]string{"items", "usage"}, slices.Sorted(maps.Keys(result)))
+		assert.NotContains(string(result["usage"]), "5000")
+	}
+
 	// The child refuses a number that its field cannot hold
 	results = nil
 	arguments = `{"provider":"claude.llm.core","model":"echo","options":{"temperature":1e400}}`
@@ -1489,6 +1504,7 @@ func TestLLM_ToolMethod(t *testing.T) {
 	if assert.NoError(err) && assert.Len(tools, 2) {
 		assert.Equal(utils.ToolName("Load", "GET", "tool.method.test:443/records"), tools[0].Name)
 		assert.Equal("GET", tools[0].Method)
+		assert.Contains(string(tools[0].OutputSchema), `"x":{"type":"integer"}`)
 		assert.Equal(host+"/records", tools[0].URL)
 		assert.Equal(utils.ToolName("Search", "POST", "tool.method.test:443/search"), tools[1].Name)
 	}

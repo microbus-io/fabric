@@ -34,7 +34,12 @@ The `invopop/jsonschema` reflector sets `$id` from the Go package path on every 
 
 ### `HTTPRequestBody` / `HTTPResponseBody` shape the schema, not just the wire
 
-The same magic field names that `httpx` recognizes for runtime body routing are also recognized here, but they shape *schema generation*:
+The same magic field names that `httpx` recognizes for runtime body routing are also recognized here, but they shape
+*schema generation*. This applies to functions alone. In a workflow or a task these names are ordinary fields of its
+state, as any other, and a field named after a path argument is listed apart from it. `llm.core` goes by these schemas
+to pass a workflow only its declared fields.
+
+For a function:
 
 - **`HTTPRequestBody`** on the input type causes the request body schema to be reflected from *that field's type alone*. Other fields of the input struct become query or path parameters. The body magic is gated on `methodHasBody(method)` - for `GET`/`DELETE`/etc. the field is silently ignored and no `requestBody` is emitted, but the "other fields become query params" effect still applies (because all input fields are query/path params for body-less methods anyway).
 - **`HTTPResponseBody`** on the output type causes the response body schema to be reflected from that field's type alone, preempting all other return values.

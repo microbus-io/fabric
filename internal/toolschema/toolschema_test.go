@@ -219,3 +219,38 @@ func TestToolSchema_Input(t *testing.T) {
 		assert.NotContains(string(b), "#/components/")
 	})
 }
+
+func TestToolSchema_Output(t *testing.T) {
+	t.Parallel()
+	doc := document(t, map[string]string{
+		"OUT":   `{"$ref":"#/components/schemas/Outer"}`,
+		"Outer": `{"type":"object","properties":{"list":{"type":"array","items":{"$ref":"#/components/schemas/Inner"}}}}`,
+		"Inner": `{"type":"string"}`,
+		"Node":  `{"type":"object","properties":{"next":{"$ref":"#/components/schemas/Node"}}}`,
+		"Empty": `{"type":"object","properties":{}}`,
+	})
+	for schema, expected := range map[string]string{
+		`{"$ref":"#/components/schemas/OUT"}`:                            `{"type":"object","properties":{"list":{"type":"array","items":{"type":"string"}}}}`,
+		`{"$ref":"#/components/schemas/Empty"}`:                          `{"type":"object","properties":{}}`,
+		`{"type":"array","items":{"$ref":"#/components/schemas/Inner"}}`: `{"type":"array","items":{"type":"string"}}`,
+		`true`: `true`,
+		`{"$ref":"#/components/schemas/Node"}`: `{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"}},
+			"$defs":{"Node":{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"}}}}}`,
+	} {
+		op := &openapi.Operation{
+			Responses: map[string]*openapi.Response{
+				"2XX": {
+					Content: operation(t, schema).RequestBody.Content,
+				},
+			},
+		}
+		b, err := json.Marshal(Output(doc, op))
+		testarossa.NoError(t, err)
+		var expectedValue, actualValue any
+		testarossa.NoError(t, json.Unmarshal([]byte(expected), &expectedValue))
+		testarossa.NoError(t, json.Unmarshal(b, &actualValue))
+		testarossa.Equal(t, expectedValue, actualValue, schema)
+	}
+	testarossa.Nil(t, Output(doc, &openapi.Operation{}))
+	testarossa.Nil(t, Output(doc, &openapi.Operation{Responses: map[string]*openapi.Response{"2XX": {}}}))
+}

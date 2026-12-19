@@ -461,6 +461,10 @@ Choose the endpoint type by what the tool needs to do:
   for any other subgraph. Reach for this when "the tool sometimes fails and the LLM shouldn't see
   the failure" or "the tool itself orchestrates multiple steps."
 
+The LLM sees a workflow tool by its `In` and `Out` structs. An argument that `In` does not declare is dropped, and the
+LLM gets only the fields that `Out` declares, rather than the whole final state. Declare in `Out` all that the LLM needs,
+and nothing that must not reach the provider of the LLM.
+
 Only `FeatureFunction` and `FeatureWorkflow` endpoints can be exposed as tools. A web handler, a
 task or an outbound event fails `InitChat`, and with it the flow.
 

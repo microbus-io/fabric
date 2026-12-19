@@ -17,9 +17,18 @@ limitations under the License.
 package llm
 
 import (
+	"encoding/json"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
+
+	"github.com/microbus-io/fabric/application"
+	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/sub"
 )
 
 func TestCanonicalizeToolURL(t *testing.T) {
@@ -129,5 +138,73 @@ func TestSplitToolMethod(t *testing.T) {
 	} {
 		method, toolURL := splitToolMethod(raw)
 		assert.Equal(expected, [2]string{method, toolURL}, raw)
+	}
+}
+
+func TestDeclaredFields(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, tc := range []struct {
+		schema   string
+		expected []string
+	}{
+		{`{"type":"object","properties":{"a":{"type":"integer"},"c":{"type":"string"}}}`, []string{"a"}},
+		{`{"type":"object","properties":{"A":{}}}`, nil},
+		{`{"type":"object","properties":{}}`, nil},
+		{`{"type":"object"}`, nil},
+		{``, []string{"a", "b"}},
+	} {
+		fields := map[string]json.RawMessage{"a": json.RawMessage("856049323422744577"), "b": json.RawMessage("{}")}
+		declared, err := declaredFields(fields, json.RawMessage(tc.schema))
+		if assert.NoError(err, tc.schema) {
+			assert.Equal(tc.expected, slices.Sorted(maps.Keys(declared)), tc.schema)
+		}
+	}
+}
+
+// TestLLM_WorkflowToolSchemas checks that the schemas of a workflow tool have the fields of its In and Out structs, and no
+// others.
+func TestLLM_WorkflowToolSchemas(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type in struct {
+		ID              string `json:"id,omitzero"`
+		HTTPRequestBody string `json:"httpRequestBody,omitzero"`
+	}
+	type out struct {
+		Done             bool   `json:"done,omitzero"`
+		HTTPResponseBody string `json:"httpResponseBody,omitzero"`
+	}
+	noop := func(w http.ResponseWriter, r *http.Request) error { return nil }
+	workflows := connector.New("workflow.schemas.test")
+	var toolURLs []string
+	for _, method := range []string{"GET", "POST"} {
+		route := ":428/" + strings.ToLower(method) + "/{id}/{other}"
+		err := workflows.Subscribe(method+"Flow", noop, sub.At(method, route), sub.Workflow(in{}, out{}))
+		assert.NoError(err)
+		toolURLs = append(toolURLs, method+" https://workflow.schemas.test"+route)
+	}
+	svc := NewService()
+	app := application.New()
+	app.Add(svc, workflows)
+	app.RunInTest(t)
+
+	tools, err := svc.fetchTools(t.Context(), toolURLs)
+	assert.NoError(err)
+	assert.Len(tools, 2)
+	names := func(schema json.RawMessage) []string {
+		var object struct {
+			Properties map[string]any `json:"properties"`
+			Required   []string       `json:"required"`
+		}
+		assert.NoError(json.Unmarshal(schema, &object))
+		assert.Len(object.Required, 0)
+		return slices.Sorted(maps.Keys(object.Properties))
+	}
+	for _, tool := range tools {
+		assert.Equal([]string{"httpRequestBody", "id"}, names(tool.InputSchema), tool.Method)
+		assert.Equal([]string{"done", "httpResponseBody"}, names(tool.OutputSchema), tool.Method)
 	}
 }
