@@ -21,7 +21,7 @@ The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/
 `.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
 which this migration deletes (1). The project's own files may name the old paths (2). The generated client of the MCP
 portal takes the HTTP method (3). A function that returns `[]byte` as its `httpResponseBody` replies with the bytes
-themselves (4).
+themselves (4). An error no longer counts hops (5).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -81,7 +81,17 @@ ones that call them, since a generated client of an older release cannot read th
 If browsers can reach such an endpoint, show it to the user, and offer to replace it with a web handler that sets a
 `Content-Type` of its own and `Content-Disposition: attachment`, or to keep the JSON reply as above.
 
-### 5. Tell the User
+### 5. Remove Uses of an Error's Hop (Grep-Guided)
+
+The `errors` module v1.3.0 removes `TracedError.Hop` and `errors.Hop`, which Microbus did not set. Remove any use:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\berrors\.Hop\(|\.Hop\b' .
+```
+
+A match on a type of the project's own is unrelated: leave it.
+
+### 6. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list

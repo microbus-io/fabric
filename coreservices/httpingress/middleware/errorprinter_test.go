@@ -35,13 +35,11 @@ func TestErrorPrinter_Redact(t *testing.T) {
 		r, _ := http.NewRequest("GET", "/", nil)
 		mw := ErrorPrinter(func() bool { return redact })
 		err := mw(func(w http.ResponseWriter, r *http.Request) (err error) {
-			tracedErr := errors.Convert(errors.New("secret detail", statusCode,
+			return errors.New("secret detail", statusCode,
 				"[secret_cause]",
 				"visible", "v",
 				"_hidden", "h",
-			))
-			tracedErr.Hop = 2
-			return tracedErr
+			)
 		})(w, r)
 		assert.NoError(err)
 		var body struct {
@@ -60,7 +58,6 @@ func TestErrorPrinter_Redact(t *testing.T) {
 	assert.Nil(printed["_hidden"])
 	assert.Nil(printed["stack"])
 	assert.Nil(printed["faultCode"])
-	assert.Nil(printed["hop"])
 
 	// The message of a 5xx is replaced by the standard text of its status
 	for code, text := range map[int]string{
@@ -77,7 +74,6 @@ func TestErrorPrinter_Redact(t *testing.T) {
 		assert.Nil(printed["_hidden"])
 		assert.Nil(printed["stack"])
 		assert.Nil(printed["faultCode"])
-		assert.Nil(printed["hop"])
 	}
 
 	// Nothing is redacted when redaction is off
@@ -87,7 +83,6 @@ func TestErrorPrinter_Redact(t *testing.T) {
 	assert.Equal("h", printed["_hidden"])
 	assert.NotNil(printed["stack"])
 	assert.Equal("secret_cause", printed["faultCode"])
-	assert.Equal(2.0, printed["hop"])
 }
 
 func TestErrorPrinter_KeepsHeaders(t *testing.T) {
