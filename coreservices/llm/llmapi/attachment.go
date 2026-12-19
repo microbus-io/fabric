@@ -16,23 +16,23 @@ limitations under the License.
 
 package llmapi
 
-// Attachment is a non-text piece of content attached to a Message (image, audio, video,
-// document). Exactly one of Data or URI is set per attachment:
-//   - Data carries the raw bytes inline. The provider transports them base64-encoded;
-//     callers pass raw bytes and never need to encode them themselves.
-//   - URI references a pre-uploaded artifact at the provider's file store (e.g. Gemini's
-//     File API) or a publicly accessible HTTPS URL (provider-dependent).
+// Attachment is a non-text piece of content (image, audio, video, document) that is attached to a Message, or that a
+// function returns. Set one of Data or URI. If both are set, Data is used:
+//   - Data carries the raw bytes inline. They are base64-encoded for transport; callers pass raw bytes and never need to
+//     encode them themselves.
+//   - URI is an address outside the application: a public HTTPS URL, or an artifact uploaded to the provider's file store
+//     (e.g. Gemini's File API). The URL of an endpoint on the bus is not one, since neither an LLM nor an MCP client can
+//     reach it. Give its external URL, by way of the HTTP ingress, or its content as Data.
 //
-// MediaType is the IANA mime type (e.g. "image/png", "image/jpeg", "application/pdf",
-// "audio/mp3"). Required for both shapes.
+// MediaType is the IANA mime type (e.g. "image/png", "image/jpeg", "application/pdf", "audio/mp3"). Required for both
+// shapes.
 //
-// A function can return one too, or a list or a map of them, under any name. A client of the MCP portal then gets it as
-// an image, audio or a file, rather than as JSON. Chat and ChatLoop tell the model only that it is there.
+// A function can return one, or a list or a map of them, under any name. A client of the MCP portal then gets it as an
+// image, audio, a file or a link, rather than as JSON. Chat and ChatLoop tell the model only that it is there.
 //
-// Providers that don't support multi-modal input silently ignore Attachments. Currently
-// supported by geminillm; other providers may follow.
+// Of the providers, only geminillm sends the attachments of a Message to the model. The others ignore them.
 type Attachment struct {
 	MediaType string `json:"mediaType,omitzero" jsonschema_description:"MediaType is the IANA mime type (e.g. image/png, image/jpeg, application/pdf)"`
 	Data      []byte `json:"data,omitzero" jsonschema_description:"Data carries inline raw bytes; mutually exclusive with URI"`
-	URI       string `json:"uri,omitzero" jsonschema_description:"URI references a pre-uploaded artifact (Gemini File API URI, public HTTPS URL); mutually exclusive with Data"`
+	URI       string `json:"uri,omitzero" jsonschema_description:"URI is a public HTTPS URL, or an artifact uploaded to the LLM provider (Gemini File API URI); mutually exclusive with Data"`
 }

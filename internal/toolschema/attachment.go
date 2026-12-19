@@ -29,14 +29,15 @@ import (
 type Attachment struct {
 	Label     string // Where it was in the reply, e.g. "cover" or "chapters[0]", or empty if it was the whole reply
 	MediaType string // In lowercase and without parameters, e.g. "image/png", or empty if it is missing or not valid
-	Data      string // In base64
+	Data      string // In base64, or empty if it has a URI instead
+	URI       string
 }
 
 // TakeAttachments takes the attachments out of the JSON that a tool replied with, whose schema is that of Output. An
 // attachment is an object whose schema has a string mediaType and a data in base64. It is taken if it is the reply itself
 // or a field of it, alone or in a list or a map, but not from deeper in the reply. The rest is the reply without them, its
 // fields in the same order, or nil if nothing else is left. A reply that has none, or that is not JSON, is returned as it
-// is. So is an attachment without data, such as one with a URI.
+// is.
 func TakeAttachments(schema *jsonschema.Schema, reply []byte) (rest []byte, taken []Attachment) {
 	if schema == nil || !json.Valid(reply) {
 		return reply, nil
@@ -100,16 +101,20 @@ func (t *taker) take(schema *jsonschema.Schema, value json.RawMessage, label str
 	return value
 }
 
-// takeOne returns the fields of an attachment other than its media type and data, or nil if it has no others. One without
-// data is returned as it is.
+// takeOne returns the fields of an attachment other than those that make it one, or nil if it has no others. One without
+// data or a URI is returned as it is.
 func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessage) {
 	var attachment struct {
 		MediaType string `json:"mediaType"`
 		Data      string `json:"data"`
+		URI       string `json:"uri"`
 	}
 	err := json.Unmarshal(value, &attachment)
-	if err != nil || attachment.Data == "" {
+	if err != nil || attachment.Data == "" && attachment.URI == "" {
 		return value
+	}
+	if attachment.Data != "" {
+		attachment.URI = ""
 	}
 	mediaType, _, err := mime.ParseMediaType(attachment.MediaType)
 	if err != nil {
@@ -119,9 +124,10 @@ func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessa
 		Label:     label,
 		MediaType: mediaType,
 		Data:      attachment.Data,
+		URI:       attachment.URI,
 	})
 	return mapFields(value, func(name string, field json.RawMessage) json.RawMessage {
-		if name == "mediaType" || name == "data" {
+		if name == "mediaType" || name == "data" || name == "uri" {
 			return nil
 		}
 		return field

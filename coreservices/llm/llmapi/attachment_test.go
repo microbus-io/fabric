@@ -68,6 +68,10 @@ func TestAttachment_IsRecognized(t *testing.T) {
 			assert.Equal("string", data.Type)
 			assert.Equal("base64", data.ContentEncoding)
 		}
+		uri, ok := cover.Properties.Get("uri")
+		if assert.True(ok) {
+			assert.Equal("string", uri.Type)
+		}
 	}
 
 	png := Attachment{
@@ -85,5 +89,17 @@ func TestAttachment_IsRecognized(t *testing.T) {
 	assert.Equal([]toolschema.Attachment{
 		{Label: "cover", MediaType: "image/png", Data: "iVBORw=="},
 		{Label: "pages[0]", MediaType: "image/png", Data: "iVBORw=="},
+	}, taken)
+
+	reply, err = json.Marshal(out{
+		Cover: Attachment{
+			MediaType: "image/png",
+			URI:       "https://www.example.com/cover.png",
+		},
+	})
+	assert.NoError(err)
+	_, taken = toolschema.TakeAttachments(schema, reply)
+	assert.Equal([]toolschema.Attachment{
+		{Label: "cover", MediaType: "image/png", URI: "https://www.example.com/cover.png"},
 	}, taken)
 }

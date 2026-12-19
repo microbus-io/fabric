@@ -17,6 +17,7 @@ limitations under the License.
 package mcpportal
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -342,19 +343,33 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 	}
 	respBody, _ := io.ReadAll(res.Body)
 	return map[string]any{
-		"content": contentItems(toolschema.Output(doc, tool.op), respBody),
+		"content": contentItems(toolschema.Output(doc, tool.op), respBody, modern || supportsLinks(r)),
 	}, nil
 }
 
-// contentItems returns the reply of a tool as the items of MCP's `content` array: the JSON as text, then each attachment
-// after a text with its label. An image or audio has an item type of its own, and any other file is an embedded resource.
-func contentItems(schema *jsonschema.Schema, reply []byte) []map[string]any {
+// contentItems returns the reply of a tool as the items of MCP's `content` array: the JSON as text, then each attachment.
+// An image or audio has an item type of its own, and any other file is an embedded resource, each after a text with its
+// label. One that has a URI is a link named by the label, or a text for a client that does not support links.
+func contentItems(schema *jsonschema.Schema, reply []byte, links bool) []map[string]any {
 	rest, attachments := toolschema.TakeAttachments(schema, reply)
 	items := []map[string]any{}
 	if rest != nil || len(attachments) == 0 {
 		items = append(items, map[string]any{"type": "text", "text": string(rest)})
 	}
 	for _, a := range attachments {
+		if a.URI != "" {
+			name := cmp.Or(a.Label, "attachment")
+			if !links {
+				items = append(items, map[string]any{"type": "text", "text": name + ": " + a.URI})
+				continue
+			}
+			link := map[string]any{"type": "resource_link", "name": name, "uri": a.URI}
+			if a.MediaType != "" {
+				link["mimeType"] = a.MediaType
+			}
+			items = append(items, link)
+			continue
+		}
 		if a.Label != "" {
 			items = append(items, map[string]any{"type": "text", "text": a.Label + ":"})
 		}

@@ -214,7 +214,7 @@ func TestWithoutAttachments(t *testing.T) {
 	assert := testarossa.For(t)
 
 	const schema = `{"type":"object","properties":{"title":{"type":"string"},"cover":{"type":"object","properties":{
-		"mediaType":{"type":"string"},"data":{"type":"string","contentEncoding":"base64"}}}}}`
+		"mediaType":{"type":"string"},"data":{"type":"string","contentEncoding":"base64"},"uri":{"type":"string"}}}}}`
 	const cover = `"cover":{"mediaType":"image/png","data":"AAAA"}`
 	for _, tc := range []struct {
 		reply    string
@@ -224,6 +224,7 @@ func TestWithoutAttachments(t *testing.T) {
 		{`{"title":"T",` + cover + `}`, schema, `{"title":"T"}` + "\ncover: image/png, not shown"},
 		{`{` + cover + `}`, schema, `cover: image/png, not shown`},
 		{`{"title":"T"}`, schema, `{"title":"T"}`},
+		{`{"cover":{"mediaType":"image/png","uri":"https://x"}}`, schema, `cover: image/png at https://x`},
 		{`{` + cover + `}`, ``, `{` + cover + `}`},
 	} {
 		assert.Equal(tc.expected, string(withoutAttachments([]byte(tc.reply), json.RawMessage(tc.schema))))

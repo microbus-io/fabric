@@ -75,6 +75,14 @@ base64, as the renderer describes any `[]byte`. The Go type does not reach the p
 of its own instead: `jsonschema` drops the keywords that it does not know when the document is read back. Do not go by the
 reply alone either, where a `data` that is ordinary text looks the same.
 
+An attachment with a `URI` is a `resource_link`, which the client fetches on its own. Links came with revision
+`2025-06-18`, as did the header that names the revision, so a client that sends an older one or none gets the URI as text.
+
+Do not offer links to endpoints on the bus, read through the portal with `resources/read`. The portal is behind the HTTP
+ingress, so a client could name any `GET` endpoint and reach it around the firewall, the blocked paths and the middleware.
+Nor does reading through the ingress help: it strips the actor, and its middleware would run twice for one request. A file
+of the application is returned as data, or linked to by its external URL.
+
 ### `tools/call` re-fetches the aggregate
 
 The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when microservices come or go.

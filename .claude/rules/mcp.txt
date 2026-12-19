@@ -20,6 +20,11 @@ The model gets the other results as JSON, then `audio:` and the audio. The label
 `audio[key]:`. Only a result itself counts: an attachment deeper in a struct stays in the JSON, as base64 that the model
 cannot see.
 
+For a file that the client can fetch on its own, set `URI` in place of `Data`, and the client gets a link. It must be an
+external URL: for an endpoint of the application, the one by which the HTTP ingress serves it, not the URL of the endpoint
+on the bus. A client that follows it signs in to the ingress as any other. What becomes of a link is up to the client, and
+some ignore links, so prefer `Data` when the model must see the content.
+
 A file that is not an image or audio, such as a PDF, is an embedded resource. Whether its model can read one, or hear
 audio, depends on the client, so prefer to return the text of a document if it can be extracted. `Chat` and `ChatLoop` of
 `llm.core` tell the model only that an attachment is there.

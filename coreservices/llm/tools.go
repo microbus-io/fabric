@@ -336,7 +336,12 @@ func withoutAttachments(reply []byte, outputSchema json.RawMessage) []byte {
 		if a.Label != "" {
 			rest = append(rest, a.Label+": "...)
 		}
-		rest = append(rest, cmp.Or(a.MediaType, "attachment")+", not shown"...)
+		rest = append(rest, cmp.Or(a.MediaType, "attachment")...)
+		if a.URI != "" {
+			rest = append(rest, " at "+a.URI...)
+		} else {
+			rest = append(rest, ", not shown"...)
+		}
 	}
 	return rest
 }

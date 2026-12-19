@@ -701,6 +701,17 @@ func TestMcpportal_Attachments(t *testing.T) {
 		return httpx.WriteOutputPayload(w, onlyOut{HTTPResponseBody: attachment("image/png")})
 	}, sub.At("POST", ":443/cover"), sub.Function(struct{}{}, onlyOut{}))
 	assert.NoError(err)
+	type linkOut struct {
+		Website llmapi.Attachment `json:"website,omitzero"`
+		Manual  llmapi.Attachment `json:"manual,omitzero"`
+	}
+	err = book.Subscribe("Link", func(w http.ResponseWriter, r *http.Request) error {
+		return httpx.WriteOutputPayload(w, linkOut{
+			Website: llmapi.Attachment{URI: "https://www.example.com/"},
+			Manual:  llmapi.Attachment{MediaType: "application/pdf", URI: "https://www.example.com/manual.pdf"},
+		})
+	}, sub.At("POST", ":443/link"), sub.Function(struct{}{}, linkOut{}))
+	assert.NoError(err)
 	tester := connector.New("tester.client")
 	app := application.New()
 	app.Add(NewService(), openapiportal.NewService(), book, tester)
@@ -740,6 +751,45 @@ func TestMcpportal_Attachments(t *testing.T) {
 		})
 		if assert.NoError(err) {
 			assert.Equal(expected, resp["result"].(map[string]any)["content"], name)
+		}
+	}
+	// Links are of revision 2025-06-18, whose clients name theirs in a header
+	link := func(name string, uri string) map[string]any {
+		return map[string]any{"type": "resource_link", "name": name, "uri": uri}
+	}
+	manual := link("manual", "https://www.example.com/manual.pdf")
+	manual["mimeType"] = "application/pdf"
+	links := []any{link("website", "https://www.example.com/"), manual}
+	texts := []any{text("website: https://www.example.com/"), text("manual: https://www.example.com/manual.pdf")}
+	name := utils.ToolName("Link", "POST", "book.test:443/link")
+	for version, expected := range map[string][]any{
+		modernVersion: links,
+		"2025-11-25":  links,
+		"2025-06-18":  links,
+		"2025-03-26":  texts,
+		"":            texts,
+	} {
+		params := map[string]any{"name": name}
+		options := []pub.Option{pub.POST("https://mcp/"), pub.ContentType("application/json")}
+		if version != "" {
+			options = append(options, pub.Header("MCP-Protocol-Version", version))
+		}
+		if version == modernVersion {
+			params["_meta"] = map[string]any{metaProtocolVersion: version, metaClientCapabilities: map[string]any{}}
+			options = append(options, pub.Header("Mcp-Method", "tools/call"), pub.Header("Mcp-Name", name))
+		}
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+		assert.NoError(err)
+		res, err := tester.Request(t.Context(), append(options, pub.Body(body))...)
+		if assert.NoError(err) {
+			var resp struct {
+				Result struct {
+					Content []any `json:"content"`
+				} `json:"result"`
+			}
+			err = json.NewDecoder(res.Body).Decode(&resp)
+			assert.NoError(err)
+			assert.Equal(expected, resp.Result.Content, version)
 		}
 	}
 }

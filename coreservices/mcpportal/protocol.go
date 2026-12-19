@@ -116,6 +116,12 @@ func checkProtocol(r *http.Request, req *jsonrpcRequest) (modern bool, rpcErr *j
 	return true, nil
 }
 
+// supportsLinks reports whether a client of legacyVersions supports links to resources, which 2025-06-18 added along with
+// the header that names the version. A client that sends no header is taken for an older one.
+func supportsLinks(r *http.Request) bool {
+	return r.Header.Get("MCP-Protocol-Version") >= "2025-06-18"
+}
+
 // matchHeader returns an error unless the request has exactly one value of the header, and it matches that of the body.
 func matchHeader(r *http.Request, name string, bodyValue string) *jsonrpcError {
 	values := r.Header.Values(name)
