@@ -572,6 +572,8 @@ To let an LLM invoke endpoints from other microservices, pass a `[]string` of ca
 
 Only `FeatureFunction` and `FeatureWeb` endpoints can be `Chat` tools; a tool URL that names any other feature type, or an endpoint the caller's claims do not satisfy, fails the `Chat` call. A `FeatureWorkflow` endpoint can be a tool only of the `ChatLoop` workflow, which runs it as a dynamic subgraph: `Chat` is synchronous and rejects workflow tools with a `400`. The MCP portal exposes only functions. Each tool is named after its endpoint name and a hash of its method and URL (e.g. `Arithmetic_770e749299d7`), so same-named endpoints stay distinct; the endpoint's godoc is the tool's description.
 
+Take an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, as a `string` in an endpoint that is a tool. Gemini rounds a larger number in the arguments of a tool, so an integer argument gets another ID, or fails the call.
+
 The `llm.core` service orchestrates the tool-calling loop. Do not `ForHost` the client to a provider (`claudellm`, `chatgptllm`, `geminillm`) directly - that bypasses the loop.
 
 **IMPORTANT**: Before adding an MCP server, or changing which endpoints MCP clients see, read `.claude/rules/mcp.txt`.

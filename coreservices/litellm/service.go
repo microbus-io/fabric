@@ -34,6 +34,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 	"github.com/microbus-io/fabric/coreservices/litellm/litellmapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 var (
@@ -482,7 +483,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			outItems = append(outItems, llmapi.ToolCall{
 				ID:        item.CallID,
 				Name:      item.Name,
-				Arguments: json.RawMessage(item.Args),
+				Arguments: utils.ToolArguments(item.Args),
 			}.AsItem())
 			hasToolCalls = true
 		}

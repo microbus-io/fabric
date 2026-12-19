@@ -84,13 +84,13 @@ type geminiFileData struct {
 }
 
 type geminiFuncCall struct {
-	Name string         `json:"name"`
-	Args map[string]any `json:"args"`
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args"` // Raw, since large numbers lose digits when decoded
 }
 
 type geminiFuncResp struct {
-	Name     string         `json:"name"`
-	Response map[string]any `json:"response"`
+	Name     string            `json:"name"`
+	Response map[string]string `json:"response"`
 }
 
 type geminiToolDec struct {

@@ -18,7 +18,7 @@ Group tool URLs by `host:port` (default port `443`). Fetch each host's OpenAPI d
 
 ### Tool Execution (`executeTool`)
 
-Execute the tool calls of a turn only if it stopped with `tool_use`, and all of them, wherever the turn's text is. Give the calls of any other turn a result of `{"error":"tool call not executed"}`. A final turn, which offers no tools, that stops with `tool_use` and a tool call fails the conversation with a `502`.
+Execute the tool calls of a turn only if it stopped with `tool_use`, and all of them, wherever the turn's text is. Do not run a call whose arguments are not a JSON object, and return an error as its result; a call without arguments has `{}`. Give the calls of any other turn a result of `{"error":"tool call not executed"}`. A final turn, which offers no tools, that stops with `tool_use` and a tool call fails the conversation with a `502`.
 
 Invoke the endpoint over the bus using `svc.Request` with the tool's URL, method, and JSON arguments as the body. On transport error, or when no tool has the name that the LLM called, return the error as a JSON tool result rather than failing the whole chat. On HTTP 4xx/5xx, return the response body as a JSON error result.
 

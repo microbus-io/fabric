@@ -217,3 +217,22 @@ Do not send the input schema of a tool in `parameters`. That field takes Google'
 the whole request with a `400` over a keyword that it does not list, such as the `$ref` of a recursive type, the
 `additionalProperties` of a map, or the `true` of an untyped field. `parametersJsonSchema` takes JSON Schema:
 `gemini-2.5-flash` and `gemini-flash-latest` accepted all of these in it, and filled them in.
+
+### A tool call that Gemini did not make gets a placeholder signature
+
+Gemini fails a request with a `400` if the first function call of a turn in the history has no signature. A conversation
+that another provider started has none, so the converter puts `noThoughtSignature` there, the placeholder that Google
+documents. The other calls of the turn need none: Gemini signs only the first of its own parallel calls. A result
+names the function of its call, which the converter looks up by the ID that the other provider gave the call.
+
+### Gemini rounds numbers, so tool results are sent as text
+
+Gemini's API holds the numbers of a function call and of a function response in a `float64`, which holds integers exactly
+only up to 2^53, about 9 * 10^15. A larger one, such as a 64-bit ID, is rounded.
+
+- **The result of a tool** is sent as text, `{"result": "<output>"}`, and not as the JSON object that it usually is. Given
+  an object, the models answered with other IDs than those in it, and given the text, with the same.
+- **The arguments of a call** are passed on as Gemini wrote them. It writes an integer from about 10^17 on as `8.56e+17`,
+  which an integer field refuses, so the model gets an error. Do not write it out as an integer: the digits are not those
+  that the model meant, and the tool would act on another record. Smaller ones beyond 2^53 arrive rounded, which nothing
+  here can detect. An ID that a tool takes as a string arrives whole.

@@ -1350,6 +1350,9 @@ func TestLLM_WorkflowToolFailure(t *testing.T) {
 	providerMock := claudellm.NewMock()
 	providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
 		usage = llmapi.Usage{Model: model, Turns: 1}
+		if model == "echo" {
+			return []llmapi.Item{llmapi.NewMessage("assistant", "done").AsItem()}, llmapi.StopReasonEndTurn, usage, nil
+		}
 		if model == "child" {
 			childTurn <- true
 			<-release
@@ -1393,6 +1396,38 @@ func TestLLM_WorkflowToolFailure(t *testing.T) {
 		assert.Contains(results[0], `{"error":`)
 	}
 
+	// The arguments are not an object
+	for _, arguments = range []string{`"{\"provider\":"`, `null`, `[]`} {
+		results = nil
+		outcome, err = fm.Await(ctx, create())
+		assert.Must(assert.NoError(err))
+		assert.Equal(workflow.StatusCompleted, outcome.Status)
+		if assert.Len(results, 1, arguments) {
+			assert.Equal(`{"error":"tool arguments are not a JSON object"}`, results[0])
+		}
+	}
+
+	// The arguments and the result pass as they are
+	results = nil
+	const id = "856049323422744577"
+	arguments = `{"provider":"claude.llm.core","model":"echo","items":[{"toolCall":{"id":"b","name":"Load","arguments":{"id":` + id + `}}}]}`
+	outcome, err = fm.Await(ctx, create())
+	assert.Must(assert.NoError(err))
+	assert.Equal(workflow.StatusCompleted, outcome.Status)
+	if assert.Len(results, 1) {
+		assert.Contains(results[0], `"arguments":{"id":`+id+`}`)
+	}
+
+	// The child refuses a number that its field cannot hold
+	results = nil
+	arguments = `{"provider":"claude.llm.core","model":"echo","options":{"temperature":1e400}}`
+	outcome, err = fm.Await(ctx, create())
+	assert.Must(assert.NoError(err))
+	assert.Equal(workflow.StatusCompleted, outcome.Status)
+	if assert.Len(results, 1) {
+		assert.Contains(results[0], `{"error":`)
+	}
+
 	// The conversation is cancelled while the child runs
 	results = nil
 	arguments = `{"provider":"claude.llm.core","model":"child"}`
@@ -1410,5 +1445,47 @@ func TestLLM_WorkflowToolFailure(t *testing.T) {
 		last := steps[len(steps)-1]
 		assert.Equal("ExecuteTool", last.TaskName)
 		assert.Equal(workflow.StatusCancelled, last.Status)
+	}
+}
+
+// TestLLM_ToolArguments checks that a tool runs only with arguments that are a JSON object.
+func TestLLM_ToolArguments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	var received []string
+	svc := NewService()
+	tool := connector.New("tool.arguments.test")
+	err := tool.Subscribe("Page", func(w http.ResponseWriter, r *http.Request) error {
+		body, err := io.ReadAll(r.Body)
+		received = append(received, string(body))
+		return errors.Trace(err)
+	}, sub.At("POST", ":443/page"), sub.Web())
+	assert.NoError(err)
+	app := application.New()
+	app.Add(svc, tool)
+	app.RunInTest(t)
+
+	for _, tc := range []struct {
+		arguments string
+		received  []string
+	}{
+		{`{"x":1}`, []string{`{"x":1}`}},
+		{``, []string{`{}`}},
+		{`null`, nil},
+		{`"{\"x\":"`, nil},
+		{`[1]`, nil},
+	} {
+		received = nil
+		result, err := svc.executeTool(
+			t.Context(),
+			llmapi.ToolCall{Name: "Page", Arguments: json.RawMessage(tc.arguments)},
+			[]llmapi.Tool{{Name: "Page", URL: "https://tool.arguments.test/page", Method: "POST"}},
+		)
+		assert.NoError(err)
+		assert.Equal(tc.received, received, tc.arguments)
+		if tc.received == nil {
+			assert.Equal(`{"error":"tool arguments are not a JSON object"}`, string(result))
+		}
 	}
 }

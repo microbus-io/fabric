@@ -251,6 +251,18 @@ func (svc *Service) toolErrorResult(err error) json.RawMessage {
 	return result
 }
 
+// toolArguments returns the arguments of a tool call, or an error if they are not a JSON object. A call without any has
+// those of an empty object.
+func toolArguments(tc llmapi.ToolCall) (arguments json.RawMessage, err error) {
+	if len(tc.Arguments) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	if !utils.IsJSONObject(tc.Arguments) {
+		return nil, errors.New("tool arguments are not a JSON object", http.StatusBadRequest)
+	}
+	return tc.Arguments, nil
+}
+
 // executeTool invokes a Microbus endpoint over the bus with the given arguments and returns the body of its reply.
 func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools []llmapi.Tool) ([]byte, error) {
 	// Find the tool definition to get the URL and method
@@ -271,6 +283,12 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 	outcome := "ok"
 	defer func() { svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, outcome) }()
 
+	arguments, err := toolArguments(tc)
+	if err != nil {
+		outcome = "error"
+		return svc.toolErrorResult(err), nil
+	}
+
 	// Ensure the URL has a scheme
 	toolURL := def.URL
 	if !strings.Contains(toolURL, "://") {
@@ -288,7 +306,7 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		ctx,
 		pub.Method(method),
 		pub.URL(toolURL),
-		pub.Body(tc.Arguments),
+		pub.Body(arguments),
 		pub.ContentType("application/json"),
 	)
 	if err != nil {

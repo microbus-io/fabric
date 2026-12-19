@@ -543,12 +543,13 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 	// Workflow tools are executed as dynamic subgraphs. flow.Subgraph parks the step on the first
 	// call (yield) and returns the child's final state on re-entry.
 	if def.Type == "workflow" {
-		inputState := make(map[string]any)
-		if currentTool.Arguments != nil {
-			json.Unmarshal(currentTool.Arguments, &inputState)
+		arguments, err := toolArguments(currentTool)
+		if err != nil {
+			svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "error")
+			return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(svc.toolErrorResult(err))}}, nil
 		}
-		var out map[string]any
-		yield, err := flow.Subgraph(def.URL, inputState, &out)
+		var out map[string]json.RawMessage
+		yield, err := flow.Subgraph(def.URL, arguments, &out)
 		if err != nil {
 			svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "error")
 			// Return the error as a tool result rather than failing the whole conversation
@@ -560,11 +561,10 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 		svc.IncrementToolCalls(ctx, 1, def.URL, def.Type, "ok")
 		// Re-entry: the child's final state is the tool result. Return a single-element delta that the
 		// fan-in appends into the `toolResults` state key (Append-reduced).
-		childOutput := out
-		if len(childOutput) == 0 {
-			childOutput = map[string]any{"status": "completed"}
+		if len(out) == 0 {
+			out = map[string]json.RawMessage{"status": json.RawMessage(`"completed"`)}
 		}
-		resultJSON, _ := json.Marshal(childOutput)
+		resultJSON, _ := json.Marshal(out)
 		return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(resultJSON)}}, nil
 	}
 

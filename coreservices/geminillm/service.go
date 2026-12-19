@@ -34,6 +34,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/geminillm/geminillmapi"
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 // countInputTokens asks Gemini's countTokens endpoint for the exact input token count of a request, without
@@ -338,6 +339,15 @@ func geminiTextModelIDs(models []listedModel) []string {
 	return ids
 }
 
+// noThoughtSignature is what Gemini takes in place of the signature of a function call that it did not make. It refuses
+// a turn whose first function call has none.
+const noThoughtSignature = "skip_thought_signature_validator"
+
+// isFunctionCall reports whether the part is a function call.
+func isFunctionCall(part geminiPart) bool {
+	return part.FunctionCall != nil
+}
+
 /*
 Turn executes a single LLM turn using the Gemini provider.
 */
@@ -369,6 +379,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	var systemParts []string
 	contents := make([]geminiContent, 0, len(items))
 	var pendingSig string
+	functionNames := map[string]string{} // By the ID of the tool call
 	for _, it := range items {
 		switch it.Type() {
 		case llmapi.ItemReasoning:
@@ -416,33 +427,37 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			if it.ToolCall == nil {
 				continue
 			}
-			var args map[string]any
-			json.Unmarshal(it.ToolCall.Arguments, &args)
+			args := it.ToolCall.Arguments
+			if !utils.IsJSONObject(args) {
+				args = json.RawMessage("{}") // Gemini takes nothing else
+			}
+			functionNames[it.ToolCall.ID] = it.ToolCall.Name
 			part := geminiPart{
 				FunctionCall:     &geminiFuncCall{Name: it.ToolCall.Name, Args: args},
 				ThoughtSignature: pendingSig,
 			}
 			pendingSig = ""
-			if n := len(contents); n > 0 && contents[n-1].Role == "model" {
-				contents[n-1].Parts = append(contents[n-1].Parts, part)
-			} else {
-				contents = append(contents, geminiContent{Role: "model", Parts: []geminiPart{part}})
+			if n := len(contents); n == 0 || contents[n-1].Role != "model" {
+				contents = append(contents, geminiContent{Role: "model"})
 			}
+			turn := &contents[len(contents)-1]
+			if part.ThoughtSignature == "" && !slices.ContainsFunc(turn.Parts, isFunctionCall) {
+				part.ThoughtSignature = noThoughtSignature
+			}
+			turn.Parts = append(turn.Parts, part)
 		case llmapi.ItemToolResult:
 			if it.ToolResult == nil {
 				continue
 			}
-			var resultMap map[string]any
-			json.Unmarshal([]byte(it.ToolResult.Output), &resultMap)
-			if resultMap == nil {
-				resultMap = map[string]any{"result": it.ToolResult.Output}
+			// Gemini keys a functionResponse by the name of the function. The ID of a call of its own is that name.
+			name := functionNames[it.ToolResult.CallID]
+			if name == "" {
+				name = it.ToolResult.CallID
 			}
-			// Gemini keys a functionResponse by name (functionCall has no id), so ToolResult.CallID,
-			// which mirrors the ToolCall.ID we set to the function name, is the name here.
 			part := geminiPart{
 				FunctionResponse: &geminiFuncResp{
-					Name:     it.ToolResult.CallID,
-					Response: resultMap,
+					Name:     name,
+					Response: map[string]string{"result": it.ToolResult.Output},
 				},
 			}
 			if n := len(contents); n > 0 && contents[n-1].Role == "user" {
@@ -632,7 +647,10 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			}
 			if part.FunctionCall != nil {
 				flushText()
-				args, _ := json.Marshal(part.FunctionCall.Args)
+				args := part.FunctionCall.Args
+				if len(args) == 0 {
+					args = json.RawMessage("{}") // Gemini leaves out the arguments of a call that has none
+				}
 				outItems = append(outItems, llmapi.ToolCall{
 					ID:        part.FunctionCall.Name,
 					Name:      part.FunctionCall.Name,

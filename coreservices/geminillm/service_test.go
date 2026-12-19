@@ -290,6 +290,89 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		}
 	})
 
+	t.Run("large_integers", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// A float64 holds integers exactly only up to 2^53
+		const id = "856049323422744577"
+		var sent string
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			body, _ := io.ReadAll(req.Body)
+			sent = string(body)
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"Load","args":{"id":` + id + `}}},{"functionCall":{"name":"List"}}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash"}`))
+			return nil
+		})
+		defer httpEgressMock.MockMakeRequest(nil)
+
+		items := []llmapi.Item{llmapi.NewMessage("user", "Go").AsItem()}
+		out, _, _, err := client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
+		assert.NoError(err)
+		calls := llmapi.PendingToolCalls(out)
+		if assert.Len(calls, 2) {
+			assert.Equal(`{"id":`+id+`}`, string(calls[0].Arguments))
+			assert.Equal(`{}`, string(calls[1].Arguments)) // Gemini left them out
+		}
+		items = append(items, out...)
+		items = append(items,
+			llmapi.NewToolResult("Load", `{"parent":`+id+`}`).AsItem(),
+			llmapi.NewToolResult("List", `[`+id+`]`).AsItem(),
+		)
+		_, _, _, err = client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
+		assert.NoError(err)
+		assert.Contains(sent, `"args":{"id":`+id+`}`)
+		assert.Contains(sent, `"response":{"result":"{\"parent\":`+id+`}"}`) // As text, since Gemini rounds numbers
+		assert.Contains(sent, `"response":{"result":"[`+id+`]"}`)
+	})
+
+	t.Run("tool_calls_of_another_provider", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var sent struct {
+			Contents []struct {
+				Parts []struct {
+					ThoughtSignature string `json:"thoughtSignature"`
+					FunctionResponse struct {
+						Name string `json:"name"`
+					} `json:"functionResponse"`
+				} `json:"parts"`
+			} `json:"contents"`
+		}
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			err = json.NewDecoder(req.Body).Decode(&sent)
+			assert.NoError(err)
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash"}`))
+			return nil
+		})
+		defer httpEgressMock.MockMakeRequest(nil)
+
+		call := func(id string) llmapi.Item {
+			return llmapi.ToolCall{ID: id, Name: "Load", Arguments: json.RawMessage("{}")}.AsItem()
+		}
+		items := []llmapi.Item{
+			llmapi.NewMessage("user", "Go").AsItem(),
+			llmapi.NewMessage("assistant", "Loading").AsItem(), call("a"), call("b"),
+			llmapi.NewToolResult("a", "1").AsItem(), llmapi.NewToolResult("b", "2").AsItem(),
+			llmapi.Reasoning{Signature: "SIG"}.AsItem(), call("c"), call("d"),
+			llmapi.NewToolResult("c", "3").AsItem(), llmapi.NewToolResult("d", "4").AsItem(),
+		}
+		_, _, _, err := client.Turn(ctx, "gemini-2.5-flash", items, nil, nil)
+		assert.NoError(err)
+		if assert.Len(sent.Contents, 5) && assert.Len(sent.Contents[1].Parts, 3) && assert.Len(sent.Contents[3].Parts, 2) {
+			// Only the first call of a turn needs a signature
+			assert.Equal("", sent.Contents[1].Parts[0].ThoughtSignature)
+			assert.Equal("skip_thought_signature_validator", sent.Contents[1].Parts[1].ThoughtSignature)
+			assert.Equal("", sent.Contents[1].Parts[2].ThoughtSignature)
+			// A result goes by the name of the function, not by the ID of the call
+			assert.Equal("Load", sent.Contents[2].Parts[0].FunctionResponse.Name)
+			assert.Equal("SIG", sent.Contents[3].Parts[0].ThoughtSignature)
+			assert.Equal("", sent.Contents[3].Parts[1].ThoughtSignature)
+		}
+	})
+
 	t.Run("interleaved_turn_is_one_content", func(t *testing.T) {
 		assert := testarossa.For(t)
 
