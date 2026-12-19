@@ -701,6 +701,9 @@ func attachmentPart(a llmapi.Attachment) (part openaiContent, err error) {
 	}
 	address := a.URI
 	if len(a.Data) > 0 {
+		if strings.HasPrefix(mediaType, "text/") {
+			mediaType = "text/plain" // The API refuses text of a type that it does not know
+		}
 		address = "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(a.Data)
 	}
 	switch {

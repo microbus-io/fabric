@@ -382,6 +382,7 @@ func TestClaudeLLM_Attachments(t *testing.T) {
 
 	for _, attachment := range []llmapi.Attachment{
 		{MediaType: "audio/mpeg", Data: []byte("ID3")},
+		{MediaType: "text/csv; charset=iso-8859-1", Data: []byte("caf\xe9")},
 		{MediaType: "application/zip", Data: []byte("PK")},
 		{MediaType: "text/plain", URI: "https://x/y.txt"},
 		{MediaType: "image/png"},

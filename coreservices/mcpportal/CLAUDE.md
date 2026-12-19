@@ -78,6 +78,9 @@ reply alone either, where a `data` that is ordinary text looks the same.
 An attachment with a `URI` is a `resource_link`, which the client fetches on its own. Links came with revision
 `2025-06-18`, as did the header that names the revision, so a client that sends an older one or none gets the URI as text.
 
+Audio items came with `2025-03-26`, and are sent to a client of `2024-11-05` too. It cannot be told apart: it names no
+revision in its requests, and the spec has a server take a request without one for `2025-03-26`.
+
 Do not offer links to endpoints on the bus, read through the portal with `resources/read`. The portal is behind the HTTP
 ingress, so a client could name any `GET` endpoint and reach it around the firewall, the blocked paths and the middleware.
 Nor does reading through the ingress help: it strips the actor, and its middleware would run twice for one request. A file

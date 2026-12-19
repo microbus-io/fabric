@@ -62,7 +62,8 @@ The provider supports outbound `llmapi.Message.Attachments` (images, audio, vide
 
 The attachments of a tool's result are parts of the content right after its `functionResponse`, each after its name. A
 `functionResponse` can hold media itself, but no text, so a label would have no place in it. `takesInToolResult` lists the
-types that are sent, and the model is told of any other.
+types that are sent, and the model is told of any other. Its images are those that the API took in a test, which are more
+than its documentation lists. Text of any type is sent as `text/plain`, since the API refuses types such as `text/calendar`.
 
 An attachment with neither data nor a URI, or of a system message, is refused with a `400` rather than ignored. Media types are left to the API, which refuses those that it does not support.
 
@@ -126,6 +127,9 @@ ceiling, since a rare multi-byte character can tokenize to several tokens). When
 (`len(body) < quotaValue`), the request provably cannot be poison, so it is classified retryable without any further
 call. This covers the common case - most requests are far under a 1M-tokens/minute quota - and the byte length of the
 full request also folds in the system instruction and tools, so nothing sent is missed.
+
+The ceiling does not hold for media, so a request with an attachment always asks for the count. The tokens of an image do
+not depend on its bytes, and a `URI` of a few bytes can stand for a long video.
 
 **Exact count only when it might matter.** When the byte ceiling reaches the quota (a genuinely huge request, the only
 place poison is possible), the count comes from Gemini's **`countTokens` endpoint** (`countInputTokens`), which

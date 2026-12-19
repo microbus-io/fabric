@@ -405,7 +405,7 @@ func TestChatGPTLLM_Attachments(t *testing.T) {
 		{llmapi.Attachment{MediaType: "application/pdf", URI: "https://x/y.pdf"},
 			`[{"type":"input_file","file_url":"https://x/y.pdf"}]`},
 		{llmapi.Attachment{MediaType: "text/csv; charset=utf-8", Data: []byte("a,b")},
-			`[{"type":"input_file","file_data":"data:text/csv;base64,YSxi","filename":"attachment"}]`},
+			`[{"type":"input_file","file_data":"data:text/plain;base64,YSxi","filename":"attachment"}]`},
 	} {
 		err := turn("user", "", tc.attachment)
 		assert.NoError(err, tc.attachment.MediaType)

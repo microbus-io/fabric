@@ -101,6 +101,10 @@ The providers of Claude, ChatGPT and LiteLLM now send the attachments of a messa
 the project sets `Attachments`, tell the user that the model now sees them, at the cost of their tokens, and that a turn
 fails with a `400` if the provider or the model does not take one, such as audio with Claude.
 
+A result of a function that is a tool, and has a string `mediaType` and a `[]byte` `data` in its JSON, is now an attachment:
+`Chat`, `ChatLoop` and the MCP portal take it out of the JSON, and show it to the model as an image or a file. That includes
+types of the project that happen to have these fields, not only `llmapi.Attachment`. Look for them, and tell the user of any.
+
 A workflow that `ChatLoop` runs as a tool now gets only the arguments that its `In` struct declares, and the LLM gets only
 the fields that its `Out` struct declares, where both were the whole state. For each workflow of the project in a list of
 tools, check that its tasks do not read from the initial state a field that `In` lacks, and that `Out` has all that the

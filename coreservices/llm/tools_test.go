@@ -233,7 +233,7 @@ func TestToolResult(t *testing.T) {
 		attachments []llmapi.Attachment
 	}{
 		{`{"title":"T",` + cover + `}`, schema, `{"title":"T"}`, png("cover")},
-		{`{"cover":{"name":"Front","mediaType":"image/png","data":"iVBORw=="}}`, schema, ``, png("Front")},
+		{`{"cover":{"name":"Front","mediaType":"image/png","data":"iVBORw=="}}`, schema, `{"cover":{"name":"Front"}}`, png("Front")},
 		{`{"title":"T"}`, schema, `{"title":"T"}`, nil},
 		{`{"title":"T","cover":{"mediaType":"image/png","uri":"https://x"}}`, schema, `{"title":"T"}`,
 			[]llmapi.Attachment{{Name: "cover", MediaType: "image/png", URI: "https://x"}}},

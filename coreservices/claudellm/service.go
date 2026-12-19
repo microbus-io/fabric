@@ -29,6 +29,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
@@ -646,6 +647,9 @@ func attachmentBlock(a llmapi.Attachment) (block claudeContentBlock, err error) 
 	case mediaType == "application/pdf":
 		return claudeContentBlock{Type: "document", Source: source}, nil
 	case strings.HasPrefix(mediaType, "text/") && len(a.Data) > 0:
+		if !utf8.Valid(a.Data) {
+			return block, errors.New("text attachment is not in UTF-8", http.StatusBadRequest)
+		}
 		// The only type that the API takes for text
 		source = &claudeSource{Type: "text", MediaType: "text/plain", Data: string(a.Data)}
 		return claudeContentBlock{Type: "document", Source: source}, nil

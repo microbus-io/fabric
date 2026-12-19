@@ -750,6 +750,7 @@ func TestGeminiLLM_ToolResultAttachments(t *testing.T) {
 				{MediaType: "application/pdf", Data: []byte("PDF")},
 				{Name: "voice", MediaType: "audio/wav", Data: []byte("WAV")},
 				{Name: "zip", MediaType: "application/zip", Data: []byte("PK")},
+				{Name: "icon", MediaType: "image/x-icon", Data: []byte("ICO")},
 				{Name: "unknown", Data: []byte("?")},
 				{Name: "photo", MediaType: "image/png", URI: "https://x/y.png"},
 				{Name: "page", MediaType: "text/html", URI: "https://x"},
@@ -758,5 +759,59 @@ func TestGeminiLLM_ToolResultAttachments(t *testing.T) {
 	}
 	_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
 	assert.NoError(err)
-	assert.Contains(sent, `{"functionResponse":{"name":"look","response":{"result":"T"}}},{"text":"cover:"},{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}},{"inlineData":{"mimeType":"application/pdf","data":"UERG"}},{"text":"voice:"},{"inlineData":{"mimeType":"audio/wav","data":"V0FW"}},{"text":"zip: application/zip, not shown"},{"text":"unknown: attachment, not shown"},{"text":"photo:"},{"fileData":{"mimeType":"image/png","fileUri":"https://x/y.png"}},{"text":"page:"},{"fileData":{"mimeType":"text/html","fileUri":"https://x"}}]`)
+	assert.Contains(sent, `{"functionResponse":{"name":"look","response":{"result":"T"}}},{"text":"cover:"},{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}},{"inlineData":{"mimeType":"application/pdf","data":"UERG"}},{"text":"voice:"},{"inlineData":{"mimeType":"audio/wav","data":"V0FW"}},{"text":"zip: application/zip, not shown"},{"text":"icon: image/x-icon, not shown"},{"text":"unknown: attachment, not shown"},{"text":"photo:"},{"fileData":{"mimeType":"image/png","fileUri":"https://x/y.png"}},{"text":"page:"},{"fileData":{"mimeType":"text/plain","fileUri":"https://x"}}]`)
+}
+
+// TestGeminiLLM_QuotaOfMedia checks that a request with an attachment, whose tokens its bytes do not bound, is retried only
+// if its count of tokens fits the quota.
+func TestGeminiLLM_QuotaOfMedia(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	tokens := ""
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(req.URL.String(), "countTokens") {
+			w.Write([]byte(`{"totalTokens":` + tokens + `}`))
+			return nil
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":{"message":"quota","details":[
+			{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"PerMinute","quotaValue":"250000"}]},
+			{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"20s"}]}}`))
+		return nil
+	})
+	items := []llmapi.Item{{
+		Message: &llmapi.Message{
+			Role: "user",
+			Attachments: []llmapi.Attachment{
+				{MediaType: "application/pdf", URI: "https://x/y.pdf"},
+			},
+		},
+	}}
+	// A retryable error blocks the model, so it comes last
+	for _, tc := range []struct {
+		tokens    string
+		retryable bool
+	}{
+		{"900000", false},
+		{"1000", true},
+	} {
+		tokens = tc.tokens
+		_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+		if assert.Error(err) {
+			_, retryable := errors.Convert(err).Properties["retryAfter"]
+			assert.Equal(tc.retryable, retryable, tc.tokens)
+		}
+	}
 }

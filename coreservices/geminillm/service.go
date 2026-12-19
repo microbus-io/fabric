@@ -600,8 +600,12 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		// one byte, so the marshaled request length is a hard ceiling on its token count: when even that ceiling fits
 		// the quota the request cannot be poison and we skip the countTokens round-trip. Otherwise ask countTokens for
 		// the exact count; if that call fails we cannot prove the request fits, so treat it as poison (fail closed).
+		// Media is the exception: it costs tokens regardless of its bytes, and a URI can stand for any amount of it.
+		hasMedia := slices.ContainsFunc(contents, func(c geminiContent) bool {
+			return slices.ContainsFunc(c.Parts, func(p geminiPart) bool { return p.InlineData != nil || p.FileData != nil })
+		})
 		poison := false
-		if quotaValue > 0 && int64(len(body)) >= quotaValue {
+		if quotaValue > 0 && (hasMedia || int64(len(body)) >= quotaValue) {
 			tokens, ctErr := svc.countInputTokens(ctx, model, reqBody)
 			if ctErr != nil {
 				svc.LogWarn(ctx, "Gemini countTokens failed; treating as non-retryable", "error", ctErr)
@@ -754,14 +758,18 @@ func attachmentsToParts(atts []llmapi.Attachment) (parts []geminiPart, err error
 		if a.Name != "" {
 			parts = append(parts, geminiPart{Text: a.Name + ":"})
 		}
+		mediaType := a.MediaType
+		if strings.HasPrefix(strings.ToLower(mediaType), "text/") {
+			mediaType = "text/plain" // The API refuses text of a type that it does not know
+		}
 		switch {
 		case len(a.Data) > 0:
 			parts = append(parts, geminiPart{
-				InlineData: &geminiInlineData{MimeType: a.MediaType, Data: a.Data},
+				InlineData: &geminiInlineData{MimeType: mediaType, Data: a.Data},
 			})
 		case a.URI != "":
 			parts = append(parts, geminiPart{
-				FileData: &geminiFileData{MimeType: a.MediaType, FileURI: a.URI},
+				FileData: &geminiFileData{MimeType: mediaType, FileURI: a.URI},
 			})
 		default:
 			return nil, errors.New("attachment has neither data nor a URI", http.StatusBadRequest)
@@ -774,12 +782,13 @@ func attachmentsToParts(atts []llmapi.Attachment) (parts []geminiPart, err error
 // conversation, over a tool that the model called.
 func takesInToolResult(mediaType string) bool {
 	mediaType, _, _ = mime.ParseMediaType(mediaType)
-	kind, _, _ := strings.Cut(mediaType, "/")
-	switch kind {
-	case "image", "audio", "video", "text":
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "image/gif", "image/bmp", "image/tiff",
+		"image/avif", "image/svg+xml", "application/pdf":
 		return true
 	}
-	return mediaType == "application/pdf"
+	kind, _, _ := strings.Cut(mediaType, "/")
+	return kind == "audio" || kind == "video" || kind == "text"
 }
 
 // mapFinishReason translates Gemini's finishReason field to the normalized llmapi value.

@@ -120,7 +120,8 @@ a silent completion.
 ## Attachments
 
 `attachmentPart` gives the attachments of a message the form that the Responses API has for them: `input_image`,
-`input_audio`, and `input_file` for anything else, each as a data URL or by its URL. A file needs a name, whose value the API does not
+`input_audio`, and `input_file` for anything else, each as a data URL or by its URL, although
+the API takes audio only as data. Text of any type is sent as `text/plain`, since the API refuses types that it does not know. A file needs a name, whose value the API does not
 go by.
 
 No list of supported types is kept here. The API refuses what it or the model does not take with a `400` that says so, such

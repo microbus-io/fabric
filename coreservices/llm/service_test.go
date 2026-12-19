@@ -24,7 +24,9 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +37,7 @@ import (
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
@@ -1520,4 +1523,122 @@ func TestLLM_ToolMethod(t *testing.T) {
 			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 		}
 	}
+}
+
+// TestLLM_ToolAttachments checks that the attachments that a function and a workflow return reach the provider, and the
+// items of the conversation, apart from the output.
+func TestLLM_ToolAttachments(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	type out struct {
+		Title string            `json:"title,omitzero"`
+		Cover llmapi.Attachment `json:"cover,omitzero"`
+	}
+	png := llmapi.Attachment{
+		MediaType: "image/png",
+		Data:      []byte("\x89PNG"),
+	}
+	media := connector.New("media.test")
+	photo := func(w http.ResponseWriter, r *http.Request) error {
+		return httpx.WriteOutputPayload(w, out{Title: "F", Cover: png})
+	}
+	draw := func(w http.ResponseWriter, r *http.Request) error {
+		graph := workflow.NewGraph("Draw")
+		graph.SetURL("Make", "https://media.test:428/make")
+		graph.AddTransition("Make", workflow.End)
+		return json.NewEncoder(w).Encode(map[string]any{"graph": graph})
+	}
+	makeTask := func(w http.ResponseWriter, r *http.Request) error {
+		var flow workflow.Flow
+		err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+		if err != nil {
+			return errors.Trace(err)
+		}
+		flow.Set("title", "W")
+		flow.Set("cover", png)
+		flow.Set("internal", "secret")
+		return json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+	}
+	for _, err := range []error{
+		media.Subscribe("Photo", photo, sub.At("POST", "/photo"), sub.Function(struct{}{}, out{})),
+		media.Subscribe("Draw", draw, sub.At("GET", ":428/draw"), sub.Workflow(struct{}{}, out{})),
+		media.Subscribe("Make", makeTask, sub.At("POST", ":428/make"), sub.Task(struct{}{}, out{})),
+	} {
+		assert.NoError(err)
+	}
+
+	var mu sync.Mutex
+	var sent [][]llmapi.Item
+	providerMock := claudellm.NewMock()
+	providerMock.MockTurn(func(ctx context.Context, model string, items []llmapi.Item, tools []llmapi.Tool, options *llmapi.TurnOptions) (outItems []llmapi.Item, stopReason string, usage llmapi.Usage, err error) {
+		usage = llmapi.Usage{Model: model, Turns: 1}
+		if items[len(items)-1].ToolResult != nil {
+			mu.Lock()
+			sent = append(sent, items)
+			mu.Unlock()
+			return []llmapi.Item{llmapi.NewMessage("assistant", "done").AsItem()}, llmapi.StopReasonEndTurn, usage, nil
+		}
+		for i, tool := range tools {
+			outItems = append(outItems, llmapi.ToolCall{ID: strconv.Itoa(i), Name: tool.Name, Arguments: json.RawMessage("{}")}.AsItem())
+		}
+		return outItems, llmapi.StopReasonToolUse, usage, nil
+	})
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), providerMock, media, foreman.NewService(), tester)
+	app.RunInTest(t)
+
+	check := func(items []llmapi.Item, expected ...string) {
+		outputs := []string{}
+		for _, item := range items {
+			if item.ToolResult == nil {
+				continue
+			}
+			outputs = append(outputs, item.ToolResult.Output)
+			named := png
+			named.Name = "cover"
+			assert.Equal([]llmapi.Attachment{named}, item.ToolResult.Attachments)
+		}
+		slices.Sort(outputs)
+		assert.Equal(expected, outputs)
+	}
+	user := []llmapi.Item{llmapi.NewMessage("user", "go").AsItem()}
+
+	items, _, _, err := llmapi.NewClient(tester).Chat(ctx, claudellmapi.Hostname, "m", user, []string{"POST https://media.test/photo"}, nil)
+	assert.NoError(err)
+	check(items, `{"title":"F"}`)
+	if assert.Len(sent, 1) {
+		check(sent[0], `{"title":"F"}`)
+	}
+
+	sent = nil
+	fm := foremanapi.NewClient(tester)
+	flowKey, err := fm.Create(ctx, llmapi.ChatLoop.URL(), llmapi.ChatLoopIn{
+		Provider: claudellmapi.Hostname,
+		Model:    "m",
+		Items:    user,
+		ToolURLs: []string{"POST https://media.test/photo", "GET https://media.test:428/draw"},
+	}, nil)
+	assert.Must(assert.NoError(err))
+	for range 2 { // The second is a continuation, whose history has the attachments of the first
+		outcome, err := fm.Await(ctx, flowKey)
+		assert.Must(assert.NoError(err))
+		assert.Must(assert.Equal(workflow.StatusCompleted, outcome.Status, outcome.Error))
+		var loopOut llmapi.ChatLoopOut
+		assert.NoError(outcome.State.Parse(&loopOut))
+		expected := []string{}
+		for range len(sent) {
+			expected = append(expected, `{"title":"F"}`, `{"title":"W"}`)
+		}
+		slices.Sort(expected)
+		check(loopOut.ItemsOut, expected...)
+		check(sent[len(sent)-1], expected...)
+		if len(sent) == 1 {
+			flowKey, err = fm.Continue(ctx, flowKey, map[string]any{"items": user})
+			assert.Must(assert.NoError(err))
+		}
+	}
+	assert.Len(sent, 2)
 }

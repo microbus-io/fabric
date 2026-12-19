@@ -28,7 +28,7 @@ import (
 // Attachment is a file, such as an image, that TakeAttachments took out of the reply of a tool.
 type Attachment struct {
 	Label     string // Its name, or else where it was in the reply, e.g. "cover" or "chapters[0]", empty for the whole reply
-	MediaType string // In lowercase and without parameters, e.g. "image/png", or empty if it is missing or not valid
+	MediaType string // In lowercase and without parameters, e.g. "image/png", or as the tool gave it if it is not valid
 	Data      string // In base64, or empty if it has a URI instead
 	URI       string
 }
@@ -36,7 +36,8 @@ type Attachment struct {
 // TakeAttachments takes the attachments out of the JSON that a tool replied with, whose schema is that of Output. An
 // attachment is an object whose schema has a string mediaType and a data in base64. It is taken if it is the reply itself
 // or a field of it, alone or in a list or a map, but not from deeper in the reply. The rest is the reply without them, its
-// fields in the same order, or nil if nothing else is left. A reply that has none, or that is not JSON, is returned as it
+// fields in the same order, or nil if nothing else is left. In a list of which something is left, {} stands for an element
+// that was taken whole, so that the positions match the labels. A Name stays too, which tells where it was. A reply that has none, or that is not JSON, is returned as it
 // is.
 func TakeAttachments(schema *jsonschema.Schema, reply []byte) (rest []byte, taken []Attachment) {
 	if schema == nil || !json.Valid(reply) {
@@ -85,17 +86,19 @@ func (t *taker) take(schema *jsonschema.Schema, value json.RawMessage, label str
 		if err != nil || len(elements) == 0 {
 			return value
 		}
-		kept := []json.RawMessage{}
+		anyLeft := false
 		for i, element := range elements {
-			element = t.takeOne(element, label+"["+strconv.Itoa(i)+"]")
-			if element != nil {
-				kept = append(kept, element)
+			elements[i] = t.takeOne(element, label+"["+strconv.Itoa(i)+"]")
+			if elements[i] == nil {
+				elements[i] = json.RawMessage("{}")
+			} else {
+				anyLeft = true
 			}
 		}
-		if len(kept) == 0 {
+		if !anyLeft {
 			return nil
 		}
-		rest, _ = json.Marshal(kept)
+		rest, _ = json.Marshal(elements)
 		return rest
 	}
 	return value
@@ -119,7 +122,7 @@ func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessa
 	}
 	mediaType, _, err := mime.ParseMediaType(attachment.MediaType)
 	if err != nil {
-		mediaType = ""
+		mediaType = attachment.MediaType
 	}
 	named, _ := attachment.Name.(string)
 	if named != "" {
@@ -132,7 +135,7 @@ func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessa
 		URI:       attachment.URI,
 	})
 	return mapFields(value, func(name string, field json.RawMessage) json.RawMessage {
-		if name == "mediaType" || name == "data" || name == "uri" || name == "name" && named != "" {
+		if name == "mediaType" || name == "data" || name == "uri" {
 			return nil
 		}
 		return field
@@ -156,10 +159,11 @@ func isObject(value json.RawMessage) bool {
 }
 
 // mapFields returns the object, which is valid JSON, with each field replaced by f of it, in the same order. It leaves out
-// a field for which f returns nil, and returns nil for an object without fields.
+// a field for which f returns nil, and returns nil if that leaves none.
 func mapFields(object json.RawMessage, f func(name string, field json.RawMessage) json.RawMessage) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(object))
 	dec.Token() // The opening brace
+	empty := !dec.More()
 	var buf bytes.Buffer
 	for dec.More() {
 		token, _ := dec.Token()
@@ -178,7 +182,7 @@ func mapFields(object json.RawMessage, f func(name string, field json.RawMessage
 		buf.WriteByte(':')
 		buf.Write(field)
 	}
-	if buf.Len() == 0 {
+	if buf.Len() == 0 && !empty {
 		return nil
 	}
 	return json.RawMessage("{" + buf.String() + "}")
