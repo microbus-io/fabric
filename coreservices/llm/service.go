@@ -579,7 +579,8 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 			out = map[string]json.RawMessage{"status": json.RawMessage(`"completed"`)}
 		}
 		resultJSON, _ := json.Marshal(out)
-		return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(resultJSON)}}, nil
+		result := withoutAttachments(resultJSON, def.OutputSchema)
+		return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(result)}}, nil
 	}
 
 	// Regular endpoint tools are executed via direct bus call

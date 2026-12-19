@@ -32,8 +32,10 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/coreservices/openapiportal"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
@@ -659,5 +661,85 @@ func TestMcpportal_ErrorDetails(t *testing.T) {
 	for _, deployment := range []string{connector.LOCAL, connector.TESTING} {
 		assert.Equal("[500] SELECT secret", message(deployment, errors.New("SELECT secret")))
 		assert.Equal(invalid, message(deployment, errors.New("city is required", http.StatusBadRequest)))
+	}
+}
+
+// TestMcpportal_Attachments checks that a client gets each attachment of a tool's reply as an item after its label.
+func TestMcpportal_Attachments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type out struct {
+		Title    string                       `json:"title,omitzero"`
+		Cover    llmapi.Attachment            `json:"cover,omitzero"`
+		Chapters []llmapi.Attachment          `json:"chapters,omitzero"`
+		Files    map[string]llmapi.Attachment `json:"files,omitzero"`
+	}
+	type onlyOut struct {
+		HTTPResponseBody llmapi.Attachment `json:"-"`
+	}
+	attachment := func(mediaType string) llmapi.Attachment {
+		return llmapi.Attachment{
+			MediaType: mediaType,
+			Data:      []byte("\x89PNG"),
+		}
+	}
+	book := connector.New("book.test")
+	err := book.Subscribe("Read", func(w http.ResponseWriter, r *http.Request) error {
+		return httpx.WriteOutputPayload(w, out{
+			Title:    "Moby Dick",
+			Cover:    attachment("image/png"),
+			Chapters: []llmapi.Attachment{attachment("audio/mpeg"), attachment("audio/mpeg")},
+			Files: map[string]llmapi.Attachment{
+				"manual 1": attachment("application/pdf"),
+				"other":    attachment(""),
+			},
+		})
+	}, sub.At("POST", ":443/read"), sub.Function(struct{}{}, out{}))
+	assert.NoError(err)
+	err = book.Subscribe("Cover", func(w http.ResponseWriter, r *http.Request) error {
+		return httpx.WriteOutputPayload(w, onlyOut{HTTPResponseBody: attachment("image/png")})
+	}, sub.At("POST", ":443/cover"), sub.Function(struct{}{}, onlyOut{}))
+	assert.NoError(err)
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), openapiportal.NewService(), book, tester)
+	app.RunInTest(t)
+
+	text := func(text string) any {
+		return map[string]any{"type": "text", "text": text}
+	}
+	media := func(kind string, mimeType string) any {
+		return map[string]any{"type": kind, "mimeType": mimeType, "data": "iVBORw=="}
+	}
+	for name, expected := range map[string][]any{
+		"Read": {
+			text(`{"title":"Moby Dick"}`),
+			text("cover:"), media("image", "image/png"),
+			text("chapters[0]:"), media("audio", "audio/mpeg"),
+			text("chapters[1]:"), media("audio", "audio/mpeg"),
+			text("files[manual 1]:"), map[string]any{"type": "resource", "resource": map[string]any{
+				"uri":      "attachment:files%5Bmanual%201%5D",
+				"mimeType": "application/pdf",
+				"blob":     "iVBORw==",
+			}},
+			text("files[other]:"), map[string]any{"type": "resource", "resource": map[string]any{
+				"uri":  "attachment:files%5Bother%5D",
+				"blob": "iVBORw==",
+			}},
+		},
+		"Cover": {media("image", "image/png")},
+	} {
+		resp, _, err := rpcCall(t.Context(), tester, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name": utils.ToolName(name, "POST", "book.test:443/"+strings.ToLower(name)),
+			},
+		})
+		if assert.NoError(err) {
+			assert.Equal(expected, resp["result"].(map[string]any)["content"], name)
+		}
 	}
 }

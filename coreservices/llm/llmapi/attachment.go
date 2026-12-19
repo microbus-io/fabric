@@ -26,6 +26,9 @@ package llmapi
 // MediaType is the IANA mime type (e.g. "image/png", "image/jpeg", "application/pdf",
 // "audio/mp3"). Required for both shapes.
 //
+// A function can return one too, or a list or a map of them, under any name. A client of the MCP portal then gets it as
+// an image, audio or a file, rather than as JSON. Chat and ChatLoop tell the model only that it is there.
+//
 // Providers that don't support multi-modal input silently ignore Attachments. Currently
 // supported by geminillm; other providers may follow.
 type Attachment struct {

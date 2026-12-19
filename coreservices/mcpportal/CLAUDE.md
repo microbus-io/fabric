@@ -57,6 +57,24 @@ The explicit way to reach workflows over MCP would be the MCP Tasks extension, w
 with a task handle that the client polls. It maps onto the foreman directly (the flow key as the task ID, `Create` to
 start, `Poll` for `tasks/get`), but it needs both client and server to opt in and the portal does not implement it.
 
+### Attachments are items of their own
+
+A model reads base64 inside the JSON text as text, at the cost of every character, and cannot see the image. So the
+attachments of a reply are taken out of the JSON, and each becomes an item. MCP gives an image or audio no name, and a
+model is not told which field an item came from, so a text with the field's name precedes each.
+
+Any other file is an embedded `resource`, which clients support to different degrees. Its URI is required, and is made up
+of the label: nothing can be read from it. The spec has a server that embeds resources declare the `resources` capability
+too, but as a SHOULD, and the portal does not: it has no resources to list or read.
+
+Only a result itself, or an element of a list or a map that is one, is taken. One deeper in the reply stays as it is, which
+keeps the rule and the labels simple.
+
+`toolschema.TakeAttachments` recognizes an attachment by the tool's output schema: a string `mediaType`, and a `data` in
+base64, as the renderer describes any `[]byte`. The Go type does not reach the portal. Do not mark the type with a keyword
+of its own instead: `jsonschema` drops the keywords that it does not know when the document is read back. Do not go by the
+reply alone either, where a `data` that is ordinary text looks the same.
+
 ### `tools/call` re-fetches the aggregate
 
 The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when microservices come or go.

@@ -7,6 +7,23 @@ A client sees, and can call, only the tools whose `requiredClaims` its token mee
 by default. A function without `requiredClaims` is a tool for everyone. `/mcp` itself is open: a client without a token
 gets the open tools there, not a `401`.
 
+## Images, Audio and Other Files
+
+To give the model an image, audio or another file, return it from the function as an `llmapi.Attachment`, with its
+`MediaType` and `Data`, or as a list or a map of them. Name the result after what it is, since the name is the label that the model sees before it:
+
+```go
+func (svc *Service) ReadAloud(ctx context.Context, articleID string) (title string, audio llmapi.Attachment, err error)
+```
+
+The model gets the other results as JSON, then `audio:` and the audio. The label in a list is `audio[0]:`, and in a map
+`audio[key]:`. Only a result itself counts: an attachment deeper in a struct stays in the JSON, as base64 that the model
+cannot see.
+
+A file that is not an image or audio, such as a PDF, is an embedded resource. Whether its model can read one, or hear
+audio, depends on the client, so prefer to return the text of a document if it can be extracted. `Chat` and `ChatLoop` of
+`llm.core` tell the model only that an attachment is there.
+
 ## An MCP Endpoint of Your Own
 
 To require a token, or to offer several MCP servers, add a web handler for each with the `add-web` skill, and have it

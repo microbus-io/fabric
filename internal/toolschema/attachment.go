@@ -1,0 +1,174 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package toolschema
+
+import (
+	"bytes"
+	"encoding/json"
+	"mime"
+	"strconv"
+
+	"github.com/invopop/jsonschema"
+)
+
+// Attachment is a file, such as an image, that TakeAttachments took out of the reply of a tool.
+type Attachment struct {
+	Label     string // Where it was in the reply, e.g. "cover" or "chapters[0]", or empty if it was the whole reply
+	MediaType string // In lowercase and without parameters, e.g. "image/png", or empty if it is missing or not valid
+	Data      string // In base64
+}
+
+// TakeAttachments takes the attachments out of the JSON that a tool replied with, whose schema is that of Output. An
+// attachment is an object whose schema has a string mediaType and a data in base64. It is taken if it is the reply itself
+// or a field of it, alone or in a list or a map, but not from deeper in the reply. The rest is the reply without them, its
+// fields in the same order, or nil if nothing else is left. A reply that has none, or that is not JSON, is returned as it
+// is. So is an attachment without data, such as one with a URI.
+func TakeAttachments(schema *jsonschema.Schema, reply []byte) (rest []byte, taken []Attachment) {
+	if schema == nil || !json.Valid(reply) {
+		return reply, nil
+	}
+	for key, definition := range schema.Definitions {
+		if schema.Ref == defPrefix+escapePointer(key) {
+			schema = definition // The reply is of a type that refers to itself
+			break
+		}
+	}
+	t := &taker{}
+	rest = t.take(schema, reply, "")
+	if len(t.taken) == 0 && isObject(reply) && schema.Properties != nil {
+		rest = mapFields(reply, func(name string, field json.RawMessage) json.RawMessage {
+			fieldSchema, _ := schema.Properties.Get(name)
+			return t.take(fieldSchema, field, name)
+		})
+	}
+	if len(t.taken) == 0 {
+		return reply, nil
+	}
+	return rest, t.taken
+}
+
+// taker collects the attachments of a reply.
+type taker struct {
+	taken []Attachment
+}
+
+// take returns the value without its attachments if it is one, or a list or a map of them, or nil if nothing else is left.
+// Any other value is returned as it is.
+func (t *taker) take(schema *jsonschema.Schema, value json.RawMessage, label string) (rest json.RawMessage) {
+	switch {
+	case schema == nil:
+		return value
+	case isAttachment(schema) && isObject(value):
+		return t.takeOne(value, label)
+	case isAttachment(schema.AdditionalProperties) && isObject(value):
+		return mapFields(value, func(name string, field json.RawMessage) json.RawMessage {
+			return t.takeOne(field, label+"["+name+"]")
+		})
+	case isAttachment(schema.Items):
+		var elements []json.RawMessage
+		err := json.Unmarshal(value, &elements)
+		if err != nil || len(elements) == 0 {
+			return value
+		}
+		kept := []json.RawMessage{}
+		for i, element := range elements {
+			element = t.takeOne(element, label+"["+strconv.Itoa(i)+"]")
+			if element != nil {
+				kept = append(kept, element)
+			}
+		}
+		if len(kept) == 0 {
+			return nil
+		}
+		rest, _ = json.Marshal(kept)
+		return rest
+	}
+	return value
+}
+
+// takeOne returns the fields of an attachment other than its media type and data, or nil if it has no others. One without
+// data is returned as it is.
+func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessage) {
+	var attachment struct {
+		MediaType string `json:"mediaType"`
+		Data      string `json:"data"`
+	}
+	err := json.Unmarshal(value, &attachment)
+	if err != nil || attachment.Data == "" {
+		return value
+	}
+	mediaType, _, err := mime.ParseMediaType(attachment.MediaType)
+	if err != nil {
+		mediaType = ""
+	}
+	t.taken = append(t.taken, Attachment{
+		Label:     label,
+		MediaType: mediaType,
+		Data:      attachment.Data,
+	})
+	return mapFields(value, func(name string, field json.RawMessage) json.RawMessage {
+		if name == "mediaType" || name == "data" {
+			return nil
+		}
+		return field
+	})
+}
+
+// isAttachment reports whether the schema is of an attachment.
+func isAttachment(schema *jsonschema.Schema) bool {
+	if schema == nil || schema.Properties == nil {
+		return false
+	}
+	mediaType, _ := schema.Properties.Get("mediaType")
+	data, _ := schema.Properties.Get("data")
+	return mediaType != nil && mediaType.Type == "string" &&
+		data != nil && data.Type == "string" && data.ContentEncoding == "base64"
+}
+
+// isObject reports whether the valid JSON is an object.
+func isObject(value json.RawMessage) bool {
+	return bytes.HasPrefix(bytes.TrimSpace(value), []byte("{"))
+}
+
+// mapFields returns the object, which is valid JSON, with each field replaced by f of it, in the same order. It leaves out
+// a field for which f returns nil, and returns nil for an object without fields.
+func mapFields(object json.RawMessage, f func(name string, field json.RawMessage) json.RawMessage) json.RawMessage {
+	dec := json.NewDecoder(bytes.NewReader(object))
+	dec.Token() // The opening brace
+	var buf bytes.Buffer
+	for dec.More() {
+		token, _ := dec.Token()
+		name, _ := token.(string)
+		var field json.RawMessage
+		dec.Decode(&field)
+		field = f(name, field)
+		if field == nil {
+			continue
+		}
+		if buf.Len() > 0 {
+			buf.WriteByte(',')
+		}
+		key, _ := json.Marshal(name)
+		buf.Write(key)
+		buf.WriteByte(':')
+		buf.Write(field)
+	}
+	if buf.Len() == 0 {
+		return nil
+	}
+	return json.RawMessage("{" + buf.String() + "}")
+}

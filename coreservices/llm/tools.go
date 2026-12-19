@@ -17,6 +17,7 @@ limitations under the License.
 package llm
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/internal/toolschema"
@@ -315,6 +317,30 @@ func declaredFields(fields map[string]json.RawMessage, schema json.RawMessage) (
 	return declared, nil
 }
 
+// withoutAttachments returns the reply of a tool with a note in place of each attachment, whose base64 an LLM would read as
+// text.
+func withoutAttachments(reply []byte, outputSchema json.RawMessage) []byte {
+	if len(outputSchema) == 0 {
+		return reply
+	}
+	var schema jsonschema.Schema
+	err := json.Unmarshal(outputSchema, &schema)
+	if err != nil {
+		return reply
+	}
+	rest, attachments := toolschema.TakeAttachments(&schema, reply)
+	for _, a := range attachments {
+		if len(rest) > 0 {
+			rest = append(rest, '\n')
+		}
+		if a.Label != "" {
+			rest = append(rest, a.Label+": "...)
+		}
+		rest = append(rest, cmp.Or(a.MediaType, "attachment")+", not shown"...)
+	}
+	return rest
+}
+
 // executeTool invokes a Microbus endpoint over the bus with the given arguments and returns the body of its reply.
 func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools []llmapi.Tool) ([]byte, error) {
 	// Find the tool definition to get the URL and method
@@ -380,5 +406,5 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		outcome = "error"
 		return nil, errors.Trace(err)
 	}
-	return result, nil
+	return withoutAttachments(result, def.OutputSchema), nil
 }

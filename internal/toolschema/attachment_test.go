@@ -1,0 +1,100 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package toolschema
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/invopop/jsonschema"
+	"github.com/microbus-io/testarossa"
+)
+
+func TestToolSchema_TakeAttachments(t *testing.T) {
+	t.Parallel()
+
+	const attachment = `{"type":"object","properties":{"mediaType":{"type":"string"},"caption":{"type":"string"},
+		"data":{"type":"string","contentEncoding":"base64"},"uri":{"type":"string"}}}`
+	const object = `{"type":"object","properties":{
+		"title":{"type":"string"},"id":{"type":"integer"},"cover":` + attachment + `,
+		"chapters":{"type":"array","items":` + attachment + `},
+		"sections":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"image":` + attachment + `}}},
+		"byName":{"type":"object","additionalProperties":` + attachment + `},
+		"lookalike":{"type":"object","properties":{"mediaType":{"type":"string"},"data":{"type":"string"}}}}}`
+	const recursive = `{"$ref":"#/$defs/a~1Node","$defs":{"a/Node":{"type":"object","properties":{
+		"image":` + attachment + `,"next":{"$ref":"#/$defs/a~1Node"}}}}}`
+	png := func(label string) Attachment {
+		return Attachment{
+			Label:     label,
+			MediaType: "image/png",
+			Data:      "AAAA",
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		schema string
+		reply  string
+		rest   string
+		taken  []Attachment
+	}{
+		{"none", object, `{"title": "T", "id":856049323422744577}`, `{"title": "T", "id":856049323422744577}`, nil},
+		{"field", object, `{"title":"T","cover":{"mediaType":"image/png","data":"AAAA"},"id":856049323422744577}`,
+			`{"title":"T","id":856049323422744577}`, []Attachment{png("cover")}},
+		{"only_field", object, `{"cover":{"mediaType":"image/png","data":"AAAA"}}`, ``, []Attachment{png("cover")}},
+		{"other_fields_stay", object, `{"cover":{"mediaType":"image/png","caption":"C","data":"AAAA"}}`,
+			`{"cover":{"caption":"C"}}`, []Attachment{png("cover")}},
+		{"list", object, `{"title":"T","chapters":[{"mediaType":"image/png","data":"AAAA"},{"mediaType":"image/png","data":"AAAA"}]}`,
+			`{"title":"T"}`, []Attachment{png("chapters[0]"), png("chapters[1]")}},
+		{"list_with_uri", object, `{"chapters":[{"mediaType":"image/png","uri":"https://x"},{"mediaType":"image/png","data":"AAAA"}]}`,
+			`{"chapters":[{"mediaType":"image/png","uri":"https://x"}]}`, []Attachment{png("chapters[1]")}},
+		{"map", object, `{"title":"T","byName":{"x":{"mediaType":"image/png","data":"AAAA"},"a b":{"mediaType":"image/png","data":"AAAA"}}}`,
+			`{"title":"T"}`, []Attachment{png("byName[x]"), png("byName[a b]")}},
+		{"deeper_stays", object, `{"sections":[{"name":"B","image":{"mediaType":"image/png","data":"AAAA"}}]}`,
+			`{"sections":[{"name":"B","image":{"mediaType":"image/png","data":"AAAA"}}]}`, nil},
+		{"uri", object, `{"cover":{"mediaType":"image/png","uri":"https://x"}}`,
+			`{"cover":{"mediaType":"image/png","uri":"https://x"}}`, nil},
+		{"nothing", object, `{"cover":null,"chapters":[],"byName":{}}`, `{"cover":null,"chapters":[],"byName":{}}`, nil},
+		{"nothing_stays", object, `{"title":"T","cover":{"mediaType":"image/png","data":"AAAA"},"chapters":[]}`,
+			`{"title":"T","chapters":[]}`, []Attachment{png("cover")}},
+		{"lookalike", object, `{"lookalike":{"mediaType":"image/png","data":"AAAA"}}`,
+			`{"lookalike":{"mediaType":"image/png","data":"AAAA"}}`, nil},
+		{"media_type_is_normalized", object, `{"cover":{"mediaType":"IMAGE/PNG; x=1","data":"AAAA"}}`, ``, []Attachment{png("cover")}},
+		{"media_type_is_missing", object, `{"cover":{"data":"AAAA"}}`, ``, []Attachment{{Label: "cover", Data: "AAAA"}}},
+		{"whole_reply", attachment, `{"mediaType":"image/png","data":"AAAA"}`, ``, []Attachment{png("")}},
+		{"whole_list", `{"type":"array","items":` + attachment + `}`, `[{"mediaType":"image/png","data":"AAAA"}]`, ``, []Attachment{png("[0]")}},
+		{"recursive_type", recursive, `{"image":{"mediaType":"image/png","data":"AAAA"}}`, ``, []Attachment{png("image")}},
+		{"not_json", object, `{"cover":`, `{"cover":`, nil},
+		{"empty", object, ``, ``, nil},
+		{"unexpected_type", object, `{"cover":{"mediaType":1,"data":"AAAA"},"chapters":"x"}`,
+			`{"cover":{"mediaType":1,"data":"AAAA"},"chapters":"x"}`, nil},
+		{"any_schema", `true`, `{"mediaType":"image/png","data":"AAAA"}`, `{"mediaType":"image/png","data":"AAAA"}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			var schema jsonschema.Schema
+			err := json.Unmarshal([]byte(tc.schema), &schema)
+			assert.NoError(err)
+			rest, taken := TakeAttachments(&schema, []byte(tc.reply))
+			assert.Equal(tc.rest, string(rest))
+			assert.Equal(tc.taken, taken)
+		})
+	}
+
+	rest, taken := TakeAttachments(nil, []byte(`{}`))
+	testarossa.Equal(t, `{}`, string(rest))
+	testarossa.Len(t, taken, 0)
+}

@@ -208,3 +208,24 @@ func TestLLM_WorkflowToolSchemas(t *testing.T) {
 		assert.Equal([]string{"done", "httpResponseBody"}, names(tool.OutputSchema), tool.Method)
 	}
 }
+
+func TestWithoutAttachments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	const schema = `{"type":"object","properties":{"title":{"type":"string"},"cover":{"type":"object","properties":{
+		"mediaType":{"type":"string"},"data":{"type":"string","contentEncoding":"base64"}}}}}`
+	const cover = `"cover":{"mediaType":"image/png","data":"AAAA"}`
+	for _, tc := range []struct {
+		reply    string
+		schema   string
+		expected string
+	}{
+		{`{"title":"T",` + cover + `}`, schema, `{"title":"T"}` + "\ncover: image/png, not shown"},
+		{`{` + cover + `}`, schema, `cover: image/png, not shown`},
+		{`{"title":"T"}`, schema, `{"title":"T"}`},
+		{`{` + cover + `}`, ``, `{` + cover + `}`},
+	} {
+		assert.Equal(tc.expected, string(withoutAttachments([]byte(tc.reply), json.RawMessage(tc.schema))))
+	}
+}

@@ -22,10 +22,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
@@ -340,8 +342,35 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 	}
 	respBody, _ := io.ReadAll(res.Body)
 	return map[string]any{
-		"content": []map[string]any{{"type": "text", "text": string(respBody)}},
+		"content": contentItems(toolschema.Output(doc, tool.op), respBody),
 	}, nil
+}
+
+// contentItems returns the reply of a tool as the items of MCP's `content` array: the JSON as text, then each attachment
+// after a text with its label. An image or audio has an item type of its own, and any other file is an embedded resource.
+func contentItems(schema *jsonschema.Schema, reply []byte) []map[string]any {
+	rest, attachments := toolschema.TakeAttachments(schema, reply)
+	items := []map[string]any{}
+	if rest != nil || len(attachments) == 0 {
+		items = append(items, map[string]any{"type": "text", "text": string(rest)})
+	}
+	for _, a := range attachments {
+		if a.Label != "" {
+			items = append(items, map[string]any{"type": "text", "text": a.Label + ":"})
+		}
+		kind, _, _ := strings.Cut(a.MediaType, "/")
+		if kind == "image" || kind == "audio" {
+			items = append(items, map[string]any{"type": kind, "data": a.Data, "mimeType": a.MediaType})
+			continue
+		}
+		// The URI is required, and only tells the resources of the reply apart
+		resource := map[string]any{"uri": "attachment:" + url.PathEscape(a.Label), "blob": a.Data}
+		if a.MediaType != "" {
+			resource["mimeType"] = a.MediaType
+		}
+		items = append(items, map[string]any{"type": "resource", "resource": resource})
+	}
+	return items
 }
 
 // fetchAggregate retrieves the OpenAPI portal's aggregate doc for the port of the request, which defaults to 443.
