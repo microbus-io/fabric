@@ -259,6 +259,37 @@ func TestGeminiLLM_Turn(t *testing.T) { // MARKER: Turn
 		assert.Expect(foundSig, "SIG-ABC")
 	})
 
+	t.Run("tool_schema_is_json_schema", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var sent struct {
+			Tools []struct {
+				FunctionDeclarations []map[string]any `json:"functionDeclarations"`
+			} `json:"tools"`
+		}
+		httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+			req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+			err = json.NewDecoder(req.Body).Decode(&sent)
+			assert.NoError(err)
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"modelVersion":"gemini-2.5-flash"}`))
+			return nil
+		})
+		defer httpEgressMock.MockMakeRequest(nil)
+
+		const schema = `{"type":"object","properties":{"stock":{"type":"object","additionalProperties":{"type":"integer"}}}}`
+		items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+		tools := []llmapi.Tool{{Name: "Save", InputSchema: json.RawMessage(schema)}}
+		_, _, _, err := client.Turn(ctx, "gemini-2.5-flash", items, tools, nil)
+		assert.NoError(err)
+		if assert.Len(sent.Tools, 1) && assert.Len(sent.Tools[0].FunctionDeclarations, 1) {
+			var expected any
+			assert.NoError(json.Unmarshal([]byte(schema), &expected))
+			assert.Equal(expected, sent.Tools[0].FunctionDeclarations[0]["parametersJsonSchema"])
+			assert.Nil(sent.Tools[0].FunctionDeclarations[0]["parameters"])
+		}
+	})
+
 	t.Run("interleaved_turn_is_one_content", func(t *testing.T) {
 		assert := testarossa.For(t)
 

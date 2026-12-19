@@ -464,9 +464,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		funcs := make([]geminiFunc, 0, len(tools))
 		for _, t := range tools {
 			funcs = append(funcs, geminiFunc{
-				Name:        t.Name,
-				Description: t.Description,
-				Parameters:  t.InputSchema,
+				Name:                 t.Name,
+				Description:          t.Description,
+				ParametersJSONSchema: t.InputSchema,
 			})
 		}
 		gemTools = []geminiToolDec{{FunctionDeclarations: funcs}}

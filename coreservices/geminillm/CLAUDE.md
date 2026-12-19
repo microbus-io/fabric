@@ -210,3 +210,10 @@ account and can gate before dialing, and a gate in `Turn` covers every caller (`
 `ForHost`), not just llm.core-routed traffic. It is keyed by **model** because Gemini's quota is per-model
 (`quotaId` is `...PerModelPerMinute`); an account-wide gate would over-block sibling models. Only `retryAfter`-bearing
 errors arm it (poison and `PerDay` give-ups never do). Per-replica, no cross-replica gossip.
+
+### Tool schemas go in `parametersJsonSchema`
+
+Do not send the input schema of a tool in `parameters`. That field takes Google's own `Schema` object, and Gemini fails
+the whole request with a `400` over a keyword that it does not list, such as the `$ref` of a recursive type, the
+`additionalProperties` of a map, or the `true` of an untyped field. `parametersJsonSchema` takes JSON Schema:
+`gemini-2.5-flash` and `gemini-flash-latest` accepted all of these in it, and filled them in.

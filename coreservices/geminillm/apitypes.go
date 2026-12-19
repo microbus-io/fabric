@@ -98,9 +98,9 @@ type geminiToolDec struct {
 }
 
 type geminiFunc struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitzero"`
-	Parameters  json.RawMessage `json:"parameters"`
+	Name                 string          `json:"name"`
+	Description          string          `json:"description,omitzero"`
+	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema"` // Not parameters, which is not JSON Schema
 }
 
 type geminiResponse struct {
