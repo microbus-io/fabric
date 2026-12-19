@@ -12,7 +12,7 @@ The `:0` wildcard means the MCP server accepts connections on any ingress port. 
 
 Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and `params` as `json.RawMessage` to echo IDs back unchanged and defer param decoding to each handler). Dispatch on `method`:
 
-- `tools/list` - fetch the OpenAPI portal aggregate and convert each function and web operation to an MCP tool descriptor (name, description, inputSchema). Tasks and workflows are not exposed: an MCP tool call is synchronous and a workflow is not.
+- `tools/list` - fetch the OpenAPI portal aggregate and convert each function to an MCP tool descriptor (name, description, inputSchema). Web handlers, which have no typed input, are not exposed, and neither are tasks and workflows: an MCP tool call is synchronous and a workflow is not.
 - `tools/call` - re-fetch the aggregate, locate the named tool, reconstruct its bus URL as `"https:/" + pathKey`, POST the arguments as JSON, return the response body as `content[0].text`.
 - Notifications (any envelope without an `id`, whatever its method) - respond with HTTP 202 and no body, without dispatching. An `id` of `null` is a request.
 - Unknown methods - return JSON-RPC error code `-32601`.
@@ -42,7 +42,7 @@ Iterate paths and methods in sorted order. Skip operations with an empty `x-name
 
 ### Tool Call
 
-Re-fetch the aggregate on every `tools/call` (the portal's distributed cache absorbs the cost). Resolve the named tool from the same catalog that `tools/list` reads. Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`). Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
+Re-fetch the aggregate on every `tools/call` (the portal's distributed cache absorbs the cost). Resolve the named tool from the same catalog that `tools/list` reads. Return the body as text, or in base64 if it is not text (`utils.ToolText`). Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`). Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
 
 ### Design Notes
 

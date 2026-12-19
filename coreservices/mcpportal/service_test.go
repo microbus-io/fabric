@@ -34,6 +34,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/openapiportal"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
@@ -117,8 +118,8 @@ func TestMcpportal_Dispatch(t *testing.T) {
 	ctx := t.Context()
 
 	// Synthetic aggregate: same-named functions on different hosts, same-named functions on one
-	// path with different methods, web handlers on route hostnames that are not plain, and a task
-	// and a workflow that must not be exposed.
+	// path with different methods, functions on route hostnames that are not plain, and a web
+	// handler, a task and a workflow that must not be exposed.
 	doc := &openapi.Document{
 		OpenAPI: "3.1.0",
 		Info:    openapi.Info{Title: "Microbus", Version: "1"},
@@ -137,7 +138,7 @@ func TestMcpportal_Dispatch(t *testing.T) {
 			"/calc_example:443/text": {
 				"get": {
 					XName:        "Square",
-					XFeatureType: "web",
+					XFeatureType: "function",
 					Description:  "Squares text, on a route hostname with an underscore.",
 				},
 			},
@@ -156,7 +157,7 @@ func TestMcpportal_Dispatch(t *testing.T) {
 			"/my$.xml:443/lookup": {
 				"get": {
 					XName:        "Lookup",
-					XFeatureType: "web",
+					XFeatureType: "function",
 					Description:  "Looks up, on a route hostname with a URL special character.",
 				},
 			},
@@ -165,6 +166,13 @@ func TestMcpportal_Dispatch(t *testing.T) {
 					XName:        "Square",
 					XFeatureType: "function",
 					Description:  "Other square.",
+				},
+			},
+			"/calc.example:443/page": {
+				"get": {
+					XName:        "Page",
+					XFeatureType: "web",
+					Description:  "Renders a page.",
 				},
 			},
 			"/calc.example:428/cube": {
@@ -373,9 +381,8 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.Equal(float64(rpcParseError), errObj["code"])
 	})
 
-	t.Run("tools_list_excludes_task_and_workflow_features", func(t *testing.T) {
-		// The connector's OpenAPI document includes tasks and workflows, so MCP must
-		// whitelist the function/web ops it exposes.
+	t.Run("tools_list_excludes_other_features", func(t *testing.T) {
+		// The connector's OpenAPI document includes web handlers, tasks and workflows
 		assert := testarossa.For(t)
 		resp, _, err := rpcCall(ctx, tester, map[string]any{
 			"jsonrpc": "2.0",
@@ -385,11 +392,10 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.NoError(err)
 		result := resp["result"].(map[string]any)
 		tools := result["tools"].([]any)
-		// The synthetic doc declares the `Cube` task and `Power` workflow alongside the functions and web handlers
 		for _, raw := range tools {
 			tool := raw.(map[string]any)
 			name := tool["name"].(string)
-			assert.False(strings.Contains(name, "Cube") || strings.Contains(name, "Power"), "unexpected tool exposed: %q", name)
+			assert.False(strings.Contains(name, "Page") || strings.Contains(name, "Cube") || strings.Contains(name, "Power"), "unexpected tool exposed: %q", name)
 		}
 	})
 }
@@ -654,5 +660,42 @@ func TestMcpportal_ErrorDetails(t *testing.T) {
 	for _, deployment := range []string{connector.LOCAL, connector.TESTING} {
 		assert.Equal("[500] SELECT secret", message(deployment, errors.New("SELECT secret")))
 		assert.Equal(invalid, message(deployment, errors.New("city is required", http.StatusBadRequest)))
+	}
+}
+
+type bytesOut struct {
+	HTTPResponseBody []byte `json:"-"`
+}
+
+// TestMcpportal_BytesReply checks the text of a tool that returns bytes.
+func TestMcpportal_BytesReply(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	toolSvc := connector.New("bytes.reply.test")
+	for name, body := range map[string]string{"Markdown": "# Title", "Image": "\x89PNG"} {
+		err := toolSvc.Subscribe(name, func(w http.ResponseWriter, r *http.Request) error {
+			return httpx.WriteOutputPayload(w, bytesOut{HTTPResponseBody: []byte(body)})
+		}, sub.At("POST", ":443/"+strings.ToLower(name)), sub.Function(struct{}{}, bytesOut{}))
+		assert.NoError(err)
+	}
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), openapiportal.NewService(), toolSvc, tester)
+	app.RunInTest(t)
+
+	for name, expected := range map[string]string{"Markdown": "# Title", "Image": "iVBORw=="} {
+		resp, _, err := rpcCall(t.Context(), tester, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name": utils.ToolName(name, "POST", "bytes.reply.test:443/"+strings.ToLower(name)),
+			},
+		})
+		if assert.NoError(err) {
+			content := resp["result"].(map[string]any)["content"].([]any)
+			assert.Equal(map[string]any{"type": "text", "text": expected}, content[0])
+		}
 	}
 }

@@ -251,8 +251,8 @@ func (svc *Service) toolErrorResult(err error) json.RawMessage {
 	return result
 }
 
-// executeTool invokes a Microbus endpoint over the bus with the given arguments and returns the JSON result.
-func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools []llmapi.Tool) (json.RawMessage, error) {
+// executeTool invokes a Microbus endpoint over the bus with the given arguments and returns the body of its reply.
+func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools []llmapi.Tool) ([]byte, error) {
 	// Find the tool definition to get the URL and method
 	var def llmapi.Tool
 	for _, t := range tools {

@@ -92,13 +92,16 @@ caller bundles, and keep trust-root microservices isolated from untrusted caller
 Functional endpoints use typed Go function signatures for their inputs and outputs. Three special argument names - `httpRequestBody`, `httpResponseBody` and `httpStatusCode` - provide direct control over HTTP request/response semantics from within a functional endpoint.
 
 - **`httpRequestBody`** - Input argument deserialized directly from the HTTP request body. Other inputs come from query/path arguments.
-- **`httpResponseBody`** - Output argument serialized as the sole HTTP response body. Other outputs are excluded.
+- **`httpResponseBody`** - Output argument serialized as the sole HTTP response body. Other outputs are excluded. A `[]byte` is sent as it is, such as an image or a file, with the content type detected from its bytes. Any other type, `string` included, is sent as JSON.
 - **`httpStatusCode`** - `int` output argument that sets the HTTP status code (defaults to `200`).
 
 Used together they expose a functional endpoint as a REST API - e.g. a `POST` create taking
 `httpRequestBody *Object` and returning `(key ObjectKey, httpStatusCode int, err error)` with
 `http.StatusCreated`, or a `GET` load returning `(httpResponseBody *Object, httpStatusCode int, err error)`
 with `http.StatusNotFound` when absent.
+
+A browser shows a `[]byte` that is detected as HTML as a page, scripts included. To return content that users supplied,
+use a web handler, which sets the `Content-Type` itself.
 
 ### Authentication and Authorization
 
@@ -567,7 +570,7 @@ func (svc *Service) LoadObject(ctx context.Context, category int, name string) (
 
 To let an LLM invoke endpoints from other microservices, pass a `[]string` of canonical endpoint URLs (one per `Def`, e.g. `calculatorapi.Arithmetic.URL()`) as the `toolURLs` argument of `llmapi.NewClient(svc).Chat(ctx, provider, model, items, toolURLs, options)`. Endpoints from multiple services can be combined. The LLM service fetches each host's OpenAPI document, finds the matching operation, and converts it into a callable tool. See the godoc on `llmapi.Client.Chat` for a full example.
 
-Only `FeatureFunction` and `FeatureWeb` endpoints can be `Chat` tools; a tool URL that names any other feature type, or an endpoint the caller's claims do not satisfy, fails the `Chat` call. A `FeatureWorkflow` endpoint can be a tool only of the `ChatLoop` workflow, which runs it as a dynamic subgraph: `Chat` is synchronous and rejects workflow tools with a `400`. The MCP portal likewise exposes only functions and web handlers. Each tool is named after its endpoint name and a hash of its method and URL (e.g. `Arithmetic_770e749299d7`), so same-named endpoints stay distinct; the endpoint's godoc is the tool's description.
+Only `FeatureFunction` and `FeatureWeb` endpoints can be `Chat` tools; a tool URL that names any other feature type, or an endpoint the caller's claims do not satisfy, fails the `Chat` call. A `FeatureWorkflow` endpoint can be a tool only of the `ChatLoop` workflow, which runs it as a dynamic subgraph: `Chat` is synchronous and rejects workflow tools with a `400`. The MCP portal exposes only functions. Each tool is named after its endpoint name and a hash of its method and URL (e.g. `Arithmetic_770e749299d7`), so same-named endpoints stay distinct; the endpoint's godoc is the tool's description.
 
 The `llm.core` service orchestrates the tool-calling loop. Do not `ForHost` the client to a provider (`claudellm`, `chatgptllm`, `geminillm`) directly - that bypasses the loop.
 

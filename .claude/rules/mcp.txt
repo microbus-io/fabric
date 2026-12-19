@@ -1,10 +1,10 @@
 # MCP Servers
 
-`mcp.core` serves the functions and web handlers of the application as tools to MCP clients, at `/mcp` of the HTTP
-ingress. It needs `openapi.core` in the main app too.
+`mcp.core` serves the functions of the application as tools to MCP clients, at `/mcp` of the HTTP ingress. It needs
+`openapi.core` in the main app too. Web handlers, tasks and workflows are not tools: add a function that does the work.
 
 A client sees, and can call, only the tools whose `requiredClaims` its token meets, on the port of its request, `:443`
-by default. An endpoint without `requiredClaims` is a tool for everyone. `/mcp` itself is open: a client without a token
+by default. A function without `requiredClaims` is a tool for everyone. `/mcp` itself is open: a client without a token
 gets the open tools there, not a `401`.
 
 ## An MCP Endpoint of Your Own
@@ -40,7 +40,7 @@ func (svc *Service) SupportMCP(w http.ResponseWriter, r *http.Request) (err erro
 
 ## Different Tools for Different Clients
 
-**By claims.** Set `requiredClaims` on the endpoints that are the tools. On the MCP endpoint, they decide only who gets
+**By claims.** Set `requiredClaims` on the functions that are the tools. On the MCP endpoint, they decide only who gets
 in. Use the claims that fit the application, such as:
 
 - `roles`, for what the user may do, e.g. `roles.support || roles.sales`.
@@ -51,7 +51,7 @@ in. Use the claims that fit the application, such as:
 
 **In your own MCP endpoint**, where the choice does not follow from the claims. Remove the other tools from the result
 of `tools/list`, and refuse a `tools/call` that names one of them. This is not access control, since the caller can
-still reach those endpoints at `/mcp` and directly through the ingress.
+still reach those functions at `/mcp` and directly through the ingress.
 
 ## Connecting a Client
 

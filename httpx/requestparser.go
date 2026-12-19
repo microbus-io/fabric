@@ -18,6 +18,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -151,13 +152,16 @@ func WriteInputPayload(method string, in any) (query url.Values, body any, err e
 }
 
 // ReadOutputPayload reads the HTTP response into the output payload.
-// It enables the HTTPResponseBody and HTTPStatusCode magic arguments.
+// It enables the HTTPResponseBody and HTTPStatusCode magic arguments. An HTTPResponseBody of type []byte is set to the
+// bytes of the body, and to nil if it is empty. Any other is read as JSON.
 func ReadOutputPayload(res *http.Response, out any) (err error) {
 	_decodeTarget := any(out)
+	var rawTarget *[]byte
 	v := reflect.ValueOf(out)
 	if v.Kind() == reflect.Ptr && v.Elem().Kind() == reflect.Struct {
 		if f := v.Elem().FieldByName("HTTPResponseBody"); f.IsValid() && f.CanAddr() {
 			_decodeTarget = f.Addr().Interface()
+			rawTarget, _ = _decodeTarget.(*[]byte)
 		}
 		if f := v.Elem().FieldByName("HTTPStatusCode"); f.IsValid() && f.CanSet() {
 			if !f.CanInt() {
@@ -166,7 +170,20 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 			f.SetInt(int64(res.StatusCode))
 		}
 	}
+	if rawTarget != nil {
+		*rawTarget = nil
+	}
 	if res.Body != nil && res.Body != http.NoBody {
+		if rawTarget != nil {
+			b, err := io.ReadAll(res.Body)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			if len(b) > 0 {
+				*rawTarget = b
+			}
+			return nil
+		}
 		err = json.NewDecoder(res.Body).Decode(_decodeTarget)
 		if err != nil {
 			return errors.Trace(err)
@@ -177,6 +194,7 @@ func ReadOutputPayload(res *http.Response, out any) (err error) {
 
 // WriteOutputPayload writes the output payload to the HTTP response as JSON.
 // It enables the HTTPStatusCode and HTTPResponseBody magic arguments. A zero status uses the default response status.
+// An HTTPResponseBody of type []byte is written as it is, with the content type detected from its bytes.
 func WriteOutputPayload(w http.ResponseWriter, out any) (err error) {
 	v := reflect.ValueOf(out)
 	if v.Kind() == reflect.Ptr {
@@ -194,9 +212,24 @@ func WriteOutputPayload(w http.ResponseWriter, out any) (err error) {
 			}
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
+	var rawBody *[]byte
+	if v.Kind() == reflect.Struct {
+		if f := v.FieldByName("HTTPResponseBody"); f.IsValid() && f.Type() == reflect.TypeFor[[]byte]() {
+			b := f.Bytes()
+			rawBody = &b
+		}
+	}
+	if rawBody == nil {
+		w.Header().Set("Content-Type", "application/json")
+	} else if len(*rawBody) > 0 {
+		w.Header().Set("Content-Type", detectContentType(*rawBody))
+	}
 	if statusCode != 0 {
 		w.WriteHeader(int(statusCode))
+	}
+	if rawBody != nil {
+		_, err = w.Write(*rawBody)
+		return errors.Trace(err)
 	}
 	encoder := json.NewEncoder(w)
 	if v.Kind() == reflect.Struct {

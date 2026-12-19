@@ -18,11 +18,11 @@ general:
   name: MCPPortal
   hostname: mcp.core
   description: |-
-    The MCP portal exposes the bus's tools to LLM clients via the Model Context Protocol.
+    The MCP portal exposes the functions on the bus as tools to LLM clients via the Model Context Protocol.
     Clients send JSON-RPC 2.0 envelopes to a single wire endpoint (POST //mcp:0); the service
     dispatches on the JSON-RPC method to handlers for server/discover, tools/list, and tools/call.
   package: github.com/microbus-io/fabric/coreservices/mcpportal
-  modifiedAt: "2026-12-19T00:30:25Z"
+  modifiedAt: "2026-12-19T02:10:16Z"
 
 webs:
   MCP:

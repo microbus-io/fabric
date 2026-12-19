@@ -237,7 +237,7 @@ func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []to
 		sort.Strings(methodKeys)
 		for _, method := range methodKeys {
 			op := methods[method]
-			if op == nil || op.XName == "" || !exposedFeatureType(op.XFeatureType) {
+			if op == nil || op.XName == "" || op.XFeatureType != openapi.FeatureFunction {
 				continue
 			}
 			// Path keys are `/host:port/route`
@@ -340,7 +340,7 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 	}
 	respBody, _ := io.ReadAll(res.Body)
 	return map[string]any{
-		"content": []map[string]any{{"type": "text", "text": string(respBody)}},
+		"content": []map[string]any{{"type": "text", "text": utils.ToolText(respBody)}},
 	}, nil
 }
 
@@ -359,16 +359,6 @@ func (svc *Service) fetchAggregate(r *http.Request) (*openapi.Document, error) {
 		return nil, errors.Trace(err)
 	}
 	return &doc, nil
-}
-
-// exposedFeatureType is the whitelist of x-feature-type values mcpportal turns into MCP tools: functions and
-// web handlers. Tasks and workflows are not exposed.
-func exposedFeatureType(t string) bool {
-	switch t {
-	case openapi.FeatureFunction, openapi.FeatureWeb:
-		return true
-	}
-	return false
 }
 
 // redactErrors reports whether the internal details of an error are kept from the client.

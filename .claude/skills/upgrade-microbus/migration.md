@@ -20,7 +20,8 @@ DEST   = v1.53.0
 The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/skills/python/<skill>` to
 `.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
 which this migration deletes (1). The project's own files may name the old paths (2). The generated client of the MCP
-portal takes the HTTP method (3).
+portal takes the HTTP method (3). A function that returns `[]byte` as its `httpResponseBody` replies with the bytes
+themselves (4).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -53,11 +54,36 @@ grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'mcpportal
 
 At each call of `MCP(ctx, relativeURL, body)`, pass the method: `MCP(ctx, "POST", relativeURL, body)`.
 
-### 4. Tell the User
+### 4. Check the Callers of Functions That Return Bytes (Grep-Guided)
+
+A function whose `httpResponseBody` is a `[]byte` now replies with the bytes themselves, and a content type detected from
+them, such as `image/png`, where it replied with a JSON string in base64. Find them:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'HTTPResponseBody\s+\[\](byte|uint8)' .
+```
+
+A field whose type is an alias of `[]byte`, declared as `type Name = []byte`, counts too. A defined type, as in
+`type Name []byte`, does not.
+
+The generated clients read the new reply. Any other caller, such as a web page, an outside client or a call with
+`svc.Request`, must read the body as it is rather than decode JSON: fix those in the project, and tell the user about
+the endpoints that outside clients call. If one must keep its JSON reply, change the type of its `HTTPResponseBody` to
+`string`, and encode the bytes with `base64.StdEncoding`. Tell the user to deploy these microservices together with the
+ones that call them, since a generated client of an older release cannot read the new reply.
+
+**Check each of them for content that users supply**, such as an uploaded file. Bytes that look like HTML are now sent as
+`text/html`, and a browser that opens the endpoint runs the scripts in them, with the cookies of the application's site.
+If browsers can reach such an endpoint, show it to the user, and offer to replace it with a web handler that sets a
+`Content-Type` of its own and `Content-Disposition: attachment`, or to keep the JSON reply as above.
+
+### 5. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
 them. The framework's skills carry `author: microbus.io` in the `metadata` of their `SKILL.md`, and every later upgrade
 deletes and replaces the skills that do, so a skill the project copies from one of them must drop that line.
 
-The MCP portal now supports revision `2026-07-28` of MCP beside the older ones, with nothing to configure.
+The MCP portal now supports revision `2026-07-28` of MCP beside the older ones, with nothing to configure. It lists only
+functions as tools, where it listed web handlers too. Ask whether MCP clients use a web handler of the project as a tool:
+if one is to stay a tool, add a function that does its work.

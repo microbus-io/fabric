@@ -30,6 +30,23 @@ import (
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
+// detectContentType returns the content type of the bytes, which is application/json for a JSON object or array.
+func detectContentType(b []byte) string {
+	if len(b) >= 2 && b[0] == '{' && b[len(b)-1] == '}' {
+		err := json.Unmarshal(b, &map[string]any{})
+		if err == nil {
+			return "application/json"
+		}
+	}
+	if len(b) >= 2 && b[0] == '[' && b[len(b)-1] == ']' {
+		err := json.Unmarshal(b, &[]any{})
+		if err == nil {
+			return "application/json"
+		}
+	}
+	return http.DetectContentType(b)
+}
+
 // SetRequestBody sets the body of the request.
 // A nil body, including a nil pointer, and [http.NoBody] set no body, and remove what describes an earlier one, other
 // than the Content-Type header.
@@ -69,23 +86,7 @@ func SetRequestBody(r *http.Request, body any) error {
 			return SetRequestBody(r, nil) // No content type for an empty body
 		}
 		if !hasContentType {
-			detected := ""
-			if len(v) >= 2 && v[0] == '{' && v[len(v)-1] == '}' {
-				err := json.Unmarshal(v, &map[string]any{})
-				if err == nil {
-					detected = "application/json"
-				}
-			}
-			if len(v) >= 2 && v[0] == '[' && v[len(v)-1] == ']' {
-				err := json.Unmarshal(v, &[]any{})
-				if err == nil {
-					detected = "application/json"
-				}
-			}
-			if detected == "" {
-				detected = http.DetectContentType(v)
-			}
-			r.Header.Set("Content-Type", detected)
+			r.Header.Set("Content-Type", detectContentType(v))
 		}
 		setBufferedBody(r, v)
 	case url.Values:

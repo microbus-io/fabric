@@ -37,9 +37,15 @@ through others, goes under the `$defs` of the tool's own schema instead, once. D
 where one repeats: that leaves a dead reference, and writes a group of types that refer to each other out once for each
 order in which they can be reached, which came to 39 MB for 9 types.
 
-### Functions and web handlers only
+### Functions only
 
-`tools/list` exposes only function and web operations. Tasks are not independent call units, and workflows are
+`tools/list` exposes only functions. A web handler has no typed input, so its tool could not tell a model which
+arguments to pass, and most return pages for people. Leaving them out also keeps MCP endpoints off the list, which are
+web handlers: the portal's own, and those that applications put in front of it. Do not mark endpoints one by one as
+hidden instead, which every application would have to remember for each of its own. `Chat` of `llm.core` does accept a
+web handler as a tool, since its caller names each tool.
+
+Tasks are not independent call units, and workflows are
 asynchronous: a flow can run for longer than any request budget, or park on an interrupt waiting for a human. An MCP
 `tools/call` is a synchronous request/response that the agent waits on within its turn, so running a workflow behind
 it would silently turn an asynchronous unit into a synchronous one, bounded by the ingress time budget and leaving a
@@ -72,6 +78,11 @@ In LAB and PROD, `utils.ToolError` keeps the message of a 4xx, which tells the m
 of any other error with the standard text of its status, as the HTTP ingress does for its clients. The portal has to do
 so itself: the ingress cannot tell an error inside a reply with a `200`. The JSON-RPC errors follow the same rule, and
 the portal logs what they leave out. In LOCAL and TESTING the message is whole.
+
+### A reply that is not text is base64
+
+A function that returns `[]byte` replies with the bytes themselves, such as an image, which a JSON string cannot hold.
+`utils.ToolText` encodes a reply that is not text, for the portal and `llm.core` alike.
 
 ### `isError` only when `Request` returned an error
 

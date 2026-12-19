@@ -37,7 +37,7 @@ The `invopop/jsonschema` reflector sets `$id` from the Go package path on every 
 The same magic field names that `httpx` recognizes for runtime body routing are also recognized here, but they shape *schema generation*:
 
 - **`HTTPRequestBody`** on the input type causes the request body schema to be reflected from *that field's type alone*. Other fields of the input struct become query or path parameters. The body magic is gated on `methodHasBody(method)` - for `GET`/`DELETE`/etc. the field is silently ignored and no `requestBody` is emitted, but the "other fields become query params" effect still applies (because all input fields are query/path params for body-less methods anyway).
-- **`HTTPResponseBody`** on the output type causes the response body schema to be reflected from that field's type alone, preempting all other return values.
+- **`HTTPResponseBody`** on the output type causes the response body schema to be reflected from that field's type alone, preempting all other return values. One of type `[]byte` has no schema: the body is the bytes themselves, of any media type (`*/*`).
 
 Renaming these fields silently changes the schema shape. Same caveat as in `httpx/CLAUDE.md`.
 
