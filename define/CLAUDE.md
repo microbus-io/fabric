@@ -40,13 +40,16 @@ a flat literal. `URL()` is therefore a one-line method on each of the five routa
 ### Host and URL()
 
 Every routable literal sets `Host: Hostname` (the api package's own `Hostname` const). `URL()` joins `Host`
-and `Route` and is what callers use to name an endpoint for LLM tools and graph/task references (e.g.
-`calculatorapi.Arithmetic.URL()`). The per-literal `Host: Hostname` repetition is the cost of keeping `URL()`
+and `Route` and is what callers use to name an endpoint in graph and task references (e.g.
+`creditflowapi.CreditApproval.URL()`). The per-literal `Host: Hostname` repetition is the cost of keeping `URL()`
 on the shared types without a runtime hostname registry; the skills' templates write it.
 
 `joinHostAndPath` is a verbatim copy of `httpx.JoinHostAndPath` so that `define` depends only on the standard
 library, never on a framework package. `define_test.go` pins the copy to `httpx.JoinHostAndPath` to catch
 drift.
+
+`MethodURL()` adds the method, which tells apart the endpoints of a REST API that share a URL. It returns what the
+definition declares, so `ANY` stays `ANY`: which one method to use in its place is for the code that uses the endpoint.
 
 ### InboundEvent references the source's OutboundEvent
 

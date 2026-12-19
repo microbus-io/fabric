@@ -231,7 +231,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 }
 
 /*
-Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. claude-opus-latest), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. An error comes without the items of the turns before it, so a retry starts the conversation over and runs its tools again; llmapi.RetryAfter tells whether the error is a rate limit and how long to wait. Run the ChatLoop workflow for a conversation that must survive a failure.
+Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. claude-opus-latest), or a concrete model name; empty means default. Each toolURL names a Microbus Function endpoint exposed to the LLM by its method and URL, e.g. GET https://my.service/path, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. Chat fetches each host's OpenAPI document and resolves the endpoint to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. An error comes without the items of the turns before it, so a retry starts the conversation over and runs its tools again; llmapi.RetryAfter tells whether the error is a rate limit and how long to wait. Run the ChatLoop workflow for a conversation that must survive a failure.
 */
 func (svc *Service) Chat(ctx context.Context, provider string, model string, items []llmapi.Item, toolURLs []string, options *llmapi.ChatOptions) (itemsOut []llmapi.Item, usage llmapi.Usage, resolvedProvider string, err error) { // MARKER: Chat
 	// Resolve the provider once, up front, so the whole conversation runs against one provider. An empty or "any"
@@ -579,7 +579,7 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 }
 
 /*
-ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
+ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.
 */
 func (svc *Service) ChatLoop(ctx context.Context) (graph *workflow.Graph, err error) { // MARKER: ChatLoop
 	graph = workflow.NewGraph("ChatLoop")

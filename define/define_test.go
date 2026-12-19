@@ -49,3 +49,19 @@ func TestURL_MatchesHttpx(t *testing.T) {
 		}
 	}
 }
+
+func TestDefine_MethodURL(t *testing.T) {
+	t.Parallel()
+	const host = "my.service"
+	for expected, got := range map[string]string{
+		"GET https://my.service/path/{id}":  Function{Host: host, Method: "GET", Route: "/path/{id}"}.MethodURL(),
+		"ANY https://my.service:444/path":   Web{Host: host, Method: "ANY", Route: ":444/path"}.MethodURL(),
+		"POST https://my.service:428/path":  Task{Host: host, Method: "post", Route: ":428/path"}.MethodURL(),
+		"ANY https://my.service:428/path":   Workflow{Host: host, Route: ":428/path"}.MethodURL(),
+		"POST https://my.service:417/on-it": OutboundEvent{Host: host, Method: "POST", Route: ":417/on-it"}.MethodURL(),
+	} {
+		if got != expected {
+			t.Errorf("MethodURL()=%q, expected %q", got, expected)
+		}
+	}
+}

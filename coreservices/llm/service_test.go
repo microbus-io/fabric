@@ -246,7 +246,7 @@ func TestLLM_ChatLive(t *testing.T) {
 	t.Run("with_tools", func(t *testing.T) {
 		assert := testarossa.For(t)
 		items := []llmapi.Item{llmapi.NewMessage("user", "What is 6 times 7? Use the calculator tool.").AsItem()}
-		tools := []string{calculatorapi.Arithmetic.URL()}
+		tools := []string{calculatorapi.Arithmetic.MethodURL()}
 		result, _, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
 		if assert.NoError(err) {
 			t.Log("Response:", result)
@@ -311,7 +311,7 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 		defer providerMock.MockTurn(nil)
 
 		items := []llmapi.Item{llmapi.NewMessage("user", "What is 3 + 5?").AsItem()}
-		tools := []string{calculatorapi.Arithmetic.URL()}
+		tools := []string{calculatorapi.Arithmetic.MethodURL()}
 		result, usage, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
 		if assert.NoError(err) {
 			assert.Expect(len(result) >= 2, true)
@@ -334,7 +334,7 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 		defer providerMock.MockTurn(nil)
 
 		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
-		tools := []string{calculatorapi.Distance.URL()}
+		tools := []string{calculatorapi.Distance.MethodURL()}
 		_, _, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
 		if assert.NoError(err) {
 			// The fields of the points are spelled out, since the provider does not have the OpenAPI document
@@ -362,7 +362,7 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 		defer providerMock.MockTurn(nil)
 
 		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
-		tools := []string{calculatorapi.Arithmetic.URL(), llmapi.ChatLoop.URL()}
+		tools := []string{calculatorapi.Arithmetic.MethodURL(), llmapi.ChatLoop.MethodURL()}
 		_, _, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
 		if assert.Error(err) {
 			assert.Expect(
@@ -403,7 +403,7 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 		defer providerMock.MockTurn(nil)
 
 		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
-		tools := []string{llmapi.InitChat.URL()}
+		tools := []string{llmapi.InitChat.MethodURL()}
 		_, _, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
 		if assert.Error(err) {
 			assert.Expect(
@@ -424,7 +424,7 @@ func TestLLM_ChatWithMockedProvider(t *testing.T) {
 		defer providerMock.MockTurn(nil)
 
 		items := []llmapi.Item{llmapi.NewMessage("user", "Hello").AsItem()}
-		tools := []string{calculatorapi.Arithmetic.URL() + "?op=%2B"}
+		tools := []string{calculatorapi.Arithmetic.MethodURL() + "?op=%2B"}
 		_, _, _, err := client.Chat(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, tools, nil)
 		if assert.Error(err) {
 			assert.Expect(
@@ -496,7 +496,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 
 		// ChatLoop's InitChat resolves URLs to tool schemas via the host's OpenAPI document,
 		// so we pass the calculator's canonical URL and let InitChat fetch the schema.
-		toolURLs := []string{calculatorapi.Arithmetic.URL()}
+		toolURLs := []string{calculatorapi.Arithmetic.MethodURL()}
 		items := []llmapi.Item{llmapi.NewMessage("user", "What is 3 + 5?").AsItem()}
 		out, usage, status, err := exec.ChatLoop(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, toolURLs, nil)
 		assert.Expect(
@@ -558,7 +558,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 			Provider: claudellmapi.Hostname,
 			Model:    "claude-haiku-4-5",
 			Items:    []llmapi.Item{llmapi.NewMessage("user", "go").AsItem()},
-			ToolURLs: []string{calculatorapi.Arithmetic.URL()},
+			ToolURLs: []string{calculatorapi.Arithmetic.MethodURL()},
 		}, nil)
 		assert.NoError(err)
 		conversation := func(flowKey string) []string {
@@ -604,7 +604,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 		})
 		defer providerMock.MockTurn(nil)
 
-		toolURLs := []string{calculatorapi.Arithmetic.URL()}
+		toolURLs := []string{calculatorapi.Arithmetic.MethodURL()}
 		items := []llmapi.Item{llmapi.NewMessage("user", "Keep calling tools").AsItem()}
 		opts := &llmapi.ChatOptions{MaxToolRounds: 1}
 		out, _, status, err := exec.ChatLoop(ctx, claudellmapi.Hostname, "claude-haiku-4-5", items, toolURLs, opts)
@@ -1278,7 +1278,7 @@ func TestLLM_ToolLoop(t *testing.T) {
 			app.RunInTest(t)
 
 			prompt := []llmapi.Item{llmapi.NewMessage("user", "What is 3 + 5?").AsItem()}
-			toolURLs := []string{calculatorapi.Arithmetic.URL()}
+			toolURLs := []string{calculatorapi.Arithmetic.MethodURL()}
 			options := &llmapi.ChatOptions{MaxToolRounds: tc.maxRounds}
 			check := func(items []llmapi.Item, failure string) {
 				assert.Equal(len(tc.turns), taken)
@@ -1380,7 +1380,7 @@ func TestLLM_WorkflowToolFailure(t *testing.T) {
 			Provider: claudellmapi.Hostname,
 			Model:    "parent",
 			Items:    []llmapi.Item{llmapi.NewMessage("user", "go").AsItem()},
-			ToolURLs: []string{llmapi.ChatLoop.URL()},
+			ToolURLs: []string{llmapi.ChatLoop.MethodURL()},
 		}, nil)
 		assert.Must(assert.NoError(err))
 		return flowKey
@@ -1486,6 +1486,56 @@ func TestLLM_ToolArguments(t *testing.T) {
 		assert.Equal(tc.received, received, tc.arguments)
 		if tc.received == nil {
 			assert.Equal(`{"error":"tool arguments are not a JSON object"}`, string(result))
+		}
+	}
+}
+
+// TestLLM_ToolMethod checks that a tool is the endpoint of the one method that its URL comes with.
+func TestLLM_ToolMethod(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	type in struct {
+		X int `json:"x"`
+	}
+	noop := func(w http.ResponseWriter, r *http.Request) error { return nil }
+	records := connector.New("tool.method.test")
+	for _, err := range []error{
+		records.Subscribe("Load", noop, sub.At("GET", "/records"), sub.Function(in{}, in{})),
+		records.Subscribe("Delete", noop, sub.At("DELETE", "/records"), sub.Function(in{}, in{})),
+		records.Subscribe("Search", noop, sub.At("ANY", "/search"), sub.Function(in{}, in{})),
+		records.Subscribe("Page", noop, sub.At("GET", "/page"), sub.Web()),
+	} {
+		assert.NoError(err)
+	}
+	svc := NewService()
+	app := application.New()
+	app.Add(svc, records)
+	app.RunInTest(t)
+
+	const host = "https://tool.method.test"
+	tools, err := svc.fetchTools(t.Context(), []string{
+		"GET " + host + "/records",
+		host + "/search",
+		"ANY " + host + "/search",
+		"post " + host + ":443/search",
+	})
+	if assert.NoError(err) && assert.Len(tools, 2) {
+		assert.Equal(utils.ToolName("Load", "GET", "tool.method.test:443/records"), tools[0].Name)
+		assert.Equal("GET", tools[0].Method)
+		assert.Equal(host+"/records", tools[0].URL)
+		assert.Equal(utils.ToolName("Search", "POST", "tool.method.test:443/search"), tools[1].Name)
+	}
+	for toolURL, message := range map[string]string{
+		host + "/records":          "tool takes DELETE, GET and not POST",
+		"PUT " + host + "/records": "tool takes DELETE, GET and not PUT",
+		"GET " + host + "/page":    "unsupported feature type",
+		"GET " + host + "/nothing": "no openapi entry",
+	} {
+		_, err = svc.fetchTools(t.Context(), []string{toolURL})
+		if assert.Error(err, toolURL) {
+			assert.Contains(err, message)
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 		}
 	}
 }

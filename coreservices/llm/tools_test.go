@@ -117,3 +117,17 @@ func TestCanonicalizeToolURL_Errors(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitToolMethod(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	for raw, expected := range map[string][2]string{
+		"GET https://my.service/path": {"GET", "https://my.service/path"},
+		" delete  my.service/{id} ":   {"DELETE", "my.service/{id}"},
+		"ANY https://my.service/path": {"POST", "https://my.service/path"},
+		"https://my.service/path":     {"POST", "https://my.service/path"},
+	} {
+		method, toolURL := splitToolMethod(raw)
+		assert.Equal(expected, [2]string{method, toolURL}, raw)
+	}
+}

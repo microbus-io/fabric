@@ -246,8 +246,8 @@ Set blockCard to true and a high risk only when the account is deeply overdrawn 
 		llmapi.NewMessage("user", query).AsItem(),
 	}
 	tools := []string{
-		banksupportapi.Balance.URL(),
-		banksupportapi.Transactions.URL(),
+		banksupportapi.Balance.MethodURL(),
+		banksupportapi.Transactions.MethodURL(),
 	}
 	result, _, yield, err := llmapi.NewSubgraph(flow).ChatLoop(ctx, llmapi.ProviderAny, llmapi.ModelDefault, items, tools, nil)
 	if yield {

@@ -42,8 +42,8 @@ order in which they can be reached, which came to 39 MB for 9 types.
 `tools/list` exposes only functions. A web handler has no typed input, so its tool could not tell a model which
 arguments to pass, and most return pages for people. Leaving them out also keeps MCP endpoints off the list, which are
 web handlers: the portal's own, and those that applications put in front of it. Do not mark endpoints one by one as
-hidden instead, which every application would have to remember for each of its own. `Chat` of `llm.core` does accept a
-web handler as a tool, since its caller names each tool.
+hidden instead, which every application would have to remember for each of its own. `llm.core`
+refuses a web handler as a tool for the same reason.
 
 Tasks are not independent call units, and workflows are
 asynchronous: a flow can run for longer than any request budget, or park on an interrupt waiting for a human. An MCP

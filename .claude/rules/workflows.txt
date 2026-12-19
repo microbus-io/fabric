@@ -380,7 +380,7 @@ adopts the conversation result on re-entry. The five input arguments are the `Ch
   from the provider's `*api` constants. Typed constants make a typo a compile error.
 - `items []llmapi.Item` - the initial conversation (system prompt + user turn + any prior history the workflow
   is replaying), built with `llmapi.NewMessage(role, content).AsItem()`.
-- `toolURLs []string` - canonical Microbus endpoint URLs the LLM may call (see "Exposing Tools" below). Empty or
+- `toolURLs []string` - Microbus endpoints the LLM may call, each its method and URL (see "Exposing Tools" below). Empty or
   nil disables tool calling. `InitChat` resolves each URL to a tool schema by fetching its host's OpenAPI
   document at the start of the conversation.
 - `options *llmapi.ChatOptions` - optional `MaxTokens`, `Temperature`, `MaxToolRounds`. `nil` accepts defaults.
@@ -394,8 +394,8 @@ func (svc *Service) RunChat(ctx context.Context, flow *workflow.Flow, userQuesti
         llmapi.NewMessage("user", userQuestion).AsItem(),
     }
     toolURLs := []string{
-        // canonical endpoint URLs the LLM is allowed to call - see "Exposing Tools" below.
-        // e.g. calculatorapi.Arithmetic.URL(),
+        // endpoints the LLM is allowed to call - see "Exposing Tools" below.
+        // e.g. calculatorapi.Arithmetic.MethodURL(),
     }
     items, usage, yield, err := llmapi.NewSubgraph(flow).ChatLoop(ctx, llmapi.ProviderAny, llmapi.ModelDefault, prompt, toolURLs, nil)
     if err != nil {
@@ -439,8 +439,9 @@ to drop the verbose conversation history from downstream state and shrink the au
 
 ### Exposing Tools
 
-Each entry in `toolURLs` is the canonical URL of a Microbus endpoint the LLM is allowed to call
-mid-conversation, taken from the endpoint's `Def` (e.g. `calculatorapi.Arithmetic.URL()`). Typed
+Each entry in `toolURLs` is the method and URL of a Microbus endpoint the LLM is allowed to call
+mid-conversation, taken from the endpoint's `Def` (e.g. `calculatorapi.Arithmetic.MethodURL()`). A URL without a method
+stands for `POST`, so `URL()` fails `InitChat` for an endpoint that takes another, as a workflow often does. Typed
 constants from each microservice's `*api` package make a typo a compile error and let the prepare
 task concatenate URLs across multiple `*api` packages without collision. `InitChat` resolves each
 URL to a tool schema by fetching its host's OpenAPI document, so the prepare task only chooses
@@ -460,8 +461,8 @@ Choose the endpoint type by what the tool needs to do:
   for any other subgraph. Reach for this when "the tool sometimes fails and the LLM shouldn't see
   the failure" or "the tool itself orchestrates multiple steps."
 
-Only `FeatureFunction`, `FeatureWeb`, and `FeatureWorkflow` endpoints can be exposed as tools.
-A URL pointing at a task or an outbound event fails `InitChat`, and with it the flow.
+Only `FeatureFunction` and `FeatureWorkflow` endpoints can be exposed as tools. A web handler, a
+task or an outbound event fails `InitChat`, and with it the flow.
 
 Authorization for tool calls piggybacks on the calling actor: `InitChat` runs with the workflow's
 actor context, so the host's OpenAPI handler omits operations the actor cannot satisfy. A tool

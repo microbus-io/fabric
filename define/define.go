@@ -64,6 +64,10 @@ type Function struct {
 // URL is the full URL of the endpoint, joined with its Host.
 func (f Function) URL() string { return joinHostAndPath(f.Host, f.Route) }
 
+// MethodURL is the method of the endpoint followed by its full URL, e.g. "GET https://my.service/path". The method is
+// the one that the endpoint is declared with, ANY included.
+func (f Function) MethodURL() string { return joinMethodAndURL(f.Method, f.URL()) }
+
 // Web is a raw http.ResponseWriter / *http.Request handler endpoint. It carries no In/Out.
 type Web struct {
 	Name           string   // the name of the var that declares the feature, e.g. "MyFeature"
@@ -79,6 +83,10 @@ type Web struct {
 
 // URL is the full URL of the endpoint, joined with its Host.
 func (w Web) URL() string { return joinHostAndPath(w.Host, w.Route) }
+
+// MethodURL is the method of the endpoint followed by its full URL, e.g. "GET https://my.service/path". The method is
+// the one that the endpoint is declared with, ANY included.
+func (w Web) MethodURL() string { return joinMethodAndURL(w.Method, w.URL()) }
 
 // Task is a workflow task endpoint, invoked with a *workflow.Flow carrier.
 type Task struct {
@@ -98,6 +106,10 @@ type Task struct {
 // URL is the full URL of the endpoint, joined with its Host.
 func (t Task) URL() string { return joinHostAndPath(t.Host, t.Route) }
 
+// MethodURL is the method of the endpoint followed by its full URL, e.g. "GET https://my.service/path". The method is
+// the one that the endpoint is declared with, ANY included.
+func (t Task) MethodURL() string { return joinMethodAndURL(t.Method, t.URL()) }
+
 // Workflow is a workflow graph endpoint.
 type Workflow struct {
 	Name           string   // the name of the var that declares the feature, e.g. "MyFeature"
@@ -116,6 +128,10 @@ type Workflow struct {
 // URL is the full URL of the endpoint, joined with its Host.
 func (g Workflow) URL() string { return joinHostAndPath(g.Host, g.Route) }
 
+// MethodURL is the method of the endpoint followed by its full URL, e.g. "GET https://my.service/path". The method is
+// the one that the endpoint is declared with, ANY included.
+func (g Workflow) MethodURL() string { return joinMethodAndURL(g.Method, g.URL()) }
+
 // OutboundEvent is an event this microservice fires for subscribers to consume. Each sink sets its own required
 // claims, time budget and load balancing on its InboundEvent.
 type OutboundEvent struct {
@@ -129,6 +145,10 @@ type OutboundEvent struct {
 
 // URL is the full URL of the endpoint, joined with its Host.
 func (e OutboundEvent) URL() string { return joinHostAndPath(e.Host, e.Route) }
+
+// MethodURL is the method of the endpoint followed by its full URL, e.g. "GET https://my.service/path". The method is
+// the one that the endpoint is declared with, ANY included.
+func (e OutboundEvent) MethodURL() string { return joinMethodAndURL(e.Method, e.URL()) }
 
 // InboundEvent subscribes this microservice to an event fired by another. Source references the
 // source microservice's OutboundEvent var, so a removed or renamed event is a compile error here.
@@ -168,6 +188,14 @@ type Metric struct {
 type Ticker struct {
 	Name     string // the name of the var that declares the feature, e.g. "MyFeature"
 	Interval string // duration between iterations, e.g. "30s"
+}
+
+// joinMethodAndURL joins the method of an endpoint, which is ANY if it is empty, and its URL.
+func joinMethodAndURL(method string, url string) string {
+	if method == "" {
+		method = "ANY"
+	}
+	return strings.ToUpper(method) + " " + url
 }
 
 // joinHostAndPath mirrors httpx.JoinHostAndPath.

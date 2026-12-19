@@ -167,8 +167,8 @@ func TestWeather_AskAgent(t *testing.T) { // MARKER: AskAgent
 			status, workflow.StatusCompleted,
 			answer, "It is sunny and 21C in London.",
 		)
-		assert.True(slices.Contains(offeredTools, weatherapi.LatLng.URL()))
-		assert.True(slices.Contains(offeredTools, weatherapi.Forecast.URL()))
+		assert.True(slices.Contains(offeredTools, weatherapi.LatLng.MethodURL()))
+		assert.True(slices.Contains(offeredTools, weatherapi.Forecast.MethodURL()))
 	})
 }
 

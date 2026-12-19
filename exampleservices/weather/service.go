@@ -121,8 +121,8 @@ func weatherAgentPrompt(question string) (items []llmapi.Item, tools []string) {
 		llmapi.NewMessage("user", question).AsItem(),
 	}
 	tools = []string{
-		weatherapi.LatLng.URL(),
-		weatherapi.Forecast.URL(),
+		weatherapi.LatLng.MethodURL(),
+		weatherapi.Forecast.MethodURL(),
 	}
 	return items, tools
 }

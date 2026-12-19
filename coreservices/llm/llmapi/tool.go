@@ -27,7 +27,7 @@ type Tool struct {
 	InputSchema json.RawMessage `json:"inputSchema,omitzero" jsonschema_description:"InputSchema is the JSON Schema for the tool's input parameters"`
 	URL         string          `json:"url,omitzero" jsonschema_description:"URL is the Microbus endpoint URL invoked when the LLM calls this tool"`
 	Method      string          `json:"method,omitzero" jsonschema_description:"Method is the HTTP method used to invoke the endpoint"`
-	Type        string          `json:"type,omitzero" jsonschema_description:"Type is the endpoint kind (function/web/workflow). Workflow tools are dispatched as dynamic subgraphs"`
+	Type        string          `json:"type,omitzero" jsonschema_description:"Type is the endpoint kind (function/workflow). Workflow tools are dispatched as dynamic subgraphs"`
 }
 
 // ToolCall represents an LLM's request to invoke a tool. It is the tool_call variant of an Item; its

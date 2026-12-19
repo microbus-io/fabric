@@ -38,16 +38,17 @@ import (
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 )
 
-// fetchTools resolves a list of Microbus endpoint URLs into the LLM tool definitions consumed
-// by the chat loop. URLs are grouped by host:port; each distinct host's OpenAPI document is
-// fetched once via the control microservice and scanned for the operation matching each URL.
+// fetchTools resolves a list of Microbus endpoints, each a URL that its method may precede, into the LLM tool
+// definitions consumed by the chat loop. URLs are grouped by host:port; each distinct host's OpenAPI document is
+// fetched once via the control microservice and scanned for the operation matching each method and URL.
 func (svc *Service) fetchTools(ctx context.Context, toolURLs []string) ([]llmapi.Tool, error) {
 	if len(toolURLs) == 0 {
 		return nil, nil
 	}
 
 	type urlInfo struct {
-		raw      string
+		method   string
+		url      string
 		hostPort string
 		docKey   string
 	}
@@ -55,11 +56,12 @@ func (svc *Service) fetchTools(ctx context.Context, toolURLs []string) ([]llmapi
 	hostOrder := make([]string, 0)
 	seenHost := map[string]bool{}
 	for _, raw := range toolURLs {
-		hostPort, docKey, err := canonicalizeToolURL(raw)
+		method, toolURL := splitToolMethod(raw)
+		hostPort, docKey, err := canonicalizeToolURL(toolURL)
 		if err != nil {
 			return nil, errors.Trace(err, "url", raw)
 		}
-		infos = append(infos, urlInfo{raw: raw, hostPort: hostPort, docKey: docKey})
+		infos = append(infos, urlInfo{method: method, url: toolURL, hostPort: hostPort, docKey: docKey})
 		if !seenHost[hostPort] {
 			seenHost[hostPort] = true
 			hostOrder = append(hostOrder, hostPort)
@@ -90,26 +92,31 @@ func (svc *Service) fetchTools(ctx context.Context, toolURLs []string) ([]llmapi
 	names := utils.ToolNames{}
 	for _, info := range infos {
 		doc := docs[info.hostPort]
-		ops, ok := doc.Paths[info.docKey]
-		if !ok {
-			return nil, errors.New("no openapi entry for tool URL", "url", info.raw, http.StatusBadRequest)
+		ops := doc.Paths[info.docKey]
+		if len(ops) == 0 {
+			return nil, errors.New("no openapi entry for tool URL", "url", info.url, http.StatusBadRequest)
 		}
-		// Sorted, so that the tools of a path with several methods come in the same order every time
-		for _, method := range slices.Sorted(maps.Keys(ops)) {
-			tool, err := operationToTool(info.raw, method, ops[method], doc)
-			if err != nil {
-				return nil, errors.Trace(err, "url", info.raw)
-			}
-			canonicalURL := strings.TrimPrefix(info.docKey, "/")
-			tool.Name = utils.ToolName(tool.Name, tool.Method, canonicalURL)
-			// A URL listed twice names the same operation, so it is included once
-			added, err := names.Claim(tool.Name, tool.Method, canonicalURL)
-			if err != nil {
-				return nil, errors.Trace(err, "url", info.raw)
-			}
-			if added {
-				tools = append(tools, tool)
-			}
+		op := ops[strings.ToLower(info.method)]
+		if op == nil {
+			methods := strings.ToUpper(strings.Join(slices.Sorted(maps.Keys(ops)), ", "))
+			return nil, errors.New("tool takes %s and not %s, use its MethodURL", methods, info.method,
+				"url", info.url,
+				http.StatusBadRequest,
+			)
+		}
+		tool, err := operationToTool(info.url, info.method, op, doc)
+		if err != nil {
+			return nil, errors.Trace(err, "url", info.url)
+		}
+		canonicalURL := strings.TrimPrefix(info.docKey, "/")
+		tool.Name = utils.ToolName(tool.Name, tool.Method, canonicalURL)
+		// An endpoint listed twice is included once
+		added, err := names.Claim(tool.Name, tool.Method, canonicalURL)
+		if err != nil {
+			return nil, errors.Trace(err, "url", info.url)
+		}
+		if added {
+			tools = append(tools, tool)
 		}
 	}
 	return tools, nil
@@ -133,6 +140,20 @@ func (svc *Service) fetchOpenAPIDoc(ctx context.Context, hostPort string) (*open
 		return nil, errors.New("empty openapi document")
 	}
 	return doc, nil
+}
+
+// splitToolMethod splits the method that may precede a tool URL from it. No method is the same as ANY, for which the
+// OpenAPI document lists a function or a workflow as POST.
+func splitToolMethod(raw string) (method string, toolURL string) {
+	method, toolURL, ok := strings.Cut(strings.TrimSpace(raw), " ")
+	if !ok {
+		method, toolURL = "ANY", method
+	}
+	method = strings.ToUpper(method)
+	if method == "ANY" {
+		method = "POST"
+	}
+	return method, strings.TrimSpace(toolURL)
 }
 
 // canonicalizeToolURL parses a tool URL and returns the host:port (port defaulting to 443) and
@@ -191,7 +212,7 @@ func canonicalizePathArgs(path string) string {
 // operationToTool converts an OpenAPI operation into an LLM-callable tool.
 func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi.Document) (llmapi.Tool, error) {
 	switch op.XFeatureType {
-	case openapi.FeatureFunction, openapi.FeatureWeb, openapi.FeatureWorkflow:
+	case openapi.FeatureFunction, openapi.FeatureWorkflow:
 	default:
 		return llmapi.Tool{}, errors.New("unsupported feature type", "type", op.XFeatureType, http.StatusBadRequest)
 	}

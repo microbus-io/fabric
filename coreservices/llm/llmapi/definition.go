@@ -33,7 +33,7 @@ const Hostname = "llm.core"
 const Name = "LLM"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 27
+const Version = 28
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The LLM microservice bridges LLM tool-calling protocols with Microbus endpoint invocations.`
@@ -79,7 +79,7 @@ var LLMTokens = define.Metric{ // MARKER: LLMTokens
 	OTelName: "microbus_llm_tokens",
 }
 
-// ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/web/workflow), and the outcome (ok/error)
+// ToolCalls counts tool invocations from the chat loop, labeled by the tool's URL, its feature type (function/workflow), and the outcome (ok/error)
 var ToolCalls = define.Metric{ // MARKER: ToolCalls
 	Name: "ToolCalls",
 	Kind: define.Counter, Value: int(0), Labels: []string{"tool_url", "tool_type", "outcome"},
@@ -103,7 +103,7 @@ type OnResolveProviderOut struct { // MARKER: OnResolveProvider
 	OK bool `json:"ok,omitzero"`
 }
 
-// Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. claude-opus-latest), or a concrete model name; empty means default. Each toolURL is the canonical URL of a Microbus Function or Web endpoint exposed to the LLM; Chat fetches each host's OpenAPI document and resolves the URL to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. An error comes without the items of the turns before it, so a retry starts the conversation over and runs its tools again; llmapi.RetryAfter tells whether the error is a rate limit and how long to wait. Run the ChatLoop workflow for a conversation that must survive a failure.
+// Chat sends a conversation to an LLM with optional tools, looping through tool calls until the LLM returns a final answer. Provider is a provider microservice hostname (e.g. claude.llm.core); pass it empty or "any" to auto-select a configured provider. Model is a capability-tier alias (fast, default, smart), a provider family alias (e.g. claude-opus-latest), or a concrete model name; empty means default. Each toolURL names a Microbus Function endpoint exposed to the LLM by its method and URL, e.g. GET https://my.service/path, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST. Chat fetches each host's OpenAPI document and resolves the endpoint to a callable tool. A Workflow tool is rejected with a 400; run the ChatLoop workflow to use one. An error comes without the items of the turns before it, so a retry starts the conversation over and runs its tools again; llmapi.RetryAfter tells whether the error is a rate limit and how long to wait. Run the ChatLoop workflow for a conversation that must survive a failure.
 var Chat = define.Function{ // MARKER: Chat
 	Name: "Chat",
 	Host: Hostname, Method: "POST", Route: ":444/chat",
@@ -115,7 +115,7 @@ type ChatIn struct { // MARKER: Chat
 	Provider string       `json:"provider,omitzero" jsonschema_description:"provider is the LLM provider microservice hostname; empty or any auto-selects a configured provider"`
 	Model    string       `json:"model,omitzero" jsonschema_description:"model is a tier alias (fast, default, smart), a provider family alias, or a concrete model name; empty means default"`
 	Items    []Item       `json:"items,omitzero" jsonschema_description:"items is the conversation history to send to the LLM"`
-	ToolURLs []string     `json:"toolURLs,omitzero" jsonschema_description:"toolURLs is the list of Microbus endpoint URLs exposed to the LLM"`
+	ToolURLs []string     `json:"toolURLs,omitzero" jsonschema_description:"toolURLs is the list of Microbus endpoints exposed to the LLM, each its method and URL, e.g. GET https://my.service/path"`
 	Options  *ChatOptions `json:"options,omitzero" jsonschema_description:"options configures tool-call rounds, max tokens, temperature (nil = defaults)"`
 }
 
@@ -160,7 +160,7 @@ type InitChatIn struct { // MARKER: InitChat
 	Provider string       `json:"provider,omitzero" jsonschema_description:"provider is the LLM provider microservice hostname; empty or any auto-selects a configured provider"`
 	Model    string       `json:"model,omitzero" jsonschema_description:"model is a tier alias (fast, default, smart), a provider family alias, or a concrete model name; empty means default"`
 	Items    []Item       `json:"items,omitzero" jsonschema_description:"items is the initial conversation history sent to the LLM"`
-	ToolURLs []string     `json:"toolURLs,omitzero" jsonschema_description:"toolURLs is the list of Microbus endpoint URLs exposed to the LLM"`
+	ToolURLs []string     `json:"toolURLs,omitzero" jsonschema_description:"toolURLs is the list of Microbus endpoints exposed to the LLM, each its method and URL, e.g. GET https://my.service/path"`
 	Options  *ChatOptions `json:"options,omitzero" jsonschema_description:"options configures tool-call rounds, max tokens, temperature (nil = defaults)"`
 }
 
@@ -238,7 +238,7 @@ type ExecuteToolOut struct { // MARKER: ExecuteTool
 	ToolResults []ToolResult `json:"toolResults,omitzero"`
 }
 
-// ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling.
+// ChatLoop defines the workflow graph for multi-turn LLM conversations with tool calling. Each of its toolURLs names a Microbus Function or Workflow endpoint by its method and URL, as the MethodURL of its definition returns them. Without a method, or with ANY, it is POST.
 var ChatLoop = define.Workflow{ // MARKER: ChatLoop
 	Name: "ChatLoop",
 	Host: Hostname, Method: "GET", Route: ":428/chat-loop",
@@ -250,7 +250,7 @@ type ChatLoopIn struct { // MARKER: ChatLoop
 	Provider string       `json:"provider,omitzero"`
 	Model    string       `json:"model,omitzero"`
 	Items    []Item       `json:"items,omitzero"`
-	ToolURLs []string     `json:"toolURLs,omitzero"`
+	ToolURLs []string     `json:"toolURLs,omitzero" jsonschema_description:"toolURLs is the list of Microbus endpoints exposed to the LLM, each its method and URL, e.g. GET https://my.service/path"`
 	Options  *ChatOptions `json:"options,omitzero"`
 }
 

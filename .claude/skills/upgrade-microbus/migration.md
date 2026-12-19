@@ -21,7 +21,7 @@ The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/
 `.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
 which this migration deletes (1). The project's own files may name the old paths (2). The generated client of the MCP
 portal takes the HTTP method (3). A function that returns `[]byte` as its `httpResponseBody` replies with the bytes
-themselves (4). An error no longer counts hops (5).
+themselves (4). An error no longer counts hops (5). A tool of an LLM is named by its method and URL (6).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -91,7 +91,25 @@ grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\berrors\
 
 A match on a type of the project's own is unrelated: leave it.
 
-### 6. Tell the User
+### 6. Name the Tools of an LLM by Method and URL (Grep-Guided)
+
+The `toolURLs` of `Chat` and `ChatLoop` take the method of each endpoint with its URL, such as
+`GET https://my.service/path`. A URL without one stands for `POST`, and fails with a `400` if the endpoint takes another
+method, where it handed the LLM every endpoint at that URL. Find the lists of tools:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'llmapi\.New[A-Za-z]+\(|\btoolURLs\b|\bToolURLs\b' .
+```
+
+In each list that reaches `Chat` or `ChatLoop`, replace `.URL()` of an endpoint with `.MethodURL()`, e.g.
+`calculatorapi.Arithmetic.MethodURL()`. Leave the other uses of `URL()`, such as in a workflow graph, `flow.Subgraph` or
+the foreman's `Create`. Change the tests that compare the list in the same way. If tools come from a config or a
+database, tell the user to add their methods.
+
+A web handler is refused as a tool with a `400`, since nothing describes its input to the LLM. Replace one with a function
+that does its work.
+
+### 7. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
@@ -104,6 +122,12 @@ stops to use a tool (`tool_use`), where they returned the conversation as if it 
 stops for another reason, such as a refusal, is not run, and gets a result that says so. `ChatLoop` used to run it. If the
 project has an LLM provider of its own, a microservice that implements `Turn`, check that it returns
 `llmapi.StopReasonToolUse` with every turn that calls tools.
+
+A conversation of `ChatLoop` that was saved before the upgrade holds its tools without their methods. When it is
+continued, each stands for the `POST` endpoint at its URL: the conversation fails if there is none, and is offered that
+one alone if the URL has others too. To continue such a conversation with the right tools, pass them in the state given to
+the foreman's `Continue`, beside the `items`, as `"toolURLs"` with the `MethodURL()` of each, which replaces the saved
+list.
 
 The MCP portal now supports revision `2026-07-28` of MCP beside the older ones, with nothing to configure. It lists only
 functions as tools, where it listed web handlers too. Ask whether MCP clients use a web handler of the project as a tool:
