@@ -19,6 +19,7 @@ package middleware
 import (
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/microbus-io/errors"
@@ -33,7 +34,7 @@ import (
 func ErrorPageRedirect(statusCode int, errorPagePath string) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		errorPagePath = "/" + strings.TrimLeft(errorPagePath, "/")
-		errorPage, _, _ := strings.Cut(errorPagePath, "?")
+		isErrorPage := matchErrorPage(errorPagePath)
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
 			// Ignore requests not coming from a browser for a top-level document, and those for the error page
 			browser := strings.HasPrefix(r.Header.Get("User-Agent"), "Mozilla/")
@@ -45,7 +46,7 @@ func ErrorPageRedirect(statusCode int, errorPagePath string) Middleware {
 			if dest == "" {
 				dest = "document"
 			}
-			if !browser || mode != "navigate" || dest != "document" || r.URL.Path == errorPage {
+			if !browser || mode != "navigate" || dest != "document" || isErrorPage(r) {
 				return next(w, r) // No trace
 			}
 			// Delegate the request downstream
@@ -67,5 +68,26 @@ func ErrorPageRedirect(statusCode int, errorPagePath string) Middleware {
 			err = httpx.Copy(w, res)
 			return errors.Trace(err)
 		}
+	}
+}
+
+// matchErrorPage returns a function that reports whether a request is the one that a browser makes when it is redirected to
+// the error page.
+func matchErrorPage(errorPagePath string) func(r *http.Request) bool {
+	page, err := url.Parse(errorPagePath)
+	if err != nil {
+		return func(r *http.Request) bool { return false }
+	}
+	pagePath := path.Clean(page.Path) // As http.Redirect does
+	matches := func(u *url.URL) bool {
+		return path.Clean(u.Path) == pagePath && strings.HasPrefix(u.RawQuery, page.RawQuery)
+	}
+	return func(r *http.Request) bool {
+		if matches(r.URL) {
+			return true
+		}
+		// Other middleware can rewrite the path, such as RootPath, so look at the one that the browser asked for too
+		original, err := url.ParseRequestURI(r.RequestURI)
+		return err == nil && matches(original)
 	}
 }

@@ -23,7 +23,8 @@ framework enforces. The exchange is therefore not a safer mint than a direct `:6
 A claims transformer that returns a `401` or a `403`, such as for a user who was deleted, leaves the request anonymous, as a
 bearer token that is not valid does. Do not fail the request: the browser sends its cookie for every page, so the user could
 open none until it expires, not even the login page. An `ErrorPageRedirect` before `Authorization` would redirect the login
-page to itself without end, which it refuses to do whatever the cause.
+page to itself without end, which it refuses to do whatever the cause. Two redirects can still send a browser back and forth
+between their error pages, if each page fails with the status of the other.
 
 ### The internal host is written in one form before the middleware runs
 

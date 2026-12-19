@@ -965,6 +965,7 @@ func TestForeman_TransformerErrors(t *testing.T) {
 		"no_status":    {errors.New("database is down"), 1, workflow.StatusCompleted, "someone"},
 		"unavailable":  {errors.New("database is down", http.StatusServiceUnavailable), 1, workflow.StatusCompleted, "someone"},
 		"timeout":      {errors.New("too slow", http.StatusRequestTimeout), 1, workflow.StatusCompleted, "someone"},
+		"rate_limit":   {errors.New("slow down", http.StatusTooManyRequests), 1, workflow.StatusCompleted, "someone"},
 		"unauthorized": {errors.New("user is deleted", http.StatusUnauthorized), 100, workflow.StatusCompleted, nil},
 		"forbidden":    {errors.New("user is deleted", http.StatusForbidden), 100, workflow.StatusCompleted, nil},
 		"bad_request":  {errors.New("no such claim", http.StatusBadRequest), 100, workflow.StatusFailed, nil},
@@ -1027,4 +1028,16 @@ func TestForeman_TransformerErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestForeman_ActorWithoutIssuer checks that a flow of an actor whose token cannot be minted fails at once, and says why.
+func TestForeman_ActorWithoutIssuer(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	baggage, err := workflow.NewState(map[string]any{"sub": "someone"})
+	assert.NoError(err)
+	svc := NewService()
+	err = svc.ExecuteTask(workflow.ContextWithBaggage(t.Context(), baggage), "https://no.such.host:428/task", workflow.NewFlow())
+	assert.Contains(err, "no iss claim")
 }

@@ -49,6 +49,23 @@ accesstoken.NewService().Init(func(svc *accesstoken.Service) (err error) {
 })
 ```
 
+**A transformer should not depend on authentication.** It runs before there is an actor, so an endpoint that it calls must not have `requiredClaims`. It must not mint an access token for the call either, since that mint runs the transformers again, without end.
+
+Put the lookup on port `:444`, which is internal, and have it refuse any other caller, unless other microservices need it too:
+
+```go
+// LookupRoles's route is :444/lookup-roles
+
+func (svc *Service) LookupRoles(ctx context.Context, userID string) (roles []string, err error) {
+	if frame.Of(ctx).FromHost() != accesstokenapi.Hostname {
+		return nil, errors.New("only the access token service may look up roles", http.StatusForbidden)
+	}
+	// ...
+}
+```
+
+The broker's ACLs vouch for `FromHost`, and the check refuses a client of the HTTP ingress too, which can reach `:444` in `LOCAL`. Do not use `:666` for a lookup, which is for trust roots. What changes the roles of a user needs the stronger protection.
+
 Transformers run at every mint, not only when a request arrives. A workflow keeps the claims of the actor who started it, as the transformers left them then, and the foreman mints a new token from them for each step. So a transformer that looks the user up gives each step the claims that the user has when it runs, even weeks after the workflow started.
 
 That takes a transformer that sets or deletes every claim it manages, whatever it finds in the claims that it is given. One that only adds a claim leaves it there once it no longer applies:
@@ -71,11 +88,25 @@ if isManager {
 A bearer token and a workflow can outlive their user. There are two ways for a transformer to respond:
 
 - **Refuse the user** with an error of status `403` or `401`. The request, or the step of the workflow, goes on as if nobody were signed in: public endpoints work, and one with `requiredClaims` responds with a `401`, which can lead a browser to the login page.
-- **Delete the claims that grant rights**, such as `roles`, and keep those that identify the user, such as `sub`. An endpoint with `requiredClaims` then responds with a `403`, and the logs still show who it was.
+- **Delete the claims that grant rights**, such as `roles`, and keep those that identify the user, such as `sub`. An endpoint that requires one of the deleted claims then responds with a `403`, and the logs still show who it was. One that requires only a claim which was kept, such as `requiredClaims: sub`, still lets the user in, so refuse the user instead if any endpoint does.
 
 In both, the steps of a workflow that require no claims still run. A task that should not act for a user who is gone has to check for it.
 
-Return any other error as it is, such as that of a database. It fails the request. A step of a workflow is sent again later if the error is a `5xx` or a timeout, and fails on another `4xx`.
+Use `401` and `403` for nothing else. A microservice or an API that the transformer calls can respond with one too, such as an API whose key expired. Returned as it is, it would make every user anonymous, and run the steps of workflows for nobody. So give an error of a lookup a status of its own:
+
+```go
+user, err := userapi.NewClient(svc).Load(ctx, userID)
+// A 404 with the fault code ack_timeout means that the microservice is down, not that there is no such user
+isGone := errors.StatusCode(err) == http.StatusNotFound && errors.FaultCode(err) != "ack_timeout"
+if isGone || err == nil && user.Deleted {
+	return errors.New("no such user", http.StatusForbidden)
+}
+if err != nil {
+	return errors.Trace(err, http.StatusServiceUnavailable)
+}
+```
+
+An error other than a `401` or a `403` fails the request. A step of a workflow is sent again later if the error is a `5xx`, a timeout or a rate limit, and fails on another `4xx`. The start of a subgraph fails on any of them.
 
 ## Reading Actor Claims
 

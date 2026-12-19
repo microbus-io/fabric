@@ -82,16 +82,17 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 // the flow's request carrier to the task URL, and reads the task's result carrier back onto the flow so the
 // engine sees the changes and any control signals (goto/retry/sleep/interrupt/subgraph) the task armed.
 // A step that was not delivered is sent again later with flow.Redeliver, and fails with a 503 once the waits pass
-// the RedeliveryHorizon: when no microservice takes the task, when the mint of its token fails with other than a 4xx, such
+// the RedeliveryHorizon: when no microservice takes the task, when the mint of its token fails for the moment, such
 // as while the database of a claims transformer is down, or when its work was cut off, which waits past the step's deadline
 // too. Every other error is the task's, and is returned undecorated. A task that
 // arms flow.Redeliver itself fails, since that is the host's alone. Implements engine.Host.
 func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workflow.Flow) error {
 	actorToken, err := svc.mintActorToken(ctx)
 	if err != nil {
-		// The task was not sent, so it can be sent later. A 4xx is for good, other than a timeout
+		// The task was not sent, so it can be sent later. A 4xx is for good, other than a timeout or a rate limit
 		status := errors.StatusCode(err)
-		isTemporary := errors.FaultCode(err) == "ack_timeout" || status >= 500 || status == http.StatusRequestTimeout
+		isTemporary := errors.FaultCode(err) == "ack_timeout" || status >= 500 ||
+			status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 		if isTemporary && !errors.Is(err, context.Canceled) {
 			_, err = svc.redeliver(flow, err, 0)
 			return err // No trace
@@ -193,10 +194,13 @@ func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 	var actorClaims map[string]any
 	err := baggage.Parse(&actorClaims)
 	if err != nil {
-		return "", errors.Trace(err)
+		return "", errors.Trace(err, http.StatusBadRequest)
 	}
 	iss, _ := actorClaims["iss"].(string)
 	iss = stripProto(iss)
+	if iss == "" {
+		return "", errors.New("actor has no iss claim", http.StatusBadRequest)
+	}
 	actorClaims["iss"] = actorClaims["idp"]
 	delete(actorClaims, "idp")
 	token, err := accesstokenapi.NewClient(svc).ForHost(iss).Mint(ctx, actorClaims)

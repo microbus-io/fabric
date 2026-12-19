@@ -121,7 +121,8 @@ list.
 If the project adds a claims transformer to the access token service, an error of it with status `401` or `403` no longer fails
 a request or a step of a workflow. Both go on without an actor. A step whose transformer fails with a `5xx` is sent again
 later, where the flow failed. The rules in `.claude/rules/auth.txt` tell how a transformer should respond to a user who was
-deleted, and that it should delete the claims that no longer apply: offer to check the project's transformers for both.
+deleted, that it should delete the claims that no longer apply, and that it should not return the `401` or `403` of something
+that it calls, which would make every user anonymous: offer to check the project's transformers for all three.
 
 If the project runs Python with `pyvenv`, which is now v1.2.0, tell the user what changed in the behavior of their Python
 code. A result with a `NaN` or an `Infinity` fails the call with a `ValueError`, where the caller waited for a reply that

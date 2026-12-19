@@ -79,7 +79,8 @@ type Service struct {
 // apply, or else a claim outlives its reason.
 //
 // An error of a transformer fails the mint. One with status 401 or 403 refuses the actor, and the HTTP ingress and the
-// steps of a workflow then go on without an actor.
+// steps of a workflow then go on without an actor. So an error of something that the transformer calls should not keep such
+// a status, but be given one of its own, such as a 503.
 func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 	if svc.IsStarted() {
 		return errors.New("claims transformer must be added before the service starts")

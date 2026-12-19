@@ -18,8 +18,11 @@ package middleware
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -77,26 +80,54 @@ func TestErrorPageRedirect_WrongErrorCode(t *testing.T) {
 	assert.Equal(http.StatusBadRequest, w.StatusCode())
 }
 
-// TestErrorPageRedirect_ErrorPage checks that an error of the error page is not redirected to the page itself.
+// TestErrorPageRedirect_ErrorPage checks that an error of the error page is not redirected to the page itself, however the
+// page is written and the path of the request is rewritten.
 func TestErrorPageRedirect_ErrorPage(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	for errorPagePath, url := range map[string]string{
-		"/login":       "/login?src=%2Fpage",
-		"login":        "/login",
-		"/login?x=1":   "/login?x=1",
-		"/host/log-in": "https://example.com/host/log-in",
-	} {
-		w := httpx.NewResponseRecorder()
-		r, _ := http.NewRequest("GET", url, nil)
-		r.Header.Set("User-Agent", "Mozilla/5.0")
-		mw := ErrorPageRedirect(http.StatusUnauthorized, errorPagePath)
-		err := mw(func(w http.ResponseWriter, r *http.Request) (err error) {
-			w.WriteHeader(http.StatusUnauthorized)
-			return nil
-		})(w, r)
-		assert.NoError(err)
-		assert.Equal(http.StatusUnauthorized, w.StatusCode(), errorPagePath)
+	lowercase := func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			r.URL.Path = strings.ToLower(r.URL.Path) // As the ingress does with the internal host
+			return next(w, r)
+		}
 	}
+	for _, errorPagePath := range []string{
+		"/login", "login", "/login/", "/login?x=1", "/login#x", "/", "/?x=1", "/root", "/Host/login", "/host:443/login",
+		"/host/log%20in", "/caf%C3%A9", "/host//login",
+	} {
+		mw := Group(lowercase, RootPath("/root"), ErrorPageRedirect(http.StatusUnauthorized, errorPagePath))(
+			func(w http.ResponseWriter, r *http.Request) (err error) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return nil
+			},
+		)
+		location := "/page"
+		redirects := 0
+		for range 5 {
+			w := httpx.NewResponseRecorder()
+			r := httptest.NewRequest("GET", location, nil)
+			r.Header.Set("User-Agent", "Mozilla/5.0")
+			err := mw(w, r)
+			assert.NoError(err)
+			if w.StatusCode() != http.StatusTemporaryRedirect {
+				assert.Equal(http.StatusUnauthorized, w.StatusCode(), errorPagePath)
+				break
+			}
+			redirects++
+			location, _, _ = strings.Cut(w.Header().Get("Location"), "#") // A browser does not send the fragment
+		}
+		assert.Equal(1, redirects, errorPagePath)
+	}
+
+	// A page that differs from the error page in its query is redirected
+	w := httpx.NewResponseRecorder()
+	r := httptest.NewRequest("GET", "/app", nil)
+	r.Header.Set("User-Agent", "Mozilla/5.0")
+	err := ErrorPageRedirect(http.StatusUnauthorized, "/app?login=1")(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return nil
+	})(w, r)
+	assert.NoError(err)
+	assert.Equal(http.StatusTemporaryRedirect, w.StatusCode())
 }

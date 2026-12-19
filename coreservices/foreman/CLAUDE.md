@@ -42,8 +42,8 @@ returns `nil`, and the engine sends the step again as it stands. It reads the co
 
 - `ack_timeout` of the task: no microservice took it, so nothing ran. Only the foreman's own connector raises it: an ack
   timeout that a task ran into on a call of its own, and returned, arrives as a `502`, an ordinary failure.
-- An error of the mint of the actor's token, other than a 4xx that is not a timeout or an `ack_timeout`: the task was not
-  sent, so it is safe to send whatever went wrong. The mint runs the claims transformers of the application, whose errors
+- An error of the mint of the actor's token, other than a 4xx that is not an `ack_timeout`, a timeout or a rate limit: the
+  task was not sent, so it is safe to send whatever went wrong. The mint runs the claims transformers of the application, whose errors
   often have no status and are a `500`, such as that of a database that is down for a minute.
 - `severed` of the task, raised at any depth: a microservice shut down or went silent, or a reply was lost. The task may
   still run until its deadline, so the step waits for that, plus 30 seconds of padding, before its backoff, and two runs
