@@ -4,7 +4,7 @@ Create a core microservice at hostname `mcp.core` that exposes the bus's tools t
 
 Expose one HTTP wire endpoint:
 
-- `MCP` on `POST //mcp:0` - accepts JSON-RPC 2.0 envelopes and dispatches on `method`.
+- `MCP` on `ANY //mcp:0` - accepts JSON-RPC 2.0 envelopes by `POST` and dispatches on `method`. Answers any other HTTP method with a 405 and `Allow: POST`.
 
 The `:0` wildcard means the MCP server accepts connections on any ingress port. The `//` prefix makes the path root-relative, so the external URL is `https://ingress.host/mcp` regardless of which port the client connects on.
 
@@ -12,12 +12,27 @@ The `:0` wildcard means the MCP server accepts connections on any ingress port. 
 
 Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and `params` as `json.RawMessage` to echo IDs back unchanged and defer param decoding to each handler). Dispatch on `method`:
 
-- `initialize` - respond with `protocolVersion` (`"2024-11-05"`), `capabilities: {tools: {}}`, and `serverInfo: {name: "Microbus MCP Portal", version: <connector version>}`.
 - `tools/list` - fetch the OpenAPI portal aggregate and convert each function and web operation to an MCP tool descriptor (name, description, inputSchema). Tasks and workflows are not exposed: an MCP tool call is synchronous and a workflow is not.
 - `tools/call` - re-fetch the aggregate, locate the named tool, reconstruct its bus URL as `"https:/" + pathKey`, POST the arguments as JSON, return the response body as `content[0].text`.
-- `ping` - respond with `{}`.
-- Notifications (any envelope without an `id`, whatever its method) - respond with HTTP 200 and no body, without dispatching. An `id` of `null` is a request.
+- Notifications (any envelope without an `id`, whatever its method) - respond with HTTP 202 and no body, without dispatching. An `id` of `null` is a request.
 - Unknown methods - return JSON-RPC error code `-32601`.
+
+### Protocol Versions
+
+Support MCP `2026-07-28` beside the older revisions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`, on the same endpoint and without sessions. A request is of the new kind if its `_meta` names a protocol version that is not one of the older ones. One without a version in its `_meta` is of the old kind, unless its `MCP-Protocol-Version` header names another version.
+
+For a request of the new kind:
+
+- Check that the `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name` headers each appear once and match the body, decoding a value sent as `=?base64?...?=`. Otherwise respond with HTTP 400 and the error `-32020`.
+- Respond to an unsupported version with HTTP 400 and the error `-32022`, whose `data` has the `supported` and `requested` versions, and to a missing version or `clientCapabilities` in `_meta` with HTTP 400 and the error `-32602`.
+- `server/discover` - respond with `supportedVersions`, `capabilities: {tools: {}}`, `ttlMs` and `cacheScope: "public"`.
+- Add `resultType: "complete"` and the server's identity in `_meta` to each result, and `ttlMs` (30 seconds) and `cacheScope: "private"` to that of `tools/list`.
+- Respond to an unknown tool with the error `-32602`, and to an unknown method, `initialize` and `ping` included, with HTTP 404 and the error `-32601`.
+
+For a request of the old kind:
+
+- `initialize` - respond with the `protocolVersion` that the client asks for if it is one of the older revisions, or else the latest of them, `capabilities: {tools: {}}`, and `serverInfo: {name: "Microbus MCP Portal", version: <connector version>}`.
+- `ping` - respond with `{}`.
 
 ### Tool List
 

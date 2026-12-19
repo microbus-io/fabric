@@ -31,18 +31,22 @@ const Hostname = "mcp.core"
 const Name = "MCPPortal"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 7
+const Version = 8
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The MCP portal exposes the bus's tools to LLM clients via the Model Context Protocol.
 Clients send JSON-RPC 2.0 envelopes to a single wire endpoint (POST //mcp:0); the service
-dispatches on the JSON-RPC method to handlers for initialize, tools/list, and tools/call.`
+dispatches on the JSON-RPC method to handlers for server/discover, tools/list, and tools/call.`
 
-// MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
-// dispatches on the JSON-RPC method to internal handlers for initialize, tools/list, and tools/call,
-// writing one envelope back. An envelope without an id is a notification, which is not dispatched and is
-// acknowledged with a 200 and no body.
+/*
+MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
+dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
+writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
+protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
+POST is answered with a 405.
+*/
 var MCP = define.Web{ // MARKER: MCP
 	Name: "MCP",
-	Host: Hostname, Method: "POST", Route: "//mcp:0",
+	Host: Hostname, Method: "ANY", Route: "//mcp:0",
 }

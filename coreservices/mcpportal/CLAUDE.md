@@ -2,15 +2,23 @@
 
 ### Single wire endpoint, internal dispatch
 
-The microservice exposes one HTTP endpoint (`POST //mcp:0`) and dispatches on the JSON-RPC `method` field. This matches MCP clients' expectation of one URL per server (Claude Desktop, Claude Code, custom integrations). Splitting into three Microbus endpoints would not be MCP-compliant - real clients send JSON-RPC envelopes to a single URL.
+The microservice exposes one HTTP endpoint (`//mcp:0`) and dispatches on the JSON-RPC `method` field. This matches MCP clients' expectation of one URL per server (Claude Desktop, Claude Code, custom integrations). Splitting into three Microbus endpoints would not be MCP-compliant - real clients send JSON-RPC envelopes to a single URL.
 
 ### Capabilities: tools only, no `listChanged`
 
 The server advertises the `tools` capability without `listChanged`. The bus's tool set is effectively static within a session - microservices come and go between deploys, not mid-session - so sending `notifications/tools/list_changed` would force MCP clients to re-fetch without delivering meaningful new state. If real use cases for in-session tool churn appear (auth-gated tools that surface after login, plugin-style runtime registration), `listChanged` is purely additive and can be added without breaking clients.
 
+Newer clients learn of a change from the `ttlMs` of `tools/list` instead. It is the 30 seconds that the OpenAPI portal
+caches the document that the tools come from. Its `cacheScope` is `private`, because the tools depend on the caller's
+claims, and a shared cache would show one caller the tools of another.
+
 ### Stateless dispatch, no SSE
 
 Every supported method is request/response. We do not stream: no `notifications/*` are emitted, no `Last-Event-ID` resumption, no SSE bookkeeping. Plain `POST /mcp` with a JSON response works for every method. The "stateful edge / sticky sessions / DistribCache" machinery only matters once we adopt server-push, which we don't.
+
+The endpoint subscribes to `ANY` method only to answer those other than `POST` with a `405`. Older clients open a `GET`
+stream after the handshake and send a `DELETE` at the end. Their revisions of the spec have a server without streams or
+sessions answer with a `405`, not with the `404` of a route that is not there.
 
 ### `tools/list` derives from the OpenAPI portal
 
@@ -52,12 +60,11 @@ The handler re-fetches the aggregate on every call rather than caching the mappi
 JSON-RPC forbids a reply to a notification, and tells one by the absence of its `id`, whatever the method. An `id` of
 `null` is present, so it gets a reply. The portal acts on no notification, and MCP requires an `id` of every request, so
 an envelope without one is acknowledged and not dispatched: a `tools/call` without an `id` does not run its tool. The
-acknowledgment is a `200` with no body. The `202` that clients know from MCP's Streamable HTTP transport belongs to a
-later protocol version than the one the portal declares, whose own HTTP transport is not a single endpoint.
+acknowledgment is a `202` with no body, as the Streamable HTTP transport requires.
 
 ### Errors as content blocks, not JSON-RPC errors
 
-A tool that doesn't exist or fails to invoke returns a `content` array with `isError: true` rather than a JSON-RPC error object. This surfaces the failure to the model so the conversation can continue, rather than failing the whole turn. JSON-RPC errors are reserved for protocol-level failures (parse error, method not found, malformed params, unsupported jsonrpc version).
+A tool that fails to invoke returns a `content` array with `isError: true` rather than a JSON-RPC error object. So does a tool that doesn't exist, to an older client. A client of `2026-07-28` gets a JSON-RPC error for it, as the spec asks, which tells it to fetch again a list of tools that it cached. This surfaces the failure to the model so the conversation can continue, rather than failing the whole turn. JSON-RPC errors are reserved for protocol-level failures (parse error, method not found, malformed params, unsupported jsonrpc version).
 
 The error message is plain text, prefixed with the HTTP status code when present (e.g. `[404] tool not found`). MCP clients pass the content directly to the model as natural language - JSON envelopes are unnecessary structure that the model would just have to parse out. The status code prefix is the one piece of structured information worth surfacing because models reason differently about retryable failures (5XX) versus permanent ones (4XX).
 
@@ -106,7 +113,30 @@ external URL's first path segment to the internal hostname, so a route on `//$.x
 would crowd the name. The tool's description is the operation's description, the feature's godoc, which is
 what tells the model what the tool does.
 
-### Protocol version
+### Two kinds of clients on one endpoint
 
-The `protocolVersion` returned by `initialize` is bumped only when MCP spec revisions land *and* handlers are updated to match. The constant lives in `service.go` as `mcpProtocolVersion`.
+MCP `2026-07-28` has no handshake: each request names its version and capabilities in its `_meta`, and mirrors its
+version, method and tool name in headers. Every earlier revision opens with `initialize`. The spec lets a server support
+either kind or both, and a client that knows only one kind fails at a server of the other. The portal supports both,
+since what tells them apart, in `protocol.go`, is small next to the clients that it keeps. `checkProtocol` decides by
+the version that the request names, not by its method, so each request stands on its own and the portal keeps no session.
 
+- **The headers are checked against the body** because a proxy may route or authorize by them, and a request whose
+  headers say one thing and its body another would pass the proxy as the one and run as the other. A header that appears
+  twice is refused for the same reason.
+- **`server/discover` and the error for an unsupported version list the older versions too,** so that a client that does
+  not know `2026-07-28` can fall back to one of them.
+- **The four older revisions are served alike.** What differs between them does not touch a server that has only tools,
+  with one exception: `2025-03-26` requires a server to accept batches, which the portal refuses, and the revisions after
+  it dropped.
+- **`2024-11-05` is listed although its own HTTP transport, HTTP+SSE, is not implemented.** A bridge can carry the
+  messages of a client of that revision over a plain `POST`.
+
+Add a revision to the lists in `protocol.go` only together with what it requires of the handlers.
+
+### What is left to the ingress
+
+The spec requires a server to validate `Origin`, against DNS rebinding. The HTTP ingress does it for every endpoint: it
+serves only its `AllowedHosts`, and refuses with a `403` an origin that its lists of origins exclude. It also answers an
+invalid bearer token with a `401`. The portal does not publish the metadata of an authorization server, so a client gets
+its token some other way.

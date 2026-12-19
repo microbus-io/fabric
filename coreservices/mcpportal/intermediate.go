@@ -82,9 +82,11 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		mcpportalapi.MCP.Name, svc.MCP,
 		sub.At(mcpportalapi.MCP.Method, mcpportalapi.MCP.Route),
 		sub.Description(`MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
-dispatches on the JSON-RPC method to internal handlers for initialize, tools/list, and tools/call,
-writing one envelope back. An envelope without an id is a notification, which is not dispatched and is
-acknowledged with a 200 and no body.`),
+dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
+writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
+protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
+POST is answered with a 405.`),
 		sub.Web(),
 	)
 

@@ -19,7 +19,8 @@ DEST   = v1.53.0
 
 The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/skills/python/<skill>` to
 `.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
-which this migration deletes (1). The project's own files may name the old paths (2).
+which this migration deletes (1). The project's own files may name the old paths (2). The generated client of the MCP
+portal takes the HTTP method (3).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -41,9 +42,22 @@ grep -rnIE --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --
 Remove the `microbus/` or `python/` element from each path to a skill that moved, and rewrite a mention of the folder
 itself to `.claude/skills/`. Leave historical records, such as a changelog or a `PROMPTS.md`, as they are.
 
-### 3. Tell the User
+### 3. Pass the HTTP Method to the Client of the MCP Portal (Grep-Guided)
+
+The MCP portal now answers every HTTP method, so the `MCP` method of its generated clients takes the method as its first
+argument after `ctx`. Find the code that calls it, which is rare, since MCP clients connect through the HTTP ingress:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'mcpportalapi\.New(Multicast)?Client' .
+```
+
+At each call of `MCP(ctx, relativeURL, body)`, pass the method: `MCP(ctx, "POST", relativeURL, body)`.
+
+### 4. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
 them. The framework's skills carry `author: microbus.io` in the `metadata` of their `SKILL.md`, and every later upgrade
 deletes and replaces the skills that do, so a skill the project copies from one of them must drop that line.
+
+The MCP portal now supports revision `2026-07-28` of MCP beside the older ones, with nothing to configure.

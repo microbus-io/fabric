@@ -44,9 +44,6 @@ var (
 	_ mcpportalapi.Client
 )
 
-// mcpProtocolVersion is the MCP spec revision the server supports.
-const mcpProtocolVersion = "2024-11-05"
-
 // JSON-RPC 2.0 error codes (https://www.jsonrpc.org/specification#error_object).
 const (
 	rpcParseError     = -32700
@@ -60,8 +57,8 @@ const (
 Service implements mcpportal.core, an MCP-protocol facade in front of the bus.
 
 The microservice exposes one HTTP wire endpoint (POST //mcp:0) that accepts JSON-RPC 2.0
-envelopes and dispatches on the method field to handlers for initialize, tools/list,
-and tools/call.
+envelopes and dispatches on the method field to handlers for server/discover, tools/list,
+and tools/call, and for the initialize and ping of older clients.
 */
 type Service struct {
 	*Intermediate // IMPORTANT: Do not remove
@@ -91,66 +88,125 @@ type jsonrpcRequest struct {
 type jsonrpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
+
+	statusCode int // HTTP status of the response, 200 if zero
 }
 
 /*
 MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
-dispatches on the JSON-RPC method to internal handlers for initialize, tools/list, and tools/call,
-writing one envelope back. An envelope without an id is a notification, which is not dispatched and is
-acknowledged with a 200 and no body.
+dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
+writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
+protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
+POST is answered with a 405.
 */
 func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: MCP
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return nil
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		return writeRPCError(w, nil, rpcParseError, "failed to read request body")
+		return writeRPCError(w, nil, &jsonrpcError{Code: rpcParseError, Message: "failed to read request body"})
 	}
 	var req jsonrpcRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		return writeRPCError(w, nil, rpcParseError, "invalid JSON envelope")
+		return writeRPCError(w, nil, &jsonrpcError{Code: rpcParseError, Message: "invalid JSON envelope"})
 	}
 	if req.JSONRPC != "2.0" {
-		return writeRPCError(w, req.ID, rpcInvalidRequest, "missing or invalid jsonrpc version")
+		return writeRPCError(w, req.ID, &jsonrpcError{Code: rpcInvalidRequest, Message: "missing or invalid jsonrpc version"})
 	}
 
 	if len(req.ID) == 0 {
 		// A notification may not be replied to
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusAccepted)
 		return nil
 	}
 
-	var result any
-	var rpcErr *jsonrpcError
-	switch req.Method {
-	case "initialize":
-		result, rpcErr = svc.handleInitialize()
-	case "tools/list":
-		result, rpcErr = svc.handleToolsList(r)
-	case "tools/call":
-		result, rpcErr = svc.handleToolsCall(r, req.Params)
-	case "ping":
-		result = map[string]any{}
-	default:
-		rpcErr = &jsonrpcError{Code: rpcMethodNotFound, Message: "method not found: " + req.Method}
-	}
-
+	modern, rpcErr := checkProtocol(r, &req)
 	if rpcErr != nil {
-		return writeRPCError(w, req.ID, rpcErr.Code, rpcErr.Message)
+		return writeRPCError(w, req.ID, rpcErr)
+	}
+	var result map[string]any
+	if modern {
+		result, rpcErr = svc.dispatchModern(r, &req)
+	} else {
+		result, rpcErr = svc.dispatchLegacy(r, &req)
+	}
+	if rpcErr != nil {
+		return writeRPCError(w, req.ID, rpcErr)
 	}
 	return writeRPCResult(w, req.ID, result)
 }
 
-// handleInitialize answers an MCP `initialize` request.
-func (svc *Service) handleInitialize() (any, *jsonrpcError) {
+// dispatchLegacy handles a request by the rules of legacyVersions.
+func (svc *Service) dispatchLegacy(r *http.Request, req *jsonrpcRequest) (map[string]any, *jsonrpcError) {
+	switch req.Method {
+	case "initialize":
+		return map[string]any{
+			"protocolVersion": negotiateVersion(req.Params),
+			"capabilities":    capabilities(),
+			"serverInfo":      svc.serverInfo(),
+		}, nil
+	case "tools/list":
+		return svc.handleToolsList(r)
+	case "tools/call":
+		return svc.handleToolsCall(r, req.Params, false)
+	case "ping":
+		return map[string]any{}, nil
+	default:
+		return nil, &jsonrpcError{Code: rpcMethodNotFound, Message: "method not found: " + req.Method}
+	}
+}
+
+// dispatchModern handles a request by the rules of modernVersion.
+func (svc *Service) dispatchModern(r *http.Request, req *jsonrpcRequest) (result map[string]any, rpcErr *jsonrpcError) {
+	switch req.Method {
+	case "server/discover":
+		result = map[string]any{
+			"supportedVersions": supportedVersions(),
+			"capabilities":      capabilities(),
+			"ttlMs":             cacheTTL.Milliseconds(),
+			"cacheScope":        "public",
+		}
+	case "tools/list":
+		result, rpcErr = svc.handleToolsList(r)
+		if rpcErr == nil {
+			result["ttlMs"] = cacheTTL.Milliseconds()
+			result["cacheScope"] = "private" // The tools depend on the claims of the caller
+		}
+	case "tools/call":
+		result, rpcErr = svc.handleToolsCall(r, req.Params, true)
+	default:
+		rpcErr = &jsonrpcError{
+			Code:       rpcMethodNotFound,
+			Message:    "method not found: " + req.Method,
+			statusCode: http.StatusNotFound,
+		}
+	}
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	result["resultType"] = "complete"
+	result["_meta"] = map[string]any{metaServerInfo: svc.serverInfo()}
+	return result, nil
+}
+
+// capabilities are the MCP capabilities of the portal.
+func capabilities() map[string]any {
 	return map[string]any{
-		"protocolVersion": mcpProtocolVersion,
-		"capabilities": map[string]any{
-			"tools": map[string]any{},
-		},
-		"serverInfo": map[string]any{
-			"name":    "Microbus MCP Portal",
-			"version": strconv.Itoa(int(svc.Version())),
-		},
-	}, nil
+		"tools": map[string]any{},
+	}
+}
+
+// serverInfo identifies the portal to clients.
+func (svc *Service) serverInfo() map[string]any {
+	return map[string]any{
+		"name":    "Microbus MCP Portal",
+		"version": strconv.Itoa(int(svc.Version())),
+	}
 }
 
 // toolEntry is an operation of the OpenAPI aggregate exposed as an MCP tool.
@@ -212,7 +268,7 @@ func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []to
 
 // handleToolsList converts each operation in the OpenAPI aggregate into an MCP tool
 // descriptor.
-func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
+func (svc *Service) handleToolsList(r *http.Request) (map[string]any, *jsonrpcError) {
 	doc, err := svc.fetchAggregate(r)
 	if err != nil {
 		svc.LogError(r.Context(), "Fetching tools", "error", err) // The client may not get its details
@@ -232,8 +288,9 @@ func (svc *Service) handleToolsList(r *http.Request) (any, *jsonrpcError) {
 
 // handleToolsCall invokes the named tool with the supplied arguments and returns the
 // response body wrapped in MCP's `content` array. Non-2xx responses and transport errors
-// surface as `isError: true` content blocks rather than JSON-RPC errors.
-func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (any, *jsonrpcError) {
+// surface as `isError: true` content blocks rather than JSON-RPC errors. So does an unknown tool, other than to a client
+// of modernVersion, which gets a JSON-RPC error.
+func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, modern bool) (map[string]any, *jsonrpcError) {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
@@ -260,6 +317,9 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage) (an
 		}
 	}
 	if tool == nil {
+		if modern {
+			return nil, &jsonrpcError{Code: rpcInvalidParams, Message: "Unknown tool: " + p.Name}
+		}
 		return svc.errorContent(errors.New("tool not found", "name", p.Name, http.StatusNotFound)), nil
 	}
 
@@ -344,16 +404,19 @@ func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) error
 
 // writeRPCError writes a JSON-RPC failure envelope. A nil/empty `id` is rendered as
 // `"id": null` per spec.
-func writeRPCError(w http.ResponseWriter, id json.RawMessage, code int, message string) error {
+func writeRPCError(w http.ResponseWriter, id json.RawMessage, rpcErr *jsonrpcError) error {
 	w.Header().Set("Content-Type", "application/json")
 	resp := map[string]any{
 		"jsonrpc": "2.0",
-		"error":   map[string]any{"code": code, "message": message},
+		"error":   rpcErr,
 	}
 	if len(id) > 0 {
 		resp["id"] = id
 	} else {
 		resp["id"] = nil
+	}
+	if rpcErr.statusCode != 0 {
+		w.WriteHeader(rpcErr.statusCode)
 	}
 	return errors.Trace(json.NewEncoder(w).Encode(resp))
 }

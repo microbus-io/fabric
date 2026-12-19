@@ -23,6 +23,7 @@ import (
 	"iter"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/pub"
@@ -77,14 +78,22 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 
 /*
 MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
-dispatches on the JSON-RPC method to internal handlers for initialize, tools/list, and tools/call,
-writing one envelope back. An envelope without an id is a notification, which is not dispatched and is
-acknowledged with a 200 and no body.
+dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
+writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
+protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
+POST is answered with a 405.
 */
-func (_c Client) MCP(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: MCP
+func (_c Client) MCP(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: MCP
+	if method == "" {
+		method = MCP.Method
+	}
+	if strings.ToUpper(method) == "ANY" {
+		method = "POST"
+	}
 	return _c.svc.Request(
 		ctx,
-		pub.Method(MCP.Method),
+		pub.Method(method),
 		pub.URL(httpx.JoinHostAndPath(_c.host, MCP.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
@@ -95,14 +104,22 @@ func (_c Client) MCP(ctx context.Context, relativeURL string, body any) (res *ht
 
 /*
 MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
-dispatches on the JSON-RPC method to internal handlers for initialize, tools/list, and tools/call,
-writing one envelope back. An envelope without an id is a notification, which is not dispatched and is
-acknowledged with a 200 and no body.
+dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
+writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
+protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
+POST is answered with a 405.
 */
-func (_c MulticastClient) MCP(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: MCP
+func (_c MulticastClient) MCP(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: MCP
+	if method == "" {
+		method = MCP.Method
+	}
+	if strings.ToUpper(method) == "ANY" {
+		method = "POST"
+	}
 	return _c.svc.Publish(
 		ctx,
-		pub.Method(MCP.Method),
+		pub.Method(method),
 		pub.URL(httpx.JoinHostAndPath(_c.host, MCP.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),

@@ -1,0 +1,234 @@
+/*
+Copyright (c) 2023-2026 Microbus LLC and various contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package mcpportal
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"testing"
+
+	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
+	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/openapi"
+	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/testarossa"
+)
+
+// MARKER: MCP
+
+func TestMcpportal_Modern(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	tester := dispatchSetup(t, &openapi.Document{
+		Paths: map[string]map[string]*openapi.Operation{
+			"/calc.example:443/square": {
+				"get": {
+					XName:        "Square",
+					XFeatureType: "function",
+				},
+			},
+		},
+	})
+	square := utils.ToolName("Square", "GET", "calc.example:443/square")
+
+	// call sends a well-formed request of the 2026-07-28 revision, after the changes that modify makes to it.
+	type request struct {
+		method  string
+		params  map[string]any
+		meta    map[string]any
+		headers http.Header
+	}
+	call := func(t *testing.T, method string, params map[string]any, modify func(req *request)) (res *http.Response, resp map[string]any) {
+		assert := testarossa.For(t)
+		req := &request{
+			method: method,
+			params: map[string]any{},
+			meta: map[string]any{
+				"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+				"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+			},
+			headers: http.Header{
+				"Mcp-Protocol-Version": {"2026-07-28"},
+				"Mcp-Method":           {method},
+			},
+		}
+		for k, v := range params {
+			req.params[k] = v
+		}
+		if name, ok := params["name"].(string); ok {
+			req.headers.Set("Mcp-Name", name)
+		}
+		if modify != nil {
+			modify(req)
+		}
+		if req.meta != nil {
+			req.params["_meta"] = req.meta
+		}
+		body, err := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      "x",
+			"method":  req.method,
+			"params":  req.params,
+		})
+		assert.NoError(err)
+		options := []pub.Option{pub.POST("https://mcp/"), pub.Body(body), pub.ContentType("application/json")}
+		for name, values := range req.headers {
+			for _, value := range values {
+				options = append(options, pub.AddHeader(name, value))
+			}
+		}
+		res, err = tester.Request(ctx, options...)
+		assert.Must(assert.NoError(err))
+		err = json.NewDecoder(res.Body).Decode(&resp)
+		assert.Must(assert.NoError(err))
+		assert.Equal("x", resp["id"])
+		return res, resp
+	}
+
+	t.Run("discover", func(t *testing.T) {
+		assert := testarossa.For(t)
+		res, resp := call(t, "server/discover", nil, nil)
+		assert.Equal(http.StatusOK, res.StatusCode)
+		result := resp["result"].(map[string]any)
+		assert.Equal("complete", result["resultType"])
+		assert.Equal([]any{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}, result["supportedVersions"])
+		assert.Equal(map[string]any{"tools": map[string]any{}}, result["capabilities"])
+		assert.True(result["ttlMs"].(float64) > 0)
+		assert.Equal("public", result["cacheScope"])
+		info := result["_meta"].(map[string]any)["io.modelcontextprotocol/serverInfo"].(map[string]any)
+		assert.NotEqual("", info["name"])
+		assert.NotEqual("", info["version"])
+	})
+
+	t.Run("tools_list", func(t *testing.T) {
+		assert := testarossa.For(t)
+		res, resp := call(t, "tools/list", nil, nil)
+		assert.Equal(http.StatusOK, res.StatusCode)
+		result := resp["result"].(map[string]any)
+		assert.Len(result["tools"], 1)
+		assert.Equal("complete", result["resultType"])
+		assert.True(result["ttlMs"].(float64) > 0)
+		// The tools depend on the claims of the caller
+		assert.Equal("private", result["cacheScope"])
+	})
+
+	t.Run("tools_call", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// No microservice serves the tool
+		res, resp := call(t, "tools/call", map[string]any{"name": square, "arguments": map[string]any{"x": 1}}, nil)
+		assert.Equal(http.StatusOK, res.StatusCode)
+		result := resp["result"].(map[string]any)
+		assert.Equal("complete", result["resultType"])
+		assert.Equal(true, result["isError"])
+		assert.Nil(result["ttlMs"])
+	})
+
+	t.Run("unknown_tool", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, resp := call(t, "tools/call", map[string]any{"name": "Nope"}, nil)
+		assert.Equal(float64(-32602), resp["error"].(map[string]any)["code"])
+	})
+
+	t.Run("encoded_name", func(t *testing.T) {
+		assert := testarossa.For(t)
+		_, resp := call(t, "tools/call", map[string]any{"name": "Hello, \u4e16\u754c"}, func(req *request) {
+			req.headers.Set("Mcp-Name", "=?base64?SGVsbG8sIOS4lueVjA==?=")
+		})
+		// The header matches, but there is no such tool
+		assert.Equal(float64(-32602), resp["error"].(map[string]any)["code"])
+	})
+
+	t.Run("unsupported_version", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, withMeta := range []bool{true, false} {
+			res, resp := call(t, "tools/list", nil, func(req *request) {
+				req.headers.Set("Mcp-Protocol-Version", "1900-01-01")
+				req.meta["io.modelcontextprotocol/protocolVersion"] = "1900-01-01"
+				if !withMeta {
+					req.meta = nil
+				}
+			})
+			assert.Equal(http.StatusBadRequest, res.StatusCode)
+			rpcErr := resp["error"].(map[string]any)
+			assert.Equal(float64(-32022), rpcErr["code"])
+			data := rpcErr["data"].(map[string]any)
+			assert.Equal("1900-01-01", data["requested"])
+			assert.Len(data["supported"], 5)
+		}
+	})
+
+	t.Run("legacy_version_in_meta", func(t *testing.T) {
+		assert := testarossa.For(t)
+		res, resp := call(t, "ping", nil, func(req *request) {
+			req.headers = http.Header{}
+			req.meta["io.modelcontextprotocol/protocolVersion"] = "2025-11-25"
+		})
+		assert.Equal(http.StatusOK, res.StatusCode)
+		assert.Equal(map[string]any{}, resp["result"])
+	})
+
+	t.Run("unknown_method", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, method := range []string{"initialize", "ping", "subscriptions/listen", "unknown/method"} {
+			res, resp := call(t, method, nil, nil)
+			assert.Equal(http.StatusNotFound, res.StatusCode, method)
+			assert.Equal(float64(-32601), resp["error"].(map[string]any)["code"], method)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		code   int
+		modify func(req *request)
+	}{
+		{"missing_version_header", -32020, func(req *request) { req.headers.Del("Mcp-Protocol-Version") }},
+		{"other_version_header", -32020, func(req *request) { req.headers.Set("Mcp-Protocol-Version", "2025-11-25") }},
+		{"missing_method_header", -32020, func(req *request) { req.headers.Del("Mcp-Method") }},
+		{"other_method_header", -32020, func(req *request) { req.headers.Set("Mcp-Method", "tools/list") }},
+		{"other_case_method_header", -32020, func(req *request) { req.headers.Set("Mcp-Method", "Tools/Call") }},
+		{"two_method_headers", -32020, func(req *request) { req.headers.Add("Mcp-Method", "tools/list") }},
+		{"missing_name_header", -32020, func(req *request) { req.headers.Del("Mcp-Name") }},
+		{"other_name_header", -32020, func(req *request) { req.headers.Set("Mcp-Name", "Other") }},
+		{"malformed_name_header", -32020, func(req *request) { req.headers.Set("Mcp-Name", "=?base64?*?=") }},
+		{"missing_meta", -32602, func(req *request) { req.meta = nil }},
+		{"missing_capabilities", -32602, func(req *request) { delete(req.meta, "io.modelcontextprotocol/clientCapabilities") }},
+		{"invalid_capabilities", -32602, func(req *request) { req.meta["io.modelcontextprotocol/clientCapabilities"] = "none" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			res, resp := call(t, "tools/call", map[string]any{"name": square}, tc.modify)
+			assert.Equal(http.StatusBadRequest, res.StatusCode)
+			rpcErr := resp["error"].(map[string]any)
+			assert.Equal(float64(tc.code), rpcErr["code"], rpcErr["message"])
+		})
+	}
+
+	t.Run("other_http_methods", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, method := range []string{"GET", "DELETE"} {
+			res, err := mcpportalapi.NewClient(tester).MCP(ctx, method, "", nil)
+			if assert.NoError(err) {
+				assert.Equal(http.StatusMethodNotAllowed, res.StatusCode)
+				assert.Equal("POST", res.Header.Get("Allow"))
+				body, _ := io.ReadAll(res.Body)
+				assert.Len(body, 0)
+			}
+		}
+	})
+}

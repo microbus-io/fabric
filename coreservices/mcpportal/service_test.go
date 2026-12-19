@@ -62,32 +62,6 @@ var (
 
 // MARKER: MCP
 
-func TestMcpportal_HandleInitialize(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	svc := NewService()
-	result, rpcErr := svc.handleInitialize()
-	assert.Nil(rpcErr)
-
-	m, ok := result.(map[string]any)
-	assert.True(ok)
-	assert.Equal(mcpProtocolVersion, m["protocolVersion"])
-
-	caps, ok := m["capabilities"].(map[string]any)
-	assert.True(ok)
-	_, hasTools := caps["tools"]
-	assert.True(hasTools)
-	if tools, ok := caps["tools"].(map[string]any); ok {
-		_, hasListChanged := tools["listChanged"]
-		assert.False(hasListChanged)
-	}
-
-	server, ok := m["serverInfo"].(map[string]any)
-	assert.True(ok)
-	assert.NotEqual("", server["name"])
-}
-
 // dispatchSetup wires an mcpportal under test plus a mock openapi portal that returns the
 // given doc. The returned tester is the bus client tests issue requests through.
 func dispatchSetup(t *testing.T, doc *openapi.Document) *connector.Connector {
@@ -222,7 +196,32 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.NoError(err)
 		assert.Equal(float64(1), resp["id"])
 		result := resp["result"].(map[string]any)
-		assert.Equal(mcpProtocolVersion, result["protocolVersion"])
+		assert.Equal("2025-11-25", result["protocolVersion"])
+		assert.Equal(map[string]any{"tools": map[string]any{}}, result["capabilities"])
+		assert.NotEqual("", result["serverInfo"].(map[string]any)["name"])
+		assert.Nil(result["resultType"])
+	})
+
+	t.Run("initialize_negotiates_version", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for requested, expected := range map[string]string{
+			"2024-11-05": "2024-11-05",
+			"2025-03-26": "2025-03-26",
+			"2025-06-18": "2025-06-18",
+			"2025-11-25": "2025-11-25",
+			"2026-07-28": "2025-11-25", // Has no handshake
+			"1900-01-01": "2025-11-25",
+		} {
+			resp, _, err := rpcCall(ctx, tester, map[string]any{
+				"jsonrpc": "2.0",
+				"id":      1,
+				"method":  "initialize",
+				"params":  map[string]any{"protocolVersion": requested},
+			})
+			if assert.NoError(err) {
+				assert.Equal(expected, resp["result"].(map[string]any)["protocolVersion"], requested)
+			}
+		}
 	})
 
 	t.Run("ping", func(t *testing.T) {
@@ -339,7 +338,7 @@ func TestMcpportal_Dispatch(t *testing.T) {
 			})
 			assert.NoError(err)
 			assert.Nil(resp)
-			assert.Equal(http.StatusOK, res.StatusCode)
+			assert.Equal(http.StatusAccepted, res.StatusCode)
 		}
 	})
 
