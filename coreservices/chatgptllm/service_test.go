@@ -428,3 +428,49 @@ func TestChatGPTLLM_Attachments(t *testing.T) {
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err), role)
 	}
 }
+
+// TestChatGPTLLM_ToolResultAttachments checks the form in which the attachments of a tool's result are sent, and that the model is
+// told of those that are not.
+func TestChatGPTLLM_ToolResultAttachments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := chatgptllmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		body, _ := io.ReadAll(req.Body)
+		sent = string(body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"status":"completed","model":"m"}`))
+		return nil
+	})
+	items := []llmapi.Item{
+		llmapi.NewMessage("user", "Look").AsItem(),
+		llmapi.ToolCall{ID: "1", Name: "look", Arguments: json.RawMessage("{}")}.AsItem(),
+		llmapi.ToolResult{
+			CallID: "1",
+			Output: "T",
+			Attachments: []llmapi.Attachment{
+				{Name: "cover", MediaType: "image/png", Data: []byte("\x89PNG")},
+				{MediaType: "application/pdf", Data: []byte("PDF")},
+				{Name: "voice", MediaType: "audio/wav", Data: []byte("WAV")},
+				{Name: "zip", MediaType: "application/zip", Data: []byte("PK")},
+				{Name: "unknown", Data: []byte("?")},
+				{Name: "photo", MediaType: "image/png", URI: "https://x/y.png"},
+				{Name: "page", MediaType: "text/html", URI: "https://x"},
+			},
+		}.AsItem(),
+	}
+	_, _, _, err := client.Turn(t.Context(), "gpt-5.4-mini", items, nil, nil)
+	assert.NoError(err)
+	assert.Contains(sent, `"output":[{"type":"input_text","text":"T"},{"type":"input_text","text":"cover:"},{"type":"input_image","image_url":"data:image/png;base64,iVBORw=="},{"type":"input_file","file_data":"data:application/pdf;base64,UERG","filename":"attachment"},{"type":"input_text","text":"voice: audio/wav, not shown"},{"type":"input_text","text":"zip: application/zip, not shown"},{"type":"input_text","text":"unknown: attachment, not shown"},{"type":"input_text","text":"photo:"},{"type":"input_image","image_url":"https://x/y.png"},{"type":"input_text","text":"page:"},{"type":"input_file","file_url":"https://x"}]`)
+}

@@ -27,7 +27,7 @@ import (
 
 // Attachment is a file, such as an image, that TakeAttachments took out of the reply of a tool.
 type Attachment struct {
-	Label     string // Where it was in the reply, e.g. "cover" or "chapters[0]", or empty if it was the whole reply
+	Label     string // Its name, or else where it was in the reply, e.g. "cover" or "chapters[0]", empty for the whole reply
 	MediaType string // In lowercase and without parameters, e.g. "image/png", or empty if it is missing or not valid
 	Data      string // In base64, or empty if it has a URI instead
 	URI       string
@@ -108,6 +108,7 @@ func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessa
 		MediaType string `json:"mediaType"`
 		Data      string `json:"data"`
 		URI       string `json:"uri"`
+		Name      any    `json:"name"` // Another type can have one that is not a string
 	}
 	err := json.Unmarshal(value, &attachment)
 	if err != nil || attachment.Data == "" && attachment.URI == "" {
@@ -120,6 +121,10 @@ func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessa
 	if err != nil {
 		mediaType = ""
 	}
+	named, _ := attachment.Name.(string)
+	if named != "" {
+		label = named
+	}
 	t.taken = append(t.taken, Attachment{
 		Label:     label,
 		MediaType: mediaType,
@@ -127,7 +132,7 @@ func (t *taker) takeOne(value json.RawMessage, label string) (rest json.RawMessa
 		URI:       attachment.URI,
 	})
 	return mapFields(value, func(name string, field json.RawMessage) json.RawMessage {
-		if name == "mediaType" || name == "data" || name == "uri" {
+		if name == "mediaType" || name == "data" || name == "uri" || name == "name" && named != "" {
 			return nil
 		}
 		return field

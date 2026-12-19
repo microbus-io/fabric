@@ -36,6 +36,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/claudellm/claudellmapi"
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 var (
@@ -392,8 +393,11 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				})
 			default:
 				// Claude works best with the attachments before the text
-				blocks := make([]claudeContentBlock, 0, len(it.Message.Attachments)+1)
+				blocks := make([]claudeContentBlock, 0, 2*len(it.Message.Attachments)+1)
 				for _, a := range it.Message.Attachments {
+					if a.Name != "" {
+						blocks = append(blocks, claudeContentBlock{Type: "text", Text: a.Name + ":"})
+					}
 					block, err := attachmentBlock(a)
 					if err != nil {
 						return nil, "", llmapi.Usage{}, errors.Trace(err)
@@ -430,7 +434,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			block := claudeContentBlock{
 				Type:      "tool_result",
 				ToolUseID: it.ToolResult.CallID,
-				Content:   it.ToolResult.Output,
+				Content:   toolResultContent(it.ToolResult),
 			}
 			if n := len(claudeMsgs); n > 0 && claudeMsgs[n-1].Role == "user" {
 				claudeMsgs[n-1].Content = append(claudeMsgs[n-1].Content, block)
@@ -649,4 +653,42 @@ func attachmentBlock(a llmapi.Attachment) (block claudeContentBlock, err error) 
 		return block, errors.New("Claude takes text attachments only as data", http.StatusBadRequest)
 	}
 	return block, errors.New("Claude does not take attachments of type '%s'", mediaType, http.StatusBadRequest)
+}
+
+// toolResultContent returns the content of the tool_result block of a result: its text, or if it has attachments, a list of
+// blocks with each after its name.
+func toolResultContent(result *llmapi.ToolResult) any {
+	if len(result.Attachments) == 0 {
+		if result.Output == "" {
+			return nil
+		}
+		return result.Output
+	}
+	var blocks []claudeContentBlock
+	if result.Output != "" {
+		blocks = append(blocks, claudeContentBlock{Type: "text", Text: result.Output})
+	}
+	for _, a := range result.Attachments {
+		block, err := attachmentBlock(a)
+		if err != nil || !takesInToolResult(a.MediaType) {
+			blocks = append(blocks, claudeContentBlock{Type: "text", Text: utils.AttachmentNote(a.Name, a.MediaType, a.URI)})
+			continue
+		}
+		if a.Name != "" {
+			blocks = append(blocks, claudeContentBlock{Type: "text", Text: a.Name + ":"})
+		}
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+// takesInToolResult reports whether the API is known to take the media type in the result of a tool. One that it refuses
+// would fail the conversation, over a tool that the model called.
+func takesInToolResult(mediaType string) bool {
+	mediaType, _, _ = mime.ParseMediaType(mediaType)
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf":
+		return true
+	}
+	return strings.HasPrefix(mediaType, "text/")
 }

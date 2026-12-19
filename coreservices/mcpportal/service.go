@@ -356,7 +356,7 @@ func contentItems(schema *jsonschema.Schema, reply []byte, links bool) []map[str
 	if rest != nil || len(attachments) == 0 {
 		items = append(items, map[string]any{"type": "text", "text": string(rest)})
 	}
-	for _, a := range attachments {
+	for i, a := range attachments {
 		if a.URI != "" {
 			name := cmp.Or(a.Label, "attachment")
 			if !links {
@@ -379,7 +379,7 @@ func contentItems(schema *jsonschema.Schema, reply []byte, links bool) []map[str
 			continue
 		}
 		// The URI is required, and only tells the resources of the reply apart
-		resource := map[string]any{"uri": "attachment:" + url.PathEscape(a.Label), "blob": a.Data}
+		resource := map[string]any{"uri": "attachment:" + strconv.Itoa(i) + "/" + url.PathEscape(a.Label), "blob": a.Data}
 		if a.MediaType != "" {
 			resource["mimeType"] = a.MediaType
 		}

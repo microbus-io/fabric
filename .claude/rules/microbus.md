@@ -573,6 +573,18 @@ Only functions can be `Chat` tools, and not web handlers, which have no typed in
 
 Take an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, as a `string` in an endpoint that is a tool. Gemini rounds a larger number in the arguments of a tool, so an integer argument gets another ID, or fails the call.
 
+To show the model an image, a PDF or another file, return it as an `llmapi.Attachment`, or as a list or a map of them:
+
+```go
+func (svc *Service) ReadAloud(ctx context.Context, articleID string) (title string, audio llmapi.Attachment, err error)
+```
+
+Name the result after what it is, since the model sees the name as a label before the attachment: `audio:`, or `audio[0]:` in a list and `audio[key]:` in a map. Set the `Name` of the attachment for another label. Only a result itself counts: an attachment deeper in a struct stays in the JSON, as base64 that the model cannot see.
+
+Prefer to return the content by value, in `Data`, rather than by reference, in `URI`. The provider of the LLM fetches a `URI` itself, and again in every turn, since the whole conversation is sent each time. If it cannot, because the link is dead, has expired, or needs a sign-in, the turn fails, and so does every later turn of that conversation. Use a `URI` only for a public address that outlasts the conversation, and never the URL of an endpoint on the bus, which the provider cannot reach.
+
+Not every provider takes every media type: Claude takes no audio, for one. The model is then told of the attachment in a note, rather than shown it. With LiteLLM, whether a type is taken depends on the provider behind it, and one that is not can fail the conversation.
+
 The `llm.core` service orchestrates the tool-calling loop. Do not `ForHost` the client to a provider (`claudellm`, `chatgptllm`, `geminillm`) directly - that bypasses the loop.
 
 **IMPORTANT**: Before adding an MCP server, or changing which endpoints MCP clients see, read `.claude/rules/mcp.txt`.

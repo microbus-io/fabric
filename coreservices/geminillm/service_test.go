@@ -714,3 +714,49 @@ func TestGeminiLLM_RefusedKey(t *testing.T) {
 		}
 	}
 }
+
+// TestGeminiLLM_ToolResultAttachments checks the form in which the attachments of a tool's result are sent, and that the model is
+// told of those that are not.
+func TestGeminiLLM_ToolResultAttachments(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	var sent string
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		req, _ := http.ReadRequest(bufio.NewReader(r.Body))
+		body, _ := io.ReadAll(req.Body)
+		sent = string(body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`))
+		return nil
+	})
+	items := []llmapi.Item{
+		llmapi.NewMessage("user", "Look").AsItem(),
+		llmapi.ToolCall{ID: "1", Name: "look", Arguments: json.RawMessage("{}")}.AsItem(),
+		llmapi.ToolResult{
+			CallID: "1",
+			Output: "T",
+			Attachments: []llmapi.Attachment{
+				{Name: "cover", MediaType: "image/png", Data: []byte("\x89PNG")},
+				{MediaType: "application/pdf", Data: []byte("PDF")},
+				{Name: "voice", MediaType: "audio/wav", Data: []byte("WAV")},
+				{Name: "zip", MediaType: "application/zip", Data: []byte("PK")},
+				{Name: "unknown", Data: []byte("?")},
+				{Name: "photo", MediaType: "image/png", URI: "https://x/y.png"},
+				{Name: "page", MediaType: "text/html", URI: "https://x"},
+			},
+		}.AsItem(),
+	}
+	_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+	assert.NoError(err)
+	assert.Contains(sent, `{"functionResponse":{"name":"look","response":{"result":"T"}}},{"text":"cover:"},{"inlineData":{"mimeType":"image/png","data":"iVBORw=="}},{"inlineData":{"mimeType":"application/pdf","data":"UERG"}},{"text":"voice:"},{"inlineData":{"mimeType":"audio/wav","data":"V0FW"}},{"text":"zip: application/zip, not shown"},{"text":"unknown: attachment, not shown"},{"text":"photo:"},{"fileData":{"mimeType":"image/png","fileUri":"https://x/y.png"}},{"text":"page:"},{"fileData":{"mimeType":"text/html","fileUri":"https://x"}}]`)
+}

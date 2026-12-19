@@ -60,6 +60,10 @@ The provider supports outbound `llmapi.Message.Attachments` (images, audio, vide
 - **Outbound** (common case — send a screenshot to Gemini for analysis): each `llmapi.Attachment` is converted to a `geminiPart`. If `Data` is set, the bytes go into `inlineData` (Go's `encoding/json` handles base64 transparently). If `URI` is set, the reference goes into `fileData` (works with Gemini File API URIs or public HTTPS URLs). Order is preserved within the message's parts.
 - **Inbound** (image-generation models like `gemini-2.5-flash-image-preview` that return `inlineData` parts containing produced media): the response decoder counts such parts and logs a `Debug` message indicating they were dropped. Surfacing them requires widening the `Turn` return signature across all four providers and the client stub, which is a deliberate future refactor — when an agent needs to consume produced media, do that change as one intentional cross-provider PR rather than ad-hoc here.
 
+The attachments of a tool's result are parts of the content right after its `functionResponse`, each after its name. A
+`functionResponse` can hold media itself, but no text, so a label would have no place in it. `takesInToolResult` lists the
+types that are sent, and the model is told of any other.
+
 An attachment with neither data nor a URI, or of a system message, is refused with a `400` rather than ignored. Media types are left to the API, which refuses those that it does not support.
 
 Messages with neither `Content` nor attachments are silently skipped to avoid hitting Gemini's INVALID_ARGUMENT for empty `parts` arrays.

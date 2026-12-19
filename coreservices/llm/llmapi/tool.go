@@ -65,6 +65,9 @@ func (tc ToolCall) AsItem() Item {
 type ToolResult struct {
 	CallID string `json:"callId,omitzero" jsonschema_description:"CallID correlates this result with the ToolCall.ID that requested it"`
 	Output string `json:"output,omitzero" jsonschema_description:"Output is the serialized result returned to the model"`
+	// Attachments are those that the tool returned, each with a Name. They are not in Output. A provider that does not take
+	// the media type of one tells the model so, rather than fail the turn or ignore it.
+	Attachments []Attachment `json:"attachments,omitzero" jsonschema_description:"Attachments are the non-text parts (images/audio/video/documents) that the tool returned"`
 }
 
 // NewToolResult builds a tool result. Call AsItem on the result to place it in a conversation.

@@ -92,10 +92,15 @@ safe override.
 
 ### Attachments
 
-`attachmentPart` gives the attachments of a message the form that the Responses API has for them: `input_image`,
-`input_audio`, and `input_file` for anything else, each as a data URL or by its URL. No list of supported types is kept
-here: the proxy, or the provider behind it, refuses what it or the model does not take. How LiteLLM translates each part
-for other providers than OpenAI was not tested.
+`attachmentPart` gives an attachment the form that LiteLLM translates for the provider behind it: `input_image`,
+`input_audio`, and `input_file` for anything else. Audio differs from the Responses API of OpenAI, which takes an
+`audio_url`: LiteLLM looks for an `input_audio` with the data and the format, and leaves out of a tool's result a part that
+it does not recognize, without an error. It has no form for the URL of audio.
+
+The attachments of a tool's result are parts in the `output` of its `function_call_output`, each after its name. They are
+not limited to the types that are known to work, as with the other providers: what the provider behind the proxy takes is for
+LiteLLM to know. One that it refuses fails the conversation. The forms are from LiteLLM's source code, and were not tested
+against a proxy.
 
 ### Rate-limit handling: accept the poison risk (no per-upstream heuristic)
 

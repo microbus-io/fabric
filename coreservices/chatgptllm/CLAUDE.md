@@ -126,6 +126,10 @@ go by.
 No list of supported types is kept here. The API refuses what it or the model does not take with a `400` that says so, such
 as audio for a model without it, and that changes from model to model.
 
+The attachments of a tool's result are parts in the `output` of its `function_call_output`, each after its name.
+`takesInToolResult` lists the types that are sent there, and the model is told of any other. Audio is not one of them, since
+it depends on the model.
+
 ## Error Classification
 
 The provider-to-ChatLoop contract is a single attribute, **`retryAfter`**: present => retryable (and that is the

@@ -1466,7 +1466,7 @@ func TestLLM_ToolArguments(t *testing.T) {
 		assert.NoError(err)
 		assert.Equal(tc.received, received, tc.arguments)
 		if tc.received == nil {
-			assert.Equal(`{"error":"tool arguments are not a JSON object"}`, string(result))
+			assert.Equal(`{"error":"tool arguments are not a JSON object"}`, result.Output)
 		}
 	}
 }

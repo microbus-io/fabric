@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -465,10 +466,19 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 					Response: map[string]string{"result": it.ToolResult.Output},
 				},
 			}
+			// A functionResponse has no place for a label, so the attachments are parts of the content after it
+			parts := []geminiPart{part}
+			for _, a := range it.ToolResult.Attachments {
+				attached, err := attachmentsToParts([]llmapi.Attachment{a})
+				if err != nil || !takesInToolResult(a.MediaType) {
+					attached = []geminiPart{{Text: utils.AttachmentNote(a.Name, a.MediaType, a.URI)}}
+				}
+				parts = append(parts, attached...)
+			}
 			if n := len(contents); n > 0 && contents[n-1].Role == "user" {
-				contents[n-1].Parts = append(contents[n-1].Parts, part)
+				contents[n-1].Parts = append(contents[n-1].Parts, parts...)
 			} else {
-				contents = append(contents, geminiContent{Role: "user", Parts: []geminiPart{part}})
+				contents = append(contents, geminiContent{Role: "user", Parts: parts})
 			}
 		}
 	}
@@ -735,12 +745,15 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	return outItems, stopReason, usage, nil
 }
 
-// attachmentsToParts converts llmapi.Attachment values into Gemini parts. An attachment
+// attachmentsToParts converts llmapi.Attachment values into Gemini parts, each after its name. An attachment
 // with Data set produces an inlineData part (raw bytes; encoding/json handles base64);
 // an attachment with URI set produces a fileData part (Gemini File API URI or public HTTPS).
 // One with neither is an error with status 400. The API itself refuses a media type that it does not support.
 func attachmentsToParts(atts []llmapi.Attachment) (parts []geminiPart, err error) {
 	for _, a := range atts {
+		if a.Name != "" {
+			parts = append(parts, geminiPart{Text: a.Name + ":"})
+		}
 		switch {
 		case len(a.Data) > 0:
 			parts = append(parts, geminiPart{
@@ -755,6 +768,18 @@ func attachmentsToParts(atts []llmapi.Attachment) (parts []geminiPart, err error
 		}
 	}
 	return parts, nil
+}
+
+// takesInToolResult reports whether the API is known to take the media type. One that it refuses would fail the
+// conversation, over a tool that the model called.
+func takesInToolResult(mediaType string) bool {
+	mediaType, _, _ = mime.ParseMediaType(mediaType)
+	kind, _, _ := strings.Cut(mediaType, "/")
+	switch kind {
+	case "image", "audio", "video", "text":
+		return true
+	}
+	return mediaType == "application/pdf"
 }
 
 // mapFinishReason translates Gemini's finishReason field to the normalized llmapi value.

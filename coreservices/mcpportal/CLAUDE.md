@@ -61,7 +61,7 @@ start, `Poll` for `tasks/get`), but it needs both client and server to opt in an
 
 A model reads base64 inside the JSON text as text, at the cost of every character, and cannot see the image. So the
 attachments of a reply are taken out of the JSON, and each becomes an item. MCP gives an image or audio no name, and a
-model is not told which field an item came from, so a text with the field's name precedes each.
+model is not told which field an item came from, so a text with the field's name, or the `Name` of the attachment, precedes each.
 
 Any other file is an embedded `resource`, which clients support to different degrees. Its URI is required, and is made up
 of the label: nothing can be read from it. The spec has a server that embeds resources declare the `resources` capability

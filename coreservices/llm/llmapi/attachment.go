@@ -24,16 +24,23 @@ package llmapi
 //     (e.g. Gemini's File API). The URL of an endpoint on the bus is not one, since neither an LLM nor an MCP client can
 //     reach it. Give its external URL, by way of the HTTP ingress, or its content as Data.
 //
+// Name is optional. The model is shown it as a label before the attachment, e.g. "cover:". That of one that a function
+// returns is by default the name of the result, e.g. "cover", or "chapters[0]" in a list.
+//
 // MediaType is the IANA mime type (e.g. "image/png", "image/jpeg", "application/pdf", "audio/mp3"). Required for both
 // shapes.
 //
 // A function can return one, or a list or a map of them, under any name. A client of the MCP portal then gets it as an
-// image, audio, a file or a link, rather than as JSON. Chat and ChatLoop tell the model only that it is there.
+// image, audio, a file or a link, rather than as JSON. Chat and ChatLoop show it to the model if the provider takes its
+// media type in the result of a tool, and otherwise tell the model that it is there.
+// An address that the provider cannot fetch fails the turn, and as long as the attachment is in the conversation, each
+// turn after it. So the address must last as long as the conversation.
 //
 // The attachments of a Message are sent to the model in the form that its API has for their media type. Images, PDFs and
 // text are taken by all, other than text by its URI by Claude. Audio and video depend on the provider and the model. One
 // that the provider, its API or the model does not take fails the turn with a 400.
 type Attachment struct {
+	Name      string `json:"name,omitzero" jsonschema_description:"Name is the label that the model is shown before the attachment"`
 	MediaType string `json:"mediaType,omitzero" jsonschema_description:"MediaType is the IANA mime type (e.g. image/png, image/jpeg, application/pdf)"`
 	Data      []byte `json:"data,omitzero" jsonschema_description:"Data carries inline raw bytes; mutually exclusive with URI"`
 	URI       string `json:"uri,omitzero" jsonschema_description:"URI is a public HTTPS URL, or an artifact uploaded to the LLM provider (Gemini File API URI); mutually exclusive with Data"`

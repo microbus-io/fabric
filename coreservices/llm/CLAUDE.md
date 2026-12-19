@@ -177,8 +177,14 @@ leaves in its state would go to the provider, which is outside the application. 
 `OutputSchema` of the tool. One without an `OutputSchema` was resolved by a release that had none, and its result is whole.
 
 A tool can return an `Attachment`, such as an image. `ToolResult.Output` is text, in which a model would read the base64 as
-characters rather than see the image, so `withoutAttachments` puts a note in place of each, such as
-`cover: image/png, not shown`, or its `URI` if it has one.
+characters rather than see the image, so `toolResult` moves each one to `ToolResult.Attachments`, named after the result that
+it came from unless the tool named it. The providers send each after its name.
+
+A tool does not know which provider its result goes to, so a media type that the provider does not take in a tool's result
+is not an error: the model is told of it in a note, such as `voice: audio/wav, not shown`, or with the address of one that
+has a `URI`. An attachment of a message, which the caller chose for the provider, is refused with a `400` instead. Content
+that is broken, such as a damaged image or a dead link, is a bug of the tool. It is sent as it is, and the refusal of the
+API fails the conversation. Do not hide it from the caller with a note.
 
 **The live `Chat` entry point does not use this workflow.** `Chat` implements the loop entirely in Go for the synchronous request/response case, and therefore rejects workflow tools with a `400`. A workflow is asynchronous, so running one inside a synchronous `Chat` call would implicitly turn it into a synchronous call bounded by the request's time budget; and running it at all would mean llm.core calling the foreman, inverting the dependency (the foreman drives llm.core's tasks, not the other way around). Posting the workflow URL directly is not an option either, since that returns the graph rather than running it. `ChatLoop` runs workflow tools as subgraphs, inside a flow the foreman already owns. `ChatLoop` is exposed as a workflow so it can be invoked via `foremanapi.Run` (or composed as a subgraph) when the caller wants the foreman's persistence, fork/resume, and observability for an LLM conversation. The graph is part of the API contract whether or not it's exercised by every test.
 

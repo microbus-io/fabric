@@ -28,6 +28,7 @@ import (
 
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -209,24 +210,39 @@ func TestLLM_WorkflowToolSchemas(t *testing.T) {
 	}
 }
 
-func TestWithoutAttachments(t *testing.T) {
+func TestToolResult(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	const schema = `{"type":"object","properties":{"title":{"type":"string"},"cover":{"type":"object","properties":{
+	const schema = `{"type":"object","properties":{"title":{"type":"string"},"cover":{"type":"object","properties":{"name":{"type":"string"},
 		"mediaType":{"type":"string"},"data":{"type":"string","contentEncoding":"base64"},"uri":{"type":"string"}}}}}`
-	const cover = `"cover":{"mediaType":"image/png","data":"AAAA"}`
+	const cover = `"cover":{"mediaType":"image/png","data":"iVBORw=="}`
+	png := func(name string) []llmapi.Attachment {
+		return []llmapi.Attachment{
+			{
+				Name:      name,
+				MediaType: "image/png",
+				Data:      []byte("\x89PNG"),
+			},
+		}
+	}
 	for _, tc := range []struct {
-		reply    string
-		schema   string
-		expected string
+		reply       string
+		schema      string
+		output      string
+		attachments []llmapi.Attachment
 	}{
-		{`{"title":"T",` + cover + `}`, schema, `{"title":"T"}` + "\ncover: image/png, not shown"},
-		{`{` + cover + `}`, schema, `cover: image/png, not shown`},
-		{`{"title":"T"}`, schema, `{"title":"T"}`},
-		{`{"cover":{"mediaType":"image/png","uri":"https://x"}}`, schema, `cover: image/png at https://x`},
-		{`{` + cover + `}`, ``, `{` + cover + `}`},
+		{`{"title":"T",` + cover + `}`, schema, `{"title":"T"}`, png("cover")},
+		{`{"cover":{"name":"Front","mediaType":"image/png","data":"iVBORw=="}}`, schema, ``, png("Front")},
+		{`{"title":"T"}`, schema, `{"title":"T"}`, nil},
+		{`{"title":"T","cover":{"mediaType":"image/png","uri":"https://x"}}`, schema, `{"title":"T"}`,
+			[]llmapi.Attachment{{Name: "cover", MediaType: "image/png", URI: "https://x"}}},
+		{`{` + cover + `}`, ``, `{` + cover + `}`, nil},
 	} {
-		assert.Equal(tc.expected, string(withoutAttachments([]byte(tc.reply), json.RawMessage(tc.schema))))
+		result, err := toolResult("x", []byte(tc.reply), json.RawMessage(tc.schema))
+		assert.NoError(err)
+		assert.Equal("x", result.CallID)
+		assert.Equal(tc.output, result.Output, tc.reply)
+		assert.Equal(tc.attachments, result.Attachments, tc.reply)
 	}
 }

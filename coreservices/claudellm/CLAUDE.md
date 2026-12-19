@@ -109,6 +109,9 @@ an empty text is left out, since the API refuses an empty block.
 What the API has no form for, such as audio, is refused here with a `400`, as is an attachment of an assistant message,
 which the API does not allow. The types of images are left to the API, whose own `400` names those that it takes.
 
+The attachments of a tool's result are blocks in its `tool_result`, each after its name. `takesInToolResult` lists the types
+that are sent there, and the model is told of any other.
+
 ## Error Classification
 
 The provider-to-ChatLoop contract is a single attribute, **`retryAfter`**: an error that carries a `retryAfter`

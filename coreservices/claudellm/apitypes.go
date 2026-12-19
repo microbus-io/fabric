@@ -44,7 +44,7 @@ type claudeContentBlock struct {
 	Name         string              `json:"name,omitzero"`
 	Input        json.RawMessage     `json:"input,omitzero"`
 	ToolUseID    string              `json:"tool_use_id,omitzero"`
-	Content      string              `json:"content,omitzero"`
+	Content      any                 `json:"content,omitzero"` // tool_result: text, or a list of blocks
 	Source       *claudeSource       `json:"source,omitzero"`
 	CacheControl *claudeCacheControl `json:"cache_control,omitzero"`
 }

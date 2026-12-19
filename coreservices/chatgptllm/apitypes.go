@@ -51,7 +51,7 @@ type openaiItem struct {
 	CallID  string          `json:"call_id,omitzero"`   // function_call, function_call_output
 	Name    string          `json:"name,omitzero"`      // function_call
 	Args    string          `json:"arguments,omitzero"` // function_call
-	Output  string          `json:"output,omitzero"`    // function_call_output
+	Output  any             `json:"output,omitzero"`    // function_call_output: text, or a list of openaiContent
 	// reasoning
 	ID               string          `json:"id,omitzero"`                // reasoning item id (rs_...)
 	Summary          []openaiSummary `json:"summary,omitzero"`           // reasoning summary parts

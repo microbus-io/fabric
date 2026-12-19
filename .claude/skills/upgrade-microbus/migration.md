@@ -94,7 +94,8 @@ fails, where the conversation failed. Both fail with a `502` if the LLM's final 
 stops to use a tool (`tool_use`), where they returned the conversation as if it were done. A tool call in a turn that
 stops for another reason, such as a refusal, is not run, and gets a result that says so. `ChatLoop` used to run it. If the
 project has an LLM provider of its own, a microservice that implements `Turn`, check that it returns
-`llmapi.StopReasonToolUse` with every turn that calls tools.
+`llmapi.StopReasonToolUse` with every turn that calls tools. Check too that it sends the new `Attachments` of a
+`ToolResult`, which a tool that returns an image has, or tells the model of them: they are not in the `Output`.
 
 The providers of Claude, ChatGPT and LiteLLM now send the attachments of a message to the model, where they ignored them. If
 the project sets `Attachments`, tell the user that the model now sees them, at the cost of their tokens, and that a turn

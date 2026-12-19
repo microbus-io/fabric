@@ -17,8 +17,8 @@ limitations under the License.
 package llm
 
 import (
-	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"maps"
@@ -317,37 +317,44 @@ func declaredFields(fields map[string]json.RawMessage, schema json.RawMessage) (
 	return declared, nil
 }
 
-// withoutAttachments returns the reply of a tool with a note in place of each attachment, whose base64 an LLM would read as
-// text.
-func withoutAttachments(reply []byte, outputSchema json.RawMessage) []byte {
+// toolResult returns the result of a tool call from the JSON that the tool replied with, whose attachments are taken out of
+// the Output to the Attachments.
+func toolResult(callID string, reply []byte, outputSchema json.RawMessage) (result llmapi.ToolResult, err error) {
+	result = llmapi.ToolResult{CallID: callID, Output: string(reply)}
 	if len(outputSchema) == 0 {
-		return reply
+		return result, nil
 	}
 	var schema jsonschema.Schema
-	err := json.Unmarshal(outputSchema, &schema)
+	err = json.Unmarshal(outputSchema, &schema)
 	if err != nil {
-		return reply
+		return result, errors.Trace(err)
 	}
 	rest, attachments := toolschema.TakeAttachments(&schema, reply)
+	result.Output = string(rest)
 	for _, a := range attachments {
-		if len(rest) > 0 {
-			rest = append(rest, '\n')
+		var data []byte
+		if a.Data != "" {
+			data, err = base64.StdEncoding.DecodeString(a.Data)
+			if err != nil {
+				return result, errors.Trace(err)
+			}
 		}
-		if a.Label != "" {
-			rest = append(rest, a.Label+": "...)
-		}
-		rest = append(rest, cmp.Or(a.MediaType, "attachment")...)
-		if a.URI != "" {
-			rest = append(rest, " at "+a.URI...)
-		} else {
-			rest = append(rest, ", not shown"...)
-		}
+		result.Attachments = append(result.Attachments, llmapi.Attachment{
+			Name:      a.Label,
+			MediaType: a.MediaType,
+			Data:      data,
+			URI:       a.URI,
+		})
 	}
-	return rest
+	return result, nil
 }
 
-// executeTool invokes a Microbus endpoint over the bus with the given arguments and returns the body of its reply.
-func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools []llmapi.Tool) ([]byte, error) {
+// executeTool invokes a Microbus endpoint over the bus with the given arguments and returns its result.
+func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools []llmapi.Tool) (result llmapi.ToolResult, err error) {
+	failed := func(err error) llmapi.ToolResult {
+		return llmapi.ToolResult{CallID: tc.ID, Output: string(svc.toolErrorResult(err))}
+	}
+
 	// Find the tool definition to get the URL and method
 	var def llmapi.Tool
 	for _, t := range tools {
@@ -358,7 +365,7 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 	}
 	if def.URL == "" {
 		// Tell the LLM, which can correct the name, rather than failing the whole chat
-		return svc.toolErrorResult(errors.New("tool not found: %s", tc.Name, http.StatusNotFound)), nil
+		return failed(errors.New("tool not found: %s", tc.Name, http.StatusNotFound)), nil
 	}
 
 	// Count this invocation regardless of the dispatch path; outcome is flipped to "error" on any failure,
@@ -369,7 +376,7 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 	arguments, err := toolArguments(tc)
 	if err != nil {
 		outcome = "error"
-		return svc.toolErrorResult(err), nil
+		return failed(err), nil
 	}
 
 	// Ensure the URL has a scheme
@@ -395,7 +402,7 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 	if err != nil {
 		// Return the error as a tool result rather than failing the whole chat
 		outcome = "error"
-		return svc.toolErrorResult(err), nil
+		return failed(err), nil
 	}
 	defer resp.Body.Close()
 
@@ -403,13 +410,18 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		outcome = "error"
 		body, _ := io.ReadAll(resp.Body)
 		errResult, _ := json.Marshal(map[string]string{"error": string(body)})
-		return errResult, nil
+		return llmapi.ToolResult{CallID: tc.ID, Output: string(errResult)}, nil
 	}
 
-	result, err := io.ReadAll(resp.Body)
+	reply, err := io.ReadAll(resp.Body)
 	if err != nil {
 		outcome = "error"
-		return nil, errors.Trace(err)
+		return result, errors.Trace(err)
 	}
-	return withoutAttachments(result, def.OutputSchema), nil
+	result, err = toolResult(tc.ID, reply, def.OutputSchema)
+	if err != nil {
+		outcome = "error"
+		return result, errors.Trace(err)
+	}
+	return result, nil
 }

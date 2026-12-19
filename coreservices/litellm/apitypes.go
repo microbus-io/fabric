@@ -53,7 +53,7 @@ type openaiItem struct {
 	CallID  string          `json:"call_id,omitzero"`   // function_call, function_call_output
 	Name    string          `json:"name,omitzero"`      // function_call
 	Args    string          `json:"arguments,omitzero"` // function_call
-	Output  string          `json:"output,omitzero"`    // function_call_output
+	Output  any             `json:"output,omitzero"`    // function_call_output: text, or a list of openaiContent
 	// reasoning
 	ID               string          `json:"id,omitzero"`                // reasoning item id (rs_...)
 	Summary          []openaiSummary `json:"summary,omitzero"`           // reasoning summary parts
@@ -63,13 +63,19 @@ type openaiItem struct {
 // openaiContent is a typed content part of a message item. Input text uses input_text; assistant text
 // echoed back uses output_text.
 type openaiContent struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitzero"`
-	ImageURL string `json:"image_url,omitzero"` // input_image
-	AudioURL string `json:"audio_url,omitzero"` // input_audio
-	FileURL  string `json:"file_url,omitzero"`  // input_file by its URL
-	FileData string `json:"file_data,omitzero"` // input_file as a data URL
-	Filename string `json:"filename,omitzero"`  // input_file, required with file_data
+	Type       string       `json:"type"`
+	Text       string       `json:"text,omitzero"`
+	ImageURL   string       `json:"image_url,omitzero"`   // input_image
+	InputAudio *openaiAudio `json:"input_audio,omitzero"` // input_audio
+	FileURL    string       `json:"file_url,omitzero"`    // input_file by its URL
+	FileData   string       `json:"file_data,omitzero"`   // input_file as a data URL
+	Filename   string       `json:"filename,omitzero"`    // input_file, required with file_data
+}
+
+// openaiAudio is the content of an input_audio part, in the form that LiteLLM translates for the provider.
+type openaiAudio struct {
+	Data   string `json:"data"`   // In base64
+	Format string `json:"format"` // E.g. mp3 or wav
 }
 
 // openaiSummary is a summarized-reasoning part of a reasoning item.

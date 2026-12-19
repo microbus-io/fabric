@@ -730,12 +730,12 @@ func TestMcpportal_Attachments(t *testing.T) {
 			text("chapters[0]:"), media("audio", "audio/mpeg"),
 			text("chapters[1]:"), media("audio", "audio/mpeg"),
 			text("files[manual 1]:"), map[string]any{"type": "resource", "resource": map[string]any{
-				"uri":      "attachment:files%5Bmanual%201%5D",
+				"uri":      "attachment:3/files%5Bmanual%201%5D",
 				"mimeType": "application/pdf",
 				"blob":     "iVBORw==",
 			}},
 			text("files[other]:"), map[string]any{"type": "resource", "resource": map[string]any{
-				"uri":  "attachment:files%5Bother%5D",
+				"uri":  "attachment:4/files%5Bother%5D",
 				"blob": "iVBORw==",
 			}},
 		},

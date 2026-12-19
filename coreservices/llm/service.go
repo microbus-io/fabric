@@ -314,9 +314,8 @@ func (svc *Service) Chat(ctx context.Context, provider string, model string, ite
 			if err != nil {
 				return itemsOut, usage, resolvedProvider, errors.Trace(err)
 			}
-			resultItem := llmapi.NewToolResult(tc.ID, string(result))
-			itemsOut = append(itemsOut, resultItem.AsItem())
-			currentItems = append(currentItems, resultItem.AsItem())
+			itemsOut = append(itemsOut, result.AsItem())
+			currentItems = append(currentItems, result.AsItem())
 		}
 	}
 
@@ -579,8 +578,11 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 			out = map[string]json.RawMessage{"status": json.RawMessage(`"completed"`)}
 		}
 		resultJSON, _ := json.Marshal(out)
-		result := withoutAttachments(resultJSON, def.OutputSchema)
-		return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(result)}}, nil
+		result, err := toolResult(currentTool.ID, resultJSON, def.OutputSchema)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		return []llmapi.ToolResult{result}, nil
 	}
 
 	// Regular endpoint tools are executed via direct bus call
@@ -590,7 +592,7 @@ func (svc *Service) ExecuteTool(ctx context.Context, flow *workflow.Flow, curren
 	}
 
 	// Single-element delta; the fan-in appends it into the `toolResults` state key (Append-reduced).
-	return []llmapi.ToolResult{{CallID: currentTool.ID, Output: string(result)}}, nil
+	return []llmapi.ToolResult{result}, nil
 }
 
 /*

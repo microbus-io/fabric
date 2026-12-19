@@ -36,6 +36,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 	"github.com/microbus-io/fabric/coreservices/litellm/litellmapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 var (
@@ -336,6 +337,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				parts = append(parts, openaiContent{Type: partType, Text: it.Message.Content})
 			}
 			for _, a := range it.Message.Attachments {
+				if a.Name != "" {
+					parts = append(parts, openaiContent{Type: partType, Text: a.Name + ":"})
+				}
 				part, err := attachmentPart(a)
 				if err != nil {
 					return nil, "", llmapi.Usage{}, errors.Trace(err)
@@ -367,7 +371,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			oaiInput = append(oaiInput, openaiItem{
 				Type:   "function_call_output",
 				CallID: it.ToolResult.CallID,
-				Output: it.ToolResult.Output,
+				Output: toolResultOutput(it.ToolResult),
 			})
 		case llmapi.ItemReasoning:
 			if it.Reasoning == nil || it.Reasoning.EncryptedContent == "" {
@@ -582,8 +586,8 @@ func mapStopReason(status, incompleteReason string, hasToolCalls bool) string {
 	}
 }
 
-// attachmentPart returns the content part of an attachment. The API itself refuses a type that it, or the model, does not
-// support.
+// attachmentPart returns the content part of an attachment, or an error with status 400 if LiteLLM has none for it. The
+// proxy, or the provider behind it, refuses a type that it does not support.
 func attachmentPart(a llmapi.Attachment) (part openaiContent, err error) {
 	if len(a.Data) == 0 && a.URI == "" {
 		return part, errors.New("attachment has neither data nor a URI", http.StatusBadRequest)
@@ -600,9 +604,49 @@ func attachmentPart(a llmapi.Attachment) (part openaiContent, err error) {
 	case strings.HasPrefix(mediaType, "image/"):
 		return openaiContent{Type: "input_image", ImageURL: address}, nil
 	case strings.HasPrefix(mediaType, "audio/"):
-		return openaiContent{Type: "input_audio", AudioURL: address}, nil
+		if len(a.Data) == 0 {
+			return part, errors.New("LiteLLM takes audio attachments only as data", http.StatusBadRequest)
+		}
+		format := strings.TrimPrefix(strings.TrimPrefix(mediaType, "audio/"), "x-")
+		switch format {
+		case "mpeg":
+			format = "mp3"
+		case "wave", "vnd.wave":
+			format = "wav"
+		}
+		return openaiContent{
+			Type: "input_audio",
+			InputAudio: &openaiAudio{
+				Data:   base64.StdEncoding.EncodeToString(a.Data),
+				Format: format,
+			},
+		}, nil
 	case len(a.Data) > 0:
 		return openaiContent{Type: "input_file", FileData: address, Filename: "attachment"}, nil
 	}
 	return openaiContent{Type: "input_file", FileURL: address}, nil
+}
+
+// toolResultOutput returns the output of the function_call_output item of a result: its text, or if it has attachments, a
+// list of parts with each after its name.
+func toolResultOutput(result *llmapi.ToolResult) any {
+	if len(result.Attachments) == 0 {
+		return result.Output
+	}
+	var parts []openaiContent
+	if result.Output != "" {
+		parts = append(parts, openaiContent{Type: "input_text", Text: result.Output})
+	}
+	for _, a := range result.Attachments {
+		part, err := attachmentPart(a)
+		if err != nil {
+			parts = append(parts, openaiContent{Type: "input_text", Text: utils.AttachmentNote(a.Name, a.MediaType, a.URI)})
+			continue
+		}
+		if a.Name != "" {
+			parts = append(parts, openaiContent{Type: "input_text", Text: a.Name + ":"})
+		}
+		parts = append(parts, part)
+	}
+	return parts
 }

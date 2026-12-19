@@ -37,6 +37,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/chatgptllm/chatgptllmapi"
 	"github.com/microbus-io/fabric/coreservices/httpegress/httpegressapi"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 // openaiTPMRE extracts the "Limit N, Requested M" pair OpenAI reports on a token-rate error.
@@ -294,6 +295,9 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				parts = append(parts, openaiContent{Type: partType, Text: it.Message.Content})
 			}
 			for _, a := range it.Message.Attachments {
+				if a.Name != "" {
+					parts = append(parts, openaiContent{Type: partType, Text: a.Name + ":"})
+				}
 				part, err := attachmentPart(a)
 				if err != nil {
 					return nil, "", llmapi.Usage{}, errors.Trace(err)
@@ -325,7 +329,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 			oaiInput = append(oaiInput, openaiItem{
 				Type:   "function_call_output",
 				CallID: it.ToolResult.CallID,
-				Output: it.ToolResult.Output,
+				Output: toolResultOutput(it.ToolResult),
 			})
 		case llmapi.ItemReasoning:
 			if it.Reasoning == nil || it.Reasoning.EncryptedContent == "" {
@@ -708,4 +712,39 @@ func attachmentPart(a llmapi.Attachment) (part openaiContent, err error) {
 		return openaiContent{Type: "input_file", FileData: address, Filename: "attachment"}, nil
 	}
 	return openaiContent{Type: "input_file", FileURL: address}, nil
+}
+
+// toolResultOutput returns the output of the function_call_output item of a result: its text, or if it has attachments, a
+// list of parts with each after its name.
+func toolResultOutput(result *llmapi.ToolResult) any {
+	if len(result.Attachments) == 0 {
+		return result.Output
+	}
+	var parts []openaiContent
+	if result.Output != "" {
+		parts = append(parts, openaiContent{Type: "input_text", Text: result.Output})
+	}
+	for _, a := range result.Attachments {
+		part, err := attachmentPart(a)
+		if err != nil || !takesInToolResult(a.MediaType) {
+			parts = append(parts, openaiContent{Type: "input_text", Text: utils.AttachmentNote(a.Name, a.MediaType, a.URI)})
+			continue
+		}
+		if a.Name != "" {
+			parts = append(parts, openaiContent{Type: "input_text", Text: a.Name + ":"})
+		}
+		parts = append(parts, part)
+	}
+	return parts
+}
+
+// takesInToolResult reports whether the API is known to take the media type in the result of a tool, whatever the model.
+// One that it refuses would fail the conversation, over a tool that the model called.
+func takesInToolResult(mediaType string) bool {
+	mediaType, _, _ = mime.ParseMediaType(mediaType)
+	switch mediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf":
+		return true
+	}
+	return strings.HasPrefix(mediaType, "text/")
 }
