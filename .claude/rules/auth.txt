@@ -66,6 +66,17 @@ if isManager {
 }
 ```
 
+### A User Who Was Deleted
+
+A bearer token and a workflow can outlive their user. There are two ways for a transformer to respond:
+
+- **Refuse the user** with an error of status `403` or `401`. The request, or the step of the workflow, goes on as if nobody were signed in: public endpoints work, and one with `requiredClaims` responds with a `401`, which can lead a browser to the login page.
+- **Delete the claims that grant rights**, such as `roles`, and keep those that identify the user, such as `sub`. An endpoint with `requiredClaims` then responds with a `403`, and the logs still show who it was.
+
+In both, the steps of a workflow that require no claims still run. A task that should not act for a user who is gone has to check for it.
+
+Return any other error as it is, such as that of a database. It fails the request. A step of a workflow is sent again later if the error is a `5xx` or a timeout, and fails on another `4xx`.
+
 ## Reading Actor Claims
 
 Most authorization needs no code at all - declare `requiredClaims` on the endpoint and the framework denies unqualified callers before the handler runs. Reach into the claims from code only for conditional logic that `requiredClaims` cannot express, such as branching a query by role. The frame exposes the request's claims directly:

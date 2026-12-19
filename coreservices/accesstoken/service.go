@@ -77,6 +77,9 @@ type Service struct {
 // Transformers run at every mint, which includes one for each step of a workflow, from the claims that they produced when
 // the workflow started. So a transformer should set or delete every claim that it manages, rather than only add those that
 // apply, or else a claim outlives its reason.
+//
+// An error of a transformer fails the mint. One with status 401 or 403 refuses the actor, and the HTTP ingress and the
+// steps of a workflow then go on without an actor.
 func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 	if svc.IsStarted() {
 		return errors.New("claims transformer must be added before the service starts")

@@ -42,7 +42,9 @@ returns `nil`, and the engine sends the step again as it stands. It reads the co
 
 - `ack_timeout` of the task: no microservice took it, so nothing ran. Only the foreman's own connector raises it: an ack
   timeout that a task ran into on a call of its own, and returned, arrives as a `502`, an ordinary failure.
-- `ack_timeout` or `severed` of the mint of the actor's token: the task was not sent.
+- An error of the mint of the actor's token, other than a 4xx that is not a timeout or an `ack_timeout`: the task was not
+  sent, so it is safe to send whatever went wrong. The mint runs the claims transformers of the application, whose errors
+  often have no status and are a `500`, such as that of a database that is down for a minute.
 - `severed` of the task, raised at any depth: a microservice shut down or went silent, or a reply was lost. The task may
   still run until its deadline, so the step waits for that, plus 30 seconds of padding, before its backoff, and two runs
   do not overlap unless the first ignores its context.
@@ -141,6 +143,9 @@ The claims transformers of `access.token.core` run at each of these mints, so a 
 gives the actor when it runs, such as the roles of that day. The baggage itself is written once and stays as it was, which
 also tells who started the flow. Do not keep a bearer token in it instead: the foreman sees only the access token, so it
 would have to mint one from the same claims, and a token at rest is a credential where claims are not.
+
+A transformer that refuses the actor, with a `401` or a `403`, leaves the step without one, as it does a request at the
+ingress. Failing the step instead would fail its `onError` step too, since that needs a token as well.
 
 Because `access.token.core` signs whatever claims it is given, the baggage must hold only claims the connector has
 verified. `resolveOptions` therefore replaces any `Baggage` in the caller's options, leaving it empty for a caller with

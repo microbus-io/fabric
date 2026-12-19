@@ -118,6 +118,11 @@ one alone if the URL has others too. To continue such a conversation with the ri
 the foreman's `Continue`, beside the `items`, as `"toolURLs"` with the `MethodURL()` of each, which replaces the saved
 list.
 
+If the project adds a claims transformer to the access token service, an error of it with status `401` or `403` no longer fails
+a request or a step of a workflow. Both go on without an actor. A step whose transformer fails with a `5xx` is sent again
+later, where the flow failed. The rules in `.claude/rules/auth.txt` tell how a transformer should respond to a user who was
+deleted, and that it should delete the claims that no longer apply: offer to check the project's transformers for both.
+
 If the project runs Python with `pyvenv`, which is now v1.2.0, tell the user what changed in the behavior of their Python
 code. A result with a `NaN` or an `Infinity` fails the call with a `ValueError`, where the caller waited for a reply that
 never came: return `None` in its place. Integers beyond 2^53 are no longer rounded. A `print` no longer corrupts the results,

@@ -18,6 +18,13 @@ service's claims transformers), so its claims are not a subset of the bearer's. 
 application policy - the authenticator's mint call and the registered transformers - not something the ingress or the
 framework enforces. The exchange is therefore not a safer mint than a direct `:666` call.
 
+### A refused actor is an anonymous one
+
+A claims transformer that returns a `401` or a `403`, such as for a user who was deleted, leaves the request anonymous, as a
+bearer token that is not valid does. Do not fail the request: the browser sends its cookie for every page, so the user could
+open none until it expires, not even the login page. An `ErrorPageRedirect` before `Authorization` would redirect the login
+page to itself without end, which it refuses to do whatever the cause.
+
 ### The internal host is written in one form before the middleware runs
 
 The first segment of an external path is the internal host, which a client can write in several ways:

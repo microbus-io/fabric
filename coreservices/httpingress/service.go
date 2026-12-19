@@ -991,6 +991,10 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 
 	// Mint an internal access token JWT with the validated claims
 	accessToken, err = accesstokenapi.NewClient(svc).Mint(ctx, map[string]any(verifiedClaims))
+	switch errors.StatusCode(err) {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "", nil // A claims transformer refused the actor, which leaves the request anonymous
+	}
 	if errors.FaultCode(err) == "ack_timeout" {
 		// access.token.core is not running, which says nothing of the URL that the client requested
 		return "", errors.Trace(err, http.StatusBadGateway)

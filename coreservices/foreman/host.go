@@ -82,14 +82,17 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 // the flow's request carrier to the task URL, and reads the task's result carrier back onto the flow so the
 // engine sees the changes and any control signals (goto/retry/sleep/interrupt/subgraph) the task armed.
 // A step that was not delivered is sent again later with flow.Redeliver, and fails with a 503 once the waits pass
-// the RedeliveryHorizon: when no microservice takes the task or the mint of its token, or when its work was cut off,
-// which waits past the step's deadline too. Every other error is the task's, and is returned undecorated. A task that
+// the RedeliveryHorizon: when no microservice takes the task, when the mint of its token fails with other than a 4xx, such
+// as while the database of a claims transformer is down, or when its work was cut off, which waits past the step's deadline
+// too. Every other error is the task's, and is returned undecorated. A task that
 // arms flow.Redeliver itself fails, since that is the host's alone. Implements engine.Host.
 func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workflow.Flow) error {
 	actorToken, err := svc.mintActorToken(ctx)
 	if err != nil {
-		switch errors.FaultCode(err) {
-		case "ack_timeout", "severed":
+		// The task was not sent, so it can be sent later. A 4xx is for good, other than a timeout
+		status := errors.StatusCode(err)
+		isTemporary := errors.FaultCode(err) == "ack_timeout" || status >= 500 || status == http.StatusRequestTimeout
+		if isTemporary && !errors.Is(err, context.Canceled) {
 			_, err = svc.redeliver(flow, err, 0)
 			return err // No trace
 		}
@@ -179,8 +182,9 @@ func failedForGood(err error) error {
 
 // mintActorToken mints a fresh access token from the actor claims carried in the flow's baggage (captured
 // from the original caller at Create), so the downstream task runs as that actor. Returns an empty token
-// when the flow has no actor claims. The iss/idp swap mirrors the legacy foreman: the minted token's
-// issuer is the actor's original identity provider.
+// when the flow has no actor claims, or when a claims transformer refuses the actor with a 401 or a 403.
+// The iss/idp swap mirrors the legacy foreman: the minted token's issuer is the actor's original identity
+// provider.
 func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 	baggage := workflow.BaggageFrom(ctx)
 	if baggage.Len() == 0 {
@@ -196,6 +200,10 @@ func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 	actorClaims["iss"] = actorClaims["idp"]
 	delete(actorClaims, "idp")
 	token, err := accesstokenapi.NewClient(svc).ForHost(iss).Mint(ctx, actorClaims)
+	switch errors.StatusCode(err) {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "", nil // A claims transformer refused the actor, such as a user who was deleted
+	}
 	if err != nil {
 		return "", errors.Trace(err)
 	}

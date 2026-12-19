@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"sync/atomic"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -948,4 +949,82 @@ func TestForeman_ClaimsOfEachStep(t *testing.T) {
 		{"sub": "someone", "role": "manager", "added": true},
 		{"sub": "someone", "role": "user", "added": true},
 	}, seen)
+}
+
+// TestForeman_TransformerErrors checks that a step waits out a temporary error of a claims transformer, runs without an
+// actor when the transformer refuses its actor, and fails on any other error.
+func TestForeman_TransformerErrors(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		err    error
+		times  int
+		status string
+		sub    any
+	}{
+		"no_status":    {errors.New("database is down"), 1, workflow.StatusCompleted, "someone"},
+		"unavailable":  {errors.New("database is down", http.StatusServiceUnavailable), 1, workflow.StatusCompleted, "someone"},
+		"timeout":      {errors.New("too slow", http.StatusRequestTimeout), 1, workflow.StatusCompleted, "someone"},
+		"unauthorized": {errors.New("user is deleted", http.StatusUnauthorized), 100, workflow.StatusCompleted, nil},
+		"forbidden":    {errors.New("user is deleted", http.StatusForbidden), 100, workflow.StatusCompleted, nil},
+		"bad_request":  {errors.New("no such claim", http.StatusBadRequest), 100, workflow.StatusFailed, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+
+			var mints atomic.Int32
+			tokens := accesstoken.NewService().Init(func(svc *accesstoken.Service) error {
+				return svc.AddClaimsTransformer(func(ctx context.Context, claims jwt.MapClaims) error {
+					n := int(mints.Add(1)) - 1 // The first is of the caller
+					if n >= 1 && n <= tc.times {
+						return tc.err
+					}
+					return nil
+				})
+			})
+			ran := 0
+			var actorSub any
+			steps := connector.New("transformer.errors.test")
+			err := steps.Subscribe("Steps", func(w http.ResponseWriter, r *http.Request) error {
+				graph := workflow.NewGraph("Steps")
+				graph.SetURL("A", "https://transformer.errors.test:428/step")
+				graph.AddTransition("A", workflow.End)
+				return json.NewEncoder(w).Encode(map[string]any{"graph": graph})
+			}, sub.At("GET", ":428/steps"), sub.Workflow(struct{}{}, struct{}{}))
+			assert.NoError(err)
+			err = steps.Subscribe("Step", func(w http.ResponseWriter, r *http.Request) error {
+				var flow workflow.Flow
+				err := json.NewDecoder(r.Body).Decode(workflow.RequestCarrier(&flow))
+				if err != nil {
+					return errors.Trace(err)
+				}
+				ran++
+				var claims map[string]any
+				frame.Of(r).ParseActor(&claims)
+				actorSub = claims["sub"]
+				return json.NewEncoder(w).Encode(workflow.ResultCarrier(&flow))
+			}, sub.At("POST", ":428/step"), sub.Task(struct{}{}, struct{}{}))
+			assert.NoError(err)
+			tester := connector.New("tester.client")
+			app := application.New()
+			app.Add(tokens, NewService(), steps, tester)
+			app.RunInTest(t)
+
+			token, err := accesstokenapi.NewClient(tester).Mint(t.Context(), map[string]any{"iss": "bearer.token.core", "sub": "someone"})
+			assert.NoError(err)
+			outcome, err := foremanapi.NewClient(tester).
+				WithOptions(pub.Token(token)).
+				Run(t.Context(), "https://transformer.errors.test:428/steps", nil, nil)
+			if assert.NoError(err) {
+				assert.Equal(tc.status, outcome.Status, outcome.Error)
+			}
+			if tc.status == workflow.StatusCompleted {
+				assert.Equal(1, ran)
+				assert.Equal(tc.sub, actorSub)
+			} else {
+				assert.Equal(0, ran)
+			}
+		})
+	}
 }
