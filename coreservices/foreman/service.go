@@ -46,9 +46,6 @@ type Service struct {
 // config, injects this microservice as the engine's Host plus the connector's observability providers, and
 // starts it against the configured shards.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	// All of the setters below are construction-time (pre-Startup), so their error returns are always nil
-	// here; the real failure surfaces from Startup. The exception is SetShard, which validates the operator's
-	// spec, so its error is propagated.
 	shards, err := svc.resolveShards()
 	if err != nil {
 		return errors.Trace(err)
@@ -61,17 +58,26 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		}
 	}
 	if w := svc.Workers(); w >= 0 {
-		eng.SetWorkers(w)
+		err = eng.SetWorkers(w)
+		if err != nil {
+			return errors.Trace(err)
+		}
 	}
-	eng.SetEngineID(engineID(svc.ID()))
-	eng.SetTimeBudget(svc.TimeBudget())
-	eng.SetMaxPriority(svc.MaxPriority())
-	eng.SetRetention(svc.Retention())
-	eng.SetFlowExpiration(svc.FlowExpiration())
-	eng.SetHost(svc)
-	eng.SetLogger(svc.Logger())
-	eng.SetMeterProvider(svc.MeterProvider())
-	eng.SetTracerProvider(svc.TracerProvider())
+	for _, err := range []error{
+		eng.SetEngineID(engineID(svc.ID())),
+		eng.SetTimeBudget(svc.TimeBudget()),
+		eng.SetMaxPriority(svc.MaxPriority()),
+		eng.SetRetention(svc.Retention()),
+		eng.SetFlowExpiration(svc.FlowExpiration()),
+		eng.SetHost(svc),
+		eng.SetLogger(svc.Logger()),
+		eng.SetMeterProvider(svc.MeterProvider()),
+		eng.SetTracerProvider(svc.TracerProvider()),
+	} {
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
 	svc.engine = eng
 
 	err = eng.Startup(ctx)
@@ -304,6 +310,10 @@ func (svc *Service) Poll(ctx context.Context, flowKey string) (outcome *workflow
 /*
 Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
 caller's actor, or with no actor if the caller has none.
+
+Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
+and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
+production, use Create, keep the key that it returns, and wait for the flow with Await.
 */
 func (svc *Service) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	ro, err := svc.resolveOptions(ctx, opts)

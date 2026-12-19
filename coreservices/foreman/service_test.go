@@ -2,13 +2,16 @@ package foreman
 
 import (
 	"context"
+	"crypto/rand"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/microbus-io/dwarf/engine"
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
@@ -856,4 +859,27 @@ func TestForeman_Summary(t *testing.T) { // MARKER: Summary
 			)
 		})
 	*/
+}
+
+// TestForeman_WorkersLimit checks that a count of workers that the engine cannot take is refused rather than ignored. The
+// largest that it takes is not started, since the engine would start that many goroutines.
+func TestForeman_WorkersLimit(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	start := func(workers int) error {
+		svc := NewService()
+		svc.SetDeployment(connector.TESTING)
+		svc.SetPlane(rand.Text())
+		err := svc.SetWorkers(workers)
+		if err != nil {
+			return err
+		}
+		defer svc.Shutdown(t.Context())
+		return svc.Startup(t.Context())
+	}
+	assert.NoError(start(1))
+	assert.Error(start(math.MaxInt32 + 1))
+	assert.NoError(engine.NewEngine().SetWorkers(math.MaxInt32))
+	assert.Error(engine.NewEngine().SetWorkers(math.MaxInt32 + 1))
 }

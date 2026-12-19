@@ -898,6 +898,10 @@ func (_c MulticastClient) Poll(ctx context.Context, flowKey string) iter.Seq[*Po
 /*
 Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
 caller's actor, or with no actor if the caller has none.
+
+Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
+and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
+production, use Create, keep the key that it returns, and wait for the flow with Await.
 */
 func (_c Client) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}
@@ -918,6 +922,10 @@ func (_res *RunResponse) Get() (outcome *workflow.FlowOutcome, err error) { // M
 /*
 Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
 caller's actor, or with no actor if the caller has none.
+
+Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
+and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
+production, use Create, keep the key that it returns, and wait for the flow with Await.
 */
 func (_c MulticastClient) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) iter.Seq[*RunResponse] { // MARKER: Run
 	_in := RunIn{WorkflowURL: workflowURL, InitialState: initialState, Opts: opts}

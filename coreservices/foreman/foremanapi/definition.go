@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 64
+const Version = 65
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -49,7 +49,7 @@ var Workers = define.Config{ // MARKER: Workers
 	Name:       "Workers",
 	Value:      int(0),
 	Default:    "-1",
-	Validation: "int [-1,]",
+	Validation: "int [-1,2147483647]",
 }
 
 /*
@@ -497,6 +497,10 @@ type PollOut struct { // MARKER: Poll
 /*
 Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
 caller's actor, or with no actor if the caller has none.
+
+Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
+and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
+production, use Create, keep the key that it returns, and wait for the flow with Await.
 */
 var Run = define.Function{ // MARKER: Run
 	Name: "Run",

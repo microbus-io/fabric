@@ -263,7 +263,11 @@ bridging an open-ended flow to a bounded request can answer within its budget an
 		foremanapi.Run.Name, svc.doRun,
 		sub.At(foremanapi.Run.Method, foremanapi.Run.Route),
 		sub.Description(`Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
-caller's actor, or with no actor if the caller has none.`),
+caller's actor, or with no actor if the caller has none.
+
+Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
+and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
+production, use Create, keep the key that it returns, and wait for the flow with Await.`),
 		sub.Function(foremanapi.RunIn{}, foremanapi.RunOut{}),
 	)
 	svc.Subscribe( // MARKER: Continue

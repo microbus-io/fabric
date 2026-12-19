@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-18T13:56:56Z"
+  modifiedAt: "2026-12-19T21:23:20Z"
 
 configs:
   Shards:
@@ -28,7 +28,7 @@ configs:
       Workers is the maximum number of concurrent workers that process flow steps. Leave at -1 to let the engine derive the
       ceiling from each shard's connection budget and measured round-trip time. 0 stands up a replica that creates, awaits,
       and serves reads but never executes a task.
-    validation: int [-1,]
+    validation: int [-1,2147483647]
     default: "-1"
   TimeBudget:
     signature: TimeBudget() (value time.Duration)
@@ -227,6 +227,10 @@ functions:
     description: |-
       Run creates a new flow, starts it, and blocks until it stops. Returns the terminal outcome. The flow's tasks run as the
       caller's actor, or with no actor if the caller has none.
+
+      Run is a convenience for tests and for short flows. If the time budget of the request runs out first, Run fails with a 408
+      and the flow keeps running, with no key by which to await or cancel it, and running it again starts a second flow. In
+      production, use Create, keep the key that it returns, and wait for the flow with Await.
     method: POST
     route: :444/run
   Continue:

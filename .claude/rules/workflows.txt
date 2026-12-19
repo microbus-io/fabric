@@ -596,6 +596,8 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
 
 **A task may run long after its flow reached it**: after an outage, a backoff, an interrupt, or a step sent again after its microservice shut down. When it runs, check that its work still makes sense, by its age (`flow.StepCreatedAt()`) or, more often, by the state it acts on, such as an order that was cancelled or a price that changed meanwhile. A step sent again may also have run before, in part or in full, so make its work safe to repeat.
 
+**Two runs of one step may overlap**, though rarely. A task whose microservice took it, but whose acknowledgment was late or lost on the bus, looks to the foreman as if no microservice took it, so the foreman sends it again about a second later, while the first run goes on. If two runs at the same time can do harm, have the task claim its work first, such as by inserting a row keyed by `flow.StepKey()`.
+
 A separate "kick off the job" task should run before the polling task in the graph, writing `jobID` into state for the poller to read. The two patterns can be combined: trigger work in one task, then either interrupt-and-resume or poll in a downstream task to await completion.
 
 ## Launching Workflows and the Foreman Boundary
@@ -625,9 +627,12 @@ import "github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
 // CancelReason when Status="cancelled").
 // The Go-level err is for transport/foreman/timeout failures only; a workflow that fails surfaces
 // as outcome.Status == "failed" with outcome.Error populated.
+// Use Run in tests and for short flows. If the time budget of the request runs out first, Run fails with a 408 and the
+// flow keeps running, with no key by which to await or cancel it. Running it again starts a second flow.
 outcome, err := foremanapi.NewClient(svc).Run(ctx, myworkflowapi.MyWorkflow.URL(), initialState, nil)
 
-// Fine-grained control: Create auto-runs and returns the running flow's key; there is no separate Start.
+// In production, use Create, keep the key, and wait with Await, again if it times out. Create auto-runs the flow and
+// returns its key; there is no separate Start.
 flowID, err := foremanapi.NewClient(svc).Create(ctx, myworkflowapi.MyWorkflow.URL(), initialState, nil)
 outcome, err = foremanapi.NewClient(svc).Await(ctx, flowID)
 
