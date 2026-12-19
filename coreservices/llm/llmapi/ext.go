@@ -62,6 +62,8 @@ func PendingToolCalls(items []Item) []ToolCall {
 // overall give-up duration so a provider that stays throttled is not retried forever. A present but
 // unparseable delay reports (0, true) - retryable, with a wait of your choosing. Calling Chat again starts the
 // conversation over, and runs its tools again. The ChatLoop workflow retries by itself, and keeps the conversation.
+//
+// A provider sets the delay as both retryAfter, which is read here, and retryAfter!, which shows it to an external client.
 func RetryAfter(err error) (wait time.Duration, retryable bool) {
 	ra, ok := errors.Convert(err).Properties["retryAfter"].(string)
 	if !ok || ra == "" {

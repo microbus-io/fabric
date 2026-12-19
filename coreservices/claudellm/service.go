@@ -366,7 +366,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	}
 	// Preempt while this model's account is in a known rate-limit window, without calling the provider.
 	if wait := svc.rateLimitWait(model); wait > 0 {
-		return nil, "", llmapi.Usage{}, errors.New("rate limited (preempted)", http.StatusTooManyRequests, "retryAfter", wait.String())
+		return nil, "", llmapi.Usage{}, errors.New("rate limited (preempted)", http.StatusTooManyRequests, "retryAfter", wait.String(), "retryAfter!", wait.String())
 	}
 	// Anthropic requires max_tokens, so default it to the model's own output cap (from the models-list fetch) rather
 	// than an arbitrary low number; fall back to 128k when the model's limit is not known yet. A caller-supplied value
@@ -574,7 +574,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		// retryAfter is the retry signal to ChatLoop; Anthropic sends Retry-After only on retryable errors.
 		wait, ok := retryAfterSeconds(httpResp.Header.Get("Retry-After"))
 		if ok {
-			props = append(props, "retryAfter", wait.String())
+			props = append(props, "retryAfter", wait.String(), "retryAfter!", wait.String())
 			svc.blockModel(model, wait)
 		}
 		props = append(props, errorDetailAttrs(httpResp.Header, respBody)...)

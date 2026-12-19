@@ -18,7 +18,10 @@ package middleware
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/errors"
@@ -37,8 +40,11 @@ func TestErrorPrinter_Redact(t *testing.T) {
 		err := mw(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return errors.New("secret detail", statusCode,
 				"[secret_cause]",
-				"visible", "v",
-				"_hidden", "h",
+				"shown!", "s",
+				"hidden", "h",
+				"both", "internal",
+				"both!", "public",
+				"statusCode!", 1,
 			)
 		})(w, r)
 		assert.NoError(err)
@@ -50,12 +56,20 @@ func TestErrorPrinter_Redact(t *testing.T) {
 		return w.StatusCode(), body.Err
 	}
 
+	// Only the public properties are revealed, whatever the status, and they do not replace the fields of the error
+	assertPublic := func(printed map[string]any) {
+		assert.Equal("s", printed["shown"])
+		assert.Equal("public", printed["both"])
+		assert.NotEqual(1.0, printed["statusCode"])
+		names := slices.Sorted(maps.Keys(printed))
+		assert.Equal([]string{"both", "error", "shown", "statusCode"}, names)
+	}
+
 	// The message of a 4xx is revealed
 	status, printed := printErr(true, http.StatusNotFound)
 	assert.Equal(http.StatusNotFound, status)
 	assert.Equal("secret detail", printed["error"])
-	assert.Equal("v", printed["visible"])
-	assert.Nil(printed["_hidden"])
+	assertPublic(printed)
 	assert.Nil(printed["stack"])
 	assert.Nil(printed["faultCode"])
 
@@ -70,8 +84,7 @@ func TestErrorPrinter_Redact(t *testing.T) {
 		status, printed = printErr(true, code)
 		assert.Equal(code, status)
 		assert.Equal(text, printed["error"])
-		assert.Equal("v", printed["visible"])
-		assert.Nil(printed["_hidden"])
+		assertPublic(printed)
 		assert.Nil(printed["stack"])
 		assert.Nil(printed["faultCode"])
 	}
@@ -80,7 +93,13 @@ func TestErrorPrinter_Redact(t *testing.T) {
 	status, printed = printErr(false, http.StatusNotImplemented)
 	assert.Equal(http.StatusNotImplemented, status)
 	assert.Equal("secret detail", printed["error"])
-	assert.Equal("h", printed["_hidden"])
+	assert.Equal("s", printed["shown"])
+	assert.Equal("h", printed["hidden"])
+	assert.Equal("public", printed["both"])
+	assert.Equal(float64(http.StatusNotImplemented), printed["statusCode"])
+	for name := range printed {
+		assert.False(strings.HasSuffix(name, "!"), name)
+	}
 	assert.NotNil(printed["stack"])
 	assert.Equal("secret_cause", printed["faultCode"])
 }

@@ -21,7 +21,7 @@ The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/
 `.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
 which this migration deletes (1). The project's own files may name the old paths (2). The generated client of the MCP
 portal takes the HTTP method (3). An error no longer counts hops (4). A tool of an LLM is named by its method and URL
-(5).
+(5). An external client sees only the properties of an error that are marked for it (6).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -82,7 +82,30 @@ database, tell the user to add their methods.
 A web handler is refused as a tool with a `400`, since nothing describes its input to the LLM. Replace one with a function
 that does its work.
 
-### 6. Tell the User
+### 6. Mark the Error Properties That Clients Read (Grep-Guided)
+
+The HTTP ingress no longer shows external clients the properties of an error, such as `"field"` in
+`errors.New("invalid", http.StatusBadRequest, "field", name)`, in the `LAB` and `PROD` deployments. It shows those whose name
+ends with a bang, `"field!"`, without the bang. It used to show all but those that start with an underscore. `LOCAL` and
+`TESTING` still show all, so no test fails. Find the properties that the project sets:
+
+```bash
+grep -rnE -A8 --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'errors\.(New|Trace)\(|\.Properties' . \
+  | grep -E 'errors\.(New|Trace)\(.*, *"[A-Za-z_][A-Za-z0-9_.-]*", *[^ ]|-[0-9]+-[[:space:]]*"[A-Za-z_][A-Za-z0-9_.-]*", *[^ ]|\.Properties'
+```
+
+The search does not find every form. Look also for a name that is held in a constant or a variable, such as
+`errors.New("invalid", fieldKey, name)`, for properties that are collected in a list first, as in
+`props = append(props, "field", name)` and then `errors.New("invalid", props...)`, and for functions of the project that make
+its errors.
+
+Then look for code of the project's frontends that reads properties from the `err` object of an error response, such as
+`body.err.field`. Show the user the list, and ask which of them a web page, a mobile app or an outside client reads, since
+only they know of those outside the project. Add the bang to the name of each. If Go code reads the property too, as in
+`errors.Convert(err).Properties["field"]`, set it under both names instead. Show the user any that should not go out, such as
+a SQL statement, rather than mark it. An underscore at the start of a name has no meaning any more, and can stay.
+
+### 7. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list

@@ -816,3 +816,35 @@ func TestGeminiLLM_QuotaOfMedia(t *testing.T) {
 		}
 	}
 }
+
+// TestGeminiLLM_RetryAfter checks that the wait that a rate limit asks for is there for the code that retries, and for a client.
+func TestGeminiLLM_RetryAfter(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := geminillmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":{"message":"slow down","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"30s"}]}}`))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	for range 2 { // The second is refused without a call
+		_, _, _, err := client.Turn(t.Context(), "gemini-3.5-flash", items, nil, nil)
+		if assert.Error(err) {
+			_, retryable := llmapi.RetryAfter(err)
+			assert.True(retryable)
+			properties := errors.Convert(err).Properties
+			assert.NotNil(properties["retryAfter"])
+			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
+		}
+	}
+}

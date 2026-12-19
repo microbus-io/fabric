@@ -52,7 +52,9 @@ var bodyHeaders = []string{
 ErrorPrinter returns a middleware that outputs any error to the response body.
 It should typically be the first middleware in the chain in case any of the other middleware fail.
 Error details and stack trace can be optionally redacted.
-When redacted, the message of an error that is not a 4xx is replaced by the standard text of its status code.
+When redacted, the message of an error that is not a 4xx is replaced by the standard text of its status code, and only the
+properties that are marked as public are printed, whatever the status code. The name of a public property ends with a bang,
+such as "retryAfter!", which is not printed. It is printed in place of an unmarked property of the same name.
 The error response keeps the headers that the middleware after it set, such as Access-Control-Allow-Origin or
 Retry-After, except those that describe a body, such as Content-Type, which the error replaces.
 
@@ -87,13 +89,15 @@ func ErrorPrinter(redact func() bool) Middleware {
 			}
 			var printedError *errors.TracedError
 			if !redact() {
-				printedError = tracedError
+				unredacted := *tracedError
+				unredacted.Properties = printedProperties(tracedError.Properties, false)
+				printedError = &unredacted
 			} else {
 				printedError = &errors.TracedError{
 					StatusCode: statusCode,
 					Stack:      nil, // Redact stack trace
 					Trace:      tracedError.Trace,
-					Properties: make(map[string]any, len(tracedError.Properties)),
+					Properties: printedProperties(tracedError.Properties, true),
 				}
 				// Only reveal 4xx errors to external users
 				if statusCode < 400 || statusCode >= 500 {
@@ -104,12 +108,6 @@ func ErrorPrinter(redact func() bool) Middleware {
 					printedError.Err = fmt.Errorf("%s", text)
 				} else {
 					printedError.Err = tracedError.Err
-				}
-				// Redact properties that start with underscore
-				for k, v := range tracedError.Properties {
-					if !strings.HasPrefix(k, "_") {
-						printedError.Properties[k] = v
-					}
 				}
 			}
 			for name, values := range ww.Header() {
@@ -135,4 +133,22 @@ func ErrorPrinter(redact func() bool) Middleware {
 			return nil
 		}
 	}
+}
+
+// printedProperties returns the properties of an error by the names under which they are printed: the public ones without
+// their bang, and the others only if not redacted. A public property is printed rather than another of the same name.
+func printedProperties(properties map[string]any, redact bool) map[string]any {
+	printed := make(map[string]any, len(properties))
+	for name, value := range properties {
+		if !redact && !strings.HasSuffix(name, "!") {
+			printed[name] = value
+		}
+	}
+	for name, value := range properties {
+		publicName, isPublic := strings.CutSuffix(name, "!")
+		if isPublic && publicName != "" {
+			printed[publicName] = value
+		}
+	}
+	return printed
 }

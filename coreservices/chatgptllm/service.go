@@ -262,7 +262,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	}
 	// Preempt while this model's account is in a known rate-limit window, without calling the provider.
 	if wait := svc.rateLimitWait(model); wait > 0 {
-		return nil, "", llmapi.Usage{}, errors.New("rate limited (preempted)", http.StatusTooManyRequests, "retryAfter", wait.String())
+		return nil, "", llmapi.Usage{}, errors.New("rate limited (preempted)", http.StatusTooManyRequests, "retryAfter", wait.String(), "retryAfter!", wait.String())
 	}
 
 	// Convert the item log to Responses input items. System messages fold into the top-level
@@ -438,7 +438,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				if ra == "" {
 					ra = "60s"
 				}
-				props = append(props, "retryAfter", ra)
+				props = append(props, "retryAfter", ra, "retryAfter!", ra)
 				if d, perr := time.ParseDuration(ra); perr == nil {
 					svc.blockModel(model, d)
 				}

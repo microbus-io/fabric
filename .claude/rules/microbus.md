@@ -457,6 +457,16 @@ Only the wrapper's own tests should mock the egress proxy directly. Upstream mic
 
 Use `errors.Trace(err)` to associate the current stack location with the error. Stack traces are preserved across microservice boundaries. Attach properties using the `slog` name=value pair pattern, and HTTP status codes as unpaired arguments: `errors.Trace(err, "userID", userID, http.StatusBadRequest)`.
 
+Properties are for the logs and for other microservices. An external client does not see them outside `LOCAL` and `TESTING`. To show one to clients, end its name with a bang, such as `"maxSize!"`. The client sees it as `maxSize`, whatever the status of the error, also when a microservice further down the chain set it, so mark only what any client may know. The bang is part of the name in code, so set a property that code reads too under both names:
+
+```go
+return errors.New("too many requests", http.StatusTooManyRequests,
+	"userID", userID,    // Only in the logs
+	"retryAfter", wait,  // Read by other microservices
+	"retryAfter!", wait, // Shown to clients as retryAfter
+)
+```
+
 #### New Errors
 
 Use `errors.New` to create new errors. Do not use the deprecated constructors `errors.Newc`, `errors.Newf` or `errors.Newcf`.

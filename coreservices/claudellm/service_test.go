@@ -443,3 +443,36 @@ func TestClaudeLLM_ToolResultAttachments(t *testing.T) {
 	assert.NoError(err)
 	assert.Contains(sent, `"content":[{"type":"text","text":"T"},{"type":"text","text":"cover:"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}},{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"UERG"}},{"type":"text","text":"voice: audio/wav, not shown"},{"type":"text","text":"zip: application/zip, not shown"},{"type":"text","text":"unknown: attachment, not shown"},{"type":"text","text":"photo:"},{"type":"image","source":{"type":"url","url":"https://x/y.png"}},{"type":"text","text":"page: text/html at https://x"}]`)
 }
+
+// TestClaudeLLM_RetryAfter checks that the wait that a rate limit asks for is there for the code that retries, and for a client.
+func TestClaudeLLM_RetryAfter(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	httpEgressMock := httpegress.NewMock()
+	tester := connector.New("tester.client")
+	client := claudellmapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, httpEgressMock, tester)
+	app.RunInTest(t)
+	svc.SetAPIKey("test-key")
+
+	httpEgressMock.MockMakeRequest(func(w http.ResponseWriter, r *http.Request) (err error) {
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+		w.Write([]byte(`{"error":{"type":"rate_limit_error","message":"slow down"}}`))
+		return nil
+	})
+	items := []llmapi.Item{llmapi.NewMessage("user", "Hi").AsItem()}
+	for range 2 { // The second is refused without a call
+		_, _, _, err := client.Turn(t.Context(), "claude-haiku-4-5", items, nil, nil)
+		if assert.Error(err) {
+			_, retryable := llmapi.RetryAfter(err)
+			assert.True(retryable)
+			properties := errors.Convert(err).Properties
+			assert.NotNil(properties["retryAfter"])
+			assert.Equal(properties["retryAfter"], properties["retryAfter!"])
+		}
+	}
+}

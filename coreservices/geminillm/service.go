@@ -358,7 +358,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 	}
 	// Preempt while this model's account is in a known rate-limit window, without calling the provider.
 	if wait := svc.rateLimitWait(model); wait > 0 {
-		return nil, "", llmapi.Usage{}, errors.New("rate limited (preempted)", http.StatusTooManyRequests, "retryAfter", wait.String())
+		return nil, "", llmapi.Usage{}, errors.New("rate limited (preempted)", http.StatusTooManyRequests, "retryAfter", wait.String(), "retryAfter!", wait.String())
 	}
 
 	// Convert the item log to Gemini's two-level shape. System messages hoist into the dedicated
@@ -622,14 +622,14 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 				retryAfter = wait.String()
 				svc.blockModel(model, wait)
 			}
-			props = append(props, "retryAfter", retryAfter)
+			props = append(props, "retryAfter", retryAfter, "retryAfter!", retryAfter)
 		}
 		// 503 UNAVAILABLE is a transient overload (the model is momentarily swamped), not a permanent
 		// failure. Gemini attaches no retryDelay to it, so we retry with a modest default wait, keeping
 		// the provider symmetric with Anthropic's retryable 529 overload.
 		if httpResp.StatusCode == http.StatusServiceUnavailable {
 			wait := 5 * time.Second
-			props = append(props, "retryAfter", wait.String())
+			props = append(props, "retryAfter", wait.String(), "retryAfter!", wait.String())
 			svc.blockModel(model, wait)
 		}
 		props = append(props, errorDetailAttrs(httpResp.Header, rawBody)...)

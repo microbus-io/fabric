@@ -82,6 +82,17 @@ limit counts the bytes it produces. Decompressing is not one to add: a few megab
 memory shared by the requests in flight, so the ingress refuses compressed bodies instead (the ingress's notes, "The
 body is read before the time budget starts").
 
+### `ErrorPrinter` shows a client only the properties that are marked for it
+
+Properties are mostly added for the logs, such as a URL or a file name, and an error takes on those of every error that it
+wraps, so whatever a microservice down the chain attached would reach the client unless its author thought of it. A name
+that ends with a bang is an opt-in instead, which fails closed, and crosses the bus with the error as any other name does.
+The mark is part of the name for whoever reads the property in code, so a property that both code and clients read is set
+twice, as the providers of LLMs do with `retryAfter`.
+
+In `LOCAL` and `TESTING` all properties are printed, the public ones without their bang too, so that a name is the same in
+every deployment. A frontend that relies on a property that is not marked therefore works there, and fails once deployed.
+
 ### `ErrorPrinter` keeps the headers that middleware set
 
 `ErrorPrinter` gives the rest of the chain a recorder, and when the chain returns an error it writes the error in place

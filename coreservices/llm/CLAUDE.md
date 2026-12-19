@@ -237,6 +237,10 @@ attaches `retryAfter` only on a genuine, transient throttle. Presence ⇒ retrya
 wait; absence ⇒ permanent. This fails closed - an error nobody could classify simply has no `retryAfter`
 and is not retried.
 
+The providers set the same wait as `retryAfter!` too, the form that the HTTP ingress shows to an external client, so that
+one whose request met the rate limit knows when to try again. `retryAfter` alone is the contract: a provider of a project
+that sets only that is retried as well.
+
 **In the `ChatLoop` workflow, `CallLLM` retries.** When `turn` returns a `retryAfter` error, `CallLLM` arms `flow.Retry`
 with the same backoff as the foreman's redelivery: from about a second, doubling up to about an hour, both scaled by one
 random factor between 0.8 and 1.2, so that the steps a throttle held do not all arrive together. It also sleeps for the
