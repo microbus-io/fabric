@@ -22,10 +22,18 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/application"
+	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/accesstoken"
 	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
+	"github.com/microbus-io/fabric/coreservices/openapiportal"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
 	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -231,4 +239,88 @@ func TestMcpportal_Modern(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestMcpportal_OwnPaths checks the endpoints that .claude/rules/mcp.txt has an application put in front of the portal.
+func TestMcpportal_OwnPaths(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	toolSvc := connector.New("own.paths.test")
+	double := func(w http.ResponseWriter, r *http.Request) error {
+		_, err := w.Write([]byte("{}"))
+		return errors.Trace(err)
+	}
+	forward := func(w http.ResponseWriter, r *http.Request) error {
+		res, err := mcpportalapi.NewClient(toolSvc).
+			WithOptions(pub.URL("https://mcp:443"), pub.CopyHeaders(r.Header)).
+			MCP(r.Context(), r.Method, "", r.Body)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		err = httpx.Copy(w, res)
+		return errors.Trace(err)
+	}
+	support, sales := sub.RequiredClaims(`realm=="support"`), sub.RequiredClaims(`realm=="sales"`)
+	assert.NoError(toolSvc.Subscribe("OpenTool", double, sub.Function(doubleIn{}, doubleOut{})))
+	assert.NoError(toolSvc.Subscribe("SupportTool", double, sub.Function(doubleIn{}, doubleOut{}), support))
+	assert.NoError(toolSvc.Subscribe("SalesTool", double, sub.Function(doubleIn{}, doubleOut{}), sales))
+	assert.NoError(toolSvc.Subscribe("SupportMCP", forward, sub.At("ANY", "//support-mcp"), sub.Web(), support))
+	assert.NoError(toolSvc.Subscribe("SalesMCP", forward, sub.At("ANY", "//sales-mcp"), sub.Web(), sales))
+
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(accesstoken.NewService(), openapiportal.NewService(), NewService(), toolSvc, tester)
+	app.RunInTest(t)
+
+	actor := func(realm string) pub.Option {
+		return pub.Actor(jwt.MapClaims{"iss": "access.token.core", "idp": "tester", "realm": realm})
+	}
+	const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+	list := func(url string, options ...pub.Option) (tools map[string]bool, err error) {
+		res, err := tester.Request(ctx, append(options,
+			pub.POST(url),
+			pub.Body(listTools),
+			pub.Header("MCP-Protocol-Version", "2026-07-28"),
+			pub.Header("Mcp-Method", "tools/list"),
+		)...)
+		if err != nil {
+			return nil, err
+		}
+		var resp struct {
+			Result struct {
+				Tools []struct {
+					Name string `json:"name"`
+				} `json:"tools"`
+			} `json:"result"`
+		}
+		err = json.NewDecoder(res.Body).Decode(&resp)
+		tools = map[string]bool{}
+		for _, tool := range resp.Result.Tools {
+			tools[tool.Name] = true
+		}
+		return tools, err
+	}
+	openTool := utils.ToolName("OpenTool", "POST", "own.paths.test:443/open-tool")
+	supportTool := utils.ToolName("SupportTool", "POST", "own.paths.test:443/support-tool")
+	salesTool := utils.ToolName("SalesTool", "POST", "own.paths.test:443/sales-tool")
+
+	tools, err := list("https://support-mcp", actor("support"))
+	assert.NoError(err)
+	assert.True(tools[openTool] && tools[supportTool] && !tools[salesTool], tools)
+	tools, err = list("https://sales-mcp", actor("sales"))
+	assert.NoError(err)
+	assert.True(tools[openTool] && tools[salesTool] && !tools[supportTool], tools)
+
+	_, err = list("https://support-mcp")
+	assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
+	_, err = list("https://support-mcp", actor("sales"))
+	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+
+	res, err := tester.Request(ctx, pub.GET("https://support-mcp"), actor("support"))
+	if assert.NoError(err) {
+		assert.Equal(http.StatusMethodNotAllowed, res.StatusCode)
+	}
 }

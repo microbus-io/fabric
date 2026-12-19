@@ -139,4 +139,5 @@ Add a revision to the lists in `protocol.go` only together with what it requires
 The spec requires a server to validate `Origin`, against DNS rebinding. The HTTP ingress does it for every endpoint: it
 serves only its `AllowedHosts`, and refuses with a `403` an origin that its lists of origins exclude. It also answers an
 invalid bearer token with a `401`. The portal does not publish the metadata of an authorization server, so a client gets
-its token some other way.
+its token some other way. An application that wants a `401` for a caller without one puts an endpoint of its own in
+front of the portal, as `.claude/rules/mcp.txt` describes.

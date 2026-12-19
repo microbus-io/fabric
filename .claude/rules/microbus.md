@@ -571,6 +571,8 @@ Only `FeatureFunction` and `FeatureWeb` endpoints can be `Chat` tools; a tool UR
 
 The `llm.core` service orchestrates the tool-calling loop. Do not `ForHost` the client to a provider (`claudellm`, `chatgptllm`, `geminillm`) directly - that bypasses the loop.
 
+**IMPORTANT**: Before adding an MCP server, or changing which endpoints MCP clients see, read `.claude/rules/mcp.txt`.
+
 ### Connecting to Remote APIs
 
 Wrap each remote API (e.g. a third-party web service) in its own microservice. This:

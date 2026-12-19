@@ -32,7 +32,7 @@ calls for a Claude Code-specific tool, use the equivalent Codex tool or shell co
 
 List the files in `.claude/rules/` to find the shared rules, both `.md` and `.txt` files. For work on applications
 or microservices built with Microbus, read `.claude/rules/microbus.md` and follow its references to the rules that
-apply to your task, including those for authentication, SQL, workflows, and Python.
+apply to your task, including those for authentication, SQL, workflows, MCP, and Python.
 
 If a downstream project has no `.claude/skills/` directory, use the skills under `.claude/skills/` in the Microbus
 module directory reported by `go list -m -f '{{.Dir}}' github.com/microbus-io/fabric`.

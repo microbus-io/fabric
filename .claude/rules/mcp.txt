@@ -1,0 +1,62 @@
+# MCP Servers
+
+The `mcp.core` microservice (`coreservices/mcpportal`) serves the functions and web handlers of the application as tools
+to MCP clients, such as Claude, at `/mcp` of the HTTP ingress. It gets the tools from `openapi.core`
+(`coreservices/openapiportal`), so the main app needs both.
+
+## Which Tools a Client Sees
+
+A client sees, and can call, only the tools that its token allows: an endpoint whose `requiredClaims` the caller does
+not meet is left out. An endpoint without `requiredClaims` is a tool for everyone, anonymous callers included. Tasks and
+workflows are not tools. The tools are also those of the port of the request, which is `:443` through the ingress unless
+its URL names another, so an endpoint on `:444` is not a tool there.
+
+`/mcp` itself requires no claims. A client without a token gets no `401` there, only the tools that are open to
+everyone.
+
+## An MCP Server of Your Own Path and Claims
+
+To require a token, or to offer several MCP servers, add a web handler for each with the `add-web` skill, gate it with
+`requiredClaims`, and have it forward to the portal:
+
+```go
+// SupportMCP is the MCP server of the support team.
+var SupportMCP = define.Web{ // MARKER: SupportMCP
+	Name: "SupportMCP",
+	Host: Hostname, Method: "ANY", Route: "//support-mcp",
+	RequiredClaims: `realm=="support"`,
+}
+```
+
+```go
+func (svc *Service) SupportMCP(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: SupportMCP
+	res, err := mcpportalapi.NewClient(svc).
+		WithOptions(pub.URL("https://mcp:443"), pub.CopyHeaders(r.Header)).
+		MCP(r.Context(), r.Method, "", r.Body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = httpx.Copy(w, res)
+	return errors.Trace(err)
+}
+```
+
+- A caller without a token gets a `401`, and one whose claims do not match a `403`.
+- Set the method to `ANY`, since MCP clients also send `GET` and `DELETE`, which the portal answers.
+- Keep `pub.URL` with the port of the tools. Without it, the request goes to port `:0`, and the tools on `:443` are
+  missing from the list.
+- Keep `pub.CopyHeaders`. The portal refuses a request whose MCP headers do not match its body.
+- To close `/mcp`, so that only your own path is left, add it to the `BlockedPaths` of `http.ingress.core`.
+
+## Different Tools on Each Server
+
+The path decides who gets in, not which tools they see: the claims of the caller do, on any path. To give each server
+tools of its own, issue a token for each, with a claim that names it, such as `realm`, and require the claim both on the
+path and on the endpoints that are its tools, e.g. `realm=="support"`. An endpoint that belongs to two of them requires
+`realm=="support" || realm=="sales"`, and one without `requiredClaims` is a tool of every server.
+
+## Connecting a Client
+
+The user configures the client with the URL of the server and a bearer token, which the client sends in the
+`Authorization: Bearer <token>` header. The portal does not point a client to a page to sign in to, so the user needs
+to get the token from the authenticator of the application, which `.claude/rules/auth.txt` describes.

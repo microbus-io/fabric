@@ -124,7 +124,8 @@ func matchHeader(r *http.Request, name string, bodyValue string) *jsonrpcError {
 	}
 	value, ok := decodeHeader(values[0])
 	if !ok || value != bodyValue || len(values) > 1 {
-		return badRequest(rpcHeaderMismatch, "Header mismatch: "+name+" header does not match the body value "+strconv.Quote(bodyValue))
+		message := "Header mismatch: " + name + " header does not match the body value " + strconv.Quote(bodyValue)
+		return badRequest(rpcHeaderMismatch, message)
 	}
 	return nil
 }
