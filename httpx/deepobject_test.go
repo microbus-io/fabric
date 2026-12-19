@@ -887,9 +887,9 @@ func TestHttpx_DeepObjectValueParsing(t *testing.T) {
 		assert.Equal(map[string]Place{"k": {Zip: "94110", Count: 5}}, merged.M)
 	}
 
-	// The string option is not needed, and a number beyond float64 is a string in an interface
+	// A number is a float64 in an interface, and one beyond float64 is a string
 	var untyped struct {
-		QA  any `json:"qa,string"`
+		QA  any `json:"qa"`
 		Big any `json:"big"`
 	}
 	err = DecodeDeepObject(url.Values{"qa": {"5"}, "big": {"1e400"}}, &untyped)
