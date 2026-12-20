@@ -22,7 +22,7 @@ type Mock struct {
 	mockResume             func(ctx context.Context, flowKey string, resumeData any) (err error)                                                                  // MARKER: Resume
 	mockCancel             func(ctx context.Context, flowKey string, reason string) (err error)                                                                   // MARKER: Cancel
 	mockTerminate          func(ctx context.Context, flowKey string, reason string) (err error)                                                                   // MARKER: Terminate
-	mockFork               func(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error)                                           // MARKER: Fork
+	mockFork               func(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error)               // MARKER: Fork
 	mockHistory            func(ctx context.Context, flowKey string) (steps []foremanapi.FlowStep, err error)                                                     // MARKER: History
 	mockStep               func(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error)                                                       // MARKER: Step
 	mockListOpen           func(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error)                                          // MARKER: ListOpen
@@ -36,7 +36,7 @@ type Mock struct {
 	mockAwait              func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                                   // MARKER: Await
 	mockPoll               func(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                                   // MARKER: Poll
 	mockRun                func(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) // MARKER: Run
-	mockContinue           func(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error)                                          // MARKER: Continue
+	mockContinue           func(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error)              // MARKER: Continue
 	mockHistoryMermaid     func(w http.ResponseWriter, r *http.Request) (err error)                                                                               // MARKER: HistoryMermaid
 }
 
@@ -146,15 +146,15 @@ func (svc *Mock) Terminate(ctx context.Context, flowKey string, reason string) (
 }
 
 // MockFork sets up a mock handler for Fork.
-func (svc *Mock) MockFork(handler func(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error)) *Mock { // MARKER: Fork
+func (svc *Mock) MockFork(handler func(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error)) *Mock { // MARKER: Fork
 	svc.mockFork = handler
 	return svc
 }
 
 // Fork executes the mock handler.
-func (svc *Mock) Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) { // MARKER: Fork
+func (svc *Mock) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Fork
 	if svc.mockFork != nil {
-		newFlowKey, err = svc.mockFork(ctx, stepKey, stateOverrides)
+		newFlowKey, err = svc.mockFork(ctx, stepKey, stateOverrides, opts)
 	}
 	return newFlowKey, errors.Trace(err)
 }
@@ -342,15 +342,15 @@ func (svc *Mock) Run(ctx context.Context, workflowURL string, initialState any, 
 }
 
 // MockContinue sets up a mock handler for Continue.
-func (svc *Mock) MockContinue(handler func(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error)) *Mock { // MARKER: Continue
+func (svc *Mock) MockContinue(handler func(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error)) *Mock { // MARKER: Continue
 	svc.mockContinue = handler
 	return svc
 }
 
 // Continue executes the mock handler.
-func (svc *Mock) Continue(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) { // MARKER: Continue
+func (svc *Mock) Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Continue
 	if svc.mockContinue != nil {
-		newFlowKey, err = svc.mockContinue(ctx, flowKey, additionalState)
+		newFlowKey, err = svc.mockContinue(ctx, flowKey, additionalState, opts)
 	}
 	return newFlowKey, errors.Trace(err)
 }

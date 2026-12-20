@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -155,14 +154,10 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 
 // redeliver has the engine send the step again after its backoff plus wait, and returns nil. Once the backoff would
 // pass the RedeliveryHorizon, it gives up and fails the step with the error that kept it from being delivered. The
-// backoff starts at about a second and doubles up to about an hour, both scaled by one random factor so that the steps
-// that waited on one microservice do not all arrive when it returns. It returns the flow's cancellation as is.
+// backoff doubles from a second up to an hour, each delay shortened at random by up to a fifth so that the steps that
+// waited on one microservice do not all arrive when it returns. It returns the flow's cancellation as is.
 func (svc *Service) redeliver(flow *workflow.Flow, err error, wait time.Duration) (gaveUp bool, _ error) {
-	spread := 0.8 + 0.4*rand.Float64()
-	yield, redeliverErr := flow.Redeliver(
-		time.Duration(float64(time.Second)*spread), 2.0, time.Duration(float64(time.Hour)*spread),
-		svc.RedeliveryHorizon(),
-	)
+	yield, redeliverErr := flow.Redeliver(time.Second, 2.0, time.Hour, 0.2, svc.RedeliveryHorizon())
 	if redeliverErr != nil {
 		return false, errors.Trace(redeliverErr)
 	}

@@ -5,7 +5,7 @@ general:
   hostname: foreman.core
   description: Foreman orchestrates agentic workflow execution.
   package: github.com/microbus-io/fabric/coreservices/foreman
-  modifiedAt: "2026-12-19T21:23:20Z"
+  modifiedAt: "2026-12-20T06:06:27Z"
 
 configs:
   Shards:
@@ -127,13 +127,16 @@ functions:
     method: POST
     route: :444/terminate
   Fork:
-    signature: Fork(stepKey string, stateOverrides any) (newFlowKey string)
+    signature: Fork(stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string)
     description: |-
       Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
       there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
       be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-      history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-      baggage.
+      history starts there, and the earlier steps stay in the original.
+
+      The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
+      of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
+      unless one is set.
     method: POST
     route: :444/fork
   History:
@@ -234,13 +237,15 @@ functions:
     method: POST
     route: :444/run
   Continue:
-    signature: Continue(flowKey string, additionalState any) (newFlowKey string)
+    signature: Continue(flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string)
     description: |-
       Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-      additional state folded in through the graph's reducers. The new flow inherits its policy
-      (priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-      Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-      flow that is not completed is a 409.
+      additional state folded in through the graph's reducers. Continuing one flow twice makes two flows, so a caller keeping a
+      chain continues the key the last Continue returned. A flow that is not completed is a 409.
+
+      The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
+      opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
+      takes the default FairnessWeight unless one is set.
     method: POST
     route: :444/continue
 

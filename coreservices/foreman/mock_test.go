@@ -133,10 +133,10 @@ func TestForeman_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockFork(func(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) {
+		_local.mock.MockFork(func(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) {
 			return
 		})
-		_, err := _local.mock.Fork(ctx, _sublocal.in.StepKey, _sublocal.in.StateOverrides)
+		_, err := _local.mock.Fork(ctx, _sublocal.in.StepKey, _sublocal.in.StateOverrides, _sublocal.in.Opts)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -328,10 +328,10 @@ func TestForeman_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockContinue(func(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) {
+		_local.mock.MockContinue(func(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error) {
 			return
 		})
-		_, err := _local.mock.Continue(ctx, _sublocal.in.FlowKey, _sublocal.in.AdditionalState)
+		_, err := _local.mock.Continue(ctx, _sublocal.in.FlowKey, _sublocal.in.AdditionalState, _sublocal.in.Opts)
 		_sublocal.assert.NoError(err)
 	})
 

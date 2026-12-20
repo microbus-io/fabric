@@ -17,7 +17,7 @@ const Hostname = "foreman.core"
 const Name = "Foreman"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 66
+const Version = 67
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `Foreman orchestrates agentic workflow execution.`
@@ -236,8 +236,11 @@ type TerminateOut struct { // MARKER: Terminate
 Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
 there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
 be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-baggage.
+history starts there, and the earlier steps stay in the original.
+
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
+of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
+unless one is set.
 */
 var Fork = define.Function{ // MARKER: Fork
 	Name: "Fork",
@@ -247,8 +250,9 @@ var Fork = define.Function{ // MARKER: Fork
 
 // ForkIn are the input arguments of Fork.
 type ForkIn struct { // MARKER: Fork
-	StepKey        string `json:"stepKey,omitzero"`
-	StateOverrides any    `json:"stateOverrides,omitzero"`
+	StepKey        string                `json:"stepKey,omitzero"`
+	StateOverrides any                   `json:"stateOverrides,omitzero"`
+	Opts           *workflow.FlowOptions `json:"opts,omitzero" jsonschema_description:"Options that replace those of the original flow. Baggage is ignored"`
 }
 
 // ForkOut are the output arguments of Fork.
@@ -522,10 +526,12 @@ type RunOut struct { // MARKER: Run
 
 /*
 Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-additional state folded in through the graph's reducers. The new flow inherits its policy
-(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-flow that is not completed is a 409.
+additional state folded in through the graph's reducers. Continuing one flow twice makes two flows, so a caller keeping a
+chain continues the key the last Continue returned. A flow that is not completed is a 409.
+
+The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
+opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
+takes the default FairnessWeight unless one is set.
 */
 var Continue = define.Function{ // MARKER: Continue
 	Name: "Continue",
@@ -535,8 +541,9 @@ var Continue = define.Function{ // MARKER: Continue
 
 // ContinueIn are the input arguments of Continue.
 type ContinueIn struct { // MARKER: Continue
-	FlowKey         string `json:"flowKey,omitzero"`
-	AdditionalState any    `json:"additionalState,omitzero"`
+	FlowKey         string                `json:"flowKey,omitzero"`
+	AdditionalState any                   `json:"additionalState,omitzero"`
+	Opts            *workflow.FlowOptions `json:"opts,omitzero" jsonschema_description:"Options that replace those of the flow that it continues. Baggage is ignored"`
 }
 
 // ContinueOut are the output arguments of Continue.

@@ -583,7 +583,7 @@ func TestLLM_ChatLoop(t *testing.T) { // MARKER: ChatLoop
 		// Continue adds the items it is given to the conversation
 		nextKey, err := fm.Continue(ctx, flowKey, map[string]any{
 			"items": []llmapi.Item{llmapi.NewMessage("user", "again").AsItem()},
-		})
+		}, nil)
 		assert.NoError(err)
 		assert.Equal(append(slices.Clone(final), "again", "more"), conversation(nextKey))
 	})
@@ -1636,7 +1636,7 @@ func TestLLM_ToolAttachments(t *testing.T) {
 		check(loopOut.ItemsOut, expected...)
 		check(sent[len(sent)-1], expected...)
 		if len(sent) == 1 {
-			flowKey, err = fm.Continue(ctx, flowKey, map[string]any{"items": user})
+			flowKey, err = fm.Continue(ctx, flowKey, map[string]any{"items": user}, nil)
 			assert.Must(assert.NoError(err))
 		}
 	}

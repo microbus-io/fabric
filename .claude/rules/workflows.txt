@@ -270,7 +270,7 @@ if yield {
 if err != nil {
     // The child failed, or could not start. The task may inspect err and retry, route, or propagate.
     if errors.StatusCode(err) == http.StatusServiceUnavailable {
-        yield, err := flow.Retry(time.Second, 2.0, 30*time.Second, 5*time.Minute)
+        yield, err := flow.Retry(time.Second, 2.0, 30*time.Second, 0.2, 5*time.Minute)
         if err != nil {
             return errors.Trace(err) // the flow was cancelled
         }
@@ -572,7 +572,7 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
     switch status {
     case "running":
         // Not done yet - schedule another poll. The give-up horizon bounds the total backoff.
-        yield, err := flow.Retry(30*time.Second, 1.0, 0, time.Hour) // poll every 30s, give up after 1h of backoff
+        yield, err := flow.Retry(30*time.Second, 1.0, 0, 0, time.Hour) // poll every 30s, give up after 1h of backoff
         if err != nil {
             return "", errors.Trace(err) // the flow was cancelled
         }
@@ -588,7 +588,7 @@ func (svc *Service) PollJobStatus(ctx context.Context, flow *workflow.Flow, jobI
 }
 ```
 
-`flow.Retry(initialDelay, delayMultiplier, maxIntervalDelay, giveUpAfter)` is bounded by **the total of its backoff delays, not a count and not the time since the step was created**: it returns `yield` true while the delays it has asked for, the next one included, add up to at most `giveUpAfter`, and false once they would exceed it, when the task returns its own error. It arms nothing and returns an error, which the task returns as it is, when the step runs after its flow was cancelled (an error `workflow.IsCancelled` recognizes) or for an invalid argument (a `400`). Time the step spends queued, running or sleeping does not count, so a task that wants its run time bounded keeps its own budget. A zero `initialDelay` never reaches the bound, so bound immediate retries by `flow.Attempt()`. The delay before attempt N is `min(initialDelay * delayMultiplier^N, maxIntervalDelay)`: a zero `initialDelay` retries immediately, a `delayMultiplier` of 1.0 gives a fixed interval, and a zero `maxIntervalDelay` leaves it uncapped. Pass `giveUpAfter <= 0` for no horizon, and to bound by count instead, pass `0` and gate on `flow.Attempt()`. `Retry` carries no condition of its own, so the task writes the retryable predicate in the surrounding `if`; timeout-only retry calls it only when `errors.StatusCode(err) == http.StatusRequestTimeout`, since both foreman-side and handler-side timeouts surface as 408.
+`flow.Retry(initialDelay, delayMultiplier, maxIntervalDelay, jitter, giveUpAfter)` is bounded by **the total of its backoff delays, not a count and not the time since the step was created**: it returns `yield` true while the delays it has asked for, the next one included, add up to at most `giveUpAfter`, and false once they would exceed it, when the task returns its own error. It arms nothing and returns an error, which the task returns as it is, when the step runs after its flow was cancelled (an error `workflow.IsCancelled` recognizes) or for an invalid argument (a `400`). Time the step spends queued, running or sleeping does not count, so a task that wants its run time bounded keeps its own budget. A zero `initialDelay` never reaches the bound, so bound immediate retries by `flow.Attempt()`. The delay before attempt N is `min(initialDelay * delayMultiplier^N, maxIntervalDelay)`: a zero `initialDelay` retries immediately, a `delayMultiplier` of 1.0 gives a fixed interval, and a zero `maxIntervalDelay` leaves it uncapped. `jitter`, from 0 to 1, is the share of each delay that is random, so that steps that fail together, such as when a dependency goes down, do not all come back together: 0.2 waits between 80% and 100% of the delay. It only shortens a delay, and the bound counts the delays before it. To wait at least as long as a dependency asks, such as in a `Retry-After`, call `flow.Sleep` for that time, which is added to the delay and never shortened, rather than pass it as `initialDelay`. Pass `giveUpAfter <= 0` for no horizon, and to bound by count instead, pass `0` and gate on `flow.Attempt()`. `Retry` carries no condition of its own, so the task writes the retryable predicate in the surrounding `if`; timeout-only retry calls it only when `errors.StatusCode(err) == http.StatusRequestTimeout`, since both foreman-side and handler-side timeouts surface as 408.
 
 **A step is what `Retry` repeats.** The next run starts over: its `Interrupt` asks the human again, and its `Subgraph` runs a new child. So a task that must keep an answer does only the asking, and the work that may need retrying, such as a call that can be rate-limited, goes in the next step, which reads the answer from the state.
 
@@ -654,10 +654,10 @@ err = foremanapi.NewClient(svc).Terminate(ctx, flowID, "superseded")
 err = foremanapi.NewClient(svc).Resume(ctx, flowID, resumeData)
 
 // Continue a completed flow with new input (multi-turn pattern). Returns a new running flow that starts from
-// the completed flow's final state and inherits its policy. The caller keeps the chain: continue the key the
+// the completed flow's final state, and runs as the same actor. The caller keeps the chain: continue the key the
 // last Continue returned. Continuing one flow twice makes two flows, and a flow not completed is a 409.
-// It takes no options - use Create with the final state from Snapshot to set policy explicitly.
-nextFlowID, err := foremanapi.NewClient(svc).Continue(ctx, flowID, additionalState)
+// With nil options, it keeps the priority, fairness and time budget of the completed flow.
+nextFlowID, err := foremanapi.NewClient(svc).Continue(ctx, flowID, additionalState, nil)
 ```
 
 For typed workflow invocation in tests, use the generated `Executor`. The test's app must include `foreman.NewService()`, which runs the flow:
@@ -676,14 +676,20 @@ A flow can carry scheduling hints via `*workflow.FlowOptions` (a flow-level conc
 ```go
 opts := &workflow.FlowOptions{
     Priority:       1,        // 1 to the foreman MaxPriority config (5 by default), lower runs first; 0 = unset -> the midpoint
-    FairnessKey:    "tenant-42", // "" -> derived from the tid/tenant actor claim, else the "" bucket
-    FairnessWeight: 2.0,      // relative dispatch share of the fairness key; 0 -> 1
+    FairnessKey:    "tenant-42", // a key to share the workers fairly by; "" -> one bucket for all flows that set none
+    FairnessWeight: 2000,     // relative dispatch share of the fairness key, 1 to 1,000,000; 0 -> 1000
 }
 outcome, err := foremanapi.NewClient(svc).Run(ctx, myworkflowapi.MyWorkflow.URL(), initialState, opts)
 flowID, err := foremanapi.NewClient(svc).Create(ctx, myworkflowapi.MyWorkflow.URL(), initialState, opts)
 ```
 
-`FlowOptions` authors a flow's policy **once at genesis** (`Create`/`Run`). Derived operations inherit it and take no options: `Continue` inherits the policy of the flow it continues, `Fork` the **origin's**, and subgraphs the **parent's** - choosing a derived operation *is* choosing "inherit." `Create` with the previous flow's final state (from `Snapshot`) is the explicit-policy escape hatch. The foreman owns all defaulting; pass `nil` (or leave a field zero) to take the default. A flow that sets no priority gets the midpoint of the range (3 at the default `MaxPriority` of 5), and `Create`/`Run` reject a priority above `MaxPriority`. The foreman ignores `Baggage` in `FlowOptions`: a flow runs as the verified actor of the caller of `Create`/`Run`, so a flow that must run as an actor is started by a call made as that actor, such as with `pub.Actor` in a test.
+The options are set when a flow is started, and do not change after. Pass `nil`, or leave a field zero, to take the default in `Create` and `Run`, and to keep the value of the source flow in `Continue` and `Fork`. `DeleteOnCompletion` is never kept. A fairness key other than the source flow's takes the default weight, unless one is set. A subgraph always has the options of its parent. A flow that sets no priority gets the midpoint of the range (3 at the default `MaxPriority` of 5), and a priority above `MaxPriority` is rejected.
+
+In an application with tenants, set `FairnessKey` to the tenant, read from the claims of the actor. Otherwise all flows share one bucket, and a tenant that starts many flows holds up the others.
+
+A flow runs as the actor of the caller of `Create` or `Run`, or with no actor if the caller has none. `Resume`, `Continue` and `Fork` keep that actor, whoever calls them. Only the identity is fixed: each step gets a new access token, for which the claims transformers run again, so its claims are those of the day. To run a flow as someone else, call `Create`, with the final state of the other flow from `Snapshot` if needed. A flow that must run as an actor is created by a call made as that actor, such as with `pub.Actor` in a test, and not from a ticker, which has none. The foreman ignores `Baggage` in `FlowOptions`.
+
+A microservice that takes the key of a flow or a step from a user, and calls `Resume`, `Continue` or `Fork` with it, first checks that the flow is theirs, such as by a record of its own, or that the user may act for others, such as an operator. The foreman does not check it, and the tasks run with the claims of the actor who created the flow.
 
 There is no time-delayed start option. For a deferred start, give the workflow an entry task that calls `flow.Interrupt`; the flow rests as `interrupted` until a `Resume` releases it (the event trigger). `flow.Sleep` inside a task is the in-flow wait.
 
@@ -783,7 +789,7 @@ about to wait, so it (or a step just ahead of it) reports "pending" first.
 ## Debugging Workflows
 
 - `foremanapi.NewClient(svc).History(ctx, flowID)` - step-by-step execution trace with state snapshots and nested subgraph history
-- `foremanapi.NewClient(svc).Fork(ctx, stepKey, stateOverrides)` - re-run a closed flow from the chosen step, with modified state, as a new self-contained flow that inherits the origin's scheduling/baggage. The fork copies only what re-running the step needs, so its `History` starts there: read the earlier steps from the original. A fork from a step inside a fan-out branch keeps the other branches as the original ended them, so one that failed is still lost: fork at the fan-out to re-run them all. The original flow is immutable; Fork never mutates it. A terminal flow is recovered only by forking, not by an in-place restart.
+- `foremanapi.NewClient(svc).Fork(ctx, stepKey, stateOverrides, opts)` - re-run a closed flow from the chosen step, with modified state, as a new self-contained flow that runs as the actor of the original. With nil `opts`, it keeps the priority, fairness and time budget of the original. The fork copies only what re-running the step needs, so its `History` starts there: read the earlier steps from the original. A fork from a step inside a fan-out branch keeps the other branches as the original ended them, so one that failed is still lost: fork at the fan-out to re-run them all. The original flow is immutable; Fork never mutates it. A terminal flow is recovered only by forking, not by an in-place restart.
 
 ## Listing, Retaining and Removing Flows
 

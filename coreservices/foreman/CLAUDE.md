@@ -17,9 +17,8 @@ schema, metrics, and tracing. This service owns only the Microbus seam:
   (mint the actor token from baggage, POST the flow to the task URL, send again a step it could not deliver, and return
   any other error undecorated). The engine has no stop-notification callback and no cross-replica transport, so `Host`
   carries neither.
-- **Identity**: actor claims + tenant are read from `frame.Of(ctx)` at `Create`/`Run` and passed to the
-  engine as opaque `FlowOptions.Baggage`; the engine never interprets them. Baggage sent by the caller is always
-  replaced, and left empty for a caller with no actor.
+- **Identity**: the actor claims are read from `frame.Of(ctx)` at `Create`/`Run` and passed to the engine as opaque
+  `FlowOptions.Baggage`; the engine never interprets them. Baggage sent by the caller is always dropped.
 - **Config / lifecycle**: `OnStartup` builds the engine from the config (`Shards`, `Workers`, `TimeBudget`,
   `MaxPriority`, `Retention`, `FlowExpiration`), injects the connector's meter/tracer/slog providers, and starts it.
 
@@ -57,16 +56,16 @@ step too, the safer guess when it may be the task that does not end. Do not use 
 starts the step over, so a task whose microservice went away after a human answered its `Interrupt`, or after its
 subgraph returned, would ask again or run a new child.
 
-**One backoff for every cause, bounded by `RedeliveryHorizon`.** The backoff starts at about a second and doubles up to
-about an hour, both scaled by one random factor between 0.8 and 1.2, so that the steps that waited on one microservice
-do not all arrive when it returns, also once they reach the cap: dense early, to catch a restart or a deploy, and no
-step waits more than 72 minutes after its microservice returns. The horizon bounds the total of the backoff delays, not
-the waits past a deadline, and its default of 96 hours, about 107 deliveries, covers an outage over a long weekend. Past
-it the step fails with a 503, what Dwarf's `Host` contract asks of a host that waited for a worker. With one policy, a
-step's count of redeliveries means one thing, whatever the cause. The step fails without the fault code of the error
-that kept it from being delivered, which keeps its status. A parent flow whose task returns that error from its
-`flow.Subgraph` would otherwise take it for one to send again, and every redelivery would replay the same result of the
-child, for another whole horizon.
+**One backoff for every cause, bounded by `RedeliveryHorizon`.** The backoff doubles from a second up to an hour, and a
+jitter shortens each delay by up to a fifth, so that the steps that waited on one microservice do not all arrive when it
+returns, also once they reach the cap: dense early, to catch a restart or a deploy, and no step waits more than an hour
+after its microservice returns. The horizon bounds the total of the backoff delays, not the waits past a deadline, and
+its default of 96 hours, about 107 deliveries, covers an outage over a long weekend. Past it the step fails with a 503,
+what Dwarf's `Host` contract asks of a host that waited for a worker. With one policy, a step's count of redeliveries
+means one thing, whatever the cause. The step fails without the fault code of the error that kept it from being
+delivered, which keeps its status. A parent flow whose task returns that error from its `flow.Subgraph` would otherwise
+take it for one to send again, and every redelivery would replay the same result of the child, for another whole
+horizon.
 
 Do not bound the redelivery by the step's time budget: the budget says how long a task may run once it started, not how
 long its microservice may be missing, and a task with a short `sub.TimeBudget` would fail its flow in any deploy that
@@ -132,12 +131,11 @@ SQLite file (`journal_mode(WAL)`, `synchronous(NORMAL)`, and `auto_vacuum(FULL)`
 drops its days); PROD/LAB use the `Shards` secret verbatim. Each shard carries its own DSN - the engine never
 templates one - so a multi-shard deployment names every database explicitly.
 
-**Actor token is minted per `ExecuteTask` from baggage (`mintActorToken`).** The original caller's actor
-claims are captured into `FlowOptions.Baggage` at `Create`/`Run` and ride the dispatch ctx for the flow's
-whole life. Each task dispatch mints a *fresh* access token from those claims so the downstream task runs as
-the original actor, even hours later. The `iss`/`idp` swap sets the minted token's issuer to the actor's
-original identity provider, so the downstream authorizes against the right issuer. No claims → empty token →
-unauthenticated dispatch.
+**Actor token is minted per `ExecuteTask` from baggage (`mintActorToken`).** The original caller's actor claims are
+captured into `FlowOptions.Baggage` at `Create`/`Run` and ride the dispatch ctx for the flow's whole life. Each task dispatch
+mints a *fresh* access token from those claims so the downstream task runs as that actor, even hours later. The
+`iss`/`idp` swap sets the minted token's issuer to the actor's original identity provider, so the downstream authorizes
+against the right issuer. No claims → empty token → unauthenticated dispatch.
 
 The claims transformers of `access.token.core` run at each of these mints, so a step has the claims that the application
 gives the actor when it runs, such as the roles of that day. The baggage itself is written once and stays as it was, which
@@ -148,22 +146,23 @@ A transformer that refuses the actor, with a `401` or a `403`, leaves the step w
 ingress. Failing the step instead would fail its `onError` step too, since that needs a token as well.
 
 Because `access.token.core` signs whatever claims it is given, the baggage must hold only claims the connector has
-verified. `resolveOptions` therefore replaces any `Baggage` in the caller's options, leaving it empty for a caller with
-no actor, and works on a copy so an in-process caller's options are not modified. Replacing it only when the caller had
-an actor let an anonymous caller plant arbitrary claims and have them signed for every task of the flow. The field
-reaches the wire at all because `Create`/`Run` take the engine's `FlowOptions` as is; a separate wire type without it
-would change `*workflow.FlowOptions` in every generated `Executor`, for a field that is ignored anyway. Nothing else can
-set baggage: `flow.Subgraph` takes no options and the carrier holds none, and `Continue`/`Fork` inherit the baggage of
-their source flow.
+verified. `resolveOptions` therefore drops any `Baggage` in the caller's options, and `Create` and `Run` then set it to
+the claims of the caller's actor, if any. It works on a copy so an in-process caller's options are not modified.
+Dropping it only when the caller had an actor let an anonymous caller plant arbitrary claims and have them signed for
+every task of the flow. The field reaches the wire at all because the endpoints take the engine's `FlowOptions` as is; a
+separate wire type without it would change `*workflow.FlowOptions` in every generated `Executor`, for a field that is
+ignored anyway. Nothing else can set baggage: `flow.Subgraph` takes no options and the carrier holds none.
 
-**Only the genesis endpoints route through `resolveOptions`.** Policy (`FlowOptions`) is authored once at
-genesis - `Create` and `Run` - so only those two inject the caller's actor claims and tenant fairness key
-into baggage. The derived operations take no options and inherit their source's policy:
-`Continue` inherits the policy of the flow it continues, `Fork` the origin's. Their foreman handlers therefore
-delegate straight to the engine with no `resolveOptions` call - re-injecting the *current* caller's identity would
-be wrong, since a derived flow runs as the original actor (the inherited baggage already carries those claims). A
-new caller who wants their own identity/policy uses `Create` with the previous flow's final state (from
-`Snapshot`), which is the explicit-policy path and does run through `resolveOptions`.
+**A flow has the identity of the caller who created it, for good.** `Resume`, `Continue` and `Fork` keep it, whoever calls
+them: an operator who forks a failed flow to recover it finishes the work of the user who started it, and must not do it in
+their own name. One rule for all three is also one that a developer can remember. Only the identity is fixed, since the
+transformers refresh the claims at every mint. Whoever wants a flow of their own calls `Create`, with the final state of the
+other from `Snapshot`.
+
+The cost is that `Continue` and `Fork` take state from their caller, and run tasks on it with the claims of another actor. The
+foreman does not check who may do that to which flow. The ACLs of the broker limit which microservices may call it, the key
+of a flow holds a random token, and a microservice that takes a key from a user checks that the flow is theirs. `Continue`
+and `Fork` must leave `Baggage` nil, with which the engine keeps that of the source flow.
 
 **There is no `Start` endpoint; `Create` auto-runs.** The engine folds create-and-run into one
 transaction (dwarf v0.8.0), so the foreman exposes no `Start` and `Create`/`Continue`/`Fork` all return a
@@ -179,9 +178,9 @@ re-runs the chosen step in a *new* flow and never touches the original. The inva
 engine's (its rationale lives in dwarf's `CLAUDE.md`); the adapter consequence is simply that no foreman
 endpoint can move a terminal flow off its frozen outcome.
 
-**Fairness key defaults to the caller's tenant (`resolveOptions`).** When the caller does not set an
-explicit `FairnessKey`, the foreman fills it with the frame's tenant id, so cross-tenant fairness works
-out of the box without the engine knowing what a tenant is.
+**The foreman does not derive a fairness key.** Which claim tells the tenant, if any, and in what form, is up to the
+application, and a key guessed from the claims would leave a project whose claims differ with no fairness and no sign of it.
+A caller that wants fairness among tenants sets `FairnessKey`.
 
 **There is no stop-notification endpoint or event; the foreman offers no `NotifyOnStop` or `OnFlowStopped`.**
 The engine has no stop-notification callback (its `Host` is the two methods above), so the adapter exposes
@@ -215,8 +214,8 @@ resident flow running while excluding it from new placement) rather than droppin
 **`Workers` defaults to "derive", and a shard's connections are set per shard.** The engine derives each shard's
 connection budget (250-500 by round trip, clamped by the server's `max_connections`, split between the shard's
 two dispatcher replicas) and the worker ceiling from the budgets and the measured round-trip time. So `OnStartup`
-calls `SetWorkers` only for a value `>= 0`, and the config defaults to `-1` to mean "leave it derived". `-1`
-rather than `0` is the sentinel because `SetWorkers(0)` is itself a meaningful shape - a replica that creates,
+calls `SetMaxWorkers` only for a value `>= 0`, and the config defaults to `-1` to mean "leave it derived". `-1`
+rather than `0` is the sentinel because `SetMaxWorkers(0)` is itself a meaningful shape - a replica that creates,
 awaits, and serves reads but never executes a task - which the config has to stay able to express. There is no
 process-wide pool override: the lever is `maxConnections` on a `Shards` entry, the shard's fleet-wide budget,
 which `foremanapi.ShardSpec` carries because it aliases `engine.ShardSpec`. Set it lower for a database shared

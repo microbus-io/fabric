@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/microbus-io/dwarf/engine"
@@ -58,7 +57,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 		}
 	}
 	if w := svc.Workers(); w >= 0 {
-		err = eng.SetWorkers(w)
+		err = eng.SetMaxWorkers(w)
 		if err != nil {
 			return errors.Trace(err)
 		}
@@ -130,10 +129,9 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 // inbound flow-creating call.
 const maxTimeBudget = 15 * time.Minute
 
-// resolveOptions returns a copy of the caller's options with the time budget validated, the baggage set to the
-// caller's actor claims (none for an anonymous caller), and the fairness key defaulted to the caller's tenant.
-// Baggage in opts is ignored. Create and Run route through it.
-func (svc *Service) resolveOptions(ctx context.Context, opts *workflow.FlowOptions) (*workflow.FlowOptions, error) {
+// resolveOptions returns a copy of the caller's options with the time budget validated and without the Baggage, which is
+// not the caller's to set.
+func (svc *Service) resolveOptions(opts *workflow.FlowOptions) (*workflow.FlowOptions, error) {
 	var ro workflow.FlowOptions
 	if opts != nil {
 		ro = *opts
@@ -142,17 +140,17 @@ func (svc *Service) resolveOptions(ctx context.Context, opts *workflow.FlowOptio
 		return nil, errors.New("time budget %s exceeds the maximum %s", ro.TimeBudget, maxTimeBudget, http.StatusBadRequest)
 	}
 	ro.Baggage = nil
+	return &ro, nil
+}
+
+// actorBaggage returns the claims of the caller's actor as the baggage of a new flow, or nil for a caller with no actor.
+func actorBaggage(ctx context.Context) any {
 	var claims map[string]any
 	frame.Of(ctx).ParseActor(&claims)
-	if len(claims) > 0 {
-		ro.Baggage = claims
+	if len(claims) == 0 {
+		return nil
 	}
-	if ro.FairnessKey == "" {
-		if tid, _ := frame.Of(ctx).Tenant(); tid != 0 {
-			ro.FairnessKey = strconv.Itoa(tid)
-		}
-	}
-	return &ro, nil
+	return claims
 }
 
 /*
@@ -161,10 +159,11 @@ start step; for a deferred start, have the entry task call flow.Interrupt and Re
 as the caller's actor, or with no actor if the caller has none.
 */
 func (svc *Service) Create(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (flowKey string, err error) { // MARKER: Create
-	ro, err := svc.resolveOptions(ctx, opts)
+	ro, err := svc.resolveOptions(opts)
 	if err != nil {
 		return "", errors.Trace(err)
 	}
+	ro.Baggage = actorBaggage(ctx)
 	return svc.engine.Create(ctx, workflowURL, initialState, ro)
 }
 
@@ -204,13 +203,18 @@ func (svc *Service) Cancel(ctx context.Context, flowKey string, reason string) (
 Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
 there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
 be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-baggage.
+history starts there, and the earlier steps stay in the original.
+
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
+of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
+unless one is set.
 */
-func (svc *Service) Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) { // MARKER: Fork
-	// A fork inherits the origin flow's scheduling and baggage (so it re-runs as the original actor); it
-	// takes no options, so resolveOptions does not apply here.
-	return svc.engine.Fork(ctx, stepKey, stateOverrides)
+func (svc *Service) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Fork
+	ro, err := svc.resolveOptions(opts)
+	if err != nil {
+		return "", errors.Trace(err)
+	}
+	return svc.engine.Fork(ctx, stepKey, stateOverrides, ro)
 }
 
 /*
@@ -316,10 +320,11 @@ and the flow keeps running, with no key by which to await or cancel it, and runn
 production, use Create, keep the key that it returns, and wait for the flow with Await.
 */
 func (svc *Service) Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) { // MARKER: Run
-	ro, err := svc.resolveOptions(ctx, opts)
+	ro, err := svc.resolveOptions(opts)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	ro.Baggage = actorBaggage(ctx)
 	// engine.Run returns the new flow's key first; the foreman's Run endpoint does not expose it (callers
 	// needing the key use Create+Await, since Create now auto-runs), so discard it here.
 	_, outcome, err = svc.engine.Run(ctx, workflowURL, initialState, ro)
@@ -328,13 +333,19 @@ func (svc *Service) Run(ctx context.Context, workflowURL string, initialState an
 
 /*
 Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-additional state folded in through the graph's reducers. The new flow inherits its policy
-(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-flow that is not completed is a 409.
+additional state folded in through the graph's reducers. Continuing one flow twice makes two flows, so a caller keeping a
+chain continues the key the last Continue returned. A flow that is not completed is a 409.
+
+The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
+opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
+takes the default FairnessWeight unless one is set.
 */
-func (svc *Service) Continue(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) { // MARKER: Continue
-	return svc.engine.Continue(ctx, flowKey, additionalState)
+func (svc *Service) Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Continue
+	ro, err := svc.resolveOptions(opts)
+	if err != nil {
+		return "", errors.Trace(err)
+	}
+	return svc.engine.Continue(ctx, flowKey, additionalState, ro)
 }
 
 /*

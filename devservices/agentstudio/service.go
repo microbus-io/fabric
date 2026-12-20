@@ -1200,7 +1200,7 @@ func (svc *Service) ContinueFlow(w http.ResponseWriter, r *http.Request) (err er
 		if parseErr != nil {
 			errMsg = parseErr.Error()
 		} else {
-			newFlowKey, contErr := foremanapi.NewClient(svc).Continue(r.Context(), flowKey, additionalState)
+			newFlowKey, contErr := foremanapi.NewClient(svc).Continue(r.Context(), flowKey, additionalState, nil)
 			if contErr == nil {
 				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(newFlowKey))
 				return nil
@@ -1319,7 +1319,7 @@ func (svc *Service) ForkFromStep(w http.ResponseWriter, r *http.Request) (err er
 		if parseErr != nil {
 			errMsg = parseErr.Error()
 		} else {
-			newFlowKey, forkErr := foremanapi.NewClient(svc).Fork(r.Context(), stepKey, overrides)
+			newFlowKey, forkErr := foremanapi.NewClient(svc).Fork(r.Context(), stepKey, overrides, nil)
 			if forkErr == nil {
 				wf.Redirect(w, r, "~/"+Hostname+"/flows/"+url.PathEscape(newFlowKey))
 				return nil

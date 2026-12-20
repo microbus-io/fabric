@@ -380,11 +380,14 @@ func (_c MulticastClient) Terminate(ctx context.Context, flowKey string, reason 
 Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
 there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
 be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-baggage.
+history starts there, and the earlier steps stay in the original.
+
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
+of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
+unless one is set.
 */
-func (_c Client) Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error) { // MARKER: Fork
-	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides}
+func (_c Client) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Fork
+	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides, Opts: opts}
 	_out := ForkOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, Fork.Method, Fork.Route, &_in, &_out)
 	return _out.NewFlowKey, err // No trace
@@ -403,11 +406,14 @@ func (_res *ForkResponse) Get() (newFlowKey string, err error) { // MARKER: Fork
 Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
 there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
 be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-baggage.
+history starts there, and the earlier steps stay in the original.
+
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
+of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
+unless one is set.
 */
-func (_c MulticastClient) Fork(ctx context.Context, stepKey string, stateOverrides any) iter.Seq[*ForkResponse] { // MARKER: Fork
-	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides}
+func (_c MulticastClient) Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) iter.Seq[*ForkResponse] { // MARKER: Fork
+	_in := ForkIn{StepKey: stepKey, StateOverrides: stateOverrides, Opts: opts}
 	_out := ForkOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, Fork.Method, Fork.Route, &_in, &_out)
 	return func(yield func(*ForkResponse) bool) {
@@ -944,13 +950,15 @@ func (_c MulticastClient) Run(ctx context.Context, workflowURL string, initialSt
 
 /*
 Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-additional state folded in through the graph's reducers. The new flow inherits its policy
-(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-flow that is not completed is a 409.
+additional state folded in through the graph's reducers. Continuing one flow twice makes two flows, so a caller keeping a
+chain continues the key the last Continue returned. A flow that is not completed is a 409.
+
+The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
+opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
+takes the default FairnessWeight unless one is set.
 */
-func (_c Client) Continue(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error) { // MARKER: Continue
-	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState}
+func (_c Client) Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error) { // MARKER: Continue
+	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState, Opts: opts}
 	_out := ContinueOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, Continue.Method, Continue.Route, &_in, &_out)
 	return _out.NewFlowKey, err // No trace
@@ -967,13 +975,15 @@ func (_res *ContinueResponse) Get() (newFlowKey string, err error) { // MARKER: 
 
 /*
 Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-additional state folded in through the graph's reducers. The new flow inherits its policy
-(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-flow that is not completed is a 409.
+additional state folded in through the graph's reducers. Continuing one flow twice makes two flows, so a caller keeping a
+chain continues the key the last Continue returned. A flow that is not completed is a 409.
+
+The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
+opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
+takes the default FairnessWeight unless one is set.
 */
-func (_c MulticastClient) Continue(ctx context.Context, flowKey string, additionalState any) iter.Seq[*ContinueResponse] { // MARKER: Continue
-	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState}
+func (_c MulticastClient) Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) iter.Seq[*ContinueResponse] { // MARKER: Continue
+	_in := ContinueIn{FlowKey: flowKey, AdditionalState: additionalState, Opts: opts}
 	_out := ContinueOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, Continue.Method, Continue.Route, &_in, &_out)
 	return func(yield func(*ContinueResponse) bool) {

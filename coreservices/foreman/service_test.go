@@ -273,7 +273,7 @@ func TestForeman_Fork(t *testing.T) { // MARKER: Fork
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			newFlowKey, err := client.Fork(ctx, stepKey, stateOverrides)
+			newFlowKey, err := client.Fork(ctx, stepKey, stateOverrides, opts)
 			assert.Expect(
 				newFlowKey, expectedNewFlowKey,
 				err, nil,
@@ -604,7 +604,7 @@ func TestForeman_Continue(t *testing.T) { // MARKER: Continue
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			newFlowKey, err := client.Continue(ctx, flowKey, additionalState)
+			newFlowKey, err := client.Continue(ctx, flowKey, additionalState, opts)
 			assert.Expect(
 				newFlowKey, expectedNewFlowKey,
 				err, nil,
@@ -865,8 +865,8 @@ func TestForeman_Summary(t *testing.T) { // MARKER: Summary
 	*/
 }
 
-// TestForeman_WorkersLimit checks that a count of workers that the engine cannot take is refused rather than ignored. The
-// largest that it takes is not started, since the engine would start that many goroutines.
+// TestForeman_WorkersLimit checks that a count of workers that the engine cannot take is refused rather than ignored, and
+// that the largest that it takes is only a maximum, not a count of goroutines to start.
 func TestForeman_WorkersLimit(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -883,9 +883,9 @@ func TestForeman_WorkersLimit(t *testing.T) {
 		return svc.Startup(t.Context())
 	}
 	assert.NoError(start(1))
+	assert.NoError(start(math.MaxInt32))
 	assert.Error(start(math.MaxInt32 + 1))
-	assert.NoError(engine.NewEngine().SetWorkers(math.MaxInt32))
-	assert.Error(engine.NewEngine().SetWorkers(math.MaxInt32 + 1))
+	assert.Error(engine.NewEngine().SetMaxWorkers(math.MaxInt32 + 1))
 }
 
 // TestForeman_ClaimsOfEachStep checks that each step runs with the claims that the transformers of the access token give

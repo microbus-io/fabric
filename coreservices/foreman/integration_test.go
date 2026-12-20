@@ -277,7 +277,7 @@ func TestForemanIntegration(t *testing.T) {
 		subscribeTask(c, "Rt", ":428/rt", func(f *workflow.Flow) error {
 			if retryAttempts.Add(1) == 1 {
 				f.Sleep(10 * time.Millisecond)
-				f.Retry(0, 1.0, 0, 0)
+				f.Retry(0, 1.0, 0, 0, 0)
 				return nil
 			}
 			f.SetBool("served", true)
@@ -292,7 +292,7 @@ func TestForemanIntegration(t *testing.T) {
 			return g
 		})
 		subscribeTask(c, "RD", ":428/rd", func(f *workflow.Flow) error {
-			_, err := f.Redeliver(0, 1.0, 0, time.Minute)
+			_, err := f.Redeliver(0, 1.0, 0, 0, time.Minute)
 			return err
 		})
 
@@ -392,6 +392,107 @@ func TestForemanIntegration(t *testing.T) {
 			assert.Equal("alice", out.State.GetString("sub"))
 			assert.Equal([]string{"user"}, out.State.GetStrings("roles"))
 		}
+	})
+
+	t.Run("continue_and_fork_run_as_the_original_actor", func(t *testing.T) {
+		actorOf := func(sub string, role string) foremanapi.Client {
+			return client.WithOptions(pub.Actor(map[string]any{
+				"iss":   "https://access.token.core",
+				"idp":   "test.idp",
+				"sub":   sub,
+				"roles": []string{role},
+			}))
+		}
+		assert := testarossa.For(t)
+		flowKey, err := actorOf("alice", "user").Create(ctx, host+":428/whoami-graph", nil, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		_, err = client.Await(ctx, flowKey)
+		assert.NoError(err)
+		steps, err := client.History(ctx, flowKey)
+		if !assert.NoError(err) || !assert.Len(steps, 1) {
+			return
+		}
+
+		// The claims of the caller, and those that it plants in the options, have no effect
+		for _, caller := range []foremanapi.Client{actorOf("bob", "admin"), client} {
+			for _, opts := range []*workflow.FlowOptions{nil, {Baggage: planted}} {
+				continued, err := caller.Continue(ctx, flowKey, nil, opts)
+				assert.NoError(err)
+				forked, err := caller.Fork(ctx, steps[0].StepKey, nil, opts)
+				assert.NoError(err)
+				for _, key := range []string{continued, forked} {
+					out, err := client.Await(ctx, key)
+					if assert.NoError(err) && assert.Equal(workflow.StatusCompleted, out.Status, out.Error) {
+						assert.Equal("alice", out.State.GetString("sub"))
+						assert.Equal([]string{"user"}, out.State.GetStrings("roles"))
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("fairness_key_is_not_derived_from_the_tenant", func(t *testing.T) {
+		assert := testarossa.For(t)
+		flowKey, err := client.WithOptions(pub.Actor(map[string]any{
+			"iss": "https://access.token.core",
+			"idp": "test.idp",
+			"sub": "alice",
+			"tid": 42,
+		})).Create(ctx, host+":428/linear", nil, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		summary, err := client.Summary(ctx, flowKey)
+		if assert.NoError(err) {
+			assert.Equal("", summary.FairnessKey)
+		}
+	})
+
+	t.Run("continue_and_fork_keep_or_replace_options", func(t *testing.T) {
+		assert := testarossa.For(t)
+		flowKey, err := client.Create(ctx, host+":428/linear", map[string]any{"n": 1}, &workflow.FlowOptions{
+			Priority:    2,
+			FairnessKey: "gold",
+		})
+		if !assert.NoError(err) {
+			return
+		}
+		_, err = client.Await(ctx, flowKey)
+		assert.NoError(err)
+		steps, err := client.History(ctx, flowKey)
+		if !assert.NoError(err) {
+			return
+		}
+
+		for _, tc := range []struct {
+			opts     *workflow.FlowOptions
+			priority int
+			key      string
+		}{
+			{nil, 2, "gold"},
+			{&workflow.FlowOptions{Priority: 1}, 1, "gold"},
+			{&workflow.FlowOptions{FairnessKey: "silver"}, 2, "silver"},
+		} {
+			continued, err := client.Continue(ctx, flowKey, nil, tc.opts)
+			assert.NoError(err)
+			forked, err := client.Fork(ctx, steps[0].StepKey, nil, tc.opts)
+			assert.NoError(err)
+			for _, key := range []string{continued, forked} {
+				summary, err := client.Summary(ctx, key)
+				if assert.NoError(err) {
+					assert.Equal(tc.priority, summary.Priority)
+					assert.Equal(tc.key, summary.FairnessKey)
+				}
+			}
+		}
+
+		tooLong := &workflow.FlowOptions{TimeBudget: maxTimeBudget + time.Second}
+		_, err = client.Continue(ctx, flowKey, nil, tooLong)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		_, err = client.Fork(ctx, steps[0].StepKey, nil, tooLong)
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 
 	t.Run("linear_happy_path", func(t *testing.T) {
@@ -688,7 +789,7 @@ func TestForemanIntegration(t *testing.T) {
 		}
 		// Each Continue of the same completed flow starts a new flow from its final state
 		for range 2 {
-			nextKey, err := client.Continue(ctx, flowKey, map[string]any{"n": 2})
+			nextKey, err := client.Continue(ctx, flowKey, map[string]any{"n": 2}, nil)
 			if !assert.NoError(err) {
 				return
 			}
@@ -720,7 +821,7 @@ func TestForemanIntegration(t *testing.T) {
 			assert.True(found)
 		}
 		// Continue and Delete both refuse an open flow
-		_, err = client.Continue(ctx, flowKey, nil)
+		_, err = client.Continue(ctx, flowKey, nil, nil)
 		assert.Equal(http.StatusConflict, errors.StatusCode(err))
 		err = client.Delete(ctx, flowKey)
 		assert.Equal(http.StatusConflict, errors.StatusCode(err))

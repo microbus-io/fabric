@@ -1,7 +1,6 @@
 package foreman
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -16,22 +15,21 @@ import (
 func TestForeman_TimeBudgetCeiling(t *testing.T) {
 	assert := testarossa.For(t)
 	svc := NewService()
-	ctx := context.Background()
 
 	// Under the ceiling: accepted.
-	_, err := svc.resolveOptions(ctx, &workflow.FlowOptions{TimeBudget: 10 * time.Minute})
+	_, err := svc.resolveOptions(&workflow.FlowOptions{TimeBudget: 10 * time.Minute})
 	assert.NoError(err)
 
 	// At the ceiling exactly: accepted (the bound is exclusive only above).
-	_, err = svc.resolveOptions(ctx, &workflow.FlowOptions{TimeBudget: maxTimeBudget})
+	_, err = svc.resolveOptions(&workflow.FlowOptions{TimeBudget: maxTimeBudget})
 	assert.NoError(err)
 
 	// Over the ceiling: rejected with 400.
-	_, err = svc.resolveOptions(ctx, &workflow.FlowOptions{TimeBudget: maxTimeBudget + time.Second})
+	_, err = svc.resolveOptions(&workflow.FlowOptions{TimeBudget: maxTimeBudget + time.Second})
 	assert.Error(err)
 	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 
 	// No options / no budget: accepted (uses the engine default).
-	_, err = svc.resolveOptions(ctx, nil)
+	_, err = svc.resolveOptions(nil)
 	assert.NoError(err)
 }

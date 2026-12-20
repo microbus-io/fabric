@@ -37,7 +37,7 @@ type ToDo interface {
 	Resume(ctx context.Context, flowKey string, resumeData any) (err error)                                                               // MARKER: Resume
 	Cancel(ctx context.Context, flowKey string, reason string) (err error)                                                                // MARKER: Cancel
 	Terminate(ctx context.Context, flowKey string, reason string) (err error)                                                             // MARKER: Terminate
-	Fork(ctx context.Context, stepKey string, stateOverrides any) (newFlowKey string, err error)                                          // MARKER: Fork
+	Fork(ctx context.Context, stepKey string, stateOverrides any, opts *workflow.FlowOptions) (newFlowKey string, err error)              // MARKER: Fork
 	History(ctx context.Context, flowKey string) (steps []foremanapi.FlowStep, err error)                                                 // MARKER: History
 	Step(ctx context.Context, stepKey string) (step *foremanapi.FlowStep, err error)                                                      // MARKER: Step
 	ListOpen(ctx context.Context, query foremanapi.Query) (flows []foremanapi.FlowSummary, err error)                                     // MARKER: ListOpen
@@ -51,7 +51,7 @@ type ToDo interface {
 	Await(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                                 // MARKER: Await
 	Poll(ctx context.Context, flowKey string) (outcome *workflow.FlowOutcome, err error)                                                  // MARKER: Poll
 	Run(ctx context.Context, workflowURL string, initialState any, opts *workflow.FlowOptions) (outcome *workflow.FlowOutcome, err error) // MARKER: Run
-	Continue(ctx context.Context, flowKey string, additionalState any) (newFlowKey string, err error)                                     // MARKER: Continue
+	Continue(ctx context.Context, flowKey string, additionalState any, opts *workflow.FlowOptions) (newFlowKey string, err error)         // MARKER: Continue
 	HistoryMermaid(w http.ResponseWriter, r *http.Request) (err error)                                                                    // MARKER: HistoryMermaid
 }
 
@@ -167,8 +167,11 @@ the outcome reports Terminating. A terminated flow has no final state.`),
 		sub.Description(`Fork creates a new, self-contained running flow that re-executes the given step of a closed flow, and continues from
 there, with optional stateOverrides applied to the step's state. The original flow is never modified. The fork point may
 be any recorded step, including one inside a subgraph. The fork holds only what re-executing the step needs, so its
-history starts there, and the earlier steps stay in the original. The fork inherits the origin flow's scheduling and
-baggage.`),
+history starts there, and the earlier steps stay in the original.
+
+The fork runs as the actor of the original flow, whoever calls Fork. An option that is left unset, or nil opts, keeps that
+of the original, except that DeleteOnCompletion is never kept, and that another FairnessKey takes the default FairnessWeight
+unless one is set.`),
 		sub.Function(foremanapi.ForkIn{}, foremanapi.ForkOut{}),
 	)
 	svc.Subscribe( // MARKER: History
@@ -274,10 +277,12 @@ production, use Create, keep the key that it returns, and wait for the flow with
 		foremanapi.Continue.Name, svc.doContinue,
 		sub.At(foremanapi.Continue.Method, foremanapi.Continue.Route),
 		sub.Description(`Continue creates a new running flow from the completed root flow that flowKey names, starting from its final state with
-additional state folded in through the graph's reducers. The new flow inherits its policy
-(priority/fairness/budget/baggage); use Create with the final state from Snapshot to set policy explicitly instead.
-Continuing one flow twice makes two flows, so a caller keeping a chain continues the key the last Continue returned. A
-flow that is not completed is a 409.`),
+additional state folded in through the graph's reducers. Continuing one flow twice makes two flows, so a caller keeping a
+chain continues the key the last Continue returned. A flow that is not completed is a 409.
+
+The new flow runs as the actor of the flow that it continues, whoever calls Continue. An option that is left unset, or nil
+opts, keeps that of the flow that it continues, except that DeleteOnCompletion is never kept, and that another FairnessKey
+takes the default FairnessWeight unless one is set.`),
 		sub.Function(foremanapi.ContinueIn{}, foremanapi.ContinueOut{}),
 	)
 	svc.Subscribe( // MARKER: HistoryMermaid
@@ -485,7 +490,7 @@ func (svc *Intermediate) doFork(w http.ResponseWriter, r *http.Request) (err err
 	var in foremanapi.ForkIn
 	var out foremanapi.ForkOut
 	err = marshalFunction(w, r, foremanapi.Fork.Route, &in, &out, func(_ any, _ any) error {
-		out.NewFlowKey, err = svc.Fork(r.Context(), in.StepKey, in.StateOverrides)
+		out.NewFlowKey, err = svc.Fork(r.Context(), in.StepKey, in.StateOverrides, in.Opts)
 		return err // No trace
 	})
 	return err // No trace
@@ -639,7 +644,7 @@ func (svc *Intermediate) doContinue(w http.ResponseWriter, r *http.Request) (err
 	var in foremanapi.ContinueIn
 	var out foremanapi.ContinueOut
 	err = marshalFunction(w, r, foremanapi.Continue.Route, &in, &out, func(_ any, _ any) error {
-		out.NewFlowKey, err = svc.Continue(r.Context(), in.FlowKey, in.AdditionalState)
+		out.NewFlowKey, err = svc.Continue(r.Context(), in.FlowKey, in.AdditionalState, in.Opts)
 		return err // No trace
 	})
 	return err // No trace

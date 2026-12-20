@@ -94,8 +94,8 @@ github.com/microbus-io/copyrighter v1.4.0 h1:EucSuHMyUO1fb+0eVOAz9ORpygTfaQxz/LK
 github.com/microbus-io/copyrighter v1.4.0/go.mod h1:zk1Tt0nD2cI3NA1i6SHOCRgj7n02TZLyq6uHAMqLmXs=
 github.com/microbus-io/dv8 v0.4.0 h1:HD+Fx6k7ZU+i3NmUrU7hakdwdoOVP5K20ivC8ie75rw=
 github.com/microbus-io/dv8 v0.4.0/go.mod h1:I/pviMCHuhCMBdu1bvBDhYj5+fc23/S6qSj9X2ZWEcw=
-github.com/microbus-io/dwarf v0.20.3 h1:QSBvEO6xjEwS0hMllwvtjZpV9ZY5mGwe5LUCwAjuTKw=
-github.com/microbus-io/dwarf v0.20.3/go.mod h1:CQy48RdbyWUBXYbzvxRU/Hkw0Jzy7lnWFlSyliJnft8=
+github.com/microbus-io/dwarf v0.21.0 h1:ZZ/j7Ct4yI8qiVeO4IW9+SM9WKfCQkp6CQIWcKvc+AM=
+github.com/microbus-io/dwarf v0.21.0/go.mod h1:CQy48RdbyWUBXYbzvxRU/Hkw0Jzy7lnWFlSyliJnft8=
 github.com/microbus-io/errors v1.3.0 h1:Cb/OQx03IY0UsZ22cqy2Z/fHkwQWa5N+1g0mdO/VRtc=
 github.com/microbus-io/errors v1.3.0/go.mod h1:NZTmmm+wxKQ8JFCeOMWWj+oqGylYsMKmS1YXysHZASM=
 github.com/microbus-io/pyvenv v1.2.0 h1:BqJ9sc/ZXRsEwm84PHDtPZ2z1fI5/2uqwvorXQpolQc=

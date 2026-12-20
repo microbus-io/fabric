@@ -21,7 +21,9 @@ The framework's skills move from `.claude/skills/microbus/<skill>` and `.claude/
 `.claude/skills/<skill>`, where Claude Code discovers them. The handoff installed them there, and left the old folders,
 which this migration deletes (1). The project's own files may name the old paths (2). The generated client of the MCP
 portal takes the HTTP method (3). An error no longer counts hops (4). A tool of an LLM is named by its method and URL
-(5). An external client sees only the properties of an error that are marked for it (6).
+(5). An external client sees only the properties of an error that are marked for it (6). `flow.Retry` takes a jitter (7). The
+foreman's `Continue` and `Fork` take options (8). The weights and the default key of the fairness of
+flows change (9).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -105,7 +107,48 @@ only they know of those outside the project. Add the bang to the name of each. I
 `errors.Convert(err).Properties["field"]`, set it under both names instead. Show the user any that should not go out, such as
 a SQL statement, rather than mark it. An underscore at the start of a name has no meaning any more, and can stay.
 
-### 7. Tell the User
+### 7. Pass a Jitter to `flow.Retry` (Grep-Guided)
+
+`flow.Retry` takes a jitter, a number from 0 to 1, before its last argument. It is the share of each delay that is random, so
+that steps that fail together do not all come back together. Find the calls:
+
+```bash
+grep -rnE -A4 --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Retry\(' .
+```
+
+- `flow.Retry(time.Second, 2.0, time.Minute, time.Hour)` becomes `flow.Retry(time.Second, 2.0, time.Minute, 0.2, time.Hour)`.
+- Pass `0` where the first delay is zero, or where the task polls at a fixed interval.
+- Where the code scales the delays by a random factor of its own, remove the factor, and pass the jitter instead.
+- Where the first delay is a wait that a dependency asked for, such as a `Retry-After`, the jitter would cut it short. Call
+  `flow.Sleep` with that wait, which is added to the delay, and give `Retry` a backoff of its own, such as
+  `flow.Retry(time.Second, 2.0, time.Hour, 0.2, 24*time.Hour)`.
+
+### 8. Pass Options to the Foreman's `Continue` and `Fork` (Grep-Guided)
+
+Both take a `*workflow.FlowOptions` as their last argument. Find the calls, and the tests that mock them:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.(Continue|Fork)\(|Mock(Continue|Fork)\(' .
+```
+
+- At a call, pass `nil`, which keeps the options of the source flow: `Continue(ctx, flowKey, additionalState, nil)`.
+- In a test that mocks either, add `opts *workflow.FlowOptions` as the last argument of the handler that is given to
+  `MockContinue` or `MockFork`.
+
+### 9. Set the Fairness of Flows (Grep-Guided)
+
+The default `FairnessWeight` is now `1000`, where it was `1`, so that a key can get less than the default share too. Find the
+weights of the project, and multiply each by 1000, up to the maximum of 1,000,000:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'Fairness(Weight|Key)' .
+```
+
+A flow that sets no `FairnessKey` no longer gets one from the `tid` or `tenant` claim of its actor. If the project has
+tenants, set `FairnessKey` in the options of each `Create` and `Run` that starts a flow for one, from that claim. Otherwise a
+tenant that starts many flows holds up all others, which nothing reports.
+
+### 10. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
