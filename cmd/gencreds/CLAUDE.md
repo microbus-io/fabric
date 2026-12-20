@@ -110,7 +110,10 @@ warnings. It exits nonzero if there are any, which suits CI too
   publish to any port of its own hostname other than `:666`
   (`<plane>.safe.*.<self>.<self>.>`), which covers its own events and
   calls of its own endpoints: it gains nothing that it could not do in
-  its own code.
+  its own code. The control-plane rule lets it publish to every `:888`
+  endpoint of every host, on purpose: do not narrow it to a list of
+  endpoints. `connector/CLAUDE.md` (`:888` control surface) says what
+  that asks of a control endpoint.
 - Per-route PUB rules from each downstream call.
 - Per-route SUB rules from inbound event hooks.
 - Alt-host SUB rules for own routes registered on a different

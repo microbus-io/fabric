@@ -1010,6 +1010,13 @@ Control endpoints subscribe twice: once on the connector's own host, once mirror
 hostname segment is replaced. The OpenAPI handler skips the `//all` mirror entries when rendering the document because
 they are not separate operations.
 
+Every microservice may publish to every `:888` endpoint of every host. `cmd/gencreds` grants each one
+`PUB <plane>.safe.888.<self>.>`, since the connector calls the control plane from code that `gencreds` does not read, and
+a list of the endpoints would have to change with each one that the framework adds, and take space in a JWT of at most
+4000 bytes. So a `:888` endpoint that holds anything sensitive decides by the verified source,
+`frame.Of(r).FromHost()`, as the configurator's `:888/values` and a distributed cache do, and the others return nothing
+that any microservice may not see, such as the public keys of `:888/jwks`. The HTTP ingress refuses `:888` from outside.
+
 The OpenAPI handler is *actor-aware*: operations whose `RequiredClaims` the caller cannot satisfy are omitted from the
 document. The response is `Cache-Control: private, no-store` because the rendered document varies per caller. Only
 `function`, `web`, `workflow`, and `task` subscription types are included; events and infra/control subs are filtered
