@@ -42,10 +42,6 @@ If `Microbus-Actor` is present but doesn't `LooksLikeJWT` (i.e. not three base64
 
 This is the framework's "the actor header is for JWTs only" boundary - anything else is dropped. If you stash a plain string in `Microbus-Actor` expecting `Get(HeaderActor)` to round-trip it, `ParseActor` will not see it.
 
-### `Tenant()` falls back from `tid` to `tenant`
-
-`Tenant()` looks for `tid` first, then `tenant`. The fallback exists for compatibility across identity providers that use one name or the other. If your access-token issuer emits a different field, parse the actor yourself and read the field directly - `Tenant()` is a convenience for the two known conventions, not a general API.
-
 ### `Microbus-Time-Budget` wire format
 
 `Microbus-Time-Budget` is a whole number of milliseconds, rounded down: a finer budget means nothing over the network.

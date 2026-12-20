@@ -521,37 +521,3 @@ func (f Frame) IfActor(boolExp string) (ok bool, err error) {
 	}
 	return satisfy, nil
 }
-
-// Tenant returns the tenant claim of the actor, or 0 if it is not present or not numeric.
-// The tenant claim is expected to be named "tid" or "tenant", and may be either a JSON
-// number or a numeric string (e.g. 42 or "42"); a non-numeric value yields 0.
-func (f Frame) Tenant() (tid int, err error) {
-	claims, err := f.actorClaims()
-	if err != nil {
-		return 0, errors.Trace(err)
-	}
-	if claims == nil {
-		return 0, nil
-	}
-	tenant, ok := claims["tid"]
-	if !ok {
-		tenant, ok = claims["tenant"]
-	}
-	if !ok {
-		return 0, nil
-	}
-	switch v := tenant.(type) {
-	case float64:
-		return int(v), nil
-	case string:
-		n, perr := strconv.Atoi(v)
-		if perr == nil {
-			return n, nil
-		}
-		fv, ferr := strconv.ParseFloat(v, 64)
-		if ferr == nil {
-			return int(fv), nil
-		}
-	}
-	return 0, nil
-}

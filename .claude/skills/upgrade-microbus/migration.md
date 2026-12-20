@@ -23,7 +23,7 @@ which this migration deletes (1). The project's own files may name the old paths
 portal takes the HTTP method (3). An error no longer counts hops (4). A tool of an LLM is named by its method and URL
 (5). An external client sees only the properties of an error that are marked for it (6). `flow.Retry` takes a jitter (7). The
 foreman's `Continue` and `Fork` take options (8). The weights and the default key of the fairness of
-flows change (9).
+flows change (9). `frame.Of(ctx).Tenant()` is removed (10).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -148,7 +148,21 @@ A flow that sets no `FairnessKey` no longer gets one from the `tid` or `tenant` 
 tenants, set `FairnessKey` in the options of each `Create` and `Run` that starts a flow for one, from that claim. Otherwise a
 tenant that starts many flows holds up all others, which nothing reports.
 
-### 10. Tell the User
+### 10. Replace `frame.Of(ctx).Tenant()` (Grep-Guided)
+
+`Tenant` is removed. It returned the `tid` or `tenant` claim as a number, and `0`, with no error, if the claim was missing or not
+a number, such as a UUID. Find the calls:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Tenant\(\)' .
+```
+
+Parse the claim into a struct of the project instead, with the name and the type that its tokens have, and require it on the
+endpoints that need a tenant, as Multi-Tenancy in `.claude/rules/sequel.txt` shows. If the tenants of the project are not numbers, tell the user:
+all of them were tenant `0` to this code, so their data may be mixed, and a tenant column that is a number cannot hold their
+IDs, so it needs a migration of its own.
+
+### 11. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list

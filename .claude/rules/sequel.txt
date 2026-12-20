@@ -235,10 +235,26 @@ alongside events.
 
 ### Multi-Tenancy
 
-When the data is multi-tenant, add a tenant column and gate every statement on the caller's tenant
-(`tid, _ := frame.Of(ctx).Tenant()`), reads, updates and deletes alike. Make the tenant column the first column of
-the primary key and of every composite index, so each tenant's rows and index entries stay together. A table shared
-by all tenants uses tenant `0`.
+If the application has tenants whose data must be kept apart, one option is a tenant column. On the endpoints that need a
+tenant, require the claim that names it, such as with `RequiredClaims: "tid"` or `"tid && roles.manager"`, which denies a
+caller whose claim is missing or empty before the handler runs. Do not write it as `tid!=""`, which a missing claim
+satisfies. In the handler, read the tenant from the claims of the actor. The name and the type of the claim are the
+application's own:
+
+```go
+var actor struct {
+	TenantID string `json:"tid"`
+}
+_, err := frame.Of(ctx).ParseActor(&actor)
+if err != nil {
+	return errors.Trace(err)
+}
+```
+
+Gate every statement on the tenant, reads, updates and deletes alike. Make the tenant column the first column of the
+primary key and of every composite index, so each tenant's rows and index entries stay together. Keep data that all
+tenants share in a table without the column, rather than under a tenant such as `0`, for which a missing claim can be
+mistaken.
 
 ### Revisions
 
