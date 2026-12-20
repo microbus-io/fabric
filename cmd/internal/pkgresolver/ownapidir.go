@@ -14,38 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// Package pkgresolver finds the module of a directory, the Go files of a microservice and its *api package, for the
+// framework's generators that read source code.
 package pkgresolver
 
 import (
-	"go/ast"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
-
-// APIImports returns the import path of each *api package that a file imports, by the name the file gives it. An import
-// counts as an *api package when its path or its alias names one, so a renamed import such as fm ".../foremanapi" is
-// included. Aliases are scoped to a file: two files of a package may bind the same alias to different paths.
-func APIImports(f *ast.File) map[string]string {
-	imports := map[string]string{}
-	for _, imp := range f.Imports {
-		path, err := strconv.Unquote(imp.Path.Value)
-		if err != nil {
-			continue
-		}
-		base := path[strings.LastIndex(path, "/")+1:]
-		alias := base
-		if imp.Name != nil {
-			alias = imp.Name.Name
-		}
-		if alias == "_" || alias == "." || !isAPIPackageName(base) && !isAPIPackageName(alias) {
-			continue
-		}
-		imports[alias] = path
-	}
-	return imports
-}
 
 // isAPIPackageName reports whether name follows the *api package naming convention.
 func isAPIPackageName(name string) bool {

@@ -39,32 +39,26 @@ import (
 var errCheckDiff = errors.New("regeneration would change the topology file")
 
 func main() {
-	bundle := flag.String("bundle", "", "path to main.go that lists services via app.Add(...)")
-	manifests := flag.String("manifests", "", "comma-separated list of service directories (alternative to --bundle)")
+	bundle := flag.String("bundle", "", "path to the main.go of the application")
 	out := flag.String("out", "", "path for the topology .mmd file (default: <bundle dir>/topology.mmd)")
 	check := flag.Bool("check", false, "exit nonzero if regeneration would change the file")
 	flag.Parse()
 
-	if *bundle == "" && *manifests == "" {
-		fmt.Fprintln(os.Stderr, "gentopology: one of --bundle or --manifests is required")
+	if *bundle == "" {
+		fmt.Fprintln(os.Stderr, "gentopology: --bundle is required")
 		os.Exit(1)
 	}
 
 	outPath := *out
-	if outPath == "" && *bundle != "" {
+	if outPath == "" {
 		abs, _ := filepath.Abs(*bundle)
 		outPath = filepath.Join(filepath.Dir(abs), "topology.mmd")
 	}
-	if outPath == "" {
-		fmt.Fprintln(os.Stderr, "gentopology: --out is required when --manifests is used without --bundle")
-		os.Exit(1)
-	}
 
 	cfg := config{
-		bundle:    *bundle,
-		manifests: *manifests,
-		out:       outPath,
-		check:     *check,
+		bundle: *bundle,
+		out:    outPath,
+		check:  *check,
 	}
 	err := run(cfg)
 	switch {
@@ -82,26 +76,17 @@ func main() {
 // config holds resolved CLI flags. Single-arg form lets tests drive run()
 // without exec'ing the binary.
 type config struct {
-	bundle    string
-	manifests string
-	out       string
-	check     bool
+	bundle string
+	out    string
+	check  bool
 }
 
 func run(cfg config) error {
-	services, err := resolveBundle(cfg.bundle, cfg.manifests)
+	services, err := resolveBundle(cfg.bundle)
 	if err != nil {
-		return fmt.Errorf("resolve bundle: %w", err)
+		return fmt.Errorf("resolve the application: %w", err)
 	}
-	if len(services) == 0 {
-		return fmt.Errorf("bundle resolved to zero services")
-	}
-	bundleDir := ""
-	if cfg.bundle != "" {
-		abs, _ := filepath.Abs(cfg.bundle)
-		bundleDir = filepath.Dir(abs)
-	}
-	scanned, err := scanAll(services, bundleDir)
+	scanned, err := scanAll(services)
 	if err != nil {
 		return err
 	}

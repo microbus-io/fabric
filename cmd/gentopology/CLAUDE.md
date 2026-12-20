@@ -21,25 +21,24 @@ internal refactor and would only duplicate what the code says.
 source code  --(scan: deps + events + sql + cloud)-->  topology.mmd
 ```
 
-`manifest.yaml` is read for the name and hostname of a microservice, and
-for the ports of its routes (Trust-root highlighting). Everything else is
-derived from the code.
+`manifest.yaml` is read for the name of a microservice, and for the ports
+of its routes (Trust-root highlighting). Everything else is derived from
+the code.
 
 ## Detection signals
 
 Per microservice, over the non-test code of its directory and
-subdirectories (`pkgresolver.GoFiles`, which gencreds uses too):
+subdirectories, and for dependencies and events also the code elsewhere that
+runs as it:
 
-- **Service deps** - every `*api` import of another microservice that has
-  at least one `<alias>.NewClient(...)`, `<alias>.NewMulticastClient(...)`,
-  `<alias>.NewMulticastTrigger(...)` or `<alias>.NewSubgraph(...)` call
-  site. A subgraph runs on the foreman, but what the task depends on is
-  the microservice whose workflow it runs. Aliases are resolved per file,
-  by the code that gencreds uses (`pkgresolver.APIImports`). The dep
-  target is resolved by reading the imported package's `definition.go`
-  Hostname constant.
-- **Event subscriptions** - every `<alias>.NewHook(...)` call site. Same
-  alias and hostname resolution as deps.
+- **Service deps** - every microservice of the bundle that it sends a
+  request or an event to, with a client, a trigger or a request to a
+  literal URL, and every one whose workflow it runs as a subgraph. A
+  subgraph runs on the foreman, but what the task depends on is the
+  microservice whose workflow it runs. A client is drawn to the
+  microservice of its `*api` package whatever its `ForHost`.
+- **Event subscriptions** - every microservice of the bundle whose events
+  it hooks.
 - **SQL** - presence of `import "database/sql"` or
   `import "github.com/microbus-io/sequel"` (or anything under `sequel/`),
   or of the dwarf engine, which needs a database.
@@ -68,13 +67,12 @@ The graph excludes microservices that aren't in the bundle, even if their
 bundled `*api` is a wire-dead dependency at runtime; surfacing it
 would mislead the operator.
 
-The bundle is resolved from `--bundle main.go`'s `app.Add(...)` calls,
-by the code that gencreds uses (`cmd/internal/bundle`). Arguments whose leading selector
-chain doesn't root in a known import alias (variadic spreads, range-loop
-adds, factory expressions, var-bound microservices) are reported on stderr
-with the offending file:line, then skipped. The diagram excludes them;
-the operator notices the warning and decides whether to refactor the
-add-call into a recognizable shape.
+The application, and the calls of each microservice, are read by the code that
+gencreds uses (`cmd/internal/bundle`), whose rules are in its `CLAUDE.md`. The
+dependencies and event subscriptions of a microservice thus include those of
+code outside its directory that it makes, such as a claims transformer in
+`main.go`, and the endpoints that `pub.Grant` and `pub.GrantURL` declare, other
+than those on any host. A microservice made with `connector.New` is left out.
 
 ## Edge selection
 
@@ -143,11 +141,9 @@ gentopology with `--check` to flag unrendered drift.
   from `main/main.go` disappears from the topology even if other
   bundled microservices still import its *api package. That's intentional -
   the topology shows runtime relationships, not compile-time ones.
-- **`go list` requires CWD = main.go's directory** for `--bundle` mode.
-  The tool sets it via `cmd.Dir = workDir` so callers don't have to.
 - **`go list` failures abort with a real error.** With the `-e` flag set,
   `go list` itself succeeds for missing packages (returned `Dir` is
-  empty), so an error from `goListDirs` represents a genuine toolchain
+  empty), so an error from it represents a genuine toolchain
   failure (broken module, missing `go`, malformed `go.mod`) rather than
   a missing dependency. Do not skip on it: that would leave edges out of the
   diagram and hide a broken environment.

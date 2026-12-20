@@ -335,6 +335,7 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 	res, err := svc.Request(r.Context(),
 		pub.Method(tool.method),
 		pub.URL(toolURL),
+		pub.GrantURL("ANY https://*:0/{path...}"),
 		pub.Body(body),
 		pub.ContentType("application/json"),
 	)

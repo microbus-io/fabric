@@ -40,6 +40,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/microbus-io/fabric/cmd/internal/bundle"
 	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 )
 
@@ -54,18 +55,16 @@ type scanned struct {
 	Cloud  string   // external host (if exactly one), "various" (if >1 or none extractable), or "" if no egress
 }
 
-// scanAll scans every service in the bundle and resolves cross-package
-// hostnames against the *api packages each service imports. Bundle-internal
-// hostnames are tracked so cloud detection can filter them out.
-func scanAll(services []service, bundleDir string) ([]scanned, error) {
+// scanAll scans every service in the bundle. Bundle-internal hostnames are tracked so cloud detection can filter them
+// out.
+func scanAll(services []service) ([]scanned, error) {
 	bundleHosts := map[string]bool{}
 	for _, s := range services {
 		bundleHosts[s.Hostname] = true
 	}
-	resolver := pkgresolver.New(bundleDir)
 	out := make([]scanned, 0, len(services))
 	for _, s := range services {
-		sc, err := scanService(s, bundleDir, bundleHosts, resolver)
+		sc, err := scanService(s, bundleHosts)
 		if err != nil {
 			return nil, fmt.Errorf("scan %s: %w", s.Hostname, err)
 		}
@@ -75,11 +74,7 @@ func scanAll(services []service, bundleDir string) ([]scanned, error) {
 }
 
 // scanService walks one service's source and returns its facts.
-func scanService(s service, bundleDir string, bundleHosts map[string]bool, resolver *pkgresolver.Resolver) (scanned, error) {
-	listDir := bundleDir
-	if listDir == "" {
-		listDir = s.Dir
-	}
+func scanService(s service, bundleHosts map[string]bool) (scanned, error) {
 	out := scanned{service: s}
 
 	// Collect all imports across non-test .go files.
@@ -107,37 +102,19 @@ func scanService(s service, bundleDir string, bundleHosts map[string]bool, resol
 		}
 	}
 
-	// A client or subgraph call makes a dependency edge, and a hook an event edge, which already conveys the
-	// dependency.
-	usage, err := scanAPIUsage(s.Dir)
-	if err != nil {
-		return out, err
-	}
+	// A request or a subgraph makes a dependency edge, and a hook an event edge, which already conveys the dependency.
+	// A dependency on a microservice that is not in the bundle is dead at run time, and is left out.
 	depHosts := map[string]bool{}
 	eventHosts := map[string]bool{}
-	for imp, u := range usage {
-		dir, err := resolver.Dir(imp, listDir)
-		if err != nil {
-			return out, fmt.Errorf("resolve %s: %w", imp, err)
-		}
-		if dir == "" {
+	for _, c := range s.Calls {
+		if c.Host == s.Hostname || !bundleHosts[c.Host] {
 			continue
 		}
-		hostname, err := readHostname(filepath.Join(dir, "definition.go"))
-		if err != nil || hostname == "" || hostname == s.Hostname {
-			continue
-		}
-		// Filter out hostnames that aren't in the bundle. A dep on a
-		// service the operator hasn't bundled is dead at runtime; the
-		// topology shouldn't surface it.
-		if !bundleHosts[hostname] {
-			continue
-		}
-		if u.client {
-			depHosts[hostname] = true
-		}
-		if u.hook {
-			eventHosts[hostname] = true
+		switch c.Kind {
+		case bundle.Publish, bundle.Subgraph:
+			depHosts[c.Host] = true
+		case bundle.Hook:
+			eventHosts[c.Host] = true
 		}
 	}
 	out.Deps = sortedKeys(depHosts)
@@ -181,55 +158,6 @@ func collectImports(dir string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
-}
-
-// apiUsage is what a microservice does with an *api package it imports.
-type apiUsage struct {
-	client bool // calls its endpoints, triggers its events, or runs its workflows as subgraphs
-	hook   bool // hooks its events
-}
-
-// scanAPIUsage walks every non-test .go file in serviceDir for the calls that create a proxy of an *api package, such
-// as `<alias>.NewClient(...)`, and returns what the microservice uses each package for, by import path.
-func scanAPIUsage(serviceDir string) (map[string]apiUsage, error) {
-	usage := map[string]apiUsage{}
-	paths, err := pkgresolver.GoFiles(serviceDir)
-	if err != nil {
-		return nil, err
-	}
-	for _, path := range paths {
-		f, err := parseFile(path)
-		if err != nil {
-			return nil, err
-		}
-		imports := pkgresolver.APIImports(f)
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			id, ok := sel.X.(*ast.Ident)
-			if !ok || imports[id.Name] == "" {
-				return true
-			}
-			u := usage[imports[id.Name]]
-			switch sel.Sel.Name {
-			case "NewClient", "NewMulticastClient", "NewMulticastTrigger", "NewSubgraph":
-				u.client = true
-			case "NewHook":
-				u.hook = true
-			default:
-				return true
-			}
-			usage[imports[id.Name]] = u
-			return true
-		})
-	}
-	return usage, nil
 }
 
 // configDefaults returns the default values of the configs that the microservice declares in its *api package.
@@ -378,35 +306,6 @@ func stripHost(authority string) string {
 		return ""
 	}
 	return u.Hostname()
-}
-
-// readHostname reads the Hostname constant from an *api/definition.go.
-func readHostname(path string) (string, error) {
-	f, err := parseFile(path)
-	if err != nil {
-		return "", err
-	}
-	for _, decl := range f.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for i, name := range vs.Names {
-				if name.Name != "Hostname" || i >= len(vs.Values) {
-					continue
-				}
-				if bl, ok := vs.Values[i].(*ast.BasicLit); ok && bl.Kind == token.STRING {
-					return strconv.Unquote(bl.Value)
-				}
-			}
-		}
-	}
-	return "", nil
 }
 
 // parseFile is a thin wrapper around go/parser.

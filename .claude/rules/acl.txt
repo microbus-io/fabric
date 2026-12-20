@@ -1,0 +1,100 @@
+# NATS Permissions
+
+In production, each microservice connects to NATS with credentials of its own, which permit only the calls that its code
+makes. `cmd/gencreds` derives them from the code of the application when it is deployed. A call that they do not permit
+fails with a `404` ack timeout, and only in production: during development and in tests nothing is refused. So the code has
+to show what it calls, and which microservice calls it, or declare it.
+
+Check the application from the root of the project. This needs no key, changes nothing, and fails if there are warnings:
+
+```bash
+go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
+```
+
+Run it for the `main.go` of each application, if the project has several. The code must compile, for the system and the build
+tags of the deployment: set `GOOS`, `GOARCH` and `GOFLAGS=-tags=...` as the deployment builds it.
+
+## Show What the Code Calls
+
+Most code needs no declaration, if it is written so that the call can be read:
+
+- Call the client or the hook in the expression that creates it: `userapi.NewClient(svc).Load(ctx, id)`.
+- Write the URL of a `svc.Request` as a literal, with the parts that vary as path and query arguments.
+- Pass a string literal to `ForHost` where the hostname is fixed.
+
+## Show Which Microservice Calls
+
+`gencreds` finds the microservice that makes a call from what the call is made with: the `svc` of `xapi.NewClient(svc)`, of
+`xapi.NewHook(svc)` and of `svc.Request(...)`.
+
+- In the directory of a microservice, that is the microservice.
+- Elsewhere, such as in `main.go` or in the package of a claims transformer, take the microservice by its type:
+  `func enrich(ctx context.Context, svc *accesstoken.Service, claims jwt.MapClaims) error`.
+- A shared function may take any microservice as a parameter, such as `func Load(ctx context.Context, svc service.Publisher)`.
+  Its calls are then permitted to each microservice that calls it, as long as the code that calls it passes the microservice
+  by its type, or as a parameter of its own. Call the function: one that is kept in a variable or passed as a value, or a
+  method that can be called through an interface, gets a warning, since its callers cannot be found. So does a function
+  literal that takes the microservice: take it as a parameter of a named function instead.
+- A microservice that the code keeps in a variable, a field, a map or an interface is not followed, and its calls get a
+  warning. Pass it as a parameter instead.
+- A call on port `:666` is permitted only where the code names the microservice by its type, or in its directory, and not
+  through a parameter of a shared function. It is for trust roots, such as minting tokens.
+
+## Declare What It Does Not Show
+
+Some calls go to a URL that is known only at run time. Declare the endpoints that such a request can reach in its options, with
+`pub.Grant` for endpoints by their definitions, or `pub.GrantURL` by their method and URL:
+
+```go
+res, err := svc.Request(ctx,
+	pub.Method(method),
+	pub.URL(u),
+	pub.Grant(orderapi.Load, orderapi.Delete),
+)
+res, err := svc.Request(ctx, pub.GET(u), pub.GrantURL("GET https://orders.example/orders/{id}"))
+```
+
+The declaration takes the place of what `gencreds` would otherwise permit, which is any URL, and ends its warning. It is also
+checked when the request is made, in development and in tests too: a request to an endpoint that it does not declare fails. Put
+it in the options of the request itself, or in the declaration of the slice of options that the function builds for it, so
+that every request has it. One that is appended to the options later, such as in a branch, may be missing from a request, and
+gets the warning.
+
+`pub.GrantURL` takes each endpoint as one string, its method and its URL, as `MethodURL()` of a definition returns them. The
+scheme may be left out. Its wildcards are those of a route:
+
+| To permit | Write |
+|---|---|
+| Any method | `ANY https://orders.example/orders/{id}` |
+| Any value of a segment | `GET https://orders.example/orders/{id}` |
+| All paths under another | `GET https://orders.example/orders/{path...}` |
+| All endpoints on a port | `ANY https://orders.example:444/{path...}` |
+| All endpoints on any port, other than `:666` | `ANY https://orders.example:0/{path...}` |
+| Any microservice, for code that calls what it is given | `GET https://*:0/{path...}` |
+
+Declare as little as the code needs. Port `:666` is never included unless it is written. Prefer `pub.Grant`, which the
+compiler checks: a declaration of an endpoint that is renamed or removed then fails to build.
+
+## Respond to a Warning
+
+- **A URL, a method or options that `gencreds` cannot read:** write the call so that it shows, or declare what it calls with
+  `pub.Grant` or `pub.GrantURL`.
+- **The code does not show the microservice that makes a call, or that is given to a shared function:** take the microservice
+  by its type there, or pass it as a parameter from code that does.
+- **A shared function used as a value, or a method that can be called through an interface:** call it directly with the
+  microservice.
+- **A client that is not called in the expression that creates it:** call it there. Otherwise every endpoint of its microservice
+  is permitted, other than those on port `:666`.
+- **A call to the trust root port through a parameter:** make it in a function that takes the microservice by its type. Confirm
+  with the user that the microservice should have it, since it can then mint tokens with any claims, or the like.
+- **A subscription or a hook that cannot be read:** make it with the microservice by its type, and with a literal route.
+- **A file that the build leaves out:** run `gencreds` with the `GOOS`, `GOARCH` and build tags of the deployment.
+- **A microservice made with `connector.New`** gets no credentials. Make it a microservice with a package of its own.
+- **A microservice given to the code of another microservice, which keeps it:** pass it as a parameter of the function that
+  makes the calls, or take it by its type there.
+- **A microservice given to a dependency that is not read:** make the requests in the code of the project.
+- **An executor outside tests:** the `Executor` is for tests. Run the workflow with the foreman, or as a subgraph.
+- **A hostname that the code sets:** the credentials are signed for the hostname of `definition.go`, so the microservice
+  would get none.
+
+Do not declare a wildcard only to end a warning.

@@ -25,7 +25,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
+	"github.com/microbus-io/fabric/cmd/internal/bundle"
 	"github.com/microbus-io/testarossa"
 )
 
@@ -58,10 +58,11 @@ func TestScan_FixtureGoldens(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			assert := testarossa.For(t)
 			dir := repoPath(t, "cmd/gencreds/testdata/"+name)
-			in, err := scanService(dir, dir, pkgresolver.New(dir))
+			app, err := bundle.ResolveService(dir)
 			if err != nil {
-				t.Fatalf("scanService: %v", err)
+				t.Fatalf("resolve: %v", err)
 			}
+			in := aclInputOf(app.Services[0])
 			rules, _, err := buildACLRules(in)
 			if err != nil {
 				t.Fatalf("buildACLRules: %v", err)
@@ -116,10 +117,11 @@ func TestScan_AllRealServices(t *testing.T) {
 		dir := dir
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			assert := testarossa.For(t)
-			in, err := scanService(dir, dir, pkgresolver.New(dir))
+			app, err := bundle.ResolveService(dir)
 			if err != nil {
-				t.Fatalf("scanService: %v", err)
+				t.Fatalf("resolve: %v", err)
 			}
+			in := aclInputOf(app.Services[0])
 			rules, _, err := buildACLRules(in)
 			if err != nil {
 				t.Fatalf("buildACLRules: %v", err)

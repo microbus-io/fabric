@@ -77,7 +77,7 @@ Each part of the URL has one source that `gencreds` reads:
   (`safe.*`): its caller chooses the port, as the MCP portal does for the OpenAPI portal's aggregate document.
 - **Method** comes from the route. `ANY`, or an empty method, admits any method. A method changed by an option would
   otherwise reach the other half of a REST pair on the same path.
-- **Path** must be one the route's subscription receives. `matchRoutePath` follows the subject encoding in
+- **Path** must be one the route's subscription receives. `grant.MatchPath` follows the subject encoding in
   `connector/subjects.go`: a `{name}` or `*` segment takes one segment, a trailing `{name...}` takes one or more, and
   any other segment must be equal, case included. A relative URL may therefore set the query, the fragment and the
   values of path arguments. `Confine` runs before `Apply` fills path arguments from the query, so it fills them
@@ -90,3 +90,24 @@ A typed client cannot be pointed at an arbitrary URL to reuse its marshaling. A 
 `svc.Request` with `pub.URL`, which `gencreds` scans: a literal URL is granted exactly, and a variable one is granted
 any host, port and path of the `safe` tier. `Confine` has no status code, as `RelativeURL`'s refusal has none: what
 it refuses is a fault of the caller's code, even when the value came from input.
+
+### `Grant` declares the endpoints of a request, and holds it to them
+
+`gencreds` grants a request whose URL is not a literal any URL of the `safe` tier, with a warning. `Grant` and `GrantURL` name
+the endpoints that such a request may go to instead, and `gencreds` grants those. The request is refused unless it matches
+them, so the grant is what the request can do, and a declaration that is too narrow fails in development and in tests, where
+nothing else would refuse it, rather than in production.
+
+- **The check runs once, at the end of `Apply`**, after every option and after the path arguments are filled, so a grant may
+  come before or after the URL. `Confine` checks where it stands, which is why it must be last.
+- **Each `GrantURL` must admit the request**, while the endpoints within one admit it if any does. A grant passed to a
+  generated client with `WithOptions` can then only narrow its call, which `Confine` holds to the endpoint, and a function that
+  adds a grant to the options it is given cannot widen what its caller declared.
+- **Its matching follows the subject** that the broker authorizes, as `Confine`'s does: the host as the connector routes it,
+  without the segments of an instance ID, a locality or an extension in front, port `0` for any but `:666`, and the path by
+  `grant.MatchPath`. A grant that admitted what its ACL rule does not would pass in one process and be denied across processes.
+  Its path arguments are those of a route, a whole segment each and a greedy one only at the end, since the subject has no
+  other form for them. `TestGrant_AgreesWithRule` in `cmd/gencreds` checks the match against the rules that it writes.
+
+A refused request has no status code, as with `Confine`: it is a fault of the caller's code. The parsing and the matching are
+in `internal/grant`, which `gencreds` parses grants with too, so that a grant the run time refuses fails `--check`.

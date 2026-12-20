@@ -17,33 +17,29 @@ limitations under the License.
 package pkgresolver
 
 import (
-	"go/parser"
-	"go/token"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
 )
 
-func TestAPIImports(t *testing.T) {
+func TestOwnAPIDir(t *testing.T) {
+	t.Parallel()
 	assert := testarossa.For(t)
-	src := `package svc
-
-import (
-	"context"
-
-	"example.com/one/oneapi"
-	fm "example.com/two/twoapi"
-	threeapi "example.com/three"
-	_ "example.com/blank/blankapi"
-	. "example.com/dot/dotapi"
-	"example.com/api"
-)
-`
-	f, err := parser.ParseFile(token.NewFileSet(), "", src, parser.ImportsOnly)
+	dir := t.TempDir()
+	for _, name := range []string{"api/definition.go", "aapi/other.go", "myapi/definition.go", "zapi/definition.go"} {
+		path := filepath.Join(dir, name)
+		err := os.MkdirAll(filepath.Dir(path), 0o755)
+		assert.NoError(err)
+		err = os.WriteFile(path, []byte("package x\n"), 0o644)
+		assert.NoError(err)
+	}
+	got, err := OwnAPIDir(dir)
 	assert.NoError(err)
-	assert.Equal(map[string]string{
-		"oneapi":   "example.com/one/oneapi",
-		"fm":       "example.com/two/twoapi",
-		"threeapi": "example.com/three",
-	}, APIImports(f))
+	assert.Equal(filepath.Join(dir, "myapi"), got)
+
+	got, err = OwnAPIDir(filepath.Join(dir, "aapi"))
+	assert.NoError(err)
+	assert.Equal("", got)
 }

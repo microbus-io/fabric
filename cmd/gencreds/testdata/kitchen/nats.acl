@@ -6,6 +6,7 @@ PUB {{plane}}.danger.666.kitchen_fixture.weird_fixture.*.POST.dangerous
 PUB {{plane}}.reply._.kitchen_fixture.>
 PUB {{plane}}.safe.*.kitchen_fixture.*.*.POST.>
 PUB {{plane}}.safe.*.kitchen_fixture.*.*.PUT.>
+PUB {{plane}}.safe.*.kitchen_fixture.kitchen_fixture.>
 PUB {{plane}}.safe.443.kitchen_fixture.alt_host.*.GET.greedy.>
 PUB {{plane}}.safe.443.kitchen_fixture.other_host.*.GET.some-path
 PUB {{plane}}.safe.443.kitchen_fixture.weird_fixture.*.GET.path-arg.*

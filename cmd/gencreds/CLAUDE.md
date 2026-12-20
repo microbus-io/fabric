@@ -1,7 +1,7 @@
 # cmd/gencreds
 
 Reads a microservice bundle's source code, computes per-service NATS
-ACL rules from the AST, and signs them into `<hostname>_nats.creds`
+ACL rules from what its code calls, and signs them into `<hostname>_nats.creds`
 files using an operator's account NKey. Runs at deploy time, not
 housekeeping.
 
@@ -65,152 +65,53 @@ sign time - so the same bundle source can be signed for multiple
 deployments (prod, staging, etc.) by re-running with different
 `--plane`.
 
-## Bundle resolution
+## The application and its code
 
-`cmd/internal/bundle`, which gentopology uses too, has two paths into the
-same downstream pipeline:
+`cmd/internal/bundle`, which gentopology uses too, reads the application that
+`--bundle main.go` names, and returns each microservice with its calls. Its
+`CLAUDE.md` holds the rules of which microservice makes a call, and of what a
+call is granted. `aclInputOf` turns the calls into an `aclInput`: requests into
+downstream endpoints, hooks into inbound events, and subscriptions into own
+routes.
 
-1. **`--bundle main.go`** - parses the file's AST for `app.Add(...)`
-   calls, walks each call's argument expression to find the rightmost
-   `pkg.NewService()`-shaped form (handles `.Init(...)` and other
-   chained wrappers), maps the alias back to the import path via the
-   file's import block, then runs `go list -f '{{.Dir}}'` from
-   main.go's directory to get each package's on-disk location. Each
-   service directory is the input to the source-driven scan.
-2. **`--manifests dir,dir,...`** - direct list, skips AST walking.
-   Used by tests and for non-standard bundle compositions.
+The warnings of the bundle, and those of the rule builder, go to stderr. A
+call that is not granted to the microservice that makes it shows only in
+production, so gencreds warns rather than refuses the code, whose style is the
+project's own, and grants broadly what it cannot read, other than on `:666`.
+`.claude/rules/acl.txt` is the guide for the coding agent of a project. The
+framework's microservices that call whatever they are given, such as the
+HTTP ingress and the foreman, declare it with `pub.GrantURL`, so that an
+application that has them gets no warnings that it can do nothing about
+(`TestRun_FrameworkHasNoWarnings`).
 
-Duplicates (e.g. `messaging.NewService()` added three times for
-replicas) are deduped by hostname - the broker doesn't care how many
-replicas share a user identity.
+The port, method and path of a client's call always come from the
+endpoint's route, and `WithOptions` is not read: the generated client ends
+every request with `pub.Confine`, which refuses a `ForHost` host that is not
+a hostname alone (a port, path, query or fragment in it) and any option that
+moves the request off the route's port, method or path. A literal `ForHost`
+that `Confine` refuses gets no rule and a warning (`forHostAdmitted` runs the
+same check), since the client never sends that call; granting it would hand
+out the literal's port, `:666` included.
 
-Arguments whose leading selector chain doesn't root in a known import
-alias (variadic spreads `app.Add(svcs...)`, range-loop adds, factory
-expressions `app.Add(makeService())`, var-bound services) are reported
-on stderr with file:line and skipped. The bundle still produces creds
-for the recognizable services, but a microservice that only enters the
-app via an unrecognized shape silently gets no creds and fails CONNECT
-at runtime. The stderr warning is the operator's signal to refactor the
-add-call into a shape the resolver can match, or to switch to
-`--manifests` for that specific service.
+## Check mode
 
-## Source-driven AST scan
-
-`scanService(serviceDir, fromDir)` walks the service's source and
-produces an `aclInput` ready for rule construction. Hostnames, methods and
-routes are read straight from each microservice's `*api/definition.go` (the
-`define.*` literals). Its required claims are not read: who may call an
-endpoint is checked by the connector, and has no part in a subject. The
-scan covers the code of the microservice's subdirectories, which
-`pkgresolver.GoFiles` lists, since a helper package there publishes as
-the microservice. It leaves out tests, `mock.go` and the `*api` package.
-
-- **Own routes** - every `svc.Subscribe(...)` call, in every file: the
-  generated ones in `intermediate.go`, resolved to (Method, Route) via the
-  microservice's own `*api/definition.go`, and those written by hand with a
-  literal route.
-- **Outbound events** - `define.*` vars in `*api/definition.go` that
-  appear as `MulticastTrigger.OnX` methods in `*api/client.go`. Builder
-  helpers (`ForHost`, `WithOptions`, anything else that returns
-  `MulticastTrigger` for chaining) are filtered out by return-type
-  shape, not by a hand-maintained name allowlist - this keeps a future
-  helper added to `MulticastTrigger` from silently becoming a phantom
-  outbound event. The candidate set is then intersected with the vars
-  in `definition.go`, so any false positive without a matching var is
-  harmless.
-- **Inbound events** - `pkgapi.NewHook(svc).OnX(...)`, in every file: the
-  generated hooks are in `intermediate.go`, and a microservice may hook by
-  hand elsewhere, such as in `OnStartup`. Hooks are scanned by the same
-  code as typed-client calls (`scanProxyCalls`), and take `ForHost` the
-  same way. Each hook's source `*api` package is loaded via `go list` to
-  resolve the event's hostname + (Method, Route).
-- **Typed-client method calls** - `pkgapi.NewClient(svc).Method(...)`
-  and friends, including `clientext.go` helper expansion.
-  `ForHost("literal")`
-  becomes a per-call hostname override; `ForHost(varExpr)` becomes
-  the wildcard `*`. The port, method and path always come from the
-  endpoint's route, and `WithOptions` is not read: the generated
-  client ends every request with `pub.Confine`, which refuses a
-  `ForHost` host that is not a hostname alone (a port, path, query
-  or fragment in it) and any option that moves the request off the
-  route's port, method or path. A literal `ForHost` that `Confine`
-  refuses gets no rule and a warning (`forHostAdmitted` runs the
-  same check), since the client never sends that call; granting it
-  would hand out the literal's port, `:666` included.
-- **Rule warnings** - an endpoint that gets no rule (a route that
-  fails to resolve, a refused `ForHost` literal) is reported on
-  stderr when signing, naming the microservice.
-- **Raw `svc.Request` / `svc.Publish`**, and their shorthands `svc.GET` and
-  `svc.POST` - inline `pub.X(...)` options,
-  `[]pub.Option{...}` slice composites, `append(opts, ...)` builds and
-  `pub.Options(...)`. Non-literal URLs collapse to wildcard
-  hostname/port/path.
-
-### What is out of sight is granted broadly
-
-gencreds grants exactly what it sees a call do. What it cannot see, it
-grants broadly, with a warning on stderr that names the file and line
-(`aclInput.Warnings`). It does not refuse the code, whose style is the
-project's own, and it does not leave the rule out, which shows only as a
-denied call in production.
-
-- **A client or hook that is not called in the expression that creates
-  it**, such as one kept in a variable or a field or passed to a function,
-  is granted every endpoint or event that its package declares
-  (`expandKeptProxies`). If the code calls `ForHost` on anything but a
-  constructor's result, every kept one is granted any host. Do not follow
-  a client through the code to narrow this: the scan looks for a
-  constructor whose result is not called at once, so it needs no list of
-  the ways to keep one, and cannot miss a way.
-- **Endpoints on `:666` are left out of the broad grant**, and the warning
-  names them. A kept client of a token service must not turn into the
-  right to mint: a trust-root call is granted only where it is in sight.
-- **Options of a raw request that the function does not show**, such as a
-  parameter or the result of another function, can set any URL and method,
-  so the request is granted any URL of the `safe` tier (`pubOptions`).
-  Options that a variable collects over several branches are granted every
-  literal URL with every literal method among them.
-
-- **A subscription whose route is out of sight is the exception**: it gets
-  the warning, but no broad grant. A `SUB` on any hostname would let the
-  microservice receive the requests and events of every other. The
-  standard rules cover it when it is on the microservice's own hostname,
-  which is the common case; a route that starts with a literal path or
-  port shows that it is, and gets no warning (`isOwnHostPrefix`).
-
-The options of a typed client may come from anywhere, since `pub.Confine`
-keeps them from moving a request.
-
-Import aliases are scoped to a file, so each typed-client call carries
-the import path resolved in its own file rather than its alias. Go lets
-two files of one package bind the same alias to different packages.
-Resolving aliases once across the whole directory would let one file's
-binding replace another's, so a call through the shadowed binding would
-lose its `PUB` rule, or get a rule for the other package's endpoint of
-the same name. An import counts as an `*api` package when either its
-path's last segment or its alias ends in `api`, so a renamed import such
-as `fm ".../foremanapi"` is still scanned; checking the alias alone
-would drop such calls, which the broker would then deny at runtime. The
-`aliased` fixture pins both: two files bind `clientapi` to the foreman's
-and the yellow pages' clients and each call `Delete`, and a third calls
-`Terminate` through `fm`.
-
-Cross-package resolution: each foreign `*api` package is loaded via
-`go list -json -e <pkgPath>` and its `definition.go` parsed for the
-`Hostname` const + `define.*` literals. The package source comes from
-`go.mod`'s locked module cache - same source the binary was built
-against - so the rule set is correct by construction.
+`--check` scans and reports, and signs nothing, so it needs no key. It is how a
+coding agent, which has no access to the operator's key, gets to see the
+warnings. It exits nonzero if there are any, which suits CI too
+(`TestRun_CheckFailsOnWarnings`).
 
 ## Rule construction
 
-Once `scanService` produces an `aclInput`, `buildACLRules` emits the
-NATS subject patterns:
+`buildACLRules` emits the NATS subject patterns of an `aclInput`:
 
-- Five framework-implicit standard rules per service (control plane,
+- Six framework-implicit standard rules per service (control plane,
   reply path, own hostname, broadcast), and a `:666` `SUB` rule if the
-  microservice exposes a `:666` endpoint of its own.
+  microservice exposes a `:666` endpoint of its own. A microservice may
+  publish to any port of its own hostname other than `:666`
+  (`<plane>.safe.*.<self>.<self>.>`), which covers its own events and
+  calls of its own endpoints: it gains nothing that it could not do in
+  its own code.
 - Per-route PUB rules from each downstream call.
-- Per-route self-PUB rules from outbound events.
 - Per-route SUB rules from inbound event hooks.
 - Alt-host SUB rules for own routes registered on a different
   hostname (e.g. `//openapi.json:0`, `//root`).
@@ -299,9 +200,10 @@ It complements three other testing layers in this package:
 - **Unit tests** (`gencreds_test.go`) - JWT roundtrip, bundle
   resolution, plane substitution, persist-NKey stability.
 - **Fixture goldens** (`parity_test.go` § `TestScan_FixtureGoldens`) -
-  for each of kitchen, weird + aliased, runs `scanService` + `buildACLRules` and
+  for each of kitchen, weird + aliased, resolves the microservice by
+  itself (`bundle.ResolveService`), runs `aclInputOf` + `buildACLRules` and
   asserts the output matches the committed `nats.acl` golden in the
-  fixture directory. Catches regressions in either the AST detection
+  fixture directory. Catches regressions in either the detection of calls
   or the rule construction. The test accepts a `-update` flag
   (`go test ./cmd/gencreds/ -update -run TestScan_FixtureGoldens`)
   that rewrites the goldens from the live scan output, for use when
@@ -328,7 +230,7 @@ Three sub-assertions, each pinned to a distinct security claim:
    detection pattern (chained, var-bound, parameter-typed, ForHost
    literal/varExpr, multicast, helper-expansion, self-call, raw
    `svc.Request` inline/slice/append, trust-root, outbound trigger) through
-   real NATS. No ACL violations means the AST-derived PUB rules cover all
+   real NATS. No ACL violations means the derived PUB rules cover all
    the runtime patterns the kitchen fixture exercises. The fixture-golden
    test pins the rule set byte-for-byte against the committed `nats.acl`;
    this assertion adds "and the broker actually accepts those patterns
@@ -407,6 +309,15 @@ violation arrives during flush, some nats.go versions surface it as
 the Flush error. The test handles both paths (`isPermErr(err)` after
 flush, fallback to async handler). Either is acceptable proof of
 enforcement.
+
+### Calls from outside a microservice
+
+The credentials are of `testdata/appmain`, whose `setup` package makes calls as
+kitchen that kitchen's own code does not: in a function that takes
+`*kitchen.Service`, in a shared one that it gives kitchen, and with a URL known
+at run time that `pub.GrantURL` declares. The test runs all three against the
+broker, and checks that a URL which is not declared is refused before it is
+sent.
 
 ### What gets logged
 
@@ -499,17 +410,13 @@ Two NATS-side deps land with this package:
 
 ## Things that would surprise future-me
 
-- **`go list` requires CWD = main.go's directory** for `--bundle` mode.
-  The tool sets it via `cmd.Dir = workDir` so callers don't have to.
-- **A call that cannot be resolved aborts the signing.** Skipping it would
-  leave out its rule, which the broker would then reject at runtime, far
-  from the actual cause. So `go list` failing, an `*api` package that is
-  not found (with the `-e` flag, `go list` succeeds and returns an empty
-  `Dir`), a `definition.go` that does not parse or whose `Hostname` is not
-  a literal, and a method or event that the package does not declare are
-  all errors (`loadAPIPackage`). Only a package without a `definition.go`
-  or a `Hostname` is skipped: it is another library whose name ends in
-  `api`.
+- **Code that cannot be read aborts the signing.** Skipping it would
+  leave out its rules, which the broker would then reject at runtime, far
+  from the actual cause. So `go list` failing, a package whose types do not
+  check, and a `definition.go` that does not parse or whose `Hostname` is
+  not a literal are all errors. A package without a `definition.go` or a
+  `Hostname` is not an `*api` package: it is another library whose name
+  ends in `api`.
 - **`jwt.FormatUserConfig` returns the canonical decorated form** with
   `BEGIN/END NATS USER JWT` and `BEGIN/END USER NKEY SEED` markers.
   Don't try to construct it manually - the format is what nats.go's

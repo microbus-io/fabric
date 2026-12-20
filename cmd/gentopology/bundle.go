@@ -17,9 +17,6 @@ limitations under the License.
 package main
 
 import (
-	"fmt"
-	"go/token"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -33,19 +30,17 @@ type service struct {
 	Hostname string
 	Name     string // general.name of the manifest, or the base name of the directory in lowercase
 	Dir      string // absolute path of the microservice's directory
-	Danger   bool   // whether any exposed route (webs, functions, tasks, workflows) is on the trust-root port :666
+	Calls    []bundle.Call
+	Danger   bool // whether any exposed route (webs, functions, tasks, workflows) is on the trust-root port :666
 }
 
-// resolveBundle returns the bundle's microservices.
-func resolveBundle(mainGo string, manifests string) ([]service, error) {
-	bundled, err := bundle.Resolve(mainGo, manifests, func(pos token.Position) {
-		fmt.Fprintf(os.Stderr, "gentopology: warning: %s:%d: cannot resolve app.Add argument to a package; service will be omitted\n", pos.Filename, pos.Line)
-	})
+// resolveBundle returns the microservices of the application.
+func resolveBundle(mainGo string) (services []service, err error) {
+	app, err := bundle.Resolve(mainGo)
 	if err != nil {
 		return nil, err
 	}
-	services := make([]service, 0, len(bundled))
-	for _, s := range bundled {
+	for _, s := range app.Services {
 		name := s.Manifest.General.Name
 		if name == "" {
 			name = strings.ToLower(filepath.Base(s.Dir))
@@ -54,6 +49,7 @@ func resolveBundle(mainGo string, manifests string) ([]service, error) {
 			Hostname: s.Hostname,
 			Name:     name,
 			Dir:      s.Dir,
+			Calls:    s.Calls,
 			Danger:   hasDangerRoute(s.Manifest),
 		})
 	}

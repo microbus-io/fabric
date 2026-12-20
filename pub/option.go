@@ -30,6 +30,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/grant"
 	"github.com/microbus-io/fabric/internal/utils"
 )
 
@@ -119,7 +120,7 @@ func Confine(method string, host string, route string) Option {
 		portOK := port == endpointPort || (endpointPort == "0" && port != "666")
 		// Compare the host and the method as the connector writes them, since strings.EqualFold equates more
 		sentHost, endpointHost := strings.ToLower(u.Hostname()), strings.ToLower(endpoint.Hostname())
-		if sentHost != endpointHost || !portOK || !matchRoutePath(endpoint.Path, u.Path) {
+		if sentHost != endpointHost || !portOK || !grant.MatchPath(endpoint.Path, u.Path) {
 			sent, _, _ := strings.Cut(filled, "?")
 			return errors.New("URL '%s' is outside endpoint '%s'", sent, endpointURL())
 		}
@@ -132,27 +133,43 @@ func Confine(method string, host string, route string) Option {
 	}
 }
 
-// matchRoutePath reports whether a request to the path reaches a subscription to the route's path.
-func matchRoutePath(routePath string, path string) bool {
-	routeParts := strings.Split(strings.TrimPrefix(routePath, "/"), "/")
-	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	for i, routePart := range routeParts {
-		isArg := strings.HasPrefix(routePart, "{") && strings.HasSuffix(routePart, "}")
-		if isArg && i == len(routeParts)-1 && strings.HasSuffix(routePart, "...}") {
-			// A greedy argument takes one or more segments
-			return len(parts) > i
+/*
+GrantURL declares the endpoints that the request may go to, and refuses the request unless it goes to one of them. Each
+is given by its method and its URL, as the MethodURL of an endpoint gives them:
+
+	pub.GrantURL("GET https://orders.example/orders/{id}", "ANY https://*:0/{path...}")
+
+The scheme may be left out. The method ANY admits any method, the host * any host, and port 0 any port but 666. A path
+argument such as {id} admits any segment, and a greedy one such as {path...} at its end one or more. The host of the
+request is compared as the connector routes it, without the segments of an instance ID or a locality in front.
+
+NATS credentials that cmd/gencreds derives from the code grant the request the endpoints that it declares, where the
+code does not show the URL. The options of a request may grant more than once, and the request must then match each.
+The order of the options does not matter.
+*/
+func GrantURL(methodURLs ...string) Option {
+	return func(req *Request) error {
+		grants := make([]grant.Endpoint, 0, len(methodURLs))
+		for _, methodURL := range methodURLs {
+			g, err := grant.Parse(methodURL)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			grants = append(grants, g)
 		}
-		if i >= len(parts) {
-			return false
-		}
-		if isArg || routePart == "*" {
-			continue
-		}
-		if routePart != parts[i] {
-			return false
-		}
+		req.grants = append(req.grants, grants)
+		return nil
 	}
-	return len(parts) == len(routeParts)
+}
+
+// Grant declares the endpoints that the request may go to, as [GrantURL] does, by their definitions, such as
+// pub.Grant(ordersapi.Load, ordersapi.Store).
+func Grant(endpoints ...interface{ MethodURL() string }) Option {
+	methodURLs := make([]string, len(endpoints))
+	for i, endpoint := range endpoints {
+		methodURLs[i] = endpoint.MethodURL()
+	}
+	return GrantURL(methodURLs...)
 }
 
 // GET sets the method and URL of the request.

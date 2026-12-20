@@ -187,7 +187,7 @@ func (svc *Service) WorkflowDetail(w http.ResponseWriter, r *http.Request) (err 
 	}
 	workflowURL := "https://" + raw
 
-	res, err := svc.Request(r.Context(), pub.Method("GET"), pub.URL(workflowURL))
+	res, err := svc.Request(r.Context(), pub.Method("GET"), pub.URL(workflowURL), pub.GrantURL("GET https://*:0/{path...}"))
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -291,7 +291,7 @@ func (svc *Service) TaskDetail(w http.ResponseWriter, r *http.Request) (err erro
 		return errors.New("workflow and task are required", http.StatusBadRequest)
 	}
 
-	res, err := svc.Request(r.Context(), pub.Method("GET"), pub.URL(workflowURL))
+	res, err := svc.Request(r.Context(), pub.Method("GET"), pub.URL(workflowURL), pub.GrantURL("GET https://*:0/{path...}"))
 	if err != nil {
 		return errors.Trace(err)
 	}

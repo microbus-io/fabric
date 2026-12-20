@@ -351,6 +351,13 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 			ctx,
 			pub.Method(method),
 			pub.URL(u.String()),
+			pub.Grant(
+				yellowpagesapi.CreateREST,
+				yellowpagesapi.LoadREST,
+				yellowpagesapi.StoreREST,
+				yellowpagesapi.DeleteREST,
+				yellowpagesapi.ListREST,
+			),
 			pub.Body(body),
 			pub.ContentType(contentType),
 		)

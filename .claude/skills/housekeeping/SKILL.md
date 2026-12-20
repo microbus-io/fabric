@@ -21,6 +21,7 @@ Post-change housekeeping:
 - [ ] Step 5: Log the prompts
 - [ ] Step 6: Visualize workflows
 - [ ] Step 7: Chart the topology
+- [ ] Step 8: Check the NATS permissions
 ```
 
 #### Step 1: Bump the Version
@@ -33,7 +34,7 @@ Run `go run github.com/microbus-io/fabric/cmd/genservice .` from the microservic
 
 The `manifest.yaml` `general` block (`name`, `hostname`, `description`, `package`) is derived from the `definition.go` consts and the module path; `modifiedAt` is bumped to the current UTC time only when other content actually changed. Review the diff.
 
-NATS ACL files are NOT generated at housekeeping time - they're derived from source by `cmd/gencreds` at deploy. Do not invoke `cmd/gencreds` from this skill; it consumes operator-sensitive material (the account NKey) and runs in the CD pipeline.
+NATS ACL files are NOT generated at housekeeping time - they're derived from source by `cmd/gencreds` at deploy. Do not sign them from this skill, which only checks them in Step 8; it consumes operator-sensitive material (the account NKey) and runs in the CD pipeline.
 
 #### Step 3: Vet Compilation
 
@@ -58,3 +59,7 @@ Run `go run github.com/microbus-io/fabric/cmd/genworkflowmmd --path .` from the 
 #### Step 7: Chart the Topology
 
 Run `go run github.com/microbus-io/fabric/cmd/gentopology --bundle main/main.go` from the project root to regenerate `main/topology.mmd`.
+
+#### Step 8: Check the NATS Permissions
+
+Run `go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check` from the project root. It needs no key and signs nothing. If it gives a warning of this microservice, or of code that this change touched, resolve it as `.claude/rules/acl.txt` describes: the call may otherwise be refused in production, where a test does not show it.

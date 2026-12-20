@@ -33,6 +33,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	opts := []pub.Option{
 		pub.Method("GET"),
 		pub.URL(u),
+		pub.GrantURL("GET https://*:0/{path...}"),
 	}
 	// A subgraph is loaded on the engine's context, which carries the flow's baggage but no actor
 	if frame.Of(ctx).Get(frame.HeaderActor) == "" {
@@ -111,6 +112,7 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 		pub.URL(u),
 		pub.Body(body),
 		pub.ContentType("application/json"),
+		pub.GrantURL("POST https://*:0/{path...}"),
 	}
 	if actorToken != "" {
 		opts = append(opts, pub.Token(actorToken))
@@ -198,7 +200,7 @@ func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 	}
 	actorClaims["iss"] = actorClaims["idp"]
 	delete(actorClaims, "idp")
-	token, err := accesstokenapi.NewClient(svc).ForHost(iss).Mint(ctx, actorClaims)
+	token, err := accesstokenapi.NewClient(svc).Mint(ctx, actorClaims)
 	switch errors.StatusCode(err) {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return "", nil // A claims transformer refused the actor, such as a user who was deleted

@@ -517,3 +517,72 @@ func TestPub_PathArgumentsInAnyOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestPub_Grant(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	cases := []struct {
+		name    string
+		options []Option
+		ok      bool
+	}{
+		{"exact", []Option{GET("https://x.example/obj"), GrantURL("GET https://x.example/obj")}, true},
+		{"without the scheme", []Option{GET("https://x.example/obj"), GrantURL("GET x.example/obj")}, true},
+		{"grant before the URL", []Option{GrantURL("GET x.example/obj"), GET("https://x.example/obj")}, true},
+		{"another path", []Option{GET("https://x.example/other"), GrantURL("GET x.example/obj")}, false},
+		{"another method", []Option{POST("https://x.example/obj"), GrantURL("GET x.example/obj")}, false},
+		{"any method", []Option{POST("https://x.example/obj"), GrantURL("ANY x.example/obj")}, true},
+		{"another host", []Option{GET("https://y.example/obj"), GrantURL("GET x.example/obj")}, false},
+		{"any host", []Option{GET("https://y.example/obj"), GrantURL("GET *:443/obj")}, true},
+		{"host in upper case", []Option{GET("https://X.Example/obj"), GrantURL("GET x.example/obj")}, true},
+		{"instance ID", []Option{GET("https://id-abc.x.example/obj"), GrantURL("GET x.example/obj")}, true},
+		{"locality and extension", []Option{GET("https://ext-1.loc-us.x.example/obj"), GrantURL("GET x.example/obj")}, true},
+		{"another port", []Option{GET("https://x.example:444/obj"), GrantURL("GET x.example/obj")}, false},
+		{"port", []Option{GET("https://x.example:444/obj"), GrantURL("GET x.example:444/obj")}, true},
+		{"any port", []Option{GET("https://x.example:444/obj"), GrantURL("GET x.example:0/obj")}, true},
+		{"any port but 666", []Option{GET("https://x.example:666/obj"), GrantURL("GET x.example:0/obj")}, false},
+		{"trust root port", []Option{GET("https://x.example:666/obj"), GrantURL("GET x.example:666/obj")}, true},
+		{"path argument", []Option{GET("https://x.example/obj/5"), GrantURL("GET x.example/obj/{id}")}, true},
+		{"path argument filled", []Option{GET("https://x.example/obj/{id}"), QueryArg("id", 5), GrantURL("GET x.example/obj/{id}")}, true},
+		{"path argument of two segments", []Option{GET("https://x.example/obj/5/6"), GrantURL("GET x.example/obj/{id}")}, false},
+		{"greedy", []Option{GET("https://x.example/files/a/b"), GrantURL("GET x.example/files/{path...}")}, true},
+		{"greedy without a segment", []Option{GET("https://x.example/files"), GrantURL("GET x.example/files/{path...}")}, false},
+		{"anything", []Option{PUT("https://y.example:417/a/b"), GrantURL("ANY *:0/{path...}")}, true},
+		{"one of several", []Option{GET("https://y.example/b"), GrantURL("GET x.example/a", "GET y.example/b")}, true},
+		{"each of several options", []Option{GET("https://y.example/b"), GrantURL("GET *:443/b"), GrantURL("GET y.example/{p}")}, true},
+		{"not each of several options", []Option{GET("https://y.example/b"), GrantURL("GET *:443/b"), GrantURL("GET x.example/{p}")}, false},
+		{"nested options", []Option{GET("https://y.example/b"), Options(GrantURL("GET x.example/b"))}, false},
+		{"no endpoint", []Option{GET("https://y.example/b"), GrantURL()}, false},
+		{"query of the request", []Option{GET("https://x.example/obj?a=1"), GrantURL("GET x.example/obj")}, true},
+		{"root", []Option{GET("https://x.example"), GrantURL("GET x.example")}, true},
+	}
+	for _, tc := range cases {
+		_, err := NewRequest(tc.options...)
+		if tc.ok {
+			assert.NoError(err, tc.name)
+		} else {
+			assert.Error(err, tc.name)
+		}
+	}
+
+	// The definition of an endpoint
+	_, err := NewRequest(GET("https://x.example/obj/5"), Grant(endpoint("GET https://x.example/obj/{id}")))
+	assert.NoError(err)
+	_, err = NewRequest(GET("https://x.example/obj/5/6"), Grant(endpoint("GET https://x.example/obj/{id}")))
+	assert.Error(err)
+
+	// Grants that do not parse
+	for _, g := range []string{
+		"x.example/obj", "GET", "FETCH x.example/obj", "GET x.example/obj?a=1", "GET x.example/obj#f",
+		"GET x.example/{p...}/x", "GET x.example/{p...}/", "GET x.example/a{b}", "GET x.example/{}", "GET x.example/{a{b}}",
+	} {
+		_, err := NewRequest(GET("https://x.example/obj"), GrantURL(g))
+		assert.Error(err, g)
+	}
+}
+
+// endpoint is the definition of an endpoint, by its method and URL.
+type endpoint string
+
+func (e endpoint) MethodURL() string { return string(e) }

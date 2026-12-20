@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // gencreds reads a microservice bundle's source code, derives per-service
-// NATS ACL rule sets via AST analysis, and signs them into
+// NATS ACL rule sets from what its code calls, and signs them into
 // <hostname>_nats.creds files using the operator's account NKey. Runs at
 // deploy time.
 package main
@@ -24,18 +24,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"go/token"
 	"os"
 	"regexp"
 	"time"
 
 	"github.com/microbus-io/fabric/cmd/internal/bundle"
-	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
+	"github.com/nats-io/nkeys"
 )
 
 func main() {
-	mainGo := flag.String("bundle", "", "path to main.go that lists services via app.Add(...)")
-	manifests := flag.String("manifests", "", "comma-separated list of service directories (alternative to --bundle)")
+	mainGo := flag.String("bundle", "", "path to the main.go of the application")
+	check := flag.Bool("check", false, "report the calls that cannot be granted exactly, and exit nonzero if there are any, or if a rule set is too large; nothing is written")
 	signingKey := flag.String("signing-key", "", "path to operator's account NKey seed file (private)")
 	out := flag.String("out", "./creds", "output directory for <hostname>_nats.creds files")
 	plane := flag.String("plane", "microbus", "plane the issued .creds are tied to (default: microbus)")
@@ -44,18 +43,18 @@ func main() {
 	expiration := flag.Duration("expiration", 0, "lifetime of the signed user JWT (e.g. 720h); 0 = no expiration")
 	flag.Parse()
 
-	if *signingKey == "" {
-		fmt.Fprintln(os.Stderr, "gencreds: --signing-key is required")
+	if *mainGo == "" {
+		fmt.Fprintln(os.Stderr, "gencreds: --bundle is required")
 		os.Exit(1)
 	}
-	if *mainGo == "" && *manifests == "" {
-		fmt.Fprintln(os.Stderr, "gencreds: one of --bundle or --manifests is required")
+	if *signingKey == "" && !*check {
+		fmt.Fprintln(os.Stderr, "gencreds: --signing-key is required, other than with --check")
 		os.Exit(1)
 	}
 
 	cfg := config{
 		bundle:     *mainGo,
-		manifests:  *manifests,
+		check:      *check,
 		signingKey: *signingKey,
 		out:        *out,
 		plane:      *plane,
@@ -77,7 +76,7 @@ func main() {
 // tests can drive the tool without exec'ing the binary.
 type config struct {
 	bundle     string
-	manifests  string
+	check      bool
 	signingKey string
 	out        string
 	plane      string
@@ -94,33 +93,62 @@ func run(cfg config) error {
 	if !planeRE.MatchString(cfg.plane) {
 		return fmt.Errorf("invalid plane %q: use only letters and digits", cfg.plane)
 	}
-	services, err := bundle.Resolve(cfg.bundle, cfg.manifests, func(pos token.Position) {
-		fmt.Fprintf(os.Stderr, "gencreds: warning: %s:%d: cannot resolve app.Add argument to a package; service will not be signed\n", pos.Filename, pos.Line)
-	})
+	app, err := bundle.Resolve(cfg.bundle)
 	if err != nil {
-		return fmt.Errorf("resolve bundle: %w", err)
+		return fmt.Errorf("resolve the application: %w", err)
 	}
-	if len(services) == 0 {
-		return fmt.Errorf("bundle resolved to zero services")
+	warnings := app.Warnings
+	rules := map[string][]aclRule{}
+	for _, s := range app.Services {
+		serviceRules, serviceWarnings, err := scanRules(s)
+		if err != nil {
+			return fmt.Errorf("%s: %w", s.Hostname, err)
+		}
+		rules[s.Hostname] = serviceRules
+		for _, w := range serviceWarnings {
+			warnings = append(warnings, s.Hostname+": "+w)
+		}
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(os.Stderr, "gencreds: warning:", w)
+	}
+	if cfg.check {
+		// Sign with a throwaway key, so that a rule set too large for a JWT fails here too
+		throwaway, err := nkeys.CreateAccount()
+		if err != nil {
+			return err
+		}
+		checkCfg := cfg
+		checkCfg.persist = ""
+		checkCfg.rotate = true
+		for _, s := range app.Services {
+			_, err := signRules(s.Hostname, rules[s.Hostname], throwaway, checkCfg)
+			if err != nil {
+				return fmt.Errorf("sign %s: %w", s.Hostname, err)
+			}
+		}
+		if len(warnings) > 0 {
+			return fmt.Errorf("%d warnings", len(warnings))
+		}
+		return nil
 	}
 
 	accountKP, err := loadAccountKey(cfg.signingKey)
 	if err != nil {
 		return fmt.Errorf("load signing key: %w", err)
 	}
-
-	if err := os.MkdirAll(cfg.out, 0o755); err != nil {
+	err = os.MkdirAll(cfg.out, 0o755)
+	if err != nil {
 		return fmt.Errorf("create out dir: %w", err)
 	}
-
-	resolver := pkgresolver.New(services[0].Dir)
-	for _, s := range services {
-		creds, err := signService(s, accountKP, cfg, resolver)
+	for _, s := range app.Services {
+		creds, err := signRules(s.Hostname, rules[s.Hostname], accountKP, cfg)
 		if err != nil {
 			return fmt.Errorf("sign %s: %w", s.Hostname, err)
 		}
 		dst := fmt.Sprintf("%s/%s_nats.creds", cfg.out, s.Hostname)
-		if err := os.WriteFile(dst, creds, 0o600); err != nil {
+		err = os.WriteFile(dst, creds, 0o600)
+		if err != nil {
 			return fmt.Errorf("write %s: %w", dst, err)
 		}
 	}

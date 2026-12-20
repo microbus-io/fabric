@@ -23,7 +23,8 @@ which this migration deletes (1). The project's own files may name the old paths
 portal takes the HTTP method (3). An error no longer counts hops (4). A tool of an LLM is named by its method and URL
 (5). An external client sees only the properties of an error that are marked for it (6). `flow.Retry` takes a jitter (7). The
 foreman's `Continue` and `Fork` take options (8). The weights and the default key of the fairness of
-flows change (9). `frame.Of(ctx).Tenant()` is removed (10).
+flows change (9). `frame.Of(ctx).Tenant()` is removed (10). `gencreds` and
+`gentopology` read the whole application (11).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -162,7 +163,26 @@ endpoints that need a tenant, as Multi-Tenancy in `.claude/rules/sequel.txt` sho
 all of them were tenant `0` to this code, so their data may be mixed, and a tenant column that is a number cannot hold their
 IDs, so it needs a migration of its own.
 
-### 11. Tell the User
+### 11. Check the NATS Permissions
+
+`gencreds` and `gentopology` no longer take `--manifests`. Replace it with `--bundle` and the `main.go` of the application, in the
+scripts of the project's deployment too:
+
+```bash
+grep -rnIE --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude '\-\-manifests' .
+```
+
+`gencreds` now also sees the calls that a microservice makes from code outside its directory, such as those of a claims
+transformer in `main.go`, which had no permission in production. It warns of a call whose microservice the code does not show,
+such as one kept in a variable or a map, and of a request whose URL is known only at run time, which was silently permitted
+everything. The new options `pub.Grant` and `pub.GrantURL` declare the endpoints of such a request. Run it for each application
+of the project, and resolve its warnings as `.claude/rules/acl.txt` describes:
+
+```bash
+go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
+```
+
+### 12. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list

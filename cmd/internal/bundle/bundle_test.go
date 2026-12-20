@@ -17,60 +17,1127 @@ limitations under the License.
 package bundle
 
 import (
-	"go/token"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
 )
 
-// TestResolve_MainGo pins which arguments of app.Add are resolved to a microservice, and that the others are reported.
-func TestResolve_MainGo(t *testing.T) {
-	assert := testarossa.For(t)
-	root := t.TempDir()
-	manifest := func(hostname string) string { return "general:\n  hostname: " + hostname + "\n" }
-	for name, content := range map[string]string{
-		"go.mod":              "module example.com/app\n\ngo 1.25\n",
-		"one/service.go":      "package one\n\nfunc NewService() int { return 0 }\n",
-		"one/manifest.yaml":   manifest("one.example"),
-		"two/service.go":      "package two\n\nfunc NewService() int { return 0 }\n",
-		"two/manifest.yaml":   manifest("two.example"),
-		"three/service.go":    "package three\n",
-		"three/manifest.yaml": manifest("three.example"),
-		"main/main.go": `package main
+// testdataPath is the import path of the fixtures.
+const testdataPath = "github.com/microbus-io/fabric/cmd/internal/bundle/testdata"
+
+// appCase is an application of the fixtures alpha and beta, whose files import them as FIX/alpha, and each other as
+// CASE/path. A line that ends with a comment that starts with WARN must have a warning, which contains the rest of the
+// comment, and no other line of the case may have one.
+type appCase struct {
+	name   string
+	files  map[string]string // by path in the case, where main.go is the application
+	grants []string          // "host: KIND HOST METHOD ROUTE" of each call but those of intermediate.go
+}
+
+// mainGo is the application of most cases: alpha and beta, set up by the functions below it.
+const mainGo = `package main
 
 import (
-	"example.com/app/one"
-	alias "example.com/app/two"
-	_ "example.com/app/three"
+	"context"
+
+	"FIX/alpha"
+	"FIX/beta"
+	"github.com/microbus-io/fabric/application"
+)
+
+var _ context.Context
+
+func main() {
+	a := alpha.NewService()
+	b := beta.NewService()
+	a.SetOnStartup(func(ctx context.Context) error { return startAlpha(ctx, a) })
+	b.SetOnStartup(func(ctx context.Context) error { return startBeta(ctx, b) })
+	app := application.New()
+	app.Add(a, b)
+	_ = app.Run()
+}
+`
+
+func TestResolve_Cases(t *testing.T) {
+	t.Parallel()
+
+	cases := []appCase{
+		{
+			name: "a function that takes the microservice by its type",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a shared function that one of the microservices calls",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Save(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Save(ctx context.Context, svc service.Publisher) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a shared function that both microservices call",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Save(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return shared.Save(ctx, svc) }
+`,
+				"shared/shared.go": sharedGo + `
+func Save(ctx context.Context, svc service.Publisher) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+`,
+			},
+			grants: []string{
+				"alpha.fixture: PUB beta.fixture POST :444/save",
+				"beta.fixture: PUB beta.fixture POST :444/save",
+			},
+		},
+		{
+			name: "a shared function that passes what it is given to another",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Outer(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Outer(ctx context.Context, svc service.Publisher) error { return inner(ctx, svc) }
+func inner(ctx context.Context, bus service.Publisher) error { return betaapi.NewClient(bus).Save(ctx, "x") }
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a microservice from a map",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	all := map[string]service.Publisher{"a": svc}
+	return shared.Save(ctx, all["a"]) // WARN: the calls that Save makes with the microservice that it is given may be refused
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Save(ctx context.Context, svc service.Publisher) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+`,
+			},
+		},
+		{
+			name: "a shared function that is used as a value",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	save := shared.Save // WARN: it is used as a value
+	return save(ctx, svc)
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Save(ctx context.Context, svc service.Publisher) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+`,
+			},
+		},
+		{
+			name: "a parameter that the function sets",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Save(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+var Default service.Publisher
+
+func Save(ctx context.Context, svc service.Publisher) error {
+	if svc == nil {
+		svc = Default
+	}
+	return betaapi.NewClient(svc).Save(ctx, "x") // WARN: the code does not show the microservice that makes it
+}
+`,
+			},
+		},
+		{
+			name: "a package variable",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { shared.Bus = svc; return shared.Save(ctx) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+var Bus service.Publisher
+
+func Save(ctx context.Context) error { return betaapi.NewClient(Bus).Save(ctx, "x") } // WARN
+`,
+			},
+		},
+		{
+			name: "the trust root port by a type",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	_, err := alphaapi.NewClient(svc).Mint(ctx, nil)
+	return err
+}
+`},
+			grants: []string{"beta.fixture: PUB alpha.fixture ANY :666/mint"},
+		},
+		{
+			name: "the trust root port of a host that is not a literal",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	_, _ = alphaapi.NewClient(svc).ForHost("gamma.fixture").Mint(ctx, nil)
+	_, err := alphaapi.NewClient(svc).ForHost(hostOf(ctx)).Mint(ctx, nil) // WARN: the host that ForHost sets is not a literal
+	return err
+}
+func hostOf(ctx context.Context) string { return "delta.fixture" }
+`},
+			grants: []string{"beta.fixture: PUB alpha.fixture@gamma.fixture ANY :666/mint"},
+		},
+		{
+			name: "the trust root port through a parameter",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return shared.Mint(ctx, svc) }
+`,
+				"shared/shared.go": sharedGo + `
+func Mint(ctx context.Context, svc service.Publisher) error {
+	_, err := alphaapi.NewClient(svc).Mint(ctx, nil) // WARN: granting beta.fixture nothing for this call to the trust root port
+	return err
+}
+`,
+			},
+		},
+		{
+			name: "a client that is kept",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	client := betaapi.NewClient(svc) // WARN: granting every endpoint of
+	return client.Save(ctx, "x")
+}
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	client := alphaapi.NewClient(svc) // WARN: except on the trust root port: Mint
+	_, err := client.Load(ctx, "x")
+	return err
+}
+`},
+			grants: []string{
+				"alpha.fixture: PUB beta.fixture POST :444/save",
+				"beta.fixture: PUB alpha.fixture GET :444/load",
+			},
+		},
+		{
+			name: "a client for another host",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	_ = betaapi.NewClient(svc).ForHost("gamma.fixture").Save(ctx, "x")
+	return betaapi.NewClient(svc).ForHost(hostOf(ctx)).Save(ctx, "x")
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+func hostOf(ctx context.Context) string { return "delta.fixture" }
+`},
+			grants: []string{
+				"alpha.fixture: PUB beta.fixture@gamma.fixture POST :444/save",
+				"alpha.fixture: PUB beta.fixture@* POST :444/save",
+			},
+		},
+		{
+			name: "a method of the client that is written by hand",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	_ = alphaapi.NewClient(svc).ForHost("gamma.fixture").LoadTwice(ctx, "x")
+	return alphaapi.NewClient(svc).LoadTwice(ctx, "x")
+}
+`},
+			grants: []string{
+				"beta.fixture: PUB alpha.fixture GET :444/load",
+				"beta.fixture: PUB alpha.fixture@gamma.fixture GET :444/load",
+			},
+		},
+		{
+			name: "a chain on the client in a method written by hand",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return alphaapi.NewClient(svc).LoadElsewhere(ctx, "x") }
+`},
+			grants: []string{
+				"beta.fixture: PUB alpha.fixture GET :444/load",
+				"beta.fixture: PUB alpha.fixture@gamma.fixture GET :444/load",
+			},
+		},
+		{
+			name: "a method written by hand that returns a client",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	_, err := alphaapi.NewClient(svc).Elsewhere().Load(ctx, "x") // WARN: granting every endpoint of
+	return err
+}
+`},
+			grants: []string{"beta.fixture: PUB alpha.fixture GET :444/load"},
+		},
+		{
+			name: "the trust root port of the client in a method written by hand",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return alphaapi.NewClient(svc).MintTwice(ctx) }
+`},
+			grants: []string{"beta.fixture: PUB alpha.fixture ANY :666/mint"},
+		},
+		{
+			name: "executors",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	_, _, _, err := banksupportapi.NewExecutor(svc).RunSupport(ctx, "q") // WARN: the Executor is for tests
+	return err
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+func unused(ctx context.Context, svc *beta.Service) error {
+	_, _, _, err := banksupportapi.NewExecutor(svc).RunSupport(ctx, "q")
+	return err
+}
+`},
+		},
+		{
+			name: "code of a microservice that keeps another that it is given",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	return helpers.NewStore(svc).Save(ctx) // WARN: may be granted to alpha.fixture, whose code it is
+}
+`},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a microservice whose hostname is set",
+			files: map[string]string{"main.go": `package main
+
+import (
+	"FIX/alpha"
+	"github.com/microbus-io/fabric/application"
 )
 
 func main() {
-	app.Add(
-		alias.NewService().Init(nil),
-		one.NewService(),
-		one.NewService(),
-	)
-	app.Add(services...)
+	a := alpha.NewService()
+	_ = a.SetHostname("gamma.fixture") // WARN: one whose hostname this sets gets none
+	application.New().Add(a)
+}
+`},
+		},
+		{
+			name: "a function of an *api package that takes a microservice",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return alphaapi.Warm(ctx, svc) }
+`},
+			grants: []string{"beta.fixture: PUB alpha.fixture GET :444/load"},
+		},
+		{
+			name: "requests with grants",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Fetch(ctx, svc, "https://beta.fixture:444/items/1") }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Fetch(ctx context.Context, svc service.Publisher, u string) error {
+	_, _ = svc.Request(ctx, pub.GET(u), pub.GrantURL("GET beta.fixture:444/items/{id}", "ANY https://*:0/{path...}"))
+	_, _ = svc.Request(ctx, pub.POST(u), pub.Grant(betaapi.Save))
+	opts := []pub.Option{pub.Method("PUT"), pub.URL(u), pub.GrantURL(alphaapi.Load.MethodURL())}
+	opts = append(opts, pub.Timeout(time.Second))
+	_, _ = svc.Request(ctx, opts...)
+	_, err := svc.Request(ctx, append(opts, pub.GrantURL("GET https://beta.fixture:444/more"))...)
+	return err
 }
 `,
-	} {
-		path := filepath.Join(root, name)
+			},
+			grants: []string{
+				"alpha.fixture: PUB beta.fixture GET :444/items/{id}",
+				"alpha.fixture: PUB * ANY :0/{path...}",
+				"alpha.fixture: PUB beta.fixture POST :444/save",
+				"alpha.fixture: PUB alpha.fixture GET :444/load",
+				"alpha.fixture: PUB beta.fixture GET :444/more",
+			},
+		},
+		{
+			name: "requests whose grants may not apply",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Fetch(ctx, svc, "https://beta.fixture:444/items/1", true) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Fetch(ctx context.Context, svc service.Publisher, u string, granted bool) error {
+	opts := []pub.Option{pub.GET(u)}
+	if granted {
+		opts = append(opts, pub.GrantURL("GET beta.fixture:444/items/{id}"))
+	}
+	_, _ = svc.Request(ctx, opts...) // WARN: may not apply to every request that it makes
+	others := []pub.Option{pub.GET(u), pub.GrantURL("GET beta.fixture:444/items/{id}")}
+	if !granted {
+		others = []pub.Option{pub.GET(u)}
+	}
+	_, _ = svc.Request(ctx, others...) // WARN: the options of the Request are out of sight
+	made := []pub.Option{pub.GET(u), pub.GrantURL("GET beta.fixture:444/items/{id}")}
+	if !granted {
+		made = make([]pub.Option, 0)
+	}
+	_, _ = svc.Request(ctx, made...) // WARN: the options of the Request are out of sight
+	returned := []pub.Option{pub.GET(u), pub.GrantURL("GET beta.fixture:444/items/{id}")}
+	if !granted {
+		returned, _ = options(u)
+	}
+	_, _ = svc.Request(ctx, returned...) // WARN: the options of the Request are out of sight
+	copied := []pub.Option{pub.GET(u), pub.GrantURL("GET beta.fixture:444/items/{id}")}
+	copy(copied, []pub.Option{pub.GET(u), pub.Noop()})
+	_, _ = svc.Request(ctx, copied...) // WARN: the options of the Request are out of sight
+	_, err := svc.Request(ctx, pub.GET(u), pub.GrantURL("GET beta.fixture:444/items/{id}?q=1")) // WARN: always fails
+	return err
+}
+
+func options(u string) ([]pub.Option, error) { return []pub.Option{pub.GET(u)}, nil }
+`,
+			},
+			grants: []string{"alpha.fixture: PUB * ANY *"},
+		},
+		{
+			name: "options that other code can change",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Fetch(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Fetch(ctx context.Context, svc service.Publisher) error {
+	viewed := []pub.Option{pub.GET("https://beta.fixture:444/a"), pub.Noop()}
+	copy(viewed[1:], others())
+	_, _ = svc.Request(ctx, viewed...) // WARN: the options of the Request are out of sight
+	written := []pub.Option{pub.GET("https://beta.fixture:444/b")}
+	written[0] = others()[0]
+	_, _ = svc.Request(ctx, written...) // WARN: the options of the Request are out of sight
+	given := []pub.Option{pub.GET("https://beta.fixture:444/c")}
+	change(given)
+	_, _ = svc.Request(ctx, given...) // WARN: the options of the Request are out of sight
+	aliased := []pub.Option{pub.GET("https://beta.fixture:444/d")}
+	alias := aliased
+	alias[0] = others()[0]
+	_, _ = svc.Request(ctx, aliased...) // WARN: the options of the Request are out of sight
+	source := []pub.Option{pub.GET("https://beta.fixture:444/e")}
+	derived := append(source, pub.Timeout(time.Second))
+	_, _ = svc.Request(ctx, source...)  // WARN: the options of the Request are out of sight
+	_, _ = svc.Request(ctx, derived...) // WARN: the options of the Request are out of sight
+	granted := []pub.Option{pub.GET(target()), pub.GrantURL("GET beta.fixture:444/g")}
+	granted[1] = pub.Noop()
+	inherited := append(granted, pub.Timeout(time.Second))
+	_, _ = svc.Request(ctx, inherited...) // WARN: the options of the Request are out of sight
+	read := []pub.Option{pub.GET("https://beta.fixture:444/f")}
+	_ = len(read)
+	_, _ = svc.Request(ctx, read...) // WARN: the options of the Request are out of sight
+	kept := []pub.Option{pub.GET("https://beta.fixture:444/g")}
+	kept = append(kept, pub.Timeout(time.Second))
+	_, err := svc.Request(ctx, append([]pub.Option{pub.Noop()}, kept...)...)
+	return err
+}
+
+func others() []pub.Option { return []pub.Option{pub.Noop()} }
+
+func target() string { return "https://beta.fixture:444/g" }
+
+func change(opts []pub.Option) {}
+`,
+			},
+			grants: []string{
+				"alpha.fixture: PUB * ANY *",
+				"alpha.fixture: PUB beta.fixture GET :444/g",
+			},
+		},
+		{
+			name: "requests without grants",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Fetch(ctx, svc, "https://beta.fixture:444/items/1") }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Fetch(ctx context.Context, svc service.Publisher, u string) error {
+	_, _ = svc.Request(ctx, pub.GET("https://beta.fixture:444/items/1"))
+	_, err := svc.Request(ctx, pub.GET(u)) // WARN: granting a request to any URL
+	return err
+}
+`,
+			},
+			grants: []string{
+				"alpha.fixture: PUB beta.fixture GET :444/items/1",
+				"alpha.fixture: PUB * GET *",
+			},
+		},
+		{
+			name: "a request through an interface of the project",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Get(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+type Bus interface {
+	service.Publisher
+}
+
+func Get(ctx context.Context, bus Bus) error {
+	_, err := bus.Request(ctx, pub.GET("https://beta.fixture:444/save"))
+	return err
+}
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture GET :444/save"},
+		},
+		{
+			name: "a request method used as a value",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	request := svc.Request // WARN: it is used as a value
+	_, err := request(ctx)
+	return err
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`},
+		},
+		{
+			name: "hooks",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return shared.Listen(svc) }
+`,
+				"shared/shared.go": sharedGo + `
+var Other service.Subscriber
+
+func Listen(svc service.Subscriber) error {
+	handler := func(ctx context.Context, n int) error { return nil }
+	_, _ = alphaapi.NewHook(Other).OnTick(handler) // WARN: this hook may be refused
+	_, err := alphaapi.NewHook(svc).OnTick(handler)
+	return err
+}
+`,
+			},
+			grants: []string{"beta.fixture: HOOK alpha.fixture POST :417/on-tick"},
+		},
+		{
+			name: "subscriptions",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return shared.Serve(svc, "//elsewhere.fixture/y") }
+`,
+				"shared/shared.go": sharedGo + `
+func Serve(svc service.Subscriber, route string) error {
+	handler := func(w http.ResponseWriter, r *http.Request) error { return nil }
+	_ = svc.Subscribe("X", handler, sub.At("GET", "//other.fixture/x"))
+	return svc.Subscribe("Y", handler, sub.At("GET", route)) // WARN: granting nothing for this subscription
+}
+`,
+			},
+			grants: []string{"beta.fixture: SUBSCRIBE  GET //other.fixture/x"},
+		},
+		{
+			name: "a shared function that nothing calls",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+var _ = shared.Unused
+`,
+				"shared/shared.go": sharedGo + `
+var Unused = 1
+
+func Save(ctx context.Context, svc service.Publisher) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+`,
+			},
+		},
+		{
+			name: "a method that can be called through an interface",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	var s shared.Saver = shared.BetaSaver{}
+	return s.Save(ctx, svc)
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+type Saver interface {
+	Save(ctx context.Context, svc service.Publisher) error
+}
+
+type BetaSaver struct{}
+
+func (BetaSaver) Save(ctx context.Context, svc service.Publisher) error { // WARN: it can be called through Saver
+	return betaapi.NewClient(svc).Save(ctx, "x")
+}
+
+var _ Saver = BetaSaver{}
+`,
+			},
+		},
+		{
+			name: "a method with the name of a method of an interface but another signature",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.BetaSaver{}.Save(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+type Saver interface {
+	Save(ctx context.Context) error
+}
+
+type BetaSaver struct{}
+
+func (BetaSaver) Save(ctx context.Context, svc service.Publisher) error {
+	return betaapi.NewClient(svc).Save(ctx, "x")
+}
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a constructor of clients used as a value",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	newClient := betaapi.NewClient // WARN: it is used as a value
+	return newClient(svc).Save(ctx, "x")
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`},
+		},
+		{
+			name: "a trigger that is kept",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	client := alphaapi.NewMulticastTrigger(svc) // WARN: granting every event of
+	_ = client
+	return nil
+}
+`},
+			grants: []string{"beta.fixture: PUB alpha.fixture POST :417/on-tick"},
+		},
+		{
+			name: "a request through an interface of a package that does not import Microbus",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return plain.Ping(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"plain/plain.go": `package plain
+
+import (
+	"context"
+	"net/http"
+)
+
+type Getter interface {
+	GET(ctx context.Context, url string) (*http.Response, error)
+}
+
+func Ping(ctx context.Context, g Getter) error {
+	_, err := g.GET(ctx, "https://beta.fixture:444/ping")
+	return err
+}
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture GET :444/ping"},
+		},
+		{
+			name: "a method expression",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error {
+	var s shared.Saver
+	return (*shared.Saver).Save(&s, ctx, svc)
+}
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+type Saver struct{}
+
+func (*Saver) Save(ctx context.Context, svc service.Publisher) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a method that can be called through an interface that the code writes out",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.RunAll(ctx, svc, shared.Job{}) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+type Job struct{}
+
+func (Job) Exec(ctx context.Context, svc service.Publisher) error { // WARN: it can be called through
+	return betaapi.NewClient(svc).Save(ctx, "x")
+}
+
+func RunAll(ctx context.Context, svc service.Publisher, jobs ...interface {
+	Exec(ctx context.Context, svc service.Publisher) error
+}) error {
+	for _, j := range jobs {
+		_ = j.Exec(ctx, svc)
+	}
+	return nil
+}
+`,
+			},
+		},
+		{
+			name: "code in the directory of a microservice that another gives itself to",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return helpers.Save(ctx, svc) }
+`},
+			grants: []string{
+				"alpha.fixture: PUB beta.fixture POST :444/save", // SaveDefault, in the code of alpha
+				"beta.fixture: PUB beta.fixture POST :444/save",  // Save, which beta gives itself to
+			},
+		},
+		{
+			name: "functions that the application does not run",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+var _ = unused.Marker
+`,
+				"unused/unused.go": `package unused
+
+import (
+	"context"
+
+	"FIX/alpha/alphaapi"
+	"FIX/beta"
+	"FIX/beta/betaapi"
+	"github.com/microbus-io/fabric/service"
+)
+
+var Marker = 1
+
+var Global service.Publisher
+
+func Mint(ctx context.Context, svc *beta.Service) error {
+	_, err := alphaapi.NewClient(svc).Mint(ctx, nil)
+	return err
+}
+
+func Save(ctx context.Context) error { return betaapi.NewClient(Global).Save(ctx, "x") }
+`,
+			},
+		},
+		{
+			name: "a method written by hand of a client that is kept",
+			files: map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error {
+	client := alphaapi.NewClient(svc) // WARN: granting every endpoint of
+	return client.LoadTwice(ctx, "x") // WARN: may be refused
+}
+`},
+			grants: []string{"beta.fixture: PUB alpha.fixture GET :444/load"},
+		},
+		{
+			name: "a function with a type parameter",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Save(ctx, svc) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Save[S service.Publisher](ctx context.Context, svc S) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a closure of what a function is given",
+			files: map[string]string{
+				"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return shared.Later(svc)(ctx) }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+				"shared/shared.go": sharedGo + `
+func Later(svc service.Publisher) func(ctx context.Context) error {
+	return func(ctx context.Context) error { return betaapi.NewClient(svc).Save(ctx, "x") }
+}
+
+var Handlers = []func(ctx context.Context, svc service.Publisher) error{
+	func(ctx context.Context, svc service.Publisher) error { return betaapi.NewClient(svc).Save(ctx, "x") }, // WARN
+}
+`,
+			},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "imports under other names",
+			files: map[string]string{"main.go": `package main
+
+import (
+	"context"
+
+	app "github.com/microbus-io/fabric/application"
+	a "FIX/alpha"
+	. "FIX/beta/betaapi"
+	b "FIX/beta"
+	svcs "github.com/microbus-io/fabric/service"
+)
+
+func main() {
+	x := a.NewService()
+	x.SetOnStartup(func(ctx context.Context) error { return save(ctx, x) })
+	app.New().Add(x, b.NewService())
+}
+
+func save(ctx context.Context, svc svcs.Publisher) error { return NewClient(svc).Save(ctx, "x") }
+`},
+			grants: []string{"alpha.fixture: PUB beta.fixture POST :444/save"},
+		},
+		{
+			name: "a microservice made with connector.New",
+			files: map[string]string{"main.go": `package main
+
+import (
+	"FIX/alpha"
+	"github.com/microbus-io/fabric/application"
+	"github.com/microbus-io/fabric/connector"
+)
+
+func main() {
+	app := application.New()
+	app.Add(alpha.NewService(), connector.New("gamma.fixture")) // WARN: no credentials for this microservice
+}
+`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert := testarossa.For(t)
+			app, dir, written := resolveCase(t, tc.files)
+
+			var grants []string
+			for _, s := range app.Services {
+				for _, c := range s.Calls {
+					if strings.HasSuffix(strings.Split(c.Pos, ":")[0], "/intermediate.go") {
+						continue
+					}
+					host := c.Host
+					if c.ForHost != "" {
+						host += "@" + c.ForHost
+					}
+					grants = append(grants, fmt.Sprintf("%s: %s %s %s %s", s.Hostname, c.Kind, host, c.Method, c.Route))
+				}
+			}
+			slices.Sort(grants)
+			grants = slices.Compact(grants)
+			want := slices.Clone(tc.grants)
+			slices.Sort(want)
+			assert.Equal(want, grants)
+
+			// The warnings of the lines marked WARN, and of no others
+			rel := filepath.ToSlash(dir) + "/"
+			var got []string
+			for _, w := range app.Warnings {
+				if strings.Contains(w, rel) {
+					got = append(got, w)
+				}
+			}
+			for name, content := range written {
+				for i, line := range strings.Split(content, "\n") {
+					_, marker, ok := strings.Cut(line, "// WARN")
+					if !ok {
+						continue
+					}
+					pos := fmt.Sprintf("%s%s:%d: ", rel, name, i+1)
+					idx := slices.IndexFunc(got, func(w string) bool {
+						return strings.HasPrefix(w, pos) && strings.Contains(w, strings.TrimSpace(strings.TrimPrefix(marker, ":")))
+					})
+					if assert.True(idx >= 0, "no warning at %s%s, among %v", pos, marker, got) {
+						got = slices.Delete(got, idx, idx+1)
+					}
+				}
+			}
+			assert.Len(got, 0, "warnings of lines that are not marked: %v", got)
+		})
+	}
+}
+
+// sharedGo is the start of a shared package of a case.
+const sharedGo = `package shared
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"FIX/alpha/alphaapi"
+	"FIX/beta/betaapi"
+	"github.com/microbus-io/fabric/pub"
+	"github.com/microbus-io/fabric/service"
+	"github.com/microbus-io/fabric/sub"
+)
+
+var (
+	_ context.Context
+	_ time.Duration
+	_ http.Handler
+	_ alphaapi.Client
+	_ betaapi.Client
+	_ pub.Option
+	_ service.Publisher
+	_ sub.Option
+)
+`
+
+// resolveCase writes the files of a case in a directory of its own beside the fixtures, and resolves its application.
+// It returns the directory relative to the module, and the files as written.
+func resolveCase(t *testing.T, files map[string]string) (app *App, rel string, written map[string]string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("testdata", "case-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	casePath := testdataPath + "/" + filepath.Base(dir)
+	written = map[string]string{}
+	for name, content := range files {
+		content = strings.ReplaceAll(content, `"FIX/`, `"`+testdataPath+"/")
+		content = strings.ReplaceAll(content, `"CASE/`, `"`+casePath+"/")
+		path := filepath.Join(dir, name)
 		err := os.MkdirAll(filepath.Dir(path), 0o755)
-		assert.NoError(err)
-		err = os.WriteFile(path, []byte(content), 0o644)
-		assert.NoError(err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		written[name] = fixImports(content, casePath)
+		err = os.WriteFile(path, []byte(written[name]), 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	var lines []int
-	services, err := Resolve(filepath.Join(root, "main", "main.go"), "", func(pos token.Position) {
-		lines = append(lines, pos.Line)
+	app, err = Resolve(filepath.Join(dir, "main.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return app, "cmd/internal/bundle/" + filepath.ToSlash(dir), written
+}
+
+// fixImports adds to the imports of a main.go of mainGo those that its functions use.
+func fixImports(content string, casePath string) string {
+	if !strings.HasPrefix(content, "package main\n\nimport (\n\t\"context\"\n\n\t\""+testdataPath+"/alpha\"\n\t\""+testdataPath+"/beta\"\n") {
+		return content
+	}
+	var extra []string
+	for _, imp := range []struct{ use, path string }{
+		{"shared.", casePath + "/shared"},
+		{"alphaapi.", testdataPath + "/alpha/alphaapi"},
+		{"betaapi.", testdataPath + "/beta/betaapi"},
+		{"service.", "github.com/microbus-io/fabric/service"},
+		{"plain.", casePath + "/plain"},
+		{"unused.", casePath + "/unused"},
+		{"helpers.", testdataPath + "/alpha/helpers"},
+		{"banksupportapi.", "github.com/microbus-io/fabric/exampleservices/banksupport/banksupportapi"},
+	} {
+		if strings.Contains(content, imp.use) {
+			extra = append(extra, "\t\""+imp.path+"\"\n")
+		}
+	}
+	return strings.Replace(content, "\t\""+testdataPath+"/beta\"\n", "\t\""+testdataPath+"/beta\"\n"+strings.Join(extra, ""), 1)
+}
+
+func TestResolve_IgnoredFile(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	app, dir, _ := resolveCase(t, map[string]string{
+		"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`,
+		"other.go": `//go:build neverset
+
+package main
+
+import "FIX/beta/betaapi"
+
+var _ betaapi.Client
+`,
+		"tool.go": `//go:build ignore
+
+package main
+
+import "FIX/beta/betaapi"
+
+var _ betaapi.Client
+`,
 	})
-	assert.NoError(err)
-	assert.Equal([]int{15}, lines)
-	if assert.Len(services, 2) {
-		assert.Equal("one.example", services[0].Hostname)
-		assert.Equal("two.example", services[1].Hostname)
-		assert.Equal("two", filepath.Base(services[1].Dir))
+	assert.Contains(strings.Join(app.Warnings, "\n"), dir+"/other.go: the build leaves this file out")
+	assert.NotContains(strings.Join(app.Warnings, "\n"), "tool.go")
+}
+
+func TestResolve_Services(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// A microservice of the application is one whose NewService is used, whatever for
+	app, _, _ := resolveCase(t, map[string]string{"main.go": `package main
+
+import (
+	"FIX/alpha"
+	"FIX/beta"
+	"github.com/microbus-io/fabric/application"
+)
+
+var makers = []func() *beta.Service{beta.NewService}
+
+func main() {
+	app := application.New()
+	app.Add(alpha.NewService(), makers[0]())
+}
+`})
+	var hosts []string
+	for _, s := range app.Services {
+		hosts = append(hosts, s.Hostname)
 	}
+	assert.Equal([]string{"alpha.fixture", "beta.fixture"}, hosts)
+
+	// A factory that the application does not run does not add its microservice
+	app, _, _ = resolveCase(t, map[string]string{"main.go": `package main
+
+import (
+	"FIX/alpha"
+	"FIX/beta"
+	"github.com/microbus-io/fabric/application"
+)
+
+func newBeta() *beta.Service { return beta.NewService() }
+
+func main() {
+	application.New().Add(alpha.NewService())
+}
+`})
+	hosts = nil
+	for _, s := range app.Services {
+		hosts = append(hosts, s.Hostname)
+	}
+	assert.Equal([]string{"alpha.fixture"}, hosts)
+
+	// An application with no microservice
+	dir, err := os.MkdirTemp("testdata", "case-")
+	if !assert.NoError(err) {
+		return
+	}
+	defer os.RemoveAll(dir)
+	err = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644)
+	if assert.NoError(err) {
+		_, err = Resolve(filepath.Join(dir, "main.go"))
+		assert.Contains(fmt.Sprint(err), "creates no microservices")
+	}
+}
+
+func TestResolveService(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	app, err := ResolveService("testdata/alpha")
+	if !assert.NoError(err) || !assert.Len(app.Services, 1) {
+		return
+	}
+	s := app.Services[0]
+	assert.Equal("alpha.fixture", s.Hostname)
+	assert.Equal(testdataPath+"/alpha", s.Package)
+	var routes []string
+	for _, c := range s.Calls {
+		routes = append(routes, c.Kind+" "+c.Route)
+	}
+	assert.Contains(routes, "SUBSCRIBE :444/load")
+	assert.Contains(routes, "SUBSCRIBE :666/mint")
+}
+
+func TestResolve_OwnerNotInApp(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// alpha's code calls with a microservice that it does not show, and alpha is not in the application
+	app, _, _ := resolveCase(t, map[string]string{"main.go": `package main
+
+import (
+	"context"
+
+	"FIX/alpha"
+	"FIX/alpha/helpers"
+	"FIX/beta"
+	"github.com/microbus-io/fabric/application"
+)
+
+var _ = alpha.Service{}
+
+func main() {
+	b := beta.NewService()
+	b.SetOnStartup(func(ctx context.Context) error { return helpers.SaveDefault(ctx) })
+	application.New().Add(b)
+}
+`})
+	assert.Contains(strings.Join(app.Warnings, "\n"), "alpha/helpers/helpers.go:37: this call is made in the code of alpha.fixture, which is not in this application")
+	for _, s := range app.Services {
+		for _, c := range s.Calls {
+			assert.NotEqual(Publish, c.Kind, "%v", c)
+		}
+	}
+}
+
+func TestResolve_ClientKeptInMethodOfClient(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	// A method of the client that keeps a client in a variable gets a warning where it is called, and not otherwise
+	files := func(call string) map[string]string {
+		return map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return nil }
+func startBeta(ctx context.Context, svc *beta.Service) error { return alphaapi.NewClient(svc).` + call + `(ctx, "x") }
+`}
+	}
+	app, _, _ := resolveCase(t, files("LoadKept"))
+	assert.Contains(strings.Join(app.Warnings, "\n"), "alpha/alphaapi/clientext.go:61: this call of Load may be refused")
+	app, _, _ = resolveCase(t, files("LoadTwice"))
+	assert.NotContains(strings.Join(app.Warnings, "\n"), "this call of Load may be refused")
+}
+
+func TestResolve_ReceiverOfMethodOfClient(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	call := func(expr string) string {
+		app, _, _ := resolveCase(t, map[string]string{"main.go": mainGo + `
+func startAlpha(ctx context.Context, svc *alpha.Service) error { return alphaapi.NewClient(svc).` + expr + ` }
+func startBeta(ctx context.Context, svc *beta.Service) error { return nil }
+`})
+		return strings.Join(app.Warnings, "\n")
+	}
+	// The trust root port of another microservice, through the microservice of the client
+	assert.Contains(call("Escalate(ctx)"), "granting alpha.fixture nothing for this call to the trust root port")
+	// The client given to a function, and taken as a method value
+	escaped := "the calls that this client makes may be refused, because it is used other than to call its methods"
+	assert.Contains(call(`LoadMany(ctx, []string{"x"})`), "alphaapi/clientext.go:83: "+escaped)
+	assert.Contains(call(`LoadLater(ctx, "x")`), "alphaapi/clientext.go:93: "+escaped)
+	assert.NotContains(call(`LoadTwice(ctx, "x")`), escaped)
 }

@@ -39,6 +39,7 @@ import (
 
 	"github.com/microbus-io/fabric/coreservices/configurator"
 
+	"github.com/microbus-io/fabric/cmd/gencreds/testdata/appmain/setup"
 	kitchen "github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen"
 	weird "github.com/microbus-io/fabric/cmd/gencreds/testdata/weird"
 
@@ -188,15 +189,11 @@ func TestE2E_OperatorModeKitchenWeird(t *testing.T) {
 	e2e := bootOperatorModeNATS(t)
 	chdirToNested(t)
 
-	kitchenDir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	weirdDir := repoPath(t, "cmd/gencreds/testdata/weird")
-	configuratorDir := repoPath(t, "coreservices/configurator")
-
 	// Run gencreds in-process. Output dir is "." which is the nested tmp
 	// (now CWD), so the resulting <hostname>_nats.creds files are exactly
 	// where transport.Open will find them via Phase A.5's lookup chain.
 	if err := run(config{
-		manifests:  kitchenDir + "," + weirdDir + "," + configuratorDir,
+		bundle:     repoPath(t, "cmd/gencreds/testdata/appmain/main.go"),
 		signingKey: e2e.keyPath,
 		out:        ".",
 		plane:      e2e.plane,
@@ -216,7 +213,7 @@ func TestE2E_OperatorModeKitchenWeird(t *testing.T) {
 	envPush(t, "MICROBUS_DEPLOYMENT", string(connector.LAB))
 
 	weirdSvc := weird.NewService()
-	kitchenSvc := kitchen.NewService()
+	kitchenSvc := kitchen.NewService().Init(setup.Kitchen) // As in appmain
 	configSvc := configurator.NewService()
 
 	app := application.New()
@@ -263,6 +260,20 @@ func TestE2E_OperatorModeKitchenWeird(t *testing.T) {
 			t.Fatalf("kitchen.MyFunc: %v", err)
 		}
 		assert.Equal("input-out", out, "kitchen.MyFunc output")
+	})
+
+	// The calls that the application makes as kitchen from outside its directory, and none that it does not declare.
+	t.Run("calls from outside the microservice", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		assert.NoError(setup.Calls["named"](ctx), "a function that takes the microservice")
+		assert.NoError(setup.Calls["shared"](ctx), "a shared function that kitchen calls")
+		assert.NoError(setup.Calls["declared"](ctx), "a granted endpoint")
+		err := setup.Calls["undeclared"](ctx)
+		if assert.Error(err, "an endpoint that is not granted") {
+			assert.Contains(err.Error(), "is not granted")
+		}
 	})
 
 	// Assertion (c): broker enforces per-service ACLs. Build a NATS client

@@ -40,12 +40,10 @@ type aclRule struct {
 // aclInput is the data the rule builder needs, populated by the
 // source-driven AST scan (scan.go).
 type aclInput struct {
-	Self           string            // service hostname
-	Downstream     []aclDownstream   // outbound dependencies
-	OutboundEvents []aclEventDef     // events this service triggers
-	InboundEvents  []aclInboundEvent // events this service hooks
-	OwnRoutes      []aclOwnRoute     // webs + functions + tasks + workflows
-	Warnings       []string          // what is granted broadly, and why
+	Self          string            // service hostname
+	Downstream    []aclDownstream   // outbound dependencies
+	InboundEvents []aclInboundEvent // events this service hooks
+	OwnRoutes     []aclOwnRoute     // its own subscriptions
 }
 
 // aclDownstream is one downstream service with the per-call endpoints
@@ -64,13 +62,6 @@ type aclEndpoint struct {
 	HostnameOverride string
 }
 
-// aclEventDef is the route/method of an outbound event this service
-// triggers (self-PUB).
-type aclEventDef struct {
-	Route  string
-	Method string
-}
-
 // aclInboundEvent is an event subscription. Hostname is the source
 // service's hostname (where the event is published from).
 type aclInboundEvent struct {
@@ -87,7 +78,7 @@ type aclOwnRoute struct {
 }
 
 // buildACLRules constructs the full rule set: standard per-service rules
-// followed by per-route rules from downstream[], outboundEvents[],
+// followed by per-route rules from downstream[],
 // inboundEvents[], and an alt-host SUB pass for own routes registered on
 // a different hostname.
 func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) {
@@ -100,6 +91,7 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 	// per-call data).
 	rules = append(rules,
 		aclRule{"PUB", "{{plane}}.safe.888." + selfFlat + ".>"},
+		aclRule{"PUB", "{{plane}}.safe.*." + selfFlat + "." + selfFlat + ".>"},
 		aclRule{"PUB", "{{plane}}.reply._." + selfFlat + ".>"},
 		aclRule{"SUB", "{{plane}}.safe.*.*." + selfFlat + ".>"},
 		aclRule{"SUB", "{{plane}}.reply._.*." + selfFlat + ".*"},
@@ -122,16 +114,6 @@ func buildACLRules(in aclInput) (rules []aclRule, warnings []string, err error) 
 			}
 			rules = append(rules, aclRule{"PUB", subj})
 		}
-	}
-
-	// outboundEvents - per-route self-PUB.
-	for i, ev := range in.OutboundEvents {
-		subj, w := buildOutboundEventSubject(in.Self, ev)
-		if w != "" {
-			warnings = append(warnings, fmt.Sprintf("outboundEvent %d: %s", i, w))
-			continue
-		}
-		rules = append(rules, aclRule{"PUB", subj})
 	}
 
 	// inboundEvents - per-route SUB on the source's hostname.
@@ -194,16 +176,6 @@ func forHostAdmitted(host string, route string) bool {
 		pub.Confine("ANY", host, route),
 	)
 	return err == nil
-}
-
-// buildOutboundEventSubject constructs the self-PUB subject for an
-// outbound event.
-func buildOutboundEventSubject(self string, ev aclEventDef) (subject, warning string) {
-	dest, port, path, ok := resolveACLRoute(self, ev.Route)
-	if !ok {
-		return "", fmt.Sprintf("route %q failed to resolve", ev.Route)
-	}
-	return formatPubSubject(self, dest, port, ev.Method, path), ""
 }
 
 // buildInboundEventSubject constructs the SUB subject for an inbound

@@ -737,8 +737,9 @@ func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 		pub.Method(r.Method),
 		pub.URL(internalURL),
 		pub.Unicast(),
-		pub.CopyHeaders(r.Header), // Copy all headers
-		pub.Body(body),            // Overwrite the Content-Length header
+		pub.CopyHeaders(r.Header),                 // Copy all headers
+		pub.Body(body),                            // Overwrite the Content-Length header
+		pub.GrantURL("ANY https://*:0/{path...}"), // To whichever microservice the request is for
 	}
 
 	// OpenTelemetry: pass the span in the headers

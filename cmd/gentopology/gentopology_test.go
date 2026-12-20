@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/fabric/cmd/internal/schema"
@@ -58,9 +59,9 @@ func repoPath(t *testing.T, rel string) string {
 func TestRun_RealBundle(t *testing.T) {
 	// No parallel - scans the full main bundle.
 	assert := testarossa.For(t)
-	bundle := repoPath(t, "main/main.go")
+	mainGo := repoPath(t, "main/main.go")
 	out := filepath.Join(t.TempDir(), "topology.mmd")
-	if err := run(config{bundle: bundle, out: out}); err != nil {
+	if err := run(config{bundle: mainGo, out: out}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	data, err := os.ReadFile(out)
@@ -122,9 +123,9 @@ func TestRun_KitchenFixture(t *testing.T) {
 	_, published := weird.OutboundEvents["OnSomething"]
 	assert.True(published)
 
-	bundle := repoPath(t, "cmd/gencreds/testdata/bundlemain/main.go")
+	mainGo := repoPath(t, "cmd/gencreds/testdata/bundlemain/main.go")
 	out := filepath.Join(t.TempDir(), "topology.mmd")
-	err = run(config{bundle: bundle, out: out})
+	err = run(config{bundle: mainGo, out: out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,19 +138,94 @@ func TestRun_KitchenFixture(t *testing.T) {
 	assert.Contains(diagram, "weird.fixture -..-> kitchen.fixture")
 }
 
+// TestRun_CallsOutsideMicroservice checks that the diagram has the calls that a microservice makes from code outside its
+// directory: in a function that takes it by its type, and in a shared function that it calls.
+func TestRun_CallsOutsideMicroservice(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	err := os.MkdirAll("testdata", 0o755)
+	if !assert.NoError(err) {
+		return
+	}
+	dir, err := os.MkdirTemp("testdata", "case-")
+	if !assert.NoError(err) {
+		return
+	}
+	defer os.RemoveAll(dir)
+	fixtures := "github.com/microbus-io/fabric/cmd/internal/bundle/testdata"
+	casePath := "github.com/microbus-io/fabric/cmd/gentopology/" + filepath.ToSlash(dir)
+	files := map[string]string{
+		"main.go": `package main
+
+import (
+	"context"
+
+	"FIX/alpha"
+	"FIX/alpha/alphaapi"
+	"FIX/beta"
+	"FIX/beta/betaapi"
+	"CASE/shared"
+	"github.com/microbus-io/fabric/application"
+)
+
+func main() {
+	a := alpha.NewService()
+	a.SetOnStartup(func(ctx context.Context) error { return betaapi.NewClient(a).Save(ctx, "x") })
+	b := beta.NewService()
+	b.SetOnStartup(func(ctx context.Context) error { return shared.Warm(ctx, b) })
+	_ = alphaapi.Hostname
+	application.New().Add(a, b)
+}
+`,
+		"shared/shared.go": `package shared
+
+import (
+	"context"
+
+	"FIX/alpha/alphaapi"
+	"github.com/microbus-io/fabric/service"
+)
+
+// Warm loads with whichever microservice it is given.
+func Warm(ctx context.Context, svc service.Publisher) error {
+	_, err := alphaapi.NewClient(svc).Load(ctx, "x")
+	return err
+}
+`,
+	}
+	for name, content := range files {
+		content = strings.ReplaceAll(content, `"FIX/`, `"`+fixtures+"/")
+		content = strings.ReplaceAll(content, `"CASE/`, `"`+casePath+"/")
+		path := filepath.Join(dir, name)
+		err := os.MkdirAll(filepath.Dir(path), 0o755)
+		assert.NoError(err)
+		err = os.WriteFile(path, []byte(content), 0o644)
+		assert.NoError(err)
+	}
+	out := filepath.Join(dir, "topology.mmd")
+	err = run(config{bundle: filepath.Join(dir, "main.go"), out: out})
+	if !assert.NoError(err) {
+		return
+	}
+	diagram, err := os.ReadFile(out)
+	assert.NoError(err)
+	assert.Contains(string(diagram), "alpha.fixture] ---> beta.fixture")
+	assert.Contains(string(diagram), "beta.fixture --->|danger| alpha.fixture")
+}
+
 // TestRun_CheckMode_Clean asserts --check returns nil when the existing
 // file matches what the scan would produce.
 func TestRun_CheckMode_Clean(t *testing.T) {
 	// No parallel - scans the full main bundle twice.
 	assert := testarossa.For(t)
-	bundle := repoPath(t, "main/main.go")
+	mainGo := repoPath(t, "main/main.go")
 	out := filepath.Join(t.TempDir(), "topology.mmd")
 	// First run: write the file.
-	if err := run(config{bundle: bundle, out: out}); err != nil {
+	if err := run(config{bundle: mainGo, out: out}); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
 	// Second run with --check: should be a no-op.
-	assert.NoError(run(config{bundle: bundle, out: out, check: true}), "--check on fresh output flagged a diff")
+	assert.NoError(run(config{bundle: mainGo, out: out, check: true}), "--check on fresh output flagged a diff")
 }
 
 // TestTopologyIsCurrent asserts that the committed diagram of the framework's own bundle is what the scan produces.
@@ -158,33 +234,6 @@ func TestTopologyIsCurrent(t *testing.T) {
 	assert := testarossa.For(t)
 	err := run(config{bundle: repoPath(t, "main/main.go"), out: repoPath(t, "main/topology.mmd"), check: true})
 	assert.NoError(err, "run `go run ./cmd/gentopology --bundle main/main.go`")
-}
-
-// TestScanAPIUsage pins that a package is recognized by the import of each file, whatever its alias.
-func TestScanAPIUsage(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-	dir := t.TempDir()
-	for name, src := range map[string]string{
-		"a.go": "package svc\n\nimport (\n\tclientapi \"example.com/one/oneapi\"\n\tfm \"example.com/two/twoapi\"\n\t\"example.com/unused/unusedapi\"\n)\n\n" +
-			"func a() { clientapi.NewClient(svc).Do(ctx); fm.NewHook(svc).OnDone(nil); _ = unusedapi.Hostname }\n",
-		"inner/b.go": "package inner\n\nimport (\n\tclientapi \"example.com/three/threeapi\"\n\t\"example.com/four/fourapi\"\n)\n\n" +
-			"func b() { clientapi.NewMulticastTrigger(svc).OnX(ctx); clientapi.NewHook(svc).OnY(nil); fourapi.NewSubgraph(flow).Run(ctx) }\n",
-	} {
-		path := filepath.Join(dir, name)
-		err := os.MkdirAll(filepath.Dir(path), 0o755)
-		assert.NoError(err)
-		err = os.WriteFile(path, []byte(src), 0o644)
-		assert.NoError(err)
-	}
-	usage, err := scanAPIUsage(dir)
-	assert.NoError(err)
-	assert.Equal(map[string]apiUsage{
-		"example.com/one/oneapi":     {client: true},
-		"example.com/two/twoapi":     {hook: true},
-		"example.com/three/threeapi": {client: true, hook: true},
-		"example.com/four/fourapi":   {client: true},
-	}, usage)
 }
 
 // TestDetectCloud_IgnoresCommentURLs verifies that URLs appearing only
@@ -245,31 +294,14 @@ const Endpoint = "https://api.example.com/v1/widgets"
 // existing file is out of date.
 func TestRun_CheckMode_Dirty(t *testing.T) {
 	// No parallel - scans the full main bundle.
-	bundle := repoPath(t, "main/main.go")
+	mainGo := repoPath(t, "main/main.go")
 	out := filepath.Join(t.TempDir(), "topology.mmd")
 	if err := os.WriteFile(out, []byte("stale content\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := run(config{bundle: bundle, out: out, check: true})
+	err := run(config{bundle: mainGo, out: out, check: true})
 	if err == nil {
 		t.Fatal("expected --check to flag drift, got nil")
-	}
-}
-
-// TestReadHostname pins that the Hostname const is read as the compiler reads it, a raw string included.
-func TestReadHostname(t *testing.T) {
-	assert := testarossa.For(t)
-	for src, want := range map[string]string{
-		"const Hostname = \"my.service\"":  "my.service",
-		"const Hostname = `my.service`":    "my.service",
-		"const (\n\tHostname = \"a.b\"\n)": "a.b",
-	} {
-		path := filepath.Join(t.TempDir(), "definition.go")
-		err := os.WriteFile(path, []byte("package svcapi\n\n"+src+"\n"), 0o644)
-		assert.NoError(err)
-		got, err := readHostname(path)
-		assert.NoError(err, src)
-		assert.Equal(want, got, src)
 	}
 }
 

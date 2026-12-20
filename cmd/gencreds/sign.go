@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/microbus-io/fabric/cmd/internal/bundle"
-	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nkeys"
 )
@@ -73,35 +72,30 @@ func loadAccountKey(path string) (nkeys.KeyPair, error) {
 	return kp, nil
 }
 
-// signService produces the .creds bytes for one service. It scans the
-// service's source for ACL-relevant call patterns, builds the rule set,
-// substitutes {{plane}}, and signs with the account key. resolver may
-// be nil; when non-nil it is shared across services to memoize cross-
-// service package lookups and short-circuit in-module paths past
-// `go list`.
-func signService(s bundle.Service, accountKP nkeys.KeyPair, cfg config, resolver *pkgresolver.Resolver) ([]byte, error) {
-	in, err := scanService(s.Dir, s.Dir, resolver)
+// scanRules derives the rules of a microservice from its code. It returns a warning for each call that the code does not
+// show in full, and for each that is granted nothing.
+func scanRules(s *bundle.Service) (rules []aclRule, warnings []string, err error) {
+	rules, refused, err := buildACLRules(aclInputOf(s))
 	if err != nil {
-		return nil, fmt.Errorf("scan source: %w", err)
+		return nil, nil, fmt.Errorf("build rules: %w", err)
 	}
-	rules, warnings, err := buildACLRules(in)
-	if err != nil {
-		return nil, fmt.Errorf("build rules: %w", err)
-	}
-	for _, w := range in.Warnings {
-		fmt.Fprintf(os.Stderr, "gencreds: warning: %s: %s\n", s.Hostname, w)
-	}
-	for _, w := range warnings {
-		fmt.Fprintf(os.Stderr, "gencreds: warning: %s: %s; no rule granted\n", s.Hostname, w)
+	for _, w := range refused {
+		warnings = append(warnings, w+"; no rule granted")
 	}
 	rules = subsumptionDedup(rules)
 	if size := aclBudgetSize(rules); size > aclBytesBudget {
-		return nil, fmt.Errorf("%s: rule set %d bytes exceeds %d-byte JWT permission budget (top: %s)",
-			s.Hostname, size, aclBytesBudget, topPatterns(rules, 3))
+		return nil, nil, fmt.Errorf("rule set %d bytes exceeds %d-byte JWT permission budget (top: %s)",
+			size, aclBytesBudget, topPatterns(rules, 3))
 	}
+	return rules, warnings, nil
+}
+
+// signRules generates or loads the user NKey of a microservice, and signs
+// its rules, with {{plane}} substituted, with the account key.
+func signRules(hostname string, rules []aclRule, accountKP nkeys.KeyPair, cfg config) ([]byte, error) {
 	pub, sub := splitRules(rules, cfg.plane)
 
-	userKP, err := userKeyPair(s.Hostname, cfg)
+	userKP, err := userKeyPair(hostname, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("user key: %w", err)
 	}
@@ -115,7 +109,7 @@ func signService(s bundle.Service, accountKP nkeys.KeyPair, cfg config, resolver
 	}
 
 	claims := jwt.NewUserClaims(userPub)
-	claims.Name = s.Hostname
+	claims.Name = hostname
 	claims.Permissions.Pub.Allow = pub
 	claims.Permissions.Sub.Allow = sub
 	if cfg.expiration > 0 {
@@ -127,7 +121,7 @@ func signService(s bundle.Service, accountKP nkeys.KeyPair, cfg config, resolver
 		return nil, fmt.Errorf("encode jwt: %w", err)
 	}
 	if len(signed) > jwtBytesBudget {
-		return nil, &budgetErr{hostname: s.Hostname, bytes: len(signed), limit: jwtBytesBudget}
+		return nil, &budgetErr{hostname: hostname, bytes: len(signed), limit: jwtBytesBudget}
 	}
 
 	creds, err := jwt.FormatUserConfig(signed, userSeed)

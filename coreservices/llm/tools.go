@@ -396,6 +396,7 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		ctx,
 		pub.Method(method),
 		pub.URL(toolURL),
+		pub.GrantURL("ANY https://*:0/{path...}"),
 		pub.Body(arguments),
 		pub.ContentType("application/json"),
 	)

@@ -137,6 +137,10 @@ mints a *fresh* access token from those claims so the downstream task runs as th
 `iss`/`idp` swap sets the minted token's issuer to the actor's original identity provider, so the downstream authorizes
 against the right issuer. No claims → empty token → unauthenticated dispatch.
 
+The token is minted at `access.token.core` by name. Do not route the mint by the actor's `iss`, with a `ForHost`: the
+connector verifies actor tokens only of the token services it pins, so no other issuer can occur, and a host that is not a
+literal would grant the foreman the trust root port `:666` of every host, which `gencreds` refuses.
+
 The claims transformers of `access.token.core` run at each of these mints, so a step has the claims that the application
 gives the actor when it runs, such as the roles of that day. The baggage itself is written once and stays as it was, which
 also tells who started the flow. Do not keep a bearer token in it instead: the foreman sees only the access token, so it

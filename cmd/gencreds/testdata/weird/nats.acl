@@ -3,7 +3,7 @@
 # `go test ./cmd/gencreds/ -update -run TestScan_FixtureGoldens`.
 
 PUB {{plane}}.reply._.weird_fixture.>
-PUB {{plane}}.safe.417.weird_fixture.weird_fixture.*.POST.on-something
+PUB {{plane}}.safe.*.weird_fixture.weird_fixture.>
 PUB {{plane}}.safe.888.weird_fixture.>
 
 SUB {{plane}}.danger.666.*.weird_fixture.>

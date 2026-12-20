@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"github.com/microbus-io/fabric/cmd/internal/bundle"
-	"github.com/microbus-io/fabric/cmd/internal/pkgresolver"
 	"github.com/microbus-io/testarossa"
 	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nkeys"
@@ -78,6 +77,19 @@ func newTestAccount(t *testing.T) (nkeys.KeyPair, string) {
 	return kp, path
 }
 
+// signDir signs the rules of the microservice at dir by itself.
+func signDir(dir string, hostname string, accountKP nkeys.KeyPair, cfg config) ([]byte, error) {
+	app, err := bundle.ResolveService(dir)
+	if err != nil {
+		return nil, err
+	}
+	rules, _, err := scanRules(app.Services[0])
+	if err != nil {
+		return nil, err
+	}
+	return signRules(hostname, rules, accountKP, cfg)
+}
+
 func TestLoadAccountKey_RejectsNonAccount(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
@@ -114,19 +126,18 @@ func TestSplitRules_PlaneSubst(t *testing.T) {
 	assert.True(equalStringSets(sub, wantSub), "SUB mismatch:\n got: %v\nwant: %v", sub, wantSub)
 }
 
-func TestSignService_KitchenDecodesAndPermissionsContainExpected(t *testing.T) {
+func TestSign_KitchenDecodesAndPermissionsContainExpected(t *testing.T) {
 	// No parallel - scans the kitchen fixture.
 	assert := testarossa.For(t)
 	accountKP, accountPath := newTestAccount(t)
 	accountPub, _ := accountKP.PublicKey()
 
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	cfg := config{plane: "live", signingKey: accountPath}
 
-	creds, err := signService(s, accountKP, cfg, pkgresolver.New(s.Dir))
+	creds, err := signDir(dir, "kitchen.fixture", accountKP, cfg)
 	if err != nil {
-		t.Fatalf("signService: %v", err)
+		t.Fatalf("sign: %v", err)
 	}
 
 	// Round-trip the JWT out of the .creds file.
@@ -160,23 +171,22 @@ func TestSignService_KitchenDecodesAndPermissionsContainExpected(t *testing.T) {
 	assert.Equal(userPub, uc.Subject, "subject")
 }
 
-func TestSignService_PersistUserNKeysIsStable(t *testing.T) {
+func TestSign_PersistUserNKeysIsStable(t *testing.T) {
 	// No parallel - scans the kitchen fixture.
 	assert := testarossa.For(t)
 	accountKP, _ := newTestAccount(t)
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	persistDir := t.TempDir()
 	cfg := config{plane: "p", persist: persistDir, signingKey: "ignored"}
 
-	creds1, err := signService(s, accountKP, cfg, pkgresolver.New(s.Dir))
+	creds1, err := signDir(dir, "kitchen.fixture", accountKP, cfg)
 	if err != nil {
 		t.Fatalf("first sign: %v", err)
 	}
 	tok1, _ := jwt.ParseDecoratedJWT(creds1)
 	uc1, _ := jwt.DecodeUserClaims(tok1)
 
-	creds2, err := signService(s, accountKP, cfg, pkgresolver.New(s.Dir))
+	creds2, err := signDir(dir, "kitchen.fixture", accountKP, cfg)
 	if err != nil {
 		t.Fatalf("second sign: %v", err)
 	}
@@ -186,35 +196,33 @@ func TestSignService_PersistUserNKeysIsStable(t *testing.T) {
 	assert.Equal(uc1.Subject, uc2.Subject, "user public key changed across runs")
 }
 
-func TestSignService_ExpirationOmittedByDefault(t *testing.T) {
+func TestSign_ExpirationOmittedByDefault(t *testing.T) {
 	// No parallel - scans the kitchen fixture.
 	assert := testarossa.For(t)
 	accountKP, accountPath := newTestAccount(t)
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	cfg := config{plane: "live", signingKey: accountPath}
 
-	creds, err := signService(s, accountKP, cfg, pkgresolver.New(s.Dir))
+	creds, err := signDir(dir, "kitchen.fixture", accountKP, cfg)
 	if err != nil {
-		t.Fatalf("signService: %v", err)
+		t.Fatalf("sign: %v", err)
 	}
 	tok, _ := jwt.ParseDecoratedJWT(creds)
 	uc, _ := jwt.DecodeUserClaims(tok)
 	assert.Equal(int64(0), uc.Expires, "Expires (no expiration by default)")
 }
 
-func TestSignService_ExpirationSetsExpClaim(t *testing.T) {
+func TestSign_ExpirationSetsExpClaim(t *testing.T) {
 	// No parallel - scans the kitchen fixture.
 	assert := testarossa.For(t)
 	accountKP, accountPath := newTestAccount(t)
 	dir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	s := bundle.Service{Hostname: "kitchen.fixture", Dir: dir}
 	cfg := config{plane: "live", signingKey: accountPath, expiration: 24 * time.Hour}
 
 	before := time.Now().Unix()
-	creds, err := signService(s, accountKP, cfg, pkgresolver.New(s.Dir))
+	creds, err := signDir(dir, "kitchen.fixture", accountKP, cfg)
 	if err != nil {
-		t.Fatalf("signService: %v", err)
+		t.Fatalf("sign: %v", err)
 	}
 	after := time.Now().Unix()
 
@@ -235,33 +243,16 @@ func contains(haystack []string, needle string) bool {
 	return false
 }
 
-func TestResolveBundle_ManifestList_KitchenAndWeird(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-	kitchenDir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	weirdDir := repoPath(t, "cmd/gencreds/testdata/weird")
-	services, err := bundle.Resolve("", kitchenDir+","+weirdDir, nil)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	got := []string{}
-	for _, s := range services {
-		got = append(got, s.Hostname)
-	}
-	want := []string{"kitchen.fixture", "weird.fixture"}
-	assert.True(equalStringSets(got, want), "hostnames = %v, want %v", got, want)
-}
-
 func TestResolveBundle_MainGoFixture(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 	mainGo := repoPath(t, "cmd/gencreds/testdata/bundlemain/main.go")
-	services, err := bundle.Resolve(mainGo, "", nil)
+	app, err := bundle.Resolve(mainGo)
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 	got := []string{}
-	for _, s := range services {
+	for _, s := range app.Services {
 		got = append(got, s.Hostname)
 	}
 	want := []string{"kitchen.fixture", "weird.fixture"}
@@ -273,10 +264,8 @@ func TestRun_KitchenWeirdEndToEnd(t *testing.T) {
 	assert := testarossa.For(t)
 	_, accountPath := newTestAccount(t)
 	out := t.TempDir()
-	kitchenDir := repoPath(t, "cmd/gencreds/testdata/kitchen")
-	weirdDir := repoPath(t, "cmd/gencreds/testdata/weird")
 	cfg := config{
-		manifests:  kitchenDir + "," + weirdDir,
+		bundle:     repoPath(t, "cmd/gencreds/testdata/bundlemain/main.go"),
 		signingKey: accountPath,
 		out:        out,
 		plane:      "microbus",
@@ -297,6 +286,26 @@ func TestRun_KitchenWeirdEndToEnd(t *testing.T) {
 	}
 }
 
+// TestRun_FrameworkHasNoWarnings checks that an application of the framework's microservices gets no warnings, which
+// it could do nothing about.
+func TestRun_FrameworkHasNoWarnings(t *testing.T) {
+	assert := testarossa.For(t)
+	err := run(config{bundle: repoPath(t, "main/main.go"), check: true, plane: "microbus"})
+	assert.NoError(err)
+}
+
+// TestRun_CheckFailsOnWarnings checks that --check fails when there are warnings, and writes no credentials.
+func TestRun_CheckFailsOnWarnings(t *testing.T) {
+	assert := testarossa.For(t)
+	out := filepath.Join(t.TempDir(), "creds")
+	err := run(config{bundle: repoPath(t, "cmd/gencreds/testdata/bundlemain/main.go"), check: true, plane: "microbus", out: out})
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "warnings")
+	}
+	_, err = os.Stat(out)
+	assert.True(os.IsNotExist(err))
+}
+
 // TestRun_RefusesInvalidPlane pins that a plane is a name and not a wildcard, which would grant every plane.
 func TestRun_RefusesInvalidPlane(t *testing.T) {
 	assert := testarossa.For(t)
@@ -311,7 +320,7 @@ func TestRun_RefusesInvalidPlane(t *testing.T) {
 	assert.True(os.IsNotExist(err))
 }
 
-func TestSignService_BudgetSentinel(t *testing.T) {
+func TestSign_BudgetSentinel(t *testing.T) {
 	t.Parallel()
 	// Regression: ensure budgetErr surfaces via errors.As when the encoded JWT
 	// is too large. We don't easily produce an oversize JWT in unit tests
@@ -341,12 +350,4 @@ func equalStringSets(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-func TestUnquote(t *testing.T) {
-	assert := testarossa.For(t)
-	assert.Equal("/caf\u00e9", unquote(`"/caf\u00e9"`))
-	assert.Equal(`/a\b`, unquote("`/a\\b`"))
-	assert.Equal("/plain", unquote(`"/plain"`))
-	assert.Equal("bare", unquote("bare"))
 }

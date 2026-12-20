@@ -19,11 +19,13 @@ package pub
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/grant"
 )
 
 // Request is used to construct an HTTP request that can be sent over the bus.
@@ -38,6 +40,7 @@ type Request struct {
 	Timeout       time.Duration
 
 	queryArgs string
+	grants    [][]grant.Endpoint // the endpoints that each GrantURL admits
 }
 
 // NewRequest constructs a new request from the provided options.
@@ -70,6 +73,22 @@ func (req *Request) Apply(options ...Option) error {
 	req.URL = filled
 	if strings.ContainsAny(req.URL, " \t\r\n") {
 		return errors.New("URL has whitespace in its query: escape it, or use pub.QueryArg", http.StatusBadRequest)
+	}
+	if len(req.grants) > 0 {
+		u, err := httpx.ParseURL(req.URL)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		for _, grants := range req.grants {
+			if !slices.ContainsFunc(grants, func(g grant.Endpoint) bool { return g.Admits(req.Method, u) }) {
+				sent, _, _ := strings.Cut(req.URL, "?")
+				texts := make([]string, len(grants))
+				for i, g := range grants {
+					texts[i] = "'" + g.Text + "'"
+				}
+				return errors.New("request '%s %s' is not granted by %s", req.Method, sent, strings.Join(texts, ", "))
+			}
+		}
 	}
 	return nil
 }
