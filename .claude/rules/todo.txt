@@ -1,0 +1,73 @@
+# Open Findings in `TODO.md`
+
+A `TODO.md` in the directory of a microservice lists its open findings: what is known to be wrong or worth improving, and
+not done yet. The review skills add to it, `fix-microservice` works through it, and people may edit it too. A finding
+that spans microservices goes in the file of the one where its fix belongs, or in a `TODO.md` at the root of the project
+if none is the main one.
+
+| Finding | Where it goes |
+| --- | --- |
+| Open | `TODO.md` |
+| Rejected, and likely to be raised again | `CLAUDE.md` of the microservice, as a standing constraint with its reason |
+| Fixed, or rejected and of no further interest | Nowhere: remove its entry |
+
+## Committed or Ignored
+
+Whether git ignores the file decides what may go in it. Check before writing to it:
+
+```shell
+git check-ignore -q path/to/microservice/TODO.md && echo ignored || echo committed
+```
+
+- **Committed**, the default, which shares the file with the team. Keep security findings out of it, since a repository
+  can be opened to others later, and its history keeps what was removed. Give them to the user in the report, say that
+  they were not recorded, and suggest the place where the project handles security issues.
+- **Ignored**, which a project chooses by adding `TODO.md` to `.gitignore`, such as because its source code is public. Any
+  finding can go in it. Nothing that is committed may refer to an entry, commit messages included. A git worktree does
+  not have the file, so read and edit the one in the main checkout, the first that `git worktree list` shows. Searches
+  often skip ignored files, so open it by its path.
+
+`CLAUDE.md` is committed, so do not describe there a security weakness that was accepted. Keep it as a P4 in an ignored
+`TODO.md`, or leave it to the user.
+
+## Entries
+
+```markdown
+# TODO: order.example
+
+## KXQDM [P2] A timed-out Checkout discards the key of its order
+
+Found 2026-01-15 at e6b068cf, `service.go:274` in `Checkout`.
+
+The order stays open, but the caller has no key to cancel it, so a retry opens a second order.
+
+**Open because:** returning the key changes the signature of `Checkout`.
+```
+
+- **ID** - five random letters, by which people and agents refer to the entry. A running number would be taken twice by
+  two branches. Do not make the letters up, but generate them, and again if the project already has an entry by that ID:
+  `LC_ALL=C tr -dc 'A-Z' < /dev/urandom | head -c 5`
+- **Priority** - when to deal with it, which weighs its harm, its likelihood and the effort of fixing it.
+- **Found** - the date, the short hash of `HEAD`, the file and line as of that commit, and the function, which still finds
+  the code if a squash or a rebase drops the commit. For code that is not committed yet, say so, and leave out the line.
+- **Description** - what happens, and when, in a few sentences. Say what was verified, such as by a test, and what was not.
+- **Open because** - why it was not fixed when it was last considered, such as a decision it waits for.
+
+| Priority | Meaning |
+| --- | --- |
+| P0 | Must be fixed before the next release |
+| P1 | Important, to be fixed soon |
+| P2 | Worth fixing, with no deadline |
+| P3 | Minor, or has an easy workaround |
+| P4 | Parked, kept for the record |
+
+Keep the nits of a microservice together in one P3 entry titled `Nits`, as a list with the location of each. Add to that
+entry rather than open another.
+
+## Rules
+
+- If the file has a format of its own, follow it.
+- Do not change the priority of an existing entry. If the facts changed, suggest another in the report.
+- Before working on an entry, check that it still holds: `git diff <hash> -- <dir>` shows what changed since it was found.
+- Remove an entry in the change that fixes it, and delete a file that has no entries left.
+- Do not refer to an entry in a code comment, since the entry will be removed.

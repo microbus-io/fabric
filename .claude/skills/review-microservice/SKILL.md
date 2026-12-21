@@ -1,10 +1,12 @@
 ---
 name: review-microservice
-description: Reviews a single Microbus microservice for completeness, framework compliance, code quality, security, tests, documentation, API design and data access. Use when the user asks to review or audit a microservice.
+description: Reviews one or more Microbus microservices for bugs, completeness, framework compliance, code quality, simplification, security, tests, documentation, API design and data access, and records the findings in TODO.md. Use when the user asks to review or audit a microservice, or a list of them such as all core microservices. To fix the findings use fix-microservice.
 license: Apache-2.0
 metadata:
   author: microbus.io
 ---
+
+**CRITICAL**: Do not change the code of the microservice. The review writes only to `TODO.md`.
 
 **CRITICAL**: Report findings only about the microservice you are asked to review. Read framework code, and the callers
 of its endpoints, where they decide how it behaves, but do not review other microservices: system-wide findings belong
@@ -19,7 +21,11 @@ to `review-architecture`.
 To review a change rather than a whole microservice, use `review-changes`, which runs this skill on each microservice
 the change touches.
 
-The checks of Steps 3, 6 and 10 are in files under `references/` in this skill's directory. Read each file when you reach
+For several microservices, such as "all core microservices", list the directories that have a `manifest.yaml` and complete
+the workflow for one, up to recording its findings, before starting the next. If the list is long, suggest to the user to
+split it over several sessions. For a review of the whole system, suggest `review-architecture` too.
+
+The checks of Steps 4, 7 and 12 are in files under `references/` in this skill's directory. Read each file when you reach
 its step, and do not review the step from memory.
 
 Copy this checklist and track your progress:
@@ -28,16 +34,19 @@ Copy this checklist and track your progress:
 Microservice review:
 - [ ] Step 1: Read the microservice
 - [ ] Step 2: Implementation completeness
-- [ ] Step 3: Framework compliance
-- [ ] Step 4: Test quality
-- [ ] Step 5: Spec consistency
-- [ ] Step 6: Code quality
-- [ ] Step 7: Security
-- [ ] Step 8: Documentation
-- [ ] Step 9: API design
-- [ ] Step 10: Performance and data access
-- [ ] Step 11: Run vet and tests
-- [ ] Step 12: Produce the report
+- [ ] Step 3: Correctness
+- [ ] Step 4: Framework compliance
+- [ ] Step 5: Test quality
+- [ ] Step 6: Spec consistency
+- [ ] Step 7: Code quality
+- [ ] Step 8: Simplification
+- [ ] Step 9: Security
+- [ ] Step 10: Documentation
+- [ ] Step 11: API design
+- [ ] Step 12: Performance and data access
+- [ ] Step 13: Run vet and tests
+- [ ] Step 14: Record the findings
+- [ ] Step 15: Produce the report
 ```
 
 #### Step 1: Read the Microservice
@@ -45,6 +54,9 @@ Microservice review:
 List the directory to identify all files. Read `myserviceapi/definition.go` (the API spec), `manifest.yaml`, and the generated `intermediate.go`, `client.go`, and `mock.go`. Read all hand-written `.go` implementation files (`service.go` and any others) and all `*_test.go` files.
 
 Build a feature inventory from the `define.*` vars in `definition.go`. This is the ground truth for what the microservice exposes; each var's kind (`define.Function`, `define.Web`, `define.Config`, `define.Task`, `define.Workflow`, `define.OutboundEvent`, `define.InboundEvent`, `define.Metric`, `define.Ticker`) gives the feature type directly.
+
+Read the microservice's `CLAUDE.md`, and its `TODO.md` if there is one. A design whose reason `CLAUDE.md` gives is not a
+finding, unless you can show that the reason does not hold.
 
 #### Step 2: Implementation Completeness
 
@@ -59,14 +71,31 @@ Report any feature whose required handler or test is missing.
 
 The generated files (`intermediate.go`, `client.go`, `mock.go`, `mock_test.go`, `manifest.yaml`) are projections of `definition.go` and are always mutually consistent, so they are not audited feature-by-feature here. Instead, run `go run github.com/microbus-io/fabric/cmd/genservice -check <microservice dir>` and flag any file it reports as out of date (the generated files were edited by hand or never regenerated).
 
-#### Step 3: Framework Compliance
+#### Step 3: Correctness
+
+Look for bugs with an open mind rather than by a list. The other steps check for known mistakes, and this one is for those
+that no list names.
+
+Take each handler, and each helper with logic of its own, and work out from its godoc, its signature and `CLAUDE.md` what
+it promises. Then trace the code and try to break the promise:
+
+- inputs at the limits: empty, zero, negative, nil, duplicate, very large, or not in the expected order
+- a failure after each step that has an effect: what was already done, and what does a retry do
+- two requests at once, on one replica or on two, and a request during startup, a config change or shutdown
+- state that outlives the request, such as a cache, a map, a row or a timer, when what it describes changes
+- what callers assume, and what the code assumes of the microservices that it calls, against what they really do
+
+A suspicion is not a finding. Verify it by tracing the full path to the wrong result, or with a temporary test that you
+delete before reporting, and drop it if it does not hold. Say in the finding which inputs or events lead to which result.
+
+#### Step 4: Framework Compliance
 
 Read `references/framework-compliance.md` and apply each of its checks to the hand-written `.go` files.
 
 If the microservice has tasks or workflows, also read `references/workflow-internals.md` and apply each of its checks to
 the graphs and tasks.
 
-#### Step 4: Test Quality
+#### Step 5: Test Quality
 
 Review all `*_test.go` files in the microservice directory (commonly just `service_test.go`, but tests may be split across multiple files):
 
@@ -82,7 +111,7 @@ Review all `*_test.go` files in the microservice directory (commonly just `servi
 - **Mock handler quality** - do mock handler functions in `MockXxx` calls exercise the feature in a meaningful way, or do they return zero values unconditionally? Flag mocks that always return the same constant regardless of inputs, as these may mask bugs in the caller.
 - **HINT scaffold comments** - `/* HINT: ... */` or `// HINT: ...` blocks in test files are intentional placeholders for future work. Do not flag their presence.
 
-#### Step 5: Spec Consistency
+#### Step 6: Spec Consistency
 
 `manifest.yaml` and the other generated files are projections of `definition.go`, so review the spec itself:
 
@@ -93,11 +122,23 @@ Review all `*_test.go` files in the microservice directory (commonly just `servi
 - **Metrics coverage** - are this microservice's key operations (payments, user actions, external API calls, expensive computations) instrumented with a counter, gauge, or histogram? Flag important operations that carry no metric.
 - **Histogram buckets** - for each histogram metric, are the `Buckets` appropriate for the expected value range? Flag buckets that cannot cover the real distribution (e.g. latency buckets maxing out at 10ms for an operation that routinely takes seconds).
 
-#### Step 6: Code Quality
+#### Step 7: Code Quality
 
 Read `references/code-quality.md` and apply each of its checks.
 
-#### Step 7: Security
+#### Step 8: Simplification
+
+Look for code that could be removed, and not for code that could be written differently:
+
+- code that nothing reaches, parameters and fields that nothing uses, and options that have only one value
+- an abstraction with a single use, or a layer that only passes calls on
+- logic that is repeated, or that the framework, the standard library or a helper in the project already provides
+- handling of cases that cannot occur, and state that could be derived from other state
+- a mechanism that costs more than the problem it solves
+
+A simplification is a finding only if it removes code or a concept and keeps the behavior. Say what it removes.
+
+#### Step 9: Security
 
 - **Missing `requiredClaims`** - do endpoints that handle sensitive operations (mutations, private data, admin actions) specify `requiredClaims`? Use the Ports table in `.claude/rules/microbus.md` to find reachable routes, including `:0` routes, `:444` in `LOCAL`, and ports in `AllowedInternalPorts`. Flag endpoints that appear sensitive but lack authorization. Do not flag `:666` trust-root endpoints for missing `requiredClaims`, which they must leave empty. Instead confirm that each `:666` endpoint meets the trust-root threshold in `.claude/rules/microbus.md`, and flag one that does not: a sensitive endpoint placed on `:666` would otherwise escape this check.
 - **Stale issuer predicates** - flag `iss=~"access.token.core"` (or `iss==`) predicates inside `requiredClaims` as redundant. Issuer verification is enforced at the framework layer via JWKS pinning, so these predicates are no longer load-bearing and just add noise. Recommend removal.
@@ -106,14 +147,14 @@ Read `references/code-quality.md` and apply each of its checks.
 - **Multi-tenant isolation** - for SQL microservices that scope data by tenant, every `WHERE` and `JOIN ON` clause on tenant-scoped tables must include the tenant predicate. Bare queries without a tenant filter are cross-tenant data leaks. Distributed cache keys for tenant-scoped data must include the tenant ID in the key, otherwise cache hits cross tenants.
 - **Sensitive data in logs** - grep `LogInfo`/`LogWarn`/`LogError`/`LogDebug` calls for arguments named or containing `password`, `token`, `secret`, `apiKey`, `authorization`, `email`, `ssn`. Flag direct logging of values from config properties marked `secret: true` in the manifest.
 
-#### Step 8: Documentation
+#### Step 10: Documentation
 
 - **`CLAUDE.md`** - does the file contain meaningful content beyond the H1 hostname heading? Is the design rationale captured (the *why*, not just the *what*)?
 - **`PROMPTS.md`** - if present, does it accurately describe how to reproduce the microservice in its current form?
 - **Complex logic** - are non-obvious algorithms, business rules, or workarounds explained with inline comments? Flag complex blocks that are hard to follow without explanation.
-- **TODO/FIXME** - grep for `TODO`, `FIXME`, `HACK`, `XXX` comments. Flag any that indicate unfinished work.
+- **TODO/FIXME** - grep the code for `TODO`, `FIXME`, `HACK`, `XXX` comments. Flag any that indicate unfinished work.
 
-#### Step 9: API Design
+#### Step 11: API Design
 
 Review the public interface of the microservice - its functions, web handlers, events, and configs - for design quality:
 
@@ -130,11 +171,11 @@ Review the public interface of the microservice - its functions, web handlers, e
   routes and signatures, and changed config semantics, all of which break downstream microservices. When
   `definition.go` changed, verify that `Version` advanced. Skip this check for a microservice created on this branch.
 
-#### Step 10: Performance and Data Access
+#### Step 12: Performance and Data Access
 
 Read `references/data-access.md` and apply each of its checks that is relevant. Most are for SQL-backed microservices.
 
-#### Step 11: Run Vet and Tests
+#### Step 13: Run Vet and Tests
 
 Run from the repository root, with the microservice's path:
 
@@ -150,16 +191,22 @@ their output, and any check that could not run.
 Read the coverage of the main microservice package, not of its `*api/` or `resources/` subpackages. Coverage below 70%
 is a cue to look for untested paths; report the behavior they leave unverified, not the percentage.
 
-#### Step 12: Produce the Report
+#### Step 14: Record the Findings
 
-Compile findings into a structured report. For each category (Steps 2 to 11), list specific findings with file paths and line numbers where applicable, followed by actionable recommendations.
+Read `.claude/rules/todo.txt`, and add the findings to the microservice's `TODO.md` as it describes. Keep security findings
+out of a file that is committed. Skip this step if the user asked not to record the findings.
 
-Use severity levels:
-- **Critical** - missing tests, security gaps, or framework violations that could cause data loss, security vulnerabilities, or silent misbehavior
-- **Warning** - code quality or consistency issues that may cause problems during evolution
-- **Info** - minor style or documentation gaps
+- Record only what you verified against the code and what someone would plausibly act on. Gather the nits in one entry.
+- Do not record again what an entry already covers. Correct the entry if it is incomplete.
+- Remove an entry that no longer holds, and say so in the report.
 
-Omit categories with no findings but mention them as passing in the summary.
+Set the priority of a missing test by the harm of the bug that it could let through, which is seldom a P0 or a P1.
+
+#### Step 15: Produce the Report
+
+Compile the findings into a report. For each category (Steps 2 to 13) list its findings, the highest priority first, each
+with its ID if it was recorded, its priority, its location and a recommendation. Include the findings that were already in
+`TODO.md`, marked as known. Omit categories with no findings, but mention them as passing in the summary.
 
 ```md
 # Microservice Review: {hostname}
@@ -168,14 +215,18 @@ Omit categories with no findings but mention them as passing in the summary.
 Brief description of the microservice, what was reviewed, and overall assessment.
 Note categories that passed without issues.
 
-## MARKER Completeness
-### Findings
-- ...
-### Recommendations
-- [severity] ...
+## Correctness
+- KXQDM [P2] `service.go:274` ... Recommendation: ...
 
 (repeat for each category that has findings)
+
+## Not Recorded
+Security findings that were kept out of a committed `TODO.md`, and a suggestion of where to file them.
 
 ## Conclusion
 Prioritized action items.
 ```
+
+A review that finds little is a good result. Do not lower the bar to fill the report.
+
+Suggest the `fix-microservice` skill to fix the findings.

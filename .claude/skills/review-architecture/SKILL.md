@@ -31,14 +31,15 @@ Architectural review:
 - [ ] Step 7: Edge and system security
 - [ ] Step 8: System operations
 - [ ] Step 9: Documentation and observability
-- [ ] Step 10: Produce the report
+- [ ] Step 10: Record the findings
+- [ ] Step 11: Produce the report
 ```
 
 #### Step 1: Build the System Map
 
 Read `main/main.go` (or the bundle entry point) for the microservices it adds and their startup groups. Record each
 microservice's `general.hostname`, `general.description`, exposed routes, events, and configs from `manifest.yaml`.
-Read `CLAUDE.md` for design rationale and the active app config for runtime settings.
+Read `CLAUDE.md` for design rationale, `TODO.md` for the findings that are already known, and the active app config for runtime settings.
 
 Trace caller-to-callee edges, event hooks, SQL access, and HTTP egress from the current Go source code. Generate a
 starting diagram from the project root and use the actual bundle path if it differs from `main/main.go`.
@@ -144,21 +145,19 @@ Assess whether the *system* is understandable and observable as a whole. Per-mic
 - **Manifest description completeness** - do the `description` fields across manifests give a reader enough to model the system without reading code? Flag microservices whose exposed features are described in placeholder terms.
 - **Cross-service trace continuity** - is `ctx` propagated across microservice boundaries so distributed traces stay connected? Flag any call site that starts a new `context.Background()` before a downstream call. Within-microservice context propagation is a per-service concern.
 
-#### Step 10: Produce the Report
+#### Step 10: Record the Findings
 
-Compile findings into a structured report. For each category (Steps 2-9), list:
+Read `.claude/rules/todo.txt`, and record each finding as it describes, in the `TODO.md` of the microservice where its fix
+belongs, or in the one at the root of the project if no microservice is the main one. Record only what you verified and
+what someone would plausibly act on, and not what an entry already covers. Keep security findings out of a file that is
+committed. Skip this step if the user asked not to record the findings.
 
-- **Findings** - specific observations, both positive and negative, with file paths and line numbers where applicable
-- **Recommendations** - actionable suggestions for improvement, ordered by severity
+#### Step 11: Produce the Report
 
-Use severity levels:
-- **Critical** - architectural issues that could cause system-wide failures, data loss, or security vulnerabilities
-- **Warning** - design concerns that may lead to problems at scale or during evolution
-- **Info** - minor improvements or deviations from best practices
-
-Omit categories where no issues were found, but mention them in the summary as areas that passed review.
-
-Format the report as follows:
+Compile the findings into a report. For each category (Steps 2 to 9) list its findings, the highest priority first, each
+with its ID if it was recorded, its priority, the microservices involved, its location and a recommendation. Include the
+findings that were already in `TODO.md`, marked as known. Omit categories where no issues were found, but mention them in
+the summary as areas that passed review.
 
 ```markdown
 # Architectural Review
@@ -168,18 +167,12 @@ Brief overview of the system, number of microservices reviewed, and high-level a
 Note categories that passed review without issues.
 
 ## Service Boundaries and Data Ownership
-### Findings
-- ...
-### Recommendations
-- [severity] ...
-
-## Dependencies and Coupling
-### Findings
-- ...
-### Recommendations
-- [severity] ...
+- KXQDM [P2] `service.go:274` of `order.example` ... Recommendation: ...
 
 (repeat for each category that has findings)
+
+## Not Recorded
+Security findings that were kept out of a committed `TODO.md`, and a suggestion of where to file them.
 
 ## Conclusion
 Overall assessment and prioritized action items.

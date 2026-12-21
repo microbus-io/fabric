@@ -701,6 +701,14 @@ The recommended order is configs, metrics, outbound events, functions, webs, inb
 
 To modify or remove an existing feature, use `modify-feature` or `remove-feature`. Both invoke `housekeeping` at the end. Wire-format-affecting changes (renamed routes, renamed hostnames) don't require regenerating other services' manifests - NATS ACLs are derived from source at deploy time by `cmd/gencreds`, so per-service manifests stay focused on what each service exposes.
 
+To find what is wrong with existing code use `review-microservice`, `review-changes` or `review-architecture`, and to fix what they find use `fix-microservice`.
+
+### Open Findings
+
+Open findings about a microservice are kept in a `TODO.md` in its directory.
+
+**IMPORTANT**: Before adding to, editing or working through a `TODO.md`, read `.claude/rules/todo.txt`. It says what may go in the file, which depends on whether git ignores it.
+
 ### Building the Project
 
 Use `go vet ./main/...` to verify compilation (not `go build`, which conflicts with the `main/` directory name). For a binary: `go build -o app ./main/...`.

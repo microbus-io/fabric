@@ -1,6 +1,6 @@
 ---
 name: review-changes
-description: Reviews the Microbus microservices that a branch or uncommitted work changes, one by one and for their effect on the architecture. Use when the user asks to review changes, a diff or a branch of a Microbus project, such as before a merge or a commit.
+description: Reviews the Microbus microservices that a branch, uncommitted work or the commits since a given one change, one by one and for their effect on the architecture. Use when the user asks to review changes, a diff, a branch, or what changed since a commit or a tag of a Microbus project, such as before a merge, a commit or a release.
 license: Apache-2.0
 metadata:
   author: microbus.io
@@ -53,16 +53,43 @@ or `git remote show origin`); substitute it for `main` below.
   only**.
 - **`uncommitted` argument** - regardless of branch, narrow to just the working tree (`git status --porcelain`,
   including untracked files) and skip any committed-diff.
+- **`since <commit>` argument** - regardless of branch, review the changes made after that commit, tag or branch, plus
+  uncommitted work. The commit itself is not included:
+  ```shell
+  base=$(git merge-base <commit> HEAD)          # the commit itself, if it is in the history of HEAD
+  git diff --name-only "$base" HEAD
+  ```
+  Union that with the working-tree list. If git does not know the commit, say so and stop, rather than fall back to
+  another mode.
 
 If the resolved file list is empty, report that there is nothing to review and stop.
 
-State the mode (branch-vs-default, since-last-release, or uncommitted-only), the base commit or tag, and the
+State the mode (branch-vs-default, since-last-release, since-commit, or uncommitted-only), the base commit or tag, and the
 resolved file list to the user before proceeding.
 
 #### Step 2: Map Changed Files to Microservices
 
 For each changed file, walk up the directory tree to the nearest ancestor containing a `manifest.yaml` - that
 directory is the owning microservice. Collect the distinct set of changed microservices.
+
+Then read the diff of each one, its uncommitted and untracked files included, and decide how much of a review it needs:
+
+| What changed | Review |
+| --- | --- |
+| Nothing but the cosmetic changes below | Skip |
+| Only `*_test.go` files other than `mock_test.go`, with or without cosmetic changes | Tests only |
+| Anything else, or if in doubt | Full |
+
+These changes are cosmetic:
+
+- documentation, such as `CLAUDE.md`, `PROMPTS.md`, `TODO.md` and the diagrams of workflows
+- comments and formatting in Go code, other than directives such as `//go:embed` and `//go:build`
+- the `Version` const in `definition.go`
+- the generated files `client.go`, `intermediate.go`, `mock.go`, `mock_test.go` and `manifest.yaml`, if
+  `go run github.com/microbus-io/fabric/cmd/genservice -check <microservice dir>` finds them up to date. If it does not,
+  they may have been edited by hand, so review the microservice in full.
+
+A change to a file under `resources/`, to Python code or to `go:embed` is never cosmetic.
 
 Also note, separately from that set:
 
@@ -72,17 +99,25 @@ Also note, separately from that set:
   the repository's root `CLAUDE.md`). These are out of scope for this skill, which reviews microservices. List them
   so the user knows they were seen and skipped, and suggest a plain code review for them.
 
-Present the changed-microservice set and the out-of-scope list. If the set is empty but composition files changed,
-proceed to Step 4 only.
+Present the changed microservices, each with its level of review and the reason for one that is skipped or limited to
+tests, and the out-of-scope list. Review a skipped one nonetheless if the user asks. If nothing is left to review but
+composition files changed, proceed to Step 4 only. If they did not change either, report that and stop.
 
 #### Step 3: Review Each Changed Microservice
 
-For each microservice in the changed set, run the `review-microservice` skill's full workflow on that directory,
+For each microservice that needs a full review, run the `review-microservice` skill's full workflow on that directory,
 one microservice at a time, in this context. Do **not** launch subagents to review microservices in parallel unless
 the user explicitly asks to run the reviews concurrently or asks for a faster review; the default is sequential and
 in-context. Review the **whole** microservice, not only its changed files - a
 change frequently breaks or leaves stale something elsewhere in the same directory (a new endpoint that should have
 updated a shared helper, a renamed field a sibling handler still reads, a test that no longer covers the new path).
+
+For a microservice that needs only its tests reviewed, run Steps 1, 5, 13, 14 and 15 of `review-microservice`. Look in the
+diff for checks that were removed or weakened, and tests that were deleted or skipped: find out whether the behavior that
+they pinned still holds, and review the microservice in full if it does not.
+
+Each review records its findings in the microservice's `TODO.md`, those that the change introduced included. Fixing them
+removes their entries before the merge, and what is left shows in the change for its reviewer to see.
 
 When ranking findings, put the ones that touch changed lines first; whole-service findings that predate this branch
 come after, labelled as pre-existing so the reader can tell regressions from latent issues.
@@ -91,8 +126,9 @@ Keep each microservice's findings under its own heading for the consolidated rep
 
 #### Step 4: Architectural Review Scoped to the Changed Set
 
-Build the full system map using Step 1 of `review-architecture`, then focus cross-cutting checks on the changed
-microservices and their immediate graph neighbors. Use caller-to-callee edges, event hooks, and workflow calls
+Build the full system map using Step 1 of `review-architecture`, then focus cross-cutting checks on the
+microservices that had a full review and their immediate graph neighbors. Skip this step if there are none and no
+composition file changed. Use caller-to-callee edges, event hooks, and workflow calls
 from the Go source code or a fresh topology, and confirm the affected relationships at their call sites. Include
 the neighbors of a removed edge by checking its code at the comparison base.
 
@@ -106,15 +142,15 @@ by the change.
 
 Merge the per-microservice reports from Step 3 and the scoped architectural report from Step 4 into one document.
 De-duplicate: if the same underlying issue surfaced in both a per-service and the architectural pass, keep the more
-specific statement once and drop the other. Order everything by severity (Critical, then Warning, then Info), and
-within a severity put change-introduced findings ahead of pre-existing ones.
+specific statement once and drop the other, along with its entry in `TODO.md`. Order everything by priority, P0 first,
+and within a priority put change-introduced findings ahead of pre-existing ones.
 
 ```markdown
 # Change Review
 
 ## Summary
-Scope (branch-vs-default, since-last-release, or uncommitted-only), the base commit or tag, the changed
-microservices, and out-of-scope changes noted. Overall assessment and the count of findings by severity.
+Scope (branch-vs-default, since-last-release, since-commit, or uncommitted-only), the base commit or tag, the changed
+microservices, those skipped or limited to tests and why, and out-of-scope changes noted. Overall assessment and the count of findings by priority.
 
 ## Per-Microservice Findings
 
@@ -126,8 +162,11 @@ microservices, and out-of-scope changes noted. Overall assessment and the count 
 ## Architectural Findings
 (the review-architecture report, scoped to the changed set and its neighbors)
 
+## Not Recorded
+Security findings that were kept out of a committed `TODO.md`, and a suggestion of where to file them.
+
 ## Conclusion
 Prioritized action items, change-introduced issues first.
 ```
 
-Present the consolidated report to the user.
+Present the consolidated report to the user, and suggest the `fix-microservice` skill to fix the findings.
