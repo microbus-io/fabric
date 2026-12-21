@@ -230,7 +230,7 @@ In short: `Switch` is the default for branching. Use `When` only for genuine fan
 
 ## Error Transitions
 
-Error transitions route task failures to an error handler instead of failing the flow. When the source task returns an error, the foreman serializes it as a `*errors.TracedError` (with stack trace, status code, and properties) into the `onErr` state field and dispatches the error handler task. An error transition takes no condition and cannot be a `forEach` or `Goto` transition. If the task was in a fan-out, all siblings are cancelled.
+Error transitions route task failures to an error handler instead of failing the flow. When the source task returns an error, the foreman serializes it as a `*errors.TracedError` (with stack trace, status code, and properties) into the `onErr` state field and dispatches the error handler task. An error transition takes no condition and cannot be a `forEach` or `Goto` transition. If the task was in a fan-out, its siblings run on, and the fan-in combines their values with what the handler's path wrote.
 
 The error handler task must include `onErr *errors.TracedError` as an input parameter:
 
