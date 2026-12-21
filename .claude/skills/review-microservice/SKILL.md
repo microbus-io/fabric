@@ -53,13 +53,13 @@ Microservice review:
 
 #### Step 1: Read the Microservice
 
-List the directory to identify all files. Read `myserviceapi/definition.go` (the API spec), and `manifest.yaml`. Read all hand-written `.go` implementation files (`service.go` and any others) and all `*_test.go` files other than `mock_test.go`. The rest of the generated files (`intermediate.go`, `client.go`, `mock.go`) follow from `definition.go`: look something up in them if a check calls for it, rather than read them.
+List the directory to identify all files. Read `myserviceapi/definition.go` (the API spec), all hand-written `.go` implementation files (`service.go` and any others), all `*_test.go` files other than `mock_test.go`, and the files under `resources/`. The generated files (`manifest.yaml`, `intermediate.go`, `client.go`, `mock.go`, `mock_test.go`) follow from `definition.go`: look something up in them if a check calls for it, rather than read them.
 
 Build a feature inventory from the `define.*` vars in `definition.go`. This is the ground truth for what the microservice exposes; each var's kind (`define.Function`, `define.Web`, `define.Config`, `define.Task`, `define.Workflow`, `define.OutboundEvent`, `define.InboundEvent`, `define.Metric`, `define.Ticker`) gives the feature type directly.
 
-Read `.claude/rules/todo.txt`, and the open findings of the microservice, which it says where to find, also in a git
-worktree. Read the microservice's `CLAUDE.md`. A design whose reason it gives is not a finding, unless you can show that the
-reason does not hold.
+Read `.claude/rules/todo.txt`, which this skill refers to as the rules, and the open findings of the microservice, which it
+says where to find. Read the microservice's `CLAUDE.md`. A design whose reason it gives is not a finding, unless you can
+show that the reason does not hold.
 
 #### Step 2: Implementation Completeness
 
@@ -70,9 +70,9 @@ For each feature in the inventory (each `define.*` var in `definition.go`), veri
 - **Config callbacks / observable metrics** - an `OnChangedFeatureName` / `OnObserveFeatureName` method in `service.go` when the var sets `Callback: true` / `Observable: true`; `service_test.go` coverage is desirable but optional.
 - **Outbound events, non-callback configs, non-observable metrics** - no `service.go` handler is expected.
 
-Report any feature whose required handler or test is missing.
+Report any feature whose required handler or test is missing, and any handler in `service.go` that no `define.*` var backs.
 
-The generated files (`intermediate.go`, `client.go`, `mock.go`, `mock_test.go`, `manifest.yaml`) are projections of `definition.go` and are always mutually consistent, so they are not audited feature-by-feature here. Instead, run `go run github.com/microbus-io/fabric/cmd/genservice -check <microservice dir>` and flag any file it reports as out of date (the generated files were edited by hand or never regenerated).
+Do not audit the generated files feature by feature. Instead, run `go run github.com/microbus-io/fabric/cmd/genservice -check <microservice dir>` and flag any file it reports as out of date (the generated files were edited by hand or never regenerated).
 
 #### Step 3: Correctness
 
@@ -89,7 +89,8 @@ it promises. Then trace the code and try to break the promise:
 - what callers assume, and what the code assumes of the microservices that it calls, against what they really do
 
 A suspicion is not a finding. Verify it by tracing the full path to the wrong result, or with a temporary test, and drop it
-if it does not hold. If it cannot be tested here, such as for lack of a database server, mention it in the report only. Say in the finding which inputs or events lead to which result.
+if it does not hold. If it cannot be tested here, such as for lack of a database server, mention it in the report only. Say
+in the finding which inputs or events lead to which result.
 
 #### Step 4: Framework Compliance
 
@@ -120,9 +121,8 @@ Review all `*_test.go` files in the microservice directory (commonly just `servi
 
 #### Step 6: Spec Consistency
 
-`manifest.yaml` and the other generated files are projections of `definition.go`, so review the spec itself:
+Review `definition.go` itself:
 
-- Is every feature in `definition.go` implemented in `service.go` per Step 2, and is every `service.go` handler backed by a `define.*` var (no orphan handlers)?
 - Does every `define.*` var have a meaningful godoc (it becomes the description), not placeholder text?
 - **Config defaults in range** - for each `define.Config` with both a `Default` and a range `Validation`, verify the default falls within the declared range.
 - **Dead metrics** - for each `define.Metric`, check that the generated `svc.IncrementXxx` / `svc.RecordXxx` recorder is actually called somewhere in the hand-written code. Flag metrics that are declared but never recorded.
@@ -143,9 +143,8 @@ Look for code that could be removed, and not for code that could be written diff
 - handling of cases that cannot occur, and state that could be derived from other state
 - a mechanism that costs more than the problem it solves
 
-A simplification is a finding only if it removes code or a concept and keeps the behavior. Say what it removes. The behavior
-of an exported function or type includes what it does for callers that the framework never makes, such as returning an error
-for a nil pointer.
+A simplification is a finding only if it removes code or a concept and keeps the behavior for any caller, and not only for
+the framework: a nil check of an exported function can spare another caller a panic. Say what it removes.
 
 #### Step 9: Security
 
@@ -172,7 +171,7 @@ Review the public interface of the microservice - its functions, web handlers, e
 - **Separation of concerns** - does this microservice mix UI rendering (HTML templates, static assets, browser-facing pages) with data or business logic endpoints? UI concerns belong in a dedicated microservice; data and business logic belong in another. Flag microservices that do both.
 - **Event vs direct call** - are events used for loose coupling where appropriate (notifications, cross-domain reactions, cache invalidation) and direct calls used where a synchronous response is needed? Flag cases where a direct call is used where an event would decouple better, or where an event is used where the caller clearly needs a response.
 - **Missing operations** - given the data model and described purpose, are there obviously missing endpoints (e.g. a microservice that creates but never lists or deletes, without a clear reason)?
-- **Output size** - do list-style endpoints or response structs return unbounded or excessively large payloads? Flag endpoints that could return large result sets without pagination.
+- **Output size** - do list-style endpoints or response structs return unbounded or excessively large payloads? Flag endpoints that could return large result sets without pagination, such as from a `SELECT` without a `LIMIT`.
 - **Naming consistency** - are endpoint, event, and config names consistent in style and vocabulary across the microservice (e.g. not mixing `Get`/`Fetch`/`Load` for the same semantic)?
 - **Idempotency** - are mutating endpoints naturally idempotent or do they use optimistic concurrency (e.g. revision checks)? Clients may choose to retry on timeout; endpoints that produce irreversible side effects on every call (e.g. sending emails, charging a payment method, firing a webhook) should note this in their godoc so callers know not to retry blindly.
 - **Backward compatibility** - for an existing microservice in Git, compare its API and behavior with the default
@@ -202,24 +201,20 @@ is a cue to look for untested paths; report the behavior they leave unverified, 
 
 #### Step 14: Record the Findings
 
-Record the findings as `.claude/rules/todo.txt` describes: private ones, such as those about security, in
-`TODO.local.md`, and the others in `TODO.md`. Skip this step if the user asked not to record the findings.
+Record the findings as the rules describe: private ones, such as those about security, in `TODO.local.md`, and the others in
+`TODO.md`. Skip this step if the user asked not to record the findings.
 
-- Record only what you verified against the code and what someone would plausibly act on. File the nits of this review
-  together as one entry.
-- Set the status by the rules: `Needs a decision` if the fix changes a contract or a policy, and `Open` otherwise.
+- Record only what you verified against the code and what someone would plausibly act on.
 - Do not record again what an entry already covers. Correct the entry if it is incomplete.
-- Check each entry with the status `Fixed on <branch>`, and each that no longer holds, as the rules describe. An entry whose
-  fix is not on the default branch yet stays as it is.
-
-Set the priority of a missing test by the harm of the bug that it could let through, which is seldom a P0 or a P1.
+- Check, as the rules describe, each entry that no longer holds, and each with the status `Fixed on <branch>`.
+- Set the priority of a missing test by the harm of the bug that it could let through, which is seldom a P0 or a P1.
 
 #### Step 15: Produce the Report
 
 Compile the findings into a report. For each category (Steps 2 to 13) list its findings, the highest priority first, each
-with its ID if it was recorded, its priority, its location and a recommendation. Include the findings that were already in
-those files, marked as known, with their status if it is not `Open`. List a finding once, under the category that fits it best, and the
-nits together after the categories. Omit categories with no findings, but mention them as passing in the summary.
+with its ID, priority, location and a recommendation. Include the findings that were already known, marked as such, with
+their status if it is not `Open`. List a finding once, under the category that fits it best, and the nits after the
+categories. Omit categories with no findings, but mention them as passing in the summary.
 
 ```md
 # Microservice Review: {hostname}
@@ -238,10 +233,6 @@ Note categories that passed without issues.
 
 ## Not Verified
 Suspicions that could not be tested here, and what it would take. Omit this section if there are none.
-
-## Private Findings
-The IDs of the findings that are only in `TODO.local.md`, which nobody else sees, and a suggestion of where to file them.
-Omit this section if the project keeps all its findings there.
 
 ## Conclusion
 Prioritized action items.

@@ -148,17 +148,17 @@ Assess whether the *system* is understandable and observable as a whole. Per-mic
 
 #### Step 10: Record the Findings
 
-Read `.claude/rules/todo.txt`, and record each finding as it describes: in the directory whose code its fix changes, or the
-nearest one that contains them all if it changes several, and in `TODO.local.md` if it is private, such as one about
-security, or otherwise in `TODO.md`. Record only what you verified and what someone would plausibly act on, and not what an
-entry already covers. Skip this step if the user asked not to record the findings.
+Record the findings as `.claude/rules/todo.txt` describes: private ones, such as those about security, in `TODO.local.md`,
+and the others in `TODO.md`. Many of them span directories, so mind the directory of each. Record only what you verified and
+what someone would plausibly act on, and not what an entry already covers. Skip this step if the user asked not to record
+the findings.
 
 #### Step 11: Produce the Report
 
 Compile the findings into a report. For each category (Steps 2 to 9) list its findings, the highest priority first, each
-with its ID if it was recorded, its priority, the microservices involved, its location and a recommendation. Include the
-findings that were already known, marked as such, with their status if it is not `Open`. Omit categories where no issues were found, but mention them in
-the summary as areas that passed review.
+with its ID, priority, location, the microservices involved and a recommendation. Include the findings that were already
+known, marked as such, with their status if it is not `Open`. Omit categories where no issues were found, but mention them
+in the summary as areas that passed review.
 
 ```markdown
 # Architectural Review
@@ -171,10 +171,6 @@ Note categories that passed review without issues.
 - KXQDM [P2] `service.go:274` of `order.example` ... Recommendation: ...
 
 (repeat for each category that has findings)
-
-## Private Findings
-The IDs of the findings that are only in `TODO.local.md`, which nobody else sees, and a suggestion of where to file them.
-Omit this section if the project keeps all its findings there.
 
 ## Conclusion
 Overall assessment and prioritized action items.

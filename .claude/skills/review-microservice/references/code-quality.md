@@ -1,9 +1,8 @@
 # Code Quality Checks
 
 - **Route conventions** - are routes in kebab-case? Routes typically follow the handler name (e.g. `MyHandler` becomes `/my-handler`) but deviations are acceptable when intentional (e.g. REST-style paths, versioned routes). Flag routes that appear inconsistent without obvious reason.
-- **Port conventions** - compare the route with the Ports table in `.claude/rules/microbus.md`. Check whether
-  ingress can reach it in each supported deployment. A `:0` route can match `:443` and `:444` is reachable
-  through ingress in `LOCAL`. Flag unintended exposure or a port inconsistent with the endpoint's purpose.
+- **Port conventions** - compare the route with the Ports table in `.claude/rules/microbus.md`. Flag a port that is
+  inconsistent with the endpoint's purpose. Who can reach it is a check of the security step.
 - **Error strings** - do `errors.New` strings start with a lowercase letter and not end with punctuation?
 - **HTTP status code on errors** - `errors.New` and `errors.Trace` accept an unpaired `int` argument as the HTTP status code. Errors caused by user input (validation failures, missing fields, unauthorized state) should attach a 4xx code (e.g. `http.StatusBadRequest`); errors caused by internal failures default to 500. Flag user-caused errors that return a generic 500.
 - **Godoc** - do all exported functions and methods in `service.go` and `*api/` have godoc comments?

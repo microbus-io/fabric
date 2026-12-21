@@ -13,23 +13,26 @@ them too.
 | References in commit messages | Allowed | Not allowed |
 
 A finding is private if it is about security, a weakness that was accepted included, or if the user wants it kept private.
-All others are public. A committed file is no place for a private finding even in a private repository, which can be opened
-to others later along with its history.
+Keep it out of all that is committed, `CLAUDE.md` included, even in a private repository, which can be opened to others
+later along with its history. Tag it `[private]` at the end of its title and in reports, and tell the user that nobody else
+sees it.
 
-If the project's `CLAUDE.md` says to keep all findings local, they all go in `TODO.local.md`. Tag those that are private
-at the end of their title there, such as `## KXQDM [P2] The demo page shows stack traces [private]`, since the file does not
-tell them apart.
+All other findings are public. If the project's `CLAUDE.md` says to keep all findings local, they go in `TODO.local.md` too,
+without the tag.
 
 ## Which Directory
 
-An entry goes in the directory whose code its fix changes. That is most often a microservice, but it can be any other, such
-as `main` or a shared package. If the fix changes several directories, the entry goes in the nearest one that contains them
-all, up to the root of the project, and names those that it is about. This is a shared entry.
+An entry goes in the directory whose code its fix changes, such as that of a microservice, `main` or a shared package. If
+the fix changes several, the entry goes in the nearest directory that contains them all, and names them. This is a shared
+entry.
 
-- **The findings of a directory** are all the entries of its two files, and the shared entries that name it in the two files
-  of each directory above it.
+- **The findings of a directory** are the entries of its two files, and the shared entries that name it in the files of the
+  directories above it.
 - **The findings of the project** are the entries of all the files that `find . -name 'TODO*.md' -not -path './.claude/*'`
   lists, run in the current worktree for `TODO.md` and in the main checkout for `TODO.local.md`.
+
+If the same problem was seen in another directory, file it there too rather than only mention it, so that fixing the first
+does not hide it.
 
 ## Entries
 
@@ -51,19 +54,6 @@ Returning the key along with the error changes the signature of `Checkout`, whic
 
 The caller generates the key and passes it in, so it has the key whatever happens, and a retry finds the first order.
 
-## GMRSA [P2] Orders are sometimes listed twice
-
-Two of 50 runs of `TestOrder_List` returned the same order on two pages. It was not seen outside the test.
-
-*Found 2026-01-15 at e6b068cf, `service.go:190` in `List`.*
-
-### Status: Open
-
-### Next step: Find out if orders created between two pages shift the list
-
-`List` pages by offset, so an order that is created between two calls would move the rest. Run the test with the creation
-and the listing in turn, rather than at once, to tell.
-
 ## PWTHB [P3] Nits in the godoc and the tests
 
 - `service.go:31` in `Load`: the godoc says that it fails when there is no order, but it returns false.
@@ -76,38 +66,18 @@ and the listing in turn, rather than at once, to tell.
 
 The headings make the outline that a person sees in an editor, so write them to be understood without the text below them.
 
-- **Title** - `## <ID> [<priority>] <title>`, where the title states the problem in a few words.
-- **ID** - five random letters, by which people and agents refer to the entry. A running number would be taken twice by
-  two branches. Do not make the letters up, but generate them, and again if either kind of file already has an entry by
+- **ID** - five random letters. Do not make them up, but generate them, and again if the project already has an entry by
   that ID: `LC_ALL=C tr -dc 'A-Z' < /dev/urandom | head -c 5`
-- **Description** - what happens, and when, in a few sentences. Say what was verified, such as by a test, and what was not.
-  A mere suspicion is not an entry: mention it to the user instead.
-- **Found** - the last line of the description, in italics: the date, the short hash of `HEAD`, and each location, which is
-  the file and line as of that commit, and the function, which still finds the code if a squash or a rebase drops the
-  commit. For code that is not committed yet, say so, and leave out the line.
-- **`### Status`** - one of the statuses below, with the reason under it if it needs one.
-- **`### Next step: <short title>`** - what to do about it: how to fix it, or what to find out first if the problem was seen
-  but its cause or the right fix is not known. If there are alternatives, name them and recommend one. Leave it out if it is
-  obvious from the description.
+- **Description** - what happens, and when, in a few sentences, and what of it was verified and how. A mere suspicion is not
+  an entry: mention it to the user instead.
+- **Found** - the date, the short hash of `HEAD`, and each location: the file and line as of that commit, and the function,
+  which still finds the code if a squash or a rebase drops the commit. Leave out the line if the code is not committed.
+- **Status** - one of those below, with the reason under it.
+- **Next step** - how to fix it, or what to find out first if the cause or the right fix is not known. If there are
+  alternatives, recommend one. Leave it out if it is obvious.
 
-| Status | Meaning | Reason to give |
-| --- | --- | --- |
-| `Open` | Ready to be worked on. A new entry has this status unless another applies | |
-| `Needs a decision` | It waits for a person, because the fix changes a contract or a policy | What there is to decide |
-| `Blocked` | It waits for something else, such as a release of a dependency | What it waits for |
-| `Fixed on <branch>` | Only in `TODO.local.md`. Fixed, but not on the default branch yet, committed or not | What was done, if it differs from the next step |
-| `Won't fix` | Only in `TODO.local.md`. A private finding that was rejected | Why it was rejected |
-
-A finding needs a decision if its fix changes any of these:
-
-- a signature, route, method, port, JSON tag, exported type or event
-- `requiredClaims`, which can lock out callers that are allowed today
-- the default, validation or meaning of a config, or a time budget
-- the database schema, or data that is already stored
-- the fields or the graph of a workflow, which flows in progress depend on
-- behavior that a caller can reasonably rely on, if the fix would leave that caller worse off. For example, an error with
-  the wrong status is wrong for every caller, and correcting it needs no decision. Rounding a time that is returned as it
-  was given does, since a caller may compare the two
+The nits of a review can be filed together as one entry, the private ones apart. A nit is trivial to fix: one that needs a
+decision gets an entry of its own.
 
 | Priority | Meaning |
 | --- | --- |
@@ -117,57 +87,60 @@ A finding needs a decision if its fix changes any of these:
 | P3 | Minor, or has an easy workaround |
 | P4 | Parked, kept for the record |
 
-The nits of a review can be filed together as one entry with a list. Do not look for an earlier entry of nits to add them
-to. A nit is trivial to fix: one that needs a decision gets an entry of its own. File private nits as an entry apart from
-the public ones.
+| Status | Meaning | Reason to give |
+| --- | --- | --- |
+| `Open` | Ready to be worked on | |
+| `Needs a decision` | It waits for a person, because the fix changes a contract or a policy | What there is to decide |
+| `Blocked` | It waits for something else, such as a release of a dependency | What it waits for |
+| `Fixed on <branch>` | Only in `TODO.local.md`. Fixed, committed or not, but not on the default branch yet | What was done, if not the next step |
+| `Won't fix` | Only in `TODO.local.md`. A private finding that was rejected | Why it was rejected |
 
-If the same problem was seen in another directory, do not only mention it: file it there as an entry of its own, or as a
-shared entry, so that fixing the first does not hide it.
+A finding needs a decision if its fix changes any of these:
+
+- a signature, route, method, port, JSON tag, exported type or event
+- `requiredClaims`, which can lock out callers that are allowed today
+- the default, validation or meaning of a config, or a time budget
+- the database schema, or data that is already stored
+- the fields or the graph of a workflow, which flows in progress depend on
+- behavior that a caller can reasonably rely on, if the fix would leave that caller worse off. Correcting an error that has
+  the wrong status for every caller needs no decision. Rounding a time that is returned as it was given does
 
 ## Working With Entries
 
 - If a file has a format of its own, follow it.
 - Do not change the priority of an existing entry. If the facts changed, suggest another in the report.
 - Before working on an entry, check that it still holds: `git diff <hash> -- <dir>` shows what changed since it was found.
-  Handle one that no longer holds, whatever the reason, as one that was fixed.
-- When the user makes the decision that an entry waits for, write the decision in the entry and set its status to `Open`,
-  unless you fix it right away.
+  Handle one that no longer holds as one that was fixed.
+- When the user makes the decision that an entry waits for, write it in the entry, and set the status to `Open`.
 - If a change fixes only part of an entry, cut the entry down to what is left, under the same ID. In `TODO.local.md`, move
-  the part that was fixed to a new entry with the status `Fixed on <branch>`, so that it is not lost if the fix is.
-- Remove the entry of a finding that was rejected. If the next review is likely to raise it again, add it to the `CLAUDE.md`
-  of the microservice as a standing constraint with its reason. `CLAUDE.md` is committed, so neither a private finding nor
-  the reason for rejecting it may go there: keep its entry, with the status `Won't fix`.
+  the fixed part to a new entry with the status `Fixed on <branch>`, so that it is not lost if the fix is.
+- If a finding is rejected, remove its entry, or set the status to `Won't fix` if it is private. If a public one is likely to
+  be raised again, add it to the microservice's `CLAUDE.md` as a standing constraint with its reason.
 - Delete a file that has no entries left.
 - Do not refer to an entry in a code comment, since the entry will be removed.
 
 ## Working With `TODO.local.md`
 
-There is one copy for all branches, in the main checkout, at the same relative path. This command prints the path of the
-main checkout:
+There is one copy for all branches, in the main checkout, whose path this command prints:
 
 ```shell
 git worktree list --porcelain | head -1 | cut -d' ' -f2-
 ```
 
-- A worktree does not have the file. Do not take that for a lack of findings, and do not create another there, since it
-  would be lost with the worktree. Searches often skip ignored files, so open it by its path.
-- Before writing to it, check that git ignores it there, since the `.gitignore` of the main checkout can differ from that of
-  the worktree: `git -C <main checkout> check-ignore -q <path>/TODO.local.md`. If the check fails, do not write. Give the
-  finding to the user, and suggest adding `*.local.*` to `.gitignore`.
-- If the main checkout does not have the directory, such as that of a microservice that is new on a branch, use the nearest
-  one above it that it has, and name the microservice in the entry.
-- If a finding is about code that differs from the default branch, which `git diff <default branch> -- <file>` shows, add
-  the branch to its "Found" line. Until that code is merged, judge the entry only by the code of its branch, and not by its
-  absence from another. If the branch was dropped without a merge, remove the entry.
+- Use the same relative path there, and create the directory if only a branch has it so far. A worktree does not have the
+  file: do not take that for a lack of findings, and do not create another there, since it would be lost with the worktree.
+- Searches often skip ignored files, so open it by its path.
+- Before writing to it, check that git ignores it there: `git -C <main checkout> check-ignore -q <path>/TODO.local.md`. If
+  not, give the finding to the user instead, and suggest adding `*.local.*` to `.gitignore`.
+- If a finding is about code that is not on the default branch, add the branch to its "Found" line. Judge it only by the
+  code of that branch, and remove it if the branch is dropped without a merge.
 
-Since the branches share the file, a fix on one of them does not close the entry for the others, and it can be discarded
-later. When you come across an entry with the status `Fixed on <branch>`, look for the fix in the code itself. The default
-branch is the local one, which may be behind the remote: an entry then only stays for longer.
+An entry with the status `Fixed on <branch>` can be out of date, since the fix may have been merged or discarded. When you
+come across one, look for the fix in the code itself, and not in the list of merged branches, from which a squash merge is
+missing:
 
 | Where the fix is | What to do |
 | --- | --- |
-| Committed on the default branch | Remove the entry |
+| Committed on the local default branch | Remove the entry |
 | Only on the branch of the status, or uncommitted in the checkout of that branch | Leave the entry alone |
-| In neither, such as because it was discarded or reverted | Set the status back to `Open` |
-
-Do not rely on the list of merged branches, from which a squash merge is missing.
+| In neither | Set the status back to `Open` |

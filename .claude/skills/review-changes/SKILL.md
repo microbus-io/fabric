@@ -128,15 +128,13 @@ Keep each microservice's findings under its own heading for the consolidated rep
 
 Build the full system map using Step 1 of `review-architecture`, then focus cross-cutting checks on the
 microservices that had a full review and their immediate graph neighbors. Skip this step if there are none and no
-composition file changed. Use caller-to-callee edges, event hooks, and workflow calls
-from the Go source code or a fresh topology, and confirm the affected relationships at their call sites. Include
-the neighbors of a removed edge by checking its code at the comparison base.
+composition file changed. Use caller-to-callee edges, event hooks, and workflow calls from the Go source code or a fresh
+topology, and confirm the affected relationships at their call sites. Include the neighbors of a removed edge by checking
+its code at the comparison base.
 
 Prioritize new call cycles, changes to call edges, event pairing and feedback, boundaries that moved between
-microservices, changes to startup order, and cross-service workflow wiring. When exposed features change, run
-`go run github.com/microbus-io/fabric/cmd/genservice -check <microservice dir>` to confirm the generated files
-match `*api/definition.go`; it exits 2 when any is out of date. Report system-wide issues introduced or worsened
-by the change.
+microservices, changes to startup order, and cross-service workflow wiring. Report system-wide issues introduced or
+worsened by the change.
 
 #### Step 5: Consolidate the Report
 
@@ -150,7 +148,8 @@ and within a priority put change-introduced findings ahead of pre-existing ones.
 
 ## Summary
 Scope (branch-vs-default, since-last-release, since-commit, or uncommitted-only), the base commit or tag, the changed
-microservices, those skipped or limited to tests and why, and out-of-scope changes noted. Overall assessment and the count of findings by priority.
+microservices, those skipped or limited to tests and why, and out-of-scope changes noted. Overall assessment and the
+count of findings by priority.
 
 ## Per-Microservice Findings
 
@@ -161,10 +160,6 @@ microservices, those skipped or limited to tests and why, and out-of-scope chang
 
 ## Architectural Findings
 (the review-architecture report, scoped to the changed set and its neighbors)
-
-## Private Findings
-The IDs of the findings that are only in `TODO.local.md`, which nobody else sees, and a suggestion of where to file them.
-Omit this section if the project keeps all its findings there.
 
 ## Conclusion
 Prioritized action items, change-introduced issues first.

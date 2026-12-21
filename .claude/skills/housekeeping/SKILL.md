@@ -51,7 +51,7 @@ Update the microservice's local `CLAUDE.md` file to reflect the changes. If the 
 
 Skip this step if the skill just followed already updated the open findings.
 
-Look for the open findings of the microservice in `TODO.md` and `TODO.local.md`, in its directory and in those above it. `TODO.local.md` is not committed, and its only copy is in the main checkout, the first directory that `git worktree list` shows. If the change fixed a finding, or part of one, verify it against the code, and update its entry as `.claude/rules/todo.txt` describes. Do not work on the other entries.
+Look for open findings about the microservice in the `TODO.md` and `TODO.local.md` of its directory and of those above it. `TODO.local.md` is only in the main checkout, the first directory that `git worktree list` shows. If the change fixed a finding, or part of one, verify it against the code, and update its entry as `.claude/rules/todo.txt` describes. Do not work on the other entries.
 
 #### Step 6: Log the Prompts
 
