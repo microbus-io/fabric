@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-11T14:39:12Z"
+  modifiedAt: "2026-12-21T05:12:39Z"
 
 configs:
   TimeBudget:
@@ -137,7 +137,7 @@ configs:
     description: |-
       BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
       Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-      /.git/*.
+      /.git/*. An entry of just /* blocks everything.
       Extensions are specified with "*.ext" and are matched against the extension of the path only.
     default: |-
       /geoserver

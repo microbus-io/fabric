@@ -163,17 +163,15 @@ func (svc *Service) isPathBlocked(path string) bool {
 	if blockedPaths[path] {
 		return true
 	}
-	p := path
-	for p != "" {
-		if blockedPaths[p+"/*"] {
+	for p := path; ; {
+		if blockedPaths[p+"/*"] { // Just "/*" in the end, which blocks everything
 			return true
 		}
 		slash := strings.LastIndex(p, "/")
-		if slash >= 0 {
-			p = p[:slash]
-		} else {
-			p = ""
+		if slash < 0 {
+			break
 		}
+		p = p[:slash]
 	}
 	dot := strings.LastIndex(path, ".")
 	if dot >= 0 && blockedPaths["*"+path[dot:]] {

@@ -1427,6 +1427,21 @@ func TestHTTPIngress_OnChangedBlockedPaths(t *testing.T) { // MARKER: BlockedPat
 		assert.False(svc.isPathBlocked("/a/b.txt"))
 	})
 
+	t.Run("everything_blocked", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetBlockedPaths("/*")
+		assert.NoError(err)
+		for _, path := range []string{"/", "/a", "/a/", "/a/b.html"} {
+			assert.True(svc.isPathBlocked(path), path)
+		}
+		err = svc.SetBlockedPaths("/a/*")
+		assert.NoError(err)
+		assert.True(svc.isPathBlocked("/a/b/c"))
+		assert.False(svc.isPathBlocked("/"))
+		assert.False(svc.isPathBlocked("/b"))
+	})
+
 	t.Run("change_while_serving", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -1494,6 +1509,12 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 			"ftp://app.example",
 			"https://user@app.example",
 			"https://",
+			// Not as a browser writes them, so that no request would match
+			"https://b\u00fccher.example",
+			"https://app.example:",
+			"https://app.example:0",
+			"https://app.example:0443",
+			"https://app.example:99999",
 		} {
 			err := svc.SetAllowedCredentialedOrigins(httpingressapi.AllowedCredentialedOriginsStr(value))
 			assert.Error(err, value)
@@ -1504,8 +1525,11 @@ func TestHTTPIngress_OnChangedAllowedCredentialedOrigins(t *testing.T) { // MARK
 	t.Run("origins_kept_as_browsers_write_them", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		err := svc.SetAllowedCredentialedOrigins("https://App.Example:443, http://local.example:80, https://dev.example:8443")
+		err := svc.SetAllowedCredentialedOrigins("https://App.Example:443, http://local.example:80, https://dev.example:8443, http://[::1]:8080, http://[::1], https://xn--bcher-kva.example")
 		assert.NoError(err)
+		assert.True(loadSet(&svc.credentialedOrigins)["http://[::1]:8080"])
+		assert.True(loadSet(&svc.credentialedOrigins)["http://[::1]"])
+		assert.True(loadSet(&svc.credentialedOrigins)["https://xn--bcher-kva.example"])
 		assert.True(loadSet(&svc.credentialedOrigins)["https://app.example"])
 		assert.True(loadSet(&svc.credentialedOrigins)["http://local.example"])
 		assert.True(loadSet(&svc.credentialedOrigins)["https://dev.example:8443"])

@@ -230,7 +230,7 @@ request is read, so it should be at least the ReadTimeout plus the longest time 
 		httpingressapi.BlockedPaths.Name,
 		cfg.Description(`BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-/.git/*.
+/.git/*. An entry of just /* blocks everything.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.`),
 		cfg.DefaultValue(httpingressapi.BlockedPaths.Default),
 		cfg.OnChanged(svc.OnChangedBlockedPaths),
@@ -475,7 +475,7 @@ func (svc *Intermediate) SetReadHeaderTimeout(value time.Duration) (err error) {
 /*
 BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-/.git/*.
+/.git/*. An entry of just /* blocks everything.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
 */
 func (svc *Intermediate) BlockedPaths() (value string) { // MARKER: BlockedPaths

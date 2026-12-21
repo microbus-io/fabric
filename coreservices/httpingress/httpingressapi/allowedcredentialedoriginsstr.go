@@ -18,7 +18,9 @@ package httpingressapi
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/microbus-io/errors"
 )
@@ -53,14 +55,26 @@ func (o AllowedCredentialedOriginsStr) Validate() error {
 	return nil
 }
 
-// checkOrigin returns an error if the value is not an origin: an http or https scheme and a host, with an optional
-// port.
+// checkOrigin returns an error if the value is not an origin that a browser can send: an http or https scheme and a host,
+// with an optional port. The hostname is in ASCII, as in https://xn--bcher-kva.example, and the port is written plainly.
 func checkOrigin(origin string) error {
 	u, err := url.Parse(origin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		strings.Contains(u.Host, "*") || u.User != nil || (u.Path != "" && u.Path != "/") ||
 		u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return errors.New("'%s' is not an origin such as https://app.example", origin)
+	}
+	for _, c := range u.Hostname() {
+		if c > unicode.MaxASCII {
+			return errors.New("the hostname of '%s' must be written as browsers do, such as xn--bcher-kva.example", origin)
+		}
+	}
+	port := u.Port()
+	if port != "" || strings.HasSuffix(u.Host, ":") {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return errors.New("the port of '%s' is not valid", origin)
+		}
 	}
 	return nil
 }

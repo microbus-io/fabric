@@ -896,7 +896,7 @@ OnChangedBlockedPaths is called when the BlockedPaths config property changes.
 
 BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-/.git/*.
+/.git/*. An entry of just /* blocks everything.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
 */
 func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // MARKER: BlockedPaths

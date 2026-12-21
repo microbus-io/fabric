@@ -265,9 +265,10 @@ with credentials, is defined but does nothing; like `PortMappings`, its type's v
 refuses startup rather than silently ignoring an operator's intended posture. The validation of
 `AllowedCredentialedOrigins` refuses the wildcard origin too, and the `null` origin, which any sandboxed iframe, `data:`
 page or cross-origin redirect sends, so trusting it with credentials is the same vulnerability. The validations of both
-lists refuse an entry that is not a scheme and a host, with an optional port, such as `https://*.example.com`, which
-would match no origin and so silently grant nothing; the uncredentialed list admits `*` besides. Both check entries with
-one function, `checkOrigin`.
+lists refuse an entry that is not a scheme and a host, with an optional port, such as `https://*.example.com`, and one
+that no browser would send, such as with a hostname that is not in ASCII, or the port `0443`. These would match no
+origin and so silently grant nothing. The uncredentialed list admits `*` besides. Both check entries with one function,
+`checkOrigin`.
 
 Origins are compared as a browser writes them in the `Origin` header: the scheme and host in lowercase, with the
 scheme's default port omitted (`browserOrigin`). Configured origins are stored in that form, so

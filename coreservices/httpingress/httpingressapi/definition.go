@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 403
+const Version = 404
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -206,7 +206,7 @@ var ReadHeaderTimeout = define.Config{ // MARKER: ReadHeaderTimeout
 /*
 BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
-/.git/*.
+/.git/*. An entry of just /* blocks everything.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
 */
 var BlockedPaths = define.Config{ // MARKER: BlockedPaths
