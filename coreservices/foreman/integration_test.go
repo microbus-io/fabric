@@ -1089,6 +1089,38 @@ func TestForemanIntegration_SeveredGraphMintFailsParent(t *testing.T) {
 	}
 }
 
+// TestForemanIntegration_InvalidGraph checks that a workflow whose graph is not valid fails with a 500, whether its
+// endpoint validates the graph, as a generated one does, or leaves it to the foreman.
+func TestForemanIntegration_InvalidGraph(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	noEnd := func() *workflow.Graph {
+		graph := workflow.NewGraph("NoEnd")
+		graph.SetURL("Only", "https://invalid.graph.example:428/only")
+		return graph
+	}
+	wf := connector.New("invalid.graph.example")
+	wf.Subscribe("Validated", graphHandler(noEnd), sub.At("GET", ":428/validated"), sub.Workflow(struct{}{}, struct{}{}))
+	wf.Subscribe("NotValidated", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Content-Type", "application/json")
+		return errors.Trace(json.NewEncoder(w).Encode(map[string]any{"graph": noEnd()}))
+	}, sub.At("GET", ":428/not-validated"), sub.Workflow(struct{}{}, struct{}{}))
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), wf, tester)
+	app.RunInTest(t)
+
+	for _, route := range []string{"/validated", "/not-validated"} {
+		t.Run(route[1:], func(t *testing.T) {
+			assert := testarossa.For(t)
+			_, err := foremanapi.NewClient(tester).Create(ctx, "https://invalid.graph.example:428"+route, nil, nil)
+			assert.Contains(err, "no transition to END")
+			assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
+		})
+	}
+}
+
 // TestForemanIntegration_GraphLoadedAsCaller checks that a flow is created with the caller's own token. A token is
 // minted only for its tasks.
 func TestForemanIntegration_GraphLoadedAsCaller(t *testing.T) {

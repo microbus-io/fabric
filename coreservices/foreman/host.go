@@ -73,7 +73,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 	}
 	err = wrapper.Graph.Validate()
 	if err != nil {
-		return nil, errors.Trace(err, http.StatusBadRequest)
+		return nil, errors.Trace(err) // A mistake of the workflow's author, and not of the caller
 	}
 	return &wrapper.Graph, nil
 }
