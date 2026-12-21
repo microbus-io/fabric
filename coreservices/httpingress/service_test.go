@@ -3305,6 +3305,80 @@ func TestHTTPIngress_TLSPortNeedsCertificate(t *testing.T) {
 	assert.Error(err)
 }
 
+// TestHTTPIngress_CookieOfUncredentialedOrigin checks that the login cookie that a browser attaches to a form does not count if
+// another site posts the form, unless the config trusts it with credentials.
+func TestHTTPIngress_CookieOfUncredentialedOrigin(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	svc.SetPorts("22035")
+	tester := connector.New("tester.client")
+	pages := connector.New("pages.example")
+	pages.Subscribe("Transfer", func(w http.ResponseWriter, r *http.Request) error {
+		w.Write([]byte(r.Header.Get("Cookie")))
+		return nil
+	}, sub.At("POST", "transfer"), sub.Web(), sub.RequiredClaims("sub"))
+	app := application.New()
+	app.Add(
+		accesstoken.NewService(),
+		bearertoken.NewService(),
+		svc,
+		tester,
+		pages,
+	)
+	app.RunInTest(t)
+
+	token, err := bearertokenapi.NewClient(tester).Mint(t.Context(), map[string]any{"sub": "someone@example.com"})
+	assert.NoError(err)
+	post := func(origin string, fetchSite string, inHeader bool) (statusCode int, body string) {
+		req, err := http.NewRequest("POST", "http://127.0.0.1:22035/pages.example/transfer", strings.NewReader("amount=1000"))
+		assert.NoError(err)
+		req.Host = "app.example"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", origin)
+		if fetchSite != "" {
+			req.Header.Set("Sec-Fetch-Site", fetchSite)
+		}
+		if inHeader {
+			req.Header.Set("Authorization", "Bearer "+token)
+		} else {
+			req.Header.Set("Cookie", "theme=dark; Authorization="+token+"; lang=en")
+		}
+		res, err := http.DefaultClient.Do(req)
+		if !assert.NoError(err) {
+			return 0, ""
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		return res.StatusCode, string(b)
+	}
+
+	err = svc.SetAllowedCredentialedOrigins("https://trusted.example")
+	assert.NoError(err)
+	for _, uncredentialed := range []string{"*", "https://other.example"} {
+		err = svc.SetAllowedUncredentialedOrigins(httpingressapi.AllowedUncredentialedOriginsStr(uncredentialed))
+		assert.NoError(err)
+
+		statusCode, _ := post("https://other.example", "cross-site", false)
+		assert.Equal(http.StatusUnauthorized, statusCode, uncredentialed)
+		// Another site cannot send the header unless it has a token itself
+		statusCode, _ = post("https://other.example", "cross-site", true)
+		assert.Equal(http.StatusOK, statusCode, uncredentialed)
+		// The site's own pages, with and without the header of newer browsers, and a trusted origin
+		for _, tc := range [][]string{
+			{"https://app.example", "same-origin"},
+			{"https://app.example", ""},
+			{"https://trusted.example", "cross-site"},
+		} {
+			statusCode, cookies := post(tc[0], tc[1], false)
+			assert.Equal(http.StatusOK, statusCode, uncredentialed, tc)
+			assert.Contains(cookies, "Authorization=")
+		}
+	}
+}
+
 // TestHTTPIngress_MetricLabels checks that a client cannot add values of its own to the labels of the metrics.
 func TestHTTPIngress_MetricLabels(t *testing.T) {
 	// No parallel - Setting envars

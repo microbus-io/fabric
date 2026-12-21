@@ -257,3 +257,33 @@ func TestCors_PreflightShortCircuits(t *testing.T) {
 	assert.Contains(w.Header().Values("Vary"), "Access-Control-Request-Method")
 	assert.Contains(w.Header().Values("Vary"), "Access-Control-Request-Headers")
 }
+
+// TestCors_AuthorizationCookie checks that only the cookie of the login is taken from the request of an uncredentialed origin.
+func TestCors_AuthorizationCookie(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, tc := range []struct {
+		allowed      string
+		credentialed bool
+		sent         []string
+		received     []string
+	}{
+		{"*", false, []string{"a=1; Authorization=x; b=\"2 3\""}, []string{"a=1; b=\"2 3\""}},
+		{"https://other.example", false, []string{"Authorization=x"}, nil},
+		{"*", false, []string{"a=1", "Authorization=x;Authorization = y ;c=3"}, []string{"a=1", "c=3"}},
+		{"*", false, []string{"MyAuthorization=x; authorization=y"}, []string{"MyAuthorization=x; authorization=y"}},
+		{"https://other.example", true, []string{"a=1; Authorization=x"}, []string{"a=1; Authorization=x"}},
+		{"", false, []string{"a=1; Authorization=x"}, []string{"a=1; Authorization=x"}},
+	} {
+		mw := Cors(func(r *http.Request, origin string) (string, bool, bool) { return tc.allowed, tc.credentialed, false })
+		r, _ := http.NewRequest("POST", "http://ingress.example/x", nil)
+		r.Header.Set("Origin", "https://other.example")
+		r.Header["Cookie"] = tc.sent
+		err := mw(func(w http.ResponseWriter, r *http.Request) error {
+			assert.Equal(tc.received, r.Header["Cookie"])
+			return nil
+		})(httpx.NewResponseRecorder(), r)
+		assert.NoError(err)
+	}
+}

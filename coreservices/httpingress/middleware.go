@@ -139,20 +139,21 @@ func (svc *Service) corsAllowedOrigin(r *http.Request, origin string) (allowed s
 	if credentialedOrigins[normalized] {
 		return origin, true, false
 	}
+	if len(credentialedOrigins) == 0 && len(uncredentialedOrigins) == 0 {
+		// No origin list: no CORS headers, so browsers allow only same-origin reads
+		return "", false, false
+	}
+	if svc.sameOrigin(r, origin) {
+		// A same-origin read needs no CORS headers, and sending none grants nothing if the scheme differs after all.
+		// It comes before the uncredentialed origins, whose login does not count, since * names the page's own too.
+		return "", false, false
+	}
 	if uncredentialedOrigins["*"] {
 		// The literal * allows any origin without credentials
 		return "*", false, false
 	}
 	if uncredentialedOrigins[normalized] {
 		return origin, false, false
-	}
-	if len(credentialedOrigins) == 0 && len(uncredentialedOrigins) == 0 {
-		// No origin list: no CORS headers, so browsers allow only same-origin reads
-		return "", false, false
-	}
-	if svc.sameOrigin(r, origin) {
-		// A same-origin read needs no CORS headers, and sending none grants nothing if the scheme differs after all
-		return "", false, false
 	}
 	return "", false, true
 }

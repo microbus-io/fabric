@@ -147,8 +147,9 @@ When either list is set, an origin that neither names is refused, except a page'
 		httpingressapi.AllowedUncredentialedOrigins.Name,
 		cfg.Description(`AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API. An
-origin listed in AllowedCredentialedOrigins takes precedence.
+all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API, and the
+ingress ignores the Authorization cookie that a browser still attaches to a form that they post. An origin listed in
+AllowedCredentialedOrigins takes precedence, and so does a page's own.
 When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
 When either list is set, an origin that neither names is refused, except a page's own.`),
 		cfg.OnChanged(svc.OnChangedAllowedUncredentialedOrigins),
@@ -347,8 +348,9 @@ func (svc *Intermediate) SetAllowedCredentialedOrigins(value httpingressapi.Allo
 /*
 AllowedUncredentialedOrigins is a comma-separated list of CORS origins allowed to make uncredentialed
 requests, each an http or https scheme and a host with an optional port, such as https://app.example, or * to allow
-all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API. An
-origin listed in AllowedCredentialedOrigins takes precedence.
+all origins. The browser blocks credentials for these origins, which is the correct semantics for a public API, and the
+ingress ignores the Authorization cookie that a browser still attaches to a form that they post. An origin listed in
+AllowedCredentialedOrigins takes precedence, and so does a page's own.
 When both origin lists are empty (the default), no origin is refused, and browsers permit only same-origin reads.
 When either list is set, an origin that neither names is refused, except a page's own.
 */

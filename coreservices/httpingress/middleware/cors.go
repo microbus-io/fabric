@@ -30,6 +30,7 @@ allowedOrigin decides for a request with an Origin header. It returns the value 
 Access-Control-Allow-Origin, whether the origin is trusted to make credentialed requests, and whether to refuse the
 request with a 403. The literal "*" value allows any origin; it is never credentialed. An empty value that is not
 refused passes the request on with no CORS headers, so browsers allow only same-origin reads of its response.
+The Authorization cookie is removed from the request of an allowed origin that is not credentialed.
 The CORS headers replace those that the rest of the chain set. Every response varies by Origin.
 */
 func Cors(
@@ -52,6 +53,10 @@ func Cors(
 				setCorsHeaders(w.Header(), r, allowed, credentialed)
 				w.WriteHeader(http.StatusNoContent)
 				return nil
+			}
+			if allowed != "" && !credentialed {
+				// The browser attaches it to a form that the origin posts, though the origin has no credentials
+				dropAuthorizationCookie(r)
 			}
 			err := next(w, r)
 			setCorsHeaders(w.Header(), r, allowed, credentialed)

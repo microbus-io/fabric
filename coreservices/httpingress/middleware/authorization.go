@@ -26,6 +26,9 @@ import (
 	"github.com/microbus-io/fabric/frame"
 )
 
+// authorizationCookie is the name of the cookie in which a browser sends the bearer token.
+const authorizationCookie = "Authorization"
+
 // Authorization returns a middleware that looks for a token in the "Authorization: Bearer" header or the "Authorization" cookie.
 // If the external bearer token is validated with its issuer, the exchange callback returns a signed internal access token JWT to set as the actor.
 func Authorization(exchange func(ctx context.Context, bearerToken string) (accessToken string, err error)) Middleware {
@@ -33,7 +36,7 @@ func Authorization(exchange func(ctx context.Context, bearerToken string) (acces
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
 			// Look for authorization bearerToken
 			bearerToken := ""
-			if c, _ := r.Cookie("Authorization"); c != nil {
+			if c, _ := r.Cookie(authorizationCookie); c != nil {
 				bearerToken = c.Value
 			}
 			scheme, credentials, ok := strings.Cut(r.Header.Get("Authorization"), " ")
@@ -57,6 +60,25 @@ func Authorization(exchange func(ctx context.Context, bearerToken string) (acces
 
 			err = next(w, r)
 			return err // No trace
+		}
+	}
+}
+
+// dropAuthorizationCookie removes the cookie of the bearer token from the request, and leaves the others as they are.
+func dropAuthorizationCookie(r *http.Request) {
+	lines := r.Header["Cookie"]
+	r.Header.Del("Cookie")
+	for _, line := range lines {
+		var kept []string
+		for cookie := range strings.SplitSeq(line, ";") {
+			cookie = strings.TrimSpace(cookie)
+			name, _, _ := strings.Cut(cookie, "=")
+			if cookie != "" && strings.TrimSpace(name) != authorizationCookie {
+				kept = append(kept, cookie)
+			}
+		}
+		if len(kept) > 0 {
+			r.Header.Add("Cookie", strings.Join(kept, "; "))
 		}
 	}
 }

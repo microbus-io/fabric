@@ -195,12 +195,13 @@ never a map being replaced under it. A callback that assigns a plain field inste
 `go test -race` reports for the tests that change a config while reading it.
 
 `SecureRedirect` redirects a `GET` that arrived without TLS, and whose `Host` names port 80 or no port, while `:443`
-serves TLS. It reads no forwarding header, since the ingress trusts no proxy for the scheme, and it reads the port
-from `Host`, not from the listener the request arrived on. A request without a `Host`, as some health checks send, names
-no host to redirect to, so it is served. Behind a proxy that redirects to HTTPS itself and forwards to `:443`, requests arrive over TLS and are left alone. Behind a proxy that decrypts, forwards plain HTTP to any
-listener of an ingress that also serves TLS on `:443`, and keeps a `Host` without a port, every request is redirected
-and the browser loops; Cloudflare's "Flexible" SSL mode is the well-known case. The deployment guide says to forward
-to `:443` (Cloudflare's "Full (strict)" mode), or not to serve TLS on the ingress.
+serves TLS. It reads no forwarding header, since the ingress trusts no proxy for the scheme, and it reads the port from
+`Host`, not from the listener the request arrived on. A request without a `Host`, as some health checks send, names no
+host to redirect to, so it is served. Behind a proxy that redirects to HTTPS itself and forwards to `:443`, requests
+arrive over TLS and are left alone. Behind a proxy that decrypts, forwards plain HTTP to any listener of an ingress that
+also serves TLS on `:443`, and keeps a `Host` without a port, every request is redirected and the browser loops;
+Cloudflare's "Flexible" SSL mode is the well-known case. The deployment guide says to forward to `:443` (Cloudflare's
+"Full (strict)" mode), or not to serve TLS on the ingress.
 
 ### Configs that need parsing are validated by their own parser
 
@@ -269,6 +270,17 @@ lists refuse an entry that is not a scheme and a host, with an optional port, su
 that no browser would send, such as with a hostname that is not in ASCII, or the port `0443`. These would match no
 origin and so silently grant nothing. The uncredentialed list admits `*` besides. Both check entries with one function,
 `checkOrigin`.
+
+The browser keeps an uncredentialed origin from reading a response with credentials, but not from posting a plain form,
+which takes no preflight, and to which the browser attaches the cookies of the ingress's site unless their `SameSite`
+forbids it. The form would run as the visitor. `Cors` therefore removes the `Authorization` cookie from the request of an
+origin that is allowed without credentials (`TestHTTPIngress_CookieOfUncredentialedOrigin`). The `Authorization` header
+stays, since a page can send it only after a preflight, and only with a token of its own. The other cookies are the
+application's concern. The callback recognizes a page's own origin before the uncredentialed ones, since `*` names it
+too, and its forms must stay logged in. A page served over plain HTTP, whose origin the ingress cannot verify outside
+`LOCAL`, has to be in the credentialed list for that. When both lists are empty, no origin is told apart, and `SameSite`
+is what protects the cookie: whoever sets it is to use `Lax`, as the rules for authentication say, since not every browser
+does so by default.
 
 Origins are compared as a browser writes them in the `Origin` header: the scheme and host in lowercase, with the
 scheme's default port omitted (`browserOrigin`). Configured origins are stored in that form, so
