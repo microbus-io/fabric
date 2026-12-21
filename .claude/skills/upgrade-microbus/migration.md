@@ -189,6 +189,11 @@ follow one when a request matches its description. A session that started before
 them. The framework's skills carry `author: microbus.io` in the `metadata` of their `SKILL.md`, and every later upgrade
 deletes and replaces the skills that do, so a skill the project copies from one of them must drop that line.
 
+The review skills now write what they find to files beside the code, where they only reported it, and the new
+`fix-microservice` skill works through them. Public findings go in `TODO.md`, which is committed, and private ones, such as
+those about security, in `TODO.local.md`, which git ignores if `.gitignore` has `*.local.*`. If the project's source code is
+public, the user may prefer to keep all findings local, by saying so in the `CLAUDE.md` at the root.
+
 `Chat` and `ChatLoop` now tell the LLM when it calls a tool that does not exist, and `ChatLoop` when a workflow tool
 fails, where the conversation failed. Both fail with a `502` if the LLM's final turn, after the limit of tool rounds,
 stops to use a tool (`tool_use`), where they returned the conversation as if it were done. A tool call in a turn that
