@@ -18,7 +18,6 @@ package httpingress
 
 import (
 	"crypto/tls"
-	"math/rand/v2"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -345,39 +344,5 @@ func TestHttpingress_ValidHost(t *testing.T) {
 		"user@app.example",
 	} {
 		assert.False(validHost(host), host)
-	}
-}
-
-func BenchmarkHttpingress_ValidHost(b *testing.B) {
-	for _, host := range []string{"app.example:8080", "10.0.0.5", "[::1]:8080"} {
-		b.Run(host, func(b *testing.B) {
-			b.ReportAllocs()
-			for b.Loop() {
-				validHost(host)
-			}
-		})
-	}
-}
-
-func TestHttpingress_PlainHostIsWellFormed(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-
-	// The fast path accepts only what the full check accepts, over the bytes Go's server allows in Host
-	for _, host := range []string{"app.example", "APP.example:1", "a_b.example:65535", "10.0.0.5", "a.", "a.:1"} {
-		assert.True(isPlainHost(host), host)
-		assert.True(isWellFormedHost(host), host)
-	}
-	alphabet := []string{"a", "Z", "0", "1", "6", "9", ".", "-", "_", ":", "[", "]", "%", "2", "e", "!", "*", "+", "~"}
-	r := rand.New(rand.NewPCG(1, 2))
-	for range 50000 {
-		var sb strings.Builder
-		for range r.IntN(12) + 1 {
-			sb.WriteString(alphabet[r.IntN(len(alphabet))])
-		}
-		host := sb.String()
-		if isPlainHost(host) {
-			assert.True(isWellFormedHost(host), host)
-		}
 	}
 }

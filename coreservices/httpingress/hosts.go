@@ -189,48 +189,9 @@ func bareHostname(host string) string {
 // trailing dot, brackets around an IPv6 address only, no escape of an ASCII character but in an IPv6 zone, and an
 // optional port from 1 to 65535 written without a sign or leading zeros. An empty Host is well formed.
 func validHost(host string) bool {
-	return host == "" || isPlainHost(host) || isWellFormedHost(host)
-}
-
-// isPlainHost reports whether the host is a name or IPv4 address of letters, digits, dots, hyphens and underscores,
-// with no empty label but for a trailing dot, and an optional port from 1 to 65535 written without leading zeros. It
-// accepts only hosts that isWellFormedHost accepts, and allocates nothing.
-func isPlainHost(host string) bool {
-	name, port, hasPort := strings.Cut(host, ":")
-	if name == "" {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if c == '.' {
-			if i == 0 || name[i-1] == '.' {
-				return false // Empty label
-			}
-			continue
-		}
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
-			return false
-		}
-	}
-	if !hasPort {
+	if host == "" {
 		return true
 	}
-	if port == "" || len(port) > 5 || port[0] == '0' {
-		return false
-	}
-	n := 0
-	for i := 0; i < len(port); i++ {
-		c := port[i]
-		if c < '0' || c > '9' {
-			return false
-		}
-		n = n*10 + int(c-'0')
-	}
-	return n <= 65535
-}
-
-// isWellFormedHost reports whether the non-empty host is well formed, as validHost describes.
-func isWellFormedHost(host string) bool {
 	if strings.ContainsAny(host, "/?#@") {
 		return false // The URL parser would take only a part of it for the host
 	}

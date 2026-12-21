@@ -602,10 +602,6 @@ charset, such as Latin-1 `%E9`, is refused; browsers encode it in UTF-8.
 A `Host` is not well formed with a port outside 1 to 65535 or one written with a sign or leading zeros, brackets around
 anything but an IPv6 address, a port with no hostname, an empty label such as in `x..y` or `.x.y` (a trailing dot is
 allowed), or a `%` escape that the URL parser refuses, which is any escape of an ASCII character outside an IPv6 zone.
-`validHost` checks the usual host, a name or IPv4 address with an optional port, in one scan of its bytes, and calls
-the URL parser only for anything else: on an arm64 Mac the scan took about 17ns with no allocation, against about 260ns
-and four allocations for the parse (`BenchmarkHttpingress_ValidHost`). The scan accepts only what the parse accepts
-(`TestHttpingress_PlainHostIsWellFormed`), so it cannot widen the check.
 
 The checks are not middleware because the chain is customizable and what they protect is read throughout it:
 `SecureRedirect` and the same-origin rules of CORS read the port in `Host`, the `Logger` and the span read the path,
