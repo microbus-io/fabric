@@ -19,9 +19,9 @@ Three hardcoded users, all with password `"password"`:
 
 Five web handler endpoints:
 
-- `Login` on `ANY /login` - renders `resources/login.html` (template with fields `U`, `P`, `Src`, `Denied`). On POST with valid credentials, calls `bearertokenapi.NewClient(svc).Mint(ctx, claims)` with `sub` and `roles` claims, sets the JWT as an `HttpOnly` cookie named `"Authorization"` (expiry derived from the JWT's `exp` claim via `jwt.Parse`), then redirects. If a `?src=` param was provided and is a local path (`isLocalPath`: starts with a single `/`, not `//`, and contains no backslash, tab, newline or carriage return), redirects to `src`; otherwise redirects to the externalized `Welcome` URL via `svc.ExternalizeURL(ctx, loginapi.Welcome.URL())`. On failed login, re-renders the form with `Denied: true`.
+- `Login` on `ANY /login` - renders `resources/login.html` (template with fields `U`, `Src`, `Denied`). On POST with valid credentials, calls `bearertokenapi.NewClient(svc).Mint(ctx, claims)` with `sub` and `roles` claims, sets the JWT as an `HttpOnly` cookie named `"Authorization"` (expiry derived from the JWT's `exp` claim via `jwt.Parse`), then redirects with a `303`, so that the browser does not send the form to the next page. If a `?src=` param was provided and is a local path (`isLocalPath`: starts with a single `/`, not `//`, and contains no backslash, tab, newline or carriage return), redirects to `src`; otherwise redirects to the externalized `Welcome` URL via `svc.ExternalizeURL(ctx, loginapi.Welcome.URL())`. On failed login, re-renders the form with `Denied: true` and without the password.
 
-- `Logout` on `ANY /logout` - clears the `Authorization` cookie by setting `MaxAge: -1`, then redirects to the externalized `Login` URL.
+- `Logout` on `ANY /logout` - clears the `Authorization` cookie by setting `MaxAge: -1`, then redirects with a `303` to the externalized `Login` URL.
 
 - `Welcome` on `ANY /welcome`, `requiredClaims: roles.a || roles.m || roles.u` - parses the actor from the request frame using `frame.Of(r).ParseActor(&actor)`, then renders `resources/welcome.html` with the `Actor` struct and the raw actor header (`r.Header.Get(frame.HeaderActor)`). Accessible to any authenticated user.
 

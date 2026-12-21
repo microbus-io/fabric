@@ -86,7 +86,7 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 			Path:     "/",
 		}
 		http.SetCookie(w, cookie)
-		http.Redirect(w, r, svc.ExternalizeURL(ctx, banksupportapi.Demo.URL()), http.StatusTemporaryRedirect)
+		http.Redirect(w, r, svc.ExternalizeURL(ctx, banksupportapi.Demo.URL()), http.StatusSeeOther)
 		return nil
 	}
 
@@ -119,7 +119,7 @@ func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) {
 		Path:     "/",
 	}
 	w.Header().Add("Set-Cookie", cookie.String())
-	http.Redirect(w, r, svc.ExternalizeURL(ctx, banksupportapi.Login.URL()), http.StatusTemporaryRedirect)
+	http.Redirect(w, r, svc.ExternalizeURL(ctx, banksupportapi.Login.URL()), http.StatusSeeOther)
 	return nil
 }
 

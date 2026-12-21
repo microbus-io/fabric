@@ -4,7 +4,9 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -193,7 +195,6 @@ func TestBankSupport_ParseVerdict(t *testing.T) {
 func TestBankSupport_Login(t *testing.T) { // MARKER: Login
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -201,35 +202,57 @@ func TestBankSupport_Login(t *testing.T) { // MARKER: Login
 	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := banksupportapi.NewClient(tester)
-	_ = client
 
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
+		accesstoken.NewService(),
+		bearertoken.NewService(),
 		svc,
 		tester,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	t.Run("form", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
+		res, err := client.Login(ctx, "GET", "", nil)
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.HTMLMatch(body, `FORM[method="POST"]`, "")
+			assert.HTMLMatch(body, `INPUT[type="text"][name="u"]`, "")
+		}
+	})
 
-			res, err := client.Login(ctx, "GET", "", nil)
-			if assert.NoError(err) {
-				assert.Expect(res.StatusCode, http.StatusOK)
-			}
-		})
-	*/
+	t.Run("customer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		res, err := client.Login(ctx, "POST", "", url.Values{"u": {"Alice"}, "p": {"password"}, "l": {"1"}})
+		// On a 303 the browser does not send the form to the next page, as it would on a 307
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusSeeOther) {
+			assert.True(strings.HasSuffix(res.Header.Get("Location"), "/demo"), res.Header.Get("Location"))
+			assert.True(strings.HasPrefix(res.Header.Get("Set-Cookie"), "Authorization=ey"))
+		}
+	})
+
+	t.Run("not_a_customer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		res, err := client.Login(ctx, "POST", "", url.Values{"u": {"mallory"}, "p": {"password"}, "l": {"1"}})
+		if assert.NoError(err) {
+			assert.Expect(
+				res.StatusCode, http.StatusOK,
+				res.Header.Get("Set-Cookie"), "",
+			)
+		}
+	})
 }
 
 func TestBankSupport_Logout(t *testing.T) { // MARKER: Logout
 	t.Parallel()
 	ctx := t.Context()
-	_ = ctx
 
 	// Initialize the microservice under test
 	svc := NewService()
@@ -237,29 +260,27 @@ func TestBankSupport_Logout(t *testing.T) { // MARKER: Logout
 	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := banksupportapi.NewClient(tester)
-	_ = client
 
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
+		accesstoken.NewService(),
+		bearertoken.NewService(),
 		svc,
 		tester,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
+	t.Run("clears_cookie", func(t *testing.T) {
+		assert := testarossa.For(t)
 
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			res, err := client.Logout(ctx, "GET", "", nil)
-			if assert.NoError(err) {
-				assert.Expect(res.StatusCode, http.StatusOK)
-			}
-		})
-	*/
+		res, err := client.Logout(ctx, "GET", "", nil)
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusSeeOther) {
+			assert.True(strings.HasSuffix(res.Header.Get("Location"), "/login"), res.Header.Get("Location"))
+			assert.Contains(res.Header.Get("Set-Cookie"), "Authorization=; Path=/; Max-Age=0;")
+		}
+	})
 }
 
 func TestBankSupport_Demo(t *testing.T) { // MARKER: Demo

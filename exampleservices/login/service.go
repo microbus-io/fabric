@@ -109,10 +109,10 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 		// Redirect
 		if isLocalPath(src) {
 			// Redirect to the page where the user was denied
-			http.Redirect(w, r, src, http.StatusTemporaryRedirect)
+			http.Redirect(w, r, src, http.StatusSeeOther)
 		} else {
 			// Redirect to Welcome page by default
-			http.Redirect(w, r, svc.ExternalizeURL(ctx, loginapi.Welcome.URL()), http.StatusTemporaryRedirect)
+			http.Redirect(w, r, svc.ExternalizeURL(ctx, loginapi.Welcome.URL()), http.StatusSeeOther)
 		}
 		return nil
 	}
@@ -120,12 +120,10 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 	// Render the form
 	data := struct {
 		U      string
-		P      string
 		Src    string
 		Denied bool
 	}{
 		U:      u,
-		P:      p,
 		Src:    src,
 		Denied: submitted && !ok,
 	}
@@ -164,7 +162,7 @@ func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) {
 	w.Header().Add("Set-Cookie", cookie.String())
 
 	// Redirect to Login page
-	http.Redirect(w, r, svc.ExternalizeURL(ctx, loginapi.Login.URL()), http.StatusTemporaryRedirect)
+	http.Redirect(w, r, svc.ExternalizeURL(ctx, loginapi.Login.URL()), http.StatusSeeOther)
 	return nil
 }
 

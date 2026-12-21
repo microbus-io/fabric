@@ -95,13 +95,61 @@ func TestLogin_Login(t *testing.T) { // MARKER: Login
 			"l": {"Login"},
 		}
 		res, err := client.Login(ctx, "POST", "", formData)
-		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusTemporaryRedirect) {
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusSeeOther) {
 			// Check that a cookie was set with the authorization token
 			cookies := res.Header.Values("Set-Cookie")
 			found := slices.ContainsFunc(cookies, func(cookie string) bool {
 				return strings.HasPrefix(cookie, "Authorization=ey")
 			})
 			assert.True(found, "Expected Authorization cookie to be set with JWT token")
+		}
+	})
+
+	t.Run("denied_login", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		formData := url.Values{
+			"u":   {"manager@example.com"},
+			"p":   {"wr0ng-passw0rd"},
+			"l":   {"Login"},
+			"src": {"/login.example/manager-only"},
+		}
+		res, err := client.Login(ctx, "POST", "", formData)
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
+			assert.Equal("", res.Header.Get("Set-Cookie"))
+			body, err := io.ReadAll(res.Body)
+			assert.NoError(err)
+			assert.HTMLMatch(body, "DIV.denied", "Access Denied")
+			// The form keeps what was typed, other than the password
+			assert.HTMLMatch(body, `INPUT[name="u"][value="manager@example.com"]`, "")
+			assert.HTMLMatch(body, `INPUT[name="src"][value="/login.example/manager-only"]`, "")
+			assert.NotContains(string(body), "wr0ng-passw0rd")
+		}
+	})
+
+	t.Run("form_is_not_sent_to_next_page", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Log in as a browser does, and follow the redirect
+		followed := []*http.Request{}
+		browser := http.Client{
+			Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				followed = append(followed, r)
+				return tester.Request(r.Context(), pub.Method(r.Method), pub.URL("https:/"+r.URL.RequestURI()), pub.CopyHeaders(r.Header), pub.Body(r.Body))
+			}),
+		}
+		formData := url.Values{
+			"u":   {"manager@example.com"},
+			"p":   {"password"},
+			"l":   {"Login"},
+			"src": {"/login.example/next"},
+		}
+		_, err := browser.PostForm("https://ingress.example/login.example/login", formData)
+		assert.Error(err) // There is no such page
+		if assert.Len(followed, 2) {
+			assert.Equal("/login.example/next", followed[1].URL.Path)
+			assert.Equal("GET", followed[1].Method)
+			assert.Nil(followed[1].Body)
 		}
 	})
 
@@ -116,7 +164,7 @@ func TestLogin_Login(t *testing.T) { // MARKER: Login
 				"src": {src},
 			}
 			res, err := client.Login(ctx, "POST", "", formData)
-			if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusTemporaryRedirect) {
+			if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusSeeOther) {
 				return res.Header.Get("Location")
 			}
 			return ""
@@ -136,6 +184,13 @@ func TestLogin_Login(t *testing.T) { // MARKER: Login
 			assert.True(strings.HasSuffix(location, "/welcome"), "%q redirected to %q", src, location)
 		}
 	})
+}
+
+// transportFunc is a function that makes the requests of an HTTP client.
+type transportFunc func(r *http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
 }
 
 func TestLogin_Logout(t *testing.T) { // MARKER: Logout
@@ -171,7 +226,7 @@ func TestLogin_Logout(t *testing.T) { // MARKER: Logout
 		actorJWT, err := accesstokenapi.NewClient(tester).Mint(ctx, actor)
 		assert.NoError(err)
 		res, err := client.WithOptions(pub.Token(actorJWT)).Logout(ctx, "GET", "", nil)
-		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusTemporaryRedirect) {
+		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusSeeOther) {
 			// Check that the Authorization cookie is cleared
 			cookies := res.Header.Values("Set-Cookie")
 			found := slices.ContainsFunc(cookies, func(cookie string) bool {

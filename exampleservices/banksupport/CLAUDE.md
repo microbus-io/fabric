@@ -66,7 +66,8 @@ budget. A workflow whose tasks finish within one request could instead `Await` s
 ### Login and the 401 redirect
 
 `Login` mirrors `login.example`: it validates a hardcoded demo customer, mints a bearer token via
-`bearertokenapi.Mint`, sets it as the `Authorization` cookie, and redirects to `/demo`. The demo customers are
+`bearertokenapi.Mint`, sets it as the `Authorization` cookie, and redirects to `/demo` with a `303`, so that the
+browser does not send the login form there too. The demo customers are
 `alice` (a healthy surplus) and `bob` (spends beyond income, trends into overdraft to exercise the risk/block
 path). The app wires a `middleware.ErrorPageRedirect` scoped to the `/banksupport.example/` path prefix so an
 unauthenticated hit on a gated page bounces to `/login`.

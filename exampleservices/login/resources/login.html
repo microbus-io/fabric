@@ -45,7 +45,7 @@ limitations under the License.
             <div class="card">
                 <table>
                     <tr><td>Username</td><td><input type="text" name="u" value="{{ .U }}"></td></tr>
-                    <tr><td>Password</td><td><input type="password" name="p" value="{{ .P }}"></td></tr>
+                    <tr><td>Password</td><td><input type="password" name="p"></td></tr>
                     <tr><td></td><td><input type="submit" name="l" value="Login"></td></tr>
                 </table>
                 {{ if .Denied }}<div class="denied">Access Denied</div>{{ end }}
