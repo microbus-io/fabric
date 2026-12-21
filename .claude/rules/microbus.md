@@ -705,9 +705,9 @@ To find what is wrong with existing code use `review-microservice`, `review-chan
 
 ### Open Findings
 
-Open findings about a microservice are kept in a `TODO.md` in its directory.
+Open findings are kept beside the code that they are about: public ones in `TODO.md`, which is committed, and private ones, such as those about security, in `TODO.local.md`, which is not.
 
-**IMPORTANT**: Before adding to, editing or working through a `TODO.md`, read `.claude/rules/todo.txt`. It says what may go in the file, which depends on whether git ignores it.
+**IMPORTANT**: Before adding to, editing or working through either file, read `.claude/rules/todo.txt`. It says which file and directory an entry goes in, and how to work with `TODO.local.md` from a git worktree or a branch.
 
 ### Building the Project
 

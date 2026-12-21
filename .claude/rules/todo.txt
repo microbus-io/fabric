@@ -1,34 +1,71 @@
-# Open Findings in `TODO.md`
+# Open Findings in `TODO.md` and `TODO.local.md`
 
-A `TODO.md` in the directory of a microservice lists its open findings: what is known to be wrong or worth improving, and
-not done yet. The review skills add to it, `fix-microservice` works through it, and people may edit it too. A finding
-that spans microservices goes in the file of the one where its fix belongs, or in a `TODO.md` at the root of the project
-if none is the main one.
+Open findings, which are what is known to be wrong or worth improving and is not done yet, are kept in two files beside
+the code that they are about. The review skills add to them, `fix-microservice` works through them, and people may edit
+them too.
 
-| Finding | Where it goes |
-| --- | --- |
-| Open | `TODO.md` |
-| Rejected, and likely to be raised again | `CLAUDE.md` of the microservice, as a standing constraint with its reason |
-| Fixed, or rejected and of no further interest | Nowhere: remove its entry |
+| | `TODO.md` | `TODO.local.md` |
+| --- | --- | --- |
+| For | Public findings | Private findings |
+| In git | Committed, and shared with the team | Ignored, and seen only on this machine |
+| Copy to use | The one in the current worktree | The one in the main checkout, also from a worktree |
+| A fixed finding | Remove its entry in the change that fixes it | Mark its entry, and remove it once the fix is on the default branch |
+| References in commit messages | Allowed | Not allowed |
 
-## Committed or Ignored
+A finding is private if it is about security, a weakness that was accepted included, or if the user wants it kept private.
+All others are public, unless the project's `CLAUDE.md` says to keep all findings local. A committed file is no place for a
+private finding even in a private repository, which can be opened to others later along with its history.
 
-Whether git ignores the file decides what may go in it. Check before writing to it:
+A finding that was rejected, and that the next review is likely to raise again, goes in the `CLAUDE.md` of the microservice
+as a standing constraint with its reason. `CLAUDE.md` is committed, so neither a private finding nor the reason for
+rejecting it may go there: keep its entry in `TODO.local.md` as a P4, with the reason in its "Open because". One that is
+local only because the project keeps all its findings local is not private in this sense.
+
+## Which Directory
+
+An entry goes in the directory whose code its fix changes. That is most often a microservice, but it can be any other, such
+as `main` or a shared package. If the fix changes several directories, the entry goes in the nearest one that contains them
+all, up to the root of the project, and names those that it is about. This is a shared entry.
+
+- **The findings of a directory** are all the entries of its two files, and the shared entries that name it in the two files
+  of each directory above it.
+- **The findings of the project** are the entries of all the files that `find . -name 'TODO*.md' -not -path './.claude/*'`
+  lists, run in the current worktree for `TODO.md` and in the main checkout for `TODO.local.md`.
+
+## Working With `TODO.local.md`
+
+There is one copy for all branches, in the main checkout, at the same relative path. This command prints the path of the
+main checkout:
 
 ```shell
-git check-ignore -q path/to/microservice/TODO.md && echo ignored || echo committed
+git worktree list --porcelain | head -1 | cut -d' ' -f2-
 ```
 
-- **Committed**, the default, which shares the file with the team. Keep security findings out of it, since a repository
-  can be opened to others later, and its history keeps what was removed. Give them to the user in the report, say that
-  they were not recorded, and suggest the place where the project handles security issues.
-- **Ignored**, which a project chooses by adding `TODO.md` to `.gitignore`, such as because its source code is public. Any
-  finding can go in it. Nothing that is committed may refer to an entry, commit messages included. A git worktree does
-  not have the file, so read and edit the one in the main checkout, the first that `git worktree list` shows. Searches
-  often skip ignored files, so open it by its path.
+- A worktree does not have the file. Do not take that for a lack of findings, and do not create another there, since it
+  would be lost with the worktree. Searches often skip ignored files, so open it by its path.
+- Before writing to it, check that git ignores it there, since the `.gitignore` of the main checkout can differ from that of
+  the worktree: `git -C <main checkout> check-ignore -q <path>/TODO.local.md`. If the check fails, do not write. Give the
+  finding to the user, and suggest adding `*.local.*` to `.gitignore`.
+- If the main checkout does not have the directory, such as that of a microservice that is new on a branch, use the nearest
+  one above it that it has, and name the microservice in the entry.
+- Add the branch to the "Found" line of a finding about code that is not on the default branch. Until that code is merged,
+  judge the entry only by the code of its branch, and not by its absence from another. If the branch was dropped without a
+  merge, remove the entry.
 
-`CLAUDE.md` is committed, so do not describe there a security weakness that was accepted. Keep it as a P4 in an ignored
-`TODO.md`, or leave it to the user.
+Since the branches share the file, a fix on one of them does not close the entry for the others. Mark it with a line
+`**Fixed:** on <branch>, not merged yet`, or `not committed yet` if the branch is the default one. A mark can be out of
+date, so when you come across one, look for the fix in the code itself:
+
+| Where the fix is | What to do |
+| --- | --- |
+| Committed on the default branch | Remove the entry |
+| Only on the branch of the mark, or uncommitted in the checkout of that branch | Leave the entry alone |
+| In neither, such as because it was discarded or reverted | Remove the mark, since the finding is open again |
+
+Do not rely on the list of merged branches, from which a squash merge is missing.
+
+If the fix covers only part of an entry, mark it `**Fixed in part:** on <branch>, not merged yet`, followed by what was
+fixed, and keep the rest of the entry as it was. Cut the entry down to what is left once that fix is on the default branch.
 
 ## Entries
 
@@ -45,7 +82,7 @@ The order stays open, but the caller has no key to cancel it, so a retry opens a
 ```
 
 - **ID** - five random letters, by which people and agents refer to the entry. A running number would be taken twice by
-  two branches. Do not make the letters up, but generate them, and again if the project already has an entry by that ID:
+  two branches. Do not make the letters up, but generate them, and again if either kind of file already has an entry by that ID:
   `LC_ALL=C tr -dc 'A-Z' < /dev/urandom | head -c 5`
 - **Priority** - when to deal with it, which weighs its harm, its likelihood and the effort of fixing it.
 - **Found** - the date, the short hash of `HEAD`, the file and line as of that commit, and the function, which still finds
@@ -66,8 +103,10 @@ entry rather than open another.
 
 ## Rules
 
-- If the file has a format of its own, follow it.
+- If a file has a format of its own, follow it.
 - Do not change the priority of an existing entry. If the facts changed, suggest another in the report.
 - Before working on an entry, check that it still holds: `git diff <hash> -- <dir>` shows what changed since it was found.
-- Remove an entry in the change that fixes it, and delete a file that has no entries left.
+- Handle an entry that no longer holds, whatever the reason, as one that was fixed.
+- If a change fixes only part of an entry of `TODO.md`, cut the entry down to what is left.
+- Delete a file that has no entries left.
 - Do not refer to an entry in a code comment, since the entry will be removed.

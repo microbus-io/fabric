@@ -18,10 +18,11 @@ Post-change housekeeping:
 - [ ] Step 2: Regenerate the boilerplate
 - [ ] Step 3: Vet compilation
 - [ ] Step 4: Document the microservice
-- [ ] Step 5: Log the prompts
-- [ ] Step 6: Visualize workflows
-- [ ] Step 7: Chart the topology
-- [ ] Step 8: Check the NATS permissions
+- [ ] Step 5: Resolve open findings
+- [ ] Step 6: Log the prompts
+- [ ] Step 7: Visualize workflows
+- [ ] Step 8: Chart the topology
+- [ ] Step 9: Check the NATS permissions
 ```
 
 #### Step 1: Bump the Version
@@ -46,20 +47,26 @@ Skip this step if instructed to be "quick" or to skip documentation, or if the c
 
 Update the microservice's local `CLAUDE.md` file to reflect the changes. If the file does not exist, create it with the hostname as an H1 heading (from `manifest.yaml`). Capture purpose, design rationale, tradeoffs, and the context needed for someone to safely evolve this microservice in the future. Focus on the reasons behind decisions rather than describing what the code does.
 
-#### Step 5: Log the Prompts
+#### Step 5: Resolve Open Findings
+
+Skip this step if the skill just followed already updated the open findings.
+
+Look for the open findings of the microservice in `TODO.md` and `TODO.local.md`, in its directory and in those above it. `TODO.local.md` is not committed, and its only copy is in the main checkout, the first directory that `git worktree list` shows. If the change fixed a finding, verify it against the code, and resolve its entry as `.claude/rules/todo.txt` describes. If the change fixed only part of it, as can happen with a shared entry, record that as the rules describe, and leave the entry open. Do not work on the other entries.
+
+#### Step 6: Log the Prompts
 
 Skip this step if the change is too minor to affect how you'd describe the microservice to a new agent.
 
 Update `PROMPTS.md` to reflect the current capabilities of the microservice - what you would need to prompt to reproduce it from scratch today. Rewrite or extend the existing content as needed. The goal is a concise, up-to-date description a future agent could use to recreate the microservice, not a history of every change.
 
-#### Step 6: Visualize Workflows
+#### Step 7: Visualize Workflows
 
 Run `go run github.com/microbus-io/fabric/cmd/genworkflowmmd --path .` from the microservice's directory to generate a Mermaid flowchart for each workflow endpoint.
 
-#### Step 7: Chart the Topology
+#### Step 8: Chart the Topology
 
 Run `go run github.com/microbus-io/fabric/cmd/gentopology --bundle main/main.go` from the project root to regenerate `main/topology.mmd`.
 
-#### Step 8: Check the NATS Permissions
+#### Step 9: Check the NATS Permissions
 
 Run `go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check` from the project root. It needs no key and signs nothing. If it gives a warning of this microservice, or of code that this change touched, resolve it as `.claude/rules/acl.txt` describes: the call may otherwise be refused in production, where a test does not show it.

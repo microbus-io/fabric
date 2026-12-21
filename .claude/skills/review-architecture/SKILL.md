@@ -39,7 +39,8 @@ Architectural review:
 
 Read `main/main.go` (or the bundle entry point) for the microservices it adds and their startup groups. Record each
 microservice's `general.hostname`, `general.description`, exposed routes, events, and configs from `manifest.yaml`.
-Read `CLAUDE.md` for design rationale, `TODO.md` for the findings that are already known, and the active app config for runtime settings.
+Read `CLAUDE.md` for design rationale, the open findings of the project, which `.claude/rules/todo.txt` says where to
+find, and the active app config for runtime settings.
 
 Trace caller-to-callee edges, event hooks, SQL access, and HTTP egress from the current Go source code. Generate a
 starting diagram from the project root and use the actual bundle path if it differs from `main/main.go`.
@@ -147,16 +148,16 @@ Assess whether the *system* is understandable and observable as a whole. Per-mic
 
 #### Step 10: Record the Findings
 
-Read `.claude/rules/todo.txt`, and record each finding as it describes, in the `TODO.md` of the microservice where its fix
-belongs, or in the one at the root of the project if no microservice is the main one. Record only what you verified and
-what someone would plausibly act on, and not what an entry already covers. Keep security findings out of a file that is
-committed. Skip this step if the user asked not to record the findings.
+Read `.claude/rules/todo.txt`, and record each finding as it describes: in the directory whose code its fix changes, or the
+nearest one that contains them all if it changes several, and in `TODO.local.md` if it is private, such as one about
+security, or otherwise in `TODO.md`. Record only what you verified and what someone would plausibly act on, and not what an
+entry already covers. Skip this step if the user asked not to record the findings.
 
 #### Step 11: Produce the Report
 
 Compile the findings into a report. For each category (Steps 2 to 9) list its findings, the highest priority first, each
 with its ID if it was recorded, its priority, the microservices involved, its location and a recommendation. Include the
-findings that were already in `TODO.md`, marked as known. Omit categories where no issues were found, but mention them in
+findings that were already known, marked as such. Omit categories where no issues were found, but mention them in
 the summary as areas that passed review.
 
 ```markdown
@@ -171,8 +172,9 @@ Note categories that passed review without issues.
 
 (repeat for each category that has findings)
 
-## Not Recorded
-Security findings that were kept out of a committed `TODO.md`, and a suggestion of where to file them.
+## Private Findings
+The IDs of the findings that are only in `TODO.local.md`, which nobody else sees, and a suggestion of where to file them.
+Omit this section if the project keeps all its findings there.
 
 ## Conclusion
 Overall assessment and prioritized action items.

@@ -1,12 +1,12 @@
 ---
 name: review-microservice
-description: Reviews one or more Microbus microservices for bugs, completeness, framework compliance, code quality, simplification, security, tests, documentation, API design and data access, and records the findings in TODO.md. Use when the user asks to review or audit a microservice, or a list of them such as all core microservices. To fix the findings use fix-microservice.
+description: Reviews one or more Microbus microservices for bugs, completeness, framework compliance, code quality, simplification, security, tests, documentation, API design and data access, and records the findings in TODO.md, or in TODO.local.md if they are private. Use when the user asks to review or audit a microservice, or a list of them such as all core microservices. To fix the findings use fix-microservice.
 license: Apache-2.0
 metadata:
   author: microbus.io
 ---
 
-**CRITICAL**: Do not change the code of the microservice. The review writes only to `TODO.md`.
+**CRITICAL**: Do not change the code of the microservice. The review writes only to `TODO.md` and `TODO.local.md`.
 
 **CRITICAL**: Report findings only about the microservice you are asked to review. Read framework code, and the callers
 of its endpoints, where they decide how it behaves, but do not review other microservices: system-wide findings belong
@@ -55,7 +55,8 @@ List the directory to identify all files. Read `myserviceapi/definition.go` (the
 
 Build a feature inventory from the `define.*` vars in `definition.go`. This is the ground truth for what the microservice exposes; each var's kind (`define.Function`, `define.Web`, `define.Config`, `define.Task`, `define.Workflow`, `define.OutboundEvent`, `define.InboundEvent`, `define.Metric`, `define.Ticker`) gives the feature type directly.
 
-Read the microservice's `CLAUDE.md`, and its `TODO.md` if there is one. A design whose reason `CLAUDE.md` gives is not a
+Read the microservice's `CLAUDE.md`, and its open findings, which `.claude/rules/todo.txt` says where to find, also in a git
+worktree. A design whose reason `CLAUDE.md` gives is not a
 finding, unless you can show that the reason does not hold.
 
 #### Step 2: Implementation Completeness
@@ -193,12 +194,12 @@ is a cue to look for untested paths; report the behavior they leave unverified, 
 
 #### Step 14: Record the Findings
 
-Read `.claude/rules/todo.txt`, and add the findings to the microservice's `TODO.md` as it describes. Keep security findings
-out of a file that is committed. Skip this step if the user asked not to record the findings.
+Read `.claude/rules/todo.txt`, and record the findings as it describes: private ones, such as those about security, in
+`TODO.local.md`, and the others in `TODO.md`. Skip this step if the user asked not to record the findings.
 
 - Record only what you verified against the code and what someone would plausibly act on. Gather the nits in one entry.
 - Do not record again what an entry already covers. Correct the entry if it is incomplete.
-- Remove an entry that no longer holds, and say so in the report.
+- Resolve an entry that no longer holds, or that is marked as fixed, as the rules describe, and say so in the report.
 
 Set the priority of a missing test by the harm of the bug that it could let through, which is seldom a P0 or a P1.
 
@@ -206,7 +207,7 @@ Set the priority of a missing test by the harm of the bug that it could let thro
 
 Compile the findings into a report. For each category (Steps 2 to 13) list its findings, the highest priority first, each
 with its ID if it was recorded, its priority, its location and a recommendation. Include the findings that were already in
-`TODO.md`, marked as known. Omit categories with no findings, but mention them as passing in the summary.
+those files, marked as known. Omit categories with no findings, but mention them as passing in the summary.
 
 ```md
 # Microservice Review: {hostname}
@@ -220,8 +221,9 @@ Note categories that passed without issues.
 
 (repeat for each category that has findings)
 
-## Not Recorded
-Security findings that were kept out of a committed `TODO.md`, and a suggestion of where to file them.
+## Private Findings
+The IDs of the findings that are only in `TODO.local.md`, which nobody else sees, and a suggestion of where to file them.
+Omit this section if the project keeps all its findings there.
 
 ## Conclusion
 Prioritized action items.

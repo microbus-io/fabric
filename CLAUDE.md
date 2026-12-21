@@ -71,6 +71,12 @@ describes. Read it before working on the `upgrade-microbus` skill or the release
   and closed can be given to another process of the test run before the test listens on it, and on macOS the test's
   wildcard listen then still succeeds while another process holds the port on `127.0.0.1`, which takes its traffic.
 
+## Open findings
+
+**All open findings of this repository stay local**, since its source code is public. Record each one in the
+`TODO.local.md` of its directory, whether it is about security or not, and do not create a `TODO.md`. Framework packages
+have a `TODO.local.md` as microservices do. The rules for the files are in `.claude/rules/todo.txt`.
+
 ## Documentation conventions
 
 Every piece of prose is written for one of three readers. Know which before you write.

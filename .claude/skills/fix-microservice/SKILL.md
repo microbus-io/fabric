@@ -1,12 +1,13 @@
 ---
 name: fix-microservice
-description: Fixes the open findings of one or more Microbus microservices, those listed in TODO.md or reported by a review, with tests that prove each fix. Use when the user asks to fix the findings of a review, to work through a TODO.md or an entry of it, to fix the changes of a branch after a review, or to improve or clean up a microservice. For a single bug that the user describes, fix it directly instead.
+description: Fixes the open findings of one or more Microbus microservices, those listed in TODO.md and TODO.local.md or reported by a review, with tests that prove each fix. Use when the user asks to fix the findings of a review, to work through the open findings of a microservice, of another directory or of the whole project, or one of them by its ID, to fix the changes of a branch after a review, or to improve or clean up a microservice. For a single bug that the user describes, fix it directly instead.
 license: Apache-2.0
 metadata:
   author: microbus.io
 ---
 
-**CRITICAL**: Read `.claude/rules/todo.txt` before starting. It describes `TODO.md`, where open findings are kept.
+**CRITICAL**: Read `.claude/rules/todo.txt` before starting. It describes `TODO.md` and `TODO.local.md`, where open
+findings are kept, and which copy of them to use in a git worktree.
 
 **CRITICAL**: Work sequentially in the current context. Do NOT launch subagents, neither to fix nor to review, unless the
 user explicitly asks for them. Each one loads the project's instructions again, which is expensive.
@@ -29,15 +30,25 @@ Fixing a microservice:
 - [ ] Step 8: Report
 ```
 
-For several microservices, such as "all core microservices", list the directories that have a `manifest.yaml` and complete
-Steps 1 to 7 for one before starting the next. If the list is long, suggest to the user to split it over several sessions,
-which `TODO.md` allows.
+**Several microservices**, such as "all core microservices": list the directories that have a `manifest.yaml`, and complete
+Steps 1 to 7 for one before starting the next. Leave the shared entries to the end, and take each as a single fix across
+the directories that it names. If the list is long, suggest to the user to split it over several sessions, since the
+findings are kept in files.
+
+**All open findings of the project**: list the files as the rules describe rather than the microservices, so that those of
+other directories are not missed, and take one directory at a time.
+
+**A directory that is not a microservice**, such as `main` or a shared package: the same steps apply. In Step 2 read the
+code involved and its callers, and in Step 7 follow the `housekeeping` skill only for the microservices that the fix
+changed. The contract of a shared package is its exported API. If it has no findings, say so and stop, since
+`review-microservice` does not apply to it.
 
 #### Step 1: Collect the Findings
 
-Take the findings that the user named, by ID, priority or description. Otherwise take all the entries of the
-microservice's `TODO.md`, and the findings that a review in this conversation reported but did not record, such as those
-about security. Leave out a P4, and an entry whose "Open because" still stands, unless the user named it.
+Take the findings that the user named, by ID, priority or description. Otherwise take the findings of the microservice's
+directory, as the rules define them, shared entries included, and those that a review in this conversation reported but
+could not record. Leave out a P4, and an entry whose "Open because" still stands, unless the user named it. If an entry is
+marked as fixed, check the mark as the rules describe, and take the entry only if it is open again.
 
 Run the `review-microservice` skill first if there are no findings to take, or if the user asked to improve the
 microservice rather than to fix what is known.
@@ -106,15 +117,17 @@ discard too.
 
 #### Step 6: Update the Records
 
-- **Fixed** - remove the entry from `TODO.md`.
-- **Left for the user**, or not fixed - keep the entry, or add one if it has none, and write its "Open because". Keep a
-  security finding out of a committed `TODO.md`.
+- **Fixed** - remove the entry from `TODO.md`, or mark it as fixed in `TODO.local.md`.
+- **Left for the user**, or not fixed - keep the entry, or add one if it has none, and write its "Open because".
+- **Fixed in part** - keep the entry open, and record what was fixed as the rules describe.
 - **Rejected** - remove the entry. If the next review is likely to raise it again, add the constraint and its reason to
-  the microservice's `CLAUDE.md`, except for nits.
+  the microservice's `CLAUDE.md`, except for nits. If the finding is private, keep it out of `CLAUDE.md`, and keep its
+  entry in `TODO.local.md` as a P4 instead.
 
 #### Step 7: Housekeeping
 
-If anything other than `TODO.md` changed, follow the `housekeeping` skill, once for all the fixes of the microservice.
+If anything other than the open findings changed, follow the `housekeeping` skill, once for all the fixes of the
+microservice. After the fix of a shared entry, follow it for each microservice that the fix changed.
 
 #### Step 8: Report
 
@@ -123,7 +136,8 @@ Keep it short, and refer to entries by ID:
 - **Fixed** - each bug, and the test that proves its fix. List the cleanups apart from the bugs.
 - **Needs your decision** - each finding left for the user, with the options and your recommendation.
 - **Rejected** - each finding, and why.
-- **Not recorded** - each open security finding that was kept out of `TODO.md`.
+- **Private** - which of the open findings are only in `TODO.local.md`, which nobody else sees, unless the project keeps all
+  of them there.
 - **Tests** - what ran, and anything that failed or could not run.
 
 Recommend an independent review only if the changes are risky: if they touch concurrency, transactions or authorization,

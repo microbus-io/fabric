@@ -116,8 +116,8 @@ For a microservice that needs only its tests reviewed, run Steps 1, 5, 13, 14 an
 diff for checks that were removed or weakened, and tests that were deleted or skipped: find out whether the behavior that
 they pinned still holds, and review the microservice in full if it does not.
 
-Each review records its findings in the microservice's `TODO.md`, those that the change introduced included. Fixing them
-removes their entries before the merge, and what is left shows in the change for its reviewer to see.
+Each review records its findings, those that the change introduced included. Fixing the ones in `TODO.md` removes their
+entries before the merge, and what is left shows in the change for its reviewer.
 
 When ranking findings, put the ones that touch changed lines first; whole-service findings that predate this branch
 come after, labelled as pre-existing so the reader can tell regressions from latent issues.
@@ -142,7 +142,7 @@ by the change.
 
 Merge the per-microservice reports from Step 3 and the scoped architectural report from Step 4 into one document.
 De-duplicate: if the same underlying issue surfaced in both a per-service and the architectural pass, keep the more
-specific statement once and drop the other, along with its entry in `TODO.md`. Order everything by priority, P0 first,
+specific statement once and drop the other, along with its entry. Order everything by priority, P0 first,
 and within a priority put change-introduced findings ahead of pre-existing ones.
 
 ```markdown
@@ -162,8 +162,9 @@ microservices, those skipped or limited to tests and why, and out-of-scope chang
 ## Architectural Findings
 (the review-architecture report, scoped to the changed set and its neighbors)
 
-## Not Recorded
-Security findings that were kept out of a committed `TODO.md`, and a suggestion of where to file them.
+## Private Findings
+The IDs of the findings that are only in `TODO.local.md`, which nobody else sees, and a suggestion of where to file them.
+Omit this section if the project keeps all its findings there.
 
 ## Conclusion
 Prioritized action items, change-introduced issues first.
