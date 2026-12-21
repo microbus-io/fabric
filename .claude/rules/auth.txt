@@ -23,11 +23,13 @@ http.SetCookie(w, &http.Cookie{
 	MaxAge:   int(time.Until(expiresAt).Seconds()),
 	Path:     "/",
 	HttpOnly: true,
-	Secure:   true, // Unless in LOCAL
+	Secure:   svc.Deployment() == connector.LAB || svc.Deployment() == connector.PROD,
 	SameSite: http.SameSiteLaxMode,
 })
 http.Redirect(w, r, nextPage, http.StatusSeeOther)
 ```
+
+`LAB` and `PROD` are expected to be served over HTTPS, by the ingress or by a proxy in front of it. If the browser connects over plain HTTP, it drops a `Secure` cookie, and the login fails. Do not set `Secure` by `r.TLS`, which is always nil in a request that arrives over the bus.
 
 Redirect after a login with a `303`, as above. On a `307`, the browser sends the login form, password included, to the next page too.
 

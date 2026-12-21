@@ -251,6 +251,29 @@ func TestBankSupport_Login(t *testing.T) { // MARKER: Login
 	})
 }
 
+// TestBankSupport_TokenCookie checks that the cookie is kept to HTTPS in the deployments that are served over it.
+func TestBankSupport_TokenCookie(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for deployment, secure := range map[string]bool{
+		connector.LOCAL:   false,
+		connector.TESTING: false,
+		connector.LAB:     true,
+		connector.PROD:    true,
+	} {
+		svc := NewService()
+		err := svc.SetDeployment(deployment)
+		assert.NoError(err)
+		cookie := svc.tokenCookie("token", 60)
+		assert.Expect(
+			cookie.Secure, secure,
+			cookie.HttpOnly, true,
+			cookie.SameSite, http.SameSiteLaxMode,
+		)
+	}
+}
+
 func TestBankSupport_Logout(t *testing.T) { // MARKER: Logout
 	t.Parallel()
 	ctx := t.Context()

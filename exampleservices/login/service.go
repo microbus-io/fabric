@@ -24,6 +24,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
 	"github.com/microbus-io/fabric/exampleservices/login/loginapi"
 	"github.com/microbus-io/fabric/frame"
@@ -97,15 +98,7 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 		token, _ := jwt.Parse(signedJWT, nil)
 		exp := time.Unix(int64(token.Claims.(jwt.MapClaims)["exp"].(float64)), 0)
 		// Set it as a cookie
-		cookie := &http.Cookie{
-			Name:     authTokenCookieName,
-			Value:    signedJWT,
-			MaxAge:   int(time.Until(exp).Round(time.Second).Seconds()),
-			HttpOnly: true,
-			Secure:   r.TLS != nil,
-			SameSite: http.SameSiteLaxMode,
-			Path:     "/",
-		}
+		cookie := svc.tokenCookie(signedJWT, int(time.Until(exp).Round(time.Second).Seconds()))
 		http.SetCookie(w, cookie)
 		// Redirect
 		if isLocalPath(src) {
@@ -146,21 +139,28 @@ func isLocalPath(src string) bool {
 	return !strings.ContainsAny(src, "\\\t\n\r")
 }
 
+// tokenCookie returns the cookie that holds the bearer token of the user, or one that removes it if maxAge is negative.
+func (svc *Service) tokenCookie(token string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     authTokenCookieName,
+		Value:    token,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		// LAB and PROD are expected to be served over HTTPS, without which the browser drops the cookie and the login fails.
+		// The request does not tell, since its TLS is nil once it has crossed the bus
+		Secure:   svc.Deployment() == connector.LAB || svc.Deployment() == connector.PROD,
+		SameSite: http.SameSiteLaxMode, // Not sent with a form that another site posts
+		Path:     "/",
+	}
+}
+
 /*
 Logout renders a page that logs out the user.
 */
 func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Logout
 	ctx := r.Context()
 	// Clear the cookie
-	cookie := &http.Cookie{
-		Name:     authTokenCookieName,
-		Value:    "",
-		MaxAge:   -1, // Expire
-		HttpOnly: true,
-		Secure:   r.TLS != nil,
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-	}
+	cookie := svc.tokenCookie("", -1) // Expire
 	w.Header().Add("Set-Cookie", cookie.String())
 
 	// Redirect to Login page

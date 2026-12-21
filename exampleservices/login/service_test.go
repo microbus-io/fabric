@@ -186,6 +186,29 @@ func TestLogin_Login(t *testing.T) { // MARKER: Login
 	})
 }
 
+// TestLogin_TokenCookie checks that the cookie is kept to HTTPS in the deployments that are served over it.
+func TestLogin_TokenCookie(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for deployment, secure := range map[string]bool{
+		connector.LOCAL:   false,
+		connector.TESTING: false,
+		connector.LAB:     true,
+		connector.PROD:    true,
+	} {
+		svc := NewService()
+		err := svc.SetDeployment(deployment)
+		assert.NoError(err)
+		cookie := svc.tokenCookie("token", 60)
+		assert.Expect(
+			cookie.Secure, secure,
+			cookie.HttpOnly, true,
+			cookie.SameSite, http.SameSiteLaxMode,
+		)
+	}
+}
+
 // transportFunc is a function that makes the requests of an HTTP client.
 type transportFunc func(r *http.Request) (*http.Response, error)
 

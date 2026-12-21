@@ -11,6 +11,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/dwarf/workflow"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
 	"github.com/microbus-io/fabric/coreservices/foreman/foremanapi"
@@ -77,15 +78,7 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 		}
 		token, _ := jwt.Parse(signedJWT, nil)
 		exp := time.Unix(int64(token.Claims.(jwt.MapClaims)["exp"].(float64)), 0)
-		cookie := &http.Cookie{
-			Name:     authTokenCookieName,
-			Value:    signedJWT,
-			MaxAge:   int(time.Until(exp).Round(time.Second).Seconds()),
-			HttpOnly: true,
-			Secure:   r.TLS != nil,
-			SameSite: http.SameSiteLaxMode,
-			Path:     "/",
-		}
+		cookie := svc.tokenCookie(signedJWT, int(time.Until(exp).Round(time.Second).Seconds()))
 		http.SetCookie(w, cookie)
 		http.Redirect(w, r, svc.ExternalizeURL(ctx, banksupportapi.Demo.URL()), http.StatusSeeOther)
 		return nil
@@ -106,20 +99,27 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 	return nil
 }
 
+// tokenCookie returns the cookie that holds the bearer token of the user, or one that removes it if maxAge is negative.
+func (svc *Service) tokenCookie(token string, maxAge int) *http.Cookie {
+	return &http.Cookie{
+		Name:     authTokenCookieName,
+		Value:    token,
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		// LAB and PROD are expected to be served over HTTPS, without which the browser drops the cookie and the login fails.
+		// The request does not tell, since its TLS is nil once it has crossed the bus
+		Secure:   svc.Deployment() == connector.LAB || svc.Deployment() == connector.PROD,
+		SameSite: http.SameSiteLaxMode, // Not sent with a form that another site posts
+		Path:     "/",
+	}
+}
+
 /*
 Logout clears the customer session cookie and returns to the login screen.
 */
 func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Logout
 	ctx := r.Context()
-	cookie := &http.Cookie{
-		Name:     authTokenCookieName,
-		Value:    "",
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   r.TLS != nil,
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-	}
+	cookie := svc.tokenCookie("", -1) // Expire
 	w.Header().Add("Set-Cookie", cookie.String())
 	http.Redirect(w, r, svc.ExternalizeURL(ctx, banksupportapi.Login.URL()), http.StatusSeeOther)
 	return nil
