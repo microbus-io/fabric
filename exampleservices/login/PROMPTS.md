@@ -42,4 +42,5 @@ HTML templates in `resources/`: `login.html`, `welcome.html`, `admin-only.html`,
 - Import `github.com/golang-jwt/jwt/v5` to parse the minted JWT and extract the `exp` claim for computing the cookie's `MaxAge`.
 - The cookie `Secure` flag is set only if `r.TLS != nil`.
 - The cookie `Path` is always `"/"` so it applies to the entire site.
+- The cookie is `SameSite=Lax`, so that the browser does not send it with a form that another site posts.
 - `frame.HeaderActor` is the header name where Microbus places the decoded actor claims.

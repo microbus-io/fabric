@@ -83,6 +83,7 @@ func (svc *Service) Login(w http.ResponseWriter, r *http.Request) (err error) { 
 			MaxAge:   int(time.Until(exp).Round(time.Second).Seconds()),
 			HttpOnly: true,
 			Secure:   r.TLS != nil,
+			SameSite: http.SameSiteLaxMode,
 			Path:     "/",
 		}
 		http.SetCookie(w, cookie)
@@ -116,6 +117,7 @@ func (svc *Service) Logout(w http.ResponseWriter, r *http.Request) (err error) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteLaxMode,
 		Path:     "/",
 	}
 	w.Header().Add("Set-Cookie", cookie.String())

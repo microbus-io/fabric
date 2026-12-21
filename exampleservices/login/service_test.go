@@ -99,7 +99,7 @@ func TestLogin_Login(t *testing.T) { // MARKER: Login
 			// Check that a cookie was set with the authorization token
 			cookies := res.Header.Values("Set-Cookie")
 			found := slices.ContainsFunc(cookies, func(cookie string) bool {
-				return strings.HasPrefix(cookie, "Authorization=ey")
+				return strings.HasPrefix(cookie, "Authorization=ey") && strings.Contains(cookie, "; SameSite=Lax")
 			})
 			assert.True(found, "Expected Authorization cookie to be set with JWT token")
 		}

@@ -234,6 +234,7 @@ func TestBankSupport_Login(t *testing.T) { // MARKER: Login
 		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusSeeOther) {
 			assert.True(strings.HasSuffix(res.Header.Get("Location"), "/demo"), res.Header.Get("Location"))
 			assert.True(strings.HasPrefix(res.Header.Get("Set-Cookie"), "Authorization=ey"))
+			assert.Contains(res.Header.Get("Set-Cookie"), "; SameSite=Lax")
 		}
 	})
 

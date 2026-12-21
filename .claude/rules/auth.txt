@@ -14,6 +14,23 @@ bearertokenapi.NewClient(svc).Mint(ctx, map[string]any{
 
 The authenticator returns the signed JWT to the caller (e.g. via a `Set-Cookie` header or JSON response). From that point, the ingress middleware handles token exchange and claims propagation automatically.
 
+Set the cookie with `SameSite`, or a form that another site posts runs as the user who is logged in, since some browsers attach the cookie to it by default:
+
+```go
+http.SetCookie(w, &http.Cookie{
+	Name:     "Authorization",
+	Value:    signedJWT,
+	MaxAge:   int(time.Until(expiresAt).Seconds()),
+	Path:     "/",
+	HttpOnly: true,
+	Secure:   true, // Unless in LOCAL
+	SameSite: http.SameSiteLaxMode,
+})
+http.Redirect(w, r, nextPage, http.StatusSeeOther)
+```
+
+Redirect after a login with a `303`, as above. On a `307`, the browser sends the login form, password included, to the next page too.
+
 ## Bearer Tokens and Access Tokens
 
 Microbus uses a two-token architecture for authentication and authorization.
