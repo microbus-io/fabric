@@ -81,6 +81,7 @@ The headings make the outline that a person sees in an editor, so write them to 
   two branches. Do not make the letters up, but generate them, and again if either kind of file already has an entry by
   that ID: `LC_ALL=C tr -dc 'A-Z' < /dev/urandom | head -c 5`
 - **Description** - what happens, and when, in a few sentences. Say what was verified, such as by a test, and what was not.
+  A mere suspicion is not an entry: mention it to the user instead.
 - **Found** - the last line of the description, in italics: the date, the short hash of `HEAD`, and each location, which is
   the file and line as of that commit, and the function, which still finds the code if a squash or a rebase drops the
   commit. For code that is not committed yet, say so, and leave out the line.
@@ -160,7 +161,8 @@ git worktree list --porcelain | head -1 | cut -d' ' -f2-
   absence from another. If the branch was dropped without a merge, remove the entry.
 
 Since the branches share the file, a fix on one of them does not close the entry for the others, and it can be discarded
-later. When you come across an entry with the status `Fixed on <branch>`, look for the fix in the code itself:
+later. When you come across an entry with the status `Fixed on <branch>`, look for the fix in the code itself. The default
+branch is the local one, which may be behind the remote: an entry then only stays for longer.
 
 | Where the fix is | What to do |
 | --- | --- |

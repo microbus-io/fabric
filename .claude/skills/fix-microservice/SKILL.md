@@ -48,7 +48,8 @@ If the scope is large, suggest to the user to split it over several sessions, si
 Take the findings that the user named, by ID, priority or description, whatever their status. Otherwise take the findings
 of the microservice's directory, as the rules define them, by their status:
 
-- **`Open`** - take it, unless it is a P4.
+- **`Open`** - take it, unless it is a P4. If its "Found" line names a branch other than the current one, leave it alone, since
+  it is about code that is not here.
 - **`Needs a decision` or `Blocked`** - check whether the reason still stands. If it does, do not fix the finding, but list
   it in the report. A request to fix all findings is not the decision that one waits for.
 - **`Fixed on <branch>`** - check it as the rules describe, and take it only if it is open again.
@@ -81,8 +82,8 @@ Then decide:
 - **Fix** what is wrong inside the microservice, security included.
 - **Leave for the user** what needs a decision, as the rules define it, unless the user already approved that change. Check
   this also for an entry that is `Open`.
-- **Reject** what is not worth its cost. "Won't fix" is a legitimate outcome, and so is a run that changes nothing. Ask
-  the user before rejecting a P0 or a P1, or an entry that a person wrote.
+- **Reject** what is mistaken or out of date, and what is not worth its cost. "Won't fix" is a legitimate outcome, and so is
+  a run that changes nothing. Ask the user before rejecting a P0 or a P1, or an entry that a person wrote.
 
 If the part that needs the user can be told apart from the rest, fix the rest.
 
@@ -109,8 +110,9 @@ Fix the findings one by one, the highest priority first.
 - **Test** - see it fail when the behavior that it pins is broken. To break the code without touching its file, run
   `go test -overlay` with a changed copy. It must fail at its own check, and not at the build or the setup.
 
-Fix the cause rather than the symptom, and look for the same mistake elsewhere in the microservice. Keep to the finding:
-record something else that you notice as a new entry rather than widen the change. If a fix changes `definition.go`,
+Fix the cause rather than the symptom, and look for the same mistake elsewhere in the microservice, other than where an
+entry that you leave alone covers it. Keep to the finding: record something else that you notice as a new entry rather than
+widen the change. If a fix changes `definition.go`,
 regenerate with `go run github.com/microbus-io/fabric/cmd/genservice <microservice dir>`, and leave the version to
 Step 7. For a change to a feature that the user approved, follow the `modify-feature` skill, without its housekeeping step.
 
@@ -156,7 +158,10 @@ Keep it short, and refer to entries by ID and title:
 - **Fixed** - each bug, and the test that proves its fix. List the cleanups apart from the bugs.
 - **Needs your decision** - each finding that waits for the user, those left out in Step 1 included, with the options and
   your recommendation. Put the highest priority first.
+- **Not on this branch** - each finding whose fix is only on another branch, or that is about the code of one. The current
+  branch still has the problem in the first case.
 - **Blocked** - each finding, and what it waits for.
+- **New** - each entry that you added.
 - **Rejected** - each finding, and why.
 - **Private** - which of the open findings are only in `TODO.local.md`, which nobody else sees, unless the project keeps all
   of them there.
