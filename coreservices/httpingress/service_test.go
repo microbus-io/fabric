@@ -59,9 +59,11 @@ import (
 	"github.com/microbus-io/fabric/coreservices/accesstoken"
 	"github.com/microbus-io/fabric/coreservices/bearertoken"
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
+	"github.com/microbus-io/fabric/coreservices/control/controlapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/coreservices/metrics/metricsapi"
+	"github.com/microbus-io/fabric/env"
 )
 
 // Each test listens on ports of its own, from 22000 to 22099, which no other package's tests use. They are below the
@@ -942,8 +944,7 @@ func TestHttpingress_ResolveInternalURL(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	// resolveInternalURL no longer rewrites ports; the path-embedded :port survives. Whether the
-	// internal port is allowed is decided by isInternalPortAllowed downstream, not here.
+	// The port in the path is kept as it is. Whether it is allowed is decided by isInternalPortAllowed.
 	testCases := []string{
 		"https://proxy:8080/service:5555/path?arg=val",
 		"https://service:5555/path?arg=val",
@@ -1552,6 +1553,20 @@ func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MA
 		}
 		assert.True(loadSet(&svc.uncredentialedOrigins)["*"], "the last valid value stays")
 	})
+
+	t.Run("credentialed_origin_takes_precedence", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetAllowedUncredentialedOrigins("*")
+		assert.NoError(err)
+		err = svc.SetAllowedCredentialedOrigins("https://app.example")
+		assert.NoError(err)
+		r := httptest.NewRequest("GET", "/", nil)
+		allowed, credentialed, refuse := svc.corsAllowedOrigin(r, "https://app.example")
+		assert.Expect(allowed, "https://app.example", credentialed, true, refuse, false)
+		allowed, credentialed, refuse = svc.corsAllowedOrigin(r, "https://other.example")
+		assert.Expect(allowed, "*", credentialed, false, refuse, false)
+	})
 }
 
 // TestHTTPIngress_BearerKeyRotationEvictsStaleKey verifies that the ingress reports a bearer token JWKS response as
@@ -1674,6 +1689,20 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 		accessToken, err := svc.exchangeToken(ctx, bearerToken)
 		assert.NoError(err)
 		assert.Equal("access-token", accessToken)
+	})
+
+	t.Run("forged_token", func(t *testing.T) {
+		assert := testarossa.For(t)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		})
+		_, otherKey, err := ed25519.GenerateKey(rand.Reader)
+		assert.NoError(err)
+		forged, err := token.SignedString(otherKey)
+		assert.NoError(err)
+		accessToken, err := svc.exchangeToken(ctx, forged)
+		assert.NoError(err)
+		assert.Zero(accessToken)
 	})
 
 	t.Run("other_issuer", func(t *testing.T) {
@@ -3232,8 +3261,72 @@ func TestHTTPIngress_TLSPortAddedByConfigChange(t *testing.T) {
 	}
 }
 
+// TestHTTPIngress_TLSPortNeedsCertificate checks that a TLS port does not open without a certificate to serve.
+func TestHTTPIngress_TLSPortNeedsCertificate(t *testing.T) {
+	// No parallel - the certificate store reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	svc.SetPorts("22029")
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	err := svc.SetPorts("22029, 22030 tls")
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "no TLS certificate")
+	}
+	_, err = net.Dial("tcp", "127.0.0.1:22030")
+	assert.Error(err)
+}
+
+// TestHTTPIngress_MetricLabels checks that a client cannot add values of its own to the labels of the metrics.
+func TestHTTPIngress_MetricLabels(t *testing.T) {
+	// No parallel - Setting envars
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	svc.SetPorts("22034")
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	req, err := http.NewRequest("BREW", "http://127.0.0.1:22034/nosuch.example/x", nil)
+	assert.NoError(err)
+	req.Host = "app.example:1234"
+	res, err := http.DefaultClient.Do(req)
+	if assert.NoError(err) {
+		res.Body.Close()
+		assert.Equal(http.StatusNotImplemented, res.StatusCode)
+	}
+
+	res, err = controlapi.NewClient(tester).ForHost(Hostname).Metrics(t.Context(), "GET", "", nil)
+	if !assert.NoError(err) {
+		return
+	}
+	body, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	requests := ""
+	for line := range strings.SplitSeq(string(body), "\n") {
+		if strings.HasPrefix(line, "microbus_server_request_duration_seconds_count") && strings.Contains(line, `feature="ingress"`) {
+			requests += line
+		}
+	}
+	assert.Contains(requests, `method="OTHER"`)
+	assert.Contains(requests, `port="22034"`)
+	assert.NotContains(requests, "BREW")
+	assert.NotContains(requests, "1234")
+}
+
 // TestHTTPIngress_ConnectionHeader checks that the Connection and Keep-Alive headers pass through the ingress neither
-// way, so that a microservice cannot close the client's connection, over HTTP/1.1 or HTTP/2.
+// way, nor Upgrade and Proxy-Connection to the client, so that a microservice cannot close the client's connection, over HTTP/1.1 or HTTP/2.
 func TestHTTPIngress_ConnectionHeader(t *testing.T) {
 	// No parallel - the certificate store reads the working directory
 	t.Chdir(t.TempDir())
@@ -3254,6 +3347,8 @@ func TestHTTPIngress_ConnectionHeader(t *testing.T) {
 					received <- append(r.Header.Values("Connection"), r.Header.Values("Keep-Alive")...)
 					w.Header().Set("Connection", "close")
 					w.Header().Set("Keep-Alive", "timeout=5")
+					w.Header().Set("Upgrade", "h2,h2c") // As Apache sends
+					w.Header().Set("Proxy-Connection", "close")
 					w.Write([]byte("ok"))
 					return nil
 				},
@@ -3298,6 +3393,8 @@ func TestHTTPIngress_ConnectionHeader(t *testing.T) {
 					res.Close, false,
 					len(<-received), 0,
 					len(res.Header.Values("Keep-Alive")), 0,
+					len(res.Header.Values("Upgrade")), 0, // Go's client drops it over HTTP/2, but others fail the response
+					len(res.Header.Values("Proxy-Connection")), 0,
 					reused, i > 0,
 				)
 				time.Sleep(50 * time.Millisecond) // A GOAWAY would follow the response

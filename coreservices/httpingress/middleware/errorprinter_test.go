@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
 )
@@ -139,4 +140,36 @@ func TestErrorPrinter_KeepsHeaders(t *testing.T) {
 	assert.Equal("", res.Header.Get("ETag"))
 	assert.Equal("", res.Header.Get("Content-Digest"))
 	assert.NotEqual("12", res.Header.Get("Content-Length"))
+}
+
+// TestErrorPrinter_KeepsHeadersOfLastMiddleware checks that the headers set with an error at the end of the chain reach the
+// client through the middleware that hold back the response.
+func TestErrorPrinter_KeepsHeadersOfLastMiddleware(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	varyByOrigin := func(next connector.HTTPHandler) connector.HTTPHandler {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Add("Vary", "Origin")
+			return next(w, r)
+		}
+	}
+	redact := func() bool { return true }
+	for name, mw := range map[string]Middleware{
+		"Compress":          Compress(),
+		"ErrorPageRedirect": ErrorPageRedirect(http.StatusUnauthorized, "/login"),
+	} {
+		w := httpx.NewResponseRecorder()
+		r, _ := http.NewRequest("GET", "http://ingress.example/x", nil)
+		r.Header.Set("User-Agent", "Mozilla/5.0")
+		err := Group(ErrorPrinter(redact), varyByOrigin, mw)(func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Set("Retry-After", "7")
+			w.Header().Add("Vary", "Cookie")
+			return errors.New("slow down", http.StatusTooManyRequests)
+		})(w, r)
+		assert.NoError(err)
+		assert.Equal(http.StatusTooManyRequests, w.StatusCode(), name)
+		assert.Equal("7", w.Header().Get("Retry-After"), name)
+		assert.Equal([]string{"Origin", "Cookie"}, w.Header().Values("Vary"), name)
+	}
 }

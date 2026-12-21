@@ -22,7 +22,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 )
 
-// Group returns a middleware that nested middleware together and is often used in conjunction
+// Group returns a middleware that runs the nested middleware in their order, as one. It is often used in conjunction
 // with the `OnRoute` middleware to apply a group of middleware to a specific route.
 func Group(nested ...Middleware) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {

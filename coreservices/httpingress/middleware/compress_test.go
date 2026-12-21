@@ -184,6 +184,9 @@ func TestCompress_NotTransformable(t *testing.T) {
 		{"Repr-Digest", "sha-256=:AAAA:", http.StatusOK, false},
 		{"Content-Range", "bytes 0-4499/9000", http.StatusPartialContent, false},
 		{"Content-Type", "multipart/byteranges; boundary=x", http.StatusPartialContent, false},
+		{"Content-Type", "image/png", http.StatusOK, false},
+		{"Content-Type", "image/svg+xml", http.StatusOK, true},
+		{"Content-Encoding", "br", http.StatusOK, false},
 	}
 	for _, tc := range testCases {
 		handler := Compress()(func(w http.ResponseWriter, r *http.Request) (err error) {
@@ -305,4 +308,31 @@ func TestCompress_ResumedDownload(t *testing.T) {
 	assert.Equal("", res.Header.Get("Content-Encoding"))
 	b, _ := io.ReadAll(res.Body)
 	assert.Equal(text[1000:], string(b))
+}
+
+// TestCompress_DetectedContentType checks that a response without a Content-Type gets the one that net/http gives it when it
+// is not compressed.
+func TestCompress_DetectedContentType(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, tc := range []struct {
+		body        string
+		contentType string
+		compressed  bool
+	}{
+		{"<html><body>" + strings.Repeat("<p>text</p>", 200), "text/html; charset=utf-8", true},
+		{"\x89PNG\x0D\x0A\x1A\x0A" + strings.Repeat("x", 2000), "image/png", false},
+	} {
+		req, _ := http.NewRequest("GET", "/", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httpx.NewResponseRecorder()
+		err := Compress()(func(w http.ResponseWriter, r *http.Request) (err error) {
+			w.Write([]byte(tc.body))
+			return nil
+		})(rec, req)
+		assert.NoError(err)
+		assert.Equal(tc.contentType, rec.Header().Get("Content-Type"))
+		assert.Equal(tc.compressed, rec.Header().Get("Content-Encoding") == "gzip", tc.contentType)
+	}
 }

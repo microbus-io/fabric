@@ -36,8 +36,8 @@ var compressCodings = []string{"br", "gzip", "deflate"}
 /*
 Compress returns a middleware that compresses a response of 1KB or more using brotli, gzip or deflate, whichever the
 request's Accept-Encoding gives the highest quality, preferring them in that order when the qualities are equal.
-It leaves alone a response that is already encoded, is an image, video or audio, is part of a range, carries a digest of
-its content, or forbids the change with Cache-Control: no-transform.
+It leaves alone a response that is already encoded, is an image other than SVG, video or audio, is part of a range,
+carries a digest of its content, or forbids the change with Cache-Control: no-transform.
 
 A response it can compress varies by Accept-Encoding, whether or not the request accepted a coding. The strong ETag of a
 compressed response names the coding, such as "abc--br" for "abc", and the middleware after Compress sees the original
@@ -58,6 +58,7 @@ func Compress() Middleware {
 			ww := httpx.NewResponseRecorder()
 			err = next(ww, r)
 			if err != nil {
+				addHeaders(w, ww.Header())
 				return err // No trace
 			}
 			res := ww.Result()
@@ -96,7 +97,13 @@ func Compress() Middleware {
 			}
 
 			contentType := res.Header.Get("Content-Type")
-			if strings.HasPrefix(contentType, "image/") || strings.HasPrefix(contentType, "video/") || strings.HasPrefix(contentType, "audio/") {
+			if body, ok := res.Body.(*httpx.BodyReader); ok && contentType == "" {
+				// net/http detects the type too, but not of a compressed response
+				contentType = http.DetectContentType(body.Bytes())
+				res.Header.Set("Content-Type", contentType)
+			}
+			isImage := strings.HasPrefix(contentType, "image/") && !strings.HasPrefix(contentType, "image/svg+xml") // SVG is text
+			if isImage || strings.HasPrefix(contentType, "video/") || strings.HasPrefix(contentType, "audio/") {
 				// Images, videos and audio are already compressed
 				err = httpx.Copy(w, res)
 				return errors.Trace(err)
@@ -117,11 +124,7 @@ func Compress() Middleware {
 			}
 
 			// Set the headers before the status code, then compress the body
-			for k, vv := range res.Header {
-				for _, v := range vv {
-					w.Header().Add(k, v)
-				}
-			}
+			addHeaders(w, res.Header)
 			w.Header().Del("Content-Length")
 			w.Header().Set("Content-Encoding", encoding)
 			if eTag := res.Header.Get("ETag"); eTag != "" {
@@ -144,6 +147,15 @@ func Compress() Middleware {
 			_, err = io.Copy(compressor, res.Body)
 			compressor.Close()
 			return errors.Trace(err)
+		}
+	}
+}
+
+// addHeaders adds the headers to those of the response.
+func addHeaders(w http.ResponseWriter, headers http.Header) {
+	for name, values := range headers {
+		for _, value := range values {
+			w.Header().Add(name, value)
 		}
 	}
 }

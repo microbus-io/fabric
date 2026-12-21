@@ -102,7 +102,9 @@ a `415`'s `Accept-Encoding`, or a project's `Retry-After`, `WWW-Authenticate` an
 headers that describe a body (`bodyHeaders` and `digestHeaders`), which the error replaces, by an explicit list rather
 than a `Content-` prefix, which would also drop `Content-Security-Policy`. Nothing internal leaks: `InternalHeaders`,
 right after it, removes the `Microbus-` headers from the response, and a downstream microservice's error carries no
-headers across the bus. An allowlist of headers to keep would miss those of a project's own middleware.
+headers across the bus. A middleware that gives the rest of the chain a recorder of its own, as `Compress` and
+`ErrorPageRedirect` do, adds the recorder's headers to the response before it returns the error. An allowlist of headers
+to keep would miss those of a project's own middleware.
 
 ### `Compress` picks a coding by its quality
 

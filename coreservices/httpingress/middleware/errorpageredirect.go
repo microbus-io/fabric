@@ -76,6 +76,7 @@ func ErrorPageRedirect(statusCode int, errorPagePath string) Middleware {
 				return nil
 			}
 			if err != nil {
+				addHeaders(w, ww.Header())
 				return err // No trace
 			}
 			err = httpx.Copy(w, res)

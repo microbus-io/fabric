@@ -50,7 +50,7 @@ func OnRoute(applyToPath func(path string) bool, conditional Middleware) Middlew
 OnRoutePrefix returns a middleware that applies the conditional middleware only for URL paths that start with the prefix.
 As with [OnRoute], do not rely on a match for access control.
 
-	httpIngress.Middleware().Append(middleware.OnRoutePrefix("/images/", middleware.CacheControl("private")))
+	httpIngress.Middleware().Append("PrivateImages", middleware.OnRoutePrefix("/images/", middleware.CacheControl("private")))
 */
 func OnRoutePrefix(pathPrefix string, conditional Middleware) Middleware {
 	if !strings.HasPrefix(pathPrefix, "/") {

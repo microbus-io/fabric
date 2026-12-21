@@ -663,8 +663,10 @@ The chain begins `CharsetUTF8 -> ErrorPrinter -> InternalHeaders -> ClientIP -> 
   baggage, and `Authorization` setting the actor. It also strips `Connection` and `Keep-Alive` both ways, since
   they are about one connection. `net/http` closes the client's connection over a response's `Connection: close`, or
   sends a `GOAWAY` on HTTP/2, and that connection carries the client's requests to every microservice, so one of them
-  must not end it. HTTP/2 allows neither header in a response, and `net/http` removes only `Connection`. Do not strip
-  the headers that `Connection` names, which RFC 9110, section 7.6.1, asks of a proxy: the client writes that list, and with
+  must not end it. HTTP/2 allows neither header in a response, and `net/http` removes only `Connection`. Nor does it
+  allow `Upgrade` and `Proxy-Connection`, which are stripped from a response, such as the `Upgrade: h2,h2c` of Apache
+  that a microservice passes on. Go's client overlooks them, but curl, for one, fails the response. Do not strip the
+  headers that `Connection` names, which RFC 9110, section 7.6.1, asks of a proxy: the client writes that list, and with
   `Connection: X-Forwarded-For` it would have the ingress drop what a trusted proxy recorded, which leaves its IP
   unknown to `ClientIP`.
 - `ClientIP` resolves the client IP, before `BlockedPaths`, `Hosts` and CORS, so requests they refuse are attributed

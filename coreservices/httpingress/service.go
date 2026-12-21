@@ -708,7 +708,7 @@ func requestSpanName(deployment string, port string, path string) string {
 // serveHTTP forwards incoming HTTP requests to the appropriate microservice on NATS.
 // An incoming request http://localhost:8080/echo.example/echo is forwarded to
 // the microservice at https://echo.example/echo .
-// serveHTTP implements the http.Handler interface
+// serveHTTP is the innermost handler of the middleware chain.
 func (svc *Service) serveHTTP(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 

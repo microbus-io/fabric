@@ -25,7 +25,8 @@ import (
 )
 
 // InternalHeaders returns a middleware that filters internal headers from entering or exiting. It also filters the
-// Connection and Keep-Alive headers, which are about the client's connection to the ingress.
+// Connection and Keep-Alive headers, which are about the client's connection to the ingress, and Upgrade and
+// Proxy-Connection from exiting, which HTTP/2 does not allow.
 func InternalHeaders() Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
@@ -38,7 +39,7 @@ func InternalHeaders() Middleware {
 			err = next(w, r)
 			// Do not leak internal headers
 			for h := range w.Header() {
-				if isInternalHeader(h) {
+				if isInternalHeader(h) || h == "Upgrade" || h == "Proxy-Connection" {
 					w.Header().Del(h)
 				}
 			}
