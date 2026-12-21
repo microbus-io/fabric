@@ -20,9 +20,13 @@ default, at most 1000) and an offset.
 Add REST endpoints that wrap them: `POST /persons`, `GET /persons/{key}`, `PUT /persons/{key}`,
 `DELETE /persons/{key}` and `GET /persons`, returning 201, 200, 204 and 404 as appropriate.
 
+Creating or storing a person with the email of another person returns a 409 error, on every supported database.
+
 ## Demo web page
 
 Add a web endpoint `Demo` at `/demo` that serves a REST API explorer from `resources/demo.html`. On POST it reads
 the form values `method`, `path` and `body`, makes the request to `https://yellowpages.example/{path}` with that
-method (sending the body as JSON for POST and PUT), and renders the response status and body under the form. The
-page lists example links for each REST call, prefilled through the `method`, `path` and `body` query arguments.
+method (sending the body as JSON for POST and PUT), and renders the response status and body under the form. A
+missing path is a 400. If the request fails, the page shows the error in full in LOCAL and TESTING, and elsewhere only
+the message of a 4xx or the status text of a 5xx. The page lists example links for each REST call, prefilled through
+the `method`, `path` and `body` query arguments.

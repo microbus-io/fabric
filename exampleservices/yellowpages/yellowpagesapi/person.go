@@ -28,8 +28,8 @@ type Person struct {
 	Key       int       `json:"key,omitzero" jsonschema_description:"Key is the person's key, assigned on creation"`
 	FirstName string    `json:"firstName,omitzero" dv8:"trim,notzero,len<=64"`
 	LastName  string    `json:"lastName,omitzero" dv8:"trim,notzero,len<=64"`
-	Email     string    `json:"email,omitzero" dv8:"trim,notzero,len<=256"`
-	Birthday  time.Time `json:"birthday,omitzero"`
+	Email     string    `json:"email,omitzero" dv8:"trim,notzero,len<=256" jsonschema_description:"Email is unique to the person"`
+	Birthday  time.Time `json:"birthday,omitzero" jsonschema_description:"Birthday must be in the past"`
 	CreatedAt time.Time `json:"createdAt,omitzero" jsonschema_description:"CreatedAt is set by the database"`
 	UpdatedAt time.Time `json:"updatedAt,omitzero" jsonschema_description:"UpdatedAt is set by the database"`
 }

@@ -17,10 +17,14 @@ limitations under the License.
 package yellowpages
 
 import (
+	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -28,6 +32,8 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/configurator"
+	"github.com/microbus-io/fabric/service"
 	"github.com/microbus-io/testarossa"
 
 	"github.com/microbus-io/fabric/exampleservices/yellowpages/yellowpagesapi"
@@ -57,6 +63,19 @@ func startApp(t *testing.T) yellowpagesapi.Client {
 	)
 	app.RunInTest(t)
 	return yellowpagesapi.NewClient(tester)
+}
+
+// submitDemo submits the form of the demo page and returns the page that shows the outcome.
+func submitDemo(t *testing.T, client yellowpagesapi.Client, method string, path string, body string) string {
+	assert := testarossa.For(t)
+	form := url.Values{"method": {method}, "path": {path}, "body": {body}}
+	res, err := client.Demo(t.Context(), "POST", "?"+form.Encode(), nil)
+	if !assert.NoError(err) {
+		return ""
+	}
+	page, err := io.ReadAll(res.Body)
+	assert.NoError(err)
+	return string(page)
 }
 
 func TestYellowPages_Create(t *testing.T) { // MARKER: Create
@@ -101,26 +120,56 @@ func TestYellowPages_Create(t *testing.T) { // MARKER: Create
 	t.Run("invalid_person", func(t *testing.T) {
 		assert := testarossa.For(t)
 		person := newPerson()
-		person.FirstName = ""
-		_, err := client.Create(ctx, person)
-		assert.Expect(errorStatus(err), http.StatusBadRequest)
-
-		person = newPerson()
 		person.Birthday = time.Now().Add(24 * time.Hour)
-		_, err = client.Create(ctx, person)
+		_, err := client.Create(ctx, person)
 		assert.Expect(errorStatus(err), http.StatusBadRequest)
 
 		_, err = client.Create(ctx, nil)
 		assert.Expect(errorStatus(err), http.StatusBadRequest)
 	})
 
+	t.Run("text_fields", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			field  func(person *yellowpagesapi.Person) *string
+			maxLen int
+		}{
+			{"first_name", func(person *yellowpagesapi.Person) *string { return &person.FirstName }, 64},
+			{"last_name", func(person *yellowpagesapi.Person) *string { return &person.LastName }, 64},
+			{"email", func(person *yellowpagesapi.Person) *string { return &person.Email }, 256},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				assert := testarossa.For(t)
+
+				person := newPerson()
+				longest := strings.Repeat("x", tc.maxLen)
+				*tc.field(person) = " " + longest + " "
+				key, err := client.Create(ctx, person)
+				if assert.NoError(err) {
+					loaded, _, err := client.Load(ctx, key)
+					if assert.NoError(err) {
+						assert.Equal(longest, *tc.field(loaded))
+					}
+				}
+
+				for _, invalid := range []string{"", " ", longest + "x"} {
+					person := newPerson()
+					*tc.field(person) = invalid
+					_, err := client.Create(ctx, person)
+					assert.Expect(errorStatus(err), http.StatusBadRequest)
+				}
+			})
+		}
+	})
+
 	t.Run("duplicate_email", func(t *testing.T) {
 		assert := testarossa.For(t)
 		person := newPerson()
-		_, err := client.Create(ctx, person)
+		key, err := client.Create(ctx, person)
 		assert.NoError(err)
+		person.Key = key // Ignored on creation
 		_, err = client.Create(ctx, person)
-		assert.Error(err)
+		assert.Expect(errorStatus(err), http.StatusConflict)
 	})
 }
 
@@ -147,23 +196,49 @@ func TestYellowPages_Store(t *testing.T) { // MARKER: Store
 
 	t.Run("store_existing", func(t *testing.T) {
 		assert := testarossa.For(t)
-		person := newPerson()
-		key, err := client.Create(ctx, person)
+		key, err := client.Create(ctx, newPerson())
 		if !assert.NoError(err) {
 			return
 		}
+		created, _, err := client.Load(ctx, key)
+		assert.NoError(err)
+		otherKey, err := client.Create(ctx, newPerson())
+		assert.NoError(err)
+		other, _, err := client.Load(ctx, otherKey)
+		assert.NoError(err)
+
+		time.Sleep(5 * time.Millisecond) // Times are stored in whole milliseconds
+		person := newPerson()
 		person.Key = key
 		person.FirstName = "Hermione"
+		person.LastName = "Granger"
+		person.Birthday = time.Date(1979, 9, 19, 0, 0, 0, 0, time.UTC)
 		stored, err := client.Store(ctx, person)
 		if assert.NoError(err) && assert.True(stored) {
 			loaded, _, err := client.Load(ctx, key)
 			if assert.NoError(err) {
-				assert.Expect(loaded.FirstName, "Hermione")
+				assert.Expect(
+					loaded.FirstName, person.FirstName,
+					loaded.LastName, person.LastName,
+					loaded.Email, person.Email,
+				)
+				assert.True(loaded.Birthday.Equal(person.Birthday))
+				assert.True(loaded.CreatedAt.Equal(created.CreatedAt))
+				assert.True(loaded.UpdatedAt.After(created.UpdatedAt))
 			}
+			loaded, _, err = client.Load(ctx, otherKey)
+			assert.Expect(loaded, other, err, nil)
 		}
 		// Storing the same values again still finds the person
 		stored, err = client.Store(ctx, person)
 		assert.Expect(stored, true, err, nil)
+	})
+
+	t.Run("nil_person", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.Store(ctx, nil)
+		assert.Expect(errorStatus(err), http.StatusBadRequest)
 	})
 
 	t.Run("store_missing", func(t *testing.T) {
@@ -172,6 +247,21 @@ func TestYellowPages_Store(t *testing.T) { // MARKER: Store
 		person.Key = 999999
 		stored, err := client.Store(ctx, person)
 		assert.Expect(stored, false, err, nil)
+	})
+
+	t.Run("duplicate_email", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		other := newPerson()
+		_, err := client.Create(ctx, other)
+		assert.NoError(err)
+		person := newPerson()
+		person.Key, err = client.Create(ctx, person)
+		assert.NoError(err)
+
+		person.Email = other.Email
+		_, err = client.Store(ctx, person)
+		assert.Expect(errorStatus(err), http.StatusConflict)
 	})
 }
 
@@ -186,12 +276,18 @@ func TestYellowPages_Delete(t *testing.T) { // MARKER: Delete
 		if !assert.NoError(err) {
 			return
 		}
+		otherKey, err := client.Create(ctx, newPerson())
+		if !assert.NoError(err) {
+			return
+		}
 		deleted, err := client.Delete(ctx, key)
 		assert.Expect(deleted, true, err, nil)
 		deleted, err = client.Delete(ctx, key)
 		assert.Expect(deleted, false, err, nil)
 		_, found, err := client.Load(ctx, key)
 		assert.Expect(found, false, err, nil)
+		_, found, err = client.Load(ctx, otherKey)
+		assert.Expect(found, true, err, nil)
 	})
 }
 
@@ -241,10 +337,26 @@ func TestYellowPages_List(t *testing.T) { // MARKER: List
 		}
 	})
 
-	t.Run("limit_too_large", func(t *testing.T) {
+	t.Run("invalid_page", func(t *testing.T) {
 		assert := testarossa.For(t)
-		_, err := client.List(ctx, yellowpagesapi.Query{Limit: 1001})
-		assert.Expect(errorStatus(err), http.StatusBadRequest)
+
+		for _, query := range []yellowpagesapi.Query{{Limit: 1001}, {Limit: -1}, {Offset: -1}} {
+			_, err := client.List(ctx, query)
+			assert.Expect(errorStatus(err), http.StatusBadRequest)
+		}
+	})
+
+	t.Run("default_limit", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for range 101 - len(keys) {
+			_, err := client.Create(ctx, newPerson())
+			if !assert.NoError(err) {
+				return
+			}
+		}
+		persons, err := client.List(ctx, yellowpagesapi.Query{})
+		assert.Expect(len(persons), 100, err, nil)
 	})
 }
 
@@ -260,6 +372,16 @@ func TestYellowPages_CreateREST(t *testing.T) { // MARKER: CreateREST
 			assert.Expect(status, http.StatusCreated)
 			assert.True(key > 0)
 		}
+	})
+
+	t.Run("duplicate_email", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		person := newPerson()
+		_, _, err := client.CreateREST(ctx, person)
+		assert.NoError(err)
+		_, _, err = client.CreateREST(ctx, person)
+		assert.Expect(errorStatus(err), http.StatusConflict)
 	})
 }
 
@@ -299,8 +421,34 @@ func TestYellowPages_StoreREST(t *testing.T) { // MARKER: StoreREST
 		person.LastName = "Granger"
 		status, err := client.StoreREST(ctx, key, person)
 		assert.Expect(status, http.StatusNoContent, err, nil)
+		loaded, _, err := client.Load(ctx, key)
+		if assert.NoError(err) {
+			assert.Expect(loaded.LastName, "Granger")
+		}
 		status, err = client.StoreREST(ctx, 999999, newPerson())
 		assert.Expect(status, http.StatusNotFound, err, nil)
+	})
+
+	t.Run("nil_person", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.StoreREST(ctx, 1, nil)
+		assert.Expect(errorStatus(err), http.StatusBadRequest)
+	})
+
+	t.Run("duplicate_email", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		other := newPerson()
+		_, err := client.Create(ctx, other)
+		assert.NoError(err)
+		person := newPerson()
+		key, err := client.Create(ctx, person)
+		assert.NoError(err)
+
+		person.Email = other.Email
+		_, err = client.StoreREST(ctx, key, person)
+		assert.Expect(errorStatus(err), http.StatusConflict)
 	})
 }
 
@@ -373,6 +521,10 @@ func TestYellowPages_ListREST(t *testing.T) { // MARKER: ListREST
 		assert := testarossa.For(t)
 		persons, status, err := client.ListREST(ctx, yellowpagesapi.Query{Email: "nobody@hogwarts.edu"})
 		assert.Expect(len(persons), 0, status, http.StatusOK, err, nil)
+
+		// The client reads null as an empty list too, so look at the response itself
+		page := submitDemo(t, client, "GET", "/persons?q.email=nobody@hogwarts.edu", "")
+		assert.Contains(page, "<pre>[]")
 	})
 }
 
@@ -406,6 +558,92 @@ func TestYellowPages_Demo(t *testing.T) { // MARKER: Demo
 				assert.Contains(string(body), "201")
 			}
 		}
+	})
+
+	t.Run("submits_body_of_put", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		key, err := client.Create(ctx, newPerson())
+		if !assert.NoError(err) {
+			return
+		}
+		body := `{"firstName":"Ginny","lastName":"Weasley","email":"ginny@hogwarts.edu"}`
+		page := submitDemo(t, client, "PUT", fmt.Sprintf("/persons/%d", key), body)
+		assert.Contains(page, ">204<")
+		loaded, _, err := client.Load(ctx, key)
+		if assert.NoError(err) {
+			assert.Expect(loaded.FirstName, "Ginny")
+		}
+	})
+
+	t.Run("path_required", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		form := url.Values{"method": {"GET"}, "path": {""}}
+		_, err := client.Demo(ctx, "POST", "?"+form.Encode(), nil)
+		if assert.Expect(errorStatus(err), http.StatusBadRequest) {
+			assert.Contains(err.Error(), "path")
+		}
+	})
+}
+
+// TestYellowPages_DemoErrors checks how much of an error the demo page shows in each deployment.
+func TestYellowPages_DemoErrors(t *testing.T) { // MARKER: Demo
+	t.Parallel()
+	ctx := t.Context()
+
+	for _, deployment := range []string{connector.LOCAL, connector.LAB} {
+		t.Run(deployment, func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			// The app is not run with RunInTest, which sets the deployment to TESTING
+			dataSourceName := "file:" + filepath.Join(t.TempDir(), "test.sqlite")
+			configuratorMock := configurator.NewMock()
+			configuratorMock.MockValues(func(ctx context.Context, names []string) (values map[string]string, err error) {
+				return map[string]string{yellowpagesapi.SQLDataSourceName.Name: dataSourceName}, nil
+			})
+			svc := NewService()
+			tester := connector.New("tester.client")
+			app := application.New()
+			app.Add(configuratorMock)
+			app.Add(svc, tester)
+			plane := rand.Text()
+			for _, s := range []service.Service{configuratorMock, svc, tester} {
+				s.SetPlane(plane)
+				s.SetDeployment(deployment)
+			}
+			configuratorMock.SetDeployment(connector.TESTING) // A mock does not start in LAB
+			if !assert.NoError(app.Startup(ctx)) {
+				return
+			}
+			defer app.Shutdown(ctx)
+			client := yellowpagesapi.NewClient(tester)
+			details := deployment == connector.LOCAL
+
+			// A 4xx always tells what is wrong with the request
+			page := submitDemo(t, client, "POST", "/persons", `{"firstName":"Ron","email":"ron@hogwarts.edu"}`)
+			assert.Contains(page, ">400<")
+			assert.Contains(page, "LastName")
+			assert.Equal(details, strings.Contains(page, ".go:"))
+
+			_, err := svc.db.ExecContext(ctx, "DROP TABLE persons")
+			assert.NoError(err)
+			page = submitDemo(t, client, "GET", "/persons", "")
+			assert.Contains(page, ">500<")
+			assert.Equal(details, strings.Contains(page, "no such table"))
+			assert.Equal(details, strings.Contains(page, ".go:"))
+			assert.Equal(!details, strings.Contains(page, "Internal Server Error"))
+		})
+	}
+
+	t.Run(connector.PROD, func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// Not started, since a microservice refuses to start in PROD over NATS without TLS
+		svc := NewService()
+		svc.SetDeployment(connector.PROD)
+		assert.Equal("last name is required", svc.errorDetails(errors.New("last name is required", http.StatusBadRequest)))
+		assert.Equal("Internal Server Error", svc.errorDetails(errors.New("no such table")))
 	})
 }
 

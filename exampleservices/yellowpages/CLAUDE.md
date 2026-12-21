@@ -27,6 +27,15 @@ status (201 on create, 204 on store and delete, 404 when missing), so the SQL li
 matched, so storing unchanged values within the same millisecond as the last update counts zero rows. `Store`
 then checks whether the person exists before reporting that it was not found.
 
+**A taken email is found after the write fails.** Each driver reports a duplicate key in its own way, and sequel has no
+function that recognizes them all. When an `INSERT` or an `UPDATE` fails, `writeError` looks for another person with the
+email and returns a 409 if there is one, or the driver's error otherwise. Looking before the write instead would cost
+every write a query and leave a race that only the unique index closes.
+
+**The demo page redacts errors as the ingress does.** `Demo` shows the outcome of its request in a page of status 200,
+which the ingress does not redact. In LAB and PROD the page shows only the message of a 4xx or the status text of a 5xx,
+so a 4xx error must not wrap a driver's error, whose text it would show.
+
 **The endpoints are open.** They sit on `:443` with no `requiredClaims`, so that the tour can drive them from a
 browser. An application would gate them with `requiredClaims`, or move the ones meant only for other
 microservices to `:444`.

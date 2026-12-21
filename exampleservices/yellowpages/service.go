@@ -120,6 +120,17 @@ func scanPerson(scan func(dest ...any) error) (*yellowpagesapi.Person, error) {
 	return &p, nil
 }
 
+// writeError returns the error to report when writing the person with the given key, or 0 for a new one, failed with
+// the cause: a 409 if another person has the email, or else the cause.
+func (svc *Service) writeError(ctx context.Context, cause error, email string, key int) error {
+	var count int
+	err := svc.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM persons WHERE email=? AND id<>?", email, key).Scan(&count)
+	if err == nil && count > 0 {
+		return errors.New("another person has this email", http.StatusConflict)
+	}
+	return errors.Trace(cause)
+}
+
 /*
 Create creates a new person, returning its key.
 */
@@ -133,7 +144,7 @@ func (svc *Service) Create(ctx context.Context, person *yellowpagesapi.Person) (
 		person.FirstName, person.LastName, person.Email, sequel.Nullify(person.Birthday.UTC()),
 	)
 	if err != nil {
-		return 0, errors.Trace(err)
+		return 0, errors.Trace(svc.writeError(ctx, err, person.Email, 0))
 	}
 	return int(id), nil
 }
@@ -165,7 +176,7 @@ func (svc *Service) Store(ctx context.Context, person *yellowpagesapi.Person) (s
 		person.FirstName, person.LastName, person.Email, sequel.Nullify(person.Birthday.UTC()), person.Key,
 	)
 	if err != nil {
-		return false, errors.Trace(err)
+		return false, errors.Trace(svc.writeError(ctx, err, person.Email, person.Key))
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -313,6 +324,19 @@ func (svc *Service) ListREST(ctx context.Context, q yellowpagesapi.Query) (httpR
 	return persons, http.StatusOK, nil
 }
 
+// errorDetails returns what the demo page shows of an error. In LAB and PROD that is only the message of a 4xx, or the
+// text of any other status.
+func (svc *Service) errorDetails(err error) string {
+	if svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING {
+		return fmt.Sprintf("%+v", err)
+	}
+	statusCode := errors.StatusCode(err)
+	if statusCode >= 400 && statusCode < 500 {
+		return err.Error()
+	}
+	return http.StatusText(statusCode)
+}
+
 /*
 Demo serves a web page for trying out the REST API.
 */
@@ -334,8 +358,10 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		Body:   r.FormValue("body"),
 	}
 	if r.Method == "POST" {
-		method := r.FormValue("method")
-		target, err := url.Parse(r.FormValue("path"))
+		if data.Path == "" {
+			return errors.New("path is required", http.StatusBadRequest)
+		}
+		target, err := url.Parse(data.Path)
 		if err != nil {
 			return errors.Trace(err, http.StatusBadRequest)
 		}
@@ -343,13 +369,13 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		u.RawQuery = target.RawQuery
 		var body []byte
 		contentType := ""
-		if method == "POST" || method == "PUT" {
-			body = []byte(r.FormValue("body"))
+		if data.Method == "POST" || data.Method == "PUT" {
+			body = []byte(data.Body)
 			contentType = "application/json"
 		}
 		res, err := svc.Request(
 			ctx,
-			pub.Method(method),
+			pub.Method(data.Method),
 			pub.URL(u.String()),
 			pub.Grant(
 				yellowpagesapi.CreateREST,
@@ -362,8 +388,8 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 			pub.ContentType(contentType),
 		)
 		if err != nil {
-			data.Response = fmt.Sprintf("%+v", err)
 			data.StatusCode = errors.StatusCode(err)
+			data.Response = svc.errorDetails(err)
 		} else {
 			data.StatusCode = res.StatusCode
 			b, err := io.ReadAll(res.Body)
