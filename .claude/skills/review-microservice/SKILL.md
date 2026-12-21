@@ -92,6 +92,9 @@ A suspicion is not a finding. Verify it by tracing the full path to the wrong re
 if it does not hold. If it cannot be tested here, such as for lack of a database server, mention it in the report only. Say
 in the finding which inputs or events lead to which result.
 
+Dropping a suspicion takes as much proof as recording it. A library can hide a problem from a test, as Go's HTTP client does
+with a header that HTTP/2 forbids and other clients refuse, so look at what is really sent or stored, or try another client.
+
 #### Step 4: Framework Compliance
 
 Read `references/framework-compliance.md` and apply each of its checks to the hand-written `.go` files.
