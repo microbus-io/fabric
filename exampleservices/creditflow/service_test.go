@@ -20,6 +20,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -195,13 +197,13 @@ func TestCreditFlow_VerifyCredit(t *testing.T) { // MARKER: VerifyCredit
 		}
 	})
 
-	t.Run("bad_score", func(t *testing.T) {
+	t.Run("threshold", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		creditVerified, err := exec.VerifyCredit(ctx, 540)
-		if assert.NoError(err) {
-			assert.Expect(creditVerified, false)
-		}
+		creditVerified, err := exec.VerifyCredit(ctx, 549)
+		assert.Expect(creditVerified, false, err, nil)
+		creditVerified, err = exec.VerifyCredit(ctx, 550)
+		assert.Expect(creditVerified, true, err, nil)
 	})
 
 	t.Run("mistyped_state", func(t *testing.T) {
@@ -265,9 +267,9 @@ func TestCreditFlow_VerifyEmployment(t *testing.T) { // MARKER: VerifyEmployment
 		assert := testarossa.For(t)
 
 		employmentFailuresOut, err := exec.VerifyEmployment(ctx, "Alice", "")
-		if assert.NoError(err) {
-			assert.Expect(employmentFailuresOut, 1)
-		}
+		assert.Expect(employmentFailuresOut, 1, err, nil)
+		employmentFailuresOut, err = exec.VerifyEmployment(ctx, "", "Acme Corp")
+		assert.Expect(employmentFailuresOut, 1, err, nil)
 	})
 }
 
@@ -310,11 +312,11 @@ func TestCreditFlow_VerifySSN(t *testing.T) { // MARKER: VerifySSN
 		}
 	})
 
-	t.Run("empty_ssn", func(t *testing.T) {
+	t.Run("invalid", func(t *testing.T) {
 		assert := testarossa.For(t)
-		ssnVerified, err := exec.VerifySSN(ctx, "")
-		if assert.NoError(err) {
-			assert.Expect(ssnVerified, false)
+		for _, ssn := range []string{"", "123456789", "123-45-67890", "123-45-0000"} {
+			ssnVerified, err := exec.VerifySSN(ctx, ssn)
+			assert.Expect(ssnVerified, false, err, nil)
 		}
 	})
 }
@@ -357,6 +359,14 @@ func TestCreditFlow_VerifyAddress(t *testing.T) { // MARKER: VerifyAddress
 			assert.Expect(addressVerified, true)
 		}
 	})
+
+	t.Run("invalid", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, address := range []string{"", "1 Nowhere St"} {
+			addressVerified, err := exec.VerifyAddress(ctx, address)
+			assert.Expect(addressVerified, false, err, nil)
+		}
+	})
 }
 
 func TestCreditFlow_VerifyPhoneNumber(t *testing.T) { // MARKER: VerifyPhoneNumber
@@ -392,9 +402,17 @@ func TestCreditFlow_VerifyPhoneNumber(t *testing.T) { // MARKER: VerifyPhoneNumb
 
 	t.Run("valid", func(t *testing.T) {
 		assert := testarossa.For(t)
-		phoneVerified, err := exec.VerifyPhoneNumber(ctx, "555-123-4567")
-		if assert.NoError(err) {
-			assert.Expect(phoneVerified, true)
+		for _, phone := range []string{"555-123-4567", "(555) 123-4567"} {
+			phoneVerified, err := exec.VerifyPhoneNumber(ctx, phone)
+			assert.Expect(phoneVerified, true, err, nil)
+		}
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, phone := range []string{"", "5551234567", "555-123-45678"} {
+			phoneVerified, err := exec.VerifyPhoneNumber(ctx, phone)
+			assert.Expect(phoneVerified, false, err, nil)
 		}
 	})
 }
@@ -438,12 +456,14 @@ func TestCreditFlow_IdentityDecision(t *testing.T) { // MARKER: IdentityDecision
 		}
 	})
 
-	t.Run("ssn_failed", func(t *testing.T) {
+	t.Run("one_failed", func(t *testing.T) {
 		assert := testarossa.For(t)
 		identityVerified, err := exec.IdentityDecision(ctx, false, true, true)
-		if assert.NoError(err) {
-			assert.Expect(identityVerified, false)
-		}
+		assert.Expect(identityVerified, false, err, nil)
+		identityVerified, err = exec.IdentityDecision(ctx, true, false, true)
+		assert.Expect(identityVerified, false, err, nil)
+		identityVerified, err = exec.IdentityDecision(ctx, true, true, false)
+		assert.Expect(identityVerified, false, err, nil)
 	})
 }
 
@@ -541,9 +561,29 @@ func TestCreditFlow_ReviewCredit(t *testing.T) { // MARKER: ReviewCredit
 	t.Run("high_borderline_approved", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		creditVerifiedOut, err := exec.ReviewCredit(ctx, 580, false, 0)
-		if assert.NoError(err) {
-			assert.Expect(creditVerifiedOut, true)
+		var outFlow workflow.Flow
+		creditVerifiedOut, err := exec.WithOutputFlow(&outFlow).ReviewCredit(ctx, 580, true, 0)
+		assert.Expect(creditVerifiedOut, true, err, nil, gotoOf(outFlow), "")
+	})
+
+	t.Run("very_borderline_requests_info_twice", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for attempts, next := range []string{"RequestMoreInfo", "RequestMoreInfo", ""} {
+			var outFlow workflow.Flow
+			creditVerifiedOut, err := exec.WithOutputFlow(&outFlow).ReviewCredit(ctx, 579, true, attempts)
+			assert.Expect(creditVerifiedOut, true, err, nil, gotoOf(outFlow), next)
+		}
+	})
+
+	t.Run("not_verified_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The credit of a score of 550 or more is not verified if its check failed
+		for _, creditScore := range []int{750, 600, 560} {
+			var outFlow workflow.Flow
+			creditVerifiedOut, err := exec.WithOutputFlow(&outFlow).ReviewCredit(ctx, creditScore, false, 0)
+			assert.Expect(creditVerifiedOut, false, err, nil, gotoOf(outFlow), "")
 		}
 	})
 
@@ -610,9 +650,19 @@ func TestCreditFlow_Decision(t *testing.T) { // MARKER: Decision
 			assert.Expect(approved, false)
 		}
 	})
+
+	t.Run("employment_or_identity_fails", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		approved, err := exec.Decision(ctx, true, 1, true)
+		assert.Expect(approved, false, err, nil)
+		approved, err = exec.Decision(ctx, true, 0, false)
+		assert.Expect(approved, false, err, nil)
+	})
 }
 
 func TestCreditFlow_CreditApproval(t *testing.T) { // MARKER: CreditApproval
+	t.Parallel()
 	ctx := t.Context()
 	_ = ctx
 
@@ -715,39 +765,77 @@ func TestCreditFlow_CreditApproval(t *testing.T) { // MARKER: CreditApproval
 		assert := testarossa.For(t)
 
 		// Score 560: passes VerifyCredit, review requests more info twice via goto, then approves
-		approved, creditVerified, _, _, status, err := exec.CreditApproval(ctx, creditflowapi.Applicant{
-			ApplicantName: "Diana",
-			SSN:           "444-55-6666",
-			Address:       "321 Pine Ln",
-			Phone:         "555-444-3333",
-			Employers:     []string{"Umbrella Corp"},
-			CreditScore:   560,
-		})
+		var out creditflowapi.CreditApprovalOut
+		foremanClient := foremanapi.NewClient(tester)
+		flowKey, err := foremanClient.Create(ctx, creditflowapi.CreditApproval.URL(), creditflowapi.CreditApprovalIn{
+			Applicant: creditflowapi.Applicant{
+				ApplicantName: "Diana",
+				SSN:           "444-55-6666",
+				Address:       "321 Pine Ln",
+				Phone:         "555-444-3333",
+				Employers:     []string{"Umbrella Corp"},
+				CreditScore:   560,
+			},
+		}, nil)
+		if !assert.NoError(err) {
+			return
+		}
+		outcome, err := foremanClient.AwaitAndParse(ctx, flowKey, &out)
 		if assert.NoError(err) {
 			assert.Expect(
-				status, workflow.StatusCompleted,
-				approved, true,
-				creditVerified, true,
+				outcome.Status, workflow.StatusCompleted,
+				out.Approved, true,
+				out.CreditVerified, true,
 			)
+		}
+		steps, err := foremanClient.History(ctx, flowKey)
+		if assert.NoError(err) {
+			requests := 0
+			for _, step := range steps {
+				if step.TaskName == "RequestMoreInfo" {
+					requests++
+				}
+			}
+			assert.Equal(2, requests)
 		}
 	})
 
 	t.Run("employment_failure", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		// Good credit but one empty employer name causes employment failure
-		approved, _, _, _, status, err := exec.CreditApproval(ctx, creditflowapi.Applicant{
+		// Good credit but empty employer names cause employment failures, which add up whatever their order
+		approved, _, employmentFailures, _, status, err := exec.CreditApproval(ctx, creditflowapi.Applicant{
 			ApplicantName: "Eve",
 			SSN:           "555-66-7777",
 			Address:       "654 Maple Ct",
 			Phone:         "555-555-5555",
-			Employers:     []string{"Acme Corp", ""},
+			Employers:     []string{"", "", "Acme Corp"},
 			CreditScore:   750,
 		})
 		if assert.NoError(err) {
 			assert.Expect(
 				status, workflow.StatusCompleted,
 				approved, false,
+				employmentFailures, 2,
+			)
+		}
+	})
+
+	t.Run("no_employers_rejected", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		approved, _, employmentFailures, _, status, err := exec.CreditApproval(ctx, creditflowapi.Applicant{
+			ApplicantName: "Frank",
+			SSN:           "222-33-4444",
+			Address:       "987 Birch Rd",
+			Phone:         "555-222-3333",
+			CreditScore:   750,
+		})
+		if assert.NoError(err) {
+			assert.Expect(
+				status, workflow.StatusCompleted,
+				approved, false,
+				employmentFailures, 1,
 			)
 		}
 	})
@@ -772,6 +860,56 @@ func TestCreditFlow_CreditApproval(t *testing.T) { // MARKER: CreditApproval
 		}
 	})
 
+}
+
+// gotoOf returns the task that the flow asks to go to, or an empty string.
+func gotoOf(flow workflow.Flow) string {
+	raw := workflow.RawFlow{Flow: flow}
+	return raw.GotoRequested()
+}
+
+// creditCheckFails is the microservice with a credit check that fails.
+type creditCheckFails struct {
+	*Service
+}
+
+// VerifyCredit fails.
+func (svc *creditCheckFails) VerifyCredit(ctx context.Context, flow *workflow.Flow, creditScore int) (creditVerified bool, err error) {
+	return false, errors.New("credit bureau is unavailable")
+}
+
+func TestCreditFlow_CreditCheckFails(t *testing.T) { // MARKER: HandleCreditError
+	t.Parallel()
+	ctx := t.Context()
+
+	svc := NewService()
+	svc.Intermediate = NewIntermediate(&creditCheckFails{Service: svc})
+	tester := connector.New("tester.client")
+	exec := creditflowapi.NewExecutor(tester)
+
+	app := application.New()
+	app.Add(svc, foreman.NewService(), tester)
+	app.RunInTest(t)
+
+	// The error route goes on to the review, which does not approve credit that was not verified, whatever the score
+	for _, creditScore := range []int{750, 600, 560} {
+		assert := testarossa.For(t)
+		approved, creditVerified, _, identityVerified, status, err := exec.CreditApproval(ctx, creditflowapi.Applicant{
+			ApplicantName: "Alice",
+			SSN:           "123-45-6789",
+			Address:       "123 Main St",
+			Phone:         "555-123-4567",
+			Employers:     []string{"Acme Corp"},
+			CreditScore:   creditScore,
+		})
+		assert.Expect(
+			err, nil,
+			status, workflow.StatusCompleted,
+			approved, false,
+			creditVerified, false,
+			identityVerified, true,
+		)
+	}
 }
 
 func TestCreditFlow_Await(t *testing.T) {
@@ -874,16 +1012,66 @@ func TestCreditFlow_Demo(t *testing.T) { // MARKER: Demo
 	t.Run("post_happy_path", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		form := "name=Alice&ssn=123-45-6789&address=123+Main+St&phone=555-123-4567&employers=Acme+Corp&score=750&fault="
-		res, err := client.Demo(ctx, "POST", "", form)
+		res, err := client.Demo(ctx, "POST", "", demoForm("Acme Corp, Globex", "750"))
 		if assert.NoError(err) && assert.Expect(res.StatusCode, http.StatusOK) {
 			body, err := io.ReadAll(res.Body)
 			if assert.NoError(err) {
-				assert.Contains(body, "completed")
-				assert.Contains(body, "SubmitCreditApplication")
+				assert.HTMLMatch(body, "TD B", "^completed$")
+				assert.Contains(body, "<tr><td>Approved</td><td>true</td></tr>")
+				assert.Contains(body, "&nbsp;VerifySSN</nobr>") // A step of the subgraph is indented
+				assert.HTMLMatch(body, "PRE.mermaid", "SubmitCreditApplication")
 			}
 		}
 	})
+
+	t.Run("post_employers", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// One step for each employer that is named
+		res, err := client.Demo(ctx, "POST", "", demoForm(" Acme Corp ,, Globex,Initech", "750"))
+		if assert.NoError(err) {
+			body, err := io.ReadAll(res.Body)
+			if assert.NoError(err) {
+				assert.Equal(3, strings.Count(string(body), "<nobr>VerifyEmployment</nobr>"))
+			}
+		}
+	})
+
+	t.Run("post_invalid_score", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, score := range []string{"", "750.5", "good"} {
+			_, err := client.Demo(ctx, "POST", "", demoForm("Acme Corp", score))
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		}
+	})
+}
+
+// demoForm is the form of the demo page, filled for a good applicant with the given employers and score.
+func demoForm(employers string, score string) url.Values {
+	return url.Values{
+		"name":      {"Alice"},
+		"ssn":       {"123-45-6789"},
+		"address":   {"123 Main St"},
+		"phone":     {"555-123-4567"},
+		"employers": {employers},
+		"score":     {score},
+	}
+}
+
+func TestCreditFlow_DemoWithoutForeman(t *testing.T) { // MARKER: Demo
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), tester)
+	app.RunInTest(t)
+
+	// A failure to run the workflow is an error of the endpoint
+	_, err := creditflowapi.NewClient(tester).Demo(ctx, "POST", "", demoForm("Acme Corp", "750"))
+	assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
 }
 
 func BenchmarkCreditFlow_CreditApproval(b *testing.B) {
@@ -987,7 +1175,6 @@ func TestCreditFlow_InitIdentityVerification(t *testing.T) { // MARKER: InitIden
 	// Initialize the tester
 	tester := connector.New("tester.client")
 	exec := creditflowapi.NewExecutor(tester)
-	_ = exec
 
 	// Run the testing app
 	app := application.New()
@@ -1009,6 +1196,15 @@ func TestCreditFlow_InitIdentityVerification(t *testing.T) { // MARKER: InitIden
 			assert.NoError(err)
 		})
 	*/
+
+	t.Run("no_change", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		var outFlow workflow.Flow
+		err := exec.WithOutputFlow(&outFlow).InitIdentityVerification(ctx, "Alice", "123-45-6789", "123 Main St", "555-123-4567")
+		raw := workflow.RawFlow{Flow: outFlow}
+		assert.Expect(err, nil, raw.RawChanges().Len(), 0)
+	})
 }
 
 func TestCreditFlow_RunIdentityVerification(t *testing.T) { // MARKER: RunIdentityVerification
@@ -1022,7 +1218,6 @@ func TestCreditFlow_RunIdentityVerification(t *testing.T) { // MARKER: RunIdenti
 	// Initialize the tester
 	tester := connector.New("tester.client")
 	exec := creditflowapi.NewExecutor(tester)
-	_ = exec
 
 	// Run the testing app
 	app := application.New()
@@ -1047,6 +1242,25 @@ func TestCreditFlow_RunIdentityVerification(t *testing.T) { // MARKER: RunIdenti
 			)
 		})
 	*/
+
+	t.Run("parks_on_subgraph", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// The verified identity comes on re-entry, which TestCreditFlow_CreditApproval drives end to end
+		var outFlow workflow.Flow
+		identityVerified, err := exec.WithOutputFlow(&outFlow).RunIdentityVerification(ctx, "Alice", "123-45-6789", "123 Main St", "555-123-4567")
+		raw := workflow.RawFlow{Flow: outFlow}
+		url, input, ok := raw.SubgraphRequested()
+		assert.Expect(identityVerified, false, err, nil, ok, true, url, creditflowapi.IdentityVerification.URL())
+		var in creditflowapi.IdentityVerificationIn
+		err = input.Parse(&in)
+		assert.Expect(err, nil, in, creditflowapi.IdentityVerificationIn{
+			ApplicantName: "Alice",
+			SSN:           "123-45-6789",
+			Address:       "123 Main St",
+			Phone:         "555-123-4567",
+		})
+	})
 }
 
 func TestCreditFlow_HandleCreditError(t *testing.T) { // MARKER: HandleCreditError
@@ -1060,7 +1274,6 @@ func TestCreditFlow_HandleCreditError(t *testing.T) { // MARKER: HandleCreditErr
 	// Initialize the tester
 	tester := connector.New("tester.client")
 	exec := creditflowapi.NewExecutor(tester)
-	_ = exec
 
 	// Run the testing app
 	app := application.New()
@@ -1085,6 +1298,13 @@ func TestCreditFlow_HandleCreditError(t *testing.T) { // MARKER: HandleCreditErr
 			)
 		})
 	*/
+
+	t.Run("not_verified", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		creditVerified, err := exec.HandleCreditError(ctx, errors.Convert(errors.New("credit bureau is unavailable")))
+		assert.Expect(creditVerified, false, err, nil)
+	})
 }
 
 func TestCreditFlow_IdentityVerification(t *testing.T) { // MARKER: IdentityVerification
@@ -1098,7 +1318,6 @@ func TestCreditFlow_IdentityVerification(t *testing.T) { // MARKER: IdentityVeri
 	// Initialize the testers
 	tester := connector.New("tester.client")
 	exec := creditflowapi.NewExecutor(tester)
-	_ = exec
 
 	// Run the testing app
 	app := application.New()
@@ -1124,6 +1343,20 @@ func TestCreditFlow_IdentityVerification(t *testing.T) { // MARKER: IdentityVeri
 			)
 		})
 	*/
+
+	t.Run("verified", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		identityVerified, status, err := exec.IdentityVerification(ctx, "Alice", "123-45-6789", "123 Main St", "555-123-4567")
+		assert.Expect(err, nil, status, workflow.StatusCompleted, identityVerified, true)
+	})
+
+	t.Run("one_check_fails", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		identityVerified, status, err := exec.IdentityVerification(ctx, "Alice", "123-45-6789", "1 Nowhere St", "555-123-4567")
+		assert.Expect(err, nil, status, workflow.StatusCompleted, identityVerified, false)
+	})
 }
 
 func TestCreditFlow_MockedWorkflowMistypedState(t *testing.T) {

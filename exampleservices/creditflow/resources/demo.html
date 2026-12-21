@@ -19,7 +19,6 @@
         .history-table { width: 100%; }
         .history-table td, .history-table th { padding: 4px 8px; text-align: left; border-bottom: 1px solid #eee; }
         .history-table th { font-weight: 600; }
-        .error { color: #c62828; }
         .info { color: #666; font-size: 0.9em; margin-top: 16px; }
         .mermaid { background: white; border-radius: 8px; padding: 16px; border: 1px solid #ddd; }
     </style>
@@ -50,9 +49,6 @@
     </div>
 
     {{ if .Submitted }}
-    {{ if .Error }}
-    <div class="card error">Error: {{ .Error }}</div>
-    {{ else }}
     <h3>Result</h3>
     <div class="card">
         <table class="result-table">
@@ -85,7 +81,6 @@
     </pre>
     {{ end }}
 
-    {{ end }}
     {{ end }}
 
     <div class="info">

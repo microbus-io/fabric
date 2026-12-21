@@ -73,7 +73,7 @@ return values.
 
 - **SubmitCreditApplication** `:428/submit-credit-application` - input `applicant Applicant`; unpacks it into
   individual state fields: returns `applicantName`, `ssn`, `address`, `phone`, `employers []string`,
-  `creditScore int`.
+  `creditScore int`. If there are no employers, returns a single empty one, so that `VerifyEmployment` fails the applicant.
 
 - **VerifyCredit** `:428/verify-credit` - input `creditScore int`; returns `creditVerified bool`, which is
   `creditScore >= 550`.
@@ -110,11 +110,9 @@ return values.
 
 - **ReviewCredit** `:428/review-credit` - inputs `creditScore int`, `creditVerified bool`, `reviewAttempts int`;
   returns `creditVerifiedOut bool` (JSON `creditVerified`). Logic:
-  - Score >= 650: pass `creditVerified` through unchanged
-  - Score 580-649: approve (`return true`)
-  - Score 550-579 and `reviewAttempts < 2`: call `flow.Goto("RequestMoreInfo")`, return the current value
-  - Score 550-579 and `reviewAttempts >= 2`: approve
-  - Score < 550: return unchanged (reject)
+  - Not `creditVerified`, because the score is below 550 or `VerifyCredit` failed: reject (`return false`)
+  - Score 550-579 and `reviewAttempts < 2`: call `flow.Goto("RequestMoreInfo")`
+  - Otherwise: approve (`return true`)
 
 - **Decision** `:428/decision` - inputs `creditVerified bool`, `employmentFailures int`, `identityVerified bool`;
   returns `approved bool`, which is `creditVerified && employmentFailures == 0 && identityVerified`.
@@ -123,8 +121,8 @@ return values.
 
 - `Demo` on `ANY /demo` - an interactive HTML page backed by `resources/demo.html`. On GET with no params, pre-fills
   defaults (name "Alice", SSN "123-45-6789", address "123 Main St", phone "555-123-4567", employer "Acme Corp",
-  score 750). On POST, builds an `Applicant` from the form fields (employers comma-separated, trimmed) and calls a
-  `runWorkflow` helper that:
+  score 750). On POST, builds an `Applicant` from the form fields (employers comma-separated, trimmed; a score that is not
+  a whole number is a 400) and calls a `runWorkflow` helper that:
   1. `foremanClient.Create(ctx, creditflowapi.CreditApproval.URL(), creditflowapi.CreditApprovalIn{...}, nil)`
      creates the flow, which starts it
   2. `foremanClient.AwaitAndParse(ctx, flowKey, &out)` waits for it to stop and parses the outputs into a
@@ -132,8 +130,8 @@ return values.
   3. Fetches the history (`foremanClient.History`) and the Mermaid diagram
      (`foremanClient.HistoryMermaid(ctx, "?flowKey="+flowKey+"&format=raw")`) in parallel using `svc.Parallel`,
      ignoring failures of either
-  Renders the template with the status, the approval results, the step history, and the Mermaid diagram, or the
-  error if the run failed.
+  Renders the template with the status, the approval results, the step history, and the Mermaid diagram. If the
+  workflow cannot be run, the endpoint returns the error.
 
 A `flattenSteps` helper recursively flattens `[]foremanapi.FlowStep` into `[]demoStep` structs (with `TaskName`
 trimmed to its last path segment, `Status`, `Changes` as a JSON string, and `Indent bool`), indenting subgraph steps

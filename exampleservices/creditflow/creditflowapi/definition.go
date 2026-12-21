@@ -32,7 +32,7 @@ const Hostname = "creditflow.example"
 const Name = "CreditFlow"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 10
+const Version = 11
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `CreditFlow is an example microservice that demonstrates agentic workflow features.`
@@ -229,8 +229,8 @@ type RequestMoreInfoOut struct { // MARKER: RequestMoreInfo
 }
 
 // ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-// it requests more info up to 2 times before deciding; scores of 580+ are approved and below 550 are
-// rejected.
+// it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
+// verified, because the score is below 550 or its check failed, is rejected.
 var ReviewCredit = define.Task{ // MARKER: ReviewCredit
 	Name: "ReviewCredit",
 	Host: Hostname, Method: "POST", Route: ":428/review-credit",

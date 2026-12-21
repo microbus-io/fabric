@@ -29,7 +29,8 @@ SubmitCreditApplication -> (fan-out)
                                         RequestMoreInfo
 ```
 
-- `SubmitCreditApplication` unpacks the applicant into individual state fields
+- `SubmitCreditApplication` unpacks the applicant into individual state fields. It gives an applicant without employers one
+  without a name, which `VerifyEmployment` fails: a forEach over an empty list runs no branch, so the applicant would pass
 - `VerifyCredit` checks credit score >= 550. On error, routes to `HandleCreditError`
 - `HandleCreditError` receives the `TracedError` via `onErr`, sets `creditVerified = false`
 - `VerifyEmployment` runs once per employer via forEach; failures summed with `ReducerAdd`
@@ -39,8 +40,9 @@ SubmitCreditApplication -> (fan-out)
   that closes the fan-out; `ReviewCredit` is where `RequestMoreInfo` loops back to. The split exists because a fan-in
   needs a cohort to close and a re-entry from the loop has none, so the loop target cannot be the fan-in. llm.core's
   `ChatLoop` splits `FirstLLM`/`NextLLM` for the same reason.
-- The review passes through for good scores (650+), approves borderline (580-649), uses goto to `RequestMoreInfo`
-  for very borderline (550-579) until two attempts are made and then approves, and rejects below 550
+- The review rejects credit that was not verified, whether the score is below 550 or `VerifyCredit` failed, so that the
+  error route holds at any score. It approves scores of 580 and up, and uses goto to `RequestMoreInfo` for very borderline
+  ones (550-579) until two attempts are made and then approves
 - `Decision` ANDs all verification results
 
 ### IdentityVerification (subgraph)
@@ -54,6 +56,16 @@ InitIdentityVerification -> (fan-out)
        v
   IdentityDecision -> END
 ```
+
+## The demo page runs the workflow itself
+
+`Demo` creates the flow and waits for it, which a microservice that provides a workflow normally leaves to its callers. Here
+the page is the trigger, submitted by a person, and the flow never parks, so it ends well within the request. A page for a
+flow that can outlast its request returns the flow key and polls instead, as that of `banksupport.example` does. The page
+has no `requiredClaims`, so that the tour can open it in a browser.
+
+A failure to run the workflow is returned as an error rather than shown in the page, so that the HTTP ingress decides how
+much of it a client may see.
 
 ## Why no fault injection
 

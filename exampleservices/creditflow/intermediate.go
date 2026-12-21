@@ -188,8 +188,8 @@ state fields.`),
 		creditflowapi.ReviewCredit.Name, svc.doReviewCredit,
 		sub.At(creditflowapi.ReviewCredit.Method, creditflowapi.ReviewCredit.Route),
 		sub.Description(`ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-it requests more info up to 2 times before deciding; scores of 580+ are approved and below 550 are
-rejected.`),
+it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
+verified, because the score is below 550 or its check failed, is rejected.`),
 		sub.Task(creditflowapi.ReviewCreditIn{}, creditflowapi.ReviewCreditOut{}),
 	)
 	svc.Subscribe( // MARKER: HandleCreditError

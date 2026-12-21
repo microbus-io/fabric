@@ -19,9 +19,9 @@ package creditflowapi
 // Applicant contains the input data for a credit application.
 type Applicant struct {
 	ApplicantName string   `json:"applicantName,omitzero"`
-	SSN           string   `json:"ssn,omitzero"`
+	SSN           string   `json:"ssn,omitzero" jsonschema_description:"SSN is the Social Security number, as 123-45-6789"`
 	Address       string   `json:"address,omitzero"`
-	Phone         string   `json:"phone,omitzero"`
+	Phone         string   `json:"phone,omitzero" jsonschema_description:"Phone is the phone number, as 555-123-4567 or (555) 123-4567"`
 	Employers     []string `json:"employers,omitzero"`
 	CreditScore   int      `json:"creditScore,omitzero"`
 }

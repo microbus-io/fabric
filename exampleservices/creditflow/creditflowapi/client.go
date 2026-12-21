@@ -370,8 +370,8 @@ func (_c Executor) RequestMoreInfo(ctx context.Context, reviewAttempts int) (rev
 
 /*
 ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-it requests more info up to 2 times before deciding; scores of 580+ are approved and below 550 are
-rejected.
+it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
+verified, because the score is below 550 or its check failed, is rejected.
 */
 func (_c Executor) ReviewCredit(ctx context.Context, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) { // MARKER: ReviewCredit
 	var _out ReviewCreditOut

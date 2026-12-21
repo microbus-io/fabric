@@ -58,15 +58,6 @@ type Service struct {
 }
 
 // OnStartup is called when the microservice is started up.
-
-// outcomeStatusState extracts the Status and State from a FlowOutcome.
-func outcomeStatusState(o *workflow.FlowOutcome) (string, workflow.State) {
-	if o == nil {
-		return "", workflow.State{}
-	}
-	return o.Status, o.State
-}
-
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	return nil
 }
@@ -81,7 +72,12 @@ SubmitCreditApplication receives a credit application and unpacks the applicant 
 state fields.
 */
 func (svc *Service) SubmitCreditApplication(ctx context.Context, flow *workflow.Flow, applicant creditflowapi.Applicant) (applicantName string, ssn string, address string, phone string, employers []string, creditScore int, err error) { // MARKER: SubmitCreditApplication
-	return applicant.ApplicantName, applicant.SSN, applicant.Address, applicant.Phone, applicant.Employers, applicant.CreditScore, nil
+	employers = applicant.Employers
+	if len(employers) == 0 {
+		// A forEach over no employers would verify nothing, and so find no failure
+		employers = []string{""}
+	}
+	return applicant.ApplicantName, applicant.SSN, applicant.Address, applicant.Phone, employers, applicant.CreditScore, nil
 }
 
 /*
@@ -205,29 +201,19 @@ func (svc *Service) RequestMoreInfo(ctx context.Context, flow *workflow.Flow, re
 
 /*
 ReviewCredit performs a manual review of borderline credit scores. For very borderline scores (550-579)
-it requests more info up to 2 times before deciding; scores of 580+ are approved and below 550 are
-rejected.
+it requests more info up to 2 times before approving; scores of 580+ are approved. Credit that was not
+verified, because the score is below 550 or its check failed, is rejected.
 */
 func (svc *Service) ReviewCredit(ctx context.Context, flow *workflow.Flow, creditScore int, creditVerified bool, reviewAttempts int) (creditVerifiedOut bool, err error) { // MARKER: ReviewCredit
-	// Good scores (650+): pass through without review
-	if creditScore >= 650 {
-		return creditVerified, nil
+	// Reject credit that was not verified
+	if !creditVerified {
+		return false, nil
 	}
-	// Scores 580-649 are approved after review
-	if creditScore >= 580 {
-		return true, nil
-	}
-	// Very borderline scores (550-579): request more info up to 2 times
-	if creditScore >= 550 && reviewAttempts < 2 {
+	// Very borderline scores (550-579): request more info up to 2 times before approving
+	if creditScore < 580 && reviewAttempts < 2 {
 		flow.Goto("RequestMoreInfo")
-		return creditVerified, nil
 	}
-	// After 2 attempts with more info, approve borderline scores
-	if creditScore >= 550 {
-		return true, nil
-	}
-	// Below 550: reject
-	return creditVerified, nil
+	return true, nil
 }
 
 /*
@@ -281,17 +267,16 @@ type demoResult struct {
 }
 
 // runWorkflow creates-and-runs, awaits, and fetches the history of a credit approval workflow.
-func (svc *Service) runWorkflow(ctx context.Context, initialState creditflowapi.CreditApprovalIn) (flowKey string, result demoResult, err error) {
-	flowKey, err = foremanapi.NewClient(svc).Create(ctx, creditflowapi.CreditApproval.URL(), initialState, nil)
+func (svc *Service) runWorkflow(ctx context.Context, initialState creditflowapi.CreditApprovalIn) (result demoResult, err error) {
+	flowKey, err := foremanapi.NewClient(svc).Create(ctx, creditflowapi.CreditApproval.URL(), initialState, nil)
 	if err != nil {
-		return "", result, errors.Trace(err)
+		return result, errors.Trace(err)
 	}
 	outcome, err := foremanapi.NewClient(svc).AwaitAndParse(ctx, flowKey, &result.out)
-
-	result.status, _ = outcomeStatusState(outcome)
 	if err != nil {
-		return flowKey, result, errors.Trace(err)
+		return result, errors.Trace(err)
 	}
+	result.status = outcome.Status
 
 	// Fetch history and Mermaid diagram in parallel
 	svc.Parallel(ctx,
@@ -312,7 +297,7 @@ func (svc *Service) runWorkflow(ctx context.Context, initialState creditflowapi.
 			return nil
 		},
 	)
-	return flowKey, result, nil
+	return result, nil
 }
 
 /*
@@ -333,7 +318,6 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		Employers          string
 		Score              string
 		Submitted          bool
-		Error              string
 		Status             string
 		Approved           bool
 		CreditVerified     bool
@@ -364,7 +348,10 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		data.Submitted = true
 
 		// Build the applicant from form fields
-		score, _ := strconv.Atoi(data.Score)
+		score, err := strconv.Atoi(data.Score)
+		if err != nil {
+			return errors.New("the credit score must be a whole number", http.StatusBadRequest)
+		}
 		var employers []string
 		for _, e := range strings.Split(data.Employers, ",") {
 			e = strings.TrimSpace(e)
@@ -385,18 +372,17 @@ func (svc *Service) Demo(w http.ResponseWriter, r *http.Request) (err error) { /
 		initialState := creditflowapi.CreditApprovalIn{
 			Applicant: applicant,
 		}
-		_, result, runErr := svc.runWorkflow(ctx, initialState)
-		if runErr != nil {
-			data.Error = fmt.Sprintf("%+v", runErr)
-		} else {
-			data.Status = result.status
-			data.Approved = result.out.Approved
-			data.CreditVerified = result.out.CreditVerified
-			data.IdentityVerified = result.out.IdentityVerified
-			data.EmploymentFailures = result.out.EmploymentFailures
-			data.Steps = result.steps
-			data.MermaidDiagram = result.mermaid
+		result, err := svc.runWorkflow(ctx, initialState)
+		if err != nil {
+			return errors.Trace(err)
 		}
+		data.Status = result.status
+		data.Approved = result.out.Approved
+		data.CreditVerified = result.out.CreditVerified
+		data.IdentityVerified = result.out.IdentityVerified
+		data.EmploymentFailures = result.out.EmploymentFailures
+		data.Steps = result.steps
+		data.MermaidDiagram = result.mermaid
 	}
 
 	w.Header().Set("Content-Type", "text/html")
