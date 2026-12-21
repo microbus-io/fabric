@@ -9,17 +9,16 @@ them too.
 | For | Public findings | Private findings |
 | In git | Committed, and shared with the team | Ignored, and seen only on this machine |
 | Copy to use | The one in the current worktree | The one in the main checkout, also from a worktree |
-| A fixed finding | Remove its entry in the change that fixes it | Mark its entry, and remove it once the fix is on the default branch |
+| Once fixed | Remove the entry in the change that fixes it | Set its status to fixed, and remove it once the fix is on the default branch |
 | References in commit messages | Allowed | Not allowed |
 
 A finding is private if it is about security, a weakness that was accepted included, or if the user wants it kept private.
-All others are public, unless the project's `CLAUDE.md` says to keep all findings local. A committed file is no place for a
-private finding even in a private repository, which can be opened to others later along with its history.
+All others are public. A committed file is no place for a private finding even in a private repository, which can be opened
+to others later along with its history.
 
-A finding that was rejected, and that the next review is likely to raise again, goes in the `CLAUDE.md` of the microservice
-as a standing constraint with its reason. `CLAUDE.md` is committed, so neither a private finding nor the reason for
-rejecting it may go there: keep its entry in `TODO.local.md` as a P4, with the reason in its "Open because". One that is
-local only because the project keeps all its findings local is not private in this sense.
+If the project's `CLAUDE.md` says to keep all findings local, they all go in `TODO.local.md`. Tag those that are private
+at the end of their title there, such as `## KXQDM [P2] The demo page shows stack traces [private]`, since the file does not
+tell them apart.
 
 ## Which Directory
 
@@ -31,6 +30,99 @@ all, up to the root of the project, and names those that it is about. This is a 
   of each directory above it.
 - **The findings of the project** are the entries of all the files that `find . -name 'TODO*.md' -not -path './.claude/*'`
   lists, run in the current worktree for `TODO.md` and in the main checkout for `TODO.local.md`.
+
+## Entries
+
+```markdown
+# TODO: order.example
+
+## KXQDM [P2] A timed-out Checkout discards the key of its order
+
+The order stays open, but the caller has no key to cancel it, so a retry opens a second order. Verified with a test that
+times out after the order is created.
+
+*Found 2026-01-15 at e6b068cf, `service.go:274` in `Checkout`.*
+
+### Status: Needs a decision
+
+Returning the key along with the error changes the signature of `Checkout`, which two microservices call.
+
+### Next step: Take the key from the caller
+
+The caller generates the key and passes it in, so it has the key whatever happens, and a retry finds the first order.
+
+## GMRSA [P2] Orders are sometimes listed twice
+
+Two of 50 runs of `TestOrder_List` returned the same order on two pages. It was not seen outside the test.
+
+*Found 2026-01-15 at e6b068cf, `service.go:190` in `List`.*
+
+### Status: Open
+
+### Next step: Find out if orders created between two pages shift the list
+
+`List` pages by offset, so an order that is created between two calls would move the rest. Run the test with the creation
+and the listing in turn, rather than at once, to tell.
+
+## PWTHB [P3] Nits in the godoc and the tests
+
+- `service.go:31` in `Load`: the godoc says that it fails when there is no order, but it returns false.
+- `service_test.go:112` in `TestOrder_List`: no test lists the orders of a customer who has none.
+
+*Found 2026-01-15 at e6b068cf.*
+
+### Status: Open
+```
+
+The headings make the outline that a person sees in an editor, so write them to be understood without the text below them.
+
+- **Title** - `## <ID> [<priority>] <title>`, where the title states the problem in a few words.
+- **ID** - five random letters, by which people and agents refer to the entry. A running number would be taken twice by
+  two branches. Do not make the letters up, but generate them, and again if either kind of file already has an entry by
+  that ID: `LC_ALL=C tr -dc 'A-Z' < /dev/urandom | head -c 5`
+- **Description** - what happens, and when, in a few sentences. Say what was verified, such as by a test, and what was not.
+- **Found** - the last line of the description, in italics: the date, the short hash of `HEAD`, and each location, which is
+  the file and line as of that commit, and the function, which still finds the code if a squash or a rebase drops the
+  commit. For code that is not committed yet, say so, and leave out the line.
+- **`### Status`** - one of the statuses below, with the reason under it if it needs one.
+- **`### Next step: <short title>`** - what to do about it: how to fix it, or what to find out first if the problem was seen
+  but its cause or the right fix is not known. If there are alternatives, name them and recommend one. Leave it out if it is
+  obvious from the description.
+
+| Status | Meaning | Reason to give |
+| --- | --- | --- |
+| `Open` | Ready to be worked on. A new entry has this status unless another applies | |
+| `Needs a decision` | It waits for a person, such as because the fix changes a contract | What there is to decide |
+| `Blocked` | It waits for something else, such as a release of a dependency | What it waits for |
+| `Fixed on <branch>` | Only in `TODO.local.md`. Fixed, but not on the default branch yet, committed or not | |
+| `Won't fix` | Only in `TODO.local.md`. A private finding that was rejected | Why it was rejected |
+
+| Priority | Meaning |
+| --- | --- |
+| P0 | Must be fixed before the next release |
+| P1 | Important, to be fixed soon |
+| P2 | Worth fixing, with no deadline |
+| P3 | Minor, or has an easy workaround |
+| P4 | Parked, kept for the record |
+
+The nits of a review can be filed together as one entry with a list. Do not look for an earlier entry of nits to add them
+to. A nit is trivial to fix: one that needs a decision gets an entry of its own.
+
+## Working With Entries
+
+- If a file has a format of its own, follow it.
+- Do not change the priority of an existing entry. If the facts changed, suggest another in the report.
+- Before working on an entry, check that it still holds: `git diff <hash> -- <dir>` shows what changed since it was found.
+  Handle one that no longer holds, whatever the reason, as one that was fixed.
+- When the user makes the decision that an entry waits for, write the decision in the entry and set its status to `Open`,
+  unless you fix it right away.
+- If a change fixes only part of an entry, cut the entry down to what is left, under the same ID. In `TODO.local.md`, move
+  the part that was fixed to a new entry with the status `Fixed on <branch>`, so that it is not lost if the fix is.
+- Remove the entry of a finding that was rejected. If the next review is likely to raise it again, add it to the `CLAUDE.md`
+  of the microservice as a standing constraint with its reason. `CLAUDE.md` is committed, so neither a private finding nor
+  the reason for rejecting it may go there: keep its entry, with the status `Won't fix`.
+- Delete a file that has no entries left.
+- Do not refer to an entry in a code comment, since the entry will be removed.
 
 ## Working With `TODO.local.md`
 
@@ -48,65 +140,17 @@ git worktree list --porcelain | head -1 | cut -d' ' -f2-
   finding to the user, and suggest adding `*.local.*` to `.gitignore`.
 - If the main checkout does not have the directory, such as that of a microservice that is new on a branch, use the nearest
   one above it that it has, and name the microservice in the entry.
-- Add the branch to the "Found" line of a finding about code that is not on the default branch. Until that code is merged,
-  judge the entry only by the code of its branch, and not by its absence from another. If the branch was dropped without a
-  merge, remove the entry.
+- If a finding is about code that differs from the default branch, which `git diff <default branch> -- <file>` shows, add
+  the branch to its "Found" line. Until that code is merged, judge the entry only by the code of its branch, and not by its
+  absence from another. If the branch was dropped without a merge, remove the entry.
 
-Since the branches share the file, a fix on one of them does not close the entry for the others. Mark it with a line
-`**Fixed:** on <branch>, not merged yet`, or `not committed yet` if the branch is the default one. A mark can be out of
-date, so when you come across one, look for the fix in the code itself:
+Since the branches share the file, a fix on one of them does not close the entry for the others, and it can be discarded
+later. When you come across an entry with the status `Fixed on <branch>`, look for the fix in the code itself:
 
 | Where the fix is | What to do |
 | --- | --- |
 | Committed on the default branch | Remove the entry |
-| Only on the branch of the mark, or uncommitted in the checkout of that branch | Leave the entry alone |
-| In neither, such as because it was discarded or reverted | Remove the mark, since the finding is open again |
+| Only on the branch of the status, or uncommitted in the checkout of that branch | Leave the entry alone |
+| In neither, such as because it was discarded or reverted | Set the status back to `Open` |
 
 Do not rely on the list of merged branches, from which a squash merge is missing.
-
-If the fix covers only part of an entry, mark it `**Fixed in part:** on <branch>, not merged yet`, followed by what was
-fixed, and keep the rest of the entry as it was. Cut the entry down to what is left once that fix is on the default branch.
-
-## Entries
-
-```markdown
-# TODO: order.example
-
-## KXQDM [P2] A timed-out Checkout discards the key of its order
-
-Found 2026-01-15 at e6b068cf, `service.go:274` in `Checkout`.
-
-The order stays open, but the caller has no key to cancel it, so a retry opens a second order.
-
-**Open because:** returning the key changes the signature of `Checkout`.
-```
-
-- **ID** - five random letters, by which people and agents refer to the entry. A running number would be taken twice by
-  two branches. Do not make the letters up, but generate them, and again if either kind of file already has an entry by that ID:
-  `LC_ALL=C tr -dc 'A-Z' < /dev/urandom | head -c 5`
-- **Priority** - when to deal with it, which weighs its harm, its likelihood and the effort of fixing it.
-- **Found** - the date, the short hash of `HEAD`, the file and line as of that commit, and the function, which still finds
-  the code if a squash or a rebase drops the commit. For code that is not committed yet, say so, and leave out the line.
-- **Description** - what happens, and when, in a few sentences. Say what was verified, such as by a test, and what was not.
-- **Open because** - why it was not fixed when it was last considered, such as a decision it waits for.
-
-| Priority | Meaning |
-| --- | --- |
-| P0 | Must be fixed before the next release |
-| P1 | Important, to be fixed soon |
-| P2 | Worth fixing, with no deadline |
-| P3 | Minor, or has an easy workaround |
-| P4 | Parked, kept for the record |
-
-Keep the nits of a microservice together in one P3 entry titled `Nits`, as a list with the location of each. Add to that
-entry rather than open another.
-
-## Rules
-
-- If a file has a format of its own, follow it.
-- Do not change the priority of an existing entry. If the facts changed, suggest another in the report.
-- Before working on an entry, check that it still holds: `git diff <hash> -- <dir>` shows what changed since it was found.
-- Handle an entry that no longer holds, whatever the reason, as one that was fixed.
-- If a change fixes only part of an entry of `TODO.md`, cut the entry down to what is left.
-- Delete a file that has no entries left.
-- Do not refer to an entry in a code comment, since the entry will be removed.

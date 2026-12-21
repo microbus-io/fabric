@@ -35,7 +35,7 @@ Run `go run github.com/microbus-io/fabric/cmd/genservice .` from the microservic
 
 The `manifest.yaml` `general` block (`name`, `hostname`, `description`, `package`) is derived from the `definition.go` consts and the module path; `modifiedAt` is bumped to the current UTC time only when other content actually changed. Review the diff.
 
-NATS ACL files are NOT generated at housekeeping time - they're derived from source by `cmd/gencreds` at deploy. Do not sign them from this skill, which only checks them in Step 8; it consumes operator-sensitive material (the account NKey) and runs in the CD pipeline.
+NATS ACL files are NOT generated at housekeeping time - they're derived from source by `cmd/gencreds` at deploy. Do not sign them from this skill, which only checks them in Step 9; it consumes operator-sensitive material (the account NKey) and runs in the CD pipeline.
 
 #### Step 3: Vet Compilation
 
@@ -51,7 +51,7 @@ Update the microservice's local `CLAUDE.md` file to reflect the changes. If the 
 
 Skip this step if the skill just followed already updated the open findings.
 
-Look for the open findings of the microservice in `TODO.md` and `TODO.local.md`, in its directory and in those above it. `TODO.local.md` is not committed, and its only copy is in the main checkout, the first directory that `git worktree list` shows. If the change fixed a finding, verify it against the code, and resolve its entry as `.claude/rules/todo.txt` describes. If the change fixed only part of it, as can happen with a shared entry, record that as the rules describe, and leave the entry open. Do not work on the other entries.
+Look for the open findings of the microservice in `TODO.md` and `TODO.local.md`, in its directory and in those above it. `TODO.local.md` is not committed, and its only copy is in the main checkout, the first directory that `git worktree list` shows. If the change fixed a finding, or part of one, verify it against the code, and update its entry as `.claude/rules/todo.txt` describes. Do not work on the other entries.
 
 #### Step 6: Log the Prompts
 

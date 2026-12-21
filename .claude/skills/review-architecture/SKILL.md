@@ -157,7 +157,7 @@ entry already covers. Skip this step if the user asked not to record the finding
 
 Compile the findings into a report. For each category (Steps 2 to 9) list its findings, the highest priority first, each
 with its ID if it was recorded, its priority, the microservices involved, its location and a recommendation. Include the
-findings that were already known, marked as such. Omit categories where no issues were found, but mention them in
+findings that were already known, marked as such, with their status if it is not `Open`. Omit categories where no issues were found, but mention them in
 the summary as areas that passed review.
 
 ```markdown

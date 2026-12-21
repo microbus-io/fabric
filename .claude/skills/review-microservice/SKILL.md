@@ -6,7 +6,8 @@ metadata:
   author: microbus.io
 ---
 
-**CRITICAL**: Do not change the code of the microservice. The review writes only to `TODO.md` and `TODO.local.md`.
+**CRITICAL**: Do not change the code of the microservice. The review writes only to `TODO.md` and `TODO.local.md`,
+other than temporary tests that it deletes.
 
 **CRITICAL**: Report findings only about the microservice you are asked to review. Read framework code, and the callers
 of its endpoints, where they decide how it behaves, but do not review other microservices: system-wide findings belong
@@ -51,13 +52,13 @@ Microservice review:
 
 #### Step 1: Read the Microservice
 
-List the directory to identify all files. Read `myserviceapi/definition.go` (the API spec), `manifest.yaml`, and the generated `intermediate.go`, `client.go`, and `mock.go`. Read all hand-written `.go` implementation files (`service.go` and any others) and all `*_test.go` files.
+List the directory to identify all files. Read `myserviceapi/definition.go` (the API spec), and `manifest.yaml`. Read all hand-written `.go` implementation files (`service.go` and any others) and all `*_test.go` files other than `mock_test.go`. The rest of the generated files (`intermediate.go`, `client.go`, `mock.go`) follow from `definition.go`: look something up in them if a check calls for it, rather than read them.
 
 Build a feature inventory from the `define.*` vars in `definition.go`. This is the ground truth for what the microservice exposes; each var's kind (`define.Function`, `define.Web`, `define.Config`, `define.Task`, `define.Workflow`, `define.OutboundEvent`, `define.InboundEvent`, `define.Metric`, `define.Ticker`) gives the feature type directly.
 
-Read the microservice's `CLAUDE.md`, and its open findings, which `.claude/rules/todo.txt` says where to find, also in a git
-worktree. A design whose reason `CLAUDE.md` gives is not a
-finding, unless you can show that the reason does not hold.
+Read `.claude/rules/todo.txt`, and the open findings of the microservice, which it says where to find, also in a git
+worktree. Read the microservice's `CLAUDE.md`. A design whose reason it gives is not a finding, unless you can show that the
+reason does not hold.
 
 #### Step 2: Implementation Completeness
 
@@ -103,6 +104,9 @@ Review all `*_test.go` files in the microservice directory (commonly just `servi
 - Does each integration test check an observable result or state change? Flag a test that calls a feature but checks
   nothing, and one that sets up by hand what the behavior under test should do, rather than driving it through its
   entry point, such as an endpoint, an inbound event or a config change.
+- Would the tests notice if the code broke? Change what a test should pin in a copy of the file, such as by dropping a
+  field that is stored, and run the tests with `go test -overlay`, which does not touch the file itself. Report what no test
+  catches.
 - Are failure paths and boundaries tested, not only the success path? Where a probe would settle whether an untested
   case works, write a temporary test, run it, and delete it before reporting.
 - Does each integration test initialize a proper `application.New()` + `RunInTest(t)` harness?
@@ -194,12 +198,14 @@ is a cue to look for untested paths; report the behavior they leave unverified, 
 
 #### Step 14: Record the Findings
 
-Read `.claude/rules/todo.txt`, and record the findings as it describes: private ones, such as those about security, in
+Record the findings as `.claude/rules/todo.txt` describes: private ones, such as those about security, in
 `TODO.local.md`, and the others in `TODO.md`. Skip this step if the user asked not to record the findings.
 
-- Record only what you verified against the code and what someone would plausibly act on. Gather the nits in one entry.
+- Record only what you verified against the code and what someone would plausibly act on. File the nits of this review
+  together as one entry.
 - Do not record again what an entry already covers. Correct the entry if it is incomplete.
-- Resolve an entry that no longer holds, or that is marked as fixed, as the rules describe, and say so in the report.
+- Check each entry with the status `Fixed on <branch>`, and each that no longer holds, as the rules describe. An entry whose
+  fix is not on the default branch yet stays as it is.
 
 Set the priority of a missing test by the harm of the bug that it could let through, which is seldom a P0 or a P1.
 
@@ -207,7 +213,8 @@ Set the priority of a missing test by the harm of the bug that it could let thro
 
 Compile the findings into a report. For each category (Steps 2 to 13) list its findings, the highest priority first, each
 with its ID if it was recorded, its priority, its location and a recommendation. Include the findings that were already in
-those files, marked as known. Omit categories with no findings, but mention them as passing in the summary.
+those files, marked as known, with their status if it is not `Open`. List the nits together after the categories. Omit
+categories with no findings, but mention them as passing in the summary.
 
 ```md
 # Microservice Review: {hostname}
@@ -220,6 +227,9 @@ Note categories that passed without issues.
 - KXQDM [P2] `service.go:274` ... Recommendation: ...
 
 (repeat for each category that has findings)
+
+## Nits
+- PWTHB [P3] ...
 
 ## Private Findings
 The IDs of the findings that are only in `TODO.local.md`, which nobody else sees, and a suggestion of where to file them.
