@@ -49,7 +49,7 @@ func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 	}
 	// With WebSockets off, the relay refuses calls to clients
 	_, err = f.api.WSRelay(f.ctx, "GET", "/anything", nil)
-	if errors.StatusCode(err) != http.StatusServiceUnavailable {
+	if !isSocketGone(err) {
 		t.Fatalf("relay while disabled: %v", err)
 	}
 	err = f.svc.SetWebSocketsEnabled(true)
@@ -258,7 +258,7 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	conn, host, id := f.dial()
 	receiveSocketFixture(t, f.ctx, reached)
 
-	// A call whose request was never written fails with an ack timeout, safe to retry, when its connection closes
+	// A call whose request was never written is reported as gone, safe to send to another, when its connection closes
 	call := f.send(f.ctx, host, "/never-written", nil)
 	f.waitPending(id, 1)
 	err := f.api.ForHost(host).WSClose(f.ctx, id)
@@ -266,7 +266,7 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := receiveSocketFixture(t, f.ctx, call)
-	if !isSocketAckTimeout(result.err) {
+	if !isSocketGone(result.err) {
 		t.Fatalf("call closed before it was sent: %v", result.err)
 	}
 
@@ -388,7 +388,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 		}
 	}
 	rejected := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/rejected", nil))
-	if !isSocketAckTimeout(rejected.err) {
+	if !isSocketGone(rejected.err) {
 		t.Fatalf("drain rejection: %v", rejected.err)
 	}
 	info, err := f.api.ForHost(host).WSInfo(f.ctx, id)
@@ -562,12 +562,12 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 		t.Fatalf("get of an unknown connection: %v", err)
 	}
 	result := receiveSocketFixture(t, f.ctx, f.send(f.ctx, strings.Replace(host, id, unknown, 1), "/x", nil))
-	if !isSocketAckTimeout(result.err) {
+	if !isSocketGone(result.err) {
 		t.Fatalf("relay to an unknown connection: %v", result.err)
 	}
 	// A host that is not a connection's reaches nothing
 	result = receiveSocketFixture(t, f.ctx, f.send(f.ctx, id, "/x", nil))
-	if !isSocketAckTimeout(result.err) {
+	if errors.FaultCode(result.err) != "ack_timeout" {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
 	info, err := f.api.ForHost(host).WSInfo(f.ctx, id)

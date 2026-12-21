@@ -30,7 +30,7 @@ import (
 	"github.com/microbus-io/fabric/internal/mem"
 )
 
-const socketHeaderLimit = 16 * 1024
+const socketHeaderLimit = 32 << 10 // Same for all ingress and egress microservices
 
 // socketMessage is an HTTP message carried over a WebSocket, whole or as one chunk: a request that the ingress sends,
 // or a reply that the client sends.

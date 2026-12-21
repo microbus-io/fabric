@@ -66,9 +66,9 @@ type socketCall struct {
 	defrag *httpx.DefragResponse // The reply being reassembled, if it came in chunks
 }
 
-// socketAckTimeout is the error of a call to a client that did not complete, shaped as a bus ack timeout.
-func socketAckTimeout(conn string) error {
-	return errors.New("ack timeout: WebSocket %s", conn, http.StatusNotFound)
+// socketGone is the error of a call that did not reach the client, because its connection is closed, or takes no new calls.
+func socketGone(conn string) error {
+	return errors.New("the WebSocket connection is gone", http.StatusGone, "[websocket_gone]", "conn", conn)
 }
 
 // socketWrite is a message queued for the client, written one chunk at a time.
@@ -290,7 +290,7 @@ func (svc *Service) socketPeer(conn string) (*socket, error) {
 
 func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error {
 	if !svc.WebSocketsEnabled() {
-		return errors.New("WebSockets are not enabled", http.StatusServiceUnavailable)
+		return errors.New("WebSockets are not enabled", http.StatusGone, "[websocket_gone]") // All drained
 	}
 	conn, ok := socketOfHost(r.Host)
 	if !ok {
@@ -298,7 +298,7 @@ func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error
 	}
 	s, err := svc.socketPeer(conn)
 	if errors.StatusCode(err) == http.StatusNotFound {
-		return socketAckTimeout(conn)
+		return socketGone(conn)
 	}
 	if err != nil {
 		return errors.Trace(err)

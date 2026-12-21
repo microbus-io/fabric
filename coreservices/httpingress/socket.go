@@ -291,8 +291,9 @@ func (s *socket) writeChunk(job *socketWrite) bool {
 	return err == nil
 }
 
-// request sends a request to the client and waits for its reply. A connection that is closed or draining, or that
-// closes before the reply, fails the call with an ack timeout, and a call whose context ends fails with a 408.
+// request sends a request to the client and waits for its reply. A call that did not reach the client, because the
+// connection is closed or draining, fails with websocket_gone, one whose connection closes before the reply with severed,
+// and one whose context ends with time_budget.
 func (s *socket) request(
 	ctx context.Context, method string, path string, h http.Header, body []byte,
 ) (*http.Response, error) {
@@ -311,7 +312,7 @@ func (s *socket) request(
 	s.mu.Lock()
 	if s.reason != "" || s.draining {
 		s.mu.Unlock()
-		return nil, socketAckTimeout(s.info.ID)
+		return nil, socketGone(s.info.ID)
 	}
 	s.enqueueLocked(&socketWrite{
 		msg:  m,
@@ -346,13 +347,17 @@ func (s *socket) request(
 		return nil, callErr
 	}
 	if !s.closing.Load() || ctx.Err() != nil {
-		return nil, errors.New("WebSocket request ended", http.StatusRequestTimeout)
+		return nil, errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", "conn", s.info.ID)
 	}
 	if sent {
 		// The whole request was written, so the client may have run it
-		return nil, errors.New("WebSocket connection closed before the client replied", http.StatusRequestTimeout)
+		return nil, errors.New("the WebSocket connection closed before the client replied",
+			http.StatusGone,
+			"[severed]",
+			"conn", s.info.ID,
+		)
 	}
-	return nil, socketAckTimeout(s.info.ID)
+	return nil, socketGone(s.info.ID)
 }
 
 // assembleReply collects the chunks of a client's reply to a pending call, and returns the reply once complete. It

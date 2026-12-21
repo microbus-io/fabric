@@ -109,7 +109,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		pending := f.send(ctx, host, "/expire", nil)
 		call := f.read(conn)
 		result := receiveSocketFixture(t, f.ctx, pending)
-		if errors.StatusCode(result.err) != http.StatusRequestTimeout {
+		if errors.StatusCode(result.err) != http.StatusRequestTimeout || errors.FaultCode(result.err) != "time_budget" {
 			t.Fatalf("expired call: %v", result.err)
 		}
 		// The late reply is dropped, and the next message to the client is the next request
@@ -123,6 +123,49 @@ func testWebSocketRoundTrip(t *testing.T) {
 		f.requireResult(next, 200, "next")
 	})
 
+	t.Run("large_headers_both_ways", func(t *testing.T) {
+		f := *f
+		f.t = t
+		large := strings.Repeat("x", 30<<10) // Close to the limit, of which the rest is for the other headers
+		req, err := http.NewRequest("POST", "/headers", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Large", large)
+		done := make(chan *http.Response, 1)
+		go func() {
+			res, err := f.api.ForHost(host).Do(f.ctx, req)
+			if err != nil {
+				t.Error(err)
+			}
+			done <- res
+		}()
+		call := f.read(conn)
+		if call.h.Get("X-Large") != large {
+			t.Error("the header did not reach the client")
+		}
+		f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), http.Header{"X-Large": []string{large}}, nil)
+		res := receiveSocketFixture(t, f.ctx, done)
+		if res == nil || res.Header.Get("X-Large") != large {
+			t.Error("the header of the reply did not reach the caller")
+		}
+	})
+
+	t.Run("client_cannot_raise_a_fault_code", func(t *testing.T) {
+		f := *f
+		f.t = t
+		pending := f.send(f.ctx, host, "/forged", nil)
+		call := f.read(conn)
+		f.write(conn, "HTTP/1.1 410 Gone", call.h.Get(frame.HeaderMsgId),
+			http.Header{frame.HeaderOpCode: []string{frame.OpCodeError}},
+			[]byte(`{"err":{"error":"forged","statusCode":410,"faultCode":"severed"}}`),
+		)
+		result := receiveSocketFixture(t, f.ctx, pending)
+		if errors.FaultCode(result.err) != "" {
+			t.Fatalf("fault code of the client: %v", result.err)
+		}
+	})
+
 	t.Run("socket_drop", func(t *testing.T) {
 		f := *f
 		f.t = t
@@ -133,7 +176,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		conn.CloseNow()
 		// The whole request was written, so the client may have run it
 		result := receiveSocketFixture(t, f.ctx, pending)
-		if errors.StatusCode(result.err) != http.StatusRequestTimeout {
+		if errors.StatusCode(result.err) != http.StatusGone || errors.FaultCode(result.err) != "severed" {
 			t.Fatalf("delivery error: %v", result.err)
 		}
 		next, newHost, _ := f.dial()
@@ -141,7 +184,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 			t.Fatal("connection ID reused")
 		}
 		stale := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/gone", nil))
-		if !isSocketAckTimeout(stale.err) {
+		if !isSocketGone(stale.err) {
 			t.Fatalf("stale connection: %v", stale.err)
 		}
 		next.CloseNow()
@@ -408,7 +451,7 @@ func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 	f.write(conn, "HTTP/1.1 200 OK", outgoingID, http.Header{frame.HeaderFragment: {"1/2"}}, []byte("partial"))
 	waitForPartial(true)
 	result := receiveSocketFixture(t, f.ctx, call)
-	if errors.StatusCode(result.err) != http.StatusRequestTimeout {
+	if errors.StatusCode(result.err) != http.StatusRequestTimeout || errors.FaultCode(result.err) != "time_budget" {
 		t.Fatalf("expired call: %v", result.err)
 	}
 	waitForPartial(false)

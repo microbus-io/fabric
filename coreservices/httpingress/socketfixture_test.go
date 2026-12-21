@@ -191,9 +191,9 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	return f
 }
 
-// isSocketAckTimeout recognizes the framework's ack timeout the way the connector does.
-func isSocketAckTimeout(err error) bool {
-	return errors.StatusCode(err) == http.StatusNotFound && strings.Contains(err.Error(), "ack timeout")
+// isSocketGone reports whether the error is of a call that did not reach the client.
+func isSocketGone(err error) bool {
+	return errors.StatusCode(err) == http.StatusGone && errors.FaultCode(err) == "websocket_gone"
 }
 
 func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T) T {

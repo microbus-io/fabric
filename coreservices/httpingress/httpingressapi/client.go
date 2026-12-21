@@ -304,6 +304,16 @@ func (_c MulticastClient) WSClose(ctx context.Context, conn string) iter.Seq[*WS
 /*
 WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
+
+A call that the client does not answer fails with one of these fault codes:
+- websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
+does not come back, so find the client's new connection, or another client.
+- severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
+- time_budget, a 408: the client did not reply in time.
+A request with more than 32KB of headers fails with a 431.
+If the replica of the ingress that holds the connection is gone, the call fails with the ack_timeout of any request that
+no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
+fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
 */
 func (_c Client) WSRelay(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: WSRelay
 	if method == "" {
@@ -326,6 +336,16 @@ func (_c Client) WSRelay(ctx context.Context, method string, relativeURL string,
 /*
 WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
+
+A call that the client does not answer fails with one of these fault codes:
+- websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
+does not come back, so find the client's new connection, or another client.
+- severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
+- time_budget, a 408: the client did not reply in time.
+A request with more than 32KB of headers fails with a 431.
+If the replica of the ingress that holds the connection is gone, the call fails with the ack_timeout of any request that
+no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
+fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
 */
 func (_c MulticastClient) WSRelay(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: WSRelay
 	if method == "" {

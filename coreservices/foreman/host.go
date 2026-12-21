@@ -41,7 +41,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 		if errors.FaultCode(err) == "undelivered" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)
 		}
-		if errors.FaultCode(err) == "severed" {
+		if isUndelivered(err) {
 			return nil, failedForGood(err) // The spawn fails, and a redelivery of the calling task replays its failure
 		}
 		if err != nil {
@@ -56,7 +56,7 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 		if errors.FaultCode(err) == "undelivered" {
 			return nil, errors.Trace(err, http.StatusServiceUnavailable)
 		}
-		if errors.FaultCode(err) == "severed" {
+		if isUndelivered(err) {
 			return nil, failedForGood(err) // The spawn fails, and a redelivery of the calling task replays its failure
 		}
 		if errors.StatusCode(err) == http.StatusNotFound {
@@ -83,17 +83,17 @@ func (svc *Service) LoadGraph(ctx context.Context, workflowURL string) (*workflo
 // engine sees the changes and any control signals (goto/retry/sleep/interrupt/subgraph) the task armed.
 // A step that was not delivered is sent again later with flow.Redeliver, and fails with a 503 once the waits pass
 // the RedeliveryHorizon: when no microservice takes the task, when the mint of its token fails for the moment, such
-// as while the database of a claims transformer is down, or when its work was cut off, which waits past the step's
-// deadline too. Every other error is the task's, and is returned undecorated. A task that arms flow.Redeliver itself
-// fails, since that is the host's alone. Implements engine.Host.
+// as while the database of a claims transformer is down, when the WebSocket client that the task passed the work to is
+// gone, or when its work was cut off, which waits past the step's deadline too. Every other error is the task's, and is
+// returned undecorated. A task that arms flow.Redeliver itself fails, since that is the host's alone. Implements
+// engine.Host.
 func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workflow.Flow) error {
 	actorToken, err := svc.mintActorToken(ctx)
 	if err != nil {
-		// The task was not sent, so it can be sent later. A 4xx is for good, other than a mint that was not delivered or
-		// was cut off, a timeout or a rate limit
+		// The task was not sent, so it can be sent later. A 4xx is for good, other than a timeout, a rate limit, or work
+		// that was cut off or did not reach its WebSocket client
 		status := errors.StatusCode(err)
-		code := errors.FaultCode(err)
-		isTemporary := code == "undelivered" || code == "severed" || status >= 500 ||
+		isTemporary := errors.FaultCode(err) == "undelivered" || isUndelivered(err) || status >= 500 ||
 			status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 		if isTemporary && !errors.Is(err, context.Canceled) {
 			_, err = svc.redeliver(flow, err, 0)
@@ -131,6 +131,10 @@ func (svc *Service) ExecuteTask(ctx context.Context, taskURL string, flow *workf
 			} else if gaveUp {
 				svc.IncrementUndeliveredTasks(ctx, 1, taskURL, "giveup")
 			}
+			return err // No trace
+		case "websocket_gone":
+			// The worker, connected over a WebSocket, went away before the work reached it
+			_, err = svc.redeliver(flow, err, 0)
 			return err // No trace
 		case "severed":
 			// The task may still run until its deadline, and what it started a little longer, so wait 30 seconds more as
@@ -170,6 +174,13 @@ func (svc *Service) redeliver(flow *workflow.Flow, err error, wait time.Duration
 	}
 	flow.Sleep(wait)
 	return false, nil
+}
+
+// isUndelivered reports whether err, raised at any depth, is of work that was cut off, or that did not reach its WebSocket
+// client.
+func isUndelivered(err error) bool {
+	code := errors.FaultCode(err)
+	return code == "severed" || code == "websocket_gone"
 }
 
 // failedForGood returns err as a 503 without its fault code. The step fails with it for good, so that a parent flow

@@ -885,7 +885,7 @@ announce going online or offline either, and the catalog is the source of truth 
 Clients offer the `microbus.v1` subprotocol at the upgrade. Each binary WebSocket message carries a complete
 HTTP/1.1 start line and header block separated by CRLF, a blank line, and a body. Requests use origin-form
 paths. Responses carry status codes 200 through 599. Transfer encodings and folded headers are invalid. A message is
-at most 80 KiB, of which the header block is at most 16 KiB. The ingress sends bodies in chunks of at most 64 KiB, and
+at most 96 KiB, of which the header block is at most 32 KiB. The ingress sends bodies in chunks of at most 64 KiB, and
 a client may chunk at any size within the limit.
 
 The limit bounds the memory of one message, however it divides between header and body, so a body over 64 KiB in a
@@ -990,25 +990,45 @@ on its endpoint is an ordinary request in flight, which the catalog refuses once
 still open at the deadline is closed without a close frame, so a deploy cuts off a call to a client that runs longer.
 Set `MICROBUS_SHUTDOWN_TIME_BUDGET` and the process termination grace period to accommodate longer drains.
 
-A call to a client that the ingress cannot complete fails with `404 ack timeout`, the error of a bus request that no
-responder acknowledges, and is recognized the same way, by its status and its text: an unknown connection, a
-draining ingress, or a socket that closes before the ingress started writing the request's last chunk. The socket thus
-fails like one more bus hop, and a gateway handles one failure, as it does for any request, rather than a vocabulary
-of socket-specific reasons. A `404` tells a caller such as the workflow engine that it may retry after a backoff,
-since the destination may come back. A call that can never succeed is not such a failure: headers over the protocol's
-limit fail with `431`, the same way every time, so that nothing retries them. A client's own `404` arrives as an
-ordinary response, not an error. An expired time budget is a `408`.
+A call that the client does not answer fails with a fault code that tells the caller, the upstream microservice, whether
+the work may have run:
 
-A socket that closes once the ingress has started writing a request's last chunk, before the reply, fails the call
-with a `408` at once: the client may have run the request, so a caller must not take the failure as safe to retry.
-That is what a bus caller gets when its responder dies after acking, and the ingress knows sooner. Clients do not
-acknowledge requests, so the attempt to write the last chunk is the ingress's boundary between "never reached the
-client" and "may have run". The call is marked once the chunk is encoded and before it is written, since a client can
-reply before the write returns. The boundary is not exact: a write that fails may still have delivered some of its
-bytes, and one that succeeds does not prove that the client read them, so both are reported as "may have run", erring
-away from a retry. Asking clients for acks, as bus responders send, would make the
-boundary exact, at the cost of an ack timer and its state in every client library. Recognizing the ack timeout by its
-text carries the bus's own ambiguity: a handler that returns an ack timeout from a downstream call looks the same.
+- `websocket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, draining, or closed
+  before the ingress started writing the request's last chunk, or WebSockets are turned off. The code covers a draining
+  connection because the caller does the same for all of them. A connection's host never comes back, since a client that
+  reconnects gets another, so sending the request to it again cannot succeed: the caller looks for the client's new
+  connection, or for another client.
+- `severed`, a `410`: the connection closed once the ingress had started writing the last chunk, before the reply. The
+  client may have done the work, and may still be doing it, which is what the code means anywhere else.
+- `time_budget`, a `408`: the budget ran out while the ingress waited for the reply.
+
+A `410` without a fault code is the client's own answer. The code, and not the status, is what a caller can rely on, so
+the relay must never pass on one that a client sends: a client that could raise `severed` would have the foreman send
+its step again. A client's reply is an ordinary response whatever its status, and the relay strips its `Microbus-`
+headers, so it cannot pass for an error (`client_cannot_raise_a_fault_code`).
+
+Do not give the first two a 5xx status, `severed` included, which is a `503` elsewhere. The connector logs a 5xx as an
+error and forces a trace, a broadcast to every microservice, so a client could set off both at will by disconnecting, and
+every deploy and every connection that reaches its maximum lifetime would. Nor `ack_timeout` to the first: the caller's
+connector clears it from every error that a reply carries.
+
+When the ingress replica that holds the connection is gone, no relay is there to answer, and the caller gets the
+`ack_timeout` of its own connector, which means the same as `websocket_gone`. Returned as it is, it reaches the next
+caller as a `502` without a fault code, and the foreman fails the step, though nothing ran. So a gateway that passes work
+to a client returns `websocket_gone` in its place.
+
+The foreman sends a step again on either code. For it a client is a worker, and a step is to run at least once, so the
+step waits for a worker to come rather than fail (`coreservices/foreman/CLAUDE.md`). A task that calls a client for
+another purpose, such as to notify a browser whose tab may be closed, must not return the error as it is.
+
+Headers over the protocol's limit fail with a `431` and no fault code, since the same request would fail every time.
+
+Clients do not acknowledge requests, so the attempt to write the last chunk is the ingress's boundary between "did not
+reach the client" and "may have run". The call is marked once the chunk is encoded and before it is written, since a
+client can reply before the write returns. The boundary is not exact: a write that fails may still have delivered some of
+its bytes, and one that succeeds does not prove that the client read them, so both are reported as "may have run". Asking
+clients for acks, as bus responders send, would make it exact, at the cost of an ack timer and its state in every client
+library.
 
 ### What a WebSocket client implements
 
@@ -1029,7 +1049,7 @@ above:
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
   requests' chunks.
 - Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`. Send a body over
-  64 KiB in chunks, each WebSocket message at most 80 KiB with a header block of at most 16 KiB. `Content-Length` is
+  64 KiB in chunks, each WebSocket message at most 96 KiB with a header block of at most 32 KiB. `Content-Length` is
   optional.
 - Apply `Microbus-Time-Budget`, in milliseconds, to the request. A reply after it has run out is dropped.
 - Send nothing over the socket but replies, and make its own calls over HTTP. The ingress drops anything else.

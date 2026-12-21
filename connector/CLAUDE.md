@@ -537,6 +537,7 @@ the one thing a caller decides: whether the work can have run.
 - `severed`: the work was cut off and may run again: a responder that went silent while it worked on a request (see
   "Heartbeats tell a caller that its responder went away"), a handler that a shutdown cancelled, and a reply whose
   fragments stopped arriving, or found no transfer to join, or whose answers did not all arrive. It is a `503`.
+  The HTTP ingress raises it as a `410` when a WebSocket client disconnects before its reply.
 
 A time budget that runs out is a `504`, with no fault code: one too small to send a request (`Publish`, `makeRequest`)
 or to serve it (`handleRequest`), one that runs out while awaiting the response, a transfer or a wait for keys that

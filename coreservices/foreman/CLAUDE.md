@@ -37,7 +37,8 @@ preserved on the error (a 429 stays a 429), but it is not a control signal.
 
 **The one exception: the foreman sends again a step it could not deliver.** When the step did not reach its task, or its
 work was cut off, the task could not arm its own `flow.Retry`, so `ExecuteTask` arms `flow.Redeliver` on the carrier and
-returns `nil`, and the engine sends the step again as it stands. It reads the fault codes of the connector:
+returns `nil`, and the engine sends the step again as it stands. It reads the fault codes of the connector and of the HTTP
+ingress:
 
 - `undelivered` of the task: no handler took it, so nothing ran, and the step waits for its backoff alone. It is only
   ever about the foreman's own call: the connector clears it from the error that a task returns, so the `404` of a
@@ -48,7 +49,13 @@ returns `nil`, and the engine sends the step again as it stands. It reads the fa
   minute.
 - `severed` of the task, raised at any depth: a microservice shut down or went silent, or a reply was lost. The task may
   still run until its deadline, so the step waits for that, plus 30 seconds of padding, before its backoff, and two runs
-  do not overlap unless the first ignores its context.
+  do not overlap unless the first ignores its context. The HTTP ingress raises it too, when a WebSocket client that took
+  a request disconnects before its reply.
+- `websocket_gone` of the task, raised at any depth: the task passed the work to a WebSocket client that went away before
+  the work reached it (`coreservices/httpingress/CLAUDE.md`). The client is taken for a worker, so the step is sent again
+  until one is there to take it. Nothing ran, so the step waits for its backoff alone, and not for its deadline. The cost
+  falls on a task that calls a client that is not a worker, such as a browser to notify: it must handle the error, or its
+  step is sent again until the horizon.
 
 Anything else is the task's answer, a `504` included: a task that ran past its deadline while its microservice kept
 sending heartbeats is too slow or does not end, and another run would most likely end the same way and hold back the
@@ -268,8 +275,8 @@ a 503 it may wait out with `flow.Retry`. A `404` returned by a responding endpoi
 reported to the engine as `(nil, nil)`, which it turns into its own 404. An `undelivered` `404` that the endpoint ran into on a
 call of its own arrives as a `502` and is returned as it is: a 503 would have the calling task wait out what may be a
 mistake in a URL for as long as it retries. An unknown route on a live host also ack-times out on the bus, so in
-practice the generated workflow endpoints yield the 503. A graph host that is `severed` while it serves the graph, or a
-mint of the token for it, is a 503 without the fault code: the spawn fails, and a redelivery of the calling task would
+practice the generated workflow endpoints yield the 503. A graph host that is `severed` or `websocket_gone` while it serves
+the graph, or a mint of the token for it, is a 503 without the fault code: the spawn fails, and a redelivery of the calling task would
 only replay the failure, where its `flow.Retry` spawns anew.
 
 **`Cancel` and `Terminate` only record the request.** The engine marks the root and returns, and the tree drains as its
