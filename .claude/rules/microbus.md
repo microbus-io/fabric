@@ -487,11 +487,17 @@ file, err := os.Open(fileName)
 if err != nil {
 	return errors.New("failed to open file '%s'", fileName,
 		"fileName", fileName,
-		http.StatusBadRequest,
+		http.StatusInternalServerError,
 		"[file_not_opened]",
 		err,
 	)
 }
+```
+
+Outside `LOCAL` and `TESTING`, an external client sees the message of a `4xx`, which includes that of an error it wraps, and only the standard text of the status of a `5xx`. So wrap an internal error, such as that of a database or a file, in a `5xx` only. Give a `4xx` a message of its own, and keep the cause for the logs in a property:
+
+```go
+return errors.New("another person has this email", http.StatusConflict, "cause", err.Error())
 ```
 
 A fault code names the cause of an error independent of its status code, so that a caller can act on the cause without

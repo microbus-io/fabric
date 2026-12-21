@@ -120,12 +120,10 @@ func scanPerson(scan func(dest ...any) error) (*yellowpagesapi.Person, error) {
 	return &p, nil
 }
 
-// writeError returns the error to report when writing the person with the given key, or 0 for a new one, failed with
-// the cause: a 409 if another person has the email, or else the cause.
-func (svc *Service) writeError(ctx context.Context, cause error, email string, key int) error {
-	var count int
-	err := svc.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM persons WHERE email=? AND id<>?", email, key).Scan(&count)
-	if err == nil && count > 0 {
+// writeError returns the error to report when writing a person failed with the cause: a 409 if another person has the
+// email, or else the cause.
+func writeError(cause error) error {
+	if sequel.IsDuplicateKeyError(cause) {
 		return errors.New("another person has this email", http.StatusConflict)
 	}
 	return errors.Trace(cause)
@@ -144,7 +142,7 @@ func (svc *Service) Create(ctx context.Context, person *yellowpagesapi.Person) (
 		person.FirstName, person.LastName, person.Email, sequel.Nullify(person.Birthday.UTC()),
 	)
 	if err != nil {
-		return 0, errors.Trace(svc.writeError(ctx, err, person.Email, 0))
+		return 0, errors.Trace(writeError(err))
 	}
 	return int(id), nil
 }
@@ -176,7 +174,7 @@ func (svc *Service) Store(ctx context.Context, person *yellowpagesapi.Person) (s
 		person.FirstName, person.LastName, person.Email, sequel.Nullify(person.Birthday.UTC()), person.Key,
 	)
 	if err != nil {
-		return false, errors.Trace(svc.writeError(ctx, err, person.Email, person.Key))
+		return false, errors.Trace(writeError(err))
 	}
 	n, err := res.RowsAffected()
 	if err != nil {

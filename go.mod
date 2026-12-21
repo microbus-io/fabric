@@ -17,7 +17,7 @@ require (
 	github.com/microbus-io/errors v1.3.0
 	github.com/microbus-io/pyvenv v1.2.0
 	github.com/microbus-io/seamster v0.5.0
-	github.com/microbus-io/sequel v1.21.0
+	github.com/microbus-io/sequel v1.22.0
 	github.com/microbus-io/testarossa v0.7.5
 	github.com/nats-io/jwt/v2 v2.9.1
 	github.com/nats-io/nats-server/v2 v2.15.4

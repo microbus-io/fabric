@@ -102,8 +102,8 @@ github.com/microbus-io/pyvenv v1.2.0 h1:BqJ9sc/ZXRsEwm84PHDtPZ2z1fI5/2uqwvorXQpo
 github.com/microbus-io/pyvenv v1.2.0/go.mod h1:V9nonAtqy+vkhZd3DSYyenJmvdsrf/YHJegc6kFkbQo=
 github.com/microbus-io/seamster v0.5.0 h1:ByM09K8dwD/OmbHSdC6IvdQ4gpLzYAh6uHckZbgwRYI=
 github.com/microbus-io/seamster v0.5.0/go.mod h1:IlCTdnLEOqfaFXd+ctNVC7tmn2GFQquQVcUYljbzZjw=
-github.com/microbus-io/sequel v1.21.0 h1:19e01nFpQid1l7mVl4T02m1HBA8Z9HKr+OUQfKLkY4k=
-github.com/microbus-io/sequel v1.21.0/go.mod h1:HhlohPzcWEbbBcGQm3a0l5NqO1FkaOTOAWtP+PJiiwI=
+github.com/microbus-io/sequel v1.22.0 h1:mhsQvc2WJGY1P4xIei7yKC3cgNgtg/ogJJJsQhZ2LX8=
+github.com/microbus-io/sequel v1.22.0/go.mod h1:HhlohPzcWEbbBcGQm3a0l5NqO1FkaOTOAWtP+PJiiwI=
 github.com/microbus-io/testarossa v0.7.5 h1:Pdr4v1l08pk3dARYpNbaFYX6mhasDYhF0b2KIK2i9dw=
 github.com/microbus-io/testarossa v0.7.5/go.mod h1:Sbv4Fon51vYNIpWMPn3fbjMLFQMeMR4B9mh+Y+xxhZo=
 github.com/microsoft/go-mssqldb v1.12.0 h1:Jwg/8jz2MKlFOYf4Oj7wMOQuTpCLrP4PIx0aINasMfw=

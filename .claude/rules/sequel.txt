@@ -205,7 +205,12 @@ func (svc *Service) LoadREST(ctx context.Context, key int) (httpResponseBody *my
 - **A missing row is an outcome, not an error.** Return `found`, `stored` or `deleted` from the JSON endpoints rather
   than a 404 error: every error an endpoint returns is logged as one. The REST endpoints turn them into 404s.
 - **Status codes:** 201 on create, 200 with a body on read, 204 on update and delete, 404 when missing, and 409 when
-  a conditional update loses to a newer revision (see below). Invalid input is already a 400 from `dv8` validation.
+  a conditional update loses to a newer revision (see below) or a unique value is taken. Invalid input is already a 400
+  from `dv8` validation.
+- **Recognize a taken unique value by the error of the write,** with `sequel.IsDuplicateKeyError(err)`, which works on
+  every driver. A query for it before the write leaves a race. Give the 409 a message of its own rather than wrap the
+  driver's error, since clients see the message of a 4xx. In `svc.db.Transact`, check the error that `Transact` returns: the
+  failed statement rolls the transaction back, even if the closure handles its error.
 - **Choose each endpoint's exposure.** An endpoint on `:443` is the data API, reachable through the ingress; gate it
   with `requiredClaims`. An endpoint meant only for other microservices goes on `:444`.
 

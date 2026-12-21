@@ -587,6 +587,27 @@ func TestYellowPages_Demo(t *testing.T) { // MARKER: Demo
 	})
 }
 
+// TestYellowPages_WriteFails checks that a write that fails for another reason than the email is not a 409.
+func TestYellowPages_WriteFails(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+	client := yellowpagesapi.NewClient(tester)
+
+	_, err := svc.db.ExecContext(ctx, "DROP TABLE persons")
+	assert.NoError(err)
+	_, err = client.Create(ctx, newPerson())
+	assert.Equal(http.StatusInternalServerError, errorStatus(err))
+	_, err = client.Store(ctx, newPerson())
+	assert.Equal(http.StatusInternalServerError, errorStatus(err))
+}
+
 // TestYellowPages_DemoErrors checks how much of an error the demo page shows in each deployment.
 func TestYellowPages_DemoErrors(t *testing.T) { // MARKER: Demo
 	t.Parallel()

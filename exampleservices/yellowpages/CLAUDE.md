@@ -27,10 +27,10 @@ status (201 on create, 204 on store and delete, 404 when missing), so the SQL li
 matched, so storing unchanged values within the same millisecond as the last update counts zero rows. `Store`
 then checks whether the person exists before reporting that it was not found.
 
-**A taken email is found after the write fails.** Each driver reports a duplicate key in its own way, and sequel has no
-function that recognizes them all. When an `INSERT` or an `UPDATE` fails, `writeError` looks for another person with the
-email and returns a 409 if there is one, or the driver's error otherwise. Looking before the write instead would cost
-every write a query and leave a race that only the unique index closes.
+**A taken email is recognized by the error of the write.** The unique index refuses it, and `writeError` returns a 409 when
+`sequel.IsDuplicateKeyError` finds a duplicate key, which can only be the email, since the database assigns the key of a
+person. Looking for the email before the write instead would cost every write a query and leave a race that only the unique
+index closes.
 
 **The demo page redacts errors as the ingress does.** `Demo` shows the outcome of its request in a page of status 200,
 which the ingress does not redact. In LAB and PROD the page shows only the message of a 4xx or the status text of a 5xx,
