@@ -56,6 +56,7 @@ func NewMock() *Mock {
 	// The mock activates its manual subscriptions itself, having no resource to wait for
 	svc.onMockedStartup = func(ctx context.Context) (err error) {
 		err = svc.ActivateSubscription(
+			httpingressapi.WSRelay.Name,
 			httpingressapi.WSFind.Name,
 			httpingressapi.WSInfo.Name,
 			httpingressapi.WSUpdateLabels.Name,
@@ -65,6 +66,7 @@ func NewMock() *Mock {
 	}
 	svc.onMockedShutdown = func(ctx context.Context) (err error) {
 		err = svc.DeactivateSubscription(ctx,
+			httpingressapi.WSRelay.Name,
 			httpingressapi.WSFind.Name,
 			httpingressapi.WSInfo.Name,
 			httpingressapi.WSUpdateLabels.Name,

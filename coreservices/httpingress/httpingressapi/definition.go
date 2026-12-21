@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 417
+const Version = 418
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -284,7 +284,7 @@ client's reply.
 */
 var WSRelay = define.Web{ // MARKER: WSRelay
 	Name: "WSRelay",
-	Host: Hostname, Method: "ANY", Route: ":435/{path...}",
+	Host: Hostname, Method: "ANY", Route: ":435/{path...}", Manual: true,
 }
 
 /*

@@ -190,7 +190,7 @@ with `Connection: close`, and sends HTTP/2 connections a `GOAWAY`, so their clie
 cancel the requests' contexts, so their bus calls complete. A connection that has sent no request yet, such as a
 browser's preconnect, counts as idle only after 5 seconds, so a drain can take that long with no request in flight,
 and a drain shorter than that closes it and logs a server closed with connections still open. `Shutdown` does not wait
-for hijacked connections, so it is independent of any drain of WebSocket connections.
+for hijacked connections, so the drain of the WebSocket connections is apart from it.
 
 ### Requests read config-derived state through atomic pointers
 
@@ -429,13 +429,12 @@ what a middleware is responsible for. A project that removes or replaces a middl
 defensive copies would make each job harder to find and to change, and still would not cover every way a chain can be
 edited.
 
-WebSocket upgrades are checked by a middleware of their own, `WebSocket`: an upgrade is admitted only from the
-request's own origin or from `AllowedCredentialedOrigins`. The other two answers rely on the browser, and a browser
-enforces neither on a WebSocket. It applies no CORS to the handshake and sends the user's cookies whatever page
-opened it, so the default pin to same-origin, which counts on the browser to block the cross-origin read, and an
-uncredentialed origin, which counts on it to withhold credentials, would both let any page open a socket
-authenticated as the user (cross-site WebSocket hijacking). The defaults stay lax for REST, where the browser does
-enforce them.
+WebSocket upgrades are checked by a middleware of their own, `WebSocket`: an upgrade is admitted only from the request's
+own origin or from `AllowedCredentialedOrigins`. The other answers rely on the browser, and a browser enforces none of
+them on a WebSocket. It applies no CORS to the handshake and sends the user's cookies whatever page opened it, so the
+default of sending no CORS headers, which counts on the browser to block the cross-origin read, and an uncredentialed
+origin, which counts on it to withhold credentials, would both let any page open a socket authenticated as the user
+(cross-site WebSocket hijacking). The defaults stay lax for REST, where the browser does enforce them.
 
 The check is its own middleware rather than a branch of the CORS callback, because a CORS policy fails safe for REST
 and open for WebSockets. A replaced or loosened CORS middleware still leaves the browser blocking cross-origin reads,
@@ -446,12 +445,12 @@ which follows it in the chain, decides them. An application that needs another r
 that sends an unusual `Origin`, replaces `WebSocket` by name. The edge does not repeat the check, so that the chain
 stays the one place to customize it.
 
-Same-origin for an upgrade is the client-facing scheme and host, taken from the forwarded headers when
-`TrustedProxyHops` is set, as the `XForwarded` middleware does. Behind a TLS-terminating proxy the raw request is
-plain HTTP and would never match a browser's `https` origin. Default ports are dropped from both sides, because
-browsers omit them from `Origin`. Unlike the REST pin, which only sets a response header, the upgrade check admits
-or refuses, so it needs the client-facing origin. The forwarded headers cannot weaken it: a page cannot set them on
-a WebSocket, and a non-browser client can send any `Origin` anyway.
+Same-origin for an upgrade is decided by `sameOrigin`, as for a page's own requests in CORS ("CORS recognizes a page's
+own origin from the browser"): the browser's `Sec-Fetch-Site` when it sends one, otherwise an `https` origin naming the
+host the request addressed, or, in `LOCAL`, an `http` origin naming a loopback host on a request from a loopback peer.
+The forwarding headers are not read. Behind a TLS-terminating proxy the request reaches the ingress over plain HTTP,
+but the origin is compared with `https` and the `Host` the proxy keeps, so no proxy needs to be listed for the check to
+admit the page.
 
 ### `ServeHTTP` recovers panics and forces traces on server errors
 
@@ -787,9 +786,9 @@ but only under the query's own key, not in the field the edge reads, since that 
 accepted upgrade, or the edge's own refusal. `serveWebSocket` runs the chain on a clone of the request, because the
 middleware strips the upgrade's headers that `websocket.Accept` still reads from the original, and it gives the clone
 a context with the clone's own frame.
-`ServeHTTP` puts the original request's frame in the context, and `Publish` copies the actor, the baggage and the
-`X-Forwarded-*` headers from the context's frame, so a clone left with that context would carry the client's own
-headers past the middleware that strips and rewrites them.
+`ServeHTTP` puts the original request's frame in the context, and `Publish` copies the actor, the baggage and the client
+IP from the context's frame, so a clone left with that context would carry the client's own headers past the middleware
+that strips and rewrites them.
 
 The answer is read at the edge rather than translated into a `101` by a middleware. The edge, outside the chain,
 needs the labels, and a middleware can hand them out only through a side channel in the context or by re-encoding
@@ -803,8 +802,8 @@ passes upgrades through, since a middleware after it can no longer tell that the
 
 The order matters for admission, not for safety. With `WebSocket` placed before `CORS`, a cross-origin upgrade is still
 refused, but `CORS` then sees the admitted upgrade as a plain `GET` with an `Origin` and judges it by the REST rules.
-Those refuse a same-origin request when allowlists are configured that do not list the ingress's own origin, so a
-page would lose its socket to its own ingress. The order can only add refusals, never admissions.
+The default rules admit every origin that `WebSocket` admits, but a stricter CORS policy that a project substitutes
+would refuse sockets that `WebSocket` admitted. The order can only add refusals, never admissions.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
 the replica is named by the `id-` segment of the connection's host. It must never collide but need not be secret, since
@@ -836,12 +835,13 @@ ingress's.
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
 
-The `:444` catalog, `WSFind`, `WSInfo`, `WSUpdateLabels` and `WSClose` on `:444/ws-*`, is made of manual
-subscriptions, activated in `OnStartup` and deactivated after the drain. The connector takes automatic subscriptions off
-the bus before `OnShutdown`, so the catalog would otherwise be gone for the whole drain and report live, draining
-connections as missing. The bus-only relay, `WSRelay` on `:435/{path...}`, is an ordinary subscription that answers `503`
-while `WebSocketsEnabled` is off. Taking it off the bus before the drain loses nothing: the drain refuses new calls to
-clients anyway, and the calls in flight run on.
+The bus-only relay, `WSRelay` on `:435/{path...}`, and the `:444` catalog, `WSFind`, `WSInfo`, `WSUpdateLabels` and
+`WSClose` on `:444/ws-*`, are manual subscriptions, activated in `OnStartup` and deactivated after the drain. The
+connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on them for
+half of the shutdown budget, and then cancels them. An automatic catalog would be gone for the whole drain and report
+live, draining connections as missing. An automatic relay would hold back the `go-away` until its calls in flight
+complete, while clients keep opening connections, and would cancel those calls when half of the budget is spent rather
+than let them finish within the drain.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
 reports as `WSConn.Host`. The connector routes the request to the ingress replica by its `id-` segment and
@@ -953,9 +953,8 @@ connection, or the bytes it queues and reassembles, and socket messages do not c
 as REST request bodies do. A client that stops reading blocks the writer until a ping cannot be written within the
 pong timeout, and the heartbeat then closes the connection.
 
-The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 seconds), the handshake timeout (10
-seconds) and the drain timeout (15 minutes) are constants rather than configs, because no deployment is expected to
-tune them.
+The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 seconds) and the handshake timeout (10
+seconds) are constants rather than configs, because no deployment is expected to tune them.
 
 A close the ingress means, a drain that has finished or a gateway's `WSClose`, sends a close frame with a status:
 `1001` going away for a drain, which asks the client to reconnect, and `1000` normal closure for `WSClose`, which asks
@@ -981,12 +980,15 @@ value in effect when it opens.
 During drain ingress declines new sends and still writes pending requests and replies. It refuses new upgrades with a
 `503`, checking before it calls the upgrade endpoint and again when it adds the connection to the catalog, before
 accepting it, since the drain may start while the endpoint is answering, and accepting the upgrade then would only close
-it again. The shorter of the 15-minute
-drain timeout, the longest task dwarfd runs, and the remaining application shutdown budget, less a 4-second reserve,
-bounds the wait. The reserve leaves the listeners' shutdown and the connector's teardown (telemetry flush, cache
-goodbye) time to run when a call outlasts the budget. For `application.Run` the default application budget is
-24 seconds. Set `MICROBUS_SHUTDOWN_TIME_BUDGET` and the process termination grace period to accommodate longer
-drains.
+it again.
+
+The connections drain beside the HTTP servers, to the same deadline (`drainContext`): the shutdown budget less
+`shutdownReserve`, or `drainTimeoutNoDeadline` when the shutdown context has no deadline. One after the other, the two
+drains would split the budget, and the listeners would keep accepting requests for the whole drain of the connections.
+Neither waits on the other: `http.Server.Shutdown` does not wait for hijacked connections, and an upgrade still waiting
+on its endpoint is an ordinary request in flight, which the catalog refuses once the drain has started. A connection
+still open at the deadline is closed without a close frame, so a deploy cuts off a call to a client that runs longer.
+Set `MICROBUS_SHUTDOWN_TIME_BUDGET` and the process termination grace period to accommodate longer drains.
 
 A call to a client that the ingress cannot complete fails with `404 ack timeout`, the error of a bus request that no
 responder acknowledges, and is recognized the same way, by its status and its text: an unknown connection, a

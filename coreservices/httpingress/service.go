@@ -59,11 +59,12 @@ import (
 // maxRequestPathLen is the length of the longest path the ingress forwards, escaped as in a URL, in bytes.
 const maxRequestPathLen = 960 // Leaves room for the rest of the subject, which the connector limits to 1024
 
-// shutdownReserve is the most of the ingress's shutdown budget that draining the HTTP servers leaves to the rest of its
-// shutdown. It is capped at half of what remains.
+// shutdownReserve is the most of the ingress's shutdown budget that draining the HTTP servers and the WebSocket
+// connections leaves to the rest of its shutdown. It is capped at half of what remains.
 const shutdownReserve = 4 * time.Second
 
-// drainTimeoutNoDeadline bounds the drain of the HTTP servers when the shutdown context has no deadline.
+// drainTimeoutNoDeadline bounds the drain of the HTTP servers and the WebSocket connections when the shutdown context
+// has no deadline.
 const drainTimeoutNoDeadline = 20 * time.Second
 
 /*
@@ -180,8 +181,14 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
+	// The WebSocket connections drain beside the HTTP servers, to the same deadline
+	var socketsDrained sync.WaitGroup
 	if catalog := svc.sockets.Load(); catalog != nil {
-		catalog.drain(ctx, svc.socketDrainGrace(ctx))
+		drainCtx, cancel := drainContext(ctx)
+		defer cancel()
+		socketsDrained.Go(func() {
+			catalog.drain(drainCtx)
+		})
 	}
 	svc.mux.Lock()
 	if svc.retryCancel != nil {
@@ -203,6 +210,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		case <-ctx.Done():
 		}
 	}
+	socketsDrained.Wait()
 	errs = append(errs, svc.DeactivateSubscription(ctx, socketSubscriptions...))
 	return errors.Trace(errors.Join(errs...))
 }

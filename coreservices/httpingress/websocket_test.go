@@ -373,6 +373,20 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	if goaway.path != "/go-away" || goaway.host != id+":888" {
 		t.Fatalf("go-away: %+v", goaway)
 	}
+	// The listeners close while the connection still drains
+	listenerDeadline := time.After(3 * time.Second)
+	for {
+		c, err := net.DialTimeout("tcp", strings.TrimPrefix(f.base, "http://"), time.Second)
+		if err != nil {
+			break
+		}
+		c.Close()
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-listenerDeadline:
+			t.Fatal("the listener stayed open during the drain")
+		}
+	}
 	rejected := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/rejected", nil))
 	if !isSocketAckTimeout(rejected.err) {
 		t.Fatalf("drain rejection: %v", rejected.err)
@@ -671,12 +685,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 	replicas := []*Service{NewService(), NewService()}
 	bases := make([]string, len(replicas))
 	for i, replica := range replicas {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		l.Close()
+		port := 22051 + i
 		bases[i] = fmt.Sprintf("http://127.0.0.1:%d", port)
 		for _, err := range []error{
 			replica.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port))),

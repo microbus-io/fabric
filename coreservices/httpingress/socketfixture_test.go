@@ -24,7 +24,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -61,12 +60,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
+	const port = 22050 // Shared by the tests of the fixture, which do not run in parallel
 	f := &socketFixture{
 		t:       t,
 		ctx:     ctx,
@@ -75,18 +69,20 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		gateway: connector.New("socket.fixture"),
 	}
 	f.api = httpingressapi.NewClient(f.gateway)
-	for _, err := range []error{
-		f.svc.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port))),
-		f.svc.SetWebSocketsEnabled(enabled),
-	} {
-		if err != nil {
-			t.Fatal(err)
+	if deployment == connector.TESTING { // The other deployments get their configs from the fixture's configurator
+		for _, err := range []error{
+			f.svc.SetPorts(httpingressapi.PortsStr(strconv.Itoa(port))),
+			f.svc.SetWebSocketsEnabled(enabled),
+		} {
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for _, c := range customize {
 		c(f.svc)
 	}
-	err = f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
+	err := f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
 		// Answers as a functional endpoint with a nonce input and nonceEcho and labels outputs would
 		for _, name := range []string{"Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version"} {
 			if r.Header.Get(name) != "" {

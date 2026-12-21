@@ -142,6 +142,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 		sub.At(httpingressapi.WSRelay.Method, httpingressapi.WSRelay.Route),
 		sub.Description(`WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.`),
+		sub.Manual(),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: TimeBudget

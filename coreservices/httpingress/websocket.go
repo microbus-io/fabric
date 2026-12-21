@@ -41,8 +41,6 @@ const (
 	socketPingInterval     = 30 * time.Second
 	socketPongTimeout      = 10 * time.Second
 	socketHandshakeTimeout = 10 * time.Second
-	socketDrainTimeout     = 15 * time.Minute
-	socketShutdownReserve  = 4 * time.Second // Part of the shutdown budget that the drain leaves to the rest
 )
 
 // Seams for tests
@@ -53,7 +51,11 @@ const (
 
 // socketSubscriptions are the manual subscriptions that stay on the bus until the drain completes.
 var socketSubscriptions = []string{
-	"WSFind", "WSInfo", "WSUpdateLabels", "WSClose",
+	httpingressapi.WSRelay.Name,
+	httpingressapi.WSFind.Name,
+	httpingressapi.WSInfo.Name,
+	httpingressapi.WSUpdateLabels.Name,
+	httpingressapi.WSClose.Name,
 }
 
 // socketCall is a request sent to the client that awaits its reply.
@@ -123,8 +125,8 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		return statusCode, bodyBytes, err // No trace
 	}
 	if !accepted {
-		_ = httpx.Copy(w, answer.Result())
-		return answer.StatusCode(), answer.ContentLength(), nil
+		statusCode, bodyBytes = svc.writeRecorded(w, r, answer)
+		return statusCode, bodyBytes, nil
 	}
 	ctx, stop := context.WithCancel(svc.Lifetime())
 	socket := &socket{
@@ -284,15 +286,6 @@ func (svc *Service) socketPeer(conn string) (*socket, error) {
 	}
 	s, err := catalog.find(conn)
 	return s, errors.Trace(err)
-}
-
-// socketDrainGrace is the drain's grace period, shortened to leave the rest of the shutdown its reserve.
-func (svc *Service) socketDrainGrace(ctx context.Context) time.Duration {
-	grace := socketDrainTimeout
-	if deadline, ok := ctx.Deadline(); ok {
-		grace = min(grace, time.Until(deadline)-socketShutdownReserve)
-	}
-	return max(grace, 0)
 }
 
 func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error {

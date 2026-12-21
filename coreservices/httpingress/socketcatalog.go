@@ -23,7 +23,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
@@ -248,7 +247,8 @@ func (c *socketCatalog) all() []*socket {
 	return entries
 }
 
-func (c *socketCatalog) drain(ctx context.Context, grace time.Duration) {
+// drain drains every connection, and closes those still open when ctx is done.
+func (c *socketCatalog) drain(ctx context.Context) {
 	c.mu.Lock()
 	c.stopping = true
 	c.mu.Unlock()
@@ -256,8 +256,6 @@ func (c *socketCatalog) drain(ctx context.Context, grace time.Duration) {
 	for _, s := range entries {
 		s.drain()
 	}
-	ctx, cancel := context.WithTimeout(ctx, grace)
-	defer cancel()
 	for _, s := range entries {
 		select {
 		case <-s.done:
