@@ -150,7 +150,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = svc.ActivateSubscription(socketSubscriptions...)
+	err = svc.ActivateSubscription(httpingressapi.WSRelay.Name)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -211,7 +211,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		}
 	}
 	socketsDrained.Wait()
-	errs = append(errs, svc.DeactivateSubscription(ctx, socketSubscriptions...))
+	errs = append(errs, svc.DeactivateSubscription(ctx, httpingressapi.WSRelay.Name))
 	return errors.Trace(errors.Join(errs...))
 }
 
@@ -1177,7 +1177,8 @@ func (svc *Service) WSRelay(w http.ResponseWriter, r *http.Request) (err error) 
 }
 
 /*
-WSFind finds the local connections whose labels match the selector.
+WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
+new calls.
 */
 func (svc *Service) WSFind(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) { // MARKER: WSFind
 	catalog := svc.sockets.Load()
@@ -1189,7 +1190,7 @@ func (svc *Service) WSFind(ctx context.Context, selector map[string][]string) (c
 }
 
 /*
-WSInfo returns information about a live connection.
+WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
 */
 func (svc *Service) WSInfo(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error) { // MARKER: WSInfo
 	catalog, err := svc.socketCatalogFor(conn)
@@ -1201,7 +1202,7 @@ func (svc *Service) WSInfo(ctx context.Context, conn string) (connection httping
 }
 
 /*
-WSUpdateLabels changes the labels on a connection.
+WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
 */
 func (svc *Service) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: WSUpdateLabels
 	catalog, err := svc.socketCatalogFor(conn)

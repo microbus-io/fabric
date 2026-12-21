@@ -156,7 +156,8 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-WSFind finds the local connections whose labels match the selector.
+WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
+new calls.
 */
 func (_c Client) WSFind(ctx context.Context, selector map[string][]string) (connections []WSConn, err error) { // MARKER: WSFind
 	_in := WSFindIn{Selector: selector}
@@ -175,7 +176,8 @@ func (_res *WSFindResponse) Get() (connections []WSConn, err error) { // MARKER:
 }
 
 /*
-WSFind finds the local connections whose labels match the selector.
+WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
+new calls.
 */
 func (_c MulticastClient) WSFind(ctx context.Context, selector map[string][]string) iter.Seq[*WSFindResponse] { // MARKER: WSFind
 	_in := WSFindIn{Selector: selector}
@@ -193,7 +195,7 @@ func (_c MulticastClient) WSFind(ctx context.Context, selector map[string][]stri
 }
 
 /*
-WSInfo returns information about a live connection.
+WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
 */
 func (_c Client) WSInfo(ctx context.Context, conn string) (connection WSConn, err error) { // MARKER: WSInfo
 	_in := WSInfoIn{Conn: conn}
@@ -212,7 +214,7 @@ func (_res *WSInfoResponse) Get() (connection WSConn, err error) { // MARKER: WS
 }
 
 /*
-WSInfo returns information about a live connection.
+WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
 */
 func (_c MulticastClient) WSInfo(ctx context.Context, conn string) iter.Seq[*WSInfoResponse] { // MARKER: WSInfo
 	_in := WSInfoIn{Conn: conn}
@@ -230,7 +232,7 @@ func (_c MulticastClient) WSInfo(ctx context.Context, conn string) iter.Seq[*WSI
 }
 
 /*
-WSUpdateLabels changes the labels on a connection.
+WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
 */
 func (_c Client) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: WSUpdateLabels
 	_in := WSUpdateLabelsIn{Conn: conn, Add: add, Remove: remove}
@@ -248,7 +250,7 @@ func (_res *WSUpdateLabelsResponse) Get() (err error) { // MARKER: WSUpdateLabel
 }
 
 /*
-WSUpdateLabels changes the labels on a connection.
+WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
 */
 func (_c MulticastClient) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) iter.Seq[*WSUpdateLabelsResponse] { // MARKER: WSUpdateLabels
 	_in := WSUpdateLabelsIn{Conn: conn, Add: add, Remove: remove}

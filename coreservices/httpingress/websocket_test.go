@@ -391,12 +391,8 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	if !isSocketGone(rejected.err) {
 		t.Fatalf("drain rejection: %v", rejected.err)
 	}
-	info, err := f.api.ForHost(host).WSInfo(f.ctx, id)
-	if err != nil || info.ID != id {
-		t.Fatalf("catalog during drain: %+v, %v", info, err)
-	}
 	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
-	if err != nil || len(listed) != 1 || listed[0].ID != id {
+	if err != nil || len(listed) != 0 {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
@@ -404,6 +400,49 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	err = receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestHTTPIngress_WebSocketDrainingIsGone checks that a connection that is draining, on an ingress that is not, is gone to
+// the catalog as it is to a call, and that it can still be closed.
+func TestHTTPIngress_WebSocketDrainingIsGone(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, id := f.dial()
+	pending := f.send(f.ctx, host, "/pending", nil)
+	f.read(conn)
+	s, err := f.svc.socketPeer(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.drain()
+	if m := f.read(conn); m.path != "/go-away" {
+		t.Fatalf("go-away: %+v", m)
+	}
+
+	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("list: %+v, %v", listed, err)
+	}
+	_, err = f.api.ForHost(host).WSInfo(f.ctx, id)
+	if errors.StatusCode(err) != http.StatusNotFound {
+		t.Fatalf("info: %v", err)
+	}
+	err = f.api.ForHost(host).WSUpdateLabels(f.ctx, id, map[string][]string{"example": {"value"}}, nil)
+	if errors.StatusCode(err) != http.StatusNotFound {
+		t.Fatalf("update of the labels: %v", err)
+	}
+
+	err = f.api.ForHost(host).WSClose(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := receiveSocketFixture(t, f.ctx, pending)
+	if errors.FaultCode(result.err) != "severed" {
+		t.Fatalf("pending call: %v", result.err)
+	}
+	_, _, err = conn.Read(f.ctx)
+	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatalf("client's view of the close: %v", err)
 	}
 }
 

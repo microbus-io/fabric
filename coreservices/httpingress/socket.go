@@ -133,6 +133,13 @@ func (s *socket) signal() {
 	}
 }
 
+// takesCalls reports whether the connection takes new calls, which one that is draining or closing does not.
+func (s *socket) takesCalls() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.draining && !s.closing.Load()
+}
+
 // drain posts go-away to the client on its control port, :888, and has the writer close the connection once no call to
 // the client remains pending. It awaits no reply, so a reply is dropped as any reply to no pending call.
 func (s *socket) drain() {

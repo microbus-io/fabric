@@ -102,11 +102,12 @@ func cloneSocketLabels(labels map[string][]string) map[string][]string {
 	return clone
 }
 
+// get returns a connection that takes calls.
 func (c *socketCatalog) get(id string) (httpingressapi.WSConn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.entries[id]
-	if s == nil || s.closing.Load() {
+	if s == nil || !s.takesCalls() {
 		return httpingressapi.WSConn{}, socketNotFound(id)
 	}
 	return cloneSocketInfo(s.info), nil
@@ -156,7 +157,7 @@ func (c *socketCatalog) update(id string, add, remove map[string][]string) error
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s := c.entries[id]
-	if s == nil || s.closing.Load() {
+	if s == nil || !s.takesCalls() {
 		return socketNotFound(id)
 	}
 	err := validateSocketLabels(add)
@@ -218,7 +219,7 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSC
 	result := make([]httpingressapi.WSConn, 0, len(found))
 	for id := range found {
 		s := c.entries[id]
-		if s.closing.Load() {
+		if !s.takesCalls() {
 			continue
 		}
 		match := true

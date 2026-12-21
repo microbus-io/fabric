@@ -57,20 +57,12 @@ func NewMock() *Mock {
 	svc.onMockedStartup = func(ctx context.Context) (err error) {
 		err = svc.ActivateSubscription(
 			httpingressapi.WSRelay.Name,
-			httpingressapi.WSFind.Name,
-			httpingressapi.WSInfo.Name,
-			httpingressapi.WSUpdateLabels.Name,
-			httpingressapi.WSClose.Name,
 		)
 		return errors.Trace(err)
 	}
 	svc.onMockedShutdown = func(ctx context.Context) (err error) {
 		err = svc.DeactivateSubscription(ctx,
 			httpingressapi.WSRelay.Name,
-			httpingressapi.WSFind.Name,
-			httpingressapi.WSInfo.Name,
-			httpingressapi.WSUpdateLabels.Name,
-			httpingressapi.WSClose.Name,
 		)
 		return errors.Trace(err)
 	}

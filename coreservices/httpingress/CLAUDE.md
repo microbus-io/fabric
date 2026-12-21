@@ -835,13 +835,18 @@ ingress's.
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
 
-The bus-only relay, `WSRelay` on `:435/{path...}`, and the `:444` catalog, `WSFind`, `WSInfo`, `WSUpdateLabels` and
-`WSClose` on `:444/ws-*`, are manual subscriptions, activated in `OnStartup` and deactivated after the drain. The
-connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on them for
-half of the shutdown budget, and then cancels them. An automatic catalog would be gone for the whole drain and report
-live, draining connections as missing. An automatic relay would hold back the `go-away` until its calls in flight
-complete, while clients keep opening connections, and would cancel those calls when half of the budget is spent rather
-than let them finish within the drain.
+The bus-only relay, `WSRelay` on `:435/{path...}`, is a manual subscription, activated in `OnStartup` and deactivated after
+the drain. The connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on
+them for half of the shutdown budget, and then cancels them. An automatic relay would hold back the `go-away` until its
+calls in flight complete, while clients keep opening connections, and would cancel those calls when half of the budget is
+spent rather than let them finish within the drain.
+
+A connection that is draining takes no new calls, so the `:444` catalog, `WSFind`, `WSInfo`, `WSUpdateLabels` and `WSClose`
+on `:444/ws-*`, does not report it. A caller that found one would only have its call fail, though the client may already have
+a new connection, and one that notifies every connection of a user would meet the same client twice. When the ingress
+shuts down, all of its connections drain, so the catalog has nothing to report, and its subscriptions are automatic, off the
+bus before the drain begins. `WSClose` still closes a connection that is draining on an ingress that runs on, so that a
+gateway can cut off a user at once.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
 reports as `WSConn.Host`. The connector routes the request to the ingress replica by its `id-` segment and

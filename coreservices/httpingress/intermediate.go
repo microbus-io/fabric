@@ -111,30 +111,27 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: WSFind
 		httpingressapi.WSFind.Name, svc.doWSFind,
 		sub.At(httpingressapi.WSFind.Method, httpingressapi.WSFind.Route),
-		sub.Description(`WSFind finds the local connections whose labels match the selector.`),
+		sub.Description(`WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
+new calls.`),
 		sub.NoQueue(),
-		sub.Manual(),
 		sub.Function(httpingressapi.WSFindIn{}, httpingressapi.WSFindOut{}),
 	)
 	svc.Subscribe( // MARKER: WSInfo
 		httpingressapi.WSInfo.Name, svc.doWSInfo,
 		sub.At(httpingressapi.WSInfo.Method, httpingressapi.WSInfo.Route),
-		sub.Description(`WSInfo returns information about a live connection.`),
-		sub.Manual(),
+		sub.Description(`WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.`),
 		sub.Function(httpingressapi.WSInfoIn{}, httpingressapi.WSInfoOut{}),
 	)
 	svc.Subscribe( // MARKER: WSUpdateLabels
 		httpingressapi.WSUpdateLabels.Name, svc.doWSUpdateLabels,
 		sub.At(httpingressapi.WSUpdateLabels.Method, httpingressapi.WSUpdateLabels.Route),
-		sub.Description(`WSUpdateLabels changes the labels on a connection.`),
-		sub.Manual(),
+		sub.Description(`WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.`),
 		sub.Function(httpingressapi.WSUpdateLabelsIn{}, httpingressapi.WSUpdateLabelsOut{}),
 	)
 	svc.Subscribe( // MARKER: WSClose
 		httpingressapi.WSClose.Name, svc.doWSClose,
 		sub.At(httpingressapi.WSClose.Method, httpingressapi.WSClose.Route),
 		sub.Description(`WSClose closes a connection.`),
-		sub.Manual(),
 		sub.Function(httpingressapi.WSCloseIn{}, httpingressapi.WSCloseOut{}),
 	)
 	svc.Subscribe( // MARKER: WSRelay

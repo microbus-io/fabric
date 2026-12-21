@@ -49,15 +49,6 @@ const (
 	faultPanicAfterAccept    = "panicAfterAccept"
 )
 
-// socketSubscriptions are the manual subscriptions that stay on the bus until the drain completes.
-var socketSubscriptions = []string{
-	httpingressapi.WSRelay.Name,
-	httpingressapi.WSFind.Name,
-	httpingressapi.WSInfo.Name,
-	httpingressapi.WSUpdateLabels.Name,
-	httpingressapi.WSClose.Name,
-}
-
 // socketCall is a request sent to the client that awaits its reply.
 type socketCall struct {
 	reply  chan *http.Response

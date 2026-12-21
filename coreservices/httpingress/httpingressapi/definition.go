@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 419
+const Version = 420
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -298,11 +298,12 @@ var WSRelay = define.Web{ // MARKER: WSRelay
 }
 
 /*
-WSFind finds the local connections whose labels match the selector.
+WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
+new calls.
 */
 var WSFind = define.Function{ // MARKER: WSFind
 	Name: "WSFind",
-	Host: Hostname, Method: "POST", Route: ":444/ws-find", LoadBalancing: define.None, Manual: true,
+	Host: Hostname, Method: "POST", Route: ":444/ws-find", LoadBalancing: define.None,
 	In: WSFindIn{}, Out: WSFindOut{},
 }
 
@@ -315,11 +316,11 @@ type WSFindOut struct { // MARKER: WSFind
 }
 
 /*
-WSInfo returns information about a live connection.
+WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
 */
 var WSInfo = define.Function{ // MARKER: WSInfo
 	Name: "WSInfo",
-	Host: Hostname, Method: "GET", Route: ":444/ws-info", Manual: true,
+	Host: Hostname, Method: "GET", Route: ":444/ws-info",
 	In: WSInfoIn{}, Out: WSInfoOut{},
 }
 
@@ -332,11 +333,11 @@ type WSInfoOut struct { // MARKER: WSInfo
 }
 
 /*
-WSUpdateLabels changes the labels on a connection.
+WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
 */
 var WSUpdateLabels = define.Function{ // MARKER: WSUpdateLabels
 	Name: "WSUpdateLabels",
-	Host: Hostname, Method: "POST", Route: ":444/ws-update-labels", Manual: true,
+	Host: Hostname, Method: "POST", Route: ":444/ws-update-labels",
 	In: WSUpdateLabelsIn{}, Out: WSUpdateLabelsOut{},
 }
 
@@ -354,7 +355,7 @@ WSClose closes a connection.
 */
 var WSClose = define.Function{ // MARKER: WSClose
 	Name: "WSClose",
-	Host: Hostname, Method: "POST", Route: ":444/ws-close", Manual: true,
+	Host: Hostname, Method: "POST", Route: ":444/ws-close",
 	In: WSCloseIn{}, Out: WSCloseOut{},
 }
 
