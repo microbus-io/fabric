@@ -297,6 +297,9 @@ func (f *socketFixture) write(conn *websocket.Conn, start, id string, h http.Hea
 		h = make(http.Header)
 	}
 	h.Set(frame.HeaderMsgId, id)
+	if _, ok := h[frame.HeaderOpCode]; !ok && strings.HasPrefix(start, "HTTP/") {
+		h.Set(frame.HeaderOpCode, frame.OpCodeResponse)
+	}
 	if h.Get("Content-Length") == "" {
 		h.Set("Content-Length", strconv.Itoa(len(body)))
 	}

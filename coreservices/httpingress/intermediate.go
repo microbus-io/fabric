@@ -140,6 +140,7 @@ new calls.`),
 		sub.Description(`WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 
+An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
 - websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
 does not come back, so find the client's new connection, or another client.

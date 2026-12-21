@@ -19,8 +19,12 @@ package httpingress
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,9 +32,16 @@ import (
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/mem"
+	"github.com/microbus-io/fabric/internal/utils"
 )
 
 const socketHeaderLimit = 32 << 10 // Same for all ingress and egress microservices
+
+// Bounds on the error that a client replies with
+const (
+	maxSocketErrorBody    = 1 << 20
+	maxSocketErrorMessage = 16 << 10
+)
 
 // socketMessage is an HTTP message carried over a WebSocket, whole or as one chunk: a request that the ingress sends,
 // or a reply that the client sends.
@@ -92,6 +103,10 @@ func parseSocketMessage(data []byte) (*socketMessage, error) {
 	m.id = frame.Of(m.header).MessageID()
 	if len(m.header.Values(frame.HeaderMsgId)) != 1 || len(m.id) > 64 || !validSocketToken(m.id) {
 		return nil, errors.New("invalid WebSocket message ID")
+	}
+	opCode := frame.Of(m.header).OpCode()
+	if len(m.header.Values(frame.HeaderOpCode)) != 1 || opCode != frame.OpCodeResponse && opCode != frame.OpCodeError {
+		return nil, errors.New("invalid WebSocket op code")
 	}
 	if fragments := len(m.header.Values(frame.HeaderFragment)); fragments != 0 {
 		m.index, m.count = frame.Of(m.header).Fragment()
@@ -217,6 +232,34 @@ func socketPublicHeaders(source http.Header) http.Header {
 		h.Del(name)
 	}
 	return h
+}
+
+// socketReplyError returns the error that a client replied with, in the form in which a microservice replies with one. It
+// takes the message, the status if it is a 4xx or a 5xx, or else a 500, and the properties, other than the public ones,
+// whose names end with a bang. The rest is not the client's to set.
+func socketReplyError(res *http.Response) error {
+	var envelope struct {
+		Err *errors.TracedError `json:"err"`
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxSocketErrorBody+1))
+	if err != nil || len(body) > maxSocketErrorBody || json.Unmarshal(body, &envelope) != nil || envelope.Err == nil {
+		return errors.New("unparsable error from the WebSocket client")
+	}
+	statusCode := envelope.Err.StatusCode
+	if statusCode < 400 || statusCode > 599 {
+		statusCode = http.StatusInternalServerError
+	}
+	message := cmp.Or(envelope.Err.Error(), strings.ToLower(http.StatusText(statusCode)), "error of the WebSocket client")
+	replyErr := errors.Convert(errors.New("%s", utils.TruncateString(message, maxSocketErrorMessage), statusCode))
+	replyErr.Properties = envelope.Err.Properties
+	maps.DeleteFunc(replyErr.Properties, func(name string, _ any) bool {
+		// encoding/json ignores the case of names, so a property such as FaultCode would be read as the fault code upstream
+		return strings.HasSuffix(name, "!") || slices.ContainsFunc(
+			[]string{"error", "statusCode", "faultCode", "stack", "trace"},
+			func(reserved string) bool { return strings.EqualFold(name, reserved) },
+		)
+	})
+	return replyErr
 }
 
 func validSocketToken(value string) bool {

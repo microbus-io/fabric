@@ -922,6 +922,10 @@ nothing marks when the last reader is done, so a freed block could be overwritte
 
 - Every request and response has `Microbus-Msg-Id`. A reply echoes the request's ID. IDs are scoped to the
   request sender. An ID is 1 to 64 ASCII letters, digits, periods, underscores, or hyphens.
+- Every reply has `Microbus-Op-Code`, as one of a microservice does: `Res` for a response, or `Err` for an error, whose
+  body is `{"err":{"error":"message","statusCode":404}}`. The ingress drops a reply without one, or with another, which
+  leaves room for a client to send others later, such as `Ack`. The call then times out, so what it drops and why is in
+  the debug log, for whoever writes a client.
 - A message split across multiple chunks repeats its HTTP start line and headers, with
   `Microbus-Fragment: index/count` and a `Content-Length` for that chunk, as bus fragments do. Indexing starts
   at one. Chunks for different IDs can be interleaved. Reassemble the full body before invoking the handler or
@@ -1009,8 +1013,7 @@ the work may have run:
 
 A `410` without a fault code is the client's own answer. The code, and not the status, is what a caller can rely on, so
 the relay must never pass on one that a client sends: a client that could raise `severed` would have the foreman send
-its step again. A client's reply is an ordinary response whatever its status, and the relay strips its `Microbus-`
-headers, so it cannot pass for an error (`client_cannot_raise_a_fault_code`).
+its step again.
 
 Do not give the first two a 5xx status, `severed` included, which is a `503` elsewhere. The connector logs a 5xx as an
 error and forces a trace, a broadcast to every microservice, so a client could set off both at will by disconnecting, and
@@ -1027,6 +1030,21 @@ step waits for a worker to come rather than fail (`coreservices/foreman/CLAUDE.m
 another purpose, such as to notify a browser whose tab may be closed, must not return the error as it is.
 
 Headers over the protocol's limit fail with a `431` and no fault code, since the same request would fail every time.
+
+A client says itself that its reply is an error, with the op code `Err`, and the relay returns that error, so the caller
+gets it as it does that of a microservice: from a typed call, and passed on by a gateway to the foreman. Do not infer an
+error from the status or the body of a reply. A `404` can be the answer that a caller asked for, and every caller would
+have to guess alike. A reply with the op code `Res` is an ordinary response, whatever its status.
+
+The relay builds the error from what the client sent rather than return it as it is (`socketReplyError`), since the client is
+not trusted. It leaves out the fault code, for the reason above, and the properties whose names end with a bang, which the
+ingress would show to an external client of the caller. `encoding/json` ignores the case of names, so a property named
+`FaultCode` would be read as the fault code by the caller's connector, and is left out too. The status is a 4xx or a
+5xx, and the size is bounded, to that of the errors which Dwarf reads over HTTP.
+
+A client's 5xx is logged as an error and forces a trace, as that of a microservice does. It tells of a failure, and PROD
+exports the spans of a failed step only if its trace is forced. A client cannot set it off on its own, since it can only
+answer a call that it was sent.
 
 Clients do not acknowledge requests, so the attempt to write the last chunk is the ingress's boundary between "did not
 reach the client" and "may have run". The call is marked once the chunk is encoded and before it is written, since a
@@ -1053,7 +1071,8 @@ above:
   ingress closes it, including requests that first arrive after `go-away`.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
   requests' chunks.
-- Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`. Send a body over
+- Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`, and `Microbus-Op-Code`:
+  `Res`, or `Err` for an error, with the error in the body as `{"err":{"error":"message","statusCode":500}}`. Send a body over
   64 KiB in chunks, each WebSocket message at most 96 KiB with a header block of at most 32 KiB. `Content-Length` is
   optional.
 - Apply `Microbus-Time-Budget`, in milliseconds, to the request. A reply after it has run out is dropped.

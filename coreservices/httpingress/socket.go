@@ -300,7 +300,7 @@ func (s *socket) writeChunk(job *socketWrite) bool {
 
 // request sends a request to the client and waits for its reply. A call that did not reach the client, because the
 // connection is closed or draining, fails with websocket_gone, one whose connection closes before the reply with severed,
-// and one whose context ends with time_budget.
+// one whose context ends with time_budget, and one that the client answers with an error with that error.
 func (s *socket) request(
 	ctx context.Context, method string, path string, h http.Header, body []byte,
 ) (*http.Response, error) {
@@ -367,35 +367,38 @@ func (s *socket) request(
 	return nil, socketGone(s.info.ID)
 }
 
-// assembleReply collects the chunks of a client's reply to a pending call, and returns the reply once complete. It
-// drops a chunk that no sent call awaits or that does not fit its reply.
-func (s *socket) assembleReply(m *socketMessage) *socketMessage {
+// assembleReply collects the chunks of a client's reply to a pending call, and returns the reply once complete, or nil
+// until then. A chunk that no sent call awaits, or that does not fit its reply, is an error.
+func (s *socket) assembleReply(m *socketMessage) (*socketMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	call := s.pending[m.id]
 	if s.reason != "" || call == nil || !call.sent {
-		return nil
+		return nil, errors.New("no call awaits the reply")
 	}
 	if m.index == 1 {
 		if call.defrag != nil {
-			return nil
+			return nil, errors.New("repeated first chunk")
 		}
 		if m.count == 1 {
-			return m
+			return m, nil
 		}
 		call.defrag = httpx.NewDefragResponse()
 	} else if call.defrag == nil {
-		return nil
+		return nil, errors.New("chunk %d of %d without the first", m.index, m.count)
 	}
 	final, err := call.defrag.Add(m.response)
-	if err != nil || !final {
-		return nil
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	if !final {
+		return nil, nil
 	}
 	defrag := call.defrag
 	call.defrag = nil
 	res, err := defrag.Integrated()
 	if err != nil {
-		return nil
+		return nil, errors.Trace(err)
 	}
 	return &socketMessage{
 		id:       m.id,
@@ -403,7 +406,7 @@ func (s *socket) assembleReply(m *socketMessage) *socketMessage {
 		response: res,
 		index:    1,
 		count:    1,
-	}
+	}, nil
 }
 
 // readLoop reads the client's replies until the connection closes. It drops any message that is not a reply to a
@@ -414,30 +417,52 @@ func (s *socket) readLoop() {
 		if err != nil {
 			return
 		}
-		if kind != websocket.MessageBinary {
-			continue
-		}
-		m, err := parseSocketMessage(data)
+		err = s.receive(kind, data)
 		if err != nil {
-			continue
-		}
-		m = s.assembleReply(m)
-		if m != nil {
-			s.receiveReply(m)
+			s.svc.LogDebug(s.ctx, "Dropped a message of a WebSocket client",
+				"conn", s.info.ID,
+				"error", err,
+			)
 		}
 	}
+}
+
+// receive handles a message from the client, or returns an error if it is not a reply to a pending call.
+func (s *socket) receive(kind websocket.MessageType, data []byte) error {
+	if kind != websocket.MessageBinary {
+		return errors.New("not a binary message")
+	}
+	m, err := parseSocketMessage(data)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	m, err = s.assembleReply(m)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if m != nil {
+		s.receiveReply(m)
+	}
+	return nil
 }
 
 // receiveReply delivers a client's reply to the call that awaits it. A reply that no sent call awaits is dropped.
 func (s *socket) receiveReply(m *socketMessage) {
 	res := m.response
-	res.Header = socketPublicHeaders(res.Header)
-	res.Header.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
+	var replyErr error
+	if frame.Of(res.Header).OpCode() == frame.OpCodeError {
+		replyErr = socketReplyError(res)
+		res = nil
+	} else {
+		res.Header = socketPublicHeaders(res.Header)
+		res.Header.Set("Content-Length", strconv.FormatInt(res.ContentLength, 10))
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if call := s.pending[m.id]; call != nil && call.sent {
+	if call := s.pending[m.id]; call != nil && call.sent && call.err == nil {
 		select {
 		case call.reply <- res:
+			call.err = replyErr
 		default:
 		}
 	}

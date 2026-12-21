@@ -53,7 +53,7 @@ const (
 type socketCall struct {
 	reply  chan *http.Response
 	sent   bool                  // The last chunk was written to the socket
-	err    error                 // The call failed before its first chunk was written
+	err    error                 // The call failed before its first chunk was written, or the client replied with an error
 	defrag *httpx.DefragResponse // The reply being reassembled, if it came in chunks
 }
 

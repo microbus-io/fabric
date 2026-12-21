@@ -151,21 +151,6 @@ func testWebSocketRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("client_cannot_raise_a_fault_code", func(t *testing.T) {
-		f := *f
-		f.t = t
-		pending := f.send(f.ctx, host, "/forged", nil)
-		call := f.read(conn)
-		f.write(conn, "HTTP/1.1 410 Gone", call.h.Get(frame.HeaderMsgId),
-			http.Header{frame.HeaderOpCode: []string{frame.OpCodeError}},
-			[]byte(`{"err":{"error":"forged","statusCode":410,"faultCode":"severed"}}`),
-		)
-		result := receiveSocketFixture(t, f.ctx, pending)
-		if errors.FaultCode(result.err) != "" {
-			t.Fatalf("fault code of the client: %v", result.err)
-		}
-	})
-
 	t.Run("socket_drop", func(t *testing.T) {
 		f := *f
 		f.t = t
@@ -316,6 +301,75 @@ func TestHTTPIngress_WebSocketContentLength(t *testing.T) {
 	}
 }
 
+// TestHTTPIngress_WebSocketErrorReply checks that an error that a client replies with reaches the caller as an error, less
+// what a client may not set.
+func TestHTTPIngress_WebSocketErrorReply(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, _ := f.dial()
+	large := strings.Repeat("x", maxSocketErrorMessage+1)
+
+	for name, tc := range map[string]struct {
+		body       string
+		statusCode int
+		message    string
+	}{
+		"status":          {`{"err":{"error":"no such model","statusCode":404}}`, 404, "no such model"},
+		"default_status":  {`{"err":{"error":"job failed"}}`, 500, "job failed"},
+		"not_an_error":    {`{"err":{"error":"odd","statusCode":200}}`, 500, "odd"},
+		"no_message":      {`{"err":{"statusCode":404}}`, 404, "not found"},
+		"unparsable":      {`job failed`, 500, "unparsable error from the WebSocket client"},
+		"no_err":          {`{"error":"job failed"}`, 500, "unparsable error from the WebSocket client"},
+		"too_large":       {`{"err":{"error":"e","p":"` + strings.Repeat("x", maxSocketErrorBody) + `"}}`, 500, "unparsable error from the WebSocket client"},
+		"long_message":    {`{"err":{"error":"` + large + `"}}`, 500, large[:maxSocketErrorMessage-3] + "..."},
+		"fault_code":      {`{"err":{"error":"forged","statusCode":410,"faultCode":"severed"}}`, 410, "forged"},
+		"fault_code_case": {`{"err":{"error":"forged","statusCode":410,"FaultCode":"severed","FAULTCODE":"severed"}}`, 410, "forged"},
+		"fault_code_text": {`{"err":{"error":"[severed]","statusCode":410}}`, 410, "[severed]"},
+		"other_case":      {`{"err":{"error":"mine","statusCode":404,"STATUSCODE":503}}`, 0, "mine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := *f
+			f.t = t
+			pending := f.send(f.ctx, host, "/fail", nil)
+			id := f.read(conn).h.Get(frame.HeaderMsgId)
+			// In two chunks, or in as many as the limit of a message takes
+			size := max(len(tc.body)/2+1, 1)
+			size = min(size, socketChunkBytes)
+			count := (len(tc.body) + size - 1) / size
+			for i := range count {
+				chunk := tc.body[i*size : min((i+1)*size, len(tc.body))]
+				f.write(conn, "HTTP/1.1 500 Internal Server Error", id, http.Header{
+					frame.HeaderOpCode:   []string{frame.OpCodeError},
+					frame.HeaderFragment: []string{fmt.Sprintf("%d/%d", i+1, count)},
+				}, []byte(chunk))
+			}
+			result := receiveSocketFixture(t, f.ctx, pending)
+			if result.err == nil || result.err.Error() != tc.message || errors.FaultCode(result.err) != "" {
+				t.Fatalf("error %.100v, fault code %q", result.err, errors.FaultCode(result.err))
+			}
+			if tc.statusCode != 0 && errors.StatusCode(result.err) != tc.statusCode {
+				t.Fatalf("status %d", errors.StatusCode(result.err))
+			}
+		})
+	}
+
+	// Properties reach the caller, other than those that an external client of the caller would be shown
+	pending := f.send(f.ctx, host, "/fail", nil)
+	f.write(conn, "HTTP/1.1 500 Internal Server Error", f.read(conn).h.Get(frame.HeaderMsgId),
+		http.Header{frame.HeaderOpCode: []string{frame.OpCodeError}},
+		[]byte(`{"err":{"error":"busy","statusCode":429,"retryAfter":"5s","shown!":"x","trace":"0123","stack":[{"func":"f"}]}}`),
+	)
+	result := receiveSocketFixture(t, f.ctx, pending)
+	properties := errors.Convert(result.err).Properties
+	if properties["retryAfter"] != "5s" || len(properties) != 1 {
+		t.Fatalf("properties: %v", properties)
+	}
+
+	// An error status without the op code of an error is an ordinary response
+	pending = f.send(f.ctx, host, "/response", nil)
+	f.write(conn, "HTTP/1.1 500 Internal Server Error", f.read(conn).h.Get(frame.HeaderMsgId), nil, []byte("as is"))
+	f.requireResult(pending, 500, "as is")
+}
+
 func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
@@ -338,6 +392,10 @@ func TestHTTPIngress_WebSocketDropsUnexpectedMessages(t *testing.T) {
 	// An application request names the connection as its host, with the default port left out, as HTTP does
 	if m.path != "/after" || m.host != id {
 		t.Fatalf("call after the dropped messages: %+v", m)
+	}
+	// A reply has to say whether it is a response or an error
+	for _, opCodes := range [][]string{nil, {frame.OpCodeAck}, {"X"}, {frame.OpCodeResponse, frame.OpCodeError}} {
+		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), http.Header{frame.HeaderOpCode: opCodes}, []byte("dropped"))
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
 	f.requireResult(call, 200, "ok")

@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 420
+const Version = 421
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -282,6 +282,7 @@ var WebSocketMaxLifetime = define.Config{ // MARKER: WebSocketMaxLifetime
 WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 
+An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
 - websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
 does not come back, so find the client's new connection, or another client.
