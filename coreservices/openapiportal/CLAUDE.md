@@ -10,11 +10,11 @@ The portal exposes two web endpoints - `Document` (`/openapi.json`) for machine 
 
 ### Aggregate by default, single-host on demand
 
-Without `?hostname`, `Document` multicasts `//all:888/openapi.json` and merges every service's per-service doc into one aggregated document. With `?hostname=X`, it proxies to that single service's `:888/openapi.json` directly. Per-claim filtering happens at each source service via the actor header propagated through the bus call. The aggregate also filters paths by the request's port (with `:0` paths treated as wildcards).
+Without `?hostname`, `Document` multicasts `//all:888/openapi.json` and merges every service's per-service doc into one aggregated document. With `?hostname=X`, it fetches that single service's `:888/openapi.json` directly. Per-claim filtering happens at each source service via the actor header propagated through the bus call. All views list only the paths on the port of the request (with `:0` paths treated as wildcards), since those are what the caller can reach by the same way. A microservice's own `:888/openapi.json` lists all its ports, those of the control subscriptions included.
 
-### Aggregate caching, single-host pass-through
+### Aggregate caching
 
-Aggregates are cached in a distributed cache, `Documents`, which `OnStartup` creates and `OnShutdown` closes, keyed by `(claims-digest, request-port)` with a 30s TTL and 64 MiB memory cap. Per-service docs change rarely, and a stale aggregate is benign - a short TTL absorbs most of the cost while keeping latency low under bursty traffic. The digest leaves out `jti`, `iat`, `nbf` and `exp`, since the ingress mints a token for each request, and a digest of those would never be seen twice. It covers every other claim, since any of them can be in a `requiredClaims`, so callers share an aggregate only if their claims are the same. The single-host variant (`?hostname=X`) is a thin pass-through to `:888/openapi.json` and isn't cached: the source is one bus hop away and its result already varies per caller, so an extra cache layer would only complicate invalidation.
+Aggregates are cached in a distributed cache, `Documents`, which `OnStartup` creates and `OnShutdown` closes, keyed by `(claims-digest, request-port)` with a 30s TTL and 64 MiB memory cap. Per-service docs change rarely, and a stale aggregate is benign - a short TTL absorbs most of the cost while keeping latency low under bursty traffic. The digest leaves out `jti`, `iat`, `nbf` and `exp`, since the ingress mints a token for each request, and a digest of those would never be seen twice. It covers every other claim, since any of them can be in a `requiredClaims`, so callers share an aggregate only if their claims are the same. Requests that miss the cache together build it once per replica. The list of the `Explorer` is made from the cached aggregate, so that the two agree, and a view of the page costs no multicast of its own. The single-host variant (`?hostname=X`) fetches `:888/openapi.json` and isn't cached: the source is one bus hop away and its result already varies per caller, so an extra cache layer would only complicate invalidation.
 
 ### Aggregate `info`
 
@@ -22,7 +22,7 @@ The aggregate carries `info.title: "Microbus"` and `info.version: "1"` as placeh
 
 ### Strict-merge on aggregate
 
-Failure of any single service while building the aggregate short-circuits the whole call. The alternative (best-effort with partial results) was rejected because consumers (e.g. the MCP wrapper) shouldn't see a tool list silently shrink because one service was slow or down - better to fail loudly and let the caller retry.
+Failure of any single service while building the aggregate short-circuits the whole call. The alternative (best-effort with partial results) was rejected because consumers (e.g. the MCP wrapper) shouldn't see a tool list silently shrink because one service was slow or down - better to fail loudly and let the caller retry. A microservice fails here if it took the request and then returned an error, went silent, or did not respond in time. One that is not on the bus takes no request, and is left out, since nothing tells of it.
 
 ### Schema pruning is transitive
 
@@ -44,6 +44,13 @@ The Explorer renders sample JSON objects (Go zero values, declaration-order prop
 
 In Microbus an error is just an error: 4XX and 5XX always share the same `StreamedError` schema, and any claim-gated 401/403 typically reuse it. The Explorer collapses responses with identical schemas into one row, joining their codes (`4XX, 5XX`) and descriptions (`User error / Server error`). Otherwise the page repeats the same schema block under each error code without adding information.
 
-### `assembleAggregate`'s decode-modify-encode pattern
+### A hostname in the URL is the client's to get right
 
-The aggregator stores merged `components.schemas` as `any` (raw passthrough from per-service docs) so it doesn't have to take a typed dependency on `*jsonschema.Schema` in this file. At marshal time, the aggregate is encoded without schemas, then schemas are spliced in via a JSON-level decode/modify/encode. Slightly slower than typed merging, but keeps the schema map agnostic.
+`?hostname=` is typed by a person or built by a client, so a hostname that is not valid is a `400`, and one that no
+microservice has is a `404`, rather than the `502` that an ack timeout becomes. A `5xx` would force a trace, a broadcast to
+every microservice, which a client could then cause at will.
+
+### The Explorer's links are relative
+
+The Explorer lists the endpoints on the port that it is asked on, which the external URL names, as in `/openapi:1234`. A link
+to `/openapi` would lead to port 443, so the links have only a query.

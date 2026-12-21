@@ -22,6 +22,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -75,7 +76,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, returns the document of that microservice alone. Either lists only the endpoints on the port of the request that the claims of the caller allow.
 */
 func (svc *Service) Document(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: Document
 	if hostname := r.URL.Query().Get("hostname"); hostname != "" {
@@ -84,26 +85,29 @@ func (svc *Service) Document(w http.ResponseWriter, r *http.Request) (err error)
 	return svc.openAPIAggregate(w, r)
 }
 
-// openAPIAggregate multicasts `//all:888/openapi.json`, merges the per-service docs into one
-// document with one tag per service, filters paths by the request's port, and prunes orphan
-// schemas + tags. Result is cached in the distributed cache by (claims-digest, request-port).
+// openAPIAggregate writes the document of all microservices.
 func (svc *Service) openAPIAggregate(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	reqPort := httpx.EffectivePort(r.URL)
-	cacheKey := "agg:" + claimsDigest(r) + ":" + reqPort
-	cache := svc.cache
-
-	var cached []byte
-	found, err := cache.Get(ctx, cacheKey, &cached)
+	body, err := svc.loadAggregate(r)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	if found {
-		return writeJSON(w, cached)
-	}
+	return writeJSON(w, body)
+}
 
-	// Schemas are spliced in at marshal time (assembleAggregate) so we don't need to import
-	// the jsonschema typing into this file.
+// loadAggregate returns the JSON of the document of all microservices, which is cached by the claims of the caller and the
+// port of the request. Requests that miss the cache at the same time share the work of building it.
+func (svc *Service) loadAggregate(r *http.Request) (body []byte, err error) {
+	reqPort := httpx.EffectivePort(r.URL)
+	cacheKey := "agg:" + claimsDigest(r) + ":" + reqPort
+	body, err = svc.cache.LoadOrCompute(r.Context(), cacheKey, func(ctx context.Context) ([]byte, error) {
+		return svc.buildAggregate(ctx, reqPort)
+	}, dlru.Compress(true))
+	return body, errors.Trace(err)
+}
+
+// buildAggregate multicasts `//all:888/openapi.json` and merges the per-service docs into one document with one tag per
+// service. It lists only the operations on the port, and prunes orphan schemas and tags.
+func (svc *Service) buildAggregate(ctx context.Context, reqPort string) (body []byte, err error) {
 	aggregate := &openapi.Document{
 		OpenAPI: "3.1.0",
 		Info: openapi.Info{
@@ -112,19 +116,19 @@ func (svc *Service) openAPIAggregate(w http.ResponseWriter, r *http.Request) err
 		},
 		Paths: map[string]map[string]*openapi.Operation{},
 		Components: &openapi.Components{
+			Schemas:         map[string]*jsonschema.Schema{},
 			SecuritySchemes: map[string]*openapi.SecurityScheme{},
 		},
 	}
-	mergedSchemas := map[string]any{}
 
 	tagsByName := map[string]*openapi.Tag{}
 	for r := range controlapi.NewMulticastClient(svc).ForHost("all").OpenAPI(ctx) {
 		doc, status, err := r.Get()
 		if err != nil {
-			return errors.Trace(err)
+			return nil, errors.Trace(err)
 		}
 		if status != 0 && status != http.StatusOK {
-			return errors.New("openapi fetch failed", "status", status)
+			return nil, errors.New("openapi fetch failed", "status", status)
 		}
 		if doc == nil {
 			continue
@@ -136,63 +140,26 @@ func (svc *Service) openAPIAggregate(w http.ResponseWriter, r *http.Request) err
 			aggregate.Tags = append(aggregate.Tags, tag)
 		}
 		// Merge paths, port-filtered and tagged.
+		filterOperations(doc, reqPort)
 		for path, methods := range doc.Paths {
-			if !portMatches(path, reqPort) {
-				continue
+			if aggregate.Paths[path] == nil {
+				aggregate.Paths[path] = map[string]*openapi.Operation{}
 			}
 			for method, op := range methods {
-				if op == nil {
-					continue
-				}
-				if !aggregatableFeatureType(op.XFeatureType) {
-					continue
-				}
 				if hostname != "" {
 					op.Tags = append(op.Tags, hostname)
-				}
-				if aggregate.Paths[path] == nil {
-					aggregate.Paths[path] = map[string]*openapi.Operation{}
 				}
 				aggregate.Paths[path][method] = op
 			}
 		}
 		// Merge components.
 		if doc.Components != nil {
-			for k, v := range doc.Components.Schemas {
-				mergedSchemas[k] = v
-			}
-			for k, v := range doc.Components.SecuritySchemes {
-				aggregate.Components.SecuritySchemes[k] = v
-			}
+			maps.Copy(aggregate.Components.Schemas, doc.Components.Schemas)
+			maps.Copy(aggregate.Components.SecuritySchemes, doc.Components.SecuritySchemes)
 		}
 	}
 
-	// Prune schemas no longer referenced by any retained path. Walk transitively because
-	// schemas can reference other schemas.
-	keptRefs := collectRefs(aggregate)
-	for {
-		grew := false
-		for k := range keptRefs {
-			schema, ok := mergedSchemas[k]
-			if !ok {
-				continue
-			}
-			for r := range collectRefsFromValue(schema) {
-				if !keptRefs[r] {
-					keptRefs[r] = true
-					grew = true
-				}
-			}
-		}
-		if !grew {
-			break
-		}
-	}
-	for k := range mergedSchemas {
-		if !keptRefs[k] {
-			delete(mergedSchemas, k)
-		}
-	}
+	pruneSchemas(aggregate)
 
 	// Prune tags whose service contributed no kept operation.
 	usedTags := map[string]bool{}
@@ -211,17 +178,8 @@ func (svc *Service) openAPIAggregate(w http.ResponseWriter, r *http.Request) err
 	}
 	aggregate.Tags = keptTags
 
-	body, err := assembleAggregate(aggregate, mergedSchemas)
-	if err != nil {
-		return errors.Trace(err)
-	}
-
-	err = cache.Set(ctx, cacheKey, body, dlru.Compress(true))
-	if err != nil && errors.FaultCode(err) != "ack_timeout" {
-		// The document is good without being cached
-		svc.LogWarn(ctx, "Document not cached", "error", err)
-	}
-	return writeJSON(w, body)
+	body, err = json.Marshal(aggregate)
+	return body, errors.Trace(err)
 }
 
 /*
@@ -234,35 +192,31 @@ func (svc *Service) Explorer(w http.ResponseWriter, r *http.Request) (err error)
 	return svc.exploreList(w, r)
 }
 
-// exploreList multicasts to every service and renders a one-line summary per service.
+// exploreList renders a one-line summary per service, which it takes from the document of all microservices.
 func (svc *Service) exploreList(w http.ResponseWriter, r *http.Request) error {
-	ctx := r.Context()
-	reqPort := httpx.EffectivePort(r.URL)
-
+	body, err := svc.loadAggregate(r)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	var doc openapi.Document
+	err = json.Unmarshal(body, &doc)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	counts := map[string]int{}
+	for _, methods := range doc.Paths {
+		for _, op := range methods {
+			for _, tag := range op.Tags {
+				counts[tag]++
+			}
+		}
+	}
 	var entries []*exploreSvc
-	for resp := range controlapi.NewMulticastClient(svc).ForHost("all").OpenAPI(ctx) {
-		doc, _, err := resp.Get()
-		if err != nil || doc == nil {
-			continue
-		}
-		count := 0
-		for path, methods := range doc.Paths {
-			if !portMatches(path, reqPort) {
-				continue
-			}
-			for _, op := range methods {
-				if op != nil && aggregatableFeatureType(op.XFeatureType) {
-					count++
-				}
-			}
-		}
-		if count == 0 {
-			continue
-		}
+	for _, tag := range doc.Tags {
 		entries = append(entries, &exploreSvc{
-			Hostname:    doc.Info.Title,
-			Description: doc.Info.Description,
-			Count:       count,
+			Hostname:    tag.Name,
+			Description: tag.Description,
+			Count:       counts[tag.Name],
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Hostname < entries[j].Hostname })
@@ -325,29 +279,14 @@ type exploreResp struct {
 // exploreHost fetches a single service's doc and renders its operations sorted by path
 // then method.
 func (svc *Service) exploreHost(w http.ResponseWriter, r *http.Request, hostname string) error {
-	ctx := r.Context()
-	reqPort := httpx.EffectivePort(r.URL)
-
-	doc, status, err := controlapi.NewClient(svc).ForHost(hostname).OpenAPI(ctx)
+	doc, err := svc.fetchDocument(r, hostname)
 	if err != nil {
 		return errors.Trace(err)
-	}
-	if status != 0 && status != http.StatusOK {
-		return errors.New("openapi fetch failed", "status", status)
-	}
-	if doc == nil {
-		return errors.New("not found", http.StatusNotFound)
 	}
 
 	var ops []*exploreOp
 	for path, methods := range doc.Paths {
-		if !portMatches(path, reqPort) {
-			continue
-		}
 		for method, op := range methods {
-			if op == nil || !aggregatableFeatureType(op.XFeatureType) {
-				continue
-			}
 			ops = append(ops, buildExploreOp(doc, method, path, op))
 		}
 	}
@@ -361,29 +300,43 @@ func (svc *Service) exploreHost(w http.ResponseWriter, r *http.Request, hostname
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	return errors.Trace(svc.WriteResTemplate(w, "explore.html", &exploreData{
-		Hostname:    hostname,
+		Hostname:    doc.Info.Title,
 		Description: doc.Info.Description,
 		Operations:  ops,
 	}))
 }
 
-// openAPISingle is a thin proxy to a single service's `:888/openapi.json`.
-// Operations whose feature type is outside the portal's whitelist (tasks, etc.)
-// are stripped so the per-host view stays consistent with the aggregate.
-func (svc *Service) openAPISingle(w http.ResponseWriter, r *http.Request, hostname string) error {
-	doc, status, err := controlapi.NewClient(svc).ForHost(hostname).OpenAPI(r.Context())
+// fetchDocument returns the document of the microservice with the hostname, with only the operations on the port of the
+// request. The hostname comes from the client: one that is not valid is a 400, and one that no microservice has is a 404.
+func (svc *Service) fetchDocument(r *http.Request, hostname string) (doc *openapi.Document, err error) {
+	hostname = strings.ToLower(hostname)
+	err = httpx.ValidateHostname(hostname)
 	if err != nil {
-		return errors.Trace(err)
+		return nil, errors.Trace(err, http.StatusBadRequest)
+	}
+	doc, status, err := controlapi.NewClient(svc).ForHost(hostname).OpenAPI(r.Context())
+	if errors.FaultCode(err) == "ack_timeout" {
+		return nil, errors.New("no microservice with the hostname '%s'", hostname, http.StatusNotFound)
+	}
+	if err != nil {
+		return nil, errors.Trace(err)
 	}
 	if status != 0 && status != http.StatusOK {
-		return errors.New("openapi fetch failed", "status", status)
+		return nil, errors.New("openapi fetch failed", "status", status)
 	}
 	if doc == nil {
-		return errors.New("empty openapi document", http.StatusBadGateway)
+		return nil, errors.New("empty openapi document", http.StatusBadGateway)
 	}
+	filterOperations(doc, httpx.EffectivePort(r.URL))
+	return doc, nil
+}
+
+// filterOperations drops the operations of the document that are on another port than the one given, and those of a type
+// that the portal does not list, such as tasks.
+func filterOperations(doc *openapi.Document, port string) {
 	for path, methods := range doc.Paths {
 		for method, op := range methods {
-			if op == nil || !aggregatableFeatureType(op.XFeatureType) {
+			if op == nil || !aggregatableFeatureType(op.XFeatureType) || !portMatches(path, port) {
 				delete(methods, method)
 			}
 		}
@@ -391,33 +344,15 @@ func (svc *Service) openAPISingle(w http.ResponseWriter, r *http.Request, hostna
 			delete(doc.Paths, path)
 		}
 	}
-	// Drop schemas no longer referenced by any kept operation. Without this,
-	// pruning paths would leak orphan task-only schemas in components.schemas.
-	if doc.Components != nil && len(doc.Components.Schemas) > 0 {
-		keptRefs := collectRefs(doc)
-		// Walk transitively: a kept schema can $ref another schema.
-		changed := true
-		for changed {
-			changed = false
-			for k := range keptRefs {
-				schema, ok := doc.Components.Schemas[k]
-				if !ok {
-					continue
-				}
-				for r := range collectRefsFromValue(schema) {
-					if !keptRefs[r] {
-						keptRefs[r] = true
-						changed = true
-					}
-				}
-			}
-		}
-		for k := range doc.Components.Schemas {
-			if !keptRefs[k] {
-				delete(doc.Components.Schemas, k)
-			}
-		}
+}
+
+// openAPISingle writes the document of a single microservice.
+func (svc *Service) openAPISingle(w http.ResponseWriter, r *http.Request, hostname string) error {
+	doc, err := svc.fetchDocument(r, hostname)
+	if err != nil {
+		return errors.Trace(err)
 	}
+	pruneSchemas(doc)
 	body, err := json.Marshal(doc)
 	if err != nil {
 		return errors.Trace(err)
@@ -425,92 +360,43 @@ func (svc *Service) openAPISingle(w http.ResponseWriter, r *http.Request, hostna
 	return writeJSON(w, body)
 }
 
-// assembleAggregate marshals the aggregate doc, splicing in the merged schemas at marshal
-// time via decode-modify-encode. Schemas held as `any` keep the map agnostic of jsonschema
-// typing. Schema keys are sorted for stable output regardless of map iteration order.
-func assembleAggregate(doc *openapi.Document, schemas map[string]any) ([]byte, error) {
-	docBytes, err := json.Marshal(doc)
-	if err != nil {
-		return nil, errors.Trace(err)
+// pruneSchemas drops the schemas that the paths of the document do not refer to, directly or through other schemas.
+func pruneSchemas(doc *openapi.Document) {
+	if doc.Components == nil {
+		return
 	}
-	if len(schemas) == 0 {
-		return docBytes, nil
-	}
-	var asMap map[string]json.RawMessage
-	if err := json.Unmarshal(docBytes, &asMap); err != nil {
-		return nil, errors.Trace(err)
-	}
-	var components map[string]json.RawMessage
-	if raw, ok := asMap["components"]; ok {
-		if err := json.Unmarshal(raw, &components); err != nil {
-			return nil, errors.Trace(err)
+	kept := map[string]bool{}
+	pending := schemaRefs(doc.Paths)
+	for len(pending) > 0 {
+		key := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		schema := doc.Components.Schemas[key]
+		if schema == nil || kept[key] {
+			continue
 		}
-	} else {
-		components = map[string]json.RawMessage{}
+		kept[key] = true
+		pending = append(pending, schemaRefs(schema)...)
 	}
-	keys := make([]string, 0, len(schemas))
-	for k := range schemas {
-		keys = append(keys, k)
+	for key := range doc.Components.Schemas {
+		if !kept[key] {
+			delete(doc.Components.Schemas, key)
+		}
 	}
-	sort.Strings(keys)
-	ordered := make(map[string]any, len(schemas))
-	for _, k := range keys {
-		ordered[k] = schemas[k]
-	}
-	schemasJSON, err := json.Marshal(ordered)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	components["schemas"] = schemasJSON
-	componentsJSON, err := json.Marshal(components)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	asMap["components"] = componentsJSON
-	return json.Marshal(asMap)
 }
 
-// collectRefs walks every kept path/operation in the doc and returns the set of schema keys
-// reachable via `$ref` strings of the form `#/components/schemas/<key>`. The caller expands
-// this transitively through `collectRefsFromValue` to follow schema-to-schema references.
-func collectRefs(doc *openapi.Document) map[string]bool {
-	keys := map[string]bool{}
-	docBytes, err := json.Marshal(doc)
+// schemaRefs returns the keys of the schemas that the JSON of the value refers to with a `$ref` of the form
+// `#/components/schemas/<key>`.
+func schemaRefs(value any) (keys []string) {
+	b, err := json.Marshal(value)
 	if err != nil {
-		return keys
+		return nil // Encoding the document fails too
 	}
-	scanRefs(string(docBytes), keys)
+	refs := strings.Split(string(b), `"$ref":"#/components/schemas/`)
+	for _, ref := range refs[1:] {
+		key, _, _ := strings.Cut(ref, `"`)
+		keys = append(keys, key)
+	}
 	return keys
-}
-
-// collectRefsFromValue marshals a single schema (held as `any` since the merged schema map
-// stores raw passthrough values) and returns the set of `$ref` schema keys it contains.
-func collectRefsFromValue(v any) map[string]bool {
-	keys := map[string]bool{}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return keys
-	}
-	scanRefs(string(b), keys)
-	return keys
-}
-
-// scanRefs adds every `#/components/schemas/<key>` reference found in s to keys.
-func scanRefs(s string, keys map[string]bool) {
-	const prefix = `"$ref":"#/components/schemas/`
-	for {
-		i := strings.Index(s, prefix)
-		if i < 0 {
-			return
-		}
-		s = s[i+len(prefix):]
-		j := strings.IndexByte(s, '"')
-		if j < 0 {
-			return
-		}
-		keys[s[:j]] = true
-		s = s[j:]
-	}
 }
 
 // buildExploreOp assembles the expanded data for one operation: parameters, request body
@@ -665,6 +551,12 @@ func writeExampleObject(buf *strings.Builder, doc *openapi.Document, schema *jso
 	if schema.Properties != nil {
 		for p := schema.Properties.Oldest(); p != nil; p = p.Next() {
 			pairs = append(pairs, kv{p.Key, p.Value})
+		}
+	}
+	if len(pairs) == 0 {
+		for _, value := range schema.PatternProperties { // The values of a map with integer keys
+			pairs = append(pairs, kv{"0", value})
+			break
 		}
 	}
 	if len(pairs) == 0 && schema.AdditionalProperties != nil {

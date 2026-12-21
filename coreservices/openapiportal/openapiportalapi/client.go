@@ -76,7 +76,7 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 }
 
 /*
-Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, returns the document of that microservice alone. Either lists only the endpoints on the port of the request that the claims of the caller allow.
 */
 func (_c Client) Document(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: Document
 	return _c.svc.Request(
@@ -90,7 +90,7 @@ func (_c Client) Document(ctx context.Context, relativeURL string) (res *http.Re
 }
 
 /*
-Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, returns the document of that microservice alone. Either lists only the endpoints on the port of the request that the claims of the caller allow.
 */
 func (_c MulticastClient) Document(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: Document
 	return _c.svc.Publish(

@@ -82,7 +82,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Document
 		openapiportalapi.Document.Name, svc.Document,
 		sub.At(openapiportalapi.Document.Method, openapiportalapi.Document.Route),
-		sub.Description(`Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.`),
+		sub.Description(`Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, returns the document of that microservice alone. Either lists only the endpoints on the port of the request that the claims of the caller allow.`),
 		sub.Web(),
 	)
 	svc.Subscribe( // MARKER: Explorer

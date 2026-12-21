@@ -72,7 +72,7 @@ limitations under the License.
 </head>
 <body>
 {{if .Hostname}}
-  <div class="back"><a href="/openapi">&larr; All services</a></div>
+  <div class="back"><a href="?">&larr; All services</a></div>
   <h1>{{.Hostname}}</h1>
   {{if .Description}}<p class="lead">{{.Description}}</p>{{end}}
   {{range .Operations}}
@@ -130,7 +130,7 @@ limitations under the License.
   <p class="lead">Browse the microservices on the bus.</p>
   {{range .Services}}
   <div class="service">
-    <div class="service-name"><a href="/openapi?hostname={{.Hostname}}">{{.Hostname}}</a></div>
+    <div class="service-name"><a href="?hostname={{.Hostname}}">{{.Hostname}}</a></div>
     {{if .Description}}<div class="service-desc">{{.Description}}</div>{{end}}
     <div class="service-meta">{{.Count}} endpoint{{if ne .Count 1}}s{{end}}</div>
   </div>

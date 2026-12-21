@@ -31,14 +31,14 @@ const Hostname = "openapi.core"
 const Name = "OpenAPIPortal"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 169
+const Version = 170
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The OpenAPI portal serves an aggregated OpenAPI 3.1 document covering every microservice on the bus,
-plus per-service docs proxied from each microservice's :888/openapi.json. Endpoints are filtered by the caller's claims
-(per-service) and the request's port (consumer-side).`
+and the document of each microservice alone. Both list only the endpoints on the port of the request that the claims of
+the caller allow.`
 
-// Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, proxies to that single service's :888/openapi.json. Filtered by the caller's claims; the aggregate is also filtered by the request's port.
+// Document returns the OpenAPI 3.1 document as JSON. Without a hostname query arg, returns an aggregate covering every microservice on the bus. With ?hostname=<host>, returns the document of that microservice alone. Either lists only the endpoints on the port of the request that the claims of the caller allow.
 var Document = define.Web{ // MARKER: Document
 	Name: "Document",
 	Host: Hostname, Method: "GET", Route: "//openapi.json:0",
