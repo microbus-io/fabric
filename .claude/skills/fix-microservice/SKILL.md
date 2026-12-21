@@ -102,6 +102,10 @@ Fix the findings one by one, the highest priority first.
 - **Test** - see it fail at its own check, and not at the build or the setup, when the behavior that it pins is broken. To
   break the code without touching its file, run `go test -overlay` with a changed copy.
 
+A test that depends on timing, such as one that waits for a goroutine, a log or a timeout, can pass once and fail later. Run
+it many times with `-race`, with several runs at the same time, before relying on it. Before writing that something cannot be
+tested, try it.
+
 Fix the cause rather than the symptom, and look for the same mistake elsewhere in the microservice, other than where an
 entry that you leave alone covers it. Record something else that you notice as a new entry rather than widen the change.
 
