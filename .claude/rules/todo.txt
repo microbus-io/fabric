@@ -92,7 +92,7 @@ decision gets an entry of its own.
 | `Open` | Ready to be worked on | |
 | `Needs a decision` | It waits for a person, because the fix changes a contract or a policy | What there is to decide |
 | `Blocked` | It waits for something else, such as a release of a dependency | What it waits for |
-| `Fixed on <branch>` | Only in `TODO.local.md`. Fixed, committed or not, but not on the default branch yet | What was done, if not the next step |
+| `Fixed on <branch>` | Only in `TODO.local.md`. Fixed, committed or not, but not on the default branch yet | How the fix was verified, and what that does not cover, such as other databases or a race. What was done, if not the next step |
 | `Won't fix` | Only in `TODO.local.md`. A private finding that was rejected | Why it was rejected |
 
 A finding needs a decision if its fix changes any of these:
