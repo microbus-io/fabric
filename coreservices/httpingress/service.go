@@ -1161,6 +1161,8 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 /*
 WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
+Rather than call it directly, call the endpoints that the remote clients serve, defined on port :435, with their generated
+client: with WebSockets to find the connections by their labels, or with ForHost to address one.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:

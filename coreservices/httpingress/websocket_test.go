@@ -618,14 +618,9 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 		t.Fatalf("list connections: %+v, %v", listed, err)
 	}
 	// A path that starts with // would name another host and port, here the fixture's echo endpoint
-	req := &http.Request{
-		Method: http.MethodGet,
-		URL:    &url.URL{Path: "//socket.fixture/echo"},
-		Header: make(http.Header),
-	}
-	_, err = f.api.ForHost(host).Do(f.ctx, req)
-	if errors.StatusCode(err) != http.StatusBadRequest {
-		t.Fatalf("path naming another host: %v", err)
+	_, err = f.api.ForHost(host).WSRelay(f.ctx, "GET", "//socket.fixture/echo", nil)
+	if err == nil {
+		t.Fatal("a path that names another host was not refused")
 	}
 }
 

@@ -855,18 +855,30 @@ drops the `ext-` segment, and the relay reads the connection ID from that segmen
 request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
 connection is not in the path. A request whose host has no `ext-` segment is a `400`.
 
-A gateway addresses a connection as it would a microservice, with `ForHost(host)`. The hand-written
-`httpingressapi.Client.Do` sends an `*http.Request` to the client's host through the generated `WSRelay`, so a
-gateway's calls to a client and to a microservice behave alike: dot segments resolve, and the bus's URL options read a
-`{x}` segment as a path argument. The generated catalog methods reach the replica that holds the connection the same
-way: `ForHost(host).WSInfo(ctx, conn)`. There are no wrappers around them.
+A caller addresses a connection as it would a microservice, with `ForHost(host)`: with the generated client of the
+microservice that defines what the remote clients serve, on port `:435`, or with the generated `WSRelay` for a request without a
+definition. The generated catalog methods reach the replica that holds the connection the same way:
+`ForHost(host).WSInfo(ctx, conn)`. There are no wrappers around them.
 
-`Do` sends only the request's path and query, and refuses a path that does not start with exactly one slash, as the
-relay does on receipt. The generated relay resolves the path against the connection's host with `pub.RelativeURL`,
-where a reference starting with `//` names another host and port, so such a path would send the request to another
-microservice rather than to the client. NATS still checks the caller's own rights for wherever it goes, so this is not
-a way around the ACLs, but a caller that takes the path from outside could be made to call a microservice on its own
-behalf.
+`httpingressapi.WebSockets` addresses the connections by their labels. It returns a `service.Publisher`, which is all that a
+generated client needs, so a call to remote clients is typed as any other. It runs in the process of its caller, and only finds
+the connections with `WSFind` and sends to each through the relay. Do not move it into the connector, such as by having `Publish`
+recognize port `:435`: every connector would then know of the ingress and its labels, and with the relay on `:888`, where a
+control endpoint has to be, every microservice could send to every user's browser.
+
+- **The relay is on `:435`, as the endpoints that remote clients serve are,** so the publisher replaces only the hostname of a
+  request. That is also what lets a test have the `Mock` of a microservice stand in for its remote clients: a mock of `WSFind`
+  returns hosts that lead to it. A relay on another port, or under a path of its own, would break it.
+- **The path is sent as the options left it.** Going through `pub.URL` or `pub.RelativeURL` again would fill the path arguments
+  twice, and resolve a `..` in one of them, so that a room named `..` would reach another endpoint of the client.
+- **A unicast tries another connection only if the first is gone,** told by `websocket_gone`, or by the `ack_timeout` of a
+  relay that is gone with its replica. After `severed`, the first may have done the work.
+- **A multicast is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those of
+  all. A unicast makes do with the connections that the other replicas found.
+- **An odd label fails the call.** Left out, it would make the selector match more connections than the caller meant.
+- **The publisher is made of closures over the `svc` that it is given,** and not a struct with it in a field. `gencreds` follows
+  a parameter into a closure, and so grants the caller the lookup and the relay. It does not follow a field, and would grant
+  nothing (`cmd/gencreds/testdata/weird` pins it).
 
 A replica cannot tell a connection that another replica holds from one that closed, since the ID names no replica. The
 generated catalog methods are load-balanced, so a gateway calls them through `ForHost(host)`, which pins them to the

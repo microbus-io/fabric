@@ -61,8 +61,8 @@ Start a route with `//` or `https://` to set an absolute path mapped to the root
 ### Ports
 
 The route port selects where a subscription matches. Conventional assignments include `:443` for standard
-endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:888` for management, and
-`:666` for trust roots. A subscription on `:0` matches any port in the ordinary mesh subject namespace.
+endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:435` for endpoints that remote clients serve
+over a WebSocket (see `httpingressapi.WebSockets`), `:888` for management, and `:666` for trust roots. A subscription on `:0` matches any port in the ordinary mesh subject namespace.
 
 The table shows which destination ports the firewall permits for a matching route on a configured HTTP ingress.
 
@@ -71,7 +71,7 @@ The table shows which destination ports the firewall permits for a matching rout
 | `:443` | Allowed | Allowed |
 | `:0` wildcard | Matches allowed destination ports, including `:443` | Matches allowed destination ports, including `:443` |
 | `:666` or `:888` | Blocked | Blocked |
-| Other ports below 1024, including `:444`, `:417`, and `:428` | Allowed | Blocked |
+| Other ports below 1024, including `:444`, `:417`, `:428`, and `:435` | Allowed | Blocked |
 | `:1024` to `:65535` | Allowed | Allowed when listed in `AllowedInternalPorts` |
 
 The table covers the ingress firewall. For broker traffic, check the caller's NATS `PUB` and the receiver's

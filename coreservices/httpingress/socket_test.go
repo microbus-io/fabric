@@ -21,7 +21,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -32,6 +31,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/mem"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -127,14 +127,9 @@ func testWebSocketRoundTrip(t *testing.T) {
 		f := *f
 		f.t = t
 		large := strings.Repeat("x", 30<<10) // Close to the limit, of which the rest is for the other headers
-		req, err := http.NewRequest("POST", "/headers", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("X-Large", large)
 		done := make(chan *http.Response, 1)
 		go func() {
-			res, err := f.api.ForHost(host).Do(f.ctx, req)
+			res, err := f.api.ForHost(host).WithOptions(pub.Header("X-Large", large)).WSRelay(f.ctx, "POST", "/headers", nil)
 			if err != nil {
 				t.Error(err)
 			}
@@ -212,12 +207,8 @@ func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
 	conn, host, _ := f.dial()
 
 	// A call whose headers do not fit fails alone
-	req, err := http.NewRequest(http.MethodPost, "/big", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("X-Big", strings.Repeat("x", socketHeaderLimit))
-	_, err = f.api.ForHost(host).Do(f.ctx, req)
+	big := pub.Header("X-Big", strings.Repeat("x", socketHeaderLimit))
+	_, err := f.api.ForHost(host).WithOptions(big).WSRelay(f.ctx, "POST", "/big", nil)
 	if errors.StatusCode(err) != http.StatusRequestHeaderFieldsTooLarge {
 		t.Fatalf("oversized call: %v", err)
 	}
@@ -406,19 +397,15 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	conn, host, id := f.dial()
 
 	// The ingress sets Host and drops the caller's credentials, however the caller spelled their names
-	req := &http.Request{
-		Method: http.MethodGet,
-		URL:    &url.URL{Path: "/headers"},
-		Header: http.Header{
-			"host":          {"elsewhere.example"},
-			"authorization": {"Bearer secret"},
-			"cookie":        {"session=1"},
-			"x-custom":      {"kept"},
-		},
-	}
+	headers := pub.CopyHeaders(http.Header{
+		"host":          {"elsewhere.example"},
+		"authorization": {"Bearer secret"},
+		"cookie":        {"session=1"},
+		"x-custom":      {"kept"},
+	})
 	call := make(chan socketCallResult, 1)
 	go func() {
-		res, err := f.api.ForHost(host).Do(f.ctx, req)
+		res, err := f.api.ForHost(host).WithOptions(headers).WSRelay(f.ctx, "GET", "/headers", nil)
 		call <- socketCallResult{res, err}
 	}()
 	m := f.read(conn)
@@ -428,18 +415,14 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
 	f.requireResult(call, 200, "ok")
 
-	// A request without a method is a GET, as in net/http, and a host in capitals reaches the same connection
-	req = &http.Request{
-		URL:    &url.URL{Path: "/no-method"},
-		Header: make(http.Header),
-	}
+	// A host in capitals reaches the same connection
 	go func() {
-		res, err := f.api.ForHost(strings.ToUpper(host)).Do(f.ctx, req)
+		res, err := f.api.ForHost(strings.ToUpper(host)).WSRelay(f.ctx, "GET", "/capitals", nil)
 		call <- socketCallResult{res, err}
 	}()
 	m = f.read(conn)
-	if m.method != http.MethodGet || m.path != "/no-method" {
-		t.Fatalf("request without a method: %+v", m)
+	if m.method != http.MethodGet || m.path != "/capitals" {
+		t.Fatalf("request to a host in capitals: %+v", m)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
 	f.requireResult(call, 200, "ok")

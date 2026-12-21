@@ -22,6 +22,7 @@ import (
 	"github.com/microbus-io/errors"
 
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
+	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
 var (
@@ -79,6 +80,9 @@ func (svc *Service) PeriodInPath(ctx context.Context) (err error) { // MARKER: P
 AnyMethod accepts any HTTP method.
 */
 func (svc *Service) AnyMethod(ctx context.Context) (err error) { // MARKER: AnyMethod
+	// To remote clients, through the relay of the HTTP ingress, which grants the relay and the lookup of the connections
+	ws := httpingressapi.WebSockets(svc, "room", "lobby")
+	weirdapi.NewMulticastClient(ws).Plain(ctx)
 	return nil
 }
 

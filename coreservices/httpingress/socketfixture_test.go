@@ -38,6 +38,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 )
 
@@ -268,27 +269,37 @@ func (f *socketFixture) read(conn *websocket.Conn) fixtureFrame {
 	if err != nil || kind != websocket.MessageBinary {
 		f.t.Fatalf("read socket frame: kind %v, error %v", kind, err)
 	}
+	out, err := parseFixtureFrame(wire)
+	if err != nil {
+		f.t.Fatalf("invalid HTTP frame %q: %v", wire[:min(200, len(wire))], err)
+	}
+	return out
+}
+
+func parseFixtureFrame(wire []byte) (out fixtureFrame, err error) {
 	rd := bufio.NewReader(bytes.NewReader(wire))
-	var out fixtureFrame
 	var reader io.Reader
 	if bytes.HasPrefix(wire, []byte("HTTP/")) {
 		res, err := http.ReadResponse(rd, nil)
 		if err != nil {
-			f.t.Fatal(err)
+			return out, errors.Trace(err)
 		}
 		out.status, out.h, reader = res.StatusCode, res.Header, res.Body
 	} else {
 		req, err := http.ReadRequest(rd)
 		if err != nil {
-			f.t.Fatal(err)
+			return out, errors.Trace(err)
 		}
 		out.method, out.host, out.path, out.h, reader = req.Method, req.Host, req.URL.RequestURI(), req.Header, req.Body
 	}
 	out.body, err = io.ReadAll(reader)
-	if err != nil || rd.Buffered() != 0 || out.h.Get(frame.HeaderMsgId) == "" {
-		f.t.Fatalf("invalid HTTP frame %q: %v", wire[:min(200, len(wire))], err)
+	if err != nil {
+		return out, errors.Trace(err)
 	}
-	return out
+	if rd.Buffered() != 0 || out.h.Get(frame.HeaderMsgId) == "" {
+		return out, errors.New("stray bytes or no message ID")
+	}
+	return out, nil
 }
 
 func (f *socketFixture) write(conn *websocket.Conn, start, id string, h http.Header, body []byte) {
@@ -328,13 +339,8 @@ func (f *socketFixture) send(ctx context.Context, host, path string, data []byte
 
 func (f *socketFixture) sendMethod(ctx context.Context, host, method, path string, data []byte) <-chan socketCallResult {
 	ch := make(chan socketCallResult, 1)
-	req, err := http.NewRequest(method, path, bytes.NewReader(data))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	req.Header.Set(frame.HeaderBaggagePrefix+"Fixture", "private")
 	go func() {
-		res, err := f.api.ForHost(host).Do(ctx, req)
+		res, err := f.api.ForHost(host).WithOptions(pub.Baggage("Fixture", "private")).WSRelay(ctx, method, path, data)
 		ch <- socketCallResult{res, err}
 	}()
 	return ch

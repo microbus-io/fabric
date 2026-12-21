@@ -43,6 +43,7 @@ type scaffoldView struct {
 	SrcPkg   string    // inbound only: the source event's api package alias
 	Claims   string    // the claims that the feature requires, as they can be written in a block comment
 	WebShape string    // web only: the shape of the client's method, as webShape returns it
+	Remote   bool      // remote clients serve the endpoint, so the mock of the microservice stands in for one
 	Call     *mockView // the feature's signature, or nil for a kind without In and Out
 
 	imports []importRef // the packages that the compiling part of the scaffold references
@@ -155,6 +156,10 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.SrcPkg = f.srcPkg
 			v.Call = standardMock(f.name, f.name, f.srcPkg, "", false, iv.inFields, iv.outFields)
 			v.imports = append(v.imports, f.srcRef)
+		}
+		if isRemote(f) {
+			v.Remote = true
+			v.imports = append(v.imports, pathRef(impContext), pathRef(impIngress), pathRef(impIngressAPI))
 		}
 		views = append(views, v)
 	}

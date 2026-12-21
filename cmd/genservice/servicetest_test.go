@@ -175,3 +175,30 @@ func TestTestScaffoldClaimsWithCommentEnd(t *testing.T) {
 		assert.Contains(string(out), `path=~"^x* /"`)
 	}
 }
+
+// TestTestScaffoldRemote pins that the test of an endpoint that remote clients serve has the mock of the microservice stand in for
+// one, under another hostname, and that it parses.
+func TestTestScaffoldRemote(t *testing.T) {
+	assert := testarossa.For(t)
+	route := map[string]ast.Expr{"Route": &ast.BasicLit{Kind: token.STRING, Value: `":435/on-message"`}}
+	svc := &service{
+		name:   "Svc",
+		apiPkg: "svcapi",
+		features: []feature{
+			{name: "OnMessage", kind: "Function", attrs: route},
+			{name: "Upload", kind: "Web", attrs: route},
+		},
+	}
+	noSource := func(string) (*service, error) { return nil, nil }
+	views, err := testScaffoldViews(svc, "example.com/svc/svcapi", noSource)
+	assert.NoError(err)
+	out, err := renderTestScaffolds(views)
+	if assert.NoError(err) {
+		_, err = parser.ParseFile(token.NewFileSet(), "", "package svc\n"+string(out), parser.AllErrors)
+		assert.NoError(err)
+		assert.Contains(string(out), `remote.SetHostname("remote.client")`)
+		assert.Contains(string(out), `[]httpingressapi.WSConn{{ID: "a", Host: "ext-a.remote.client"}}`)
+		assert.Contains(string(out), "remote.MockOnMessage(func(ctx context.Context) (err error) {")
+		assert.Contains(string(out), "remote.MockUpload(func(w http.ResponseWriter, r *http.Request) (err error) {")
+	}
+}
