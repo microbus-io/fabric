@@ -79,14 +79,8 @@ anything, rather than guess. If you cannot, write in the entry what you learned 
 Then decide:
 
 - **Fix** what is wrong inside the microservice, security included.
-- **Leave for the user** what changes the contract or a policy, unless the user already approved that change:
-  - a signature, route, method, port, JSON tag, exported type or event
-  - `requiredClaims`, which can lock out callers that are allowed today
-  - the default, validation or meaning of a config, or a time budget
-  - the database schema, or data that is already stored
-  - the fields or the graph of a workflow, which flows in progress depend on
-  - behavior that a caller can reasonably rely on, if the fix would leave that caller worse off. Correcting an outcome that
-    is wrong for every caller is not such a change
+- **Leave for the user** what needs a decision, as the rules define it, unless the user already approved that change. Check
+  this also for an entry that is `Open`.
 - **Reject** what is not worth its cost. "Won't fix" is a legitimate outcome, and so is a run that changes nothing. Ask
   the user before rejecting a P0 or a P1, or an entry that a person wrote.
 
@@ -109,9 +103,11 @@ Fix the findings one by one, the highest priority first.
   wrong or not understood: go back to Step 3. Then fix the code, and see the test pass. Where a test is not practical,
   say in the report how you verified the fix instead.
 - **Simplification** - if the tests do not cover the behavior that must stay the same, pin it first, and see the pins pass
-  before and after the change. Do not pin behavior that looks wrong, but treat it as a finding.
+  before and after the change. Do not pin behavior that looks wrong, but treat it as a finding. An exported function or type
+  must behave the same for any caller, and not only for the framework: a nil check that the framework never reaches still
+  spares another caller a panic.
 - **Test** - see it fail when the behavior that it pins is broken. To break the code without touching its file, run
-  `go test -overlay` with a changed copy.
+  `go test -overlay` with a changed copy. It must fail at its own check, and not at the build or the setup.
 
 Fix the cause rather than the symptom, and look for the same mistake elsewhere in the microservice. Keep to the finding:
 record something else that you notice as a new entry rather than widen the change. If a fix changes `definition.go`,
@@ -120,7 +116,7 @@ Step 7. For a change to a feature that the user approved, follow the `modify-fea
 
 #### Step 5: Review Your Own Diff Once
 
-Run `go vet` and the tests of the microservice the way that the project runs them, with `-race` if the changes touch
+Run `go vet` and the tests of the microservice in each of the ways that the project's CI runs them, with `-race` if the changes touch
 concurrency or lifecycle. Then read the whole diff as if someone else wrote it, and look for:
 
 - behavior that changed and that no finding called for
