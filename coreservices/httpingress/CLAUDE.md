@@ -46,6 +46,8 @@ and dots, with an optional port, as a hostname that no microservice has is. So a
   client could then cause a `500` at will, and with it a forced trace, a broadcast to every microservice
   (`TestHTTPIngress_InvalidInternalHostname`). The characters are fewer than a route's absolute hostname may hold, such
   as `$` or `~`, and the ingress does not reach an endpoint on such a hostname.
+- A host with a port written with leading zeros, such as `:0443`. The firewall reads the port as a number, and an endpoint
+  on port `:0` takes any port, so it would be one more spelling of the host.
 - A host with an escape, which the normalization leaves as it is. Do not lowercase it here: a letter such as the Kelvin
   sign becomes an ASCII one in lowercase, so the host would change after the middleware saw it.
 - A host that starts with `id-`, `loc-` or `ext-`. The connector drops these segments to route a request, so they are
@@ -92,8 +94,9 @@ A port starts with a certificate for any name, not necessarily one that `Allowed
 logs a warning for each listed name that gets no certificate on a TLS port, at startup and whenever the certificates,
 `AllowedHosts` or `Ports` change. Do not refuse to start instead: a name can rightly have none, such as one reached only
 over plain HTTP. Nothing else tells an operator, since `logWriter` drops `net/http`'s handshake errors, which scanners
-cause all the time. The check skips a wildcard, which names no single host to look up, and a port with a default
-certificate, which is served to every client, whatever names it holds.
+cause all the time. For the same reason it logs as info what an HTTP/2 client does wrong, so that a client cannot set
+off the alerts that watch error logs. The check skips a wildcard, which names no single host to look up, and a port with
+a default certificate, which is served to every client, whatever names it holds.
 
 When a config change marks a port `tls` right after its certificate was added, the store may not have indexed it yet: it
 polls once a minute. `updateHTTPServers` therefore refreshes the store before it takes `mux`, and so does each attempt
@@ -193,8 +196,8 @@ never a map being replaced under it. A callback that assigns a plain field inste
 
 `SecureRedirect` redirects a `GET` that arrived without TLS, and whose `Host` names port 80 or no port, while `:443`
 serves TLS. It reads no forwarding header, since the ingress trusts no proxy for the scheme, and it reads the port
-from `Host`, not from the listener the request arrived on. Behind a proxy that redirects to HTTPS itself and forwards
-to `:443`, requests arrive over TLS and are left alone. Behind a proxy that decrypts, forwards plain HTTP to any
+from `Host`, not from the listener the request arrived on. A request without a `Host`, as some health checks send, names
+no host to redirect to, so it is served. Behind a proxy that redirects to HTTPS itself and forwards to `:443`, requests arrive over TLS and are left alone. Behind a proxy that decrypts, forwards plain HTTP to any
 listener of an ingress that also serves TLS on `:443`, and keeps a `Host` without a port, every request is redirected
 and the browser loops; Cloudflare's "Flexible" SSL mode is the well-known case. The deployment guide says to forward
 to `:443` (Cloudflare's "Full (strict)" mode), or not to serve TLS on the ingress.

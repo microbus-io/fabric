@@ -29,15 +29,17 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// pathLogger records the path argument of every log call.
+// pathLogger records the level and the path argument of every log call.
 type pathLogger struct {
-	mux   sync.Mutex
-	paths []string
+	mux    sync.Mutex
+	levels []string
+	paths  []string
 }
 
-func (l *pathLogger) record(args ...any) {
+func (l *pathLogger) record(level string, args ...any) {
 	l.mux.Lock()
 	defer l.mux.Unlock()
+	l.levels = append(l.levels, level)
 	for i := 0; i+1 < len(args); i += 2 {
 		if args[i] == "path" {
 			l.paths = append(l.paths, args[i+1].(string))
@@ -45,10 +47,14 @@ func (l *pathLogger) record(args ...any) {
 	}
 }
 
-func (l *pathLogger) LogDebug(ctx context.Context, msg string, args ...any) { l.record(args...) }
-func (l *pathLogger) LogInfo(ctx context.Context, msg string, args ...any)  { l.record(args...) }
-func (l *pathLogger) LogWarn(ctx context.Context, msg string, args ...any)  { l.record(args...) }
-func (l *pathLogger) LogError(ctx context.Context, msg string, args ...any) { l.record(args...) }
+func (l *pathLogger) LogDebug(ctx context.Context, msg string, args ...any) {
+	l.record("Debug", args...)
+}
+func (l *pathLogger) LogInfo(ctx context.Context, msg string, args ...any) { l.record("Info", args...) }
+func (l *pathLogger) LogWarn(ctx context.Context, msg string, args ...any) { l.record("Warn", args...) }
+func (l *pathLogger) LogError(ctx context.Context, msg string, args ...any) {
+	l.record("Error", args...)
+}
 
 func TestLogger_PathIsValidAndBounded(t *testing.T) {
 	t.Parallel()
@@ -68,5 +74,23 @@ func TestLogger_PathIsValidAndBounded(t *testing.T) {
 		assert.True(utf8.ValidString(path))
 		assert.True(len(path) <= 512, len(path))
 		assert.True(strings.HasSuffix(path, "..."))
+	}
+}
+
+func TestLogger_Level(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for statusCode, level := range map[int]string{
+		http.StatusNotFound:            "Info",
+		http.StatusBadRequest:          "Warn",
+		http.StatusInternalServerError: "Error",
+	} {
+		logger := &pathLogger{}
+		r, _ := http.NewRequest("GET", "http://app.example/svc/path", nil)
+		_ = Logger(logger)(func(w http.ResponseWriter, r *http.Request) error {
+			return errors.New("failed", statusCode)
+		})(httpx.NewResponseRecorder(), r)
+		assert.Equal([]string{"Info", level}, logger.levels, statusCode)
 	}
 }

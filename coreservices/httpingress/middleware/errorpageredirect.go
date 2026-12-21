@@ -29,12 +29,18 @@ import (
 
 // ErrorPageRedirect returns a middleware that redirects HTTP errors to an error page.
 // Only requests coming from a browser as indicated by Sec-Fetch-Mode:navigate and Sec-Fetch-Dest:document are redirected.
-// The URL of the original page is passed in the "src" parameter to the error page.
+// The URL of the original page is passed in the "src" parameter to the error page, which the browser requests with a GET,
+// also if the original request had a body.
 // An error of the error page itself is not redirected.
 func ErrorPageRedirect(statusCode int, errorPagePath string) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		errorPagePath = "/" + strings.TrimLeft(errorPagePath, "/")
 		isErrorPage := matchErrorPage(errorPagePath)
+		location, fragment, hasFragment := strings.Cut(errorPagePath, "#")
+		separator := "?"
+		if strings.Contains(location, "?") {
+			separator = "&"
+		}
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
 			// Ignore requests not coming from a browser for a top-level document, and those for the error page
 			browser := strings.HasPrefix(r.Header.Get("User-Agent"), "Mozilla/")
@@ -55,11 +61,18 @@ func ErrorPageRedirect(statusCode int, errorPagePath string) Middleware {
 			res := ww.Result()
 			if res.StatusCode == statusCode || errors.StatusCode(err) == statusCode {
 				parts := strings.Split(r.URL.String(), "/")
-				srcParam := ""
+				target := location
 				if len(parts) > 3 {
-					srcParam = "?src=" + url.QueryEscape("/"+strings.Join(parts[3:], "/"))
+					target += separator + "src=" + url.QueryEscape("/"+strings.Join(parts[3:], "/"))
 				}
-				http.Redirect(w, r, errorPagePath+srcParam, http.StatusTemporaryRedirect)
+				if hasFragment {
+					target += "#" + fragment
+				}
+				redirectCode := http.StatusTemporaryRedirect
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					redirectCode = http.StatusSeeOther // On a 307, the browser would send the body to the error page
+				}
+				http.Redirect(w, r, target, redirectCode)
 				return nil
 			}
 			if err != nil {

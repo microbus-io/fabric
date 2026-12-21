@@ -830,9 +830,9 @@ func (svc *Service) isInternalPortAllowed(port int) bool {
 }
 
 // resolveInternalURL extracts the internal NATS URL from the external URL. A first segment that is not a lowercase
-// hostname, with an optional port, is a 404, and so is a hostname with a prefix that addresses a replica (id-), a
-// locality (loc-) or something inside a microservice (ext-), which only microservices may use. A path with a segment
-// such as {name}, which publishing the request would fill from its query, is a 400.
+// hostname, with an optional port written without leading zeros, is a 404, and so is a hostname with a prefix that
+// addresses a replica (id-), a locality (loc-) or something inside a microservice (ext-), which only microservices may
+// use. A path with a segment such as {name}, which publishing the request would fill from its query, is a 400.
 func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 	externalURI := externalURL.RequestURI()
 	if !strings.HasPrefix(externalURI, "/") {
@@ -846,8 +846,8 @@ func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 	if err != nil {
 		return nil, errors.New("", http.StatusNotFound)
 	}
-	hostname, _, _ := strings.Cut(internalURL.Host, ":")
-	if internalURL.User != nil || !validHostname(hostname) {
+	hostname, port, _ := strings.Cut(internalURL.Host, ":")
+	if internalURL.User != nil || !validHostname(hostname) || strings.HasPrefix(port, "0") {
 		return nil, errors.New("", http.StatusNotFound)
 	}
 	for _, reserved := range []string{"id-", "loc-", "ext-"} {

@@ -404,7 +404,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		assert := testarossa.For(t)
 
 		// Ports :666 (trust-root) and :888 (control plane) are unconditionally
-		// blocked at the ingress regardless of deployment mode or PortMappings.
+		// blocked at the ingress.
 		// Even if a service registered an endpoint on these ports, the ingress
 		// must return 404 before routing.
 		for _, blocked := range []int{666, 888} {
@@ -983,30 +983,6 @@ func TestHttpingress_ResolveInternalURL(t *testing.T) {
 	}
 }
 
-func TestHttpingress_OnChangedPorts(t *testing.T) {
-	t.Skip() // Not tested
-}
-
-func TestHttpingress_OnChangedReadTimeout(t *testing.T) {
-	t.Skip() // Not tested
-}
-
-func TestHttpingress_OnChangedWriteTimeout(t *testing.T) {
-	t.Skip() // Not tested
-}
-
-func TestHttpingress_OnChangedReadHeaderTimeout(t *testing.T) {
-	t.Skip() // Not tested
-}
-
-func TestHttpingress_OnChangedBlockedPaths(t *testing.T) {
-	t.Skip() // Not tested
-}
-
-func TestHttpingress_OnChangedServerLanguages(t *testing.T) {
-	t.Skip() // Not tested
-}
-
 func TestHTTPIngress_OnChangedPorts(t *testing.T) { // MARKER: Ports
 	t.Parallel()
 	ctx := t.Context()
@@ -1236,6 +1212,55 @@ func TestHTTPIngress_OnChangedAllowedInternalPorts(t *testing.T) { // MARKER: Al
 	})
 }
 
+// TestHTTPIngress_Deployment verifies what differs by the deployment: which internal ports are reachable, and whether errors
+// are redacted.
+func TestHTTPIngress_Deployment(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for _, deployment := range []string{connector.LOCAL, connector.TESTING, connector.LAB, connector.PROD} {
+		svc := NewService()
+		err := svc.SetDeployment(deployment)
+		assert.NoError(err)
+		assert.True(svc.isInternalPortAllowed(443), deployment)
+		assert.Equal(deployment == connector.LOCAL, svc.isInternalPortAllowed(444), deployment)
+		assert.False(svc.isInternalPortAllowed(666), deployment)
+		assert.False(svc.isInternalPortAllowed(888), deployment)
+		assert.Equal(deployment == connector.LAB || deployment == connector.PROD, svc.redactErrors(), deployment)
+	}
+}
+
+// TestHTTPIngress_SecureRedirectNeedsTLS verifies that port 80 redirects to port 443 only if that serves TLS, and not if it
+// is behind a proxy that decrypts.
+func TestHTTPIngress_SecureRedirectNeedsTLS(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for ports, secure := range map[httpingressapi.PortsStr]bool{
+		"443":     false,
+		"443 tls": true,
+	} {
+		svc := NewService()
+		err := svc.SetPorts(ports)
+		assert.NoError(err)
+		// A listener that is already as the config has it is left alone, so that the test does not listen on port 443
+		svc.listeners = map[int]*httpListener{
+			443: {
+				spec: listenerSpec{
+					port:              443,
+					tls:               secure,
+					readHeaderTimeout: svc.ReadHeaderTimeout(),
+					readTimeout:       svc.ReadTimeout(),
+					writeTimeout:      svc.WriteTimeout(),
+				},
+			},
+		}
+		err = svc.applyHTTPServers(t.Context())
+		assert.NoError(err)
+		assert.Equal(secure, svc.secure443.Load(), string(ports))
+	}
+}
+
 func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 	t.Parallel()
 	ctx := t.Context()
@@ -1317,60 +1342,58 @@ func TestHTTPIngress_OnChangedReadTimeout(t *testing.T) { // MARKER: ReadTimeout
 
 func TestHTTPIngress_OnChangedWriteTimeout(t *testing.T) { // MARKER: WriteTimeout
 	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
+	assert := testarossa.For(t)
 
-	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("22018") // Avoid contention on the default port with parallel tests
-
-	// Run the testing app
+	svc.SetPorts("22018")
+	slow := connector.New("slow.example")
+	slow.Subscribe("Slow", func(w http.ResponseWriter, r *http.Request) error {
+		time.Sleep(1500 * time.Millisecond)
+		return nil
+	}, sub.At("GET", "slow"), sub.Web())
 	app := application.New()
 	app.Add(
-		// HINT: Add microservices or mocks required for this test
 		svc,
+		slow,
 	)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			err := svc.SetWriteTimeout(value)
-			assert.NoError(err)
-		})
-	*/
+	get := func() error {
+		client := http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+		res, err := client.Get("http://localhost:22018/slow.example/slow")
+		if err == nil {
+			res.Body.Close()
+		}
+		return err
+	}
+	assert.NoError(get())
+	err := svc.SetWriteTimeout(time.Second)
+	assert.NoError(err)
+	assert.Error(get())
 }
 
 func TestHTTPIngress_OnChangedReadHeaderTimeout(t *testing.T) { // MARKER: ReadHeaderTimeout
 	t.Parallel()
-	ctx := t.Context()
-	_ = ctx
+	assert := testarossa.For(t)
 
-	// Initialize the microservice under test
 	svc := NewService()
-	svc.SetPorts("22019") // Avoid contention on the default port with parallel tests
-
-	// Run the testing app
+	svc.SetPorts("22019")
 	app := application.New()
-	app.Add(
-		// HINT: Add microservices or mocks required for this test
-		svc,
-	)
+	app.Add(svc)
 	app.RunInTest(t)
 
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			err := svc.SetReadHeaderTimeout(value)
-			assert.NoError(err)
-		})
-	*/
+	err := svc.SetReadHeaderTimeout(time.Second)
+	assert.NoError(err)
+	conn, err := net.Dial("tcp", "localhost:22019")
+	if !assert.NoError(err) {
+		return
+	}
+	defer conn.Close()
+	_, err = conn.Write([]byte("GET / HTTP/1.1\r\nHost: localhost\r\n")) // Without the empty line that ends the header
+	assert.NoError(err)
+	conn.SetReadDeadline(time.Now().Add(8 * time.Second))
+	_, err = io.ReadAll(conn)
+	assert.False(errors.Is(err, os.ErrDeadlineExceeded), "The connection must be closed")
 }
 
 func TestHTTPIngress_OnChangedBlockedPaths(t *testing.T) { // MARKER: BlockedPaths
@@ -1653,6 +1676,29 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 		assert.Equal("access-token", accessToken)
 	})
 
+	t.Run("other_issuer", func(t *testing.T) {
+		assert := testarossa.For(t)
+		fetches := 0
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			fetches++
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		})
+		// A microservice that publishes keys of its own is not trusted to sign bearer tokens
+		for _, issuer := range []string{"https://other.example", "other.example", "https://access.token.core", ""} {
+			token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+				"iss": issuer,
+				"exp": time.Now().Add(time.Hour).Unix(),
+			})
+			token.Header["kid"] = "kid1"
+			bearerToken, err := token.SignedString(privKey)
+			assert.NoError(err)
+			accessToken, err := svc.exchangeToken(ctx, bearerToken)
+			assert.NoError(err)
+			assert.Zero(accessToken, issuer)
+		}
+		assert.Zero(fetches)
+	})
+
 	t.Run("unknown_key", func(t *testing.T) {
 		assert := testarossa.For(t)
 		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
@@ -1857,6 +1903,7 @@ func TestHTTPIngress_InternalHostSpellings(t *testing.T) {
 	guarded := connector.New("guarded.example")
 	guarded.SetLocality("west.us")
 	guarded.Subscribe("Any", handler, sub.At("GET", "/any/{p...}"), sub.Web())
+	guarded.Subscribe("AnyPort", handler, sub.At("GET", ":0/any-port/{p...}"), sub.Web())
 	open := connector.New("open.example")
 	open.Subscribe("Any", handler, sub.At("GET", "/any/{p...}"), sub.Web())
 	app := application.New()
@@ -1872,11 +1919,13 @@ func TestHTTPIngress_InternalHostSpellings(t *testing.T) {
 	} {
 		assert.Equal(http.StatusForbidden, sendTarget(port, "/"+host+"/any/x"), host)
 		assert.Equal(http.StatusForbidden, sendTarget(port, "/"+host+"/any/a%2Fb"), host)
+		assert.Equal(http.StatusForbidden, sendTarget(port, "/"+host+"/any-port/x"), host)
 	}
 	for _, host := range []string{
 		"guarded_example",
 		"guarded.example.",
 		"guarded.example:0443",
+		"guarded.example:00443",
 		"u:p@guarded.example",
 		"ext-a.guarded.example",
 		"Ext-a.guarded.example",
@@ -1886,6 +1935,7 @@ func TestHTTPIngress_InternalHostSpellings(t *testing.T) {
 	} {
 		assert.Equal(http.StatusNotFound, sendTarget(port, "/"+host+"/any/x"), host)
 		assert.Equal(http.StatusNotFound, sendTarget(port, "/"+host+"/any/a%2Fb"), host)
+		assert.Equal(http.StatusNotFound, sendTarget(port, "/"+host+"/any-port/x"), host)
 	}
 
 	// The rest of the path is left as the client wrote it

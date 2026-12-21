@@ -47,7 +47,7 @@ func (ch *Chain) Prepend(name string, mw Middleware) {
 	ch.links = append([]link{{name: name, mw: mw}}, ch.links...)
 }
 
-// InsertAfter inserts a middleware after the last occurrence of the named middleware, if found.
+// InsertAfter inserts a middleware after the first occurrence of the named middleware, if found.
 func (ch *Chain) InsertAfter(afterName string, name string, mw Middleware) (ok bool) {
 	foundAt := ch.locate(afterName)
 	if foundAt >= 0 {

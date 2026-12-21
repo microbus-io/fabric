@@ -63,4 +63,7 @@ func TestSecureRedirect(t *testing.T) {
 	assert.Equal(http.StatusOK, serve("http://www.example.com:8080/path", true, false).StatusCode())
 	assert.Equal(http.StatusOK, serve("http://www.example.com/path", false, false).StatusCode())
 	assert.Equal(http.StatusOK, serve("https://www.example.com/path", true, true).StatusCode())
+
+	// A request without a Host, such as of a health check, names nothing to redirect to
+	assert.Equal(http.StatusOK, serve("http:///path", true, false).StatusCode())
 }

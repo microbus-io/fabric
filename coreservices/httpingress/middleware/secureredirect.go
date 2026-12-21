@@ -25,10 +25,11 @@ import (
 )
 
 // SecureRedirect returns a middleware that redirects requests from HTTP port :80 to HTTPS port :443, if appropriate.
+// A request without a Host is not redirected, since it names no host to redirect to.
 func SecureRedirect(isSecurePort443 func() bool) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) (err error) {
-			if r.TLS == nil && r.Method == "GET" && httpx.EffectivePort(r.URL) == "80" && isSecurePort443() {
+			if r.TLS == nil && r.Method == "GET" && r.URL.Host != "" && httpx.EffectivePort(r.URL) == "80" && isSecurePort443() {
 				u := *r.URL
 				u.Scheme = "https"
 				u.Host = strings.TrimSuffix(u.Host, ":"+u.Port())

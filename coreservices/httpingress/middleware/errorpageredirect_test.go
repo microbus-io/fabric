@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/testarossa"
@@ -130,4 +131,48 @@ func TestErrorPageRedirect_ErrorPage(t *testing.T) {
 	})(w, r)
 	assert.NoError(err)
 	assert.Equal(http.StatusTemporaryRedirect, w.StatusCode())
+}
+
+// TestErrorPageRedirect_Location checks that the original page is an argument of the error page also when it has a query or
+// a fragment.
+func TestErrorPageRedirect_Location(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for errorPagePath, location := range map[string]string{
+		"/login":       "/login?src=%2Fapp%2Fpage%3Fq%3D1",
+		"/login?x=1":   "/login?x=1&src=%2Fapp%2Fpage%3Fq%3D1",
+		"/login#f":     "/login?src=%2Fapp%2Fpage%3Fq%3D1#f",
+		"/login?x=1#f": "/login?x=1&src=%2Fapp%2Fpage%3Fq%3D1#f",
+	} {
+		w := httpx.NewResponseRecorder()
+		r, _ := http.NewRequest("GET", "http://ingress.example/app/page?q=1", nil)
+		r.Header.Set("User-Agent", "Mozilla/5.0")
+		err := ErrorPageRedirect(http.StatusUnauthorized, errorPagePath)(unauthorized)(w, r)
+		assert.NoError(err)
+		assert.Equal(location, w.Header().Get("Location"), errorPagePath)
+	}
+}
+
+// TestErrorPageRedirect_Method checks that a browser does not send the body of a form to the error page.
+func TestErrorPageRedirect_Method(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for method, statusCode := range map[string]int{
+		"GET":  http.StatusTemporaryRedirect,
+		"HEAD": http.StatusTemporaryRedirect,
+		"POST": http.StatusSeeOther,
+	} {
+		w := httpx.NewResponseRecorder()
+		r, _ := http.NewRequest(method, "http://ingress.example/app/page", nil)
+		r.Header.Set("User-Agent", "Mozilla/5.0")
+		err := ErrorPageRedirect(http.StatusUnauthorized, "/login")(unauthorized)(w, r)
+		assert.NoError(err)
+		assert.Equal(statusCode, w.StatusCode(), method)
+	}
+}
+
+func unauthorized(w http.ResponseWriter, r *http.Request) (err error) {
+	return errors.New("no actor", http.StatusUnauthorized)
 }

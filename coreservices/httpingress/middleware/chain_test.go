@@ -81,3 +81,24 @@ func TestChain_CRUD(t *testing.T) {
 	assert.True(chain.Exists("ALPHA"))
 	assert.True(chain.Exists("alpha"))
 }
+
+func TestGroup_Order(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	order := ""
+	step := func(name string) Middleware {
+		return func(next connector.HTTPHandler) connector.HTTPHandler {
+			return func(w http.ResponseWriter, r *http.Request) error {
+				order += name
+				return next(w, r)
+			}
+		}
+	}
+	err := Group(step("a"), step("b"), step("c"))(func(w http.ResponseWriter, r *http.Request) error {
+		order += "."
+		return nil
+	})(nil, nil)
+	assert.NoError(err)
+	assert.Equal("abc.", order)
+}
