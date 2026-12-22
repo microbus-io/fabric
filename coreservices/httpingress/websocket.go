@@ -242,8 +242,14 @@ func (svc *Service) callUpgradeEndpoint(
 	if err != nil {
 		return nil, false, err // No trace
 	}
+	// The middleware chain logged what it answered, but not what the edge makes of the answer
+	path := utils.TruncateString(r.URL.Path, 512)
+	failed := func(err error) (map[string][]string, bool, error) {
+		svc.LogError(r.Context(), "Upgrading to a WebSocket", "error", err, "path", path)
+		return nil, false, err
+	}
 	if w.StatusCode() < http.StatusOK {
-		return nil, false, errors.New("upgrade endpoint answered %d", w.StatusCode(), http.StatusBadGateway)
+		return failed(errors.New("upgrade endpoint answered %d", w.StatusCode(), http.StatusBadGateway))
 	}
 	res := w.Result()
 	if res.StatusCode != http.StatusOK || res.Body == nil {
@@ -258,23 +264,28 @@ func (svc *Service) callUpgradeEndpoint(
 		Labels    json.RawMessage `json:"labels"`
 	}
 	if json.Unmarshal(body, &answer) != nil || answer.NonceEcho != nonce {
+		// Info, since a client sets it off by dialing any page, as with any request that it sends
+		svc.LogInfo(r.Context(), "WebSocket upgrade not accepted",
+			"path", path,
+			"reason", "the answer of the endpoint does not echo the nonce",
+		)
 		return nil, false, nil
 	}
 	if ctx.Err() != nil {
-		return nil, false, errors.New("WebSocket upgrade timed out", http.StatusGatewayTimeout)
+		return failed(errors.New("WebSocket upgrade timed out", http.StatusGatewayTimeout))
 	}
 	var assigned httpingressapi.WSLabels
 	if len(answer.Labels) > 0 {
 		err = json.Unmarshal(answer.Labels, &assigned)
 		if err != nil {
-			return nil, false, errors.New("invalid WebSocket labels", http.StatusBadGateway, "cause", err.Error())
+			return failed(errors.New("invalid WebSocket labels", http.StatusBadGateway, "cause", err.Error()))
 		}
 	}
 	for _, name := range []string{labelClientKey, labelSub} {
 		if _, ok := assigned[name]; ok {
-			return nil, false, errors.New("invalid WebSocket labels", http.StatusBadGateway,
+			return failed(errors.New("invalid WebSocket labels", http.StatusBadGateway,
 				"cause", "the label '"+name+"' is set by the ingress",
-			)
+			))
 		}
 	}
 	labels = socketLabelsOf(assigned)

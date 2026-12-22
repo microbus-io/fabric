@@ -746,7 +746,12 @@ error)`. It accepts by echoing the nonce in `nonceEcho`, assigns the initial lab
 a `401` from its `requiredClaims`. The edge reads the recorded answer: an answer that echoes the nonce completes the
 handshake, a 1xx becomes a `502`, and anything else reaches the client as it is, so the client's handshake fails on a
 status other than `101`. An upgrade that already carries a `nonce` argument, in any case, is refused with a `400`, so
-the argument is reserved on upgrades only, and endpoints that are not dialed for one may use the name freely.
+the argument is reserved on upgrades only, and endpoints that are not dialed for one may use the name freely. The
+middleware chain logs the request and the error that the endpoint returned, but not what the edge makes of the answer,
+so the edge logs that itself: an answer of `200` that does not echo the nonce as info, since a client sets it off by
+dialing any page, as with every request it sends, and its own failures after the chain, such as labels that are not
+valid, as errors, with the label in their `cause`. The refusals before the chain, of a malformed handshake and of a
+replica that is draining, are not logged, as other malformed requests are not.
 The upgraded connection and label index belong to the ingress replica. With `WebSocketsEnabled` off, an upgrade
 request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
 fails on the answer. Turning it off drains the open connections, as a shutdown does, but leaves the catalog open, so
