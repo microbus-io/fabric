@@ -152,7 +152,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 			"{x}":     "/rooms/%7Bx%7D/enter?x=1",
 			"%7Bx%7D": "/rooms/%257Bx%257D/enter?x=1",
 		} {
-			responses := ws.Publish(f.ctx, pub.GET("https://any.host/rooms/{room}/enter?x=1"), pub.QueryArg("room", room))
+			responses := ws.Publish(f.ctx, pub.GET("https://any.host:435/rooms/{room}/enter?x=1"), pub.QueryArg("room", room))
 			m := f.read(conns["one"])
 			assert.Equal(path, m.path)
 			assert.Equal("GET", m.method)
@@ -160,6 +160,26 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 			for r := range responses {
 				_, err := r.Get()
 				assert.NoError(err)
+			}
+		}
+	})
+
+	t.Run("only_port_435", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ws := httpingressapi.WebSockets(f.gateway, "name", "one")
+		// An endpoint that the microservice serves itself, such as on :443, is refused before anything is sent
+		ctx, cancel := context.WithTimeout(f.ctx, time.Second)
+		defer cancel()
+		for _, u := range []string{"https://any.host/x", "https://any.host:443/x", "https://any.host:444/x"} {
+			_, err := ws.Request(ctx, pub.POST(u))
+			if assert.Error(err, u) {
+				assert.Contains(err.Error(), "port 435", u)
+			}
+			for r := range ws.Publish(ctx, pub.POST(u)) {
+				_, err := r.Get()
+				if assert.Error(err, u) {
+					assert.Contains(err.Error(), "port 435", u)
+				}
 			}
 		}
 	})

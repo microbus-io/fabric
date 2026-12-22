@@ -104,6 +104,7 @@ func (s *socket) beginClosingLocked() {
 // answers with its own, or after the WebSocket library's timeout if it does not.
 func (s *socket) closeGracefully(conn *websocket.Conn, status websocket.StatusCode, reason string) {
 	go func() {
+		s.svc.seams.Checkpoint(s.ctx, checkpointSocketCloseFrame)
 		// The context is canceled only after the close frame is sent, as a canceled read would close the connection
 		_ = conn.Close(status, reason)
 		s.cancel()
@@ -282,20 +283,32 @@ func (s *socket) writeLoop() {
 // connection if not. A call counts as sent from the attempt to write its last chunk on.
 func (s *socket) writeChunk(job *socketWrite) bool {
 	block, err := job.msg.encode(job.index)
-	if err == nil {
-		if job.call != nil && job.index == job.count {
-			// Before the write, since the client may reply before the write returns
-			s.mu.Lock()
-			job.call.sent = true
-			s.mu.Unlock()
-		}
-		err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
-		mem.Free(block)
-	}
 	if err != nil {
 		s.terminate("write_failed")
+		return false
 	}
-	return err == nil
+	defer mem.Free(block)
+	last := job.call != nil && job.index == job.count
+	if last {
+		s.svc.seams.Checkpoint(s.ctx, checkpointSocketLastChunk)
+	}
+	// Under the lock that marks the connection closing, so a call that its close reported as gone is never written
+	s.mu.Lock()
+	closing := s.closing.Load()
+	if last && !closing {
+		// Before the write, since the client may reply before the write returns
+		job.call.sent = true
+	}
+	s.mu.Unlock()
+	if closing {
+		return false
+	}
+	err = s.conn.Write(s.ctx, websocket.MessageBinary, *block)
+	if err != nil {
+		s.terminate("write_failed")
+		return false
+	}
+	return true
 }
 
 // request sends a request to the client and waits for its reply. A call that did not reach the client, because the

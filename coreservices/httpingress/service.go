@@ -65,7 +65,7 @@ const shutdownReserve = 4 * time.Second
 
 // drainTimeoutNoDeadline bounds the drain of the HTTP servers and the WebSocket connections when the shutdown context
 // has no deadline.
-const drainTimeoutNoDeadline = 20 * time.Second
+const drainTimeoutNoDeadline = time.Minute
 
 /*
 Service implements the http.ingress.core microservice.

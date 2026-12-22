@@ -179,8 +179,8 @@ the ingress's share can be short, such as 4 seconds of an 8-second budget, and a
 drain nothing, cutting off every request in flight. It covers the ingress's telemetry flush. The drain returns once the
 last request completes, so it takes the budget only when a request outlasts it.
 
-A shutdown context with no deadline, which only code that calls `Shutdown` itself passes, bounds the drain at 20
-seconds (`drainTimeoutNoDeadline`, `TestHTTPIngress_DrainContext`).
+A shutdown context with no deadline, which only code that calls `Shutdown` itself passes, bounds the drain at 1
+minute (`drainTimeoutNoDeadline`, `TestHTTPIngress_DrainContext`).
 An unbounded drain would wait forever on a request stuck on something that ends only after `OnShutdown` returns, such
 as the microservice's lifetime context. The connector's drains likewise fall back to fixed durations without a
 deadline.
@@ -795,7 +795,10 @@ needs the labels, and a middleware can hand them out only through a side channel
 the answer as headers, a second form of the same contract. The edge removes `Accept-Encoding` from the request it
 runs through the chain, because it reads the answer itself and the compression middleware would otherwise encode it.
 A 1xx becomes a `502` because a web handler behind the bus could answer `101` itself, which must not be copied to
-the client's connection. The `WebSocket` middleware recognizes the upgrade by its `Upgrade` header, which the edge
+the client's connection. The headers of an answer that accepts reach the client with the `101`, such as a cookie that a
+middleware refreshed, other than those of the handshake, which `websocket.Accept` sets, the hop-by-hop ones, and those of
+the body, which the edge reads rather than forwards. The headers of the body are those that `ErrorPrinter` replaces, its
+digests included, and `copyUpgradeHeaders` keeps a copy of the list. The `WebSocket` middleware recognizes the upgrade by its `Upgrade` header, which the edge
 leaves on the request it runs through the chain, and once it admits the upgrade it strips `Connection`, the headers
 that `Connection` names, `Upgrade` and `Sec-WebSocket-*`, so the endpoint sees a plain `GET`. It follows `CORS`, which
 passes upgrades through, since a middleware after it can no longer tell that the request is an upgrade.
@@ -875,6 +878,9 @@ control endpoint has to be, every microservice could send to every user's browse
   relay that is gone with its replica. After `severed`, the first may have done the work.
 - **A multicast is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those of
   all. A unicast makes do with the connections that the other replicas found.
+- **Only port `:435`.** A request to another port is refused, so that passing the publisher to the generated client of an
+  endpoint that the microservice serves itself, such as on `:443`, does not send that endpoint's arguments to the remote
+  clients.
 - **An odd label fails the call.** Left out, it would make the selector match more connections than the caller meant.
 - **The publisher is made of closures over the `svc` that it is given,** and not a struct with it in a field. `gencreds` follows
   a parameter into a closure, and so grants the caller the lookup and the relay. It does not follow a field, and would grant
@@ -1052,7 +1058,9 @@ The relay builds the error from what the client sent rather than return it as it
 not trusted. It leaves out the fault code, for the reason above, and the properties whose names end with a bang, which the
 ingress would show to an external client of the caller. `encoding/json` ignores the case of names, so a property named
 `FaultCode` would be read as the fault code by the caller's connector, and is left out too. The status is a 4xx or a
-5xx, and the size is bounded, to that of the errors which Dwarf reads over HTTP.
+5xx, and the size is bounded, to that of the errors which Dwarf reads over HTTP. The status comes from the body alone, and
+is a `500` when the body has none, as on the bus, where the caller's connector reads an error's status from its body and
+not from the status line. Falling back to the status line would make two places to look for it.
 
 A client's 5xx is logged as an error and forces a trace, as that of a microservice does. It tells of a failure, and PROD
 exports the spans of a failed step only if its trace is forced. A client cannot set it off on its own, since it can only
@@ -1060,7 +1068,11 @@ answer a call that it was sent.
 
 Clients do not acknowledge requests, so the attempt to write the last chunk is the ingress's boundary between "did not
 reach the client" and "may have run". The call is marked once the chunk is encoded and before it is written, since a
-client can reply before the write returns. The boundary is not exact: a write that fails may still have delivered some of
+client can reply before the write returns. It is marked under the lock that marks the connection closing, and no chunk is
+written once the connection is closing: the close frame goes out in the background, so a chunk written before it would
+reach the client after its call was reported as `websocket_gone` (`TestHTTPIngress_WebSocketClosedWhileWriting`). A close
+that comes after the mark finds the call sent, and reports it as `severed`, whether the chunk then goes out before the
+close frame or not. The boundary is not exact in either direction: a write that fails may still have delivered some of
 its bytes, and one that succeeds does not prove that the client read them, so both are reported as "may have run". Asking
 clients for acks, as bus responders send, would make it exact, at the cost of an ack timer and its state in every client
 library.

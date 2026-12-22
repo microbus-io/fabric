@@ -45,8 +45,10 @@ const (
 
 // Seams for tests
 const (
-	checkpointSocketAccepted = "socketAccepted" // serveWebSocket, after Accept sent the 101, before the connection is attached
-	faultPanicAfterAccept    = "panicAfterAccept"
+	checkpointSocketAccepted   = "socketAccepted"   // serveWebSocket, after Accept sent the 101, before the connection is attached
+	checkpointSocketLastChunk  = "socketLastChunk"  // writeChunk, before the last chunk of a call is marked sent and written
+	checkpointSocketCloseFrame = "socketCloseFrame" // closeGracefully, before the close frame is sent
+	faultPanicAfterAccept      = "panicAfterAccept"
 )
 
 // socketCall is a request sent to the client that awaits its reply.
@@ -161,6 +163,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	if !svc.WebSocketsEnabled() {
 		return refuseUpgrade(w, http.StatusServiceUnavailable, "WebSocket connection unavailable")
 	}
+	copyUpgradeHeaders(w.Header(), answer.Header())
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(socketHandshakeTimeout))
 	conn, err = websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:       []string{webSocketProtocol},
@@ -228,6 +231,44 @@ func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Reque
 		return nil, false, errors.New("invalid WebSocket labels", http.StatusBadGateway)
 	}
 	return labels, true, nil
+}
+
+// upgradeOmittedHeaders are the headers of the answer of the upgrade endpoint that the 101 leaves out, besides
+// Sec-WebSocket-*: those of the handshake, which websocket.Accept sets, the hop-by-hop ones, and those of the body,
+// which the edge reads and does not forward. The headers of the body are those that ErrorPrinter replaces.
+var upgradeOmittedHeaders = map[string]bool{
+	"Connection":          true,
+	"Upgrade":             true,
+	"Keep-Alive":          true,
+	"Proxy-Connection":    true,
+	"Proxy-Authenticate":  true,
+	"Proxy-Authorization": true,
+	"Transfer-Encoding":   true,
+	"Te":                  true,
+	"Trailer":             true,
+	"Content-Type":        true,
+	"Content-Length":      true,
+	"Content-Encoding":    true,
+	"Content-Range":       true,
+	"Content-Disposition": true,
+	"Etag":                true,
+	"Last-Modified":       true,
+	"Content-Digest":      true,
+	"Repr-Digest":         true,
+	"Digest":              true,
+	"Content-Md5":         true,
+}
+
+// copyUpgradeHeaders copies the headers of the answer of the upgrade endpoint, such as a cookie that a middleware
+// refreshed, to the 101, other than upgradeOmittedHeaders and Sec-WebSocket-*.
+func copyUpgradeHeaders(dst http.Header, answer http.Header) {
+	for name, values := range answer {
+		canonical := http.CanonicalHeaderKey(name)
+		if upgradeOmittedHeaders[canonical] || strings.HasPrefix(canonical, "Sec-Websocket-") {
+			continue
+		}
+		dst[canonical] = append(dst[canonical], values...)
+	}
 }
 
 // socketOfHost returns the WebSocket connection that the ext- segment of a host names. Like routing, it reads only

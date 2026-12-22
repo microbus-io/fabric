@@ -278,6 +278,67 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	}
 }
 
+func TestHTTPIngress_WebSocketUpgradeHeaders(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect-headers", &websocket.DialOptions{
+		Subprotocols: []string{webSocketProtocol},
+	})
+	if err != nil {
+		t.Fatalf("upgrade: %v, response %v", err, res)
+	}
+	defer conn.CloseNow()
+	// The headers of the endpoint's answer reach the client with the 101, other than those of the handshake and the body
+	for name, want := range map[string]string{
+		"Set-Cookie":               "session=refreshed; Path=/; HttpOnly",
+		"X-Fixture":                "kept",
+		"Content-Security-Policy":  "default-src 'none'",
+		"Content-Type":             "",
+		"Repr-Digest":              "",
+		"Etag":                     "",
+		"Proxy-Authenticate":       "",
+		"Sec-WebSocket-Extensions": "",
+		"Sec-WebSocket-Protocol":   webSocketProtocol,
+	} {
+		got := res.Header.Get(name)
+		if got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, id := f.dial()
+	writing := f.svc.seams.Waiter(checkpointSocketLastChunk)
+	f.svc.seams.Break(checkpointSocketLastChunk)
+	defer f.svc.seams.Resume(checkpointSocketLastChunk)
+	closing := f.svc.seams.Waiter(checkpointSocketCloseFrame)
+	f.svc.seams.Break(checkpointSocketCloseFrame)
+	defer f.svc.seams.Resume(checkpointSocketCloseFrame)
+
+	// The writer holds the last chunk while the connection closes, and its close frame is not sent yet
+	call := f.send(f.ctx, host, "/would-run", nil)
+	receiveSocketFixture(t, f.ctx, writing)
+	err := f.api.ForHost(host).WSClose(f.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiveSocketFixture(t, f.ctx, closing)
+	result := receiveSocketFixture(t, f.ctx, call)
+	if !isSocketGone(result.err) {
+		t.Fatalf("call closed before its last chunk: %v", result.err)
+	}
+
+	// The call was reported as gone, so its request must not reach the client
+	f.svc.seams.Resume(checkpointSocketLastChunk)
+	time.Sleep(100 * time.Millisecond) // Time for the writer to write, were it to
+	f.svc.seams.Resume(checkpointSocketCloseFrame)
+	_, data, err := conn.Read(f.ctx)
+	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Fatalf("client's view of the close: %q, %v", data, err)
+	}
+}
+
 func TestHTTPIngress_WebSocketDisabledDuringUpgrade(t *testing.T) {
 	f := newSocketFixture(t, true)
 	entered := make(chan struct{})

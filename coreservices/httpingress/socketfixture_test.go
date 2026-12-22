@@ -113,6 +113,24 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	if err != nil {
 		t.Fatal(err)
 	}
+	err = f.gateway.Subscribe("ConnectWithHeaders", func(w http.ResponseWriter, r *http.Request) error {
+		// Sets headers for the client beside those of the handshake and of the body
+		w.Header().Set("Set-Cookie", "session=refreshed; Path=/; HttpOnly")
+		w.Header().Set("X-Fixture", "kept")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+		w.Header().Set("Sec-WebSocket-Extensions", "x-bogus")
+		w.Header().Set("Proxy-Authenticate", "Basic")
+		w.Header().Set("Repr-Digest", "sha-256=:AAAA:")
+		w.Header().Set("Etag", `"answer"`)
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{
+			"nonceEcho": r.URL.Query().Get("nonce"),
+			"labels":    map[string]string{"audience": "fixture"},
+		})
+	}, sub.At("GET", "/connect-headers"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = f.gateway.Subscribe("Reflect", func(w http.ResponseWriter, r *http.Request) error {
 		// Serves content the client chose, as a file download or a document store does
 		w.Header().Set("Content-Type", "text/plain")

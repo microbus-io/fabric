@@ -55,9 +55,10 @@ A multicast goes to all matching connections, and leaves out those that are gone
 ingress fails to look for its connections. It awaits the reply of each, so limit it with [pub.Timeout] if a client may not answer.
 
 An error that a remote client replies with is returned as an error. The publisher can also be used as is, with the options of any
-request. Of the URL, only the path and the query reach the client, so any hostname will do.
+request. The URL must be on port :435, where the remote clients serve, so that the arguments of an endpoint that the microservice
+serves itself are not sent to them by mistake. Of the URL, only the path and the query reach the client, so any hostname will do.
 
-	res, err := lobby.Request(ctx, pub.POST("https://remote.client/on-message"), pub.Body(message))
+	res, err := lobby.Request(ctx, pub.POST("https://remote.client:435/on-message"), pub.Body(message))
 
 To send to one connection that is already known, use the ForHost of the generated client instead, with the Host of its [WSConn].
 */
@@ -142,6 +143,9 @@ func newWebSocketRequest(options []pub.Option) (req *webSocketRequest, err error
 	u, err := httpx.ParseURL(r.URL)
 	if err != nil {
 		return nil, errors.Trace(err)
+	}
+	if httpx.EffectivePort(u) != "435" {
+		return nil, errors.New("remote clients serve only port 435", "url", r.URL)
 	}
 	req = &webSocketRequest{
 		Request: r,
