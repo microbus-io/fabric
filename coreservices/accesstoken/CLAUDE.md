@@ -1,3 +1,5 @@
+# access.token.core
+
 ## Design Rationale
 
 The access token service exists to replace plain JSON claims in the `Microbus-Actor` header with signed JWTs. Each replica generates its own ephemeral Ed25519 key pair in memory - keys are never persisted or shared via distributed cache. This avoids a single point of failure and keeps the threat surface small.
@@ -30,6 +32,19 @@ above: a response that omits a key may only have missed its replica, so no respo
 secured with `requiredClaims` or an in-handler authorization check - that is circular, since minting is how a caller
 obtains a verified claim in the first place. The only technical control is the `:666` `PUB` ACL; isolation and a CI
 allow-list (in the production deployment guide's trust-root hardening section) are the operational controls.
+
+### A token that is minted again keeps its identity provider
+
+A microservice impersonates its actor by minting a token from the claims of the actor, whose `iss` is this microservice.
+`Mint` then leaves `idp` as it is, or the name of the original identity provider would be lost.
+
+### A number that would be rounded is refused
+
+The verifiers, `frame` and the ingress decode the claims of a token into untyped values, so a number arrives as a
+`float64`, and two IDs above 2^53 that are close to each other become the same one. `Mint` refuses such a number
+(`utils.NormalizeClaims`), both in the claims of the caller, before a transformer looks up the wrong user, and in what
+the transformers add. Do not decode the claims with `json.Number` instead: a transformer or a handler that reads
+`claims["level"].(float64)` would stop matching, without an error.
 
 ### Newly rotated keys are not used for signing immediately
 

@@ -22,7 +22,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"sync"
 	"time"
@@ -172,6 +171,7 @@ func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { //
 
 /*
 Mint signs a JWT with the given claims.
+Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 func (svc *Service) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	svc.mu.RLock()
@@ -191,22 +191,21 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 
 	now := time.Now().UTC()
 
-	// Convert claims to map via JSON round-trip
-	jwtClaims := jwt.MapClaims{}
-	if claims != nil {
-		b, jsonErr := json.Marshal(claims)
-		if jsonErr != nil {
-			return "", errors.Trace(jsonErr)
-		}
-		if jsonErr = json.Unmarshal(b, &jwtClaims); jsonErr != nil {
-			return "", errors.Trace(jsonErr)
-		}
+	var jwtClaims jwt.MapClaims
+	jwtClaims, err = utils.NormalizeClaims(claims)
+	if err != nil {
+		return "", errors.Trace(err)
 	}
 	// Run claims transformers
 	for _, transformer := range svc.claimsTransformers {
 		if err := transformer(ctx, jwtClaims); err != nil {
 			return "", errors.Trace(err)
 		}
+	}
+	// Transformers may have added claims of any type
+	jwtClaims, err = utils.NormalizeClaims(jwtClaims)
+	if err != nil {
+		return "", errors.Trace(err)
 	}
 	// Set critical claims last so they cannot be overridden by transformers
 	jwtClaims["iss"] = svc.issClaim

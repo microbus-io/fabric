@@ -96,7 +96,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Mint
 		bearertokenapi.Mint.Name, svc.doMint,
 		sub.At(bearertokenapi.Mint.Method, bearertokenapi.Mint.Route),
-		sub.Description(`Mint signs a JWT with the given claims.`),
+		sub.Description(`Mint signs a JWT with the given claims.
+Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.`),
 		sub.Function(bearertokenapi.MintIn{}, bearertokenapi.MintOut{}),
 	)
 	svc.Subscribe( // MARKER: JWKS

@@ -33,7 +33,7 @@ const Hostname = "access.token.core"
 const Name = "AccessToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 7
+const Version = 8
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.`
@@ -70,8 +70,11 @@ var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
 	Validation: "dur [1m,24h]",
 }
 
-// Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-// falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+/*
+Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
+falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
+*/
 var Mint = define.Function{ // MARKER: Mint
 	Name: "Mint",
 	Host: Hostname, Method: "ANY", Route: ":666/mint",

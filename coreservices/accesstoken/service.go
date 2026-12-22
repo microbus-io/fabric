@@ -21,8 +21,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -145,6 +145,7 @@ func (svc *Service) RotateKey(ctx context.Context) (err error) { // MARKER: Rota
 /*
 Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
 falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 func (svc *Service) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
 	svc.mu.RLock()
@@ -170,25 +171,28 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 	now := time.Now().UTC()
 	exp := now.Add(lifetime)
 
-	// Convert claims to map via JSON round-trip
-	jwtClaims := jwt.MapClaims{}
-	if claims != nil {
-		b, jsonErr := json.Marshal(claims)
-		if jsonErr != nil {
-			return "", errors.Trace(jsonErr)
-		}
-		if jsonErr = json.Unmarshal(b, &jwtClaims); jsonErr != nil {
-			return "", errors.Trace(jsonErr)
-		}
+	var jwtClaims jwt.MapClaims
+	jwtClaims, err = utils.NormalizeClaims(claims)
+	if err != nil {
+		return "", errors.Trace(err)
 	}
 
-	// Save the original identity provider before transformers run
+	// Save the original identity provider before transformers run. A token that is minted again keeps the one it has
 	idp := jwtClaims["iss"]
+	iss, _ := idp.(string)
+	if strings.TrimPrefix(iss, "https://") == accesstokenapi.Hostname {
+		idp = jwtClaims["idp"]
+	}
 	// Run claims transformers
 	for _, transformer := range svc.claimsTransformers {
 		if err := transformer(ctx, jwtClaims); err != nil {
 			return "", errors.Trace(err)
 		}
+	}
+	// Transformers may have added claims of any type
+	jwtClaims, err = utils.NormalizeClaims(jwtClaims)
+	if err != nil {
+		return "", errors.Trace(err)
 	}
 	// Set critical claims last so they cannot be overridden by transformers
 	jwtClaims["idp"] = idp

@@ -12,6 +12,8 @@ bearertokenapi.NewClient(svc).Mint(ctx, map[string]any{
 })
 ```
 
+Put an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, in a claim as a string. A larger number is rounded when the token is read, possibly to the ID of someone else, so `Mint` of both token services refuses one with a `400`, whether it comes from the caller or from a claims transformer.
+
 The authenticator returns the signed JWT to the caller (e.g. via a `Set-Cookie` header or JSON response). From that point, the ingress middleware handles token exchange and claims propagation automatically.
 
 Set the cookie with `SameSite`, or a form that another site posts runs as the user who is logged in, since some browsers attach the cookie to it by default:

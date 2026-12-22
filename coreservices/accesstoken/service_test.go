@@ -18,6 +18,8 @@ package accesstoken
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"testing"
@@ -58,6 +60,16 @@ var (
 // MARKER: LocalKeys
 
 // MARKER: RotateKey
+
+// claimsOf returns the claims of a token without verifying it.
+func claimsOf(token string) jwt.MapClaims {
+	claims := jwt.MapClaims{}
+	_, _, err := jwt.NewParser().ParseUnverified(token, claims)
+	if err != nil {
+		return nil
+	}
+	return claims
+}
 
 func TestAccessToken_RotateKey(t *testing.T) { // MARKER: RotateKey
 	t.Parallel()
@@ -225,6 +237,119 @@ func TestAccessToken_Mint(t *testing.T) { // MARKER: Mint
 				assert.Expect(kid, svc.currentKey.kid)
 				svc.mu.RUnlock()
 			}
+		}
+	})
+
+	t.Run("critical_claims_of_caller_are_replaced", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		now := time.Now()
+		claims := map[string]any{
+			"sub": "user1",
+			"iss": "https://bearer.token.core",
+			"idp": "https://planted.example",
+			"iat": now.Add(-time.Hour).Unix(),
+			"exp": now.Add(720 * time.Hour).Unix(),
+			"jti": "planted",
+		}
+		token, err := client.Mint(ctx, claims)
+		after := time.Now()
+		if assert.NoError(err) {
+			minted := claimsOf(token)
+			assert.Expect(
+				minted["sub"], "user1",
+				minted["iss"], "https://"+accesstokenapi.Hostname,
+				minted["idp"], "https://bearer.token.core",
+			)
+			// The clocks of the replicas may differ by up to 5 seconds
+			iat := int64(minted["iat"].(float64))
+			assert.True(iat >= now.Add(-5*time.Second).Unix())
+			assert.True(iat <= after.Add(-5*time.Second).Unix())
+			assert.True(int64(minted["exp"].(float64)) <= after.Add(svc.MaxTokenLifetime()+5*time.Second).Unix())
+			assert.NotEqual("planted", minted["jti"])
+
+			another, err := client.Mint(ctx, claims)
+			if assert.NoError(err) {
+				assert.NotEqual(minted["jti"], claimsOf(another)["jti"])
+			}
+		}
+	})
+
+	t.Run("identity_provider_is_kept_when_minted_again", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, iss := range []string{"https://" + accesstokenapi.Hostname, accesstokenapi.Hostname} {
+			token, err := client.Mint(ctx, map[string]any{
+				"iss": iss,
+				"idp": "https://idp.example",
+				"sub": "user1",
+			})
+			if assert.NoError(err) {
+				assert.Expect(
+					claimsOf(token)["iss"], "https://"+accesstokenapi.Hostname,
+					claimsOf(token)["idp"], "https://idp.example",
+				)
+			}
+		}
+	})
+
+	t.Run("lifetime_is_time_budget", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		before := time.Now()
+		token, err := client.WithOptions(pub.Timeout(time.Minute)).Mint(ctx, map[string]any{"sub": "user1"})
+		after := time.Now()
+		if assert.NoError(err) {
+			// The caller has 5 seconds of grace beyond its time budget
+			exp := int64(claimsOf(token)["exp"].(float64))
+			assert.True(exp >= before.Add(time.Minute+3*time.Second).Unix())
+			assert.True(exp <= after.Add(time.Minute+5*time.Second).Unix())
+		}
+	})
+
+	t.Run("lifetime_is_capped", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetMaxTokenLifetime(10 * time.Second)
+		assert.NoError(err)
+		defer svc.ResetConfig("MaxTokenLifetime")
+		before := time.Now()
+		token, err := client.WithOptions(pub.Timeout(time.Minute)).Mint(ctx, map[string]any{"sub": "user1"})
+		after := time.Now()
+		if assert.NoError(err) {
+			exp := int64(claimsOf(token)["exp"].(float64))
+			assert.True(exp >= before.Add(15*time.Second).Unix())
+			assert.True(exp <= after.Add(15*time.Second).Unix())
+		}
+	})
+
+	t.Run("large_integer_is_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		token, err := client.Mint(ctx, map[string]any{"uid": 1<<53 - 1, "tid": "7300000000000000001"})
+		if assert.NoError(err) {
+			assert.Expect(
+				claimsOf(token)["uid"], float64(1<<53-1),
+				claimsOf(token)["tid"], "7300000000000000001",
+			)
+		}
+
+		_, err = client.Mint(ctx, map[string]any{"sub": "user1", "uid": 7300000000000000001})
+		assert.Contains(err, "uid")
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	})
+
+	t.Run("claims_must_be_an_object", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, claims := range []any{"user1", 5, []string{"user1"}} {
+			_, err := client.Mint(ctx, claims)
+			assert.Error(err)
+			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		}
+		for _, claims := range []any{nil, map[string]any{}} {
+			_, err := client.Mint(ctx, claims)
+			assert.NoError(err)
 		}
 	})
 }
@@ -398,6 +523,25 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 		}
 	})
 
+	t.Run("key_verifies_token", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		token, err := client.Mint(ctx, map[string]any{"sub": "user1"})
+		assert.NoError(err)
+		keys, _, err := client.JWKS(ctx)
+		assert.NoError(err)
+		_, err = jwt.Parse(token, func(t *jwt.Token) (any, error) {
+			for _, key := range keys {
+				if key.KID == t.Header["kid"] {
+					publicKey, err := base64.RawURLEncoding.DecodeString(key.X)
+					return ed25519.PublicKey(publicKey), err
+				}
+			}
+			return nil, jwt.ErrTokenUnverifiable
+		})
+		assert.NoError(err)
+	})
+
 	t.Run("includes_rotated_keys", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -431,6 +575,38 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 			assert.Equal(int((5 * time.Minute).Seconds()), maxAgeSeconds)
 		}
 	})
+}
+
+func TestAccessToken_JWKSOfReplicas(t *testing.T) { // MARKER: JWKS
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// Initialize the microservice under test, in several replicas
+	replicas := []*Service{NewService(), NewService(), NewService()}
+
+	// Run the testing app
+	app := application.New()
+	for _, replica := range replicas {
+		app.Add(replica)
+	}
+	app.RunInTest(t)
+
+	expected := map[string]bool{}
+	for _, replica := range replicas {
+		replica.mu.RLock()
+		expected[replica.currentKey.kid] = true
+		replica.mu.RUnlock()
+	}
+	for _, replica := range replicas {
+		keys, _, err := replica.JWKS(ctx)
+		assert.NoError(err)
+		actual := map[string]bool{}
+		for _, key := range keys {
+			actual[key.KID] = true
+		}
+		assert.Equal(expected, actual)
+	}
 }
 
 func TestAccessToken_JWKSPartial(t *testing.T) {
@@ -532,5 +708,87 @@ func TestAccessToken_AddClaimsTransformer(t *testing.T) {
 				assert.Expect(mapClaims["greeting"], "hello user123")
 			}
 		}
+	})
+}
+
+func TestAccessToken_ClaimsTransformerOutcomes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	// Initialize the microservice with a claims transformer that each test case replaces
+	var transform ClaimsTransformer
+	svc := NewService()
+	err := svc.AddClaimsTransformer(func(ctx context.Context, claims jwt.MapClaims) error {
+		return transform(ctx, claims)
+	})
+	testarossa.For(t).NoError(err)
+
+	// Initialize the testers
+	tester := connector.New("tester.client")
+	client := accesstokenapi.NewClient(tester)
+
+	// Run the testing app
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	t.Run("error_keeps_its_status", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
+			transform = func(ctx context.Context, claims jwt.MapClaims) error {
+				return errors.New("no such user", status)
+			}
+			token, err := client.Mint(ctx, map[string]any{"sub": "user1"})
+			assert.Error(err)
+			assert.Expect(
+				token, "",
+				errors.StatusCode(err), status,
+			)
+		}
+	})
+
+	t.Run("critical_claims_are_replaced", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		expiry := time.Now().Add(100 * 365 * 24 * time.Hour).Unix()
+		transform = func(ctx context.Context, claims jwt.MapClaims) error {
+			claims["iss"] = "https://planted.example"
+			claims["idp"] = "https://planted.example"
+			claims["exp"] = expiry
+			claims["jti"] = "planted"
+			return nil
+		}
+		token, err := client.Mint(ctx, map[string]any{"sub": "user1", "iss": "https://idp.example"})
+		if assert.NoError(err) {
+			minted := claimsOf(token)
+			assert.Expect(
+				minted["iss"], "https://"+accesstokenapi.Hostname,
+				minted["idp"], "https://idp.example",
+			)
+			assert.NotEqual(float64(expiry), minted["exp"])
+			assert.NotEqual("planted", minted["jti"])
+		}
+	})
+
+	t.Run("large_integer_is_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		transform = func(ctx context.Context, claims jwt.MapClaims) error {
+			claims["tid"] = int64(7300000000000000001)
+			return nil
+		}
+		_, err := client.Mint(ctx, map[string]any{"sub": "user1"})
+		assert.Contains(err, "tid")
+		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+	})
+
+	t.Run("not_added_after_startup", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.AddClaimsTransformer(func(ctx context.Context, claims jwt.MapClaims) error {
+			return nil
+		})
+		assert.Error(err)
 	})
 }

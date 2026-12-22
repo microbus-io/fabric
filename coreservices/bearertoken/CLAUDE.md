@@ -1,3 +1,5 @@
+# bearer.token.core
+
 ## Design Rationale
 
 BearerToken is the external token issuer that signs long-lived JWTs for end users using Ed25519 (EdDSA).
@@ -13,6 +15,7 @@ Key design decisions:
 - Token TTL is configurable (default 720h) for long-lived end-user tokens
 - Two keys can be active simultaneously during rotation: current + alternative
 - The `kid` header in issued JWTs identifies which key was used for signing
+- `Mint` refuses a number of 2^53 or more in the claims, for the reason that the notes of `accesstoken` give
 
 ### Mint is a trust root
 

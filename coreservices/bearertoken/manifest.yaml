@@ -19,7 +19,7 @@ general:
   hostname: bearer.token.core
   description: BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.
   package: github.com/microbus-io/fabric/coreservices/bearertoken
-  modifiedAt: "2026-12-18T23:59:37Z"
+  modifiedAt: "2026-12-22T04:04:16Z"
 
 configs:
   AuthTokenTTL:
@@ -49,7 +49,9 @@ configs:
 functions:
   Mint:
     signature: Mint(claims any) (token string)
-    description: Mint signs a JWT with the given claims.
+    description: |-
+      Mint signs a JWT with the given claims.
+      Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
     method: ANY
     route: :666/mint
   JWKS:
