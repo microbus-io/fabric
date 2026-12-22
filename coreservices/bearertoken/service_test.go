@@ -796,8 +796,9 @@ func TestBearerToken_ClaimsTransformerOutcomes(t *testing.T) {
 			return nil
 		}
 		_, err := client.Mint(ctx, map[string]any{"sub": "user1"})
+		// The mistake is not the caller's
 		assert.Contains(err, "tid")
-		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
+		assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
 	})
 
 	t.Run("large_integer_of_caller_does_not_reach_transformer", func(t *testing.T) {

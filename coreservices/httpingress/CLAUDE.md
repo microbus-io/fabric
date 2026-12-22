@@ -13,7 +13,7 @@ This microservice does not maintain a `PROMPTS.md`. Skip the prompts step when r
 `exchangeToken` verifies the external bearer token's signature, pins its issuer to `bearer.token.core` (an external
 identity provider must wrap through that service; it cannot drop a token straight through the ingress), and then
 calls `access.token.core`'s `Mint` with the verified claims passed through unchanged. The exchange transfers claims,
-it does not vet them, and it deliberately cannot: an access token is enriched relative to the bearer (via the access
+it does not vet what they grant, and it deliberately cannot: an access token is enriched relative to the bearer (via the access
 service's claims transformers), so its claims are not a subset of the bearer's. What each token may carry is
 application policy - the authenticator's mint call and the registered transformers - not something the ingress or the
 framework enforces. The exchange is therefore not a safer mint than a direct `:666` call.
@@ -27,8 +27,9 @@ page to itself without end, which it refuses to do whatever the cause. Two redir
 between their error pages, if each page fails with the status of the other.
 
 A bearer token whose claims `Mint` would refuse, such as for a number of 2^53 or more, leaves the request anonymous too, for
-the same reason. `exchangeToken` checks them itself (`utils.NormalizeClaims`), rather than take a `400` of `Mint` for a
-refusal, since a claims transformer can fail with a `400`, which fails the request.
+the same reason. `bearer.token.core` issues no such token, so this is for one that a version without its check issued, which
+lives for `AuthTokenTTL`. `exchangeToken` checks the claims itself (`utils.NormalizeClaims`), rather than take a `400` of
+`Mint` for a refusal, since a claims transformer can fail with a `400`, which fails the request.
 
 ### The internal host is written in one form before the middleware runs
 

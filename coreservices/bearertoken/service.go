@@ -202,10 +202,10 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 			return "", errors.Trace(err)
 		}
 	}
-	// Transformers may have added claims of any type
+	// Transformers may have added claims of any type, and what they add is not the caller's mistake
 	jwtClaims, err = utils.NormalizeClaims(jwtClaims)
 	if err != nil {
-		return "", errors.Trace(err)
+		return "", errors.Trace(err, http.StatusInternalServerError)
 	}
 	// Set critical claims last so they cannot be overridden by transformers
 	jwtClaims["iss"] = svc.issClaim

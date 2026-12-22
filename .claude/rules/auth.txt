@@ -12,7 +12,7 @@ bearertokenapi.NewClient(svc).Mint(ctx, map[string]any{
 })
 ```
 
-Put an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, in a claim as a string. A larger number is rounded when the token is read, possibly to the ID of someone else, so `Mint` of both token services refuses one with a `400`, whether it comes from the caller or from a claims transformer.
+Put an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, in a claim as a string. A larger number is rounded when the token is read, possibly to the ID of someone else, so `Mint` of both token services refuses one, with a `400` if it comes from the caller, or a `500` if a claims transformer added it. Read the claim into a `string` field, or into an `int64` field with the tag `json:"uid,string"`, and quote the ID in `requiredClaims` and `IfActor`, as in `uid=='7300000000000000001'`.
 
 The authenticator returns the signed JWT to the caller (e.g. via a `Set-Cookie` header or JSON response). From that point, the ingress middleware handles token exchange and claims propagation automatically.
 

@@ -1666,9 +1666,9 @@ func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must be evicted once the issuer stops publishing it")
 }
 
-// TestHTTPIngress_ExchangeTokenOutcomes verifies how the exchange treats each outcome of looking up the bearer
-// token's key: an unknown key and an absent bearer.token.core leave the request anonymous, while any other
-// failure, including the request's deadline passing while it waits for the keys, is returned with its status.
+// TestHTTPIngress_ExchangeTokenOutcomes verifies which outcomes of the exchange leave the request anonymous, such as an
+// unknown key, an absent bearer.token.core or claims that cannot be minted. Any other failure is returned with its status,
+// including that of a claims transformer, and the request's deadline passing while it waits for the keys.
 func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
