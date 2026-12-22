@@ -91,12 +91,13 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 				return errors.New("upgrade header '%s' reached the endpoint", name, http.StatusBadRequest)
 			}
 		}
-		labels := map[string]string{"audience": "fixture"}
+		labels := httpingressapi.WSLabels{"audience": "fixture"}
 		tab := r.URL.Query().Get("tab")
 		if tab != "" {
-			labels["tab"] = tab
+			labels["tab"] = []string{tab}
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Client-Key", r.URL.Query().Get("clientKey")) // As the endpoint got it
 		return json.NewEncoder(w).Encode(map[string]any{
 			"nonceEcho": r.URL.Query().Get("nonce"),
 			"labels":    labels,
@@ -250,12 +251,18 @@ func (f *socketFixture) waitPending(id string, count int) {
 	}
 }
 
-// dial opens a connection and returns its host and ID, which it finds by a tab label of its own choosing, as a client
-// that must be reached on one connection does.
+// dial opens a connection and returns its host and ID, which it finds by a clientKey of its own, as a client that must be
+// reached on one connection does.
 func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 	f.t.Helper()
-	tab := strings.ToLower(utils.RandomIdentifier(16))
-	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?tab="+tab, &websocket.DialOptions{
+	conn, host, id, _ = f.dialClient(strings.ToLower(utils.RandomIdentifier(16)))
+	return conn, host, id
+}
+
+// dialClient opens a connection with the client's key, and returns its host and ID, and the response to the upgrade.
+func (f *socketFixture) dialClient(clientKey string) (conn *websocket.Conn, host string, id string, res *http.Response) {
+	f.t.Helper()
+	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?clientKey="+clientKey, &websocket.DialOptions{
 		Subprotocols: []string{webSocketProtocol},
 	})
 	if err != nil {
@@ -266,11 +273,12 @@ func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 	if conn.Subprotocol() != webSocketProtocol {
 		f.t.Fatalf("upgrade headers: %v", res.Header)
 	}
-	found, err := f.findWebSockets(map[string][]string{"tab": {tab}})
-	if err != nil || len(found) != 1 {
-		f.t.Fatalf("connection with tab %s: %+v, %v", tab, found, err)
+	found, err := f.findWebSockets(httpingressapi.WSSelector{"clientKey": clientKey})
+	if err != nil || len(found) == 0 {
+		f.t.Fatalf("connection with clientKey %s: %+v, %v", clientKey, found, err)
 	}
-	return conn, found[0].Host, found[0].ID
+	newest := slices.MaxFunc(found, func(a, b httpingressapi.WSConn) int { return a.ConnectedAt.Compare(b.ConnectedAt) })
+	return conn, newest.Host, newest.ID, res
 }
 
 type fixtureFrame struct {
@@ -366,7 +374,7 @@ func (f *socketFixture) sendMethod(ctx context.Context, host, method, path strin
 }
 
 // findWebSockets finds the connections on every ingress replica whose labels match the selector.
-func (f *socketFixture) findWebSockets(selector map[string][]string) ([]httpingressapi.WSConn, error) {
+func (f *socketFixture) findWebSockets(selector httpingressapi.WSSelector) ([]httpingressapi.WSConn, error) {
 	var connections []httpingressapi.WSConn
 	for res := range httpingressapi.NewMulticastClient(f.gateway).WSFind(f.ctx, selector) {
 		listed, err := res.Get()
@@ -378,10 +386,16 @@ func (f *socketFixture) findWebSockets(selector map[string][]string) ([]httpingr
 	return connections, nil
 }
 
+// closeConn closes a connection with WSClose, by its clientKey, which no other connection of the fixture has.
+func (f *socketFixture) closeConn(id string) error {
+	f.t.Helper()
+	return f.api.WSClose(f.ctx, httpingressapi.WSSelector{"clientKey": f.labelsOf(id)["clientKey"]})
+}
+
 // isListed reports whether the catalog lists the connection, which it does not once the connection drains or closes.
 func (f *socketFixture) isListed(id string) bool {
 	f.t.Helper()
-	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
+	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
 	if err != nil {
 		f.t.Fatal(err)
 	}

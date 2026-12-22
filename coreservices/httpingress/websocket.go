@@ -43,6 +43,12 @@ const (
 	socketHandshakeTimeout = 10 * time.Second
 )
 
+// The labels that the ingress gives a connection at the upgrade: the key that its client gives, and the subject of the actor
+const (
+	labelClientKey = "clientKey"
+	labelSub       = "sub"
+)
+
 // Seams for tests
 const (
 	checkpointListening        = "listening"        // OnStartup, once the listeners are open
@@ -100,9 +106,18 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	if !protocolRequested {
 		return refuseUpgrade(w, http.StatusBadRequest, "WebSocket subprotocol required")
 	}
-	for name := range r.URL.Query() {
+	clientKey := ""
+	for name, values := range r.URL.Query() {
 		if strings.EqualFold(name, "nonce") {
 			return refuseUpgrade(w, http.StatusBadRequest, "the nonce argument of a WebSocket upgrade is reserved")
+		}
+		if strings.EqualFold(name, labelClientKey) {
+			if clientKey != "" || len(values) != 1 || !validClientKey(values[0]) {
+				return refuseUpgrade(w, http.StatusBadRequest,
+					"the clientKey argument of a WebSocket upgrade must be one of 16 to 64 letters and digits",
+				)
+			}
+			clientKey = values[0]
 		}
 	}
 	catalog := svc.sockets.Load()
@@ -112,8 +127,11 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 
 	connID := strings.ToLower(utils.RandomIdentifier(20))
 	host := "ext-" + connID + "." + svc.ID() + "." + svc.Hostname()
+	if clientKey == "" {
+		clientKey = connID // A client of its own
+	}
 	answer := httpx.NewResponseRecorder()
-	labels, accepted, err := svc.callUpgradeEndpoint(answer, r)
+	labels, accepted, err := svc.callUpgradeEndpoint(answer, r, clientKey)
 	if err != nil {
 		statusCode, bodyBytes, _ = refuseUpgrade(w, errors.StatusCode(err), err.Error())
 		return statusCode, bodyBytes, err // No trace
@@ -124,21 +142,19 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 	}
 	ctx, stop := context.WithCancel(svc.Lifetime())
 	socket := &socket{
-		svc:     svc,
-		catalog: catalog,
-		info: httpingressapi.WSConn{
-			ID:          connID,
-			Host:        host,
-			ConnectedAt: time.Now().UTC(),
-			Labels:      labels,
-		},
-		ctx:     ctx,
-		cancel:  stop,
-		done:    make(chan struct{}),
-		closed:  make(chan struct{}),
-		wake:    make(chan struct{}, 1),
-		pending: make(map[string]*socketCall),
-		expiry:  socketExpiry(svc.WebSocketMaxLifetime()),
+		svc:         svc,
+		catalog:     catalog,
+		id:          connID,
+		host:        host,
+		connectedAt: time.Now().UTC(),
+		labels:      labels,
+		ctx:         ctx,
+		cancel:      stop,
+		done:        make(chan struct{}),
+		closed:      make(chan struct{}),
+		wake:        make(chan struct{}, 1),
+		pending:     make(map[string]*socketCall),
+		expiry:      socketExpiry(svc.WebSocketMaxLifetime()),
 	}
 	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts
 	if !catalog.add(socket) {
@@ -185,15 +201,24 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 }
 
 // callUpgradeEndpoint calls the upgrade endpoint that the client dialed, through the middleware chain, with a fresh
-// nonce argument, and writes its answer to w. It reports whether the endpoint accepted the connection, by echoing the
-// nonce, and the labels it assigned. The answer of an endpoint that declines is for the client, as is.
-func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Request) (labels map[string][]string, accepted bool, err error) {
+// nonce argument and the client's key, and writes its answer to w. It reports whether the endpoint accepted the
+// connection, by echoing the nonce, and the labels of the connection: those that the endpoint assigned, the client's key,
+// and the subject of the actor. The answer of an endpoint that declines is for the client, as is.
+func (svc *Service) callUpgradeEndpoint(
+	w *httpx.ResponseRecorder, r *http.Request, clientKey string,
+) (labels map[string][]string, accepted bool, err error) {
 	ctx, cancel := context.WithTimeout(r.Context(), socketHandshakeTimeout)
 	defer cancel()
 	connect := r.Clone(ctx)
 	nonce := utils.RandomIdentifier(32)
 	query := connect.URL.Query()
 	query.Set("nonce", nonce)
+	for name := range query {
+		if strings.EqualFold(name, labelClientKey) {
+			query.Del(name)
+		}
+	}
+	query.Set(labelClientKey, clientKey) // As the connection is labeled, whether the client gave it or not
 	connect.URL.RawQuery = query.Encode()
 	connect.RequestURI = connect.URL.RequestURI()
 	// The frame must be the clone's, whose headers the middleware sanitizes, not the original's
@@ -215,8 +240,8 @@ func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Reque
 		return nil, false, nil
 	}
 	var answer struct {
-		NonceEcho string            `json:"nonceEcho"`
-		Labels    map[string]string `json:"labels"`
+		NonceEcho string          `json:"nonceEcho"`
+		Labels    json.RawMessage `json:"labels"`
 	}
 	if json.Unmarshal(body, &answer) != nil || answer.NonceEcho != nonce {
 		return nil, false, nil
@@ -224,14 +249,81 @@ func (svc *Service) callUpgradeEndpoint(w *httpx.ResponseRecorder, r *http.Reque
 	if ctx.Err() != nil {
 		return nil, false, errors.New("WebSocket upgrade timed out", http.StatusGatewayTimeout)
 	}
-	labels = make(map[string][]string, len(answer.Labels))
-	for name, value := range answer.Labels {
-		labels[name] = []string{value}
+	var assigned httpingressapi.WSLabels
+	if len(answer.Labels) > 0 {
+		err = json.Unmarshal(answer.Labels, &assigned)
+		if err != nil {
+			return nil, false, errors.New("invalid WebSocket labels", http.StatusBadGateway, "cause", err.Error())
+		}
 	}
-	if validateSocketLabels(labels) != nil {
-		return nil, false, errors.New("invalid WebSocket labels", http.StatusBadGateway)
+	for _, name := range []string{labelClientKey, labelSub} {
+		if _, ok := assigned[name]; ok {
+			return nil, false, errors.New("invalid WebSocket labels", http.StatusBadGateway,
+				"cause", "the label '"+name+"' is set by the ingress",
+			)
+		}
+	}
+	labels = socketLabelsOf(assigned)
+	labels[labelClientKey] = []string{clientKey}
+	sub := actorSubject(connect)
+	if sub != "" {
+		labels[labelSub] = []string{sub}
 	}
 	return labels, true, nil
+}
+
+// validClientKey reports whether the key that a client gives at the upgrade is 16 to 64 ASCII letters and digits.
+func validClientKey(key string) bool {
+	if len(key) < 16 || len(key) > 64 {
+		return false
+	}
+	for _, c := range key {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// actorSubject returns the sub claim of the actor that the middleware set on the request, or "" if there is none, or it
+// cannot be a label's value.
+func actorSubject(r *http.Request) string {
+	var actor struct {
+		Sub any `json:"sub"`
+	}
+	ok, err := frame.Of(r).ParseActor(&actor)
+	if !ok || err != nil {
+		return ""
+	}
+	sub, _ := actor.Sub.(string)
+	if len(httpingressapi.WSLabels{labelSub: sub}.Values(labelSub)) == 0 {
+		return ""
+	}
+	return sub
+}
+
+// socketLabelsOf returns the values of each label as text, as validated input has them. An invalid value has none, so
+// that a selector with one matches nothing.
+func socketLabelsOf[M ~map[string]any](labels M) map[string][]string {
+	result := make(map[string][]string, len(labels)+2)
+	for name := range labels {
+		result[name] = httpingressapi.WSLabels(labels).Values(name)
+	}
+	return result
+}
+
+// relabelSockets adds labels to, or removes them from, the connections whose labels match the selector.
+func (svc *Service) relabelSockets(selector httpingressapi.WSSelector, labels httpingressapi.WSLabels, add bool) error {
+	for _, name := range []string{labelClientKey, labelSub} {
+		if _, ok := labels[name]; ok {
+			return errors.New("the WebSocket label '%s' is set by the ingress", name, http.StatusBadRequest)
+		}
+	}
+	catalog := svc.sockets.Load()
+	if catalog == nil {
+		return nil
+	}
+	return errors.Trace(catalog.relabel(socketLabelsOf(selector), socketLabelsOf(labels), add))
 }
 
 // upgradeOmittedHeaders are the headers of the answer of the upgrade endpoint that the 101 leaves out, besides

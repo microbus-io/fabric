@@ -18,11 +18,12 @@ package httpingressapi
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"iter"
 	"math/rand/v2"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/microbus-io/errors"
@@ -33,42 +34,47 @@ import (
 
 /*
 WebSockets returns a publisher that sends requests to the remote clients that are connected to the HTTP ingress over a
-WebSocket, such as browsers and workers, and whose labels match. Give it to the generated client of the microservice that
-defines what the remote clients serve, on port :435.
+WebSocket, such as browsers and workers, and whose labels match the selector. Give it to the generated client of the
+microservice that defines what the remote clients serve, on port :435.
 
-	lobby := httpingressapi.WebSockets(svc, "room", "lobby")
+	lobby, err := httpingressapi.WebSockets(svc, httpingressapi.WSSelector{"room": "lobby"})
+	if err != nil {
+		return errors.Trace(err)
+	}
 	for r := range chatroomapi.NewMulticastClient(lobby).OnMessage(ctx, user, text) {
 		err := r.Get()
 		// ...
 	}
 
-The labels are pairs of a name and a value. A connection matches if it has all the names, with one of the values that are given
-for each.
+It returns an error if the selector is not valid, such as one that names no label.
 
-	httpingressapi.WebSockets(svc, "room", "lobby", "role", "admin") // In the lobby, and an admin
-	httpingressapi.WebSockets(svc, "room", "lobby", "room", "annex") // In the lobby, or in the annex
+A client that reconnects has two connections for a moment, and gets a request on the newer one only, or on the older one
+if the newer is gone. The connections of a client have the same clientKey, which the client gives at the upgrade, and the
+same sub, that of the actor that upgraded them, if any.
 
-A unicast goes to one matching connection, picked at random. If it is gone, another is tried. When none is left, the error is a 410
-with the fault code websocket_gone, which has the foreman send the step of a workflow again.
+A unicast goes to one matching client, picked at random. If it is gone, another is tried. When none is left, the error is a
+410 with the fault code websocket_gone, which has the foreman send the step of a workflow again.
 
-A multicast goes to all matching connections, and leaves out those that are gone. It is sent to none of them if a replica of the
-ingress fails to look for its connections. It awaits the reply of each, so limit it with [pub.Timeout] if a client may not answer.
+A multicast goes to all matching clients, and leaves out those that are gone. It is sent to none of them if a replica of
+the ingress fails to look for its connections. It awaits the reply of each, so limit it with [pub.Timeout] if a client may
+not answer.
 
-An error that a remote client replies with is returned as an error. The publisher can also be used as is, with the options of any
-request. The URL must be on port :435, where the remote clients serve, so that the arguments of an endpoint that the microservice
-serves itself are not sent to them by mistake. Of the URL, only the path and the query reach the client, so any hostname will do.
+An error that a remote client replies with is returned as an error. The publisher can also be used as is, with the options
+of any request. The URL must be on port :435, where the remote clients serve, so that the arguments of an endpoint that the
+microservice serves itself are not sent to them by mistake. Of the URL, only the path and the query reach the client, so any
+hostname will do.
 
 	res, err := lobby.Request(ctx, pub.POST("https://remote.client:435/on-message"), pub.Body(message))
 
 To send to one connection that is already known, use the ForHost of the generated client instead, with the Host of its [WSConn].
 */
-func WebSockets(svc service.Publisher, labels ...any) service.Publisher {
-	selector, labelsErr := webSocketSelector(labels)
+func WebSockets(svc service.Publisher, selector WSSelector) (service.Publisher, error) {
+	err := selector.Validate()
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
 	return webSocketPublisher{
 		request: func(ctx context.Context, options []pub.Option) (*http.Response, error) {
-			if labelsErr != nil {
-				return nil, errors.Trace(labelsErr)
-			}
 			req, err := newWebSocketRequest(options)
 			if err != nil {
 				return nil, errors.Trace(err)
@@ -78,9 +84,6 @@ func WebSockets(svc service.Publisher, labels ...any) service.Publisher {
 			return requestWebSocket(ctx, svc, selector, req)
 		},
 		publish: func(ctx context.Context, options []pub.Option) iter.Seq[*pub.Response] {
-			if labelsErr != nil {
-				return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, errors.Trace(labelsErr)))
-			}
 			req, err := newWebSocketRequest(options)
 			if err != nil {
 				return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, errors.Trace(err)))
@@ -92,7 +95,7 @@ func WebSockets(svc service.Publisher, labels ...any) service.Publisher {
 			}
 			return publishWebSockets(ctx, cancel, svc, selector, req)
 		},
-	}
+	}, nil
 }
 
 // webSocketPublisher holds functions rather than the microservice, so that gencreds can follow it from [WebSockets].
@@ -109,22 +112,6 @@ func (p webSocketPublisher) Request(ctx context.Context, options ...pub.Option) 
 // Publish sends a request to all of the connections and returns an iterator over their replies.
 func (p webSocketPublisher) Publish(ctx context.Context, options ...pub.Option) iter.Seq[*pub.Response] {
 	return p.publish(ctx, options)
-}
-
-// webSocketSelector makes a selector out of pairs of a label's name and value.
-func webSocketSelector(labels []any) (selector map[string][]string, err error) {
-	if len(labels) == 0 || len(labels)%2 != 0 {
-		return nil, errors.New("labels must be pairs of a name and a value")
-	}
-	selector = make(map[string][]string, len(labels)/2)
-	for i := 0; i < len(labels); i += 2 {
-		name, ok := labels[i].(string)
-		if !ok {
-			return nil, errors.New("name of label must be a string, not %T", labels[i])
-		}
-		selector[name] = append(selector[name], fmt.Sprint(labels[i+1]))
-	}
-	return selector, nil
 }
 
 // webSocketRequest is a request that can be sent to several connections.
@@ -179,20 +166,43 @@ func newWebSocketResponse(res *http.Response, err error) *pub.Response {
 	return pub.NewHTTPResponse(res)
 }
 
-// findWebSockets returns the hosts of the matching connections of all replicas of the ingress. If a replica fails, it returns
-// the error along with the hosts that the others found.
-func findWebSockets(ctx context.Context, svc service.Publisher, selector map[string][]string) (hosts []string, err error) {
+// findWebSockets returns the matching connections of all replicas of the ingress. If a replica fails, it returns the error
+// along with the connections that the others found.
+func findWebSockets(ctx context.Context, svc service.Publisher, selector WSSelector) (connections []WSConn, err error) {
 	for r := range NewMulticastClient(svc).WSFind(ctx, selector) {
-		connections, findErr := r.Get()
+		found, findErr := r.Get()
 		if findErr != nil {
 			err = errors.Trace(findErr)
 			continue
 		}
-		for _, connection := range connections {
-			hosts = append(hosts, connection.Host)
-		}
+		connections = append(connections, found...)
 	}
-	return hosts, err
+	return connections, err
+}
+
+// webSocketClients groups the connections by client, each client's newest connection first. A client is known by the
+// clientKey and the sub of its connections, so that a page that gives the clientKey of another user's client is not taken
+// for that client. A connection without a clientKey is a client of its own.
+func webSocketClients(connections []WSConn) (clients [][]string) {
+	slices.SortStableFunc(connections, func(a, b WSConn) int {
+		return b.ConnectedAt.Compare(a.ConnectedAt)
+	})
+	index := map[[2]string]int{}
+	for _, c := range connections {
+		key := [2]string{c.Host, ""}
+		clientKey := c.Labels.Values("clientKey")
+		if len(clientKey) == 1 {
+			key = [2]string{clientKey[0], strings.Join(c.Labels.Values("sub"), " ")}
+		}
+		i, ok := index[key]
+		if !ok {
+			i = len(clients)
+			index[key] = i
+			clients = append(clients, nil)
+		}
+		clients[i] = append(clients[i], c.Host)
+	}
+	return clients
 }
 
 // sendToWebSocket sends a request to one connection. It reports a connection that is gone, whether the ingress says so or the
@@ -218,43 +228,52 @@ func sendToWebSocket(
 	return res, false, err // No trace
 }
 
-// requestWebSocket sends a request to the matching connections one by one, in random order, until one is not gone.
+// requestWebSocket sends a request to the matching clients one by one, in random order, until one is not gone. It tries the
+// connections of a client newest first.
 func requestWebSocket(
-	ctx context.Context, svc service.Publisher, selector map[string][]string, req *webSocketRequest,
+	ctx context.Context, svc service.Publisher, selector WSSelector, req *webSocketRequest,
 ) (*http.Response, error) {
-	hosts, findErr := findWebSockets(ctx, svc, selector)
-	rand.Shuffle(len(hosts), func(i, j int) {
-		hosts[i], hosts[j] = hosts[j], hosts[i]
+	connections, findErr := findWebSockets(ctx, svc, selector)
+	clients := webSocketClients(connections)
+	rand.Shuffle(len(clients), func(i, j int) {
+		clients[i], clients[j] = clients[j], clients[i]
 	})
-	for _, host := range hosts {
-		res, gone, err := sendToWebSocket(ctx, svc, host, req)
-		if !gone {
-			return res, errors.Trace(err)
+	for _, hosts := range clients {
+		for _, host := range hosts {
+			res, gone, err := sendToWebSocket(ctx, svc, host, req)
+			if !gone {
+				return res, errors.Trace(err)
+			}
 		}
 	}
 	if findErr != nil {
 		return nil, errors.Trace(findErr)
 	}
-	return nil, errors.New("no WebSocket client matches the labels", http.StatusGone, "[websocket_gone]")
+	return nil, errors.New("no WebSocket client matches the selector", http.StatusGone, "[websocket_gone]")
 }
 
-// publishWebSockets sends a request to all matching connections in parallel, and cancels the context once all have replied. It
-// returns when the requests are on their way, whether or not the replies are iterated.
+// publishWebSockets sends a request to all matching clients in parallel, and cancels the context once all have replied. It
+// tries the connections of a client newest first, until one is not gone. It returns when the requests are on their way,
+// whether or not the replies are iterated.
 func publishWebSockets(
-	ctx context.Context, cancel context.CancelFunc, svc service.Publisher, selector map[string][]string, req *webSocketRequest,
+	ctx context.Context, cancel context.CancelFunc, svc service.Publisher, selector WSSelector, req *webSocketRequest,
 ) iter.Seq[*pub.Response] {
-	hosts, err := findWebSockets(ctx, svc, selector)
+	connections, err := findWebSockets(ctx, svc, selector)
 	if err != nil {
 		cancel()
 		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, errors.Trace(err)))
 	}
-	queue := pub.NewResponseQueue(len(hosts))
+	clients := webSocketClients(connections)
+	queue := pub.NewResponseQueue(len(clients))
 	var sending sync.WaitGroup
-	for _, host := range hosts {
+	for _, hosts := range clients {
 		sending.Go(func() {
-			res, gone, err := sendToWebSocket(ctx, svc, host, req)
-			if !gone {
-				queue.Push(newWebSocketResponse(res, err))
+			for _, host := range hosts {
+				res, gone, err := sendToWebSocket(ctx, svc, host, req)
+				if !gone {
+					queue.Push(newWebSocketResponse(res, err))
+					return
+				}
 			}
 		})
 	}

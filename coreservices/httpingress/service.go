@@ -38,7 +38,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/coder/websocket"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
@@ -1189,39 +1188,46 @@ func (svc *Service) WSRelay(w http.ResponseWriter, r *http.Request) (err error) 
 }
 
 /*
-WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
-new calls.
+WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
+which take no new calls. Call it with the multicast client to search every replica.
 */
-func (svc *Service) WSFind(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) { // MARKER: WSFind
+func (svc *Service) WSFind(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) { // MARKER: WSFind
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil, nil
 	}
-	connections, err = catalog.list(selector)
+	connections, err = catalog.list(socketLabelsOf(selector))
 	return connections, errors.Trace(err)
 }
 
 /*
-WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
+WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
+draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
+to wait for every replica.
 */
-func (svc *Service) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: WSUpdateLabels
-	catalog, err := svc.socketCatalogFor(conn)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	return errors.Trace(catalog.update(conn, add, remove))
+func (svc *Service) WSAddLabels(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) { // MARKER: WSAddLabels
+	return errors.Trace(svc.relabelSockets(selector, labels, true))
 }
 
 /*
-WSClose closes a connection.
+WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
+are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
+client to wait for every replica.
 */
-func (svc *Service) WSClose(ctx context.Context, conn string) (err error) { // MARKER: WSClose
-	s, err := svc.socketPeer(conn)
-	if err != nil {
-		return errors.Trace(err)
+func (svc *Service) WSRemoveLabels(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) { // MARKER: WSRemoveLabels
+	return errors.Trace(svc.relabelSockets(selector, labels, false))
+}
+
+/*
+WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
+tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
+*/
+func (svc *Service) WSClose(ctx context.Context, selector httpingressapi.WSSelector) (err error) { // MARKER: WSClose
+	catalog := svc.sockets.Load()
+	if catalog == nil {
+		return nil
 	}
-	s.closeWith("closed_by_gateway", websocket.StatusNormalClosure)
-	return nil
+	return errors.Trace(catalog.close(socketLabelsOf(selector)))
 }
 
 /*

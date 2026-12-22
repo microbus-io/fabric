@@ -12,7 +12,7 @@
 
 	// A mock of the HTTP ingress finds a connection that leads to it
 	ingress := httpingress.NewMock()
-	ingress.MockWSFind(func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) {
+	ingress.MockWSFind(func(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) {
 		// HINT: Verify the labels that the microservice looks for
 		return []httpingressapi.WSConn{{"{{"}}ID: "a", Host: "ext-a.remote.client"{{"}}"}}, nil
 	})

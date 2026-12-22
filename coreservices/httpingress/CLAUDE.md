@@ -739,11 +739,11 @@ proxy.
 
 `WebSocketsEnabled` turns on HTTP/1.1 upgrades on the same listeners that serve REST. The edge, `serveWebSocket`, owns
 the upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
-recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other
-request, to the endpoint the client dialed, adding a fresh random `nonce` argument. That endpoint is a functional
-endpoint of the application, e.g. `Connect(ctx, nonce string) (nonceEcho string, labels map[string]string, err
-error)`. It accepts by echoing the nonce in `nonceEcho`, assigns the initial labels, and declines with an error, such
-as a `401` from its `requiredClaims`. The edge reads the recorded answer: an answer that echoes the nonce completes the
+recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other request,
+to the endpoint the client dialed, adding a fresh random `nonce` argument. That endpoint is a functional endpoint of the
+application, e.g. `Connect(ctx, nonce string, clientKey string) (nonceEcho string, labels httpingressapi.WSLabels, err
+error)`. It accepts by echoing the nonce in `nonceEcho`, assigns the initial labels, and declines with an error, such as
+a `401` from its `requiredClaims`. The edge reads the recorded answer: an answer that echoes the nonce completes the
 handshake, a 1xx becomes a `502`, and anything else reaches the client as it is, so the client's handshake fails on a
 status other than `101`. An upgrade that already carries a `nonce` argument, in any case, is refused with a `400`, so
 the argument is reserved on upgrades only, and endpoints that are not dialed for one may use the name freely.
@@ -830,11 +830,20 @@ to secure. It bought little: a browser page that authenticates with an `HttpOnly
 message, so it sent its authenticated calls with `fetch` anyway. Without it, a client is a small server that answers
 requests by their ID, with no map of its own calls awaiting replies.
 
-A call over HTTP does not say which connection its client holds, and the ingress adds nothing to say so. A handler that
-must reach that one connection relies on labels: the client picks a random ID, passes it at the upgrade and with its
-calls, and the upgrade endpoint labels the connection with it and with the user ID from the verified token. The
-handler selects on both, so a client reaches only its own connections. That is the application's pattern, not the
-ingress's.
+A call over HTTP does not say which connection its client holds. A handler that must reach that one connection selects it by
+two labels that the ingress gives every connection at the upgrade. `clientKey` is the argument of that name that the client
+passes, a random key that it makes up when it starts and keeps in memory, the same at every upgrade, and that it also passes
+with the calls that act on its connection. A client that passes none is a client of its own, keyed by its connection ID. A key is 16 to 64 letters and digits, the form of
+a connection ID: an anonymous client has no `sub`, so only a key that no one can guess keeps another client from being grouped
+with it, and the minimum rules out keys such as `1`, though it cannot prove that a key is random.
+`sub` is the subject of the actor that the middleware set on the upgrade, if any. A handler selects on both, `clientKey` from
+the call and `sub` from its actor, so a page that passes the key of another user's client reaches none of that user's
+connections. The edge reads the key from the query whatever the case of its name, refuses two of them, and passes the key
+that labels the connection to the upgrade endpoint as `clientKey`, so the two agree. Neither label can be assigned by the
+upgrade endpoint, which fails the upgrade with a `502`, nor added or removed through the catalog, which answers a `400`:
+`WebSockets` relies on them to tell clients apart. The labels are reserved rather than fields of `WSConn`, so that a selector
+can name them like any other. The edge reads `sub` from the actor header that the chain left on the request it ran, which
+every authentication middleware sets through the frame, and leaves it out when it is not a valid value of a label.
 
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
@@ -847,12 +856,12 @@ them for half of the shutdown budget, and then cancels them. An automatic relay 
 calls in flight complete, while clients keep opening connections, and would cancel those calls when half of the budget is
 spent rather than let them finish within the drain.
 
-A connection that is draining takes no new calls, so the `:444` catalog, `WSFind`, `WSUpdateLabels` and `WSClose` on
-`:444/ws-*`, does not report it. A caller that found one would only have its call fail, though the client may already have
-a new connection, and one that notifies every connection of a user would meet the same client twice. When the ingress
-shuts down, all of its connections drain, so the catalog has nothing to report, and its subscriptions are automatic, off the
-bus before the drain begins. `WSClose` still closes a connection that is draining on an ingress that runs on, so that a
-gateway can cut off a user at once.
+A connection that is draining takes no new calls, so the `:444` catalog, `WSFind`, `WSAddLabels`, `WSRemoveLabels` and
+`WSClose` on `:444/ws-*`, does not report it or change its labels. A caller that found one would only have its call
+fail, though the client may already have a new connection, and one that notifies every connection of a user would meet
+the same client twice. When the ingress shuts down, all of its connections drain, so the catalog has nothing to report,
+and its subscriptions are automatic, off the bus before the drain begins. `WSClose` still closes a connection that is
+draining on an ingress that runs on, so that a gateway can cut off a user at once.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
 reports as `WSConn.Host`. The connector routes the request to the ingress replica by its `id-` segment and
@@ -863,8 +872,7 @@ connection is not in the path. A request whose host has no `ext-` segment is a `
 
 A caller addresses a connection as it would a microservice, with `ForHost(host)`: with the generated client of the
 microservice that defines what the remote clients serve, on port `:435`, or with the generated `WSRelay` for a request without a
-definition. The generated catalog methods reach the replica that holds the connection the same way:
-`ForHost(host).WSClose(ctx, conn)`. There are no wrappers around them.
+definition.
 
 `httpingressapi.WebSockets` addresses the connections by their labels. It returns a `service.Publisher`, which is all that a
 generated client needs, so a call to remote clients is typed as any other. It runs in the process of its caller, and only finds
@@ -884,23 +892,45 @@ control endpoint has to be, every microservice could send to every user's browse
 - **Only port `:435`.** A request to another port is refused, so that passing the publisher to the generated client of an
   endpoint that the microservice serves itself, such as on `:443`, does not send that endpoint's arguments to the remote
   clients.
-- **An odd label fails the call.** Left out, it would make the selector match more connections than the caller meant.
+- **A selector that is not valid fails `WebSockets` itself,** which returns an error, rather than the first call, where a
+  multicast that no one iterates would hide it.
+- **One request per client.** A client that reconnects holds two connections for a moment, so a multicast would reach it
+  twice. The publisher groups the connections that the replicas found by `clientKey` and `sub`, and sends to the newest of
+  each group, or to the next if that one is gone. It groups only the connections that match the selector, and by `sub` too,
+  so that a page that connects with the key of another user's client does not take the place of that client's connection: its
+  own `sub` puts it in a group of its own. An anonymous client has no `sub`, and is grouped by its key alone. A connection
+  without a `clientKey`, as a mock of `WSFind` returns, is a client of its own. The newest is by `ConnectedAt`, which the
+  replicas' clocks set, so a skew between them can pick the older connection, which still takes calls until its client
+  closes it.
 - **The publisher is made of closures over the `svc` that it is given,** and not a struct with it in a field. `gencreds` follows
   a parameter into a closure, and so grants the caller the lookup and the relay. It does not follow a field, and would grant
   nothing (`cmd/gencreds/testdata/weird` pins it).
 
-A replica cannot tell a connection that another replica holds from one that closed, since the ID names no replica. The
-generated catalog methods are load-balanced, so a gateway calls them through `ForHost(host)`, which pins them to the
-holding replica. Called directly, they reach any replica, which reports a connection it does not hold as `404`.
-`WSFind` searches one replica's connections, so a gateway searches them all with the multicast client, and
-should treat a replica that fails to answer as an incomplete list rather than as missing connections.
+The catalog acts by selector, never by connection, since an application knows the labels of its clients rather than their
+connections, which can be gone by the time it acts. Every replica subscribes to the catalog without a queue, and acts on its
+own connections, so a gateway calls it with the multicast client to wait for all of them, and treats a replica that fails to
+answer as an incomplete list rather than as missing connections. The unicast client returns once the first replica answers,
+while the others may still be at work. A selector that names no label is refused, since every connection would match it, and
+`WSClose` with it would close them all. Nothing reports the number of connections changed: a replica that does not answer in
+time is left out of it, and the two connections of a client that reconnects count twice, so it would be a lower bound that
+callers took for an exact count.
 
-The catalog's routes carry no path arguments: the connection ID goes in the body. Path arguments make a route readable to external REST clients, and the catalog is reachable only on the
-bus, where a functional endpoint's arguments travel in the query or body anyway. Each route is its handler's name in
-kebab-case, under a `ws-` prefix that keeps the WebSocket endpoints together on `:444`.
+The catalog's routes carry no path arguments: the selector goes in the body. Path arguments make a route readable to external
+REST clients, and the catalog is reachable only on the bus, where a functional endpoint's arguments travel in the query or body
+anyway. Each route is its handler's name in kebab-case, under a `ws-` prefix that keeps the WebSocket endpoints together on
+`:444`.
 
-A selector maps each required key to at least one acceptable value. All keys must match. Ingress starts with
-the smallest matching index bucket.
+`WSLabels` are a connection's labels and `WSSelector` picks connections. They are two types over the same `map[string]any`,
+so that the compiler catches one passed for the other, as in `WSAddLabels(ctx, selector, labels)`. A value is one value of
+any scalar type, or a slice for several, so that the common case of one value needs no list. On a connection, several values
+of a label are all of them, and in a selector any one of them. Both marshal to JSON as a list of strings per label, and read
+back one value as well as a list, so an upgrade endpoint that returns `map[string]string` still works. A value is any text in
+UTF-8, not empty, without control characters: text that is not UTF-8 would not survive JSON, which replaces its bytes, and a
+control character would reach the logs. Values match byte for byte. The ingress does not normalize them, which would change
+values that the application compares, so an application normalizes the text that users type. Their `Validate` method
+is the one place that the rules of names and values live: `dv8` calls it on the input of every catalog endpoint, and
+`WebSockets` and the edge call it themselves. Inside the ingress, labels are `map[string][]string`, indexed by name and value,
+and a lookup starts with the smallest bucket of the selector's names.
 
 The ingress announces no connects or disconnects. A client is treated like a microservice, which does not
 announce going online or offline either, and the catalog is the source of truth for which connections exist.
@@ -1084,9 +1114,10 @@ library.
 A client library, in any language, is a small HTTP server on a socket it dialed. What it must do, all of it described
 above:
 
-- Dial the upgrade endpoint with the `microbus.v1` subprotocol, authenticating as the upgrade endpoint requires, and
-  pass whatever its application needs to be found by, such as a random tab ID, in the upgrade's URL. Use a fresh tab
-  ID on every dial. Do not pass a `nonce` argument, which the ingress reserves on upgrades.
+- Dial the upgrade endpoint with the `microbus.v1` subprotocol, authenticating as the upgrade endpoint requires. Make up
+  a random `clientKey` of 16 to 64 letters and digits when it starts, keep it in memory only, since tabs can share storage, and pass it as the `clientKey` argument at every upgrade, the same across reconnects, and
+  with the calls of the application that act on its connection. Do not pass a `nonce` argument, which the ingress
+  reserves on upgrades.
 - Reconnect when the connection closes with `1001` going away or drops without a close frame, but not after `1000`
   normal closure, which a gateway sends to end the connection on purpose.
 - Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that

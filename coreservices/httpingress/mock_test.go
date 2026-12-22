@@ -63,24 +63,38 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSFind(func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) {
+		_local.mock.MockWSFind(func(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) {
 			return
 		})
 		_, err := _local.mock.WSFind(ctx, _sublocal.in.Selector)
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("w_s_update_labels", func(t *testing.T) { // MARKER: WSUpdateLabels
+	t.Run("w_s_add_labels", func(t *testing.T) { // MARKER: WSAddLabels
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.WSUpdateLabelsIn
+			in     httpingressapi.WSAddLabelsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSUpdateLabels(func(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) {
+		_local.mock.MockWSAddLabels(func(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) {
 			return
 		})
-		err := _local.mock.WSUpdateLabels(ctx, _sublocal.in.Conn, _sublocal.in.Add, _sublocal.in.Remove)
+		err := _local.mock.WSAddLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("w_s_remove_labels", func(t *testing.T) { // MARKER: WSRemoveLabels
+		_sublocal := struct {
+			assert *testarossa.Asserter
+			in     httpingressapi.WSRemoveLabelsIn
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockWSRemoveLabels(func(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) {
+			return
+		})
+		err := _local.mock.WSRemoveLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -91,10 +105,10 @@ func TestHttpingress_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSClose(func(ctx context.Context, conn string) (err error) {
+		_local.mock.MockWSClose(func(ctx context.Context, selector httpingressapi.WSSelector) (err error) {
 			return
 		})
-		err := _local.mock.WSClose(ctx, _sublocal.in.Conn)
+		err := _local.mock.WSClose(ctx, _sublocal.in.Selector)
 		_sublocal.assert.NoError(err)
 	})
 

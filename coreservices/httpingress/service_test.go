@@ -4069,18 +4069,32 @@ func TestHTTPIngress_WSFind(t *testing.T) { // MARKER: WSFind
 	testWebSocketCatalog(t, "list")
 }
 
-func TestHTTPIngress_WSUpdateLabels(t *testing.T) { // MARKER: WSUpdateLabels
+func TestHTTPIngress_WSAddLabels(t *testing.T) { // MARKER: WSAddLabels
 	/*
 		HINT: Fill in test cases using the following pattern
 
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.WSUpdateLabels(ctx, conn, add, remove)
+			err := client.WSAddLabels(ctx, selector, labels)
 			assert.NoError(err)
 		})
 	*/
-	testWebSocketCatalog(t, "labels")
+	testWebSocketCatalog(t, "add")
+}
+
+func TestHTTPIngress_WSRemoveLabels(t *testing.T) { // MARKER: WSRemoveLabels
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := client.WSRemoveLabels(ctx, selector, labels)
+			assert.NoError(err)
+		})
+	*/
+	testWebSocketCatalog(t, "remove")
 }
 
 func TestHTTPIngress_WSClose(t *testing.T) { // MARKER: WSClose
@@ -4090,7 +4104,7 @@ func TestHTTPIngress_WSClose(t *testing.T) { // MARKER: WSClose
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			err := client.WSClose(ctx, conn)
+			err := client.WSClose(ctx, selector)
 			assert.NoError(err)
 		})
 	*/

@@ -21,9 +21,9 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 
+	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
@@ -67,16 +67,16 @@ func (c *socketCatalog) add(s *socket) bool {
 	if c.stopping {
 		return false
 	}
-	c.entries[s.info.ID] = s
-	c.indexLabels(s.info.ID, s.info.Labels, true)
+	c.entries[s.id] = s
+	c.indexLabels(s.id, s.labels, true)
 	return true
 }
 
 func (c *socketCatalog) remove(s *socket) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.entries, s.info.ID)
-	c.indexLabels(s.info.ID, s.info.Labels, false)
+	delete(c.entries, s.id)
+	c.indexLabels(s.id, s.labels, false)
 }
 
 func (c *socketCatalog) find(id string) (*socket, error) {
@@ -87,38 +87,6 @@ func (c *socketCatalog) find(id string) (*socket, error) {
 		return nil, socketNotFound(id)
 	}
 	return s, nil
-}
-
-func cloneSocketInfo(info httpingressapi.WSConn) httpingressapi.WSConn {
-	info.Labels = cloneSocketLabels(info.Labels)
-	return info
-}
-
-func cloneSocketLabels(labels map[string][]string) map[string][]string {
-	clone := make(map[string][]string, len(labels))
-	for key, values := range labels {
-		clone[key] = slices.Clone(values)
-	}
-	return clone
-}
-
-func validateSocketLabels(labels map[string][]string) error {
-	for key, values := range labels {
-		if !validSocketToken(key) || len(values) == 0 {
-			return errors.New("invalid WebSocket labels", http.StatusBadRequest)
-		}
-		for _, value := range values {
-			if len(value) == 0 || strings.TrimSpace(value) != value {
-				return errors.New("invalid WebSocket label value", http.StatusBadRequest)
-			}
-			for _, ch := range value {
-				if ch < 32 || ch > 126 {
-					return errors.New("invalid WebSocket label value", http.StatusBadRequest)
-				}
-			}
-		}
-	}
-	return nil
 }
 
 func (c *socketCatalog) indexLabels(id string, labels map[string][]string, add bool) {
@@ -142,53 +110,13 @@ func (c *socketCatalog) indexLabels(id string, labels map[string][]string, add b
 	}
 }
 
-func (c *socketCatalog) update(id string, add, remove map[string][]string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s := c.entries[id]
-	if s == nil || !s.takesCalls() {
-		return socketNotFound(id)
-	}
-	err := validateSocketLabels(add)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	err = validateSocketLabels(remove)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	labels := cloneSocketLabels(s.info.Labels)
-	for key, values := range remove {
-		labels[key] = slices.DeleteFunc(labels[key], func(value string) bool { return slices.Contains(values, value) })
-		if len(labels[key]) == 0 {
-			delete(labels, key)
-		}
-	}
-	for key, values := range add {
-		next := append(labels[key], values...)
-		slices.Sort(next)
-		labels[key] = slices.Compact(next)
-	}
-	err = validateSocketLabels(labels)
-	if err != nil {
-		return errors.Trace(err)
-	}
-	c.indexLabels(id, s.info.Labels, false)
-	s.info.Labels = labels
-	c.indexLabels(id, labels, true)
-	return nil
-}
-
-func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSConn, error) {
+// matchLocked returns the connections whose labels match the selector, other than those that take no new calls, or, if
+// draining is set, those that are closing. The caller holds c.mu.
+func (c *socketCatalog) matchLocked(selector map[string][]string, draining bool) ([]*socket, error) {
 	if len(selector) == 0 {
-		return nil, errors.New("a WebSocket label selector is required", http.StatusBadRequest)
+		// Every connection would match
+		return nil, errors.New("a WebSocket selector must name at least one label", http.StatusBadRequest)
 	}
-	err := validateSocketLabels(selector)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	bestKey, bestSize := "", -1
 	for key, values := range selector {
 		size := 0
@@ -205,25 +133,102 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSC
 			found[id] = true
 		}
 	}
-	result := make([]httpingressapi.WSConn, 0, len(found))
+	var matched []*socket
 	for id := range found {
 		s := c.entries[id]
-		if !s.takesCalls() {
+		if draining && s.closing.Load() || !draining && !s.takesCalls() {
 			continue
 		}
-		match := true
-		for key, values := range selector {
-			if !slices.ContainsFunc(values, func(value string) bool { return slices.Contains(s.info.Labels[key], value) }) {
-				match = false
-				break
-			}
+		if matchesSelector(s.labels, selector) {
+			matched = append(matched, s)
 		}
-		if match {
-			result = append(result, cloneSocketInfo(s.info))
+	}
+	return matched, nil
+}
+
+// matchesSelector reports whether the labels have every name of the selector, with one of the values given for it.
+func matchesSelector(labels, selector map[string][]string) bool {
+	for key, values := range selector {
+		if !slices.ContainsFunc(values, func(value string) bool { return slices.Contains(labels[key], value) }) {
+			return false
 		}
+	}
+	return true
+}
+
+// list returns the connections whose labels match the selector, other than those that take no new calls.
+func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSConn, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	matched, err := c.matchLocked(selector, false)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	result := make([]httpingressapi.WSConn, 0, len(matched))
+	for _, s := range matched {
+		labels := make(httpingressapi.WSLabels, len(s.labels))
+		for key, values := range s.labels {
+			labels[key] = slices.Clone(values)
+		}
+		result = append(result, httpingressapi.WSConn{
+			ID:          s.id,
+			Host:        s.host,
+			ConnectedAt: s.connectedAt,
+			Labels:      labels,
+		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil
+}
+
+// relabel adds labels to, or removes them from, the connections whose labels match the selector, other than those that
+// take no new calls.
+func (c *socketCatalog) relabel(selector, labels map[string][]string, add bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	matched, err := c.matchLocked(selector, false)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	for _, s := range matched {
+		next := make(map[string][]string, len(s.labels)+len(labels))
+		for key, values := range s.labels {
+			next[key] = slices.Clone(values)
+		}
+		for key, values := range labels {
+			if len(values) == 0 {
+				continue
+			}
+			if add {
+				next[key] = append(next[key], values...)
+				slices.Sort(next[key])
+				next[key] = slices.Compact(next[key])
+				continue
+			}
+			next[key] = slices.DeleteFunc(next[key], func(value string) bool { return slices.Contains(values, value) })
+			if len(next[key]) == 0 {
+				delete(next, key)
+			}
+		}
+		c.indexLabels(s.id, s.labels, false)
+		s.labels = next
+		c.indexLabels(s.id, s.labels, true)
+	}
+	return nil
+}
+
+// close closes the connections whose labels match the selector, those that are draining included, with a normal closure.
+func (c *socketCatalog) close(selector map[string][]string) error {
+	c.mu.Lock()
+	matched, err := c.matchLocked(selector, true)
+	c.mu.Unlock()
+	if err != nil {
+		return errors.Trace(err)
+	}
+	for _, s := range matched {
+		s.closeWith("closed_by_gateway", websocket.StatusNormalClosure)
+	}
+	return nil
 }
 
 // all returns the cataloged connections.

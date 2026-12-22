@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -118,7 +119,7 @@ func TestHTTPIngress_WebSocketNonce(t *testing.T) {
 			t.Fatalf("reflected acceptance %s: %v, %v", content, res, err)
 		}
 	}
-	found, err := f.findWebSockets(map[string][]string{"user": {"victim"}})
+	found, err := f.findWebSockets(httpingressapi.WSSelector{"user": "victim"})
 	if err != nil || len(found) != 0 {
 		t.Fatalf("connections labeled by reflected content: %+v, %v", found, err)
 	}
@@ -263,7 +264,7 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	// A call whose request was never written is reported as gone, safe to send to another, when its connection closes
 	call := f.send(f.ctx, host, "/never-written", nil)
 	f.waitPending(id, 1)
-	err := f.api.ForHost(host).WSClose(f.ctx, id)
+	err := f.closeConn(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +279,151 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
 		t.Fatalf("client's view of a close before attachment: %v", err)
 	}
+}
+
+// TestHTTPIngress_WebSocketClientLabels checks the labels that the ingress gives a connection: the clientKey that the client
+// gives, or one of its own, and the sub of the actor, and that the upgrade endpoint cannot assign them.
+func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
+	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
+		// The actor of the upgrade is the subject that the client names, as a token would
+		svc.Middleware().Replace(Authorization, func(next connector.HTTPHandler) connector.HTTPHandler {
+			return func(w http.ResponseWriter, r *http.Request) error {
+				subject := r.Header.Get("X-Test-Sub")
+				if subject != "" {
+					err := frame.Of(r).SetActor(map[string]any{"sub": subject})
+					if err != nil {
+						return errors.Trace(err)
+					}
+				}
+				return next(w, r)
+			}
+		})
+	})
+	err := f.gateway.Subscribe("ConnectReserved", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Content-Type", "application/json")
+		return json.NewEncoder(w).Encode(map[string]any{
+			"nonceEcho": r.URL.Query().Get("nonce"),
+			"labels":    map[string]string{r.URL.Query().Get("reserved"): "mine"},
+		})
+	}, sub.At("GET", "/connect-reserved"), sub.Web())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// dial connects with the actor's subject, and returns the connection and what the upgrade endpoint got as the clientKey
+	dial := func(query, subject string) (*websocket.Conn, string, int) {
+		conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?"+query, &websocket.DialOptions{
+			Subprotocols: []string{webSocketProtocol},
+			HTTPHeader:   http.Header{"X-Test-Sub": {subject}},
+		})
+		if res == nil {
+			t.Fatalf("upgrade with %s: %v", query, err)
+		}
+		if err != nil {
+			return nil, "", res.StatusCode
+		}
+		t.Cleanup(func() { conn.CloseNow() })
+		return conn, res.Header.Get("X-Client-Key"), res.StatusCode
+	}
+	// labelsOfKey returns the labels of the newest connection of a client
+	labelsOfKey := func(key string) map[string][]string {
+		found, err := f.findWebSockets(httpingressapi.WSSelector{"clientKey": key})
+		if err != nil || len(found) == 0 {
+			t.Fatalf("connection of %s: %+v, %v", key, found, err)
+		}
+		newest := slices.MaxFunc(found, func(a, b httpingressapi.WSConn) int { return a.ConnectedAt.Compare(b.ConnectedAt) })
+		return f.labelsOf(newest.ID)
+	}
+
+	// The clientKey and the sub label the connection, whatever their script, and the upgrade endpoint gets the clientKey
+	const key = "Key0123456789abcdef"
+	_, got, status := dial("ClientKey="+key+"&tab=caf%C3%A9", "jos\u00e9")
+	if status != http.StatusSwitchingProtocols || got != key {
+		t.Fatalf("upgrade with a clientKey: %d, %q", status, got)
+	}
+	labels := labelsOfKey(key)
+	if !slices.Equal(labels["clientKey"], []string{key}) || !slices.Equal(labels["sub"], []string{"jos\u00e9"}) ||
+		!slices.Equal(labels["audience"], []string{"fixture"}) || !slices.Equal(labels["tab"], []string{"caf\u00e9"}) {
+		t.Fatalf("labels: %v", labels)
+	}
+
+	// A client that gives no clientKey is a client of its own, and one without an actor has no sub
+	_, got, status = dial("tab=anonymous", "")
+	if status != http.StatusSwitchingProtocols || got == "" {
+		t.Fatalf("upgrade without a clientKey: %d, %q", status, got)
+	}
+	found, err := f.findWebSockets(httpingressapi.WSSelector{"tab": "anonymous"})
+	if err != nil || len(found) != 1 {
+		t.Fatalf("connection without a clientKey: %+v, %v", found, err)
+	}
+	labels = f.labelsOf(found[0].ID)
+	if !slices.Equal(labels["clientKey"], []string{found[0].ID}) || !slices.Equal(labels["clientKey"], []string{got}) ||
+		labels["sub"] != nil {
+		t.Fatalf("labels without a clientKey: %v", labels)
+	}
+
+	// A clientKey that is not 16 to 64 letters and digits, or that is given twice, is refused
+	for _, query := range []string{
+		"clientKey=",
+		"clientKey=" + strings.Repeat("k", 15),
+		"clientKey=" + strings.Repeat("k", 65),
+		"clientKey=key-0123456789abcdef",
+		"clientKey=key%200123456789abcdef",
+		"clientKey=" + key + "&clientkey=" + key,
+	} {
+		_, _, status = dial(query, "")
+		if status != http.StatusBadRequest {
+			t.Fatalf("upgrade with %s: %d", query, status)
+		}
+	}
+
+	// The upgrade endpoint cannot assign the labels that the ingress sets
+	for _, name := range []string{"clientKey", "sub"} {
+		_, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect-reserved?reserved="+name, &websocket.DialOptions{
+			Subprotocols: []string{webSocketProtocol},
+		})
+		if err == nil || res.StatusCode != http.StatusBadGateway {
+			t.Fatalf("upgrade endpoint that assigns %s: %v, %v", name, res, err)
+		}
+	}
+
+	// A page that gives the clientKey of another user's client is a client of its own, and the user's new connection
+	// takes the place of the old one
+	aliceOld, _, _ := dial("clientKey=shared0123456789", "alice")
+	mallory, _, _ := dial("clientKey=shared0123456789", "mallory")
+	aliceNew, _, _ := dial("clientKey=shared0123456789", "alice")
+	ws, err := httpingressapi.WebSockets(f.gateway, httpingressapi.WSSelector{"clientKey": "shared0123456789"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responses := ws.Publish(f.ctx, onMessage("hi")...)
+	for _, conn := range []*websocket.Conn{mallory, aliceNew} {
+		m := f.read(conn)
+		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
+	}
+	replies := 0
+	for r := range responses {
+		_, err := r.Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		replies++
+	}
+	if replies != 2 {
+		t.Fatalf("replies: %d", replies)
+	}
+	// The old connection of Alice got nothing before a request sent to it directly
+	found, err = f.findWebSockets(httpingressapi.WSSelector{"clientKey": "shared0123456789", "sub": "alice"})
+	if err != nil || len(found) != 2 {
+		t.Fatalf("connections of alice: %+v, %v", found, err)
+	}
+	oldest := slices.MinFunc(found, func(a, b httpingressapi.WSConn) int { return a.ConnectedAt.Compare(b.ConnectedAt) })
+	probe := f.send(f.ctx, oldest.Host, "/probe", nil)
+	m := f.read(aliceOld)
+	if m.path != "/probe" {
+		t.Fatalf("the old connection got %s", m.path)
+	}
+	f.write(aliceOld, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, nil)
+	f.requireResult(probe, http.StatusOK, "")
 }
 
 func TestHTTPIngress_WebSocketFindableOnceListening(t *testing.T) {
@@ -315,7 +461,7 @@ func findDuringStartup(ctx context.Context, svc *Service) error {
 	}
 	defer conn.CloseNow()
 	var found []httpingressapi.WSConn
-	for r := range httpingressapi.NewMulticastClient(svc).WSFind(ctx, map[string][]string{"tab": {"startup"}}) {
+	for r := range httpingressapi.NewMulticastClient(svc).WSFind(ctx, httpingressapi.WSSelector{"tab": "startup"}) {
 		connections, err := r.Get()
 		if err != nil {
 			return errors.Trace(err)
@@ -392,7 +538,7 @@ func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	// The writer holds the last chunk while the connection closes, and its close frame is not sent yet
 	call := f.send(f.ctx, host, "/would-run", nil)
 	receiveSocketFixture(t, f.ctx, writing)
-	err := f.api.ForHost(host).WSClose(f.ctx, id)
+	err := f.closeConn(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,14 +597,14 @@ func TestHTTPIngress_WebSocketDisabledDuringUpgrade(t *testing.T) {
 func TestHTTPIngress_WebSocketForcedCloseDuringHandshake(t *testing.T) {
 	f := newSocketFixture(t, true)
 	// The client never reads, so it never answers a close frame
-	_, host, id := f.dial()
+	_, _, id := f.dial()
 	s, err := f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// A forced close, as at the drain's deadline, cuts short a deliberate close that waits on the client
-	err = f.api.ForHost(host).WSClose(f.ctx, id)
+	err = f.closeConn(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +631,7 @@ func TestHTTPIngress_WebSocketHandshakePanic(t *testing.T) {
 			t.Fatal("connection stayed open after the panic")
 		}
 	}
-	found, err := f.findWebSockets(map[string][]string{"tab": {"panic"}})
+	found, err := f.findWebSockets(httpingressapi.WSSelector{"tab": "panic"})
 	if err != nil || len(found) != 0 {
 		t.Fatalf("connection after the panic: %+v, %v", found, err)
 	}
@@ -525,7 +671,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	if !isSocketGone(rejected.err) {
 		t.Fatalf("drain rejection: %v", rejected.err)
 	}
-	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
+	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
 	if err != nil || len(listed) != 0 {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
@@ -553,16 +699,16 @@ func TestHTTPIngress_WebSocketDrainingIsGone(t *testing.T) {
 		t.Fatalf("go-away: %+v", m)
 	}
 
-	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
+	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
 	if err != nil || len(listed) != 0 {
 		t.Fatalf("list: %+v, %v", listed, err)
 	}
-	err = f.api.ForHost(host).WSUpdateLabels(f.ctx, id, map[string][]string{"example": {"value"}}, nil)
-	if errors.StatusCode(err) != http.StatusNotFound {
-		t.Fatalf("update of the labels: %v", err)
+	err = f.api.WSAddLabels(f.ctx, httpingressapi.WSSelector{"audience": "fixture"}, httpingressapi.WSLabels{"example": "value"})
+	if err != nil || f.labelsOf(id)["example"] != nil {
+		t.Fatalf("labels added to a draining connection: %v, %v", f.labelsOf(id), err)
 	}
 
-	err = f.api.ForHost(host).WSClose(f.ctx, id)
+	err = f.closeConn(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,12 +870,8 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	if errors.StatusCode(err) != http.StatusBadRequest {
 		t.Fatalf("relay without a connection: %v", err)
 	}
-	// A connection that the replica does not hold is not found
+	// A connection that the replica does not hold is gone
 	unknown := strings.Repeat("0", len(id))
-	err = f.api.WSUpdateLabels(f.ctx, unknown, map[string][]string{"example": {"value"}}, nil)
-	if errors.StatusCode(err) != http.StatusNotFound {
-		t.Fatalf("labels of an unknown connection: %v", err)
-	}
 	result := receiveSocketFixture(t, f.ctx, f.send(f.ctx, strings.Replace(host, id, unknown, 1), "/x", nil))
 	if !isSocketGone(result.err) {
 		t.Fatalf("relay to an unknown connection: %v", result.err)
@@ -739,7 +881,7 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	if errors.FaultCode(result.err) != "ack_timeout" {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
-	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
+	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
 	if err != nil || len(listed) != 1 || listed[0].ID != id || listed[0].Host != host {
 		t.Fatalf("list connections: %+v, %v", listed, err)
 	}
@@ -879,7 +1021,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 		}
 		defer conn.CloseNow()
 		conn.SetReadLimit(socketChunkBytes + socketHeaderLimit)
-		found, err := f.findWebSockets(map[string][]string{"tab": {tab}})
+		found, err := f.findWebSockets(httpingressapi.WSSelector{"tab": tab})
 		if err != nil || len(found) != 1 {
 			t.Fatalf("connection to replica %d: %+v, %v", i, found, err)
 		}
@@ -890,15 +1032,23 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 	}
 
 	// The multicast find hears both replicas
-	found, err := f.findWebSockets(map[string][]string{"audience": {"two-replicas"}})
+	found, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "two-replicas"})
 	if err != nil || len(found) != 2 {
 		t.Fatalf("connections across replicas: %+v, %v", found, err)
 	}
 
-	// A catalog call pinned to the replica that does not hold the connection does not find it
-	err = f.api.ForHost(replicas[1].ID()+"."+httpingressapi.Hostname).WSUpdateLabels(ctx, ids[0], map[string][]string{"example": {"value"}}, nil)
-	if errors.StatusCode(err) != http.StatusNotFound {
-		t.Fatalf("connection of replica 0 looked up on replica 1: %v", err)
+	// The labels are added on the replica that holds the connection, and the multicast waits for both
+	for r := range httpingressapi.NewMulticastClient(gateway).WSAddLabels(ctx,
+		httpingressapi.WSSelector{"tab": "replica0"}, httpingressapi.WSLabels{"example": "value"},
+	) {
+		err = r.Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err = f.findWebSockets(httpingressapi.WSSelector{"example": "value"})
+	if err != nil || len(found) != 1 || found[0].ID != ids[0] {
+		t.Fatalf("connections labeled across replicas: %+v, %v", found, err)
 	}
 
 	// A call to each connection is routed to the replica that holds it

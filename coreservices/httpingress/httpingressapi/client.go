@@ -156,10 +156,10 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
-new calls.
+WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
+which take no new calls. Call it with the multicast client to search every replica.
 */
-func (_c Client) WSFind(ctx context.Context, selector map[string][]string) (connections []WSConn, err error) { // MARKER: WSFind
+func (_c Client) WSFind(ctx context.Context, selector WSSelector) (connections []WSConn, err error) { // MARKER: WSFind
 	_in := WSFindIn{Selector: selector}
 	_out := WSFindOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSFind.Method, WSFind.Route, &_in, &_out)
@@ -176,10 +176,10 @@ func (_res *WSFindResponse) Get() (connections []WSConn, err error) { // MARKER:
 }
 
 /*
-WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
-new calls.
+WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
+which take no new calls. Call it with the multicast client to search every replica.
 */
-func (_c MulticastClient) WSFind(ctx context.Context, selector map[string][]string) iter.Seq[*WSFindResponse] { // MARKER: WSFind
+func (_c MulticastClient) WSFind(ctx context.Context, selector WSSelector) iter.Seq[*WSFindResponse] { // MARKER: WSFind
 	_in := WSFindIn{Selector: selector}
 	_out := WSFindOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSFind.Method, WSFind.Route, &_in, &_out)
@@ -195,35 +195,39 @@ func (_c MulticastClient) WSFind(ctx context.Context, selector map[string][]stri
 }
 
 /*
-WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
+WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
+draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
+to wait for every replica.
 */
-func (_c Client) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: WSUpdateLabels
-	_in := WSUpdateLabelsIn{Conn: conn, Add: add, Remove: remove}
-	_out := WSUpdateLabelsOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSUpdateLabels.Method, WSUpdateLabels.Route, &_in, &_out)
+func (_c Client) WSAddLabels(ctx context.Context, selector WSSelector, labels WSLabels) (err error) { // MARKER: WSAddLabels
+	_in := WSAddLabelsIn{Selector: selector, Labels: labels}
+	_out := WSAddLabelsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSAddLabels.Method, WSAddLabels.Route, &_in, &_out)
 	return err // No trace
 }
 
-// WSUpdateLabelsResponse packs the response of WSUpdateLabels.
-type WSUpdateLabelsResponse multicastResponse // MARKER: WSUpdateLabels
+// WSAddLabelsResponse packs the response of WSAddLabels.
+type WSAddLabelsResponse multicastResponse // MARKER: WSAddLabels
 
-// Get unpacks the return arguments of WSUpdateLabels.
-func (_res *WSUpdateLabelsResponse) Get() (err error) { // MARKER: WSUpdateLabels
+// Get unpacks the return arguments of WSAddLabels.
+func (_res *WSAddLabelsResponse) Get() (err error) { // MARKER: WSAddLabels
 	return _res.err
 }
 
 /*
-WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
+WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
+draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
+to wait for every replica.
 */
-func (_c MulticastClient) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) iter.Seq[*WSUpdateLabelsResponse] { // MARKER: WSUpdateLabels
-	_in := WSUpdateLabelsIn{Conn: conn, Add: add, Remove: remove}
-	_out := WSUpdateLabelsOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSUpdateLabels.Method, WSUpdateLabels.Route, &_in, &_out)
-	return func(yield func(*WSUpdateLabelsResponse) bool) {
+func (_c MulticastClient) WSAddLabels(ctx context.Context, selector WSSelector, labels WSLabels) iter.Seq[*WSAddLabelsResponse] { // MARKER: WSAddLabels
+	_in := WSAddLabelsIn{Selector: selector, Labels: labels}
+	_out := WSAddLabelsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSAddLabels.Method, WSAddLabels.Route, &_in, &_out)
+	return func(yield func(*WSAddLabelsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*WSUpdateLabelsResponse)(_r)) {
+			if !yield((*WSAddLabelsResponse)(_r)) {
 				return
 			}
 		}
@@ -231,10 +235,51 @@ func (_c MulticastClient) WSUpdateLabels(ctx context.Context, conn string, add m
 }
 
 /*
-WSClose closes a connection.
+WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
+are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
+client to wait for every replica.
 */
-func (_c Client) WSClose(ctx context.Context, conn string) (err error) { // MARKER: WSClose
-	_in := WSCloseIn{Conn: conn}
+func (_c Client) WSRemoveLabels(ctx context.Context, selector WSSelector, labels WSLabels) (err error) { // MARKER: WSRemoveLabels
+	_in := WSRemoveLabelsIn{Selector: selector, Labels: labels}
+	_out := WSRemoveLabelsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSRemoveLabels.Method, WSRemoveLabels.Route, &_in, &_out)
+	return err // No trace
+}
+
+// WSRemoveLabelsResponse packs the response of WSRemoveLabels.
+type WSRemoveLabelsResponse multicastResponse // MARKER: WSRemoveLabels
+
+// Get unpacks the return arguments of WSRemoveLabels.
+func (_res *WSRemoveLabelsResponse) Get() (err error) { // MARKER: WSRemoveLabels
+	return _res.err
+}
+
+/*
+WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
+are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
+client to wait for every replica.
+*/
+func (_c MulticastClient) WSRemoveLabels(ctx context.Context, selector WSSelector, labels WSLabels) iter.Seq[*WSRemoveLabelsResponse] { // MARKER: WSRemoveLabels
+	_in := WSRemoveLabelsIn{Selector: selector, Labels: labels}
+	_out := WSRemoveLabelsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSRemoveLabels.Method, WSRemoveLabels.Route, &_in, &_out)
+	return func(yield func(*WSRemoveLabelsResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*WSRemoveLabelsResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
+WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
+tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
+*/
+func (_c Client) WSClose(ctx context.Context, selector WSSelector) (err error) { // MARKER: WSClose
+	_in := WSCloseIn{Selector: selector}
 	_out := WSCloseOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSClose.Method, WSClose.Route, &_in, &_out)
 	return err // No trace
@@ -249,10 +294,11 @@ func (_res *WSCloseResponse) Get() (err error) { // MARKER: WSClose
 }
 
 /*
-WSClose closes a connection.
+WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
+tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
 */
-func (_c MulticastClient) WSClose(ctx context.Context, conn string) iter.Seq[*WSCloseResponse] { // MARKER: WSClose
-	_in := WSCloseIn{Conn: conn}
+func (_c MulticastClient) WSClose(ctx context.Context, selector WSSelector) iter.Seq[*WSCloseResponse] { // MARKER: WSClose
+	_in := WSCloseIn{Selector: selector}
 	_out := WSCloseOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSClose.Method, WSClose.Route, &_in, &_out)
 	return func(yield func(*WSCloseResponse) bool) {

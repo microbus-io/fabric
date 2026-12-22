@@ -198,23 +198,39 @@ configs:
 
 functions:
   WSFind:
-    signature: WSFind(selector map[string][]string) (connections []WSConn)
+    signature: WSFind(selector WSSelector) (connections []WSConn)
     description: |-
-      WSFind finds the local connections whose labels match the selector. It leaves out one that is draining, which takes no
-      new calls.
+      WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
+      which take no new calls. Call it with the multicast client to search every replica.
     method: POST
     route: :444/ws-find
     loadBalancing: none
-  WSUpdateLabels:
-    signature: WSUpdateLabels(conn string, add map[string][]string, remove map[string][]string)
-    description: WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
+  WSAddLabels:
+    signature: WSAddLabels(selector WSSelector, labels WSLabels)
+    description: |-
+      WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
+      draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
+      to wait for every replica.
     method: POST
-    route: :444/ws-update-labels
+    route: :444/ws-add-labels
+    loadBalancing: none
+  WSRemoveLabels:
+    signature: WSRemoveLabels(selector WSSelector, labels WSLabels)
+    description: |-
+      WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
+      are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
+      client to wait for every replica.
+    method: POST
+    route: :444/ws-remove-labels
+    loadBalancing: none
   WSClose:
-    signature: WSClose(conn string)
-    description: WSClose closes a connection.
+    signature: WSClose(selector WSSelector)
+    description: |-
+      WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
+      tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
     method: POST
     route: :444/ws-close
+    loadBalancing: none
 
 webs:
   WSRelay:

@@ -82,7 +82,10 @@ AnyMethod accepts any HTTP method.
 */
 func (svc *Service) AnyMethod(ctx context.Context) (err error) { // MARKER: AnyMethod
 	// To remote clients, through the relay of the HTTP ingress, which grants the relay and the lookup of the connections
-	ws := httpingressapi.WebSockets(svc, "room", "lobby")
+	ws, err := httpingressapi.WebSockets(svc, httpingressapi.WSSelector{"room": "lobby"})
+	if err != nil {
+		return err
+	}
 	_, _ = ws.Request(ctx, pub.POST("https://remote.client:435/on-message"))
 	return nil
 }

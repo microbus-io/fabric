@@ -27,7 +27,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
-	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/mem"
@@ -36,16 +35,19 @@ import (
 
 // socket is an upgraded WebSocket connection held by this ingress replica.
 type socket struct {
-	svc     *Service
-	conn    *websocket.Conn // Set by attach once the handshake completes
-	catalog *socketCatalog
-	info    httpingressapi.WSConn
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    chan struct{}
-	closing atomic.Bool   // A close has begun, so the catalog no longer reports the connection
-	closed  chan struct{} // Closed when a close begins, ending the calls pending on the connection
-	expiry  time.Duration // How long the connection stays open before it drains, or 0 for no limit
+	svc         *Service
+	conn        *websocket.Conn // Set by attach once the handshake completes
+	catalog     *socketCatalog
+	id          string
+	host        string // ext-<id>.id-<ingress>.http.ingress.core, which addresses the connection on the bus
+	connectedAt time.Time
+	labels      map[string][]string // Guarded by the catalog's lock
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	closing     atomic.Bool   // A close has begun, so the catalog no longer reports the connection
+	closed      chan struct{} // Closed when a close begins, ending the calls pending on the connection
+	expiry      time.Duration // How long the connection stays open before it drains, or 0 for no limit
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
@@ -151,7 +153,7 @@ func (s *socket) drain() {
 	}
 	s.draining = true
 	h := make(http.Header)
-	h.Set("Host", s.info.ID+":888")
+	h.Set("Host", s.id+":888")
 	frame.Of(h).SetMessageID(utils.RandomIdentifier(22))
 	// Written before the next chunk of any other message
 	s.queue.PushFront(&socketWrite{
@@ -320,7 +322,7 @@ func (s *socket) request(
 	headers := socketPublicHeaders(h)
 	headers.Del("Authorization")
 	headers.Del("Cookie")
-	headers.Set("Host", s.info.ID)
+	headers.Set("Host", s.id)
 	frame.Of(headers).SetMessageID(id)
 	m := &socketMessage{
 		start:  method + " " + path + " HTTP/1.1",
@@ -330,7 +332,7 @@ func (s *socket) request(
 	s.mu.Lock()
 	if s.reason != "" || s.draining {
 		s.mu.Unlock()
-		return nil, socketGone(s.info.ID)
+		return nil, socketGone(s.id)
 	}
 	s.enqueueLocked(&socketWrite{
 		msg:  m,
@@ -365,17 +367,17 @@ func (s *socket) request(
 		return nil, callErr
 	}
 	if !s.closing.Load() || ctx.Err() != nil {
-		return nil, errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", "conn", s.info.ID)
+		return nil, errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", "conn", s.id)
 	}
 	if sent {
 		// The whole request was written, so the client may have run it
 		return nil, errors.New("the WebSocket connection closed before the client replied",
 			http.StatusGone,
 			"[severed]",
-			"conn", s.info.ID,
+			"conn", s.id,
 		)
 	}
-	return nil, socketGone(s.info.ID)
+	return nil, socketGone(s.id)
 }
 
 // assembleReply collects the chunks of a client's reply to a pending call, and returns the reply once complete, or nil
@@ -431,7 +433,7 @@ func (s *socket) readLoop() {
 		err = s.receive(kind, data)
 		if err != nil {
 			s.svc.LogDebug(s.ctx, "Dropped a message of a WebSocket client",
-				"conn", s.info.ID,
+				"conn", s.id,
 				"error", err,
 			)
 		}
