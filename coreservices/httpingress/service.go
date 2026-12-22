@@ -991,6 +991,12 @@ func (svc *Service) exchangeToken(ctx context.Context, bearerToken string) (acce
 		return "", nil
 	}
 
+	// Claims that cannot be minted leave the request anonymous, as a token that is not valid does
+	_, err = utils.NormalizeClaims(verifiedClaims)
+	if err != nil {
+		return "", nil
+	}
+
 	// Mint an internal access token JWT with the validated claims
 	accessToken, err = accesstokenapi.NewClient(svc).Mint(ctx, map[string]any(verifiedClaims))
 	switch errors.StatusCode(err) {

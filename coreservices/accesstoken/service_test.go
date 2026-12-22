@@ -783,6 +783,48 @@ func TestAccessToken_ClaimsTransformerOutcomes(t *testing.T) {
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 
+	t.Run("large_integer_of_caller_does_not_reach_transformer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		called := false
+		transform = func(ctx context.Context, claims jwt.MapClaims) error {
+			called = true
+			delete(claims, "profile")
+			return nil
+		}
+		_, err := client.Mint(ctx, map[string]any{"profile": map[string]any{"uid": 7300000000000000001}})
+		assert.Contains(err, "profile")
+		assert.Expect(
+			errors.StatusCode(err), http.StatusBadRequest,
+			called, false,
+		)
+	})
+
+	t.Run("identity_provider_is_a_string", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// An object could be modified by the transformer after it is saved
+		transform = func(ctx context.Context, claims jwt.MapClaims) error {
+			for _, name := range []string{"iss", "idp"} {
+				object, ok := claims[name].(map[string]any)
+				if ok {
+					object["uid"] = 7300000000000000001
+				}
+				claims[name] = "https://planted.example"
+			}
+			return nil
+		}
+		for _, claims := range []map[string]any{
+			{"iss": map[string]any{"uid": 1}},
+			{"iss": "https://" + accesstokenapi.Hostname, "idp": map[string]any{"uid": 1}},
+			{"sub": "user1"},
+		} {
+			token, err := client.Mint(ctx, claims)
+			assert.NoError(err)
+			assert.Equal("", claimsOf(token)["idp"])
+		}
+	})
+
 	t.Run("not_added_after_startup", func(t *testing.T) {
 		assert := testarossa.For(t)
 

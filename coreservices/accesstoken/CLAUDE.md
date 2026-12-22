@@ -36,7 +36,8 @@ allow-list (in the production deployment guide's trust-root hardening section) a
 ### A token that is minted again keeps its identity provider
 
 A microservice impersonates its actor by minting a token from the claims of the actor, whose `iss` is this microservice.
-`Mint` then leaves `idp` as it is, or the name of the original identity provider would be lost.
+`Mint` then leaves `idp` as it is, or the name of the original identity provider would be lost. It takes only a string for
+one, since a transformer could modify an object after it was saved, and `idp` is stamped after the claims are checked.
 
 ### A number that would be rounded is refused
 

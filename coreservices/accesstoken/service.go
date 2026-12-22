@@ -178,10 +178,9 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 	}
 
 	// Save the original identity provider before transformers run. A token that is minted again keeps the one it has
-	idp := jwtClaims["iss"]
-	iss, _ := idp.(string)
-	if strings.TrimPrefix(iss, "https://") == accesstokenapi.Hostname {
-		idp = jwtClaims["idp"]
+	idp, _ := jwtClaims["iss"].(string)
+	if strings.TrimPrefix(idp, "https://") == accesstokenapi.Hostname {
+		idp, _ = jwtClaims["idp"].(string)
 	}
 	// Run claims transformers
 	for _, transformer := range svc.claimsTransformers {

@@ -800,6 +800,23 @@ func TestBearerToken_ClaimsTransformerOutcomes(t *testing.T) {
 		assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 	})
 
+	t.Run("large_integer_of_caller_does_not_reach_transformer", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		called := false
+		transform = func(ctx context.Context, claims jwt.MapClaims) error {
+			called = true
+			delete(claims, "profile")
+			return nil
+		}
+		_, err := client.Mint(ctx, map[string]any{"profile": map[string]any{"uid": 7300000000000000001}})
+		assert.Contains(err, "profile")
+		assert.Expect(
+			errors.StatusCode(err), http.StatusBadRequest,
+			called, false,
+		)
+	})
+
 	t.Run("not_added_after_startup", func(t *testing.T) {
 		assert := testarossa.For(t)
 

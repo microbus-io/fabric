@@ -1729,6 +1729,42 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 		assert.Zero(accessToken)
 	})
 
+	t.Run("claims_that_cannot_be_minted", func(t *testing.T) {
+		assert := testarossa.For(t)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		})
+		token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+			"iss": "https://" + bearertokenapi.Hostname,
+			"uid": 7300000000000000001,
+			"exp": time.Now().Add(time.Hour).Unix(),
+		})
+		token.Header["kid"] = "kid1"
+		bearerToken, err := token.SignedString(privKey)
+		assert.NoError(err)
+		accessToken, err := svc.exchangeToken(ctx, bearerToken)
+		assert.NoError(err)
+		assert.Zero(accessToken)
+	})
+
+	t.Run("failing_claims_transformer", func(t *testing.T) {
+		assert := testarossa.For(t)
+		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		})
+		defer accessMock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+			return "access-token", nil
+		})
+		// Only a 401 or a 403 refuses the actor
+		for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusServiceUnavailable} {
+			accessMock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
+				return "", errors.New("lookup failed", status)
+			})
+			_, err := svc.exchangeToken(ctx, bearerToken)
+			assert.Equal(status, errors.StatusCode(err))
+		}
+	})
+
 	t.Run("other_issuer", func(t *testing.T) {
 		assert := testarossa.For(t)
 		fetches := 0

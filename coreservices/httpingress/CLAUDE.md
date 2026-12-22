@@ -26,6 +26,10 @@ open none until it expires, not even the login page. An `ErrorPageRedirect` befo
 page to itself without end, which it refuses to do whatever the cause. Two redirects can still send a browser back and forth
 between their error pages, if each page fails with the status of the other.
 
+A bearer token whose claims `Mint` would refuse, such as for a number of 2^53 or more, leaves the request anonymous too, for
+the same reason. `exchangeToken` checks them itself (`utils.NormalizeClaims`), rather than take a `400` of `Mint` for a
+refusal, since a claims transformer can fail with a `400`, which fails the request.
+
 ### The internal host is written in one form before the middleware runs
 
 The first segment of an external path is the internal host, which a client can write in several ways:
