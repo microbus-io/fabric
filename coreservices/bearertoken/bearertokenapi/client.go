@@ -199,7 +199,8 @@ JWKS returns the public keys of the token issuer in JWKS format, and the number 
 A replica returns its own keys and those that it last collected from the others, which differ only while a change of
 the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
 the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it.
+must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
+for that long, also if another replica returns the key without the mark.
 */
 func (_c Client) JWKS(ctx context.Context, kid string) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	_in := JWKSIn{KID: kid}
@@ -222,7 +223,8 @@ JWKS returns the public keys of the token issuer in JWKS format, and the number 
 A replica returns its own keys and those that it last collected from the others, which differ only while a change of
 the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
 the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it.
+must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
+for that long, also if another replica returns the key without the mark.
 */
 func (_c MulticastClient) JWKS(ctx context.Context, kid string) iter.Seq[*JWKSResponse] { // MARKER: JWKS
 	_in := JWKSIn{KID: kid}
@@ -240,7 +242,7 @@ func (_c MulticastClient) JWKS(ctx context.Context, kid string) iter.Seq[*JWKSRe
 }
 
 /*
-LocalKeys returns the public keys of this replica alone, in JWKS format.
+LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
 */
 func (_c Client) LocalKeys(ctx context.Context) (keys []JWK, err error) { // MARKER: LocalKeys
 	_in := LocalKeysIn{}
@@ -259,7 +261,7 @@ func (_res *LocalKeysResponse) Get() (keys []JWK, err error) { // MARKER: LocalK
 }
 
 /*
-LocalKeys returns the public keys of this replica alone, in JWKS format.
+LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
 */
 func (_c MulticastClient) LocalKeys(ctx context.Context) iter.Seq[*LocalKeysResponse] { // MARKER: LocalKeys
 	_in := LocalKeysIn{}

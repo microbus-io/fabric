@@ -19,7 +19,7 @@ slow response cannot extend a key past what the issuer published at the time. A 
 15m, and one outside `[1m,24h]` is clamped, so no response, including one from a token service of an older release, can
 disable expiry.
 
-### No response withdraws a key
+### A response that omits a key does not withdraw it
 
 A response renews the keys that it returns and leaves the others to expire on their own. Do not drop a key because a
 response omits it: any replica of a token service answers for the keys of all, and one that did not collect a key yet
@@ -36,6 +36,12 @@ down is at most the max age old, and the extra 15 minutes cover its last token, 
 max age that the issuer declares would move the refresh point too, and not cover it. Only a lookup starts a refresh, so
 a verifier that was idle can hold an older fetch, and drop the key while its last tokens are valid. Such a verifier
 refuses them, like one that never fetched the key.
+
+A response can also report a key as compromised, which the fetcher returns as a nil key. The store then refuses the key at
+once, and for the max age of the report, also if another response returns the key: the replica that sent it may not know
+of the report yet (`TestKeystore_CompromisedKey`). A lookup of the key past the refresh point starts a fetch, as for any
+other key, which renews the report. If that fetch returns the key instead, it counts as one that did not find its key, so
+that the pause applies: the report stays past its refresh point, and each lookup would otherwise start another fetch.
 
 A key of `bearer.token.core` is not ephemeral. It comes from the configs of the replicas, and stops being published because
 an operator withdrew it, so it gets no time past its max age.

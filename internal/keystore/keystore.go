@@ -48,13 +48,16 @@ const (
 	DefaultFetchTimeout = 2 * time.Second
 )
 
-// ErrUnknownKey is returned when the latest fetch of the issuer's keys succeeded but no valid key has the requested ID.
+// ErrUnknownKey is returned when the latest fetch of the issuer's keys succeeded but no valid key has the requested ID, and
+// when the issuer reports the key as compromised.
 var ErrUnknownKey = errors.New("unknown key ID")
 
 // Fetcher fetches the current public keys of an issuer by key ID, and the number of seconds they may be trusted.
 // The kid is the ID of the key whose lookup started the fetch. The issuer may have to look for it among its replicas.
 // The keys are ephemeral if each replica of the issuer signs with a key of its own that goes when it shuts down. Such a key
 // is trusted for [MaxTokenLifetime] past its max age.
+// A nil key is one that the issuer reports as compromised. It is not trusted until the max age of the report passes, also
+// if a later fetch returns the key.
 // It must return once ctx is done, since the issuer's next fetch waits for it.
 type Fetcher func(ctx context.Context, issuer string, kid string) (
 	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error,
@@ -80,9 +83,10 @@ func Clock(now func() time.Time) Option {
 	}
 }
 
-// cachedKey is a public key and the times it must be refreshed by and stops being trusted.
+// cachedKey is a public key and the times it must be refreshed by and stops being trusted, or the report that it is
+// compromised.
 type cachedKey struct {
-	key       ed25519.PublicKey
+	key       ed25519.PublicKey // Nil if compromised
 	refreshAt time.Time
 	expires   time.Time
 }
@@ -132,8 +136,9 @@ func New(fetch Fetcher, launch Launcher, options ...Option) *Store {
 Key returns the issuer's valid public key with the given key ID. It waits for a fetch only when it has no valid key,
 and no longer than ctx allows. Any fetch it starts runs on ctx without its cancellation and with an empty frame.
 
-It returns [ErrUnknownKey] if the latest fetch succeeded but no valid key has the ID, the error of the latest fetch
-if it failed, or the error of ctx if it ends first: a 408 marked time_budget for a deadline that passed.
+It returns [ErrUnknownKey] if the latest fetch succeeded but no valid key has the ID, or if the issuer reports the key as
+compromised, the error of the latest fetch if it failed, or the error of ctx if it ends first: a 408 marked time_budget
+for a deadline that passed.
 */
 func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519.PublicKey, err error) {
 	for {
@@ -150,6 +155,9 @@ func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519
 		s.mu.Unlock()
 		if start != nil {
 			start()
+		}
+		if valid && cached.key == nil {
+			return nil, errors.Trace(ErrUnknownKey)
 		}
 		if valid {
 			return cached.key, nil
@@ -236,6 +244,8 @@ func (s *Store) completeFetch(state *issuerState, done chan struct{}, sent time.
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
+	found := false
 	if err == nil {
 		maxAge := maxAgeOf(maxAgeSeconds)
 		refreshAt := sent.Add(maxAge/2 + rand.N(maxAge/4))
@@ -243,21 +253,25 @@ func (s *Store) completeFetch(state *issuerState, done chan struct{}, sent time.
 		if ephemeral {
 			expires = expires.Add(MaxTokenLifetime) // For the tokens of a replica that shut down since
 		}
-		for kid, key := range keys {
-			state.keys[kid] = cachedKey{
+		for id, key := range keys {
+			held, ok := state.keys[id]
+			if ok && held.key == nil && key != nil && now.Before(held.expires) {
+				continue // The issuer's replica that responded does not know yet that the key is compromised
+			}
+			state.keys[id] = cachedKey{
 				key:       key,
 				refreshAt: refreshAt,
 				expires:   expires,
 			}
+			found = found || id == kid
 		}
 	}
-	now := s.now()
 	for kid, cached := range state.keys {
 		if !now.Before(cached.expires) {
 			delete(state.keys, kid)
 		}
 	}
-	if _, found := keys[kid]; err != nil || !found {
+	if !found {
 		state.nextFetch = now.Add(MinFetchInterval)
 	}
 	state.lastErr = err

@@ -40,8 +40,10 @@ A rotation takes two steps:
    with either key, and each publishes both, as the next section describes.
 2. Remove `AltPrivateKey` once the tokens that the outgoing key signed have expired, which is `AuthTokenTTL` and 10 minutes
    after the last replica applied step 1. That replica signs with the outgoing key for 10 seconds more, and a token lives
-   for 5 minutes past `AuthTokenTTL`, to allow for clock skew. Removing the key sooner, as for a compromised key, signs out
-   the users that hold its tokens. So rotate keys no more often than that, or accept the sign-outs.
+   for 5 minutes past `AuthTokenTTL`, to allow for clock skew. Removing the key sooner signs out the users that hold its
+   tokens. So rotate keys no more often than that, or accept the sign-outs.
+
+A compromised key is replaced in one step instead, as described below.
 
 ### Any replica answers for the keys of all
 
@@ -65,9 +67,34 @@ Nor do verifiers take a response that omits a key for its withdrawal, since the 
 collected the key yet. They trust a key until its max age, `maxAgeSeconds` in the response, from the `JWKSMaxAge` config
 (15m by default), counted from when they requested it. That is what ends trust in a withdrawn key, as bearer tokens live
 for weeks and keep presenting its `kid`. So a withdrawn key stops verifying within the max age and 30 minutes of the
-last replica applying the config, 45 minutes by default. To withdraw a compromised key sooner, restart the replicas once
-all of them have the new config, since a replica that starts collects only the keys that the others hold in their own
-configs. That leaves the max age.
+last replica applying the config, 45 minutes by default. That is too long for a compromised key, which the next section is
+about.
 
 Do not have a replica pass on the keys of others: a withdrawn key could then outlive the last replica that holds it, by
 going from one to another.
+
+### A compromised key is published with a mark
+
+A key that is missing from a response says nothing, so a compromised key is not left out but returned with a mark
+(`JWK.Compromised`), without its public key. The operator moves the key from `PrivateKey` to `CompromisedPrivateKey` and
+sets a new `PrivateKey`, in one change. The mark wins over the key wherever the two meet:
+
+- **Replicas.** A refresh of the configs brings the change to all the running replicas at once, and each publishes the mark
+  from then on. The config needs no callback, as it is read at each use. A replica that missed the refresh, or that gets its
+  configs in another way, such as in code, collects the mark from the others within a minute, and returns it in place of its
+  own key. If it still has the key as its `PrivateKey`, it fails `Mint` with a `503`, as verifiers would refuse the token.
+- **Verifiers.** They refuse the key from the response that marks it, and for its max age, also if a later response has the
+  key without the mark. As the new key and the mark come together from the replica that has the config, a verifier that
+  fetches the new key learns of the compromised one. So the first token of the new key, normally the next sign-in, ends
+  the trust in the other one at the ingress that gets it (`TestHTTPIngress_CompromisedBearerKey`).
+
+A verifier that meets no token of the new key learns of the mark at its next refresh, which a lookup of the compromised key
+starts after half to three quarters of the max age. That lookup is still answered from the cache, so the bound is the max
+age, 15 minutes by default. A restart of the verifier ends the trust at once.
+
+A replica does not pass on a mark that it collected, only that of its own config, or the replicas would pass it to each other
+forever and the key could never be used again. The config holds the private key rather than its ID, since a mistyped ID
+would do nothing without an error, and the key can be moved as it is. It holds one key. If both `PrivateKey` and
+`AltPrivateKey` are compromised, remove the second from the configs and restart the replicas once all of them have the new
+config, since a replica that starts collects only the keys that the others hold in their own configs. Verifiers then trust
+it until its max age.

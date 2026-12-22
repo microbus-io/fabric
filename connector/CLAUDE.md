@@ -1323,7 +1323,8 @@ made-up kid, and the store's pause is what keeps that from turning into a bus ca
 The connector's fetcher is a raw `GET :888/jwks?kid=...`, since the connector cannot import the token services' api
 packages. It names the key that is needed, which the replica that answers may have to collect from another. It reports
 the keys of `access.token.core` as ephemeral, so that the store trusts one for the last tokens of a replica that shut
-down, and those of `bearer.token.core` as not (`TestConnector_WithdrawnActorKeyExpires`). Its timeout is four network
+down, and those of `bearer.token.core` as not (`TestConnector_WithdrawnActorKeyExpires`). A key that the issuer marks as
+compromised is refused from the response on (`TestConnector_CompromisedActorKey`). Its timeout is four network
 round trips, and at least a second: a fetch for which the issuer collects keys is four hops plus the ack window of its
 multicast, and the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup
 failure of any kind is a 401, with the fetch's error wrapped when there is one, except when the request's own context

@@ -1304,8 +1304,9 @@ func (c *Connector) fetchActorKeys(ctx context.Context, host string, kid string)
 	}
 	var jwksResp struct {
 		Keys []struct {
-			KID string `json:"kid"`
-			X   string `json:"x"`
+			KID         string `json:"kid"`
+			X           string `json:"x"`
+			Compromised bool   `json:"compromised"`
 		} `json:"keys"`
 		MaxAgeSeconds int `json:"maxAgeSeconds"`
 	}
@@ -1315,6 +1316,10 @@ func (c *Connector) fetchActorKeys(ctx context.Context, host string, kid string)
 	}
 	keys = make(map[string]ed25519.PublicKey, len(jwksResp.Keys))
 	for _, jwk := range jwksResp.Keys {
+		if jwk.Compromised {
+			keys[jwk.KID] = nil
+			continue
+		}
 		pubBytes, err := base64.RawURLEncoding.DecodeString(jwk.X)
 		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
 			continue

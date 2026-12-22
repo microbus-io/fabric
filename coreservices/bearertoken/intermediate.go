@@ -110,13 +110,14 @@ Claims with a number of 2^53 or more are refused with a 400, since a reader of t
 A replica returns its own keys and those that it last collected from the others, which differ only while a change of
 the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
 the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it.`),
+must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
+for that long, also if another replica returns the key without the mark.`),
 		sub.Function(bearertokenapi.JWKSIn{}, bearertokenapi.JWKSOut{}),
 	)
 	svc.Subscribe( // MARKER: LocalKeys
 		bearertokenapi.LocalKeys.Name, svc.doLocalKeys,
 		sub.At(bearertokenapi.LocalKeys.Method, bearertokenapi.LocalKeys.Route),
-		sub.Description(`LocalKeys returns the public keys of this replica alone, in JWKS format.`),
+		sub.Description(`LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.`),
 		sub.NoQueue(),
 		sub.Function(bearertokenapi.LocalKeysIn{}, bearertokenapi.LocalKeysOut{}),
 	)
@@ -144,6 +145,18 @@ JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new k
 together, then remove the old key once its tokens expire.`),
 		cfg.Secret(),
 		cfg.OnChanged(svc.OnChangedAltPrivateKey),
+		cfg.Validator(func(ctx context.Context, _value string) error {
+			v := bearertokenapi.PrivateKeyStr(_value)
+			return errors.Trace(dv8.Validate(ctx, &v))
+		}),
+	)
+	svc.DefineConfig( // MARKER: CompromisedPrivateKey
+		bearertokenapi.CompromisedPrivateKey.Name,
+		cfg.Description(`CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in PEM or raw base64 format. To replace a
+compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
+the users that hold its tokens. Leave it here for 30 minutes after the last replica applied the change, or for JWKSMaxAge
+if that is longer.`),
+		cfg.Secret(),
 		cfg.Validator(func(ctx context.Context, _value string) error {
 			v := bearertokenapi.PrivateKeyStr(_value)
 			return errors.Trace(dv8.Validate(ctx, &v))
@@ -279,6 +292,21 @@ func (svc *Intermediate) AltPrivateKey() (value bearertokenapi.PrivateKeyStr) { 
 // SetAltPrivateKey sets the value of the configuration property.
 func (svc *Intermediate) SetAltPrivateKey(value bearertokenapi.PrivateKeyStr) (err error) { // MARKER: AltPrivateKey
 	return svc.SetConfig(bearertokenapi.AltPrivateKey.Name, string(value))
+}
+
+/*
+CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in PEM or raw base64 format. To replace a
+compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
+the users that hold its tokens. Leave it here for 30 minutes after the last replica applied the change, or for JWKSMaxAge
+if that is longer.
+*/
+func (svc *Intermediate) CompromisedPrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: CompromisedPrivateKey
+	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.CompromisedPrivateKey.Name))
+}
+
+// SetCompromisedPrivateKey sets the value of the configuration property.
+func (svc *Intermediate) SetCompromisedPrivateKey(value bearertokenapi.PrivateKeyStr) (err error) { // MARKER: CompromisedPrivateKey
+	return svc.SetConfig(bearertokenapi.CompromisedPrivateKey.Name, string(value))
 }
 
 /*

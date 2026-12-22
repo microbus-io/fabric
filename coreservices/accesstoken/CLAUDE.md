@@ -31,6 +31,9 @@ is when the key of another replica is needed: with each replica storing its key 
 of 3 running replicas were missing after a rolling restart. The keys would have to be stored again on a schedule, and a
 miss would still take a multicast.
 
+`SyncKeys` needs no timeout of its own. `LocalKeys` only reads memory, so a replica that is running answers at once, and one
+that goes silent after its ack is given up on after 20 seconds, when its heartbeats stop.
+
 A replica collects keys by asking for them. Do not add an endpoint to which a replica announces its keys, at its start or
 its shutdown: it would accept keys to trust, so any caller that reaches it could add a key of its own and forge tokens.
 

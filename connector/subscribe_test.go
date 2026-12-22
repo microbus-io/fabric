@@ -24,6 +24,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -1906,6 +1907,50 @@ func TestConnector_WithdrawnActorKeyExpires(t *testing.T) {
 			assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must expire")
 		})
 	}
+}
+
+// TestConnector_CompromisedActorKey verifies that a key that the issuer reports as compromised stops being trusted when the
+// connector fetches another key.
+func TestConnector_CompromisedActorKey(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	pub1, _, err := ed25519.GenerateKey(rand.Reader)
+	assert.NoError(err)
+	pub2, _, err := ed25519.GenerateKey(rand.Reader)
+	assert.NoError(err)
+
+	// The response reports key1 as compromised once key2 is asked for
+	issuer := New("bearer.token.core")
+	issuer.Subscribe("JWKS",
+		func(w http.ResponseWriter, r *http.Request) error {
+			w.Header().Set("Content-Type", "application/json")
+			x1, x2 := base64.RawURLEncoding.EncodeToString(pub1), base64.RawURLEncoding.EncodeToString(pub2)
+			if r.URL.Query().Get("kid") == "key1" {
+				fmt.Fprintf(w, `{"keys":[{"kid":"key1","x":"%s"}],"maxAgeSeconds":60}`, x1)
+				return nil
+			}
+			fmt.Fprintf(w, `{"keys":[{"kid":"key1","x":"","compromised":true},{"kid":"key2","x":"%s"}],"maxAgeSeconds":60}`, x2)
+			return nil
+		},
+		sub.At("GET", ":888/jwks"),
+		sub.Web(),
+	)
+	con := New("con.compromised.actor.key.connector")
+	err = issuer.Startup(ctx)
+	assert.NoError(err)
+	defer issuer.Shutdown(ctx)
+	err = con.Startup(ctx)
+	assert.NoError(err)
+	defer con.Shutdown(ctx)
+
+	_, err = con.actorKeys.Key(ctx, "bearer.token.core", "key1")
+	assert.NoError(err)
+	_, err = con.actorKeys.Key(ctx, "bearer.token.core", "key2")
+	assert.NoError(err)
+	_, err = con.actorKeys.Key(ctx, "bearer.token.core", "key1")
+	assert.True(errors.Is(err, keystore.ErrUnknownKey))
 }
 
 // TestConnector_ActorKeyFetchDuringShutdown verifies that an actor key that is not cached can still be fetched in

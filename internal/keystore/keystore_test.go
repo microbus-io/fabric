@@ -410,6 +410,58 @@ func TestKeystore_OmittedKeyExpires(t *testing.T) {
 	}
 }
 
+func TestKeystore_CompromisedKey(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	k1, k2 := newPublicKey(t), newPublicKey(t)
+	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1}, maxAgeSeconds: 60}
+	s, clock := newStore(issuer)
+	_, err := s.Key(ctx, "issuer", "k1")
+	assert.NoError(err)
+
+	// A fetch for another key that reports k1 ends the trust in it, and lookups of k1 do not fetch
+	issuer.Serve(map[string]ed25519.PublicKey{"k1": nil, "k2": k2})
+	_, err = s.Key(ctx, "issuer", "k2")
+	assert.NoError(err)
+	assert.Equal(2, issuer.Fetches())
+	for range 10 {
+		_, err = s.Key(ctx, "issuer", "k1")
+		assert.True(errors.Is(err, ErrUnknownKey))
+	}
+	assert.Equal(2, issuer.Fetches())
+
+	// A response of a replica that does not know that the key is compromised does not restore it, nor do lookups then
+	// fetch without a pause
+	issuer.Serve(map[string]ed25519.PublicKey{"k1": k1, "k2": k2})
+	clock.Advance(45 * time.Second)
+	for range 10 {
+		_, err = s.Key(ctx, "issuer", "k1")
+		assert.True(errors.Is(err, ErrUnknownKey))
+		waitIdle(s, "issuer")
+	}
+	assert.Equal(3, issuer.Fetches())
+
+	// Another report extends the time that the key is refused
+	issuer.Serve(map[string]ed25519.PublicKey{"k1": nil, "k2": k2})
+	clock.Advance(MinFetchInterval)
+	_, err = s.Key(ctx, "issuer", "k1")
+	assert.True(errors.Is(err, ErrUnknownKey))
+	waitIdle(s, "issuer")
+	issuer.Serve(map[string]ed25519.PublicKey{"k1": k1, "k2": k2})
+	clock.Advance(time.Minute - 1)
+	_, err = s.Key(ctx, "issuer", "k1")
+	assert.True(errors.Is(err, ErrUnknownKey))
+	waitIdle(s, "issuer")
+
+	// Once it passes without another, the issuer decides again
+	clock.Advance(MinFetchInterval)
+	key, err := s.Key(ctx, "issuer", "k1")
+	assert.NoError(err)
+	assert.Equal(k1, key)
+}
+
 func TestKeystore_WaiterDeadline(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)

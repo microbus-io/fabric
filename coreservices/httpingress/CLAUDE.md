@@ -652,7 +652,8 @@ not signed out while a new key rolls out (`TestHTTPIngress_BearerKeyOfAnotherRep
 Bearer keys are rotated by hand, in steps that the bearer token service's notes give, and the last withdraws the
 outgoing key. Bearer tokens live 720 hours by default and keep presenting the withdrawn key's `kid`, so what ends their
 use is the max age of the key. The fetcher reports the keys as not ephemeral, so that the store does not trust one any
-longer (`TestHTTPIngress_WithdrawnBearerKeyExpires`).
+longer (`TestHTTPIngress_WithdrawnBearerKeyExpires`). A key that the response marks as compromised is refused at once,
+which the first token of the new key brings about (`TestHTTPIngress_CompromisedBearerKey`).
 
 The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
 a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid

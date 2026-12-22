@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 10
+const Version = 11
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -64,6 +64,18 @@ var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
 	Value:    PrivateKeyStr(""),
 	Secret:   true,
 	Callback: true,
+}
+
+/*
+CompromisedPrivateKey is an Ed25519 private key whose tokens must be refused, in PEM or raw base64 format. To replace a
+compromised key, move it here from PrivateKey or AltPrivateKey and set PrivateKey to a new key, together, which signs out
+the users that hold its tokens. Leave it here for 30 minutes after the last replica applied the change, or for JWKSMaxAge
+if that is longer.
+*/
+var CompromisedPrivateKey = define.Config{ // MARKER: CompromisedPrivateKey
+	Name:   "CompromisedPrivateKey",
+	Value:  PrivateKeyStr(""),
+	Secret: true,
 }
 
 // JWKSMaxAge is how long a caller may trust a key that JWKS returns before it must fetch the keys again.
@@ -99,7 +111,8 @@ JWKS returns the public keys of the token issuer in JWKS format, and the number 
 A replica returns its own keys and those that it last collected from the others, which differ only while a change of
 the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
 the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it.
+must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
+for that long, also if another replica returns the key without the mark.
 */
 var JWKS = define.Function{ // MARKER: JWKS
 	Name: "JWKS",
@@ -118,7 +131,9 @@ type JWKSOut struct { // MARKER: JWKS
 	MaxAgeSeconds int   `json:"maxAgeSeconds,omitzero"`
 }
 
-// LocalKeys returns the public keys of this replica alone, in JWKS format.
+/*
+LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
+*/
 var LocalKeys = define.Function{ // MARKER: LocalKeys
 	Name: "LocalKeys",
 	Host: Hostname, Method: "ANY", Route: ":888/local-keys",

@@ -200,8 +200,11 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 	}
 
 	// A primary key that changed recently may not be published by every replica yet
-	if alt != nil && time.Since(rotatedAt) < keyActivationDelay {
+	if alt != nil && time.Since(rotatedAt) < keyActivationDelay && !svc.isCompromised(alt.kid) {
 		key = alt
+	}
+	if svc.isCompromised(key.kid) {
+		return "", errors.New("signing key is compromised", http.StatusServiceUnavailable)
 	}
 
 	now := time.Now().UTC()
@@ -243,7 +246,8 @@ JWKS returns the public keys of the token issuer in JWKS format, and the number 
 A replica returns its own keys and those that it last collected from the others, which differ only while a change of
 the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
 the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
-must not trust it longer unless a later response renews it.
+must not trust it longer unless a later response renews it. It must refuse a key that is marked as compromised at once and
+for that long, also if another replica returns the key without the mark.
 */
 func (svc *Service) JWKS(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	keys, err = svc.knownKeys(ctx)
@@ -264,7 +268,7 @@ func (svc *Service) JWKS(ctx context.Context, kid string) (keys []bearertokenapi
 }
 
 /*
-LocalKeys returns the public keys of this replica alone, in JWKS format.
+LocalKeys returns the public keys of this replica alone, in JWKS format, and the key that its config declares compromised.
 */
 func (svc *Service) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error) { // MARKER: LocalKeys
 	svc.mu.RLock()
@@ -274,7 +278,7 @@ func (svc *Service) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, e
 
 	keys = []bearertokenapi.JWK{}
 	for _, ke := range []*keyEntry{primary, alt} {
-		if ke == nil {
+		if ke == nil || svc.isCompromised(ke.kid) {
 			continue
 		}
 		keys = append(keys, bearertokenapi.JWK{
@@ -284,6 +288,15 @@ func (svc *Service) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, e
 			KID: ke.kid,
 			Use: "sig",
 			ALG: "EdDSA",
+		})
+	}
+	compromised := svc.compromisedKID()
+	if compromised != "" {
+		keys = append(keys, bearertokenapi.JWK{
+			KTY:         "OKP",
+			CRV:         "Ed25519",
+			KID:         compromised,
+			Compromised: true,
 		})
 	}
 	return keys, nil
@@ -302,11 +315,30 @@ func (svc *Service) SyncKeys(ctx context.Context) (err error) { // MARKER: SyncK
 		if frame.Of(e.HTTPResponse).FromID() == svc.ID() {
 			continue
 		}
+		svc.mu.Lock()
 		for _, key := range keys {
-			svc.peerKeys.Store(key.KID, key)
+			if key.Compromised || !svc.isCompromised(key.KID) {
+				svc.peerKeys.Store(key.KID, key)
+			}
 		}
+		svc.mu.Unlock()
 	}
 	return nil
+}
+
+// compromisedKID returns the ID of the key that the config of this replica declares compromised, or an empty string.
+func (svc *Service) compromisedKID() string {
+	key, _ := svc.CompromisedPrivateKey().Key() // The config admits only a value that decodes
+	if key == nil {
+		return ""
+	}
+	return newKeyEntry(key).kid
+}
+
+// isCompromised tells whether the config of this replica, or of another, declares the key compromised.
+func (svc *Service) isCompromised(kid string) bool {
+	held, _ := svc.peerKeys.Load(kid)
+	return held.Compromised || kid == svc.compromisedKID()
 }
 
 // knownKeys returns the public keys of this replica, and those it knows of the others.

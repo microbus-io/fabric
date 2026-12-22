@@ -632,6 +632,136 @@ func TestBearerToken_KeyRollout(t *testing.T) { // MARKER: JWKS
 	assert.Equal(1, after.peerKeys.Len())
 }
 
+func TestBearerToken_CompromisedPrivateKey(t *testing.T) { // MARKER: CompromisedPrivateKey
+	t.Parallel()
+
+	// marksOf tells for each key that the replica returns whether it is marked as compromised
+	marksOf := func(t *testing.T, keys []bearertokenapi.JWK) map[string]bool {
+		assert := testarossa.For(t)
+		marks := map[string]bool{}
+		for _, key := range keys {
+			_, ok := marks[key.KID]
+			assert.False(ok, "key is returned twice")
+			marks[key.KID] = key.Compromised
+			assert.Equal(key.Compromised, key.X == "")
+		}
+		return marks
+	}
+	published := func(t *testing.T, svc *Service, kid string) map[string]bool {
+		keys, _, err := svc.JWKS(t.Context(), kid)
+		testarossa.For(t).NoError(err)
+		return marksOf(t, keys)
+	}
+	kidOf := func(value string) string {
+		key, _ := bearertokenapi.PrivateKeyStr(value).Key()
+		return newKeyEntry(key).kid
+	}
+	signerOf := func(t *testing.T, svc *Service) (kid string, err error) {
+		signed, err := svc.Mint(t.Context(), map[string]any{"sub": "user1"})
+		if err != nil {
+			return "", err
+		}
+		token, _, err := jwt.NewParser().ParseUnverified(signed, jwt.MapClaims{})
+		testarossa.For(t).NoError(err)
+		return token.Header["kid"].(string), nil
+	}
+
+	t.Run("keys_of_the_replica", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		leaked, other := generateTestPEM(), generateTestPEM()
+		svc := NewService()
+		svc.Init(func(svc *Service) (err error) {
+			return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+		})
+		app := application.New()
+		app.Add(svc)
+		app.RunInTest(t)
+		err := svc.SetCompromisedPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+		assert.NoError(err)
+
+		// As the only key, no token can be signed
+		assert.Equal(map[string]bool{kidOf(leaked): true}, published(t, svc, ""))
+		_, err = signerOf(t, svc)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+
+		// As the alternate key, which would sign for a while after the primary changed
+		err = svc.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+		assert.NoError(err)
+		err = svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(other))
+		assert.NoError(err)
+		assert.Equal(map[string]bool{kidOf(leaked): true, kidOf(other): false}, published(t, svc, ""))
+		kid, err := signerOf(t, svc)
+		assert.NoError(err)
+		assert.Equal(kidOf(other), kid)
+
+		// No longer declared compromised
+		err = svc.SetCompromisedPrivateKey("")
+		assert.NoError(err)
+		assert.Equal(map[string]bool{kidOf(leaked): false, kidOf(other): false}, published(t, svc, ""))
+	})
+
+	t.Run("rollout", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx := t.Context()
+
+		leaked, replacement := generateTestPEM(), generateTestPEM()
+		leakedKID, replacementKID := kidOf(leaked), kidOf(replacement)
+		before, after := NewService(), NewService()
+		before.Init(func(svc *Service) (err error) {
+			return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+		})
+		after.Init(func(svc *Service) (err error) {
+			err = svc.SetCompromisedPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+			if err != nil {
+				return err
+			}
+			return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(replacement))
+		})
+		app := application.New()
+		app.Add(before)
+		app.Add(after)
+		app.RunInTest(t)
+		want := map[string]bool{leakedKID: true, replacementKID: false}
+
+		// The replica with the new config never returns the key of the other one
+		assert.Equal(want, published(t, after, ""))
+		err := after.SyncKeys(ctx)
+		assert.NoError(err)
+		assert.Equal(want, published(t, after, ""))
+
+		// The other one learns of the compromised key along with the new one
+		assert.Equal(map[string]bool{leakedKID: false}, published(t, before, ""))
+		assert.Equal(want, published(t, before, replacementKID))
+		assert.Equal(want, published(t, before, leakedKID))
+		_, err = signerOf(t, before)
+		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
+
+		// It does not pass on what it learned, which would outlast the config
+		keys, err := before.LocalKeys(ctx)
+		assert.NoError(err)
+		assert.Len(keys, 0)
+
+		// A response with the key alone, of a replica that did not collect the mark, does not undo it
+		late := NewService()
+		late.Init(func(svc *Service) (err error) {
+			return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+		})
+		app.Add(late)
+		err = app.Startup(ctx)
+		assert.NoError(err)
+		late.peerKeys.Clear()
+		keys, err = late.LocalKeys(ctx)
+		assert.NoError(err)
+		assert.Equal(map[string]bool{leakedKID: false}, marksOf(t, keys))
+		err = after.DeactivateSubscription(ctx, bearertokenapi.LocalKeys.Name)
+		assert.NoError(err)
+		err = before.SyncKeys(ctx)
+		assert.NoError(err)
+		assert.Equal(want, published(t, before, ""))
+	})
+}
+
 func TestBearerToken_KeysCollectedAtStartup(t *testing.T) {
 	t.Parallel()
 

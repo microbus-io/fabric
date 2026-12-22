@@ -24,4 +24,8 @@ type JWK struct {
 	KID string `json:"kid"`          // key ID
 	Use string `json:"use,omitzero"` // "sig"
 	ALG string `json:"alg,omitzero"` // "EdDSA"
+
+	// Compromised marks a key whose tokens must be refused. Such a key has no X, so that a reader that does not know the
+	// mark cannot verify with it.
+	Compromised bool `json:"compromised,omitzero"`
 }

@@ -1786,6 +1786,62 @@ func TestHTTPIngress_BearerKeyRollout(t *testing.T) {
 	})
 }
 
+// TestHTTPIngress_CompromisedBearerKey verifies that the ingress refuses the tokens of a compromised key from the first token
+// of the key that replaces it, also when the replica that answers it is still on the config before.
+func TestHTTPIngress_CompromisedBearerKey(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	newKey := func() bearertokenapi.PrivateKeyStr {
+		_, key, _ := ed25519.GenerateKey(rand.Reader)
+		der, _ := x509.MarshalPKCS8PrivateKey(key)
+		return bearertokenapi.PrivateKeyStr(base64.StdEncoding.EncodeToString(der))
+	}
+	leaked, replacement := newKey(), newKey()
+	before, after := bearertoken.NewService(), bearertoken.NewService()
+	before.Init(func(svc *bearertoken.Service) (err error) {
+		return svc.SetPrivateKey(leaked)
+	})
+	after.Init(func(svc *bearertoken.Service) (err error) {
+		err = svc.SetCompromisedPrivateKey(leaked)
+		if err != nil {
+			return err
+		}
+		return svc.SetPrivateKey(replacement)
+	})
+	svc := NewService()
+	err := svc.SetPorts("") // No listener is needed
+	assert.NoError(err)
+
+	app := application.New()
+	app.Add(before)
+	app.Add(
+		after,
+		accesstoken.NewService(),
+		svc,
+	)
+	app.RunInTest(t)
+	err = after.DeactivateSubscription(ctx, bearertokenapi.JWKS.Name)
+	assert.NoError(err)
+
+	forged, err := before.Mint(ctx, map[string]any{"sub": "harry@hogwarts.edu"})
+	assert.NoError(err)
+	accessToken, err := svc.exchangeToken(ctx, forged)
+	assert.NoError(err)
+	assert.NotZero(accessToken)
+
+	newToken, err := after.Mint(ctx, map[string]any{"sub": "ron@hogwarts.edu"})
+	assert.NoError(err)
+	accessToken, err = svc.exchangeToken(ctx, newToken)
+	assert.NoError(err)
+	assert.NotZero(accessToken)
+
+	accessToken, err = svc.exchangeToken(ctx, forged)
+	assert.NoError(err)
+	assert.Zero(accessToken)
+}
+
 // TestHTTPIngress_BearerKeyOfAnotherReplica verifies that the ingress accepts a token whatever replica of
 // bearer.token.core signed it, also when it asks another one for the keys, as during a rollout of a new key.
 func TestHTTPIngress_BearerKeyOfAnotherReplica(t *testing.T) {

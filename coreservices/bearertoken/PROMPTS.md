@@ -6,6 +6,8 @@ The service holds up to two key entries (primary and alternative) to support gra
 
 Replicas can hold different keys while a change rolls out, so each publishes the keys of the others too. At startup and in a `SyncKeys` ticker, every minute, it multicasts to `LocalKeys` and remembers the public keys of the other replicas, each for 30 minutes after it was last returned, in an `lru.Cache` with that max age and no limit on the weight. A peer that errors is left out with a warning.
 
+The secret config `CompromisedPrivateKey` holds a key whose tokens must be refused. `LocalKeys` returns it as a `JWK` with `Compromised` set and without its public key, and leaves out an unmarked entry of the same key. Whoever collects a marked key keeps it over an unmarked one, returns it in `JWKS` in place of the replica's own key, and does not return it in `LocalKeys`. `Mint` returns `503` rather than sign with a key that is marked by the config of any replica.
+
 Expose three endpoints:
 
 - `Mint` on `:666/mint` - accepts arbitrary claims (`any`), converts them to `jwt.MapClaims` with `utils.NormalizeClaims`, which refuses with a `400` claims that are not an object or that hold a number of 2^53 or more, runs any registered `ClaimsTransformer` functions in order, normalizes the claims again, now with a `500`, then sets the following non-overridable claims: `iss` (the service hostname as an HTTPS URL), `iat` (5 minutes in the past to handle clock skew), `exp` (TTL + 5 minutes of grace), and a random `jti`. Signs with EdDSA using the primary key and embeds `kid` in the JWT header. Returns `503` if no primary key is configured. Lives on `:666` because compromise allows minting tokens with arbitrary claims, defeating every `requiredClaims` gate downstream.
@@ -14,6 +16,6 @@ Expose three endpoints:
 
 Expose a public `AddClaimsTransformer(ClaimsTransformer)` method on the `Service` struct that allows callers to register claim mutation hooks before the service starts. Return an error if called after startup.
 
-Config properties: `AuthTokenTTL` (duration, default `720h`, minimum `1m`), `PrivateKey` (secret, callback), `AltPrivateKey` (secret, callback), `JWKSMaxAge` (duration, default `15m`, range `[1m,24h]`, how long verifiers may trust a published key).
+Config properties: `AuthTokenTTL` (duration, default `720h`, minimum `1m`), `PrivateKey` (secret, callback), `AltPrivateKey` (secret, callback), `CompromisedPrivateKey` (secret), `JWKSMaxAge` (duration, default `15m`, range `[1m,24h]`, how long verifiers may trust a published key).
 
 Use a `sync.RWMutex` to protect the two key entry fields against concurrent reads during `Mint`/`JWKS` and writes during key reload.
