@@ -155,7 +155,9 @@ When a microservice needs typed access to many claims, define a struct of your o
 
 ## Actor Impersonation
 
-To call a downstream microservice with modified claims, mint a new access token with the adjusted claims and attach it via `pub.Token`. Parse into a `map[string]any` so the full claim set carries through the mint - dropping claims would strip the actor's identity:
+To call a downstream microservice with modified claims, mint a new access token with the adjusted claims and attach it via `pub.Token`.
+
+The claims transformers run at that mint too, after the claims were adjusted. A transformer that sets `roles` from the user's record therefore undoes a change that the microservice made to `roles`. The application writes both, so it is up to the application to have its transformers leave alone what impersonation sets. The recommended way is to elevate with a claim that no transformer manages, such as `alt_roles` beside `roles`. Parse into a `map[string]any` so the full claim set carries through the mint - dropping claims would strip the actor's identity:
 
 ```go
 func (svc *Service) ElevatedAction(ctx context.Context) error {
@@ -164,8 +166,7 @@ func (svc *Service) ElevatedAction(ctx context.Context) error {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	roles, _ := claims["roles"].([]any)
-	claims["roles"] = append(roles, "admin")
+	claims["alt_roles"] = []string{"admin"}
 	elevatedToken, err := accesstokenapi.NewClient(svc).Mint(ctx, claims)
 	if err != nil {
 		return errors.Trace(err)
@@ -176,3 +177,12 @@ func (svc *Service) ElevatedAction(ctx context.Context) error {
 	return errors.Trace(err)
 }
 ```
+
+An endpoint that also admits the elevated actor says so in its `requiredClaims`, e.g. `roles.admin || alt_roles.admin`.
+
+Since no transformer manages the claim, nothing removes it either. It stays with a workflow that the elevated actor starts, through all of its steps. It is also taken from a bearer token, so an authenticator must not copy a claim of that name from an outside identity provider.
+
+Two other ways need the cooperation of the transformer:
+
+- Add a role of its own to the same claim, such as `impersonated_admin` in `roles`, which the transformer keeps when it sets the others.
+- Name the claims that the transformer must leave as they are in another one, such as `"impersonated": ["roles"]`.
