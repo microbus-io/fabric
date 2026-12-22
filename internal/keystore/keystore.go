@@ -41,7 +41,8 @@ const (
 	MaxMaxAge = 24 * time.Hour
 	// MaxTokenLifetime is the longest that a token of an issuer with a key per replica can live.
 	MaxTokenLifetime = 15 * time.Minute
-	// MinFetchInterval is the least time between the starts of two fetches of an issuer's keys, whatever their outcome.
+	// MinFetchInterval is the least time from the end of a fetch of an issuer's keys that failed, or that did not return
+	// the key it named, to the start of the next.
 	MinFetchInterval = time.Second
 	// DefaultFetchTimeout bounds a fetch unless the [FetchTimeout] option says otherwise.
 	DefaultFetchTimeout = 2 * time.Second
@@ -51,11 +52,12 @@ const (
 var ErrUnknownKey = errors.New("unknown key ID")
 
 // Fetcher fetches the current public keys of an issuer by key ID, and the number of seconds they may be trusted.
-// A complete result holds every key of the issuer, so the cached keys it omits are dropped. Any other is of an issuer
-// whose replicas each have a key of their own, which is trusted for [MaxTokenLifetime] past its max age.
+// The kid is the ID of the key whose lookup started the fetch. The issuer may have to look for it among its replicas.
+// The keys are ephemeral if each replica of the issuer signs with a key of its own that goes when it shuts down. Such a key
+// is trusted for [MaxTokenLifetime] past its max age.
 // It must return once ctx is done, since the issuer's next fetch waits for it.
-type Fetcher func(ctx context.Context, issuer string) (
-	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
+type Fetcher func(ctx context.Context, issuer string, kid string) (
+	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error,
 )
 
 // Launcher runs f on a goroutine whose lifetime the caller tracks, such as the Go method of a connector.
@@ -88,8 +90,7 @@ type cachedKey struct {
 // issuerState is what the store knows of one issuer.
 type issuerState struct {
 	keys      map[string]cachedKey
-	fetched   bool // Whether a fetch was started, at lastStart
-	lastStart time.Time
+	nextFetch time.Time // The earliest that the next fetch may start
 	lastErr   error
 	inFlight  chan struct{}
 }
@@ -98,9 +99,9 @@ type issuerState struct {
 Store caches the public keys of token issuers.
 
 Each key is trusted until the max age after the request of the latest fetch that returned it, and for
-[MaxTokenLifetime] more if the fetch was not complete. A lookup of a valid key returns at once, and starts a fetch if
-the key is past its refresh point. A lookup with no valid key waits for a fetch, no longer than its context allows.
-At most one fetch per issuer is in flight, and at most one starts per [MinFetchInterval].
+[MaxTokenLifetime] more if it is ephemeral. A lookup of a valid key returns at once, and starts a fetch if the key is
+past its refresh point. A lookup with no valid key waits for a fetch, no longer than its context allows. At most one
+fetch per issuer is in flight, and none starts within [MinFetchInterval] of one that failed or did not find its key.
 */
 type Store struct {
 	fetch        Fetcher
@@ -135,27 +136,32 @@ It returns [ErrUnknownKey] if the latest fetch succeeded but no valid key has th
 if it failed, or the error of ctx if it ends first: a 408 marked time_budget for a deadline that passed.
 */
 func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519.PublicKey, err error) {
-	s.mu.Lock()
-	state := s.issuerLocked(issuer)
-	now := s.now()
-	if cached, ok := state.keys[kid]; ok && now.Before(cached.expires) {
+	for {
+		s.mu.Lock()
+		state := s.issuerLocked(issuer)
+		now := s.now()
+		cached, ok := state.keys[kid]
+		valid := ok && now.Before(cached.expires)
 		var start func()
-		if !now.Before(cached.refreshAt) {
-			start = s.claimFetchLocked(ctx, issuer, state, now)
+		if !valid || !now.Before(cached.refreshAt) {
+			start = s.claimFetchLocked(ctx, issuer, kid, state, now)
 		}
+		done, lastErr := state.inFlight, state.lastErr
 		s.mu.Unlock()
 		if start != nil {
 			start()
 		}
-		return cached.key, nil
-	}
-	start := s.claimFetchLocked(ctx, issuer, state, now)
-	done := state.inFlight
-	s.mu.Unlock()
-	if start != nil {
-		start()
-	}
-	if done != nil {
+		if valid {
+			return cached.key, nil
+		}
+		if done == nil {
+			if lastErr != nil {
+				return nil, errors.Trace(lastErr)
+			}
+			return nil, errors.Trace(ErrUnknownKey)
+		}
+
+		// If the fetch was for another key and misses this one, the next round fetches this one
 		select {
 		case <-done:
 		case <-ctx.Done():
@@ -168,16 +174,6 @@ func (s *Store) Key(ctx context.Context, issuer string, kid string) (key ed25519
 			return nil, errors.Trace(ctx.Err())
 		}
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cached, ok := state.keys[kid]; ok && s.now().Before(cached.expires) {
-		return cached.key, nil
-	}
-	if state.lastErr != nil {
-		return nil, errors.Trace(state.lastErr)
-	}
-	return nil, errors.Trace(ErrUnknownKey)
 }
 
 // issuerLocked returns the state of the issuer, creating it if needed.
@@ -192,52 +188,51 @@ func (s *Store) issuerLocked(issuer string) *issuerState {
 	return state
 }
 
-// claimFetchLocked claims the issuer's next fetch, unless one is in flight or one started within [MinFetchInterval].
+// claimFetchLocked claims the issuer's next fetch, for the key with the given ID, unless one is in flight or it is too
+// soon after the last one.
 // It returns a function that launches the claimed fetch once the lock is released, or nil if it claimed none.
-func (s *Store) claimFetchLocked(ctx context.Context, issuer string, state *issuerState, now time.Time) (start func()) {
-	if state.inFlight != nil {
+func (s *Store) claimFetchLocked(
+	ctx context.Context, issuer string, kid string, state *issuerState, now time.Time,
+) (start func()) {
+	if state.inFlight != nil || now.Before(state.nextFetch) {
 		return nil
 	}
-	if state.fetched && now.Sub(state.lastStart) < MinFetchInterval {
-		return nil
-	}
-	state.fetched = true
-	state.lastStart = now
 	done := make(chan struct{})
 	state.inFlight = done
 	fetchCtx := context.WithoutCancel(frame.ContextWithFrameOf(ctx, http.Header{}))
 	return func() {
 		err := s.launch(fetchCtx, func(ctx context.Context) error {
-			return s.runFetch(ctx, issuer, state, done, now)
+			return s.runFetch(ctx, issuer, kid, state, done, now)
 		})
 		if err != nil {
-			s.completeFetch(state, done, now, nil, 0, false, errors.Trace(err))
+			s.completeFetch(state, done, now, kid, nil, 0, false, errors.Trace(err))
 		}
 	}
 }
 
 // runFetch fetches the issuer's keys and stores the outcome, also when the fetcher panics.
 func (s *Store) runFetch(
-	ctx context.Context, issuer string, state *issuerState, done chan struct{}, sent time.Time,
+	ctx context.Context, issuer string, kid string, state *issuerState, done chan struct{}, sent time.Time,
 ) (err error) {
 	completed := false
 	defer func() {
 		if !completed {
 			err = errors.New("fetching the keys of '%s' panicked: %v", issuer, recover())
-			s.completeFetch(state, done, sent, nil, 0, false, err)
+			s.completeFetch(state, done, sent, kid, nil, 0, false, err)
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, s.fetchTimeout())
 	defer cancel()
-	keys, maxAgeSeconds, complete, err := s.fetch(ctx, issuer)
+	keys, maxAgeSeconds, ephemeral, err := s.fetch(ctx, issuer, kid)
 	completed = true
-	s.completeFetch(state, done, sent, keys, maxAgeSeconds, complete, errors.Trace(err))
+	s.completeFetch(state, done, sent, kid, keys, maxAgeSeconds, ephemeral, errors.Trace(err))
 	return nil
 }
 
-// completeFetch stores the outcome of a fetch that was sent at the given time, and releases its waiters.
-func (s *Store) completeFetch(state *issuerState, done chan struct{}, sent time.Time,
-	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error) {
+// completeFetch stores the outcome of a fetch for the key with the given ID that was sent at the given time, and
+// releases its waiters.
+func (s *Store) completeFetch(state *issuerState, done chan struct{}, sent time.Time, kid string,
+	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -245,13 +240,7 @@ func (s *Store) completeFetch(state *issuerState, done chan struct{}, sent time.
 		maxAge := maxAgeOf(maxAgeSeconds)
 		refreshAt := sent.Add(maxAge/2 + rand.N(maxAge/4))
 		expires := sent.Add(maxAge)
-		if complete {
-			for kid := range state.keys {
-				if _, ok := keys[kid]; !ok {
-					delete(state.keys, kid)
-				}
-			}
-		} else {
+		if ephemeral {
 			expires = expires.Add(MaxTokenLifetime) // For the tokens of a replica that shut down since
 		}
 		for kid, key := range keys {
@@ -267,6 +256,9 @@ func (s *Store) completeFetch(state *issuerState, done chan struct{}, sent time.
 		if !now.Before(cached.expires) {
 			delete(state.keys, kid)
 		}
+	}
+	if _, found := keys[kid]; err != nil || !found {
+		state.nextFetch = now.Add(MinFetchInterval)
 	}
 	state.lastErr = err
 	state.inFlight = nil

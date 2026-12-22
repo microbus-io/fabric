@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`
@@ -56,8 +56,8 @@ var PrivateKey = define.Config{ // MARKER: PrivateKey
 
 /*
 AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
-then remove it once the tokens of the old key expire, each step on every replica before the next.
+JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
+together, then remove the old key once its tokens expire.
 */
 var AltPrivateKey = define.Config{ // MARKER: AltPrivateKey
 	Name:     "AltPrivateKey",
@@ -96,8 +96,10 @@ type MintOut struct { // MARKER: Mint
 
 /*
 JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-sent the request, and must not trust it longer unless a later response renews it.
+A replica returns its own keys and those that it last collected from the others, which differ only while a change of
+the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
+the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
+must not trust it longer unless a later response renews it.
 */
 var JWKS = define.Function{ // MARKER: JWKS
 	Name: "JWKS",
@@ -107,10 +109,36 @@ var JWKS = define.Function{ // MARKER: JWKS
 
 // JWKSIn are the input arguments of JWKS.
 type JWKSIn struct { // MARKER: JWKS
+	KID string `json:"kid,omitzero" jsonschema_description:"KID is the ID of the key that the caller needs, if any"`
 }
 
 // JWKSOut are the output arguments of JWKS.
 type JWKSOut struct { // MARKER: JWKS
 	Keys          []JWK `json:"keys"`
 	MaxAgeSeconds int   `json:"maxAgeSeconds,omitzero"`
+}
+
+// LocalKeys returns the public keys of this replica alone, in JWKS format.
+var LocalKeys = define.Function{ // MARKER: LocalKeys
+	Name: "LocalKeys",
+	Host: Hostname, Method: "ANY", Route: ":888/local-keys",
+	LoadBalancing: define.None,
+	In:            LocalKeysIn{}, Out: LocalKeysOut{},
+}
+
+// LocalKeysIn are the input arguments of LocalKeys.
+type LocalKeysIn struct { // MARKER: LocalKeys
+}
+
+// LocalKeysOut are the output arguments of LocalKeys.
+type LocalKeysOut struct { // MARKER: LocalKeys
+	Keys []JWK `json:"keys,omitzero"`
+}
+
+/*
+SyncKeys collects the public keys of the other replicas, for JWKS to return along with the replica's own.
+*/
+var SyncKeys = define.Ticker{ // MARKER: SyncKeys
+	Name:     "SyncKeys",
+	Interval: "1m",
 }

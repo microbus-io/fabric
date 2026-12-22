@@ -639,25 +639,28 @@ whatever port the ingress listens on.
 
 ### Bearer keys come from the key store
 
-`exchangeToken` resolves an external bearer token's `kid` to a public key through `bearerKeys`, an
-`internal/keystore` store, which caches the keys of `bearer.token.core` until their max age and fetches them one at a
-time, at most once a second, under the rules in `internal/keystore/CLAUDE.md`. The ingress is the internet-facing verifier,
-so the one-a-second limit is what keeps tokens with made-up kids from turning into a bus call each.
+`exchangeToken` resolves an external bearer token's `kid` to a public key through `bearerKeys`, an `internal/keystore`
+store, which caches the keys of `bearer.token.core` until their max age and fetches them one at a time, with a pause of
+a second after a fetch that did not find its key, under the rules in `internal/keystore/CLAUDE.md`. The ingress is the
+internet-facing verifier, so the pause is what keeps tokens with made-up kids from turning into a bus call each.
 
-A `bearer.token.core` response is the complete key set of the replica that answers, so the fetcher reports it as
-complete and the store drops a key the moment a fetch omits it. Bearer keys are rotated by hand, in steps that the
-bearer token service's notes give, and the last drops the outgoing key. Bearer tokens live 720 hours by default and keep
-presenting the dropped key's `kid`, so no new `kid` ever prompts a fetch, and it is the store's refresh before each
-key's max age that evicts the dropped key. The ingress's part is to report the response as complete, which
-`TestHTTPIngress_BearerKeyRotationEvictsStaleKey` checks; the eviction by a refresh is tested with the store.
+Any replica of `bearer.token.core` answers for the keys of all. The fetcher names the key of the token at hand, and a
+replica that does not hold it collects it from the others, so that a user whose token was signed by another replica is
+not signed out while a new key rolls out (`TestHTTPIngress_BearerKeyOfAnotherReplica`,
+`TestHTTPIngress_BearerKeyRollout`).
+
+Bearer keys are rotated by hand, in steps that the bearer token service's notes give, and the last withdraws the
+outgoing key. Bearer tokens live 720 hours by default and keep presenting the withdrawn key's `kid`, so what ends their
+use is the max age of the key. The fetcher reports the keys as not ephemeral, so that the store does not trust one any
+longer (`TestHTTPIngress_WithdrawnBearerKeyExpires`).
 
 The lookup's outcome decides the exchange (`TestHTTPIngress_ExchangeTokenOutcomes`). An unknown or withdrawn key, and
 a 404 from the fetch, which means no bearer token service is running, leave the request anonymous, as an invalid
 signature does, so endpoints that require claims reject it and public ones serve it. Any other failure is returned
 with its status, including the 408 of a request whose deadline passes while it waits for the keys, which
 `GatewayErrors` answers with a 504; reporting it as anonymous would hide an outage behind a stream of 401s. The fetch
-timeout is a fixed 2s: the ingress cannot read the connector's round-trip time, and a bearer fetch is a single round
-trip with no multicast behind it.
+timeout is a fixed 2s, since the ingress cannot read the connector's round-trip time. It leaves time for a replica to
+collect the keys of the others.
 
 ### The ingress trusts no proxy, except to attribute the client IP
 

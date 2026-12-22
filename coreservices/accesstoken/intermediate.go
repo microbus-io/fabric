@@ -44,10 +44,11 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Mint(ctx context.Context, claims any) (token string, err error)                     // MARKER: Mint
-	JWKS(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
-	LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error)               // MARKER: LocalKeys
-	RotateKey(ctx context.Context) (err error)                                          // MARKER: RotateKey
+	Mint(ctx context.Context, claims any) (token string, err error)                                 // MARKER: Mint
+	JWKS(ctx context.Context, kid string) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
+	LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error)                           // MARKER: LocalKeys
+	RotateKey(ctx context.Context) (err error)                                                      // MARKER: RotateKey
+	SyncKeys(ctx context.Context) (err error)                                                       // MARKER: SyncKeys
 }
 
 // NewService creates a new instance of the microservice.
@@ -104,21 +105,24 @@ Claims with a number of 2^53 or more are refused with a 400, since a reader of t
 	svc.Subscribe( // MARKER: JWKS
 		accesstokenapi.JWKS.Name, svc.doJWKS,
 		sub.At(accesstokenapi.JWKS.Method, accesstokenapi.JWKS.Route),
-		sub.Description(`JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.`),
+		sub.Description(`JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
+A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
+the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
+responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
+later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
+have shut down, and no longer.`),
 		sub.Function(accesstokenapi.JWKSIn{}, accesstokenapi.JWKSOut{}),
 	)
 	svc.Subscribe( // MARKER: LocalKeys
 		accesstokenapi.LocalKeys.Name, svc.doLocalKeys,
 		sub.At(accesstokenapi.LocalKeys.Method, accesstokenapi.LocalKeys.Route),
-		sub.Description(`LocalKeys returns this replica's current and previous public keys in JWKS format.`),
+		sub.Description(`LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
+others, each with the time that it expires.`),
 		sub.NoQueue(),
 		sub.Function(accesstokenapi.LocalKeysIn{}, accesstokenapi.LocalKeysOut{}),
 	)
 	svc.StartTicker(accesstokenapi.RotateKey.Name, 10*time.Minute, svc.RotateKey) // MARKER: RotateKey
+	svc.StartTicker(accesstokenapi.SyncKeys.Name, time.Minute, svc.SyncKeys)      // MARKER: SyncKeys
 	svc.DefineConfig(                                                             // MARKER: KeyRotationInterval
 		accesstokenapi.KeyRotationInterval.Name,
 		cfg.Description(`KeyRotationInterval is the duration between Ed25519 key rotations.`),
@@ -206,7 +210,7 @@ func (svc *Intermediate) doJWKS(w http.ResponseWriter, r *http.Request) (err err
 	var in accesstokenapi.JWKSIn
 	var out accesstokenapi.JWKSOut
 	err = marshalFunction(w, r, accesstokenapi.JWKS.Route, &in, &out, func(_ any, _ any) error {
-		out.Keys, out.MaxAgeSeconds, err = svc.JWKS(r.Context())
+		out.Keys, out.MaxAgeSeconds, err = svc.JWKS(r.Context(), in.KID)
 		return err // No trace
 	})
 	return err // No trace

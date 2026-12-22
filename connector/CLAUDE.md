@@ -1312,24 +1312,26 @@ passed validation, and from then on it hears every refresh.
 
 ### Actor keys come from the key store
 
-`verifyToken` resolves an actor token's `kid` to a public key through `actorKeys`, an `internal/keystore` store,
-which caches each issuer's keys until their max age and fetches them one at a time, at most once a second, under the
-rules in `internal/keystore/CLAUDE.md`. Only an EdDSA token with a `kid` from a pinned issuer reaches the store: the
-parser rejects other algorithms before the key callback runs, and the callback rejects a missing `kid` and an unpinned
-issuer before the lookup. Since a present actor token is verified even under empty `requiredClaims` (see "Actor tokens
-are verified whenever present"), any mesh peer can present a token with a made-up kid, and the store's one-a-second
-limit is what keeps that from turning into a bus call per request.
+`verifyToken` resolves an actor token's `kid` to a public key through `actorKeys`, an `internal/keystore` store, which
+caches each issuer's keys until their max age and fetches them one at a time, with a pause of a second after a fetch
+that did not find its key, under the rules in `internal/keystore/CLAUDE.md`. Only an EdDSA token with a `kid` from a
+pinned issuer reaches the store: the parser rejects other algorithms before the key callback runs, and the callback
+rejects a missing `kid` and an unpinned issuer before the lookup. Since a present actor token is verified even under
+empty `requiredClaims` (see "Actor tokens are verified whenever present"), any mesh peer can present a token with a
+made-up kid, and the store's pause is what keeps that from turning into a bus call per request.
 
-The connector's fetcher is a raw `GET :888/jwks`, since the connector cannot import the token services' api packages. It
-reports a `bearer.token.core` response as complete, so a key the operator withdrew is dropped at the next fetch, and an
-`access.token.core` response as incomplete, since its multicast can miss a replica. Its timeout is four network round
-trips, and at least a second: an access-token fetch is four hops plus the ack window of the issuer's own multicast, and
-the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup failure of any kind
-is a 401, with the fetch's error wrapped when there is one, except when the request's own context ends while it waits
-for the key: that is the request's error, not the token's, and it is returned as it is, so that a shutdown that cancels
-the request answers `severed`, and a budget that runs out a `408` (`TestConnector_ActorKeyWaitSeveredByShutdown`).
+The connector's fetcher is a raw `GET :888/jwks?kid=...`, since the connector cannot import the token services' api
+packages. It names the key that is needed, which the replica that answers may have to collect from another. It reports
+the keys of `access.token.core` as ephemeral, so that the store trusts one for the last tokens of a replica that shut
+down, and those of `bearer.token.core` as not (`TestConnector_WithdrawnActorKeyExpires`). Its timeout is four network
+round trips, and at least a second: a fetch for which the issuer collects keys is four hops plus the ack window of its
+multicast, and the floor keeps the 10ms short-circuit round trip from failing healthy fetches under load. A lookup
+failure of any kind is a 401, with the fetch's error wrapped when there is one, except when the request's own context
+ends while it waits for the key: that is the request's error, not the token's, and it is returned as it is, so that a
+shutdown that cancels the request answers `severed`, and a budget that runs out a `408`
+(`TestConnector_ActorKeyWaitSeveredByShutdown`).
 
 The 401 is the caller's answer, and the request's log and trace follow its status: a warning, no forced trace. A failed
 fetch is the operator's concern, so `fetchActorKeys` logs it as an error and forces the trace of the request that
-started it. Reporting it there rather than per request also bounds it: the store starts at most one fetch a second per
-issuer, while every request that waits on a failed fetch fails with it.
+started it. Reporting it there rather than per request also bounds it: the store pauses for a second after a failed
+fetch, while every request that waits on it fails with it.

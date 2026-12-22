@@ -44,10 +44,12 @@ const (
 type ToDo interface {
 	OnStartup(ctx context.Context) (err error)
 	OnShutdown(ctx context.Context) (err error)
-	Mint(ctx context.Context, claims any) (token string, err error)                     // MARKER: Mint
-	JWKS(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
-	OnChangedPrivateKey(ctx context.Context) (err error)                                // MARKER: PrivateKey
-	OnChangedAltPrivateKey(ctx context.Context) (err error)                             // MARKER: AltPrivateKey
+	Mint(ctx context.Context, claims any) (token string, err error)                                 // MARKER: Mint
+	JWKS(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
+	LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error)                           // MARKER: LocalKeys
+	SyncKeys(ctx context.Context) (err error)                                                       // MARKER: SyncKeys
+	OnChangedPrivateKey(ctx context.Context) (err error)                                            // MARKER: PrivateKey
+	OnChangedAltPrivateKey(ctx context.Context) (err error)                                         // MARKER: AltPrivateKey
 }
 
 // NewService creates a new instance of the microservice.
@@ -88,8 +90,9 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
 		// Fail startup on a malformed validation directive in an endpoint input type
 		return dv8.Compile(
-			bearertokenapi.MintIn{}, // MARKER: Mint
-			bearertokenapi.JWKSIn{}, // MARKER: JWKS
+			bearertokenapi.MintIn{},      // MARKER: Mint
+			bearertokenapi.JWKSIn{},      // MARKER: JWKS
+			bearertokenapi.LocalKeysIn{}, // MARKER: LocalKeys
 		)
 	})
 
@@ -104,11 +107,21 @@ Claims with a number of 2^53 or more are refused with a 400, since a reader of t
 		bearertokenapi.JWKS.Name, svc.doJWKS,
 		sub.At(bearertokenapi.JWKS.Method, bearertokenapi.JWKS.Route),
 		sub.Description(`JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-sent the request, and must not trust it longer unless a later response renews it.`),
+A replica returns its own keys and those that it last collected from the others, which differ only while a change of
+the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
+the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
+must not trust it longer unless a later response renews it.`),
 		sub.Function(bearertokenapi.JWKSIn{}, bearertokenapi.JWKSOut{}),
 	)
-	svc.DefineConfig( // MARKER: AuthTokenTTL
+	svc.Subscribe( // MARKER: LocalKeys
+		bearertokenapi.LocalKeys.Name, svc.doLocalKeys,
+		sub.At(bearertokenapi.LocalKeys.Method, bearertokenapi.LocalKeys.Route),
+		sub.Description(`LocalKeys returns the public keys of this replica alone, in JWKS format.`),
+		sub.NoQueue(),
+		sub.Function(bearertokenapi.LocalKeysIn{}, bearertokenapi.LocalKeysOut{}),
+	)
+	svc.StartTicker(bearertokenapi.SyncKeys.Name, time.Minute, svc.SyncKeys) // MARKER: SyncKeys
+	svc.DefineConfig(                                                        // MARKER: AuthTokenTTL
 		bearertokenapi.AuthTokenTTL.Name,
 		cfg.Description(`AuthTokenTTL sets the TTL of the JWT.`),
 		cfg.DefaultValue(bearertokenapi.AuthTokenTTL.Default),
@@ -127,8 +140,8 @@ sent the request, and must not trust it longer unless a later response renews it
 	svc.DefineConfig( // MARKER: AltPrivateKey
 		bearertokenapi.AltPrivateKey.Name,
 		cfg.Description(`AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
-then remove it once the tokens of the old key expire, each step on every replica before the next.`),
+JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
+together, then remove the old key once its tokens expire.`),
 		cfg.Secret(),
 		cfg.OnChanged(svc.OnChangedAltPrivateKey),
 		cfg.Validator(func(ctx context.Context, _value string) error {
@@ -211,7 +224,18 @@ func (svc *Intermediate) doJWKS(w http.ResponseWriter, r *http.Request) (err err
 	var in bearertokenapi.JWKSIn
 	var out bearertokenapi.JWKSOut
 	err = marshalFunction(w, r, bearertokenapi.JWKS.Route, &in, &out, func(_ any, _ any) error {
-		out.Keys, out.MaxAgeSeconds, err = svc.JWKS(r.Context())
+		out.Keys, out.MaxAgeSeconds, err = svc.JWKS(r.Context(), in.KID)
+		return err // No trace
+	})
+	return err // No trace
+}
+
+// doLocalKeys handles marshaling for LocalKeys.
+func (svc *Intermediate) doLocalKeys(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: LocalKeys
+	var in bearertokenapi.LocalKeysIn
+	var out bearertokenapi.LocalKeysOut
+	err = marshalFunction(w, r, bearertokenapi.LocalKeys.Route, &in, &out, func(_ any, _ any) error {
+		out.Keys, err = svc.LocalKeys(r.Context())
 		return err // No trace
 	})
 	return err // No trace
@@ -245,8 +269,8 @@ func (svc *Intermediate) SetPrivateKey(value bearertokenapi.PrivateKeyStr) (err 
 
 /*
 AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
-then remove it once the tokens of the old key expire, each step on every replica before the next.
+JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
+together, then remove the old key once its tokens expire.
 */
 func (svc *Intermediate) AltPrivateKey() (value bearertokenapi.PrivateKeyStr) { // MARKER: AltPrivateKey
 	return bearertokenapi.PrivateKeyStr(svc.Config(bearertokenapi.AltPrivateKey.Name))

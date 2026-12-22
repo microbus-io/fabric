@@ -442,7 +442,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			keys, _, err := client.JWKS(ctx)
+			keys, _, err := client.JWKS(ctx, "")
 			assert.NoError(err)
 		})
 	*/
@@ -450,7 +450,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 	t.Run("returns_primary_key", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		keys, _, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			assert.Len(keys, 1)
 			assert.Expect(keys[0].KTY, "OKP")
@@ -470,7 +470,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		assert.NoError(err)
 		defer svc.SetAltPrivateKey("")
 
-		keys, _, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			assert.Len(keys, 2)
 			assert.NotEqual(keys[0].KID, keys[1].KID)
@@ -485,7 +485,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		assert.NoError(err)
 
 		// Get JWKS
-		jwks, _, err := client.JWKS(ctx)
+		jwks, _, err := client.JWKS(ctx, "")
 		assert.NoError(err)
 
 		// Parse unverified to get kid
@@ -517,7 +517,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 	t.Run("max_age", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		_, maxAgeSeconds, err := client.JWKS(ctx)
+		_, maxAgeSeconds, err := client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			assert.Equal(int((15 * time.Minute).Seconds()), maxAgeSeconds)
 		}
@@ -525,7 +525,7 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 		err = svc.SetJWKSMaxAge(5 * time.Minute)
 		assert.NoError(err)
 		defer svc.ResetConfig("JWKSMaxAge")
-		_, maxAgeSeconds, err = client.JWKS(ctx)
+		_, maxAgeSeconds, err = client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			assert.Equal(int((5 * time.Minute).Seconds()), maxAgeSeconds)
 		}
@@ -557,6 +557,111 @@ func TestBearerToken_JWKS(t *testing.T) { // MARKER: JWKS
 			assert.Len(keys, 0)
 		}
 	})
+}
+
+// kidsOf returns the IDs of the keys that the replica returns when asked for the given one.
+func kidsOf(t *testing.T, replica *Service, kid string) map[string]bool {
+	keys, maxAgeSeconds, err := replica.JWKS(t.Context(), kid)
+	testarossa.For(t).NoError(err)
+	testarossa.For(t).NotZero(maxAgeSeconds)
+	kids := map[string]bool{}
+	for _, key := range keys {
+		testarossa.For(t).False(kids[key.KID], "key is returned twice")
+		kids[key.KID] = true
+	}
+	return kids
+}
+
+func TestBearerToken_KeyRollout(t *testing.T) { // MARKER: JWKS
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	// A replica on the outgoing key, and one that starts with the incoming key
+	outgoingPEM, incomingPEM := generateTestPEM(), generateTestPEM()
+	before, after := NewService(), NewService()
+	before.Init(func(svc *Service) (err error) {
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(outgoingPEM))
+	})
+	after.Init(func(svc *Service) (err error) {
+		err = svc.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(outgoingPEM))
+		if err != nil {
+			return err
+		}
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(incomingPEM))
+	})
+
+	// Run the testing app
+	app := application.New()
+	app.Add(before)
+	app.Add(after)
+	app.RunInTest(t)
+	outgoing, incoming := before.primary.kid, after.primary.kid
+	both := map[string]bool{outgoing: true, incoming: true}
+
+	// The outgoing replica collects the incoming key only when it is asked for it
+	assert.Equal(map[string]bool{outgoing: true}, kidsOf(t, before, ""))
+	assert.Equal(map[string]bool{outgoing: true}, kidsOf(t, before, outgoing))
+	assert.Equal(both, kidsOf(t, before, incoming))
+	assert.Equal(both, kidsOf(t, before, ""))
+	assert.Equal(both, kidsOf(t, after, ""))
+
+	// The outgoing replica applies the change too
+	err := before.SetAltPrivateKey(bearertokenapi.PrivateKeyStr(outgoingPEM))
+	assert.NoError(err)
+	err = before.SetPrivateKey(bearertokenapi.PrivateKeyStr(incomingPEM))
+	assert.NoError(err)
+	assert.Equal(both, kidsOf(t, before, ""))
+
+	// Once every replica drops the outgoing key, it is published only for as long as one remembers it of the others
+	err = after.SetAltPrivateKey("")
+	assert.NoError(err)
+	err = after.SyncKeys(ctx)
+	assert.NoError(err)
+	assert.Equal(both, kidsOf(t, after, ""))
+	err = before.SetAltPrivateKey("")
+	assert.NoError(err)
+	err = after.SyncKeys(ctx)
+	assert.NoError(err)
+	assert.Equal(both, kidsOf(t, after, ""))
+	after.peerKeys.SetMaxAge(10 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+	assert.Equal(map[string]bool{incoming: true}, kidsOf(t, after, ""))
+	after.peerKeys.SetMaxAge(peerKeyRetention)
+	assert.Equal(map[string]bool{incoming: true}, kidsOf(t, after, outgoing))
+	assert.Equal(1, after.peerKeys.Len())
+}
+
+func TestBearerToken_KeysCollectedAtStartup(t *testing.T) {
+	t.Parallel()
+
+	// Run the testing app, with a replica that starts after another
+	first, second := NewService(), NewService()
+	app := application.New()
+	app.Add(first)
+	app.Add(second)
+	app.RunInTest(t)
+
+	assert := testarossa.For(t)
+	assert.Equal(map[string]bool{first.primary.kid: true, second.primary.kid: true}, kidsOf(t, second, ""))
+}
+
+func TestBearerToken_WithdrawnKeyOfOnlyReplica(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// The replica does not remember its own key as one of another
+	err := svc.SyncKeys(ctx)
+	assert.NoError(err)
+	err = svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(generateTestPEM()))
+	assert.NoError(err)
+	assert.Equal(map[string]bool{svc.primary.kid: true}, kidsOf(t, svc, ""))
 }
 
 func TestBearerToken_AddClaimsTransformer(t *testing.T) {
@@ -623,7 +728,7 @@ func TestBearerToken_KeysAtStartup(t *testing.T) {
 		app.Add(svc)
 		app.RunInTest(t)
 
-		keys, _, err := svc.JWKS(ctx)
+		keys, _, err := svc.JWKS(ctx, "")
 		assert.NoError(err)
 		assert.Len(keys, 2)
 	})
@@ -825,5 +930,105 @@ func TestBearerToken_ClaimsTransformerOutcomes(t *testing.T) {
 			return nil
 		})
 		assert.Error(err)
+	})
+}
+
+func TestBearerToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := bearertokenapi.NewClient(tester)
+	_ = client
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			keys, err := client.LocalKeys(ctx)
+			assert.Expect(
+				keys, expectedKeys,
+				err, nil,
+			)
+		})
+	*/
+
+	t.Run("leaves_out_keys_of_others", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		svc.peerKeys.Store("other", bearertokenapi.JWK{KID: "other"})
+		keys, err := client.LocalKeys(ctx)
+		if assert.NoError(err) && assert.Len(keys, 1) {
+			assert.Equal(svc.primary.kid, keys[0].KID)
+		}
+	})
+}
+
+func TestBearerToken_SyncKeys(t *testing.T) { // MARKER: SyncKeys
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := svc.SyncKeys(ctx)
+			assert.NoError(err)
+		})
+	*/
+
+	t.Run("runs_often_enough", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		interval, err := time.ParseDuration(bearertokenapi.SyncKeys.Interval)
+		assert.NoError(err)
+		// Collections that miss a replica do not withdraw its key
+		assert.True(peerKeyRetention >= 8*interval)
+		assert.Equal(peerKeyRetention, svc.peerKeys.MaxAge())
+	})
+
+	t.Run("collects_keys_of_others_only", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		other := NewService()
+		app.Add(other)
+		err := app.Startup(ctx)
+		assert.NoError(err)
+
+		err = svc.SyncKeys(ctx)
+		assert.NoError(err)
+		assert.Equal(1, svc.peerKeys.Len())
+		assert.True(svc.peerKeys.Exists(other.primary.kid))
+		assert.Equal(map[string]bool{svc.primary.kid: true, other.primary.kid: true}, kidsOf(t, svc, ""))
 	})
 }

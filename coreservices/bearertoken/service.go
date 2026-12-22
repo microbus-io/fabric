@@ -22,14 +22,18 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"math"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/lru"
 
 	"github.com/microbus-io/fabric/coreservices/bearertoken/bearertokenapi"
 )
@@ -41,9 +45,14 @@ var (
 	_ bearertokenapi.Client
 )
 
-// keyActivationDelay is how long a primary key that changed at runtime is published in JWKS before it signs any token,
-// if there is an alternate key, which signs in its place.
-const keyActivationDelay = 10 * time.Second
+const (
+	// keyActivationDelay is how long a primary key that changed at runtime is published in JWKS before it signs any
+	// token, if there is an alternate key, which signs in its place.
+	keyActivationDelay = 10 * time.Second
+	// peerKeyRetention is how long a key of another replica is published after it was last collected, so that collections
+	// that miss the replica do not withdraw its key. It is the same as that of the access token service.
+	peerKeyRetention = 30 * time.Minute
+)
 
 // keyEntry holds a parsed Ed25519 key pair and its metadata.
 type keyEntry struct {
@@ -68,6 +77,7 @@ type Service struct {
 	primary            *keyEntry
 	alt                *keyEntry
 	primaryRotatedAt   time.Time
+	peerKeys           *lru.Cache[string, bearertokenapi.JWK] // By key ID
 	issClaim           string
 	claimsTransformers []ClaimsTransformer
 }
@@ -107,6 +117,11 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.primary = primary
 	svc.alt = alt
 	svc.mu.Unlock()
+	svc.peerKeys = lru.New[string, bearertokenapi.JWK](math.MaxInt, peerKeyRetention) // Evicts by age only
+	err = svc.SyncKeys(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
 	return nil
 }
 
@@ -154,8 +169,8 @@ func (svc *Service) OnChangedPrivateKey(ctx context.Context) (err error) { // MA
 OnChangedAltPrivateKey is called when the AltPrivateKey config property changes.
 
 AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
-then remove it once the tokens of the old key expire, each step on every replica before the next.
+JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
+together, then remove the old key once its tokens expire.
 */
 func (svc *Service) OnChangedAltPrivateKey(ctx context.Context) (err error) { // MARKER: AltPrivateKey
 	key, err := svc.AltPrivateKey().Key()
@@ -225,29 +240,93 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 
 /*
 JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-sent the request, and must not trust it longer unless a later response renews it.
+A replica returns its own keys and those that it last collected from the others, which differ only while a change of
+the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
+the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
+must not trust it longer unless a later response renews it.
 */
-func (svc *Service) JWKS(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
+func (svc *Service) JWKS(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
+	keys, err = svc.knownKeys(ctx)
+	if err != nil {
+		return nil, 0, errors.Trace(err)
+	}
+	if kid != "" && !containsKey(keys, kid) {
+		err = svc.SyncKeys(ctx)
+		if err != nil {
+			return nil, 0, errors.Trace(err)
+		}
+		keys, err = svc.knownKeys(ctx)
+		if err != nil {
+			return nil, 0, errors.Trace(err)
+		}
+	}
+	return keys, int(svc.JWKSMaxAge() / time.Second), nil
+}
+
+/*
+LocalKeys returns the public keys of this replica alone, in JWKS format.
+*/
+func (svc *Service) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error) { // MARKER: LocalKeys
 	svc.mu.RLock()
 	primary := svc.primary
 	alt := svc.alt
 	svc.mu.RUnlock()
 
-	result := []bearertokenapi.JWK{}
+	keys = []bearertokenapi.JWK{}
 	for _, ke := range []*keyEntry{primary, alt} {
 		if ke == nil {
 			continue
 		}
-		jwk := bearertokenapi.JWK{
+		keys = append(keys, bearertokenapi.JWK{
 			KTY: "OKP",
 			CRV: "Ed25519",
 			X:   base64.RawURLEncoding.EncodeToString(ke.publicKey),
 			KID: ke.kid,
 			Use: "sig",
 			ALG: "EdDSA",
-		}
-		result = append(result, jwk)
+		})
 	}
-	return result, int(svc.JWKSMaxAge() / time.Second), nil
+	return keys, nil
+}
+
+/*
+SyncKeys collects the public keys of the other replicas, for JWKS to return along with the replica's own.
+*/
+func (svc *Service) SyncKeys(ctx context.Context) (err error) { // MARKER: SyncKeys
+	for e := range bearertokenapi.NewMulticastClient(svc).LocalKeys(ctx) {
+		keys, err := e.Get()
+		if err != nil {
+			svc.LogWarn(ctx, "Leaving out the keys of a replica", "error", err)
+			continue
+		}
+		if frame.Of(e.HTTPResponse).FromID() == svc.ID() {
+			continue
+		}
+		for _, key := range keys {
+			svc.peerKeys.Store(key.KID, key)
+		}
+	}
+	return nil
+}
+
+// knownKeys returns the public keys of this replica, and those it knows of the others.
+func (svc *Service) knownKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error) {
+	keys, err = svc.LocalKeys(ctx)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	for kid := range svc.peerKeys.ToMap() {
+		key, ok := svc.peerKeys.Load(kid) // Not if it expired
+		if ok && !containsKey(keys, kid) {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}
+
+// containsKey tells whether one of the keys has the given ID.
+func containsKey(keys []bearertokenapi.JWK, kid string) bool {
+	return slices.ContainsFunc(keys, func(key bearertokenapi.JWK) bool {
+		return key.KID == kid
+	})
 }

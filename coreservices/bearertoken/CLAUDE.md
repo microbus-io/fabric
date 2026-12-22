@@ -11,7 +11,7 @@ Key design decisions:
 - Ed25519 private keys are configured via `PrivateKey` and `AltPrivateKey` configs (PEM or raw base64 format, secret).
   Their type, `PrivateKeyStr`, decodes the key in its `Validate` method, so a key that does
   not decode refuses startup, or the refresh that brings it, before the value is committed
-- The JWKS endpoint exposes corresponding public keys for external verification
+- The JWKS endpoint exposes the corresponding public keys, of every replica, for external verification
 - Token TTL is configurable (default 720h) for long-lived end-user tokens
 - Two keys can be active simultaneously during rotation: current + alternative
 - The `kid` header in issued JWTs identifies which key was used for signing
@@ -28,35 +28,46 @@ controls.
 ### Rotation delays activating the new primary key
 
 When `PrivateKey` changes at runtime, `OnChangedPrivateKey` records the time, and for `keyActivationDelay` (10s) after
-it `Mint` signs with `AltPrivateKey`, if there is one, rather than with the new primary. JWKS publishes the new primary
-at once, so verifiers can fetch it before the first token it signs. This mirrors the access token service's delayed
-activation and is what keeps the verifiers' JWKS fetch limit safe (`internal/keystore`, under "One fetch per issuer, at
-most one a second"). `Mint` reads `AltPrivateKey` when it signs, so the delay does not depend on which of the two
-configs changes first. Without an alternate key the new primary signs at once, as when a compromised key is replaced.
-The delay does not apply at startup, since a replica that starts cannot tell a rotation from a restart.
+it `Mint` signs with `AltPrivateKey`, if there is one, rather than with the new primary. The replica publishes the new
+primary at once, so verifiers that ask it can fetch the key before the first token it signs. `Mint` reads
+`AltPrivateKey` when it signs, so the delay does not depend on which of the two configs changes first. Without an
+alternate key the new primary signs at once, as when a compromised key is replaced. The delay does not apply at startup,
+since a replica that starts cannot tell a rotation from a restart.
 
-The delay coordinates a replica only with itself. Replicas apply a change at different times, through a deployment or a
-refresh, and a verifier asks one replica for the keys and takes its response as the complete key set. So a replica that
-signs with a key that another does not publish yet has its tokens refused wherever a verifier asked the other, which
-signs their users out, until every replica has the key. Rotate in three steps, each complete only once every replica has
-applied it:
+A rotation takes two steps:
 
-1. Set `AltPrivateKey` to the incoming key. Every replica publishes it, and still signs with the outgoing key.
-2. Swap the two: `PrivateKey` to the incoming key, `AltPrivateKey` to the outgoing one. Every replica publishes both
-   throughout.
-3. Remove `AltPrivateKey` once the tokens that the outgoing key signed have expired, `AuthTokenTTL` after step 2.
-   Removing it sooner, as for a compromised key, signs out the users that hold them. So rotate keys no more often than
-   `AuthTokenTTL`, or accept the sign-outs.
+1. Set `PrivateKey` to the incoming key and `AltPrivateKey` to the outgoing one. While the change rolls out, replicas sign
+   with either key, and each publishes both, as the next section describes.
+2. Remove `AltPrivateKey` once the tokens that the outgoing key signed have expired, which is `AuthTokenTTL` and 10 minutes
+   after the last replica applied step 1. That replica signs with the outgoing key for 10 seconds more, and a token lives
+   for 5 minutes past `AuthTokenTTL`, to allow for clock skew. Removing the key sooner, as for a compromised key, signs out
+   the users that hold its tokens. So rotate keys no more often than that, or accept the sign-outs.
 
-Do not have verifiers multicast to every replica for its keys instead: a multicast goes over NATS whenever it is
-connected, so an ingress bundled with the bearer token service could no longer reach it in process.
+### Any replica answers for the keys of all
 
-### JWKS is the replica's complete key set, with a max age
+Replicas apply a change of the keys at different times, through a deployment or a refresh of the configs, while a verifier
+asks one of them for the keys. If that one published only its own, a token that another replica signed with the incoming
+key would be refused, and its user signed out. So each replica holds the public keys of the others too. `SyncKeys` collects
+them at startup and once a minute, with a multicast to `LocalKeys`, and `JWKS` collects them at once when a verifier names
+a key that the replica does not hold. The notes of `accesstoken` give the reasons for this design, and for not having
+`JWKS` multicast at each call or replicas announce their keys.
 
-`JWKS` returns the keys of the replica's own config, primary and alternate, and nothing else, so verifiers treat a
-response as complete and drop at once any key it omits. That is what ends trust in a withdrawn key: bearer tokens live
-for weeks and keep presenting the withdrawn key's `kid`, so no new `kid` prompts verifiers to fetch. Each response
-also carries `maxAgeSeconds`, from the `JWKSMaxAge` config (15m by default), and verifiers refresh each key before
-that much time has passed since they requested it. A withdrawn key therefore stops verifying within the max age of
-the last replica applying the config. Until every replica has applied it, a verifier may fetch from one that has not,
-and trust the key again for another max age.
+A verifier names the key of the token at hand, so a user whose token was signed with a withdrawn key costs a multicast at
+each fetch, as does a made-up key ID. The second that a verifier pauses after such a fetch bounds both.
+
+### A withdrawn key goes by age
+
+A replica drops a key of its own as soon as its config does, and one of another replica 30 minutes (`peerKeyRetention`)
+after it last collected it, so that collections that miss a replica do not withdraw its key. The keys of others are held
+in an `lru.Cache` without a limit on their weight, so only their age removes them.
+
+Nor do verifiers take a response that omits a key for its withdrawal, since the replica that answered may not have
+collected the key yet. They trust a key until its max age, `maxAgeSeconds` in the response, from the `JWKSMaxAge` config
+(15m by default), counted from when they requested it. That is what ends trust in a withdrawn key, as bearer tokens live
+for weeks and keep presenting its `kid`. So a withdrawn key stops verifying within the max age and 30 minutes of the
+last replica applying the config, 45 minutes by default. To withdraw a compromised key sooner, restart the replicas once
+all of them have the new config, since a replica that starts collects only the keys that the others hold in their own
+configs. That leaves the max age.
+
+Do not have a replica pass on the keys of others: a withdrawn key could then outlive the last replica that holds it, by
+going from one to another.

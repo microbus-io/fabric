@@ -29,10 +29,12 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
-	mockMint                   func(ctx context.Context, claims any) (token string, err error)                     // MARKER: Mint
-	mockJWKS                   func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
-	mockOnChangedPrivateKey    func(ctx context.Context) (err error)                                               // MARKER: PrivateKey
-	mockOnChangedAltPrivateKey func(ctx context.Context) (err error)                                               // MARKER: AltPrivateKey
+	mockMint                   func(ctx context.Context, claims any) (token string, err error)                                 // MARKER: Mint
+	mockJWKS                   func(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
+	mockLocalKeys              func(ctx context.Context) (keys []bearertokenapi.JWK, err error)                                // MARKER: LocalKeys
+	mockSyncKeys               func(ctx context.Context) (err error)                                                           // MARKER: SyncKeys
+	mockOnChangedPrivateKey    func(ctx context.Context) (err error)                                                           // MARKER: PrivateKey
+	mockOnChangedAltPrivateKey func(ctx context.Context) (err error)                                                           // MARKER: AltPrivateKey
 }
 
 // NewMock creates a new mockable version of the microservice.
@@ -71,17 +73,45 @@ func (svc *Mock) Mint(ctx context.Context, claims any) (token string, err error)
 }
 
 // MockJWKS sets up a mock handler for JWKS.
-func (svc *Mock) MockJWKS(handler func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error)) *Mock { // MARKER: JWKS
+func (svc *Mock) MockJWKS(handler func(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error)) *Mock { // MARKER: JWKS
 	svc.mockJWKS = handler
 	return svc
 }
 
 // JWKS executes the mock handler.
-func (svc *Mock) JWKS(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
+func (svc *Mock) JWKS(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
 	if svc.mockJWKS != nil {
-		keys, maxAgeSeconds, err = svc.mockJWKS(ctx)
+		keys, maxAgeSeconds, err = svc.mockJWKS(ctx, kid)
 	}
 	return keys, maxAgeSeconds, errors.Trace(err)
+}
+
+// MockLocalKeys sets up a mock handler for LocalKeys.
+func (svc *Mock) MockLocalKeys(handler func(ctx context.Context) (keys []bearertokenapi.JWK, err error)) *Mock { // MARKER: LocalKeys
+	svc.mockLocalKeys = handler
+	return svc
+}
+
+// LocalKeys executes the mock handler.
+func (svc *Mock) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error) { // MARKER: LocalKeys
+	if svc.mockLocalKeys != nil {
+		keys, err = svc.mockLocalKeys(ctx)
+	}
+	return keys, errors.Trace(err)
+}
+
+// MockSyncKeys sets up a mock handler for SyncKeys.
+func (svc *Mock) MockSyncKeys(handler func(ctx context.Context) (err error)) *Mock { // MARKER: SyncKeys
+	svc.mockSyncKeys = handler
+	return svc
+}
+
+// SyncKeys executes the mock handler.
+func (svc *Mock) SyncKeys(ctx context.Context) (err error) { // MARKER: SyncKeys
+	if svc.mockSyncKeys != nil {
+		err = svc.mockSyncKeys(ctx)
+	}
+	return errors.Trace(err)
 }
 
 // MockOnChangedPrivateKey sets up a mock handler for OnChangedPrivateKey.

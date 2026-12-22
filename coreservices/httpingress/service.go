@@ -916,12 +916,12 @@ func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // 
 // bearerKeysFetchTimeout is the timeout of a fetch of the JWKS of bearer.token.core.
 const bearerKeysFetchTimeout = 2 * time.Second
 
-// fetchBearerTokenKeys fetches the JWKS of bearer.token.core at the given host. Its response is the complete
-// key set of the replica that answers.
-func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string) (
-	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
+// fetchBearerTokenKeys fetches the JWKS of bearer.token.core at the given host, naming the key that is needed. The keys
+// come from its configs, so they are not ephemeral.
+func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string, kid string) (
+	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error,
 ) {
-	jwks, maxAgeSeconds, err := bearertokenapi.NewClient(svc).ForHost(host).JWKS(ctx)
+	jwks, maxAgeSeconds, err := bearertokenapi.NewClient(svc).ForHost(host).JWKS(ctx, kid)
 	if err != nil {
 		return nil, 0, false, errors.Trace(err)
 	}
@@ -933,7 +933,7 @@ func (svc *Service) fetchBearerTokenKeys(ctx context.Context, host string) (
 		}
 		keys[jwk.KID] = ed25519.PublicKey(pubBytes)
 	}
-	return keys, maxAgeSeconds, true, nil
+	return keys, maxAgeSeconds, false, nil
 }
 
 // exchangeToken validates the external bearer token and returns a corresponding internal access token.

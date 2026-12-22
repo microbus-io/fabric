@@ -2,28 +2,54 @@
 
 ## Design Rationale
 
-The access token service exists to replace plain JSON claims in the `Microbus-Actor` header with signed JWTs. Each replica generates its own ephemeral Ed25519 key pair in memory - keys are never persisted or shared via distributed cache. This avoids a single point of failure and keeps the threat surface small.
+The access token service signs the claims of the `Microbus-Actor` header, so that a microservice can trust them. Each
+replica generates its own ephemeral Ed25519 key pair in memory. Private keys are never persisted, nor shared with another
+replica, which avoids a single point of failure and keeps the threat surface small.
 
-Key rotation happens on a configurable interval (default 6h, minimum 2h). The ticker fires every 10 minutes and checks elapsed time against the configured interval, allowing dynamic config changes without restart. Each replica keeps at most two keys (current + previous) to allow verification of tokens signed just before rotation.
+Key rotation happens on a configurable interval (default 6h, minimum 2h). The ticker fires every 10 minutes and checks
+elapsed time against the configured interval, allowing dynamic config changes without restart. Each replica keeps at most
+two keys (current + previous) to allow verification of tokens signed just before rotation.
 
-The JWKS endpoint multicasts to `LocalKeys` on all peers to aggregate public keys. The `LocalKeys` endpoint uses `sub.NoQueue()` so every replica responds to the multicast.
+Token expiration is tied to the request's time budget, reinforcing the maximum transaction lifetime set at the HTTP
+ingress.
 
-Token expiration is tied to the request's time budget, reinforcing the maximum transaction lifetime set at the HTTP ingress.
+### Any replica answers for the keys of all
 
-### JWKS returns what it gathered, and how long to trust it
+A verifier asks one replica for the keys, by unicast, so that a replica in its own process can answer without a trip over
+NATS. Each replica therefore holds the public keys of the others beside its own. `SyncKeys` collects them with a multicast
+to `LocalKeys`, at startup and once a minute. Do not have `JWKS` multicast for each call instead: a multicast goes over
+NATS whenever it is connected, also to the replicas of its own process, and every verifier would cost an answer of every
+replica at each refresh.
 
-The multicast ends on its ack timeout, so a replica that acks late is left out, and `JWKS` cannot tell. It therefore
-returns the keys of the replicas that answered and leaves out a replica that errors, rather than failing the whole
-call for one replica. Verifiers treat each key separately, renewing the keys a response returns and letting the
-others expire, so a response that misses a replica costs nothing as long as a later one includes it. `JWKS` fails only
-when no replica returned its keys: no ack at all, or every replica erred. An empty success would tell verifiers the
-issuer has no keys, where the truth is that it could not be reached.
+Between two collections a replica can miss a key that another just created. A verifier names the key that it needs, and a
+replica that does not hold it collects the keys at once, before it responds. Only a new key costs a multicast this way,
+and only at the replicas that did not collect it yet. A key ID that no replica holds, such as a made-up one, costs one at
+each fetch, after which a verifier pauses for a second.
 
-Each response carries `maxAgeSeconds`, from the `JWKSMaxAge` config (15m by default): how long a verifier may trust each
-key after it requested it. The verifiers' rules, in `internal/keystore`, refresh each key before then, and stop trusting
-it 15 minutes after the max age passes without a response that renews it, so that a key outlasts the tokens of a replica
-that shut down. A key leaves the set at the rotation after it was replaced, and a verifier trusts it until it expires as
-above: a response that omits a key may only have missed its replica, so no response drops one.
+Do not keep the keys in a distributed cache in place of `SyncKeys`. It drops values when a replica joins or leaves, which
+is when the key of another replica is needed: with each replica storing its key once, at startup, about half of the keys
+of 3 running replicas were missing after a rolling restart. The keys would have to be stored again on a schedule, and a
+miss would still take a multicast.
+
+A replica collects keys by asking for them. Do not add an endpoint to which a replica announces its keys, at its start or
+its shutdown: it would accept keys to trust, so any caller that reaches it could add a key of its own and forge tokens.
+
+A key is published for 30 minutes (`peerKeyRetention`) after its replica last returned it, which is twice the longest
+that a token can live. The replica may have shut down, and its last tokens live for up to 15 minutes more. The rest
+makes up for the time between two collections, and for those that miss the replica. The keys are held in an `lru.Cache`
+without a limit on their weight, so only their age removes them.
+
+A replica that shut down no longer returns its key, so the others return it in its place: `LocalKeys` returns the keys that
+a replica collected as well as its own. In a rolling restart, that is what carries the keys of the replicas that are gone
+over to those that verifiers can still ask (`TestAccessToken_KeysOfReplicaThatShutDown`). A key that is passed on carries
+the time that its 30 minutes end (`EXP`), and whoever collects it keeps that time. Do not have a replica set a time of its
+own for such a key: the replicas would pass it to each other forever. Only a key without the time, which is one of the
+replica that returned it, gets 30 minutes from now. A replica collects the same key from several others, in any order, and
+keeps the latest time. When every replica stops before another starts, their keys are lost.
+
+A response can still miss a key, so it does not tell verifiers that a key was withdrawn. They renew the keys that a
+response returns and let the others expire. Each response carries `maxAgeSeconds`, from the `JWKSMaxAge` config (15m by
+default): how long a verifier may trust each key after it requested it. The verifiers' rules are in `internal/keystore`.
 
 ### Mint is a trust root
 
@@ -51,9 +77,8 @@ decode the claims with `json.Number` instead: a transformer or a handler that re
 
 ### Newly rotated keys are not used for signing immediately
 
-`generateKey` promotes a new key to `currentKey`, but `Mint` keeps signing with `previousKey` until the current key
-has existed for `keyActivationDelay` (10s). The new key is published in JWKS (via `LocalKeys`) from the moment it is
-generated, so verifiers can fetch it in advance of the first token it signs. This is what makes the JWKS fetch
-limit in the connector and the ingress safe: a verifier always has `keyActivationDelay` to pick up a new `kid`
-before any token carries it, far longer than the one fetch per second those verifiers allow. At startup there is no
-previous key, so the first key signs immediately.
+`generateKey` promotes a new key to `currentKey`, but `Mint` keeps signing with `previousKey` until the current key has
+existed for `keyActivationDelay` (2 minutes). `LocalKeys` returns the new key from the moment it is generated, and the
+delay is longer than the minute between two collections, so every replica normally publishes it before any token carries
+it. A verifier that meets the key then gets it from whichever replica it asks, without a multicast. At startup there is no
+previous key, so the first key signs immediately, and verifiers get it by naming it.

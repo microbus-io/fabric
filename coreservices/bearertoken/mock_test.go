@@ -71,13 +71,40 @@ func TestBearertoken_Mock(t *testing.T) {
 	t.Run("j_w_k_s", func(t *testing.T) { // MARKER: JWKS
 		_sublocal := struct {
 			assert *testarossa.Asserter
+			in     bearertokenapi.JWKSIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
+		_local.mock.MockJWKS(func(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
 			return
 		})
-		_, _, err := _local.mock.JWKS(ctx)
+		_, _, err := _local.mock.JWKS(ctx, _sublocal.in.KID)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("local_keys", func(t *testing.T) { // MARKER: LocalKeys
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockLocalKeys(func(ctx context.Context) (keys []bearertokenapi.JWK, err error) {
+			return
+		})
+		_, err := _local.mock.LocalKeys(ctx)
+		_sublocal.assert.NoError(err)
+	})
+
+	t.Run("sync_keys", func(t *testing.T) { // MARKER: SyncKeys
+		_sublocal := struct {
+			assert *testarossa.Asserter
+		}{}
+		_sublocal.assert = testarossa.For(t)
+
+		_local.mock.MockSyncKeys(func(ctx context.Context) (err error) {
+			return
+		})
+		err := _local.mock.SyncKeys(ctx)
 		_sublocal.assert.NoError(err)
 	})
 

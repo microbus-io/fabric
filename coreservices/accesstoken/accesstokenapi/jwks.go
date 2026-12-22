@@ -24,4 +24,5 @@ type JWK struct {
 	KID string `json:"kid"`          // key ID
 	Use string `json:"use,omitzero"` // "sig"
 	ALG string `json:"alg,omitzero"` // "EdDSA"
+	EXP int64  `json:"exp,omitzero"` // Unix time that the key expires, if it is of another replica than the one that returns it
 }

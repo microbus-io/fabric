@@ -19,7 +19,7 @@ general:
   hostname: bearer.token.core
   description: BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.
   package: github.com/microbus-io/fabric/coreservices/bearertoken
-  modifiedAt: "2026-12-22T04:04:16Z"
+  modifiedAt: "2026-12-22T14:34:32Z"
 
 configs:
   AuthTokenTTL:
@@ -36,8 +36,8 @@ configs:
     signature: AltPrivateKey() (value PrivateKeyStr)
     description: |-
       AltPrivateKey is an alternative Ed25519 private key used during key rotation, in PEM or raw base64 format.
-      JWKS publishes it beside PrivateKey. To rotate keys, set it to the new key, then swap it with PrivateKey,
-      then remove it once the tokens of the old key expire, each step on every replica before the next.
+      JWKS publishes it beside PrivateKey. To rotate keys, set PrivateKey to the new key and this one to the old key
+      together, then remove the old key once its tokens expire.
     secret: true
     callback: true
   JWKSMaxAge:
@@ -55,10 +55,24 @@ functions:
     method: ANY
     route: :666/mint
   JWKS:
-    signature: JWKS() (keys []JWK, maxAgeSeconds int)
+    signature: JWKS(kid string) (keys []JWK, maxAgeSeconds int)
     description: |-
       JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-      The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-      sent the request, and must not trust it longer unless a later response renews it.
+      A replica returns its own keys and those that it last collected from the others, which differ only while a change of
+      the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
+      the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
+      must not trust it longer unless a later response renews it.
     method: ANY
     route: :888/jwks
+  LocalKeys:
+    signature: LocalKeys() (keys []JWK)
+    description: LocalKeys returns the public keys of this replica alone, in JWKS format.
+    method: ANY
+    route: :888/local-keys
+    loadBalancing: none
+
+tickers:
+  SyncKeys:
+    signature: SyncKeys()
+    description: SyncKeys collects the public keys of the other replicas, for JWKS to return along with the replica's own.
+    interval: 1m

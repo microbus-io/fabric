@@ -1279,10 +1279,10 @@ func (c *Connector) jwksFetchTimeout() time.Duration {
 	return max(4*c.networkRoundtrip, time.Second)
 }
 
-// fetchActorKeys fetches the JWKS of an issuer at :888/jwks. A response of bearer.token.core is the replica's complete
-// key set; one of access.token.core can miss a replica.
-func (c *Connector) fetchActorKeys(ctx context.Context, host string) (
-	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
+// fetchActorKeys fetches the JWKS of an issuer at :888/jwks, naming the key that is needed. The keys of
+// access.token.core are ephemeral, and those of bearer.token.core come from its configs.
+func (c *Connector) fetchActorKeys(ctx context.Context, host string, kid string) (
+	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error,
 ) {
 	defer func() {
 		if err != nil {
@@ -1293,7 +1293,7 @@ func (c *Connector) fetchActorKeys(ctx context.Context, host string) (
 	if c.seams.Enabled() && c.seams.IsFault(faultJWKSFetchErr(host)) {
 		return nil, 0, false, errors.New("injected JWKS fetch failure")
 	}
-	resp, err := c.Request(ctx, pub.GET("https://"+host+":888/jwks"))
+	resp, err := c.Request(ctx, pub.GET("https://"+host+":888/jwks"), pub.QueryArg("kid", kid))
 	if err != nil {
 		return nil, 0, false, errors.Trace(err)
 	}
@@ -1321,7 +1321,7 @@ func (c *Connector) fetchActorKeys(ctx context.Context, host string) (
 		}
 		keys[jwk.KID] = ed25519.PublicKey(pubBytes)
 	}
-	return keys, jwksResp.MaxAgeSeconds, host == "bearer.token.core", nil
+	return keys, jwksResp.MaxAgeSeconds, host == "access.token.core", nil
 }
 
 // invalidateKnownRespondersOfSubs evicts the known responders cached for the subjects that this connector's new

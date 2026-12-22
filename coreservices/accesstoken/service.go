@@ -21,7 +21,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +32,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/internal/utils"
+	"github.com/microbus-io/fabric/lru"
 
 	"github.com/microbus-io/fabric/coreservices/accesstoken/accesstokenapi"
 )
@@ -41,8 +44,13 @@ var (
 	_ accesstokenapi.Client
 )
 
-// keyActivationDelay is how long a new key is published in JWKS before it signs any token.
-const keyActivationDelay = 10 * time.Second
+const (
+	// keyActivationDelay is how long a new key is published before it signs any token, for the other replicas to collect it.
+	keyActivationDelay = 2 * time.Minute
+	// peerKeyRetention is how long a key of another replica is published after that replica last returned it. It is twice
+	// the longest that a token can live, to outlast the tokens of a replica that shut down.
+	peerKeyRetention = 30 * time.Minute
+)
 
 // keyPair holds an Ed25519 key pair and its metadata.
 type keyPair struct {
@@ -67,6 +75,7 @@ type Service struct {
 	mu                 sync.RWMutex
 	currentKey         *keyPair
 	previousKey        *keyPair
+	peerKeys           *lru.Cache[string, accesstokenapi.JWK] // By key ID
 	claimsTransformers []ClaimsTransformer
 }
 
@@ -92,6 +101,11 @@ func (svc *Service) AddClaimsTransformer(transformer ClaimsTransformer) error {
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	err = svc.generateKey(ctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	svc.peerKeys = lru.New[string, accesstokenapi.JWK](math.MaxInt, peerKeyRetention) // Evicts by age only
+	err = svc.SyncKeys(ctx)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -210,7 +224,8 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 }
 
 /*
-LocalKeys returns this replica's current and previous public keys in JWKS format.
+LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
+others, each with the time that it expires.
 */
 func (svc *Service) LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error) { // MARKER: LocalKeys
 	svc.mu.RLock()
@@ -218,50 +233,83 @@ func (svc *Service) LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, e
 	previous := svc.previousKey
 	svc.mu.RUnlock()
 
-	var result []accesstokenapi.JWK
 	for _, kp := range []*keyPair{current, previous} {
 		if kp == nil {
 			continue
 		}
-		jwk := accesstokenapi.JWK{
+		keys = append(keys, accesstokenapi.JWK{
 			KTY: "OKP",
 			CRV: "Ed25519",
 			X:   base64.RawURLEncoding.EncodeToString(kp.publicKey),
 			KID: kp.kid,
 			Use: "sig",
 			ALG: "EdDSA",
-		}
-		result = append(result, jwk)
+		})
 	}
-	return result, nil
+	now := time.Now().Unix()
+	for kid, key := range svc.peerKeys.ToMap() {
+		// The others return this replica's own keys too
+		if now < key.EXP && !containsKey(keys, kid) {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
 }
 
 /*
-JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
+A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
+the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
+responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
+later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
+have shut down, and no longer.
 */
-func (svc *Service) JWKS(ctx context.Context) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
-	keys = []accesstokenapi.JWK{}
-	var peerErr error
-	answered := false
-	for e := range accesstokenapi.NewMulticastClient(svc).LocalKeys(ctx) {
-		peerKeys, err := e.Get()
-		if err != nil {
-			svc.LogWarn(ctx, "Leaving out the keys of a replica", "error", err)
-			peerErr = err
-			continue
-		}
-		answered = true
-		keys = append(keys, peerKeys...)
+func (svc *Service) JWKS(ctx context.Context, kid string) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
+	keys, err = svc.LocalKeys(ctx)
+	if err != nil {
+		return nil, 0, errors.Trace(err)
 	}
-	if !answered {
-		if peerErr != nil {
-			return nil, 0, errors.Trace(peerErr)
+	if kid != "" && !containsKey(keys, kid) {
+		err = svc.SyncKeys(ctx)
+		if err != nil {
+			return nil, 0, errors.Trace(err)
 		}
-		return nil, 0, errors.New("no replica returned its keys", http.StatusServiceUnavailable)
+		keys, err = svc.LocalKeys(ctx)
+		if err != nil {
+			return nil, 0, errors.Trace(err)
+		}
 	}
 	return keys, int(svc.JWKSMaxAge() / time.Second), nil
+}
+
+/*
+SyncKeys collects the public keys that the other replicas hold, for JWKS to return along with the replica's own.
+*/
+func (svc *Service) SyncKeys(ctx context.Context) (err error) { // MARKER: SyncKeys
+	for e := range accesstokenapi.NewMulticastClient(svc).LocalKeys(ctx) {
+		keys, err := e.Get()
+		if err != nil {
+			svc.LogWarn(ctx, "Leaving out the keys of a replica", "error", err)
+			continue
+		}
+		svc.mu.Lock()
+		for _, key := range keys {
+			if key.EXP == 0 { // The replica's own
+				key.EXP = time.Now().Add(peerKeyRetention).Unix()
+			}
+			held, ok := svc.peerKeys.Load(key.KID)
+			if !ok || held.EXP < key.EXP {
+				svc.peerKeys.Store(key.KID, key)
+			}
+		}
+		svc.mu.Unlock()
+	}
+	return nil
+}
+
+// containsKey tells whether one of the keys has the given ID.
+func containsKey(keys []accesstokenapi.JWK, kid string) bool {
+	return slices.ContainsFunc(keys, func(key accesstokenapi.JWK) bool {
+		return key.KID == kid
+	})
 }

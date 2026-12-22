@@ -471,6 +471,23 @@ func TestAccessToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
 		}
 	})
 
+	t.Run("returns_keys_of_others_with_expiry", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		defer forgetPeers(svc)
+		ownKid, now := svc.currentKey.kid, time.Now().Unix()
+		svc.peerKeys.Store("other", accesstokenapi.JWK{KID: "other", EXP: now + 60})
+		svc.peerKeys.Store("expired", accesstokenapi.JWK{KID: "expired", EXP: now})
+		svc.peerKeys.Store(ownKid, accesstokenapi.JWK{KID: ownKid, EXP: now + 60}) // As another replica remembers it
+
+		keys, err := client.LocalKeys(ctx)
+		if assert.NoError(err) && assert.Len(keys, 2) {
+			assert.Equal(ownKid, keys[0].KID)
+			assert.Zero(keys[0].EXP)
+			assert.Equal(accesstokenapi.JWK{KID: "other", EXP: now + 60}, keys[1])
+		}
+	})
+
 	t.Run("returns_both_keys_after_rotation", func(t *testing.T) {
 		assert := testarossa.For(t)
 
@@ -520,15 +537,15 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			keys, _, err := client.JWKS(ctx)
+			keys, _, err := client.JWKS(ctx, "")
 			assert.NoError(err)
 		})
 	*/
 
-	t.Run("aggregates_keys", func(t *testing.T) {
+	t.Run("returns_current_key", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		keys, _, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			// Single replica, should have at least 1 key
 			assert.True(len(keys) >= 1)
@@ -542,7 +559,7 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 
 		token, err := client.Mint(ctx, map[string]any{"sub": "user1"})
 		assert.NoError(err)
-		keys, _, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx, "")
 		assert.NoError(err)
 		_, err = jwt.Parse(token, func(t *jwt.Token) (any, error) {
 			for _, key := range keys {
@@ -568,7 +585,7 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 		err = svc.RotateKey(ctx)
 		assert.NoError(err)
 
-		keys, _, err := client.JWKS(ctx)
+		keys, _, err := client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			assert.Len(keys, 2)
 		}
@@ -576,7 +593,7 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 	t.Run("max_age", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		_, maxAgeSeconds, err := client.JWKS(ctx)
+		_, maxAgeSeconds, err := client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			assert.Equal(int((15 * time.Minute).Seconds()), maxAgeSeconds)
 		}
@@ -584,96 +601,250 @@ func TestAccessToken_JWKS(t *testing.T) { // MARKER: JWKS
 		err = svc.SetJWKSMaxAge(5 * time.Minute)
 		assert.NoError(err)
 		defer svc.ResetConfig("JWKSMaxAge")
-		_, maxAgeSeconds, err = client.JWKS(ctx)
+		_, maxAgeSeconds, err = client.JWKS(ctx, "")
 		if assert.NoError(err) {
 			assert.Equal(int((5 * time.Minute).Seconds()), maxAgeSeconds)
 		}
 	})
 }
 
+// kidsOf returns the IDs of the keys that the replica returns when asked for the given one.
+func kidsOf(t *testing.T, replica *Service, kid string) map[string]bool {
+	keys, maxAgeSeconds, err := replica.JWKS(t.Context(), kid)
+	testarossa.For(t).NoError(err)
+	testarossa.For(t).NotZero(maxAgeSeconds)
+	kids := map[string]bool{}
+	for _, key := range keys {
+		testarossa.For(t).False(kids[key.KID], "key is returned twice")
+		kids[key.KID] = true
+	}
+	return kids
+}
+
+// forgetPeers has the replica forget the keys of the others, as if they were created since it last collected them.
+func forgetPeers(replica *Service) {
+	replica.peerKeys.Clear()
+}
+
 func TestAccessToken_JWKSOfReplicas(t *testing.T) { // MARKER: JWKS
 	t.Parallel()
 	ctx := t.Context()
-	assert := testarossa.For(t)
 
 	// Initialize the microservice under test, in several replicas
 	replicas := []*Service{NewService(), NewService(), NewService()}
 
+	// Initialize the testers
+	tester := connector.New("tester.client")
+	verifier := connector.New("verifier.jwks.of.replicas")
+	verifier.Subscribe("Protected",
+		func(w http.ResponseWriter, r *http.Request) error {
+			return nil
+		},
+		sub.At("GET", "/protected"),
+		sub.Web(),
+		sub.RequiredClaims("sub"),
+	)
+
 	// Run the testing app
 	app := application.New()
-	for _, replica := range replicas {
-		app.Add(replica)
-	}
+	app.Add(
+		replicas[0],
+		replicas[1],
+		replicas[2],
+		tester,
+		verifier,
+	)
 	app.RunInTest(t)
 
-	expected := map[string]bool{}
+	kids := []string{}
+	all := map[string]bool{}
 	for _, replica := range replicas {
-		replica.mu.RLock()
-		expected[replica.currentKey.kid] = true
-		replica.mu.RUnlock()
+		kids = append(kids, replica.currentKey.kid)
+		all[replica.currentKey.kid] = true
 	}
-	for _, replica := range replicas {
-		keys, _, err := replica.JWKS(ctx)
-		assert.NoError(err)
-		actual := map[string]bool{}
-		for _, key := range keys {
-			actual[key.KID] = true
+
+	t.Run("collects_a_missing_key", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for i, replica := range replicas {
+			forgetPeers(replica)
+			assert.Equal(all, kidsOf(t, replica, kids[(i+1)%3]))
+			assert.Equal(all, kidsOf(t, replica, ""))
 		}
-		assert.Equal(expected, actual)
+	})
+
+	t.Run("does_not_collect_otherwise", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		forgetPeers(replicas[0])
+		own := map[string]bool{kids[0]: true}
+		assert.Equal(own, kidsOf(t, replicas[0], ""))
+		assert.Equal(own, kidsOf(t, replicas[0], kids[0]))
+
+		// A key of another replica that it already holds
+		replicas[0].peerKeys.Store(kids[1], accesstokenapi.JWK{
+			KID: kids[1],
+			EXP: time.Now().Add(time.Minute).Unix(),
+		})
+		assert.Equal(map[string]bool{kids[0]: true, kids[1]: true}, kidsOf(t, replicas[0], kids[1]))
+	})
+
+	t.Run("unknown_key", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		forgetPeers(replicas[0])
+		assert.Equal(all, kidsOf(t, replicas[0], "no-such-key"))
+	})
+
+	t.Run("verifier_reaches_another_replica", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		token, err := replicas[0].Mint(ctx, map[string]any{"sub": "user1"})
+		assert.NoError(err)
+		forgetPeers(replicas[1])
+		forgetPeers(replicas[2])
+		err = replicas[0].DeactivateSubscription(ctx, accesstokenapi.JWKS.Name)
+		assert.NoError(err)
+		defer replicas[0].ActivateSubscription(accesstokenapi.JWKS.Name)
+
+		_, err = tester.Request(ctx, pub.GET("https://verifier.jwks.of.replicas/protected"), pub.Token(token))
+		assert.NoError(err)
+	})
+}
+
+func TestAccessToken_KeysOfReplicaThatShutDown(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	expiryOf := func(replica *Service, kid string) time.Time {
+		key, ok := replica.peerKeys.Load(kid)
+		assert.True(ok)
+		return time.Unix(key.EXP, 0)
+	}
+	age := func(d time.Duration, replicas ...*Service) {
+		for _, replica := range replicas {
+			for kid, key := range replica.peerKeys.ToMap() {
+				key.EXP -= int64(d.Seconds())
+				replica.peerKeys.Store(kid, key)
+			}
+		}
+	}
+
+	// Run the testing app, with a replica that shuts down
+	first, leaving := NewService(), NewService()
+	app := application.New()
+	app.Add(first)
+	app.Add(leaving)
+	app.RunInTest(t)
+	firstKid, leavingKid := first.currentKey.kid, leaving.currentKey.kid
+
+	err := first.SyncKeys(ctx)
+	assert.NoError(err)
+	app.Remove(leaving)
+	err = leaving.Shutdown(ctx)
+	assert.NoError(err)
+
+	// The key outlasts the last token of the replica
+	age(27*time.Minute, first)
+	want := map[string]bool{firstKid: true, leavingKid: true}
+	assert.Equal(want, kidsOf(t, first, ""))
+
+	// Replicas that start get to know the key too, and none extends its life, as they do that of a running replica
+	expiry := expiryOf(first, leavingKid)
+	late := []*Service{NewService(), NewService(), NewService()}
+	for _, replica := range late {
+		app.Add(replica)
+		err = app.Startup(ctx)
+		assert.NoError(err)
+		want[replica.currentKey.kid] = true
+		assert.Equal(want, kidsOf(t, replica, ""))
+		assert.Equal(expiry, expiryOf(replica, leavingKid))
+		assert.True(time.Until(expiryOf(replica, firstKid)) > peerKeyRetention-time.Minute)
+	}
+
+	// One that does not hold the key gets it from any that does
+	forgetPeers(late[0])
+	assert.Equal(want, kidsOf(t, late[0], leavingKid))
+	assert.Equal(expiry, expiryOf(late[0], leavingKid))
+
+	// The key then goes, while those of the running replicas are renewed
+	err = first.SyncKeys(ctx)
+	assert.NoError(err)
+	age(3*time.Minute, first, late[0], late[1], late[2])
+	delete(want, leavingKid)
+	assert.Equal(want, kidsOf(t, first, ""))
+	assert.Equal(want, kidsOf(t, first, leavingKid))
+}
+
+// TestAccessToken_RenewedByItsOwnReplica checks that a collection renews the key of a running replica, whichever order
+// that replica and the others that remember its key respond in.
+func TestAccessToken_RenewedByItsOwnReplica(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	collecting, other, signer := NewService(), NewService(), NewService()
+	app := application.New()
+	app.Add(collecting, other, signer)
+	app.RunInTest(t)
+
+	signerKid := signer.currentKey.kid
+	stale := accesstokenapi.JWK{KID: signerKid, EXP: time.Now().Add(time.Minute).Unix()}
+	for range 20 {
+		other.peerKeys.Store(signerKid, stale)
+		forgetPeers(collecting)
+		err := collecting.SyncKeys(ctx)
+		assert.NoError(err)
+		key, ok := collecting.peerKeys.Load(signerKid)
+		assert.True(ok)
+		assert.True(key.EXP > stale.EXP)
 	}
 }
 
-func TestAccessToken_JWKSPartial(t *testing.T) {
+// TestAccessToken_KeysCollectedAtStartup checks that a replica that starts gets the keys of all running replicas.
+func TestAccessToken_KeysCollectedAtStartup(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	first, second, third := NewService(), NewService(), NewService()
+	app := application.New()
+	app.Add(first, second)
+	app.Add(third)
+	app.RunInTest(t)
+	want := map[string]bool{first.currentKey.kid: true, second.currentKey.kid: true, third.currentKey.kid: true}
+	assert.Equal(want, kidsOf(t, third, ""))
+}
+
+func TestAccessToken_FailingReplica(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	assert := testarossa.For(t)
 
-	// Initialize the microservice under test, and a second replica whose LocalKeys fails
-	svc := NewService()
+	// Initialize the microservice under test, and replicas of which one fails
+	svc, healthy := NewService(), NewService()
 	failing := NewMock()
 	failing.MockLocalKeys(func(ctx context.Context) (keys []accesstokenapi.JWK, err error) {
 		return nil, errors.New("replica is failing", http.StatusInternalServerError)
 	})
 
-	// Run the testing app
+	// Run the testing app, in which only the failing replica is there when the other two start
 	app := application.New()
-	app.Add(
-		svc,
-		failing,
-	)
+	app.Add(failing)
+	app.Add(svc, healthy)
 	app.RunInTest(t)
 
-	t.Run("leaves_out_failing_replica", func(t *testing.T) {
-		assert := testarossa.For(t)
+	forgetPeers(svc)
+	kid := healthy.currentKey.kid
+	assert.Equal(map[string]bool{svc.currentKey.kid: true, kid: true}, kidsOf(t, svc, kid))
 
-		keys, maxAgeSeconds, err := svc.JWKS(ctx)
-		if assert.NoError(err) {
-			assert.Len(keys, 1)
-			assert.NotZero(maxAgeSeconds)
-		}
-	})
-
-	t.Run("fails_when_no_replica_returns_keys", func(t *testing.T) {
-		assert := testarossa.For(t)
-
-		// Only the failing replica answers
-		err := svc.DeactivateSubscription(ctx, accesstokenapi.LocalKeys.Name)
-		assert.NoError(err)
-		_, _, err = svc.JWKS(ctx)
-		assert.Error(err)
-
-		// No replica answers
-		err = failing.DeactivateSubscription(ctx, accesstokenapi.LocalKeys.Name)
-		assert.NoError(err)
-		_, _, err = svc.JWKS(ctx)
-		assert.Equal(http.StatusServiceUnavailable, errors.StatusCode(err))
-
-		err = svc.ActivateSubscription(accesstokenapi.LocalKeys.Name)
-		assert.NoError(err)
-		keys, _, err := svc.JWKS(ctx)
-		if assert.NoError(err) {
-			assert.Len(keys, 1)
-		}
-	})
+	// Without any other replica
+	err := failing.DeactivateSubscription(ctx, accesstokenapi.LocalKeys.Name)
+	assert.NoError(err)
+	err = healthy.DeactivateSubscription(ctx, accesstokenapi.LocalKeys.Name)
+	assert.NoError(err)
+	forgetPeers(svc)
+	assert.Equal(map[string]bool{svc.currentKey.kid: true}, kidsOf(t, svc, kid))
 }
 
 func TestAccessToken_AddClaimsTransformer(t *testing.T) {
@@ -847,5 +1018,59 @@ func TestAccessToken_ClaimsTransformerOutcomes(t *testing.T) {
 			return nil
 		})
 		assert.Error(err)
+	})
+}
+
+func TestAccessToken_SyncKeys(t *testing.T) { // MARKER: SyncKeys
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := svc.SyncKeys(ctx)
+			assert.NoError(err)
+		})
+	*/
+
+	t.Run("runs_often_enough", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		interval, err := time.ParseDuration(accesstokenapi.SyncKeys.Interval)
+		assert.NoError(err)
+		// Every replica collects a new key before it signs any token
+		assert.True(keyActivationDelay > interval)
+		// A key outlasts the last token of a replica that shut down, also if a collection missed the replica
+		assert.Equal(2*15*time.Minute, peerKeyRetention)
+		assert.Equal(peerKeyRetention, svc.peerKeys.MaxAge())
+	})
+
+	t.Run("collects_keys_of_others", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		other := NewService()
+		app.Add(other)
+		err := app.Startup(ctx)
+		assert.NoError(err)
+
+		err = svc.SyncKeys(ctx)
+		assert.NoError(err)
+		assert.True(svc.peerKeys.Exists(other.currentKey.kid))
+		assert.Equal(map[string]bool{svc.currentKey.kid: true, other.currentKey.kid: true}, kidsOf(t, svc, ""))
 	})
 }

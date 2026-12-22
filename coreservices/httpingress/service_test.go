@@ -1593,9 +1593,9 @@ func TestHTTPIngress_OnChangedAllowedUncredentialedOrigins(t *testing.T) { // MA
 	})
 }
 
-// TestHTTPIngress_BearerKeyRotationEvictsStaleKey verifies that the ingress reports a bearer token JWKS response as
-// complete, so that a fetch that omits a key drops it at once.
-func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
+// TestHTTPIngress_WithdrawnBearerKeyExpires verifies that the ingress trusts a bearer key that the issuer withdrew until
+// its max age, and no longer.
+func TestHTTPIngress_WithdrawnBearerKeyExpires(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	assert := testarossa.For(t)
@@ -1616,7 +1616,7 @@ func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	var mux sync.Mutex
 	served, servedKid := pub1, kid1
 	bearerMock := bearertoken.NewMock()
-	bearerMock.MockJWKS(func(ctx context.Context) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
+	bearerMock.MockJWKS(func(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) {
 		mux.Lock()
 		defer mux.Unlock()
 		return []bearertokenapi.JWK{{
@@ -1661,9 +1661,171 @@ func TestHTTPIngress_BearerKeyRotationEvictsStaleKey(t *testing.T) {
 	_, err = svc.bearerKeys.Key(ctx, host, kid2)
 	assert.NoError(err, "key2 should be cached after the rotation fetch")
 
-	// bearer.token.core returns its complete key set, so key1 is evicted at once
+	// A response that omits key1 may only have missed it, so it stays until its max age
 	_, err = svc.bearerKeys.Key(ctx, host, kid1)
-	assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must be evicted once the issuer stops publishing it")
+	assert.NoError(err)
+	mux.Lock()
+	now = now.Add(time.Minute - keystore.MinFetchInterval)
+	mux.Unlock()
+	_, err = svc.bearerKeys.Key(ctx, host, kid1)
+	assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must expire at its max age")
+}
+
+// TestHTTPIngress_BearerKeyRollout verifies that one ingress accepts the tokens of both keys while a new key rolls out,
+// also when the replica that answers it did not collect the new key yet.
+func TestHTTPIngress_BearerKeyRollout(t *testing.T) {
+	t.Parallel()
+
+	newKey := func() bearertokenapi.PrivateKeyStr {
+		_, key, _ := ed25519.GenerateKey(rand.Reader)
+		der, _ := x509.MarshalPKCS8PrivateKey(key)
+		return bearertokenapi.PrivateKeyStr(base64.StdEncoding.EncodeToString(der))
+	}
+	outgoing, incoming := newKey(), newKey()
+
+	type rollout struct {
+		before   *bearertoken.Service // On the outgoing key
+		after    *bearertoken.Service // Started after it with the incoming key
+		oldToken string
+		newToken string
+		accepts  func(token string)
+		advance  func(d time.Duration)
+	}
+	start := func(t *testing.T) *rollout {
+		assert := testarossa.For(t)
+		ctx := t.Context()
+
+		before, after := bearertoken.NewService(), bearertoken.NewService()
+		before.Init(func(svc *bearertoken.Service) (err error) {
+			return svc.SetPrivateKey(outgoing)
+		})
+		after.Init(func(svc *bearertoken.Service) (err error) {
+			err = svc.SetAltPrivateKey(outgoing)
+			if err != nil {
+				return err
+			}
+			return svc.SetPrivateKey(incoming)
+		})
+		svc := NewService()
+		err := svc.SetPorts("") // No listener is needed
+		assert.NoError(err)
+
+		app := application.New()
+		app.Add(before)
+		app.Add(
+			after,
+			accesstoken.NewService(),
+			svc,
+		)
+		app.RunInTest(t)
+
+		oldToken, err := before.Mint(ctx, map[string]any{"sub": "harry@hogwarts.edu"})
+		assert.NoError(err)
+		newToken, err := after.Mint(ctx, map[string]any{"sub": "ron@hogwarts.edu"})
+		assert.NoError(err)
+
+		now := time.Now()
+		svc.bearerKeys = keystore.New(
+			svc.fetchBearerTokenKeys,
+			func(ctx context.Context, f func(ctx context.Context) error) error {
+				return f(ctx) // Have a refresh complete before the lookup that starts it returns
+			},
+			keystore.Clock(func() time.Time { return now }),
+		)
+		return &rollout{
+			before:   before,
+			after:    after,
+			oldToken: oldToken,
+			newToken: newToken,
+			accepts: func(token string) {
+				accessToken, err := svc.exchangeToken(ctx, token)
+				assert.NoError(err)
+				assert.NotZero(accessToken)
+			},
+			advance: func(d time.Duration) {
+				now = now.Add(d)
+			},
+		}
+	}
+
+	t.Run("refresh_that_misses_the_new_key", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx := t.Context()
+		r := start(t)
+
+		err := r.before.DeactivateSubscription(ctx, bearertokenapi.JWKS.Name)
+		assert.NoError(err)
+		r.accepts(r.newToken)
+		r.accepts(r.oldToken)
+
+		// The replica on the outgoing key answers the refresh of that key
+		err = r.before.ActivateSubscription(bearertokenapi.JWKS.Name)
+		assert.NoError(err)
+		err = r.after.DeactivateSubscription(ctx, bearertokenapi.JWKS.Name)
+		assert.NoError(err)
+		r.advance(12 * time.Minute)
+		r.accepts(r.oldToken)
+		keys, _, err := r.before.JWKS(ctx, "")
+		assert.NoError(err)
+		assert.Len(keys, 1)
+		r.accepts(r.newToken)
+	})
+
+	t.Run("new_key_right_after_another_fetch", func(t *testing.T) {
+		assert := testarossa.For(t)
+		ctx := t.Context()
+		r := start(t)
+
+		err := r.after.DeactivateSubscription(ctx, bearertokenapi.JWKS.Name)
+		assert.NoError(err)
+		r.accepts(r.oldToken)
+		keys, _, err := r.before.JWKS(ctx, "")
+		assert.NoError(err)
+		assert.Len(keys, 1)
+		r.accepts(r.newToken)
+	})
+}
+
+// TestHTTPIngress_BearerKeyOfAnotherReplica verifies that the ingress accepts a token whatever replica of
+// bearer.token.core signed it, also when it asks another one for the keys, as during a rollout of a new key.
+func TestHTTPIngress_BearerKeyOfAnotherReplica(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	// Each replica generates a key of its own in TESTING
+	replicas := []*bearertoken.Service{bearertoken.NewService(), bearertoken.NewService(), bearertoken.NewService()}
+	svc := NewService()
+	err := svc.SetPorts("") // No listener is needed
+	testarossa.For(t).NoError(err)
+
+	app := application.New()
+	app.Add(
+		replicas[0],
+		replicas[1],
+		replicas[2],
+		accesstoken.NewService(),
+		svc,
+	)
+	app.RunInTest(t)
+
+	for i, signer := range replicas {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			bearerToken, err := signer.Mint(ctx, map[string]any{"sub": "harry@hogwarts.edu"})
+			assert.NoError(err)
+
+			// Have another replica serve the keys
+			err = signer.DeactivateSubscription(ctx, bearertokenapi.JWKS.Name)
+			assert.NoError(err)
+			defer signer.ActivateSubscription(bearertokenapi.JWKS.Name)
+
+			svc.bearerKeys = keystore.New(svc.fetchBearerTokenKeys, svc.Go)
+			accessToken, err := svc.exchangeToken(ctx, bearerToken)
+			assert.NoError(err)
+			assert.NotZero(accessToken)
+		})
+	}
 }
 
 // TestHTTPIngress_ExchangeTokenOutcomes verifies which outcomes of the exchange leave the request anonymous, such as an
@@ -1707,8 +1869,8 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 
 	t.Run("valid_key", func(t *testing.T) {
 		assert := testarossa.For(t)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
-			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, false, nil
 		})
 		accessToken, err := svc.exchangeToken(ctx, bearerToken)
 		assert.NoError(err)
@@ -1717,8 +1879,8 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 
 	t.Run("forged_token", func(t *testing.T) {
 		assert := testarossa.For(t)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
-			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, false, nil
 		})
 		_, otherKey, err := ed25519.GenerateKey(rand.Reader)
 		assert.NoError(err)
@@ -1731,8 +1893,8 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 
 	t.Run("claims_that_cannot_be_minted", func(t *testing.T) {
 		assert := testarossa.For(t)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
-			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, false, nil
 		})
 		token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
 			"iss": "https://" + bearertokenapi.Hostname,
@@ -1749,8 +1911,8 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 
 	t.Run("failing_claims_transformer", func(t *testing.T) {
 		assert := testarossa.For(t)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
-			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, false, nil
 		})
 		defer accessMock.MockMint(func(ctx context.Context, claims any) (token string, err error) {
 			return "access-token", nil
@@ -1768,9 +1930,9 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 	t.Run("other_issuer", func(t *testing.T) {
 		assert := testarossa.For(t)
 		fetches := 0
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
 			fetches++
-			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, false, nil
 		})
 		// A microservice that publishes keys of its own is not trusted to sign bearer tokens
 		for _, issuer := range []string{"https://other.example", "other.example", "https://access.token.core", ""} {
@@ -1790,8 +1952,8 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 
 	t.Run("unknown_key", func(t *testing.T) {
 		assert := testarossa.For(t)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
-			return map[string]ed25519.PublicKey{"kid2": pubKey}, 60, true, nil
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid2": pubKey}, 60, false, nil
 		})
 		accessToken, err := svc.exchangeToken(ctx, bearerToken)
 		assert.NoError(err)
@@ -1800,7 +1962,7 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 
 	t.Run("absent_issuer", func(t *testing.T) {
 		assert := testarossa.For(t)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
 			return nil, 0, false, errors.New("ack timeout", http.StatusNotFound)
 		})
 		accessToken, err := svc.exchangeToken(ctx, bearerToken)
@@ -1810,7 +1972,7 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 
 	t.Run("failing_issuer", func(t *testing.T) {
 		assert := testarossa.For(t)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
 			return nil, 0, false, errors.New("unavailable", http.StatusServiceUnavailable)
 		})
 		_, err := svc.exchangeToken(ctx, bearerToken)
@@ -1821,9 +1983,9 @@ func TestHTTPIngress_ExchangeTokenOutcomes(t *testing.T) {
 		assert := testarossa.For(t)
 		release := make(chan struct{})
 		defer close(release)
-		useFetcher(func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+		useFetcher(func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
 			<-release
-			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, false, nil
 		})
 		shortCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
@@ -1921,8 +2083,8 @@ func TestHTTPIngress_MissingMicroservice(t *testing.T) {
 	)
 	app.RunInTest(t)
 	svc.bearerKeys = keystore.New(
-		func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
-			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, true, nil
+		func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
+			return map[string]ed25519.PublicKey{"kid1": pubKey}, 60, false, nil
 		},
 		svc.Go,
 	)

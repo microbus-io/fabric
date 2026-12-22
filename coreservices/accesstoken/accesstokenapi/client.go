@@ -195,14 +195,15 @@ func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintRe
 }
 
 /*
-JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
+A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
+the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
+responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
+later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
+have shut down, and no longer.
 */
-func (_c Client) JWKS(ctx context.Context) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
-	_in := JWKSIn{}
+func (_c Client) JWKS(ctx context.Context, kid string) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
+	_in := JWKSIn{KID: kid}
 	_out := JWKSOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, JWKS.Method, JWKS.Route, &_in, &_out)
 	return _out.Keys, _out.MaxAgeSeconds, err // No trace
@@ -218,14 +219,15 @@ func (_res *JWKSResponse) Get() (keys []JWK, maxAgeSeconds int, err error) { // 
 }
 
 /*
-JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
+A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
+the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
+responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
+later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
+have shut down, and no longer.
 */
-func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { // MARKER: JWKS
-	_in := JWKSIn{}
+func (_c MulticastClient) JWKS(ctx context.Context, kid string) iter.Seq[*JWKSResponse] { // MARKER: JWKS
+	_in := JWKSIn{KID: kid}
 	_out := JWKSOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, JWKS.Method, JWKS.Route, &_in, &_out)
 	return func(yield func(*JWKSResponse) bool) {
@@ -240,7 +242,8 @@ func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { //
 }
 
 /*
-LocalKeys returns this replica's current and previous public keys in JWKS format.
+LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
+others, each with the time that it expires.
 */
 func (_c Client) LocalKeys(ctx context.Context) (keys []JWK, err error) { // MARKER: LocalKeys
 	_in := LocalKeysIn{}
@@ -259,7 +262,8 @@ func (_res *LocalKeysResponse) Get() (keys []JWK, err error) { // MARKER: LocalK
 }
 
 /*
-LocalKeys returns this replica's current and previous public keys in JWKS format.
+LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
+others, each with the time that it expires.
 */
 func (_c MulticastClient) LocalKeys(ctx context.Context) iter.Seq[*LocalKeysResponse] { // MARKER: LocalKeys
 	_in := LocalKeysIn{}

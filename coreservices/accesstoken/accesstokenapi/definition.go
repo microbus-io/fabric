@@ -33,7 +33,7 @@ const Hostname = "access.token.core"
 const Name = "AccessToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 8
+const Version = 9
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.`
@@ -83,11 +83,12 @@ type MintOut struct { // MARKER: Mint
 }
 
 /*
-JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
+A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
+the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
+responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
+later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
+have shut down, and no longer.
 */
 var JWKS = define.Function{ // MARKER: JWKS
 	Name: "JWKS",
@@ -97,6 +98,7 @@ var JWKS = define.Function{ // MARKER: JWKS
 
 // JWKSIn are the input arguments of JWKS.
 type JWKSIn struct { // MARKER: JWKS
+	KID string `json:"kid,omitzero" jsonschema_description:"KID is the ID of the key that the caller needs, if any"`
 }
 
 // JWKSOut are the output arguments of JWKS.
@@ -105,7 +107,10 @@ type JWKSOut struct { // MARKER: JWKS
 	MaxAgeSeconds int   `json:"maxAgeSeconds,omitzero"`
 }
 
-// LocalKeys returns this replica's current and previous public keys in JWKS format.
+/*
+LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
+others, each with the time that it expires.
+*/
 var LocalKeys = define.Function{ // MARKER: LocalKeys
 	Name: "LocalKeys",
 	Host: Hostname, Method: "ANY", Route: ":888/local-keys",
@@ -126,4 +131,12 @@ type LocalKeysOut struct { // MARKER: LocalKeys
 var RotateKey = define.Ticker{ // MARKER: RotateKey
 	Name:     "RotateKey",
 	Interval: "10m",
+}
+
+/*
+SyncKeys collects the public keys that the other replicas hold, for JWKS to return along with the replica's own.
+*/
+var SyncKeys = define.Ticker{ // MARKER: SyncKeys
+	Name:     "SyncKeys",
+	Interval: "1m",
 }

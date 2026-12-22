@@ -19,27 +19,26 @@ slow response cannot extend a key past what the issuer published at the time. A 
 15m, and one outside `[1m,24h]` is clamped, so no response, including one from a token service of an older release, can
 disable expiry.
 
-### A key expires on its own, unless the response is complete
+### No response withdraws a key
 
-`access.token.core` serves the keys of all its replicas, merged from a `LocalKeys` multicast, which ends on its ack
-timeout. A replica that acks late is left out, and the issuer cannot tell. Replacing a verifier's whole key set with
-each response would then evict the keys of a healthy replica every time the multicast missed it. So a response renews
-the keys it returns and leaves the others to expire on their own.
+A response renews the keys that it returns and leaves the others to expire on their own. Do not drop a key because a
+response omits it: any replica of a token service answers for the keys of all, and one that did not collect a key yet
+omits it while the key signs tokens. A refresh that happens to reach such a replica would refuse those tokens, and sign
+out their users where the key is one of `bearer.token.core`. A key that is really withdrawn stays trusted no longer than
+it would if no lookup had started a refresh, which is the max age.
 
-Such a key is also trusted for `MaxTokenLifetime`, the 15 minutes that a token can live, past its max age. Only the
-replica that holds a key publishes it, so once the replica shuts down, no response renews the key, while its tokens go
-on for up to 15 minutes. The max age runs from the fetch and a token's life from when it was minted, so the key could
-expire first, and a long task's late call fail with a `401`. The refresh point stays within the max age, so at a
-verifier in steady use the last fetch before the replica shut down is at most the max age old, and the extra 15 minutes
-cover its last token, whatever the max age. Adding them to the max age that the issuer declares would move the refresh
-point too, and not cover it. Only a lookup starts a refresh, so a verifier that was idle can hold an older fetch, and
-drop the key while its last tokens are valid. Such a verifier refuses them, like one that never fetched the key.
+An ephemeral key, which is one of `access.token.core`, is also trusted for `MaxTokenLifetime`, the 15 minutes that a
+token can live, past its max age. When the replica that holds a key shuts down before another one collected it, as the
+only replica does, no response renews the key, while its tokens go on for up to 15 minutes. The max age runs from the
+fetch and a token's life from when it was minted, so the key could expire first, and a long task's late call fail with a
+`401`. The refresh point stays within the max age, so at a verifier in steady use the last fetch before the replica shut
+down is at most the max age old, and the extra 15 minutes cover its last token, whatever the max age. Adding them to the
+max age that the issuer declares would move the refresh point too, and not cover it. Only a lookup starts a refresh, so
+a verifier that was idle can hold an older fetch, and drop the key while its last tokens are valid. Such a verifier
+refuses them, like one that never fetched the key.
 
-A `bearer.token.core` response is different: a replica returns the complete key set of its own config. Its omissions are
-deliberate withdrawals, so a fetcher that reports its result as complete has the store drop the keys it omits at once,
-and trust none past its max age, so that a verifier that did not use a withdrawn key for a while does not accept it once
-more. During a config rollout, a replica that has not applied the change yet still serves the old set, so verifiers can
-alternate between the two sets until every replica has the config.
+A key of `bearer.token.core` is not ephemeral. It comes from the configs of the replicas, and stops being published because
+an operator withdrew it, so it gets no time past its max age.
 
 ### A lookup waits only when it has no valid key
 
@@ -51,19 +50,29 @@ a fleet restart, would otherwise refresh together on every cycle. The cost is ou
 a key has between a quarter and a half of its max age left, which is how long an issuer outage can last before that
 verifier fails tokens.
 
-### One fetch per issuer, at most one a second
+### A fetch names the key whose lookup started it
 
-A fetch starts only if none is in flight for the issuer and none started in the last second, whatever that one's
-outcome. This one rule bounds the load a verifier puts on an issuer in every situation: steady refreshes, a rotation,
-a flood of tokens with made-up kids, or an outage. Within the second, a lookup with no valid key fails with the latest
-fetch's error, or with `ErrUnknownKey` if that fetch succeeded. The price is that after a failed fetch, such lookups
-keep failing for the rest of the second even if the issuer has recovered.
+An issuer's replicas each hold keys of their own, and the one that answers may not know a key that another just created.
+Given the ID of the key, it looks for it among the others before it responds. A lookup of another key joins the fetch in
+flight, whose request is on its way without that key's ID. If the response misses the key, the lookup starts a fetch of
+its own (`TestKeystore_FetchThatMissesAnotherKey`).
 
-The limit does not delay new keys in a planned rotation, because both issuers publish a new key 10 seconds before
-signing with it, so any fetch less than a second old already holds it, unless it missed the replica that rotated. Tokens
-with that key then fail for what is left of the second, which is accepted: it takes a missed replica in the very second
-that the key is first seen. A key that signs immediately, such as an access-token replica's first key at startup, can
-fail its tokens for up to a second at a verifier that fetched just before.
+### One fetch per issuer at a time, and a pause after one that did not find its key
+
+A fetch starts only if none is in flight for the issuer, and not within a second of the end of one that failed or did
+not return the key that it named. That bounds the load that a verifier puts on an issuer with a flood of made-up kids,
+or in an outage, to one fetch a second. During the pause, a lookup with no valid key fails with the latest fetch's
+error, or with `ErrUnknownKey` if that fetch succeeded. The price is that after a failed fetch, such lookups keep
+failing for the rest of the second even if the issuer has recovered.
+
+A fetch that found its key needs no pause: the key is then cached, so there are no more such fetches than there are
+keys. Do not pause after it. The replica that answered may not have looked for any other key, so a key that is rolling
+out would be refused for a second after a fetch of the outgoing one, and the user signed out. After a fetch that did not
+find its key, the replica looked among all the others, so its response has every key that they hold.
+
+Do not measure the second from the start of the fetch. The pause is also what ends a lookup whose key does not exist,
+and with an issuer that takes longer than a second to respond, the lookup would fetch again and again until its context
+ends (`TestKeystore_SlowIssuer`).
 
 ### A fetch belongs to no request
 

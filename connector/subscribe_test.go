@@ -1798,10 +1798,9 @@ func TestConnector_ActorVerifiedWithoutRequiredClaims(t *testing.T) {
 	assert.Equal(2, entered)
 }
 
-// TestConnector_JWKSRotationEvictsStaleKey verifies that a kid the issuer has rotated out of its JWKS stops being
-// trusted. A bearer.token.core response is the complete key set, so it evicts the omitted kid at once. An
-// access.token.core response can miss a replica, so the omitted kid stays trusted until its max age, and no longer.
-func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
+// TestConnector_WithdrawnActorKeyExpires verifies that a kid the issuer has rotated out of its JWKS stops being trusted
+// at its max age, or for access.token.core, once the last token of a replica that shut down has expired.
+func TestConnector_WithdrawnActorKeyExpires(t *testing.T) {
 	t.Parallel()
 
 	type JWK struct {
@@ -1817,11 +1816,11 @@ func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		host         string
-		evictsAtOnce bool
+		host    string
+		trusted time.Duration
 	}{
-		{"bearer.token.core", true},
-		{"access.token.core", false},
+		{"bearer.token.core", time.Minute},
+		{"access.token.core", time.Minute + keystore.MaxTokenLifetime},
 	} {
 		t.Run(tc.host, func(t *testing.T) {
 			assert := testarossa.For(t)
@@ -1836,10 +1835,12 @@ func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
 
 			var mux sync.Mutex
 			served, servedKid := pub1, kid1
+			askedKid := ""
 			issuer := New(tc.host)
 			issuer.Subscribe("JWKS",
 				func(w http.ResponseWriter, r *http.Request) error {
 					mux.Lock()
+					askedKid = r.URL.Query().Get("kid")
 					jwks := struct {
 						Keys          []JWK `json:"keys"`
 						MaxAgeSeconds int   `json:"maxAgeSeconds"`
@@ -1892,21 +1893,17 @@ func TestConnector_JWKSRotationEvictsStaleKey(t *testing.T) {
 			advance(30 * time.Second)
 			_, err = con.actorKeys.Key(ctx, tc.host, kid2)
 			assert.NoError(err, "key2 should be cached after the rotation fetch")
+			mux.Lock()
+			assert.Equal(kid2, askedKid, "the fetch must name the key that is missing")
+			mux.Unlock()
 
+			// The response that omits key1 may only have missed it
+			advance(tc.trusted - 30*time.Second - 1)
 			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
-			if tc.evictsAtOnce {
-				assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must be evicted by a complete key set")
-				return
-			}
-			assert.NoError(err, "key1 must stay trusted until its max age")
-
-			// Past its max age, key1 is trusted only for as long as a token that it signed can live
-			advance(31 * time.Second)
+			assert.NoError(err, "key1 must stay trusted until it expires")
+			advance(time.Second) // Also past a refresh that the lookup started
 			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
-			assert.NoError(err, "key1 must stay trusted for the tokens of a replica that shut down")
-			advance(keystore.MaxTokenLifetime)
-			_, err = con.actorKeys.Key(ctx, tc.host, kid1)
-			assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must expire once its last token has")
+			assert.True(errors.Is(err, keystore.ErrUnknownKey), "key1 must expire")
 		})
 	}
 }
@@ -3785,7 +3782,7 @@ func TestConnector_VerifyTokenRejections(t *testing.T) {
 			var mux sync.Mutex
 			now := time.Now()
 			con.actorKeys = keystore.New(
-				func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+				func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
 					if con.seams.IsFault(faultJWKSFetchErr(issuer)) {
 						return nil, 0, false, errors.New("injected JWKS fetch failure")
 					}
@@ -3873,7 +3870,7 @@ func BenchmarkConnector_VerifyToken(b *testing.B) {
 	assert.NoError(err)
 	con := New("verify.token.connector")
 	con.actorKeys = keystore.New(
-		func(ctx context.Context, issuer string) (map[string]ed25519.PublicKey, int, bool, error) {
+		func(ctx context.Context, issuer string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
 			return map[string]ed25519.PublicKey{"kid1": pub25519}, 0, false, nil
 		},
 		func(ctx context.Context, f func(ctx context.Context) error) error {

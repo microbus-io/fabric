@@ -196,11 +196,13 @@ func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintRe
 
 /*
 JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-sent the request, and must not trust it longer unless a later response renews it.
+A replica returns its own keys and those that it last collected from the others, which differ only while a change of
+the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
+the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
+must not trust it longer unless a later response renews it.
 */
-func (_c Client) JWKS(ctx context.Context) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
-	_in := JWKSIn{}
+func (_c Client) JWKS(ctx context.Context, kid string) (keys []JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
+	_in := JWKSIn{KID: kid}
 	_out := JWKSOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, JWKS.Method, JWKS.Route, &_in, &_out)
 	return _out.Keys, _out.MaxAgeSeconds, err // No trace
@@ -217,11 +219,13 @@ func (_res *JWKSResponse) Get() (keys []JWK, maxAgeSeconds int, err error) { // 
 
 /*
 JWKS returns the public keys of the token issuer in JWKS format, and the number of seconds a caller may trust them.
-The response holds the replica's complete key set. A caller may trust each key for the returned max age after it
-sent the request, and must not trust it longer unless a later response renews it.
+A replica returns its own keys and those that it last collected from the others, which differ only while a change of
+the keys rolls out. If the caller names the key that it needs, and the replica does not hold it, the replica collects
+the keys again before it responds. A caller may trust each key for the returned max age after it sent the request, and
+must not trust it longer unless a later response renews it.
 */
-func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { // MARKER: JWKS
-	_in := JWKSIn{}
+func (_c MulticastClient) JWKS(ctx context.Context, kid string) iter.Seq[*JWKSResponse] { // MARKER: JWKS
+	_in := JWKSIn{KID: kid}
 	_out := JWKSOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, JWKS.Method, JWKS.Route, &_in, &_out)
 	return func(yield func(*JWKSResponse) bool) {
@@ -229,6 +233,43 @@ func (_c MulticastClient) JWKS(ctx context.Context) iter.Seq[*JWKSResponse] { //
 			_clone := _out
 			_r.data = &_clone
 			if !yield((*JWKSResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
+LocalKeys returns the public keys of this replica alone, in JWKS format.
+*/
+func (_c Client) LocalKeys(ctx context.Context) (keys []JWK, err error) { // MARKER: LocalKeys
+	_in := LocalKeysIn{}
+	_out := LocalKeysOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, LocalKeys.Method, LocalKeys.Route, &_in, &_out)
+	return _out.Keys, err // No trace
+}
+
+// LocalKeysResponse packs the response of LocalKeys.
+type LocalKeysResponse multicastResponse // MARKER: LocalKeys
+
+// Get unpacks the return arguments of LocalKeys.
+func (_res *LocalKeysResponse) Get() (keys []JWK, err error) { // MARKER: LocalKeys
+	_d := _res.data.(*LocalKeysOut)
+	return _d.Keys, _res.err
+}
+
+/*
+LocalKeys returns the public keys of this replica alone, in JWKS format.
+*/
+func (_c MulticastClient) LocalKeys(ctx context.Context) iter.Seq[*LocalKeysResponse] { // MARKER: LocalKeys
+	_in := LocalKeysIn{}
+	_out := LocalKeysOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, LocalKeys.Method, LocalKeys.Route, &_in, &_out)
+	return func(yield func(*LocalKeysResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*LocalKeysResponse)(_r)) {
 				return
 			}
 		}

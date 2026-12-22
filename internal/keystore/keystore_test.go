@@ -22,6 +22,7 @@ import (
 	"crypto/rand"
 	"math"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -55,20 +56,23 @@ type fakeIssuer struct {
 	mu            sync.Mutex
 	keys          map[string]ed25519.PublicKey
 	maxAgeSeconds int
-	complete      bool
+	ephemeral     bool
+	onlyIfNamed   string // The ID of a key that a fetch returns only if it names it
 	err           error
 	panic         bool
 	block         chan struct{}
 	fetches       int
+	kid           string
 	fetchCtx      context.Context
 	fetchCtxErr   error
 }
 
-func (f *fakeIssuer) Fetch(ctx context.Context, issuer string) (
-	keys map[string]ed25519.PublicKey, maxAgeSeconds int, complete bool, err error,
+func (f *fakeIssuer) Fetch(ctx context.Context, issuer string, kid string) (
+	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error,
 ) {
 	f.mu.Lock()
 	f.fetches++
+	f.kid = kid
 	f.fetchCtx = ctx
 	block := f.block
 	f.mu.Unlock()
@@ -85,16 +89,25 @@ func (f *fakeIssuer) Fetch(ctx context.Context, issuer string) (
 		return nil, 0, false, f.err
 	}
 	keys = map[string]ed25519.PublicKey{}
-	for kid, key := range f.keys {
-		keys[kid] = key
+	for id, key := range f.keys {
+		if id != f.onlyIfNamed || id == kid {
+			keys[id] = key
+		}
 	}
-	return keys, f.maxAgeSeconds, f.complete, nil
+	return keys, f.maxAgeSeconds, f.ephemeral, nil
 }
 
 func (f *fakeIssuer) Fetches() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.fetches
+}
+
+// AskedFor returns the key ID that the latest fetch named.
+func (f *fakeIssuer) AskedFor() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.kid
 }
 
 func (f *fakeIssuer) Serve(keys map[string]ed25519.PublicKey) {
@@ -175,16 +188,75 @@ func TestKeystore_FetchOnMiss(t *testing.T) {
 	assert.Equal(k1, key)
 	assert.Equal(1, issuer.Fetches())
 
-	// An unknown key within a second of the last fetch is not fetched
-	_, err = s.Key(ctx, "issuer", "k2")
-	assert.True(errors.Is(err, ErrUnknownKey))
-	assert.Equal(1, issuer.Fetches())
-
-	// A second later it is
-	clock.Advance(MinFetchInterval)
+	// An unknown key is fetched, and the fetch names it
+	assert.Equal("k1", issuer.AskedFor())
 	_, err = s.Key(ctx, "issuer", "k2")
 	assert.True(errors.Is(err, ErrUnknownKey))
 	assert.Equal(2, issuer.Fetches())
+	assert.Equal("k2", issuer.AskedFor())
+
+	// Within a second of a fetch that did not find its key, no unknown key is fetched
+	clock.Advance(MinFetchInterval - 1)
+	for _, kid := range []string{"k2", "k3"} {
+		_, err = s.Key(ctx, "issuer", kid)
+		assert.True(errors.Is(err, ErrUnknownKey))
+	}
+	assert.Equal(2, issuer.Fetches())
+	clock.Advance(1)
+	_, err = s.Key(ctx, "issuer", "k3")
+	assert.True(errors.Is(err, ErrUnknownKey))
+	assert.Equal(3, issuer.Fetches())
+
+	// A refresh names the key that is refreshed
+	clock.Advance(45 * time.Second)
+	_, err = s.Key(ctx, "issuer", "k1")
+	assert.NoError(err)
+	waitIdle(s, "issuer")
+	assert.Equal(4, issuer.Fetches())
+	assert.Equal("k1", issuer.AskedFor())
+}
+
+// TestKeystore_FetchThatMissesAnotherKey checks that a key is found although a fetch for another key, which the issuer
+// answers without it, has just completed or is in flight.
+func TestKeystore_FetchThatMissesAnotherKey(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	k1, k2 := newPublicKey(t), newPublicKey(t)
+	issuer := &fakeIssuer{
+		keys:          map[string]ed25519.PublicKey{"k1": k1, "k2": k2},
+		onlyIfNamed:   "k2",
+		maxAgeSeconds: 60,
+	}
+
+	// Just completed
+	s, _ := newStore(issuer)
+	_, err := s.Key(ctx, "issuer", "k1")
+	assert.NoError(err)
+	key, err := s.Key(ctx, "issuer", "k2")
+	assert.NoError(err)
+	assert.Equal(k2, key)
+	assert.Equal(2, issuer.Fetches())
+
+	// In flight
+	s, _ = newStore(issuer)
+	release := issuer.Block()
+	returned := make(chan error, 2)
+	lookup := func(kid string) {
+		_, err := s.Key(ctx, "issuer", kid)
+		returned <- err
+	}
+	go lookup("k1")
+	for issuer.Fetches() < 3 {
+		time.Sleep(time.Millisecond)
+	}
+	go lookup("k2")
+	time.Sleep(20 * time.Millisecond) // For the lookup to join the fetch
+	release()
+	assert.NoError(<-returned)
+	assert.NoError(<-returned)
+	assert.Equal(4, issuer.Fetches())
 }
 
 func TestKeystore_RefreshPoint(t *testing.T) {
@@ -195,10 +267,10 @@ func TestKeystore_RefreshPoint(t *testing.T) {
 	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": newPublicKey(t)}, maxAgeSeconds: 600}
 	maxAge := 600 * time.Second
 	for i := range 20 {
-		// The extra life of the keys of an incomplete fetch does not move their refresh point
+		// The extra life of an ephemeral key does not move its refresh point
 		trusted := maxAge
-		issuer.complete = i%2 == 0
-		if !issuer.complete {
+		issuer.ephemeral = i%2 == 0
+		if issuer.ephemeral {
 			trusted += MaxTokenLifetime
 		}
 		s, clock := newStore(issuer)
@@ -253,7 +325,7 @@ func TestKeystore_ExpiryDuringOutage(t *testing.T) {
 	ctx := t.Context()
 
 	k1 := newPublicKey(t)
-	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1}, maxAgeSeconds: 60, complete: true}
+	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1}, maxAgeSeconds: 60}
 	s, clock := newStore(issuer)
 	_, err := s.Key(ctx, "issuer", "k1")
 	assert.NoError(err)
@@ -289,59 +361,53 @@ func TestKeystore_ExpiryDuringOutage(t *testing.T) {
 	assert.Equal(4, issuer.Fetches())
 }
 
-func TestKeystore_PartialRefreshKeepsKeys(t *testing.T) {
+func TestKeystore_OmittedKeyExpires(t *testing.T) {
 	t.Parallel()
-	assert := testarossa.For(t)
-	ctx := t.Context()
 
-	k1, k2 := newPublicKey(t), newPublicKey(t)
-	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1, "k2": k2}, maxAgeSeconds: 60}
-	s, clock := newStore(issuer)
-	_, err := s.Key(ctx, "issuer", "k1")
-	assert.NoError(err)
+	for _, tc := range []struct {
+		name      string
+		ephemeral bool
+		trusted   time.Duration
+	}{
+		{"configured", false, time.Minute},
+		{"ephemeral", true, time.Minute + MaxTokenLifetime}, // For the tokens of a replica that shut down
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			ctx := t.Context()
 
-	// A refresh that misses k1 does not evict it
-	issuer.Serve(map[string]ed25519.PublicKey{"k2": k2})
-	clock.Advance(45 * time.Second)
-	_, err = s.Key(ctx, "issuer", "k2")
-	assert.NoError(err)
-	waitIdle(s, "issuer")
-	_, err = s.Key(ctx, "issuer", "k1")
-	assert.NoError(err)
+			k1, k2 := newPublicKey(t), newPublicKey(t)
+			issuer := &fakeIssuer{
+				keys:          map[string]ed25519.PublicKey{"k1": k1, "k2": k2},
+				maxAgeSeconds: 60,
+				ephemeral:     tc.ephemeral,
+			}
+			s, clock := newStore(issuer)
+			_, err := s.Key(ctx, "issuer", "k1")
+			assert.NoError(err)
 
-	// At its max age, k1 is still trusted for the tokens that its replica signed before it shut down
-	clock.Advance(15 * time.Second)
-	_, err = s.Key(ctx, "issuer", "k1")
-	assert.NoError(err)
-	waitIdle(s, "issuer")
+			// A refresh that omits k1 does not evict it, whether it is for another key or for k1 itself
+			issuer.Serve(map[string]ed25519.PublicKey{"k2": k2})
+			clock.Advance(45 * time.Second)
+			for _, kid := range []string{"k2", "k1", "k1"} {
+				_, err = s.Key(ctx, "issuer", kid)
+				assert.NoError(err)
+				waitIdle(s, "issuer")
+			}
+			assert.Equal(3, issuer.Fetches())
 
-	// It expires once the last of them has, while k2 was renewed
-	clock.Advance(MaxTokenLifetime)
-	_, err = s.Key(ctx, "issuer", "k1")
-	assert.True(errors.Is(err, ErrUnknownKey))
-	_, err = s.Key(ctx, "issuer", "k2")
-	assert.NoError(err)
-}
-
-func TestKeystore_CompleteRefreshEvicts(t *testing.T) {
-	t.Parallel()
-	assert := testarossa.For(t)
-	ctx := t.Context()
-
-	k1, k2 := newPublicKey(t), newPublicKey(t)
-	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1, "k2": k2}, maxAgeSeconds: 60, complete: true}
-	s, clock := newStore(issuer)
-	_, err := s.Key(ctx, "issuer", "k1")
-	assert.NoError(err)
-
-	// A complete refresh that omits k1 evicts it at once
-	issuer.Serve(map[string]ed25519.PublicKey{"k2": k2})
-	clock.Advance(45 * time.Second)
-	_, err = s.Key(ctx, "issuer", "k2")
-	assert.NoError(err)
-	waitIdle(s, "issuer")
-	_, err = s.Key(ctx, "issuer", "k1")
-	assert.True(errors.Is(err, ErrUnknownKey))
+			// It does not renew it either, as it does k2
+			clock.Advance(tc.trusted - 45*time.Second - 1)
+			_, err = s.Key(ctx, "issuer", "k1")
+			assert.NoError(err)
+			waitIdle(s, "issuer")
+			clock.Advance(1)
+			_, err = s.Key(ctx, "issuer", "k1")
+			assert.True(errors.Is(err, ErrUnknownKey))
+			_, err = s.Key(ctx, "issuer", "k2")
+			assert.NoError(err)
+		})
+	}
 }
 
 func TestKeystore_WaiterDeadline(t *testing.T) {
@@ -378,7 +444,7 @@ func TestKeystore_OneFetchAtATime(t *testing.T) {
 
 	k1 := newPublicKey(t)
 	issuer := &fakeIssuer{keys: map[string]ed25519.PublicKey{"k1": k1}, maxAgeSeconds: 60}
-	s, _ := newStore(issuer)
+	s, clock := newStore(issuer)
 	release := issuer.Block()
 
 	var wg sync.WaitGroup
@@ -397,12 +463,58 @@ func TestKeystore_OneFetchAtATime(t *testing.T) {
 	}
 	assert.Equal(1, issuer.Fetches())
 
-	// A flood of unknown keys within the interval makes no fetch
-	for range 100 {
-		_, err := s.Key(ctx, "issuer", "made-up")
+	// A flood of made-up key IDs makes one fetch a second, for the first of them
+	for i := range 100 {
+		_, err := s.Key(ctx, "issuer", "made-up-"+strconv.Itoa(i))
 		assert.True(errors.Is(err, ErrUnknownKey))
 	}
-	assert.Equal(1, issuer.Fetches())
+	assert.Equal(2, issuer.Fetches())
+
+	// One at a time holds for lookups of different keys too, and those that wait for the same fetch do not each start one
+	clock.Advance(MinFetchInterval)
+	release = issuer.Block()
+	for i := range 16 {
+		wg.Go(func() {
+			_, err := s.Key(ctx, "issuer", "made-up-"+strconv.Itoa(i))
+			assert.True(errors.Is(err, ErrUnknownKey))
+		})
+	}
+	time.Sleep(20 * time.Millisecond) // For the lookups to join the fetch
+	release()
+	wg.Wait()
+	assert.Equal(3, issuer.Fetches())
+}
+
+// TestKeystore_SlowIssuer checks that a lookup makes a single fetch for its key, also when the fetch takes longer than the
+// interval between fetches.
+func TestKeystore_SlowIssuer(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"unknown_key", nil},
+		{"failure", errors.New("issuer is down", http.StatusServiceUnavailable)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			issuer := &fakeIssuer{maxAgeSeconds: 60, err: tc.err}
+			clock := &fakeClock{now: time.Now()}
+			fetch := func(ctx context.Context, name string, kid string) (map[string]ed25519.PublicKey, int, bool, error) {
+				clock.Advance(2 * MinFetchInterval)
+				return issuer.Fetch(ctx, name, kid)
+			}
+			s := New(fetch, goLauncher, Clock(clock.Now))
+			_, err := s.Key(ctx, "issuer", "made-up")
+			assert.Error(err)
+			assert.Equal(tc.err == nil, errors.Is(err, ErrUnknownKey))
+			assert.Equal(1, issuer.Fetches())
+		})
+	}
 }
 
 func TestKeystore_FetchContext(t *testing.T) {

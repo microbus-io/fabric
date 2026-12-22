@@ -19,7 +19,7 @@ general:
   hostname: access.token.core
   description: AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.
   package: github.com/microbus-io/fabric/coreservices/accesstoken
-  modifiedAt: "2026-12-22T04:53:50Z"
+  modifiedAt: "2026-12-22T15:18:41Z"
 
 configs:
   KeyRotationInterval:
@@ -47,18 +47,21 @@ functions:
     method: ANY
     route: :666/mint
   JWKS:
-    signature: JWKS() (keys []JWK, maxAgeSeconds int)
+    signature: JWKS(kid string) (keys []JWK, maxAgeSeconds int)
     description: |-
-      JWKS aggregates public keys from all replicas and returns them in JWKS format, along with the number of seconds a
-      caller may trust them. A replica that does not respond in time, or answers with an error, is left out, so the
-      response may not hold every key, and the call fails only when no replica returns its keys. A caller refreshes each key
-      within the returned max age after it sent the request. It may trust a key that no later response renews for another 15
-      minutes, the longest that a token can live, since the replica that signed it may have shut down, and no longer.
+      JWKS returns the public keys of all replicas in JWKS format, along with the number of seconds a caller may trust them.
+      A replica returns its own keys and those that it last collected from the others, which can miss a key that is new. If
+      the caller names the key that it needs, and the replica does not hold it, the replica collects the keys again before it
+      responds. A caller refreshes each key within the returned max age after it sent the request. It may trust a key that no
+      later response renews for another 15 minutes, the longest that a token can live, since the replica that signed it may
+      have shut down, and no longer.
     method: ANY
     route: :888/jwks
   LocalKeys:
     signature: LocalKeys() (keys []JWK)
-    description: LocalKeys returns this replica's current and previous public keys in JWKS format.
+    description: |-
+      LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
+      others, each with the time that it expires.
     method: ANY
     route: :888/local-keys
     loadBalancing: none
@@ -68,3 +71,7 @@ tickers:
     signature: RotateKey()
     description: RotateKey checks if the current key has exceeded the rotation interval and generates a new key pair if so.
     interval: 10m
+  SyncKeys:
+    signature: SyncKeys()
+    description: SyncKeys collects the public keys that the other replicas hold, for JWKS to return along with the replica's own.
+    interval: 1m
