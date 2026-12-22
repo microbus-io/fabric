@@ -17,11 +17,10 @@ limitations under the License.
 package httpingress
 
 import (
-	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/coder/websocket"
-	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 )
 
@@ -48,27 +47,29 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			if len(list) != 1 || list[0].ID != id {
 				t.Fatalf("catalog: %+v", list)
 			}
+			if list[0].Host != host || list[0].Host != "ext-"+id+"."+f.svc.ID()+"."+httpingressapi.Hostname {
+				t.Fatalf("connection host: %s", list[0].Host)
+			}
+			labels := list[0].Labels
+			if operation == "labels" {
+				if !slices.Equal(labels["example"], []string{"value"}) || labels["audience"] != nil {
+					t.Fatalf("labels after the update: %v", labels)
+				}
+			} else if !slices.Equal(labels["audience"], []string{"fixture"}) {
+				t.Fatalf("labels: %v", labels)
+			}
 			seen++
 		}
 		if seen != 1 {
 			t.Fatalf("got %d catalog responses", seen)
-		}
-	case "get":
-		info, err := f.api.ForHost(host).WSInfo(f.ctx, id)
-		if err != nil || info.ID != id || len(info.Labels["audience"]) != 1 {
-			t.Fatalf("connection: %+v, %v", info, err)
-		}
-		if info.Host != host || info.Host != "ext-"+id+"."+f.svc.ID()+"."+httpingressapi.Hostname {
-			t.Fatalf("connection host: %s", info.Host)
 		}
 	case "close":
 		err := f.api.ForHost(host).WSClose(f.ctx, id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = f.api.ForHost(host).WSInfo(f.ctx, id)
-		if errors.StatusCode(err) != http.StatusNotFound {
-			t.Fatalf("get closed connection: %v", err)
+		if f.isListed(id) {
+			t.Fatal("closed connection still listed")
 		}
 		// A deliberate close tells the client so, with a normal closure rather than a dropped connection
 		_, _, err = conn.Read(f.ctx)

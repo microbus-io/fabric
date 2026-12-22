@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -375,6 +376,16 @@ func (f *socketFixture) findWebSockets(selector map[string][]string) ([]httpingr
 		connections = append(connections, listed...)
 	}
 	return connections, nil
+}
+
+// isListed reports whether the catalog lists the connection, which it does not once the connection drains or closes.
+func (f *socketFixture) isListed(id string) bool {
+	f.t.Helper()
+	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return slices.ContainsFunc(listed, func(c httpingressapi.WSConn) bool { return c.ID == id })
 }
 
 func (f *socketFixture) requireResult(ch <-chan socketCallResult, status int, body string) {

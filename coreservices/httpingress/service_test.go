@@ -4069,23 +4069,6 @@ func TestHTTPIngress_WSFind(t *testing.T) { // MARKER: WSFind
 	testWebSocketCatalog(t, "list")
 }
 
-func TestHTTPIngress_WSInfo(t *testing.T) { // MARKER: WSInfo
-	/*
-		HINT: Fill in test cases using the following pattern
-
-		t.Run("test_case_name", func(t *testing.T) {
-			assert := testarossa.For(t)
-
-			connection, err := client.WSInfo(ctx, conn)
-			assert.Expect(
-				connection, expectedConnection,
-				err, nil,
-			)
-		})
-	*/
-	testWebSocketCatalog(t, "get")
-}
-
 func TestHTTPIngress_WSUpdateLabels(t *testing.T) { // MARKER: WSUpdateLabels
 	/*
 		HINT: Fill in test cases using the following pattern

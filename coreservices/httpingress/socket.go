@@ -288,10 +288,8 @@ func (s *socket) writeChunk(job *socketWrite) bool {
 		return false
 	}
 	defer mem.Free(block)
+	s.svc.seams.Checkpoint(s.ctx, checkpointSocketChunk)
 	last := job.call != nil && job.index == job.count
-	if last {
-		s.svc.seams.Checkpoint(s.ctx, checkpointSocketLastChunk)
-	}
 	// Under the lock that marks the connection closing, so a call that its close reported as gone is never written
 	s.mu.Lock()
 	closing := s.closing.Load()

@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 423
+const Version = 424
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -316,23 +316,6 @@ type WSFindIn struct { // MARKER: WSFind
 
 type WSFindOut struct { // MARKER: WSFind
 	Connections []WSConn `json:"connections,omitzero" jsonschema_description:"Matching live connections"`
-}
-
-/*
-WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
-*/
-var WSInfo = define.Function{ // MARKER: WSInfo
-	Name: "WSInfo",
-	Host: Hostname, Method: "GET", Route: ":444/ws-info",
-	In: WSInfoIn{}, Out: WSInfoOut{},
-}
-
-type WSInfoIn struct { // MARKER: WSInfo
-	Conn string `json:"conn,omitzero" jsonschema_description:"Connection ID"`
-}
-
-type WSInfoOut struct { // MARKER: WSInfo
-	Connection WSConn `json:"connection,omitzero" jsonschema_description:"Live connection information"`
 }
 
 /*

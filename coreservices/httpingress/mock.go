@@ -31,7 +31,6 @@ import (
 type Mock struct {
 	*Intermediate
 	mockWSFind                                func(ctx context.Context, selector map[string][]string) (connections []httpingressapi.WSConn, err error) // MARKER: WSFind
-	mockWSInfo                                func(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error)                     // MARKER: WSInfo
 	mockWSUpdateLabels                        func(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error)  // MARKER: WSUpdateLabels
 	mockWSClose                               func(ctx context.Context, conn string) (err error)                                                       // MARKER: WSClose
 	mockWSRelay                               func(w http.ResponseWriter, r *http.Request) (err error)                                                 // MARKER: WSRelay
@@ -94,20 +93,6 @@ func (svc *Mock) WSFind(ctx context.Context, selector map[string][]string) (conn
 		connections, err = svc.mockWSFind(ctx, selector)
 	}
 	return connections, errors.Trace(err)
-}
-
-// MockWSInfo sets up a mock handler for WSInfo.
-func (svc *Mock) MockWSInfo(handler func(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error)) *Mock { // MARKER: WSInfo
-	svc.mockWSInfo = handler
-	return svc
-}
-
-// WSInfo executes the mock handler.
-func (svc *Mock) WSInfo(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error) { // MARKER: WSInfo
-	if svc.mockWSInfo != nil {
-		connection, err = svc.mockWSInfo(ctx, conn)
-	}
-	return connection, errors.Trace(err)
 }
 
 // MockWSUpdateLabels sets up a mock handler for WSUpdateLabels.

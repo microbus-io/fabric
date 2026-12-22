@@ -766,7 +766,8 @@ panics, so `ServeHTTP`'s recovery of a panic cannot leave a dead connection in t
 The window between the `101` and the attachment is instrumented with `seamster`: a checkpoint lets a test hold the
 handshake there, and a fault panics there. The ingress creates its `Seamster` in `OnStartup` with
 `testing.Testing()`, not `utils.Testing()` as the connector does, because `utils.Testing()` looks for the test runner
-on the calling goroutine's stack, and `OnStartup` runs on the application's goroutine rather than the test's.
+on the calling goroutine's stack, and `OnStartup` runs on the application's goroutine rather than the test's. A test that
+holds the startup itself sets one before, since `NewService` is generated.
 
 The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a 1xx
 response no body, so labels in the body of a `101` would survive within one process, where the response passes by
@@ -839,13 +840,15 @@ The `WebSocket` middleware admits an upgrade only from same-origin or from `Allo
 handshake carries the user's cookies whatever page opened it.
 
 The bus-only relay, `WSRelay` on `:435/{path...}`, is a manual subscription, activated in `OnStartup` and deactivated after
-the drain. The connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on
+the drain. `OnStartup` puts the ingress live, the relay and the catalog included, before it opens the listeners: a client acts
+on its connection as soon as it has the `101`, for example by calling a handler that looks for it, so the connection must be
+reachable on the bus by then (`TestHTTPIngress_WebSocketFindableOnceListening`). The connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on
 them for half of the shutdown budget, and then cancels them. An automatic relay would hold back the `go-away` until its
 calls in flight complete, while clients keep opening connections, and would cancel those calls when half of the budget is
 spent rather than let them finish within the drain.
 
-A connection that is draining takes no new calls, so the `:444` catalog, `WSFind`, `WSInfo`, `WSUpdateLabels` and `WSClose`
-on `:444/ws-*`, does not report it. A caller that found one would only have its call fail, though the client may already have
+A connection that is draining takes no new calls, so the `:444` catalog, `WSFind`, `WSUpdateLabels` and `WSClose` on
+`:444/ws-*`, does not report it. A caller that found one would only have its call fail, though the client may already have
 a new connection, and one that notifies every connection of a user would meet the same client twice. When the ingress
 shuts down, all of its connections drain, so the catalog has nothing to report, and its subscriptions are automatic, off the
 bus before the drain begins. `WSClose` still closes a connection that is draining on an ingress that runs on, so that a
@@ -861,7 +864,7 @@ connection is not in the path. A request whose host has no `ext-` segment is a `
 A caller addresses a connection as it would a microservice, with `ForHost(host)`: with the generated client of the
 microservice that defines what the remote clients serve, on port `:435`, or with the generated `WSRelay` for a request without a
 definition. The generated catalog methods reach the replica that holds the connection the same way:
-`ForHost(host).WSInfo(ctx, conn)`. There are no wrappers around them.
+`ForHost(host).WSClose(ctx, conn)`. There are no wrappers around them.
 
 `httpingressapi.WebSockets` addresses the connections by their labels. It returns a `service.Publisher`, which is all that a
 generated client needs, so a call to remote clients is typed as any other. It runs in the process of its caller, and only finds
@@ -892,8 +895,7 @@ holding replica. Called directly, they reach any replica, which reports a connec
 `WSFind` searches one replica's connections, so a gateway searches them all with the multicast client, and
 should treat a replica that fails to answer as an incomplete list rather than as missing connections.
 
-The catalog's routes carry no path arguments: the connection ID is a query argument of `WSInfo` and goes in the body
-of the others. Path arguments make a route readable to external REST clients, and the catalog is reachable only on the
+The catalog's routes carry no path arguments: the connection ID goes in the body. Path arguments make a route readable to external REST clients, and the catalog is reachable only on the
 bus, where a functional endpoint's arguments travel in the query or body anyway. Each route is its handler's name in
 kebab-case, under a `ws-` prefix that keeps the WebSocket endpoints together on `:444`.
 

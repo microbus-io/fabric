@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -36,6 +37,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/sub"
+	"github.com/microbus-io/seamster"
 )
 
 func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
@@ -278,6 +280,77 @@ func TestHTTPIngress_WebSocketClosedBeforeSent(t *testing.T) {
 	}
 }
 
+func TestHTTPIngress_WebSocketFindableOnceListening(t *testing.T) {
+	// With the startup held as soon as the listeners are open, a client connects, and its connection can be found and called
+	found := make(chan error, 1)
+	newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
+		svc.seams = seamster.New(true)
+		listening := svc.seams.Waiter(checkpointListening)
+		svc.seams.Break(checkpointListening)
+		go func() {
+			defer svc.seams.Resume(checkpointListening)
+			select {
+			case <-listening:
+			case <-t.Context().Done():
+				return
+			}
+			found <- findDuringStartup(t.Context(), svc)
+		}()
+	})
+	err := receiveSocketFixture(t, t.Context(), found)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// findDuringStartup connects to the ingress, finds the connection in the catalog, and calls it through the relay.
+func findDuringStartup(ctx context.Context, svc *Service) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, res, err := websocket.Dial(ctx, "http://127.0.0.1:22050/socket.fixture/connect?tab=startup", &websocket.DialOptions{
+		Subprotocols: []string{webSocketProtocol},
+	})
+	if err != nil {
+		return errors.New("upgrade during startup: %v, response %v", err, res)
+	}
+	defer conn.CloseNow()
+	var found []httpingressapi.WSConn
+	for r := range httpingressapi.NewMulticastClient(svc).WSFind(ctx, map[string][]string{"tab": {"startup"}}) {
+		connections, err := r.Get()
+		if err != nil {
+			return errors.Trace(err)
+		}
+		found = append(found, connections...)
+	}
+	if len(found) != 1 {
+		return errors.New("connection found %d times during startup", len(found))
+	}
+
+	// The client answers one request, which the relay brings it
+	go func() {
+		_, wire, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		m, err := parseFixtureFrame(wire)
+		if err != nil {
+			return
+		}
+		reply := "HTTP/1.1 200 OK\r\n" + frame.HeaderMsgId + ": " + m.h.Get(frame.HeaderMsgId) + "\r\n" +
+			frame.HeaderOpCode + ": " + frame.OpCodeResponse + "\r\nContent-Length: 2\r\n\r\nok"
+		_ = conn.Write(ctx, websocket.MessageBinary, []byte(reply))
+	}()
+	relayed, err := httpingressapi.NewClient(svc).ForHost(found[0].Host).WSRelay(ctx, "POST", "/during-startup", nil)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	body, err := io.ReadAll(relayed.Body)
+	if err != nil || string(body) != "ok" {
+		return errors.New("reply during startup: %q, %v", body, err)
+	}
+	return nil
+}
+
 func TestHTTPIngress_WebSocketUpgradeHeaders(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect-headers", &websocket.DialOptions{
@@ -309,9 +382,9 @@ func TestHTTPIngress_WebSocketUpgradeHeaders(t *testing.T) {
 func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
-	writing := f.svc.seams.Waiter(checkpointSocketLastChunk)
-	f.svc.seams.Break(checkpointSocketLastChunk)
-	defer f.svc.seams.Resume(checkpointSocketLastChunk)
+	writing := f.svc.seams.Waiter(checkpointSocketChunk)
+	f.svc.seams.Break(checkpointSocketChunk)
+	defer f.svc.seams.Resume(checkpointSocketChunk)
 	closing := f.svc.seams.Waiter(checkpointSocketCloseFrame)
 	f.svc.seams.Break(checkpointSocketCloseFrame)
 	defer f.svc.seams.Resume(checkpointSocketCloseFrame)
@@ -330,7 +403,7 @@ func TestHTTPIngress_WebSocketClosedWhileWriting(t *testing.T) {
 	}
 
 	// The call was reported as gone, so its request must not reach the client
-	f.svc.seams.Resume(checkpointSocketLastChunk)
+	f.svc.seams.Resume(checkpointSocketChunk)
 	time.Sleep(100 * time.Millisecond) // Time for the writer to write, were it to
 	f.svc.seams.Resume(checkpointSocketCloseFrame)
 	_, data, err := conn.Read(f.ctx)
@@ -483,10 +556,6 @@ func TestHTTPIngress_WebSocketDrainingIsGone(t *testing.T) {
 	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
 	if err != nil || len(listed) != 0 {
 		t.Fatalf("list: %+v, %v", listed, err)
-	}
-	_, err = f.api.ForHost(host).WSInfo(f.ctx, id)
-	if errors.StatusCode(err) != http.StatusNotFound {
-		t.Fatalf("info: %v", err)
 	}
 	err = f.api.ForHost(host).WSUpdateLabels(f.ctx, id, map[string][]string{"example": {"value"}}, nil)
 	if errors.StatusCode(err) != http.StatusNotFound {
@@ -657,9 +726,9 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	}
 	// A connection that the replica does not hold is not found
 	unknown := strings.Repeat("0", len(id))
-	_, err = f.api.WSInfo(f.ctx, unknown)
+	err = f.api.WSUpdateLabels(f.ctx, unknown, map[string][]string{"example": {"value"}}, nil)
 	if errors.StatusCode(err) != http.StatusNotFound {
-		t.Fatalf("get of an unknown connection: %v", err)
+		t.Fatalf("labels of an unknown connection: %v", err)
 	}
 	result := receiveSocketFixture(t, f.ctx, f.send(f.ctx, strings.Replace(host, id, unknown, 1), "/x", nil))
 	if !isSocketGone(result.err) {
@@ -670,12 +739,8 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	if errors.FaultCode(result.err) != "ack_timeout" {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
-	info, err := f.api.ForHost(host).WSInfo(f.ctx, id)
-	if err != nil || info.ID != id || info.Host != host {
-		t.Fatalf("get on the holding replica: %+v, %v", info, err)
-	}
 	listed, err := f.findWebSockets(map[string][]string{"audience": {"fixture"}})
-	if err != nil || len(listed) != 1 || listed[0].ID != id {
+	if err != nil || len(listed) != 1 || listed[0].ID != id || listed[0].Host != host {
 		t.Fatalf("list connections: %+v, %v", listed, err)
 	}
 	// A path that starts with // would name another host and port, here the fixture's echo endpoint
@@ -706,14 +771,13 @@ func testWebSocketsDisabled(t *testing.T) {
 		t.Fatalf("client's view of the close after WebSockets were turned off: %v", err)
 	}
 	for {
-		_, err := f.api.ForHost(host).WSInfo(f.ctx, id)
-		if errors.StatusCode(err) == http.StatusNotFound {
+		if !f.isListed(id) {
 			break
 		}
 		select {
 		case <-time.After(5 * time.Millisecond):
 		case <-f.ctx.Done():
-			t.Fatalf("connection outlived the drain: %v", err)
+			t.Fatal("connection outlived the drain")
 		}
 	}
 }
@@ -832,7 +896,7 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 	}
 
 	// A catalog call pinned to the replica that does not hold the connection does not find it
-	_, err = f.api.ForHost(replicas[1].ID()+"."+httpingressapi.Hostname).WSInfo(ctx, ids[0])
+	err = f.api.ForHost(replicas[1].ID()+"."+httpingressapi.Hostname).WSUpdateLabels(ctx, ids[0], map[string][]string{"example": {"value"}}, nil)
 	if errors.StatusCode(err) != http.StatusNotFound {
 		t.Fatalf("connection of replica 0 looked up on replica 1: %v", err)
 	}

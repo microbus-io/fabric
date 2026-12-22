@@ -102,7 +102,9 @@ type Service struct {
 
 // OnStartup is called when the microservice is started up.
 func (svc *Service) OnStartup(ctx context.Context) (err error) {
-	svc.seams = seamster.New(testing.Testing())
+	if svc.seams == nil { // A test may have set its own, to hold the startup
+		svc.seams = seamster.New(testing.Testing())
+	}
 	err = svc.OnChangedAllowedCredentialedOrigins(ctx)
 	if err != nil {
 		return errors.Trace(err)
@@ -140,9 +142,19 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	svc.certs.OnReload(svc.warnHostsWithoutCert)
 	svc.certs.Load(ctx)
 
+	// Live before the listeners open, so that a connection can be found and reached once its client has the 101
+	svc.sockets.Store(newSocketCatalog())
+	err = svc.ActivateSubscription(httpingressapi.WSRelay.Name)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	err = svc.ActivateAutomaticSubscriptions()
+	if err != nil {
+		return errors.Trace(err)
+	}
+
 	svc.mux.Lock()
 	svc.retryCtx, svc.retryCancel = context.WithCancel(svc.Lifetime())
-	svc.sockets.Store(newSocketCatalog())
 	svc.listeners = map[int]*httpListener{}
 	svc.retiring = map[*http.Server]context.CancelFunc{}
 	err = svc.applyHTTPServers(ctx)
@@ -150,10 +162,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 	if err != nil {
 		return errors.Trace(err)
 	}
-	err = svc.ActivateSubscription(httpingressapi.WSRelay.Name)
-	if err != nil {
-		return errors.Trace(err)
-	}
+	svc.seams.Checkpoint(ctx, checkpointListening)
 	var certsCtx context.Context
 	certsCtx, svc.certsCancel = context.WithCancel(svc.Lifetime())
 	certsDone := make(chan struct{})
@@ -1190,18 +1199,6 @@ func (svc *Service) WSFind(ctx context.Context, selector map[string][]string) (c
 	}
 	connections, err = catalog.list(selector)
 	return connections, errors.Trace(err)
-}
-
-/*
-WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
-*/
-func (svc *Service) WSInfo(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error) { // MARKER: WSInfo
-	catalog, err := svc.socketCatalogFor(conn)
-	if err != nil {
-		return connection, errors.Trace(err)
-	}
-	connection, err = catalog.get(conn)
-	return connection, errors.Trace(err)
 }
 
 /*

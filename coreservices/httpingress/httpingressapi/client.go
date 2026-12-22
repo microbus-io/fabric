@@ -195,43 +195,6 @@ func (_c MulticastClient) WSFind(ctx context.Context, selector map[string][]stri
 }
 
 /*
-WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
-*/
-func (_c Client) WSInfo(ctx context.Context, conn string) (connection WSConn, err error) { // MARKER: WSInfo
-	_in := WSInfoIn{Conn: conn}
-	_out := WSInfoOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSInfo.Method, WSInfo.Route, &_in, &_out)
-	return _out.Connection, err // No trace
-}
-
-// WSInfoResponse packs the response of WSInfo.
-type WSInfoResponse multicastResponse // MARKER: WSInfo
-
-// Get unpacks the return arguments of WSInfo.
-func (_res *WSInfoResponse) Get() (connection WSConn, err error) { // MARKER: WSInfo
-	_d := _res.data.(*WSInfoOut)
-	return _d.Connection, _res.err
-}
-
-/*
-WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
-*/
-func (_c MulticastClient) WSInfo(ctx context.Context, conn string) iter.Seq[*WSInfoResponse] { // MARKER: WSInfo
-	_in := WSInfoIn{Conn: conn}
-	_out := WSInfoOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSInfo.Method, WSInfo.Route, &_in, &_out)
-	return func(yield func(*WSInfoResponse) bool) {
-		for _r := range _queue {
-			_clone := _out
-			_r.data = &_clone
-			if !yield((*WSInfoResponse)(_r)) {
-				return
-			}
-		}
-	}
-}
-
-/*
 WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.
 */
 func (_c Client) WSUpdateLabels(ctx context.Context, conn string, add map[string][]string, remove map[string][]string) (err error) { // MARKER: WSUpdateLabels

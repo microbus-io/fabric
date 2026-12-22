@@ -45,8 +45,9 @@ const (
 
 // Seams for tests
 const (
+	checkpointListening        = "listening"        // OnStartup, once the listeners are open
 	checkpointSocketAccepted   = "socketAccepted"   // serveWebSocket, after Accept sent the 101, before the connection is attached
-	checkpointSocketLastChunk  = "socketLastChunk"  // writeChunk, before the last chunk of a call is marked sent and written
+	checkpointSocketChunk      = "socketChunk"      // writeChunk, before a chunk is marked sent and written
 	checkpointSocketCloseFrame = "socketCloseFrame" // closeGracefully, before the close frame is sent
 	faultPanicAfterAccept      = "panicAfterAccept"
 )

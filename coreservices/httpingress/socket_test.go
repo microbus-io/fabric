@@ -37,7 +37,7 @@ import (
 
 func testWebSocketRoundTrip(t *testing.T) {
 	f := newSocketFixture(t, true)
-	conn, host, _ := f.dial()
+	conn, host, id := f.dial()
 
 	t.Run("out_of_order", func(t *testing.T) {
 		f := *f
@@ -68,12 +68,19 @@ func testWebSocketRoundTrip(t *testing.T) {
 		f := *f
 		f.t = t
 		big := bytes.Repeat([]byte("request"), 512*1024)
+		// The writer is held at the first chunk until the small call is queued, or it could write the whole body first
+		writing := f.svc.seams.Waiter(checkpointSocketChunk)
+		f.svc.seams.Break(checkpointSocketChunk)
+		defer f.svc.seams.Resume(checkpointSocketChunk)
 		long := f.send(f.ctx, host, "/large", big)
+		receiveSocketFixture(t, f.ctx, writing)
+		small := f.send(f.ctx, host, "/small", nil)
+		f.waitPending(id, 2)
+		f.svc.seams.Resume(checkpointSocketChunk)
 		first := f.read(conn)
 		if first.path != "/large" || !strings.HasPrefix(first.h.Get(frame.HeaderFragment), "1/") {
 			t.Fatalf("first chunk: %s %v", first.path, first.h)
 		}
-		small := f.send(f.ctx, host, "/small", nil)
 		largeBytes := len(first.body)
 		smallSeen := false
 		for largeBytes < len(big) || !smallSeen {
@@ -190,14 +197,13 @@ func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		_, err := f.api.ForHost(host).WSInfo(f.ctx, id)
-		if errors.StatusCode(err) == http.StatusNotFound {
+		if !f.isListed(id) {
 			return
 		}
 		select {
 		case <-ticker.C:
 		case <-f.ctx.Done():
-			t.Fatalf("connection outlived its heartbeat: %v", err)
+			t.Fatal("connection outlived its heartbeat")
 		}
 	}
 }

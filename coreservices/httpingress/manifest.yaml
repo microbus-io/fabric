@@ -205,11 +205,6 @@ functions:
     method: POST
     route: :444/ws-find
     loadBalancing: none
-  WSInfo:
-    signature: WSInfo(conn string) (connection WSConn)
-    description: WSInfo returns information about a live connection. One that is draining is not found, as one that is closed.
-    method: GET
-    route: :444/ws-info
   WSUpdateLabels:
     signature: WSUpdateLabels(conn string, add map[string][]string, remove map[string][]string)
     description: WSUpdateLabels changes the labels on a live connection. One that is draining is not found, as one that is closed.

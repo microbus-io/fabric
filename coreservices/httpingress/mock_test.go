@@ -70,20 +70,6 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("w_s_info", func(t *testing.T) { // MARKER: WSInfo
-		_sublocal := struct {
-			assert *testarossa.Asserter
-			in     httpingressapi.WSInfoIn
-		}{}
-		_sublocal.assert = testarossa.For(t)
-
-		_local.mock.MockWSInfo(func(ctx context.Context, conn string) (connection httpingressapi.WSConn, err error) {
-			return
-		})
-		_, err := _local.mock.WSInfo(ctx, _sublocal.in.Conn)
-		_sublocal.assert.NoError(err)
-	})
-
 	t.Run("w_s_update_labels", func(t *testing.T) { // MARKER: WSUpdateLabels
 		_sublocal := struct {
 			assert *testarossa.Asserter
