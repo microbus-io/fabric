@@ -450,7 +450,7 @@ func TestAccessToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
 		t.Run("test_case_name", func(t *testing.T) {
 			assert := testarossa.For(t)
 
-			keys, err := client.LocalKeys(ctx)
+			keys, err := client.LocalKeys(ctx, "")
 			assert.NoError(err)
 		})
 	*/
@@ -458,7 +458,7 @@ func TestAccessToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
 	t.Run("returns_current_key", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		keys, err := client.LocalKeys(ctx)
+		keys, err := client.LocalKeys(ctx, "")
 		if assert.NoError(err) {
 			// Only current key, no previous yet
 			assert.Len(keys, 1)
@@ -480,11 +480,37 @@ func TestAccessToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
 		svc.peerKeys.Store("expired", accesstokenapi.JWK{KID: "expired", EXP: now})
 		svc.peerKeys.Store(ownKid, accesstokenapi.JWK{KID: ownKid, EXP: now + 60}) // As another replica remembers it
 
-		keys, err := client.LocalKeys(ctx)
+		keys, err := client.LocalKeys(ctx, "")
 		if assert.NoError(err) && assert.Len(keys, 2) {
 			assert.Equal(ownKid, keys[0].KID)
 			assert.Zero(keys[0].EXP)
 			assert.Equal(accesstokenapi.JWK{KID: "other", EXP: now + 60}, keys[1])
+		}
+	})
+
+	t.Run("leaves_out_keys_of_others_that_the_caller_holds", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		defer forgetPeers(svc)
+		ownKid, now := svc.currentKey.kid, time.Now().Unix()
+		svc.peerKeys.Store("a", accesstokenapi.JWK{KID: "a", EXP: now + 60})
+		svc.peerKeys.Store("b", accesstokenapi.JWK{KID: "b", EXP: now + 60})
+
+		// The order of the keys and when they expire do not matter
+		same := []accesstokenapi.JWK{{KID: "b"}, {KID: ownKid}, {KID: "a"}}
+		for range 10 {
+			keys, err := client.LocalKeys(ctx, hashKeys(same))
+			if assert.NoError(err) && assert.Len(keys, 1) {
+				assert.Equal(ownKid, keys[0].KID)
+			}
+		}
+
+		// A caller that holds fewer or other keys gets them all
+		other := accesstokenapi.JWK{KID: "c"}
+		for _, known := range [][]accesstokenapi.JWK{nil, same[:2], {same[0], same[1], other}, append(same, other)} {
+			keys, err := client.LocalKeys(ctx, hashKeys(known))
+			assert.NoError(err)
+			assert.Len(keys, 3)
 		}
 	})
 
@@ -500,7 +526,7 @@ func TestAccessToken_LocalKeys(t *testing.T) { // MARKER: LocalKeys
 		err = svc.RotateKey(ctx)
 		assert.NoError(err)
 
-		keys, err := client.LocalKeys(ctx)
+		keys, err := client.LocalKeys(ctx, "")
 		if assert.NoError(err) {
 			assert.Len(keys, 2)
 			// Both should have different KIDs
@@ -824,7 +850,7 @@ func TestAccessToken_FailingReplica(t *testing.T) {
 	// Initialize the microservice under test, and replicas of which one fails
 	svc, healthy := NewService(), NewService()
 	failing := NewMock()
-	failing.MockLocalKeys(func(ctx context.Context) (keys []accesstokenapi.JWK, err error) {
+	failing.MockLocalKeys(func(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error) {
 		return nil, errors.New("replica is failing", http.StatusInternalServerError)
 	})
 
@@ -1019,6 +1045,60 @@ func TestAccessToken_ClaimsTransformerOutcomes(t *testing.T) {
 		})
 		assert.Error(err)
 	})
+}
+
+// TestAccessToken_SyncOfSameKeys verifies that replicas that hold the same keys return only their own to each other, which
+// renews those keys, and not one of a replica that shut down.
+func TestAccessToken_SyncOfSameKeys(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	replicas := []*Service{NewService(), NewService(), NewService()}
+	app := application.New()
+	for _, replica := range replicas {
+		app.Add(replica)
+	}
+	app.RunInTest(t)
+
+	soon := time.Now().Add(time.Minute).Unix()
+	kids := []string{"gone"}
+	for _, replica := range replicas {
+		kids = append(kids, replica.currentKey.kid)
+	}
+	for _, replica := range replicas {
+		for _, kid := range kids {
+			replica.peerKeys.Store(kid, accesstokenapi.JWK{KID: kid, EXP: soon})
+		}
+	}
+	replicas[1].peerKeys.Store("gone", accesstokenapi.JWK{KID: "gone", EXP: soon + 30})
+
+	known, err := replicas[0].LocalKeys(ctx, "")
+	assert.NoError(err)
+	assert.Len(known, 4)
+	returned := 0
+	for e := range accesstokenapi.NewMulticastClient(replicas[0]).LocalKeys(ctx, hashKeys(known)) {
+		keys, err := e.Get()
+		assert.NoError(err)
+		returned += len(keys)
+	}
+	assert.Equal(3, returned)
+
+	err = replicas[0].SyncKeys(ctx)
+	assert.NoError(err)
+	for _, kid := range kids {
+		key, ok := replicas[0].peerKeys.Load(kid)
+		assert.True(ok)
+		assert.Equal(kid != "gone", key.EXP > soon)
+	}
+
+	// Once the replica drops the key, it gets it from one that holds it for longer
+	replicas[0].peerKeys.Delete("gone")
+	err = replicas[0].SyncKeys(ctx)
+	assert.NoError(err)
+	key, ok := replicas[0].peerKeys.Load("gone")
+	assert.True(ok)
+	assert.Equal(soon+30, key.EXP)
 }
 
 func TestAccessToken_SyncKeys(t *testing.T) { // MARKER: SyncKeys

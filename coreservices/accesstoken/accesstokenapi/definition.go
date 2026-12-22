@@ -33,7 +33,7 @@ const Hostname = "access.token.core"
 const Name = "AccessToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 9
+const Version = 10
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.`
@@ -109,7 +109,7 @@ type JWKSOut struct { // MARKER: JWKS
 
 /*
 LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-others, each with the time that it expires.
+others, each with the time that it expires. It returns only its own if the caller already holds the same keys.
 */
 var LocalKeys = define.Function{ // MARKER: LocalKeys
 	Name: "LocalKeys",
@@ -120,6 +120,7 @@ var LocalKeys = define.Function{ // MARKER: LocalKeys
 
 // LocalKeysIn are the input arguments of LocalKeys.
 type LocalKeysIn struct { // MARKER: LocalKeys
+	KnownHash string `json:"knownHash,omitzero" jsonschema_description:"KnownHash is the hash of the IDs of the keys that the caller holds, if any"`
 }
 
 // LocalKeysOut are the output arguments of LocalKeys.

@@ -85,13 +85,14 @@ func TestAccesstoken_Mock(t *testing.T) {
 	t.Run("local_keys", func(t *testing.T) { // MARKER: LocalKeys
 		_sublocal := struct {
 			assert *testarossa.Asserter
+			in     accesstokenapi.LocalKeysIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockLocalKeys(func(ctx context.Context) (keys []accesstokenapi.JWK, err error) {
+		_local.mock.MockLocalKeys(func(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error) {
 			return
 		})
-		_, err := _local.mock.LocalKeys(ctx)
+		_, err := _local.mock.LocalKeys(ctx, _sublocal.in.KnownHash)
 		_sublocal.assert.NoError(err)
 	})
 

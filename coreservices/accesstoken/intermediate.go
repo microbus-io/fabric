@@ -46,7 +46,7 @@ type ToDo interface {
 	OnShutdown(ctx context.Context) (err error)
 	Mint(ctx context.Context, claims any) (token string, err error)                                 // MARKER: Mint
 	JWKS(ctx context.Context, kid string) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
-	LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error)                           // MARKER: LocalKeys
+	LocalKeys(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error)         // MARKER: LocalKeys
 	RotateKey(ctx context.Context) (err error)                                                      // MARKER: RotateKey
 	SyncKeys(ctx context.Context) (err error)                                                       // MARKER: SyncKeys
 }
@@ -117,7 +117,7 @@ have shut down, and no longer.`),
 		accesstokenapi.LocalKeys.Name, svc.doLocalKeys,
 		sub.At(accesstokenapi.LocalKeys.Method, accesstokenapi.LocalKeys.Route),
 		sub.Description(`LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-others, each with the time that it expires.`),
+others, each with the time that it expires. It returns only its own if the caller already holds the same keys.`),
 		sub.NoQueue(),
 		sub.Function(accesstokenapi.LocalKeysIn{}, accesstokenapi.LocalKeysOut{}),
 	)
@@ -221,7 +221,7 @@ func (svc *Intermediate) doLocalKeys(w http.ResponseWriter, r *http.Request) (er
 	var in accesstokenapi.LocalKeysIn
 	var out accesstokenapi.LocalKeysOut
 	err = marshalFunction(w, r, accesstokenapi.LocalKeys.Route, &in, &out, func(_ any, _ any) error {
-		out.Keys, err = svc.LocalKeys(r.Context())
+		out.Keys, err = svc.LocalKeys(r.Context(), in.KnownHash)
 		return err // No trace
 	})
 	return err // No trace

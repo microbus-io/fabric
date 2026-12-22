@@ -20,7 +20,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"math"
 	"net/http"
 	"slices"
@@ -225,9 +227,9 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 
 /*
 LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-others, each with the time that it expires.
+others, each with the time that it expires. It returns only its own if the caller already holds the same keys.
 */
-func (svc *Service) LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error) { // MARKER: LocalKeys
+func (svc *Service) LocalKeys(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error) { // MARKER: LocalKeys
 	svc.mu.RLock()
 	current := svc.currentKey
 	previous := svc.previousKey
@@ -246,12 +248,16 @@ func (svc *Service) LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, e
 			ALG: "EdDSA",
 		})
 	}
+	own := len(keys)
 	now := time.Now().Unix()
 	for kid, key := range svc.peerKeys.ToMap() {
 		// The others return this replica's own keys too
 		if now < key.EXP && !containsKey(keys, kid) {
 			keys = append(keys, key)
 		}
+	}
+	if knownHash == hashKeys(keys) {
+		return keys[:own], nil
 	}
 	return keys, nil
 }
@@ -265,7 +271,7 @@ later response renews for another 15 minutes, the longest that a token can live,
 have shut down, and no longer.
 */
 func (svc *Service) JWKS(ctx context.Context, kid string) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
-	keys, err = svc.LocalKeys(ctx)
+	keys, err = svc.LocalKeys(ctx, "")
 	if err != nil {
 		return nil, 0, errors.Trace(err)
 	}
@@ -274,7 +280,7 @@ func (svc *Service) JWKS(ctx context.Context, kid string) (keys []accesstokenapi
 		if err != nil {
 			return nil, 0, errors.Trace(err)
 		}
-		keys, err = svc.LocalKeys(ctx)
+		keys, err = svc.LocalKeys(ctx, "")
 		if err != nil {
 			return nil, 0, errors.Trace(err)
 		}
@@ -286,7 +292,11 @@ func (svc *Service) JWKS(ctx context.Context, kid string) (keys []accesstokenapi
 SyncKeys collects the public keys that the other replicas hold, for JWKS to return along with the replica's own.
 */
 func (svc *Service) SyncKeys(ctx context.Context) (err error) { // MARKER: SyncKeys
-	for e := range accesstokenapi.NewMulticastClient(svc).LocalKeys(ctx) {
+	known, err := svc.LocalKeys(ctx, "")
+	if err != nil {
+		return errors.Trace(err)
+	}
+	for e := range accesstokenapi.NewMulticastClient(svc).LocalKeys(ctx, hashKeys(known)) {
 		keys, err := e.Get()
 		if err != nil {
 			svc.LogWarn(ctx, "Leaving out the keys of a replica", "error", err)
@@ -305,6 +315,17 @@ func (svc *Service) SyncKeys(ctx context.Context) (err error) { // MARKER: SyncK
 		svc.mu.Unlock()
 	}
 	return nil
+}
+
+// hashKeys returns a hash of the IDs of the keys, whatever their order.
+func hashKeys(keys []accesstokenapi.JWK) string {
+	kids := make([]string, 0, len(keys))
+	for _, key := range keys {
+		kids = append(kids, key.KID)
+	}
+	slices.Sort(kids)
+	hash := sha256.Sum256([]byte(strings.Join(kids, " ")))
+	return hex.EncodeToString(hash[:])
 }
 
 // containsKey tells whether one of the keys has the given ID.

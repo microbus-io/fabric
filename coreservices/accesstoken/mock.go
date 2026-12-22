@@ -31,7 +31,7 @@ type Mock struct {
 	*Intermediate
 	mockMint      func(ctx context.Context, claims any) (token string, err error)                                 // MARKER: Mint
 	mockJWKS      func(ctx context.Context, kid string) (keys []accesstokenapi.JWK, maxAgeSeconds int, err error) // MARKER: JWKS
-	mockLocalKeys func(ctx context.Context) (keys []accesstokenapi.JWK, err error)                                // MARKER: LocalKeys
+	mockLocalKeys func(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error)              // MARKER: LocalKeys
 	mockRotateKey func(ctx context.Context) (err error)                                                           // MARKER: RotateKey
 	mockSyncKeys  func(ctx context.Context) (err error)                                                           // MARKER: SyncKeys
 }
@@ -86,15 +86,15 @@ func (svc *Mock) JWKS(ctx context.Context, kid string) (keys []accesstokenapi.JW
 }
 
 // MockLocalKeys sets up a mock handler for LocalKeys.
-func (svc *Mock) MockLocalKeys(handler func(ctx context.Context) (keys []accesstokenapi.JWK, err error)) *Mock { // MARKER: LocalKeys
+func (svc *Mock) MockLocalKeys(handler func(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error)) *Mock { // MARKER: LocalKeys
 	svc.mockLocalKeys = handler
 	return svc
 }
 
 // LocalKeys executes the mock handler.
-func (svc *Mock) LocalKeys(ctx context.Context) (keys []accesstokenapi.JWK, err error) { // MARKER: LocalKeys
+func (svc *Mock) LocalKeys(ctx context.Context, knownHash string) (keys []accesstokenapi.JWK, err error) { // MARKER: LocalKeys
 	if svc.mockLocalKeys != nil {
-		keys, err = svc.mockLocalKeys(ctx)
+		keys, err = svc.mockLocalKeys(ctx, knownHash)
 	}
 	return keys, errors.Trace(err)
 }

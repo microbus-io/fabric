@@ -19,7 +19,7 @@ general:
   hostname: access.token.core
   description: AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.
   package: github.com/microbus-io/fabric/coreservices/accesstoken
-  modifiedAt: "2026-12-22T15:18:41Z"
+  modifiedAt: "2026-12-22T16:30:11Z"
 
 configs:
   KeyRotationInterval:
@@ -58,10 +58,10 @@ functions:
     method: ANY
     route: :888/jwks
   LocalKeys:
-    signature: LocalKeys() (keys []JWK)
+    signature: LocalKeys(knownHash string) (keys []JWK)
     description: |-
       LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-      others, each with the time that it expires.
+      others, each with the time that it expires. It returns only its own if the caller already holds the same keys.
     method: ANY
     route: :888/local-keys
     loadBalancing: none

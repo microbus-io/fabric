@@ -50,6 +50,13 @@ own for such a key: the replicas would pass it to each other forever. Only a key
 replica that returned it, gets 30 minutes from now. A replica collects the same key from several others, in any order, and
 keeps the latest time. When every replica stops before another starts, their keys are lost.
 
+A replica that collects sends a hash of the IDs of the keys that it holds. One that holds the same keys returns only its
+own, or N replicas would send N cubed keys to each other every minute, although almost all of these collections bring
+nothing new. Do not have it return nothing, or only a flag: the replica that collects could not tell which keys are of
+running replicas, so it would let these expire, or renew that of one that shut down (`TestAccessToken_SyncOfSameKeys`). The
+hash leaves out the times that the keys expire, which differ between replicas. One that drops a key sooner than
+others no longer has the same hash, and gets the key from them again until the latest of their times.
+
 A response can still miss a key, so it does not tell verifiers that a key was withdrawn. They renew the keys that a
 response returns and let the others expire. Each response carries `maxAgeSeconds`, from the `JWKSMaxAge` config (15m by
 default): how long a verifier may trust each key after it requested it. The verifiers' rules are in `internal/keystore`.

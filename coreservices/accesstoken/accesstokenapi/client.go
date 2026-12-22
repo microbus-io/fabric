@@ -243,10 +243,10 @@ func (_c MulticastClient) JWKS(ctx context.Context, kid string) iter.Seq[*JWKSRe
 
 /*
 LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-others, each with the time that it expires.
+others, each with the time that it expires. It returns only its own if the caller already holds the same keys.
 */
-func (_c Client) LocalKeys(ctx context.Context) (keys []JWK, err error) { // MARKER: LocalKeys
-	_in := LocalKeysIn{}
+func (_c Client) LocalKeys(ctx context.Context, knownHash string) (keys []JWK, err error) { // MARKER: LocalKeys
+	_in := LocalKeysIn{KnownHash: knownHash}
 	_out := LocalKeysOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, LocalKeys.Method, LocalKeys.Route, &_in, &_out)
 	return _out.Keys, err // No trace
@@ -263,10 +263,10 @@ func (_res *LocalKeysResponse) Get() (keys []JWK, err error) { // MARKER: LocalK
 
 /*
 LocalKeys returns the public keys that this replica holds, in JWKS format: its own, and those that it collected from the
-others, each with the time that it expires.
+others, each with the time that it expires. It returns only its own if the caller already holds the same keys.
 */
-func (_c MulticastClient) LocalKeys(ctx context.Context) iter.Seq[*LocalKeysResponse] { // MARKER: LocalKeys
-	_in := LocalKeysIn{}
+func (_c MulticastClient) LocalKeys(ctx context.Context, knownHash string) iter.Seq[*LocalKeysResponse] { // MARKER: LocalKeys
+	_in := LocalKeysIn{KnownHash: knownHash}
 	_out := LocalKeysOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, LocalKeys.Method, LocalKeys.Route, &_in, &_out)
 	return func(yield func(*LocalKeysResponse) bool) {
