@@ -47,16 +47,19 @@ type socket struct {
 	done        chan struct{}
 	closing     atomic.Bool   // A close has begun, so the catalog no longer reports the connection
 	closed      chan struct{} // Closed when a close begins, ending the calls pending on the connection
-	expiry      time.Duration // How long the connection stays open before it drains, or 0 for no limit
+	expiry      time.Duration // How long the connection stays open before it drains
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
-	mu       sync.Mutex
-	reason   string
-	draining bool
-	wake     chan struct{}
-	queue    list.List
-	pending  map[string]*socketCall
+	mu            sync.Mutex
+	reason        string
+	draining      bool        // Go-away is sent
+	drainDeadline time.Time   // When the grace of a draining connection ends
+	drainTimer    *time.Timer // Ends the grace
+	retired       bool        // The grace is over, so the connection takes no new calls and closes once none is pending
+	wake          chan struct{}
+	queue         list.List
+	pending       map[string]*socketCall
 }
 
 // terminate closes the connection at once, and records the reason it ended unless one was recorded already. It also
@@ -136,15 +139,9 @@ func (s *socket) signal() {
 	}
 }
 
-// takesCalls reports whether the connection takes new calls, which one that is draining or closing does not.
-func (s *socket) takesCalls() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.draining && !s.closing.Load()
-}
-
-// drain posts go-away to the client on its control port, :888, and has the writer close the connection once no call to
-// the client remains pending. It awaits no reply, so a reply is dropped as any reply to no pending call.
+// drain posts go-away to the client on its control port, :888, so that it opens another connection. The connection takes
+// calls for a grace, while the client reconnects, then takes no new calls and closes once none is pending. The ingress
+// awaits no reply, so a reply is dropped as any reply to no pending call.
 func (s *socket) drain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -152,6 +149,8 @@ func (s *socket) drain() {
 		return
 	}
 	s.draining = true
+	s.drainDeadline = time.Now().Add(socketGoAwayGrace)
+	s.drainTimer = time.AfterFunc(socketGoAwayGrace, s.retire)
 	h := make(http.Header)
 	h.Set("Host", s.id+":888")
 	frame.Of(h).SetMessageID(utils.RandomIdentifier(22))
@@ -166,13 +165,20 @@ func (s *socket) drain() {
 	s.signal()
 }
 
+// retire ends the grace of a draining connection, after which it takes no new calls, and has the writer close it once
+// none is pending.
+func (s *socket) retire() {
+	s.mu.Lock()
+	s.retired = true
+	s.mu.Unlock()
+	s.signal()
+}
+
 // run serves the connection until it closes, then removes it from the catalog. It reads on the calling goroutine,
 // and writes and pings on goroutines of its own.
 func (s *socket) run() {
-	if s.expiry > 0 {
-		expire := time.AfterFunc(s.expiry, s.drain)
-		defer expire.Stop()
-	}
+	expire := time.AfterFunc(s.expiry, s.drain)
+	defer expire.Stop()
 	s.conn.SetReadLimit(int64(socketChunkBytes + socketHeaderLimit))
 	var tasks sync.WaitGroup
 	tasks.Go(s.writeLoop)
@@ -183,6 +189,9 @@ func (s *socket) run() {
 	s.catalog.remove(s)
 	s.mu.Lock()
 	s.queue.Init()
+	if s.drainTimer != nil {
+		s.drainTimer.Stop()
+	}
 	s.mu.Unlock()
 	close(s.done)
 }
@@ -222,14 +231,14 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 }
 
 // writeLoop writes the queued messages to the client a chunk at a time, rotating among them so that a large message
-// does not hold up the others. It closes a draining connection once nothing remains to write or await.
+// does not hold up the others. It closes a draining connection whose grace is over once nothing remains to write or await.
 func (s *socket) writeLoop() {
 	// A closing connection writes nothing more, not even a queued chunk after its close frame
 	for s.ctx.Err() == nil && !s.closing.Load() {
 		s.mu.Lock()
 		head := s.queue.Front()
 		if head == nil {
-			drained := s.draining && len(s.pending) == 0
+			drained := s.retired && len(s.pending) == 0
 			s.mu.Unlock()
 			if drained {
 				s.closeWith("drain", websocket.StatusGoingAway)
@@ -330,7 +339,7 @@ func (s *socket) request(
 		body:   body,
 	}
 	s.mu.Lock()
-	if s.reason != "" || s.draining {
+	if s.reason != "" || s.retired {
 		s.mu.Unlock()
 		return nil, socketGone(s.id)
 	}

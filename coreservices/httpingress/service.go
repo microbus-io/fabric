@@ -1174,8 +1174,8 @@ client: with WebSockets to find the connections by their labels, or with ForHost
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
-- websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
-does not come back, so find the client's new connection, or another client.
+- websocket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does
+not come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
 - time_budget, a 408: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
@@ -1188,8 +1188,9 @@ func (svc *Service) WSRelay(w http.ResponseWriter, r *http.Request) (err error) 
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
-which take no new calls. Call it with the multicast client to search every replica.
+WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
+replica.
 */
 func (svc *Service) WSFind(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) { // MARKER: WSFind
 	catalog := svc.sockets.Load()
@@ -1201,26 +1202,24 @@ func (svc *Service) WSFind(ctx context.Context, selector httpingressapi.WSSelect
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
-draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
-to wait for every replica.
+WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) WSAddLabels(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) { // MARKER: WSAddLabels
 	return errors.Trace(svc.relabelSockets(selector, labels, true))
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
-are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
-client to wait for every replica.
+WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) WSRemoveLabels(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) { // MARKER: WSRemoveLabels
 	return errors.Trace(svc.relabelSockets(selector, labels, false))
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
-tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
+WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+reconnect. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) WSClose(ctx context.Context, selector httpingressapi.WSSelector) (err error) { // MARKER: WSClose
 	catalog := svc.sockets.Load()

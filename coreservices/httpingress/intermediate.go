@@ -111,34 +111,33 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: WSFind
 		httpingressapi.WSFind.Name, svc.doWSFind,
 		sub.At(httpingressapi.WSFind.Method, httpingressapi.WSFind.Route),
-		sub.Description(`WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
-which take no new calls. Call it with the multicast client to search every replica.`),
+		sub.Description(`WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
+replica.`),
 		sub.NoQueue(),
 		sub.Function(httpingressapi.WSFindIn{}, httpingressapi.WSFindOut{}),
 	)
 	svc.Subscribe( // MARKER: WSAddLabels
 		httpingressapi.WSAddLabels.Name, svc.doWSAddLabels,
 		sub.At(httpingressapi.WSAddLabels.Method, httpingressapi.WSAddLabels.Route),
-		sub.Description(`WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
-draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
-to wait for every replica.`),
+		sub.Description(`WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
 		sub.Function(httpingressapi.WSAddLabelsIn{}, httpingressapi.WSAddLabelsOut{}),
 	)
 	svc.Subscribe( // MARKER: WSRemoveLabels
 		httpingressapi.WSRemoveLabels.Name, svc.doWSRemoveLabels,
 		sub.At(httpingressapi.WSRemoveLabels.Method, httpingressapi.WSRemoveLabels.Route),
-		sub.Description(`WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
-are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
-client to wait for every replica.`),
+		sub.Description(`WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
 		sub.Function(httpingressapi.WSRemoveLabelsIn{}, httpingressapi.WSRemoveLabelsOut{}),
 	)
 	svc.Subscribe( // MARKER: WSClose
 		httpingressapi.WSClose.Name, svc.doWSClose,
 		sub.At(httpingressapi.WSClose.Method, httpingressapi.WSClose.Route),
-		sub.Description(`WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
-tells their clients not to reconnect. Call it with the multicast client to wait for every replica.`),
+		sub.Description(`WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+reconnect. Call it with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
 		sub.Function(httpingressapi.WSCloseIn{}, httpingressapi.WSCloseOut{}),
 	)
@@ -152,8 +151,8 @@ client: with WebSockets to find the connections by their labels, or with ForHost
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
-- websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
-does not come back, so find the client's new connection, or another client.
+- websocket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does
+not come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
 - time_budget, a 408: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
@@ -323,9 +322,10 @@ still be reached in other ways, such as a function that is a tool of the MCP por
 	)
 	svc.DefineConfig( // MARKER: WebSocketMaxLifetime
 		httpingressapi.WebSocketMaxLifetime.Name,
-		cfg.Description(`WebSocketMaxLifetime is the longest a WebSocket connection stays open before the ingress drains it, asking the client
-to reconnect. Each connection's lifetime is shortened by up to a tenth at random, so connections opened together do
-not reconnect together. 0 means no limit.`),
+		cfg.Description(`WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
+outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect, and closes the connection
+once the calls pending on it complete. Each connection's lifetime is shortened by up to a tenth at random, so connections
+opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.`),
 		cfg.DefaultValue(httpingressapi.WebSocketMaxLifetime.Default),
 		cfg.Validation(httpingressapi.WebSocketMaxLifetime.Validation),
 	)
@@ -668,9 +668,10 @@ func (svc *Intermediate) SetWebSocketsEnabled(value bool) (err error) { // MARKE
 }
 
 /*
-WebSocketMaxLifetime is the longest a WebSocket connection stays open before the ingress drains it, asking the client
-to reconnect. Each connection's lifetime is shortened by up to a tenth at random, so connections opened together do
-not reconnect together. 0 means no limit.
+WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
+outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect, and closes the connection
+once the calls pending on it complete. Each connection's lifetime is shortened by up to a tenth at random, so connections
+opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.
 */
 func (svc *Intermediate) WebSocketMaxLifetime() (value time.Duration) { // MARKER: WebSocketMaxLifetime
 	_val := svc.Config(httpingressapi.WebSocketMaxLifetime.Name)

@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 425
+const Version = 426
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -267,15 +267,16 @@ var WebSocketsEnabled = define.Config{ // MARKER: WebSocketsEnabled
 }
 
 /*
-WebSocketMaxLifetime is the longest a WebSocket connection stays open before the ingress drains it, asking the client
-to reconnect. Each connection's lifetime is shortened by up to a tenth at random, so connections opened together do
-not reconnect together. 0 means no limit.
+WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
+outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect, and closes the connection
+once the calls pending on it complete. Each connection's lifetime is shortened by up to a tenth at random, so connections
+opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.
 */
 var WebSocketMaxLifetime = define.Config{ // MARKER: WebSocketMaxLifetime
 	Name:       "WebSocketMaxLifetime",
 	Value:      time.Duration(0),
 	Default:    "1h",
-	Validation: "dur [0s,]",
+	Validation: "dur [1s,24h]",
 }
 
 /*
@@ -286,8 +287,8 @@ client: with WebSockets to find the connections by their labels, or with ForHost
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
-- websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
-does not come back, so find the client's new connection, or another client.
+- websocket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does
+not come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
 - time_budget, a 408: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
@@ -301,8 +302,9 @@ var WSRelay = define.Web{ // MARKER: WSRelay
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
-which take no new calls. Call it with the multicast client to search every replica.
+WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
+replica.
 */
 var WSFind = define.Function{ // MARKER: WSFind
 	Name: "WSFind",
@@ -319,9 +321,8 @@ type WSFindOut struct { // MARKER: WSFind
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
-draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
-to wait for every replica.
+WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 var WSAddLabels = define.Function{ // MARKER: WSAddLabels
 	Name: "WSAddLabels",
@@ -338,9 +339,8 @@ type WSAddLabelsOut struct { // MARKER: WSAddLabels
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
-are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
-client to wait for every replica.
+WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 var WSRemoveLabels = define.Function{ // MARKER: WSRemoveLabels
 	Name: "WSRemoveLabels",
@@ -357,8 +357,8 @@ type WSRemoveLabelsOut struct { // MARKER: WSRemoveLabels
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
-tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
+WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+reconnect. Call it with the multicast client to wait for every replica.
 */
 var WSClose = define.Function{ // MARKER: WSClose
 	Name: "WSClose",

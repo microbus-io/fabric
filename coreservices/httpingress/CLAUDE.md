@@ -856,12 +856,20 @@ them for half of the shutdown budget, and then cancels them. An automatic relay 
 calls in flight complete, while clients keep opening connections, and would cancel those calls when half of the budget is
 spent rather than let them finish within the drain.
 
-A connection that is draining takes no new calls, so the `:444` catalog, `WSFind`, `WSAddLabels`, `WSRemoveLabels` and
-`WSClose` on `:444/ws-*`, does not report it or change its labels. A caller that found one would only have its call
-fail, though the client may already have a new connection, and one that notifies every connection of a user would meet
-the same client twice. When the ingress shuts down, all of its connections drain, so the catalog has nothing to report,
-and its subscriptions are automatic, off the bus before the drain begins. `WSClose` still closes a connection that is
-draining on an ingress that runs on, so that a gateway can cut off a user at once.
+A connection that is draining takes calls for a grace of 4 seconds after its `go-away` (`socketGoAwayGrace`), while its
+client opens another, and the `:444` catalog, `WSFind`, `WSAddLabels`, `WSRemoveLabels` and `WSClose` on `:444/ws-*`,
+treats it as any other then. `WSFind` reports the end of the grace as `WSConn.DrainDeadline`, so that a gateway can pass
+over a connection that is about to stop taking calls. A client that has already opened another connection gets the calls
+of `WebSockets` on the newer one, and one that has not yet gets them on the old one. After the grace, the connection takes
+no new calls, `WSFind` leaves it out, and the writer closes it with `1001` once no call is pending, which it checks as each
+call completes, so no timer polls it. Without the grace, every push between the `go-away` and the client's next connection
+was lost, and an idle connection closed about 1 ms after its `go-away`. Do not close a connection at the end of its grace
+whatever is pending: the reply of a worker's long task comes back on the connection that sent it, so the call would fail
+with `severed`, and the foreman would run the step again, for every long task at every reconnect. After the grace, a
+caller that still holds the old host gets `websocket_gone`, and looks the client up again, so the connection drains rather
+than takes calls for as long as it lives. The grace is a constant, since no deployment is expected to tune it. When the
+ingress shuts down, the catalog's subscriptions are automatic, off the bus before the drain begins, while the relay,
+manual, takes calls to the connections whose hosts the callers know until the drain ends.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
 reports as `WSConn.Host`. The connector routes the request to the ingress replica by its `id-` segment and
@@ -984,9 +992,11 @@ nothing marks when the last reader is done, so a freed block could be overwritte
   The worker applies the budget locally. Ingress uses RFC WebSocket ping and pong frames for liveness.
 - A request's `Host` is the connection ID. An application request names no port, meaning the default, as HTTP
   leaves out a default port. A control request names port 888, where Microbus keeps its control endpoints:
-  `POST /go-away` with `Host: <conn>:888` means the ingress is draining. The client reconnects, and keeps reading
-  and serving the old connection until the ingress closes it, since the ingress sends `go-away` ahead of requests
-  already queued, which can therefore arrive after it. The ingress awaits no reply to it. A client sends only
+  `POST /go-away` with `Host: <conn>:888` means the connection is draining. The client opens another connection at
+  once, keeps reading and serving the old one, which takes calls for a few seconds and then only completes those
+  pending, and closes it once it has the new one and has answered every request of the old one, or the ingress closes
+  it. The ingress spreads its `go-away`s over time itself, so that the clients of a replica do not reconnect at once.
+  It sends `go-away` ahead of requests already queued, which can therefore arrive after it, and awaits no reply to it. A client sends only
   replies, and the ingress drops any other message.
 - Requests are not cancelled, as on the bus. A call whose time budget expires fails at the ingress, which drops
   the client's late reply, and the client applies the same budget to the request.
@@ -1027,17 +1037,19 @@ after that, not even a queued chunk behind the close frame. A forced close, `ter
 deliberate one already under way: it keeps the first reason but always cancels and closes the connection, so the
 drain's deadline cuts short a client that never answers its close frame.
 
-A connection stays open at most `WebSocketMaxLifetime`, an hour by default, after which the ingress drains it alone, as
-it drains them all at shutdown: `go-away`, its pending calls finish, then a close with `1001`, so the client
-reconnects. Without a limit, a connection could outlive what authorized it: the upgrade's credentials authenticate the
+A connection stays open at most `WebSocketMaxLifetime`, an hour by default, at the end of which the ingress drains it alone,
+as it drains them all at shutdown. A timer of each connection, started as it opens, sends the `go-away`, and the drain
+starts another that ends the grace. The lifetime is from 1 second to 24 hours, and at least a minute outside `LOCAL` and
+`TESTING` (`socketLifetime`), since a lifetime of seconds is only for trying out reconnects, and in production it would
+have every client reconnect all the time. The rule of a config is the same in every deployment, so the minute is applied
+rather than validated. There is no setting for "no limit". Without a limit, a connection could outlive what authorized it: the upgrade's credentials authenticate the
 upgrade only, and the labels it assigned, often from the user's claims, would keep delivering pushes to a user whose
 access was revoked. Long connections also stay on the replicas they opened on, so new replicas after a scale-out or a
 deploy get no share of them until they reconnect. Each connection's lifetime is shortened by up to a tenth at random,
 or the connections opened together, say during a deploy, would expire and reconnect together. A connection takes the
 value in effect when it opens.
 
-During drain ingress declines new sends and still writes pending requests and replies. It refuses new upgrades with a
-`503`, checking before it calls the upgrade endpoint and again when it adds the connection to the catalog, before
+During the drain of a shutdown the ingress refuses new upgrades with a `503`, checking before it calls the upgrade endpoint and again when it adds the connection to the catalog, before
 accepting it, since the drain may start while the endpoint is answering, and accepting the upgrade then would only close
 it again.
 
@@ -1045,16 +1057,21 @@ The connections drain beside the HTTP servers, to the same deadline (`drainConte
 `shutdownReserve`, or `drainTimeoutNoDeadline` when the shutdown context has no deadline. One after the other, the two
 drains would split the budget, and the listeners would keep accepting requests for the whole drain of the connections.
 Neither waits on the other: `http.Server.Shutdown` does not wait for hijacked connections, and an upgrade still waiting
-on its endpoint is an ordinary request in flight, which the catalog refuses once the drain has started. A connection
-still open at the deadline is closed without a close frame, so a deploy cuts off a call to a client that runs longer.
+on its endpoint is an ordinary request in flight, which the catalog refuses once the drain has started. The drain sends
+each connection its `go-away` at a random moment of the first half of the time left after the grace, rather than all at
+once, which would have every client reconnect to the replicas that are left at the same moment, and also when a `go-away`
+of the connection's lifetime is due later. The spreading is the ingress's, rather than a moment that each client picks,
+so that a shutdown can bring a `go-away` forward. The first half leaves the connections told last time to complete
+their calls. The drain ends `shutdownReserve` before the shutdown's budget, so the shutdown's context does not end with
+it. A connection still open at the deadline is closed without a close frame, so a deploy cuts off a call to a client
+that runs longer.
 Set `MICROBUS_SHUTDOWN_TIME_BUDGET` and the process termination grace period to accommodate longer drains.
 
 A call that the client does not answer fails with a fault code that tells the caller, the upstream microservice, whether
 the work may have run:
 
-- `websocket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, draining, or closed
-  before the ingress started writing the request's last chunk, or WebSockets are turned off. The code covers a draining
-  connection because the caller does the same for all of them. A connection's host never comes back, since a client that
+- `websocket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, or closed before
+  the ingress started writing the request's last chunk, or WebSockets are turned off. A connection's host never comes back, since a client that
   reconnects gets another, so sending the request to it again cannot succeed: the caller looks for the client's new
   connection, or for another client.
 - `severed`, a `410`: the connection closed once the ingress had started writing the last chunk, before the reply. The
@@ -1124,8 +1141,9 @@ above:
   stops is closed by the heartbeat.
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the
   application's requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests. The
-  only control request is `POST /go-away`: reconnect, and keep reading and serving the old connection until the
-  ingress closes it, including requests that first arrive after `go-away`.
+  only control request is `POST /go-away`: open another connection at once, keep reading and serving the old one,
+  including requests that first arrive after `go-away`, and close it once the new one is open and every request of
+  the old one is answered. The ingress stops sending to the old connection a few seconds after `go-away`.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
   requests' chunks.
 - Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`, and `Microbus-Op-Code`:

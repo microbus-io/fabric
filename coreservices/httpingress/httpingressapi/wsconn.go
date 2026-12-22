@@ -20,8 +20,9 @@ import "time"
 
 // WSConn describes a live WebSocket connection.
 type WSConn struct {
-	ID          string    `json:"id,omitzero" jsonschema_description:"Ingress-assigned connection ID"`
-	Host        string    `json:"host,omitzero" jsonschema_description:"Hostname that addresses the connection on the bus"`
-	ConnectedAt time.Time `json:"connectedAt,omitzero" jsonschema_description:"Time the connection opened"`
-	Labels      WSLabels  `json:"labels,omitzero" jsonschema_description:"Labels of the connection, clientKey and sub among them"`
+	ID            string    `json:"id,omitzero" jsonschema_description:"Ingress-assigned connection ID"`
+	Host          string    `json:"host,omitzero" jsonschema_description:"Hostname that addresses the connection on the bus"`
+	ConnectedAt   time.Time `json:"connectedAt,omitzero" jsonschema_description:"Time the connection opened"`
+	Labels        WSLabels  `json:"labels,omitzero" jsonschema_description:"Labels of the connection, clientKey and sub among them"`
+	DrainDeadline time.Time `json:"drainDeadline,omitzero" jsonschema_description:"When a draining connection stops taking calls, or zero"`
 }

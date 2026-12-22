@@ -28,6 +28,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
+	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
@@ -41,6 +42,8 @@ const (
 	socketPingInterval     = 30 * time.Second
 	socketPongTimeout      = 10 * time.Second
 	socketHandshakeTimeout = 10 * time.Second
+	socketGoAwayGrace      = 4 * time.Second // How long a draining connection takes calls while its client reconnects
+	socketLifetimeMin      = time.Minute     // The least lifetime of a connection outside LOCAL and TESTING
 )
 
 // The labels that the ingress gives a connection at the upgrade: the key that its client gives, and the subject of the actor
@@ -66,7 +69,7 @@ type socketCall struct {
 	defrag *httpx.DefragResponse // The reply being reassembled, if it came in chunks
 }
 
-// socketGone is the error of a call that did not reach the client, because its connection is closed, or takes no new calls.
+// socketGone is the error of a call that did not reach the client, because its connection is closed or closing.
 func socketGone(conn string) error {
 	return errors.New("the WebSocket connection is gone", http.StatusGone, "[websocket_gone]", "conn", conn)
 }
@@ -154,7 +157,7 @@ func (svc *Service) serveWebSocket(w http.ResponseWriter, r *http.Request) (stat
 		closed:      make(chan struct{}),
 		wake:        make(chan struct{}, 1),
 		pending:     make(map[string]*socketCall),
-		expiry:      socketExpiry(svc.WebSocketMaxLifetime()),
+		expiry:      socketExpiry(svc.socketLifetime()),
 	}
 	// Cataloged before the client learns that the connection is open, so it can be found as soon as the client acts
 	if !catalog.add(socket) {
@@ -381,12 +384,19 @@ func socketOfHost(host string) (conn string, ok bool) {
 }
 
 // socketExpiry returns how long a new connection stays open: the maximum lifetime, shortened by up to a tenth at random
-// so that connections opened together do not expire together, or 0 for no limit.
+// so that connections opened together do not expire together.
 func socketExpiry(maxLifetime time.Duration) time.Duration {
-	if maxLifetime <= 0 {
-		return 0
-	}
 	return maxLifetime - time.Duration(rand.Int64N(int64(maxLifetime)/10+1))
+}
+
+// socketLifetime returns the maximum lifetime of a new connection, at least a minute outside LOCAL and TESTING, where a
+// shorter one is for trying out reconnects.
+func (svc *Service) socketLifetime() time.Duration {
+	lifetime := svc.WebSocketMaxLifetime()
+	if svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING {
+		return lifetime
+	}
+	return max(lifetime, socketLifetimeMin)
 }
 
 // refuseUpgrade answers an upgrade with an error status and reports what it wrote.

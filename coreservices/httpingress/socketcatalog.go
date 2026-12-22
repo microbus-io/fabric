@@ -18,10 +18,12 @@ package httpingress
 
 import (
 	"context"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
@@ -110,9 +112,9 @@ func (c *socketCatalog) indexLabels(id string, labels map[string][]string, add b
 	}
 }
 
-// matchLocked returns the connections whose labels match the selector, other than those that take no new calls, or, if
-// draining is set, those that are closing. The caller holds c.mu.
-func (c *socketCatalog) matchLocked(selector map[string][]string, draining bool) ([]*socket, error) {
+// matchLocked returns the connections whose labels match the selector, other than those that are closing. The caller
+// holds c.mu.
+func (c *socketCatalog) matchLocked(selector map[string][]string) ([]*socket, error) {
 	if len(selector) == 0 {
 		// Every connection would match
 		return nil, errors.New("a WebSocket selector must name at least one label", http.StatusBadRequest)
@@ -136,7 +138,7 @@ func (c *socketCatalog) matchLocked(selector map[string][]string, draining bool)
 	var matched []*socket
 	for id := range found {
 		s := c.entries[id]
-		if draining && s.closing.Load() || !draining && !s.takesCalls() {
+		if s.closing.Load() {
 			continue
 		}
 		if matchesSelector(s.labels, selector) {
@@ -160,33 +162,39 @@ func matchesSelector(labels, selector map[string][]string) bool {
 func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSConn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	matched, err := c.matchLocked(selector, false)
+	matched, err := c.matchLocked(selector)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	result := make([]httpingressapi.WSConn, 0, len(matched))
 	for _, s := range matched {
+		s.mu.Lock()
+		drainDeadline, retired := s.drainDeadline, s.retired
+		s.mu.Unlock()
+		if retired {
+			continue // Takes no new calls
+		}
 		labels := make(httpingressapi.WSLabels, len(s.labels))
 		for key, values := range s.labels {
 			labels[key] = slices.Clone(values)
 		}
 		result = append(result, httpingressapi.WSConn{
-			ID:          s.id,
-			Host:        s.host,
-			ConnectedAt: s.connectedAt,
-			Labels:      labels,
+			ID:            s.id,
+			Host:          s.host,
+			ConnectedAt:   s.connectedAt,
+			Labels:        labels,
+			DrainDeadline: drainDeadline,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil
 }
 
-// relabel adds labels to, or removes them from, the connections whose labels match the selector, other than those that
-// take no new calls.
+// relabel adds labels to, or removes them from, the connections whose labels match the selector.
 func (c *socketCatalog) relabel(selector, labels map[string][]string, add bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	matched, err := c.matchLocked(selector, false)
+	matched, err := c.matchLocked(selector)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -217,10 +225,10 @@ func (c *socketCatalog) relabel(selector, labels map[string][]string, add bool) 
 	return nil
 }
 
-// close closes the connections whose labels match the selector, those that are draining included, with a normal closure.
+// close closes the connections whose labels match the selector, with a normal closure.
 func (c *socketCatalog) close(selector map[string][]string) error {
 	c.mu.Lock()
-	matched, err := c.matchLocked(selector, true)
+	matched, err := c.matchLocked(selector)
 	c.mu.Unlock()
 	if err != nil {
 		return errors.Trace(err)
@@ -242,14 +250,22 @@ func (c *socketCatalog) all() []*socket {
 	return entries
 }
 
-// drain drains every connection, and closes those still open when ctx is done.
+// drain drains every connection, at a random moment of the first half of the time that ctx leaves after the grace, so
+// that the clients do not all reconnect at once, and those told last still have time to complete their calls. It closes
+// the connections still open when ctx is done.
 func (c *socketCatalog) drain(ctx context.Context) {
 	c.mu.Lock()
 	c.stopping = true
 	c.mu.Unlock()
+	var spread time.Duration
+	deadline, ok := ctx.Deadline()
+	if ok {
+		spread = max(time.Until(deadline)-socketGoAwayGrace, 0) / 2
+	}
 	entries := c.all()
 	for _, s := range entries {
-		s.drain()
+		goAway := time.AfterFunc(time.Duration(rand.Int64N(int64(spread)+1)), s.drain)
+		defer goAway.Stop()
 	}
 	for _, s := range entries {
 		select {

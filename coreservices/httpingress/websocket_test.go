@@ -247,6 +247,8 @@ func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
 	}
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(call, 200, "done")
+	// The client closes its connection, as it does once it has another
+	conn.Close(websocket.StatusNormalClosure, "")
 	err = receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
 		t.Fatal(err)
@@ -667,54 +669,98 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 			t.Fatal("the listener stayed open during the drain")
 		}
 	}
-	rejected := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/rejected", nil))
-	if !isSocketGone(rejected.err) {
-		t.Fatalf("drain rejection: %v", rejected.err)
+	// The draining connection still takes calls through the relay, while the catalog is off the bus
+	during := f.send(f.ctx, host, "/during", nil)
+	m := f.read(conn)
+	if m.path != "/during" {
+		t.Fatalf("call during the drain: %+v", m)
 	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
+	f.requireResult(during, 200, "taken")
 	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
 	if err != nil || len(listed) != 0 {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
 	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(pending, 200, "done")
+	// The client closes its connection, as it does once it has another
+	conn.Close(websocket.StatusNormalClosure, "")
 	err = receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-// TestHTTPIngress_WebSocketDrainingIsGone checks that a connection that is draining, on an ingress that is not, is gone to
-// the catalog as it is to a call, and that it can still be closed.
-func TestHTTPIngress_WebSocketDrainingIsGone(t *testing.T) {
+// TestHTTPIngress_WebSocketDrainingTakesCalls checks that a connection that is draining, on an ingress that is not, takes
+// calls and is listed for its grace, then takes no new calls and is not listed, and closes once its calls complete, and
+// that it can be closed before.
+func TestHTTPIngress_WebSocketDrainingTakesCalls(t *testing.T) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
-	pending := f.send(f.ctx, host, "/pending", nil)
-	f.read(conn)
 	s, err := f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	s.drain()
-	if m := f.read(conn); m.path != "/go-away" {
-		t.Fatalf("go-away: %+v", m)
+	if goaway := f.read(conn); goaway.path != "/go-away" {
+		t.Fatalf("go-away: %+v", goaway)
 	}
 
-	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
-	if err != nil || len(listed) != 0 {
-		t.Fatalf("list: %+v, %v", listed, err)
+	// For its grace, it is listed with the end of the grace, its labels change, and it takes calls
+	one := httpingressapi.WSSelector{"clientKey": f.labelsOf(id)["clientKey"]}
+	listed, err := f.findWebSockets(one)
+	if err != nil || len(listed) != 1 || listed[0].DrainDeadline.Before(start.Add(socketGoAwayGrace)) ||
+		listed[0].DrainDeadline.After(time.Now().Add(socketGoAwayGrace)) {
+		t.Fatalf("list during the grace: %+v, %v", listed, err)
 	}
-	err = f.api.WSAddLabels(f.ctx, httpingressapi.WSSelector{"audience": "fixture"}, httpingressapi.WSLabels{"example": "value"})
-	if err != nil || f.labelsOf(id)["example"] != nil {
+	err = f.api.WSAddLabels(f.ctx, one, httpingressapi.WSLabels{"example": "value"})
+	if err != nil || !slices.Equal(f.labelsOf(id)["example"], []string{"value"}) {
 		t.Fatalf("labels added to a draining connection: %v, %v", f.labelsOf(id), err)
 	}
+	taken := f.send(f.ctx, host, "/taken", nil)
+	m := f.read(conn)
 
-	err = f.closeConn(id)
+	// After the grace, it takes no new calls and is not listed, and stays open while a call is pending
+	for {
+		s.mu.Lock()
+		retired := s.retired
+		s.mu.Unlock()
+		if retired {
+			break
+		}
+		select {
+		case <-time.After(10 * time.Millisecond):
+		case <-f.ctx.Done():
+			t.Fatal("the grace did not end")
+		}
+	}
+	refused := receiveSocketFixture(t, f.ctx, f.send(f.ctx, host, "/after-grace", nil))
+	if !isSocketGone(refused.err) {
+		t.Fatalf("call after the grace: %v", refused.err)
+	}
+	listed, err = f.findWebSockets(one)
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("list after the grace: %+v, %v", listed, err)
+	}
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
+	f.requireResult(taken, 200, "taken")
+	_, _, err = conn.Read(f.ctx)
+	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+		t.Fatalf("client's view of the close once no call is pending: %v", err)
+	}
+
+	// A draining connection can be closed during its grace
+	conn, _, id = f.dial()
+	s, err = f.svc.socketPeer(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := receiveSocketFixture(t, f.ctx, pending)
-	if errors.FaultCode(result.err) != "severed" {
-		t.Fatalf("pending call: %v", result.err)
+	s.drain()
+	f.read(conn)
+	err = f.closeConn(id)
+	if err != nil {
+		t.Fatal(err)
 	}
 	_, _, err = conn.Read(f.ctx)
 	if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
@@ -898,7 +944,7 @@ func testWebSocketsDisabled(t *testing.T) {
 	call := f.send(f.ctx, host, "/pending", nil)
 	m := f.read(conn)
 
-	// Turning WebSockets off drains the open connections: go-away, then a close once no call is pending
+	// Turning WebSockets off drains the open connections: go-away, then a close once the grace is over and no call is pending
 	err := f.svc.SetWebSocketsEnabled(false)
 	if err != nil {
 		t.Fatal(err)
@@ -925,33 +971,62 @@ func testWebSocketsDisabled(t *testing.T) {
 }
 
 func TestHTTPIngress_WebSocketMaxLifetime(t *testing.T) {
+	t.Parallel()
+	svc := NewService()
+	for _, lifetime := range []time.Duration{0, 999 * time.Millisecond, 25 * time.Hour} {
+		err := svc.SetWebSocketMaxLifetime(lifetime)
+		if err == nil {
+			t.Fatalf("lifetime %v was accepted", lifetime)
+		}
+	}
+	for _, lifetime := range []time.Duration{24 * time.Hour, time.Second} {
+		err := svc.SetWebSocketMaxLifetime(lifetime)
+		if err != nil {
+			t.Fatalf("lifetime %v: %v", lifetime, err)
+		}
+	}
+	// A lifetime under a minute is for trying out reconnects, so it is a minute outside LOCAL and TESTING
+	for deployment, lifetime := range map[string]time.Duration{
+		connector.TESTING: time.Second,
+		connector.LOCAL:   time.Second,
+		connector.LAB:     time.Minute,
+		connector.PROD:    time.Minute,
+	} {
+		err := svc.SetDeployment(deployment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if svc.socketLifetime() != lifetime {
+			t.Fatalf("lifetime in %s: %v", deployment, svc.socketLifetime())
+		}
+	}
+}
+
+func TestHTTPIngress_WebSocketLifetimeEnds(t *testing.T) {
 	f := newDeployedSocketFixture(t, true, connector.TESTING, func(svc *Service) {
-		err := svc.SetWebSocketMaxLifetime(500 * time.Millisecond)
+		err := svc.SetWebSocketMaxLifetime(time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
 	})
-	conn, host, _ := f.dial()
-	call := f.send(f.ctx, host, "/pending", nil)
-	m := f.read(conn)
+	conn, _, _ := f.dial()
 
-	// Once its lifetime ends, the connection drains: go-away, the pending call still completes, then a close
+	// At the end of its lifetime, the client is told to reconnect, and the connection closes once its grace is over
 	if goaway := f.read(conn); goaway.path != "/go-away" {
 		t.Fatalf("at the end of the connection's lifetime: %+v", goaway)
 	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
-	f.requireResult(call, 200, "done")
+	told := time.Now()
 	_, _, err := conn.Read(f.ctx)
 	if websocket.CloseStatus(err) != websocket.StatusGoingAway {
-		t.Fatalf("client's view of the expiry: %v", err)
+		t.Fatalf("client's view of the end of the lifetime: %v", err)
+	}
+	if time.Since(told) < socketGoAwayGrace-time.Second {
+		t.Fatalf("closed %v after go-away, within its grace", time.Since(told))
 	}
 }
 
 func TestHTTPIngress_WebSocketExpiry(t *testing.T) {
 	t.Parallel()
-	if socketExpiry(0) != 0 {
-		t.Fatal("no limit expired")
-	}
 	// Shortened by up to a tenth, so connections opened together do not expire together
 	seen := map[time.Duration]bool{}
 	for range 100 {

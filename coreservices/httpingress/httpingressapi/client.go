@@ -156,8 +156,9 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
-which take no new calls. Call it with the multicast client to search every replica.
+WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
+replica.
 */
 func (_c Client) WSFind(ctx context.Context, selector WSSelector) (connections []WSConn, err error) { // MARKER: WSFind
 	_in := WSFindIn{Selector: selector}
@@ -176,8 +177,9 @@ func (_res *WSFindResponse) Get() (connections []WSConn, err error) { // MARKER:
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector, and leaves out those that are draining,
-which take no new calls. Call it with the multicast client to search every replica.
+WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
+replica.
 */
 func (_c MulticastClient) WSFind(ctx context.Context, selector WSSelector) iter.Seq[*WSFindResponse] { // MARKER: WSFind
 	_in := WSFindIn{Selector: selector}
@@ -195,9 +197,8 @@ func (_c MulticastClient) WSFind(ctx context.Context, selector WSSelector) iter.
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
-draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
-to wait for every replica.
+WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) WSAddLabels(ctx context.Context, selector WSSelector, labels WSLabels) (err error) { // MARKER: WSAddLabels
 	_in := WSAddLabelsIn{Selector: selector, Labels: labels}
@@ -215,9 +216,8 @@ func (_res *WSAddLabelsResponse) Get() (err error) { // MARKER: WSAddLabels
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector, other than those that are
-draining. The ingress sets the labels clientKey and sub itself, so they cannot be added. Call it with the multicast client
-to wait for every replica.
+WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) WSAddLabels(ctx context.Context, selector WSSelector, labels WSLabels) iter.Seq[*WSAddLabelsResponse] { // MARKER: WSAddLabels
 	_in := WSAddLabelsIn{Selector: selector, Labels: labels}
@@ -235,9 +235,8 @@ func (_c MulticastClient) WSAddLabels(ctx context.Context, selector WSSelector, 
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
-are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
-client to wait for every replica.
+WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) WSRemoveLabels(ctx context.Context, selector WSSelector, labels WSLabels) (err error) { // MARKER: WSRemoveLabels
 	_in := WSRemoveLabelsIn{Selector: selector, Labels: labels}
@@ -255,9 +254,8 @@ func (_res *WSRemoveLabelsResponse) Get() (err error) { // MARKER: WSRemoveLabel
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector, other than those that
-are draining. The ingress sets the labels clientKey and sub itself, so they cannot be removed. Call it with the multicast
-client to wait for every replica.
+WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) WSRemoveLabels(ctx context.Context, selector WSSelector, labels WSLabels) iter.Seq[*WSRemoveLabelsResponse] { // MARKER: WSRemoveLabels
 	_in := WSRemoveLabelsIn{Selector: selector, Labels: labels}
@@ -275,8 +273,8 @@ func (_c MulticastClient) WSRemoveLabels(ctx context.Context, selector WSSelecto
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
-tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
+WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+reconnect. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) WSClose(ctx context.Context, selector WSSelector) (err error) { // MARKER: WSClose
 	_in := WSCloseIn{Selector: selector}
@@ -294,8 +292,8 @@ func (_res *WSCloseResponse) Get() (err error) { // MARKER: WSClose
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, those that are draining included, and
-tells their clients not to reconnect. Call it with the multicast client to wait for every replica.
+WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+reconnect. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) WSClose(ctx context.Context, selector WSSelector) iter.Seq[*WSCloseResponse] { // MARKER: WSClose
 	_in := WSCloseIn{Selector: selector}
@@ -320,8 +318,8 @@ client: with WebSockets to find the connections by their labels, or with ForHost
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
-- websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
-does not come back, so find the client's new connection, or another client.
+- websocket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does
+not come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
 - time_budget, a 408: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
@@ -355,8 +353,8 @@ client: with WebSockets to find the connections by their labels, or with ForHost
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
-- websocket_gone, a 410: the connection is closed, or is about to be, and the request did not reach the client. The host
-does not come back, so find the client's new connection, or another client.
+- websocket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does
+not come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
 - time_budget, a 408: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
