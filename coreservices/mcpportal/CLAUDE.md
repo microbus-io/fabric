@@ -75,11 +75,7 @@ base64, as the renderer describes any `[]byte`. The Go type does not reach the p
 of its own instead: `jsonschema` drops the keywords that it does not know when the document is read back. Do not go by the
 reply alone either, where a `data` that is ordinary text looks the same.
 
-An attachment with a `URI` is a `resource_link`, which the client fetches on its own. Links came with revision
-`2025-06-18`, as did the header that names the revision, so a client that sends an older one or none gets the URI as text.
-
-Audio items came with `2025-03-26`, and are sent to a client of `2024-11-05` too. It cannot be told apart: it names no
-revision in its requests, and the spec has a server take a request without one for `2025-03-26`.
+An attachment with a `URI` is a `resource_link`, which the client fetches on its own.
 
 Do not offer links to endpoints on the bus, read through the portal with `resources/read`. The portal is behind the HTTP
 ingress, so a client could name any `GET` endpoint and reach it around the firewall, the blocked paths and the middleware.
@@ -99,9 +95,12 @@ acknowledgment is a `202` with no body, as the Streamable HTTP transport require
 
 ### Errors as content blocks, not JSON-RPC errors
 
-A tool that fails to invoke returns a `content` array with `isError: true` rather than a JSON-RPC error object. So does a tool that doesn't exist, to an older client. A client of `2026-07-28` gets a JSON-RPC error for it, as the spec asks, which tells it to fetch again a list of tools that it cached. This surfaces the failure to the model so the conversation can continue, rather than failing the whole turn. JSON-RPC errors are reserved for protocol-level failures (parse error, method not found, malformed params, unsupported jsonrpc version).
+A tool that fails to invoke returns a `content` array with `isError: true` rather than a JSON-RPC error object. So does a tool that doesn't exist, to an older client. A client of `2026-07-28` gets a JSON-RPC error for it, as the spec asks, which tells it to fetch again a list of tools that it cached. This surfaces the failure to the model so the conversation can continue, rather than failing the whole turn. JSON-RPC errors are reserved for protocol-level failures (parse error, method not found, malformed params, `arguments` that are not an object, unsupported jsonrpc version).
 
 The error message is plain text, prefixed with the HTTP status code when present (e.g. `[404] tool not found`). MCP clients pass the content directly to the model as natural language - JSON envelopes are unnecessary structure that the model would just have to parse out. The status code prefix is the one piece of structured information worth surfacing because models reason differently about retryable failures (5XX) versus permanent ones (4XX).
+
+So a tool whose microservice is not on the bus, as during a deployment, is a `502`, and a time budget that ran out is a
+`504`, rather than the `404` and the `408` of the framework. The portal does not retry either.
 
 In LAB and PROD, `utils.ToolError` keeps the message of a 4xx, which tells the model what to correct, and replaces that
 of any other error with the standard text of its status, as the HTTP ingress does for its clients. The portal has to do
@@ -154,18 +153,20 @@ MCP `2026-07-28` has no handshake: each request names its version and capabiliti
 version, method and tool name in headers. Every earlier revision opens with `initialize`. The spec lets a server support
 either kind or both, and a client that knows only one kind fails at a server of the other. The portal supports both,
 since what tells them apart, in `protocol.go`, is small next to the clients that it keeps. `checkProtocol` decides by
-the version that the request names, not by its method, so each request stands on its own and the portal keeps no session.
+the version in the header, not by the method, so each request stands on its own and the portal keeps no session. Only
+`initialize` may come without a version, since the client does not know yet which one to name.
 
 - **The headers are checked against the body** because a proxy may route or authorize by them, and a request whose
   headers say one thing and its body another would pass the proxy as the one and run as the other. A header that appears
-  twice is refused for the same reason.
+  twice is refused for the same reason. So is a version in the body other than that of the header, whichever they are:
+  the version tells the proxy whether it can trust the other headers. Only `Mcp-Name` may be encoded in base64, as in the
+  spec, since a proxy does not expect it of the others.
 - **`server/discover` and the error for an unsupported version list the older versions too,** so that a client that does
   not know `2026-07-28` can fall back to one of them.
-- **The four older revisions are served alike.** What differs between them does not touch a server that has only tools,
-  with one exception: `2025-03-26` requires a server to accept batches, which the portal refuses, and the revisions after
-  it dropped.
-- **`2024-11-05` is listed although its own HTTP transport, HTTP+SSE, is not implemented.** A bridge can carry the
-  messages of a client of that revision over a plain `POST`.
+- **The two older revisions are served alike.** What differs between them does not touch a server that has only tools.
+- **Revisions before `2025-06-18` are not supported.** Their requests do not name a version, so they cannot be told from
+  those of a client that leaves out the header, and they lack links. `initialize` answers their clients with the latest of
+  the older revisions, as the spec asks, and they disconnect if they do not know it.
 
 Add a revision to the lists in `protocol.go` only together with what it requires of the handlers.
 

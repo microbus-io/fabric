@@ -57,7 +57,7 @@ const (
 )
 
 /*
-Service implements mcpportal.core, an MCP-protocol facade in front of the bus.
+Service implements mcp.core, an MCP-protocol facade in front of the bus.
 
 The microservice exposes one HTTP wire endpoint (POST //mcp:0) that accepts JSON-RPC 2.0
 envelopes and dispatches on the method field to handlers for server/discover, tools/list,
@@ -100,7 +100,7 @@ type jsonrpcError struct {
 MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
 dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
 writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
-protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+protocol version, and of 2025-11-25 and 2025-06-18, which start with initialize. An envelope without an id is a
 notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
 POST is answered with a 405.
 */
@@ -114,9 +114,13 @@ func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { //
 	if err != nil {
 		return writeRPCError(w, nil, &jsonrpcError{Code: rpcParseError, Message: "failed to read request body"})
 	}
-	var req jsonrpcRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	if !json.Valid(body) {
 		return writeRPCError(w, nil, &jsonrpcError{Code: rpcParseError, Message: "invalid JSON envelope"})
+	}
+	var req jsonrpcRequest
+	err = json.Unmarshal(body, &req)
+	if err != nil {
+		return writeRPCError(w, req.ID, &jsonrpcError{Code: rpcInvalidRequest, Message: "invalid request"})
 	}
 	if req.JSONRPC != "2.0" {
 		return writeRPCError(w, req.ID, &jsonrpcError{Code: rpcInvalidRequest, Message: "missing or invalid jsonrpc version"})
@@ -274,9 +278,7 @@ func (svc *Service) toolCatalog(ctx context.Context, doc *openapi.Document) []to
 func (svc *Service) handleToolsList(r *http.Request) (map[string]any, *jsonrpcError) {
 	doc, err := svc.fetchAggregate(r)
 	if err != nil {
-		svc.LogError(r.Context(), "Fetching tools", "error", err) // The client may not get its details
-		_, message := utils.ToolError(err, svc.redactErrors())
-		return nil, &jsonrpcError{Code: rpcInternalError, Message: message}
+		return nil, svc.fetchError(r.Context(), err)
 	}
 	tools := make([]map[string]any, 0)
 	for _, entry := range svc.toolCatalog(r.Context(), doc) {
@@ -289,27 +291,32 @@ func (svc *Service) handleToolsList(r *http.Request) (map[string]any, *jsonrpcEr
 	return map[string]any{"tools": tools}, nil
 }
 
-// handleToolsCall invokes the named tool with the supplied arguments and returns the
-// response body wrapped in MCP's `content` array. Non-2xx responses and transport errors
-// surface as `isError: true` content blocks rather than JSON-RPC errors. So does an unknown tool, other than to a client
-// of modernVersion, which gets a JSON-RPC error.
+// handleToolsCall invokes the named tool with the supplied arguments and returns the response body wrapped in MCP's
+// `content` array. An error of the tool surfaces as an `isError: true` content block rather than as a JSON-RPC error. So
+// does an unknown tool, other than to a client of modernVersion, which gets a JSON-RPC error.
 func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, modern bool) (map[string]any, *jsonrpcError) {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil {
+	err := json.Unmarshal(params, &p)
+	if err != nil {
 		return nil, &jsonrpcError{Code: rpcInvalidParams, Message: "invalid params"}
 	}
 	if p.Name == "" {
 		return nil, &jsonrpcError{Code: rpcInvalidParams, Message: "missing tool name"}
 	}
+	arguments := []byte(p.Arguments)
+	if len(arguments) == 0 || string(arguments) == "null" {
+		arguments = []byte("{}")
+	}
+	if !utils.IsJSONObject(arguments) {
+		return nil, &jsonrpcError{Code: rpcInvalidParams, Message: "arguments are not an object"}
+	}
 
 	doc, err := svc.fetchAggregate(r)
 	if err != nil {
-		svc.LogError(r.Context(), "Fetching tools", "error", err) // The client may not get its details
-		_, message := utils.ToolError(err, svc.redactErrors())
-		return nil, &jsonrpcError{Code: rpcInternalError, Message: message}
+		return nil, svc.fetchError(r.Context(), err)
 	}
 
 	var tool *toolEntry
@@ -328,15 +335,11 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 
 	// Path keys are `/host:port/route`; reconstruct the full bus URL.
 	toolURL := "https:/" + tool.path
-	body := []byte(p.Arguments)
-	if len(body) == 0 {
-		body = []byte("{}")
-	}
 	res, err := svc.Request(r.Context(),
 		pub.Method(tool.method),
 		pub.URL(toolURL),
 		pub.GrantURL("ANY https://*:0/{path...}"),
-		pub.Body(body),
+		pub.Body(arguments),
 		pub.ContentType("application/json"),
 	)
 	if err != nil {
@@ -344,14 +347,14 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 	}
 	respBody, _ := io.ReadAll(res.Body)
 	return map[string]any{
-		"content": contentItems(toolschema.Output(doc, tool.op), respBody, modern || supportsLinks(r)),
+		"content": contentItems(toolschema.Output(doc, tool.op), respBody),
 	}, nil
 }
 
 // contentItems returns the reply of a tool as the items of MCP's `content` array: the JSON as text, then each attachment.
 // An image or audio has an item type of its own, and any other file is an embedded resource, each after a text with its
-// label. One that has a URI is a link named by the label, or a text for a client that does not support links.
-func contentItems(schema *jsonschema.Schema, reply []byte, links bool) []map[string]any {
+// label. One that has a URI is a link named by the label.
+func contentItems(schema *jsonschema.Schema, reply []byte) []map[string]any {
 	rest, attachments := toolschema.TakeAttachments(schema, reply)
 	items := []map[string]any{}
 	if rest != nil || len(attachments) == 0 {
@@ -359,12 +362,7 @@ func contentItems(schema *jsonschema.Schema, reply []byte, links bool) []map[str
 	}
 	for i, a := range attachments {
 		if a.URI != "" {
-			name := cmp.Or(a.Label, "attachment")
-			if !links {
-				items = append(items, map[string]any{"type": "text", "text": name + ": " + a.URI})
-				continue
-			}
-			link := map[string]any{"type": "resource_link", "name": name, "uri": a.URI}
+			link := map[string]any{"type": "resource_link", "name": cmp.Or(a.Label, "attachment"), "uri": a.URI}
 			if a.MediaType != "" {
 				link["mimeType"] = a.MediaType
 			}
@@ -400,10 +398,21 @@ func (svc *Service) fetchAggregate(r *http.Request) (*openapi.Document, error) {
 		return nil, errors.Trace(err)
 	}
 	var doc openapi.Document
-	if err := json.NewDecoder(res.Body).Decode(&doc); err != nil {
+	err = json.NewDecoder(res.Body).Decode(&doc)
+	if err != nil {
 		return nil, errors.Trace(err)
 	}
 	return &doc, nil
+}
+
+// fetchError logs a failure to fetch the tools and returns the error to answer with, which may leave out its details.
+func (svc *Service) fetchError(ctx context.Context, err error) *jsonrpcError {
+	svc.LogError(ctx, "Fetching tools", "error", err)
+	_, message := utils.ToolError(err, svc.redactErrors())
+	return &jsonrpcError{
+		Code:    rpcInternalError,
+		Message: message,
+	}
 }
 
 // redactErrors reports whether the internal details of an error are kept from the client.
@@ -429,10 +438,8 @@ func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) error
 	w.Header().Set("Content-Type", "application/json")
 	resp := map[string]any{
 		"jsonrpc": "2.0",
+		"id":      id,
 		"result":  result,
-	}
-	if len(id) > 0 {
-		resp["id"] = id
 	}
 	return errors.Trace(json.NewEncoder(w).Encode(resp))
 }

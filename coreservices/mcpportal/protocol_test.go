@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -115,7 +116,7 @@ func TestMcpportal_Modern(t *testing.T) {
 		assert.Equal(http.StatusOK, res.StatusCode)
 		result := resp["result"].(map[string]any)
 		assert.Equal("complete", result["resultType"])
-		assert.Equal([]any{"2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}, result["supportedVersions"])
+		assert.Equal([]any{"2026-07-28", "2025-11-25", "2025-06-18"}, result["supportedVersions"])
 		assert.Equal(map[string]any{"tools": map[string]any{}}, result["capabilities"])
 		assert.True(result["ttlMs"].(float64) > 0)
 		assert.Equal("public", result["cacheScope"])
@@ -144,6 +145,8 @@ func TestMcpportal_Modern(t *testing.T) {
 		result := resp["result"].(map[string]any)
 		assert.Equal("complete", result["resultType"])
 		assert.Equal(true, result["isError"])
+		text := result["content"].([]any)[0].(map[string]any)["text"].(string)
+		assert.True(strings.HasPrefix(text, "[502] "), text)
 		assert.Nil(result["ttlMs"])
 	})
 
@@ -177,14 +180,14 @@ func TestMcpportal_Modern(t *testing.T) {
 			assert.Equal(float64(-32022), rpcErr["code"])
 			data := rpcErr["data"].(map[string]any)
 			assert.Equal("1900-01-01", data["requested"])
-			assert.Len(data["supported"], 5)
+			assert.Len(data["supported"], 3)
 		}
 	})
 
 	t.Run("legacy_version_in_meta", func(t *testing.T) {
 		assert := testarossa.For(t)
 		res, resp := call(t, "ping", nil, func(req *request) {
-			req.headers = http.Header{}
+			req.headers = http.Header{"Mcp-Protocol-Version": {"2025-11-25"}}
 			req.meta["io.modelcontextprotocol/protocolVersion"] = "2025-11-25"
 		})
 		assert.Equal(http.StatusOK, res.StatusCode)
@@ -207,6 +210,13 @@ func TestMcpportal_Modern(t *testing.T) {
 	}{
 		{"missing_version_header", -32020, func(req *request) { req.headers.Del("Mcp-Protocol-Version") }},
 		{"other_version_header", -32020, func(req *request) { req.headers.Set("Mcp-Protocol-Version", "2025-11-25") }},
+		{"no_version", -32020, func(req *request) { req.headers.Del("Mcp-Protocol-Version"); req.meta = nil }},
+		{"other_version_in_meta", -32020, func(req *request) { req.meta["io.modelcontextprotocol/protocolVersion"] = "2025-11-25" }},
+		{"two_version_headers", -32020, func(req *request) {
+			req.headers["Mcp-Protocol-Version"] = []string{"2025-11-25", "2026-07-28"}
+			req.meta = nil
+		}},
+		{"encoded_method_header", -32020, func(req *request) { req.headers.Set("Mcp-Method", "=?base64?dG9vbHMvY2FsbA==?=") }},
 		{"missing_method_header", -32020, func(req *request) { req.headers.Del("Mcp-Method") }},
 		{"other_method_header", -32020, func(req *request) { req.headers.Set("Mcp-Method", "tools/list") }},
 		{"other_case_method_header", -32020, func(req *request) { req.headers.Set("Mcp-Method", "Tools/Call") }},
@@ -222,10 +232,28 @@ func TestMcpportal_Modern(t *testing.T) {
 			assert := testarossa.For(t)
 			res, resp := call(t, "tools/call", map[string]any{"name": square}, tc.modify)
 			assert.Equal(http.StatusBadRequest, res.StatusCode)
-			rpcErr := resp["error"].(map[string]any)
+			rpcErr, _ := resp["error"].(map[string]any)
 			assert.Equal(float64(tc.code), rpcErr["code"], rpcErr["message"])
 		})
 	}
+
+	t.Run("only_initialize_without_version", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, method := range []string{"initialize", "ping", "tools/list", "tools/call", "server/discover"} {
+			res, resp := call(t, method, map[string]any{"name": square}, func(req *request) {
+				req.headers = http.Header{}
+				req.meta = nil
+			})
+			if method == "initialize" {
+				assert.Equal(http.StatusOK, res.StatusCode)
+				assert.NotNil(resp["result"])
+				continue
+			}
+			assert.Equal(http.StatusBadRequest, res.StatusCode, method)
+			rpcErr, _ := resp["error"].(map[string]any)
+			assert.Equal(float64(-32020), rpcErr["code"], method)
+		}
+	})
 
 	t.Run("other_http_methods", func(t *testing.T) {
 		assert := testarossa.For(t)

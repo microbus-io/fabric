@@ -80,7 +80,7 @@ func (_c MulticastClient) WithOptions(opts ...pub.Option) MulticastClient {
 MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
 dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
 writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
-protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+protocol version, and of 2025-11-25 and 2025-06-18, which start with initialize. An envelope without an id is a
 notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
 POST is answered with a 405.
 */
@@ -106,7 +106,7 @@ func (_c Client) MCP(ctx context.Context, method string, relativeURL string, bod
 MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
 dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
 writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
-protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+protocol version, and of 2025-11-25 and 2025-06-18, which start with initialize. An envelope without an id is a
 notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
 POST is answered with a 405.
 */

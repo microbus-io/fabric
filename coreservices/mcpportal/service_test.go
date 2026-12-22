@@ -34,6 +34,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/llm/llmapi"
 	"github.com/microbus-io/fabric/coreservices/openapiportal"
+	"github.com/microbus-io/fabric/exampleservices/calculator"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/utils"
@@ -95,7 +96,12 @@ func rpcCall(ctx context.Context, tester *connector.Connector, envelope map[stri
 // rpcCallRaw issues a POST with arbitrary bytes, used by the parse-error test that needs to
 // send invalid JSON.
 func rpcCallRaw(ctx context.Context, tester *connector.Connector, body []byte) (map[string]any, *http.Response, error) {
-	res, err := tester.Request(ctx, pub.POST("https://mcp/"), pub.Body(body), pub.ContentType("application/json"))
+	res, err := tester.Request(ctx,
+		pub.POST("https://mcp/"),
+		pub.Body(body),
+		pub.ContentType("application/json"),
+		pub.Header("MCP-Protocol-Version", "2025-11-25"),
+	)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -214,8 +220,7 @@ func TestMcpportal_Dispatch(t *testing.T) {
 	t.Run("initialize_negotiates_version", func(t *testing.T) {
 		assert := testarossa.For(t)
 		for requested, expected := range map[string]string{
-			"2024-11-05": "2024-11-05",
-			"2025-03-26": "2025-03-26",
+			"2025-03-26": "2025-11-25", // Not supported
 			"2025-06-18": "2025-06-18",
 			"2025-11-25": "2025-11-25",
 			"2026-07-28": "2025-11-25", // Has no handshake
@@ -271,6 +276,19 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.True(names[utils.ToolName("Record", "GET", "shared.example:443/record")])
 		assert.True(names[utils.ToolName("Record", "POST", "shared.example:443/record")])
 		assert.True(strings.HasPrefix(utils.ToolName("Square", "GET", "calc.example:443/square"), "Square_"))
+		// The order is fixed, by path and then by method
+		descriptions := []string{}
+		for _, raw := range tools {
+			descriptions = append(descriptions, raw.(map[string]any)["description"].(string))
+		}
+		assert.Equal([]string{
+			"Squares x.",
+			"Squares text, on a route hostname with an underscore.",
+			"Other square.",
+			"Looks up, on a route hostname with a URL special character.",
+			"Loads a record, from one microservice on a shared hostname.",
+			"Stores a record, from another microservice on a shared hostname.",
+		}, descriptions)
 	})
 
 	t.Run("tools_call_not_found", func(t *testing.T) {
@@ -370,16 +388,47 @@ func TestMcpportal_Dispatch(t *testing.T) {
 		assert.Equal(float64(rpcInvalidRequest), errObj["code"])
 	})
 
-	t.Run("batch_request_returns_parse_error", func(t *testing.T) {
-		// JSON-RPC 2.0 allows array batches; the MCP spec inherits this. Our handler does
-		// not implement batch dispatch (it `json.Unmarshal`s into a single envelope), so a
-		// batch body is rejected as a parse error. This test pins that behavior so a future
-		// batch implementation surfaces as a deliberate change rather than a silent break.
+	t.Run("invalid_request", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, body := range []string{`{"jsonrpc":"2.0","method":5,"id":7}`, `{"id":7,"jsonrpc":2,"method":"ping"}`} {
+			resp, _, err := rpcCallRaw(ctx, tester, []byte(body))
+			if assert.NoError(err) {
+				assert.Equal(float64(rpcInvalidRequest), resp["error"].(map[string]any)["code"], body)
+				assert.Equal(float64(7), resp["id"], body)
+			}
+		}
+	})
+
+	t.Run("invalid_tool_call_params", func(t *testing.T) {
+		assert := testarossa.For(t)
+		name := utils.ToolName("Square", "GET", "calc.example:443/square")
+		for _, params := range []any{
+			nil,
+			[]any{},
+			map[string]any{"arguments": map[string]any{}},
+			map[string]any{"name": name, "arguments": []any{1}},
+			map[string]any{"name": name, "arguments": "x"},
+		} {
+			resp, _, err := rpcCall(ctx, tester, map[string]any{
+				"jsonrpc": "2.0",
+				"id":      6,
+				"method":  "tools/call",
+				"params":  params,
+			})
+			if assert.NoError(err) && assert.NotNil(resp["error"], params) {
+				assert.Equal(float64(rpcInvalidParams), resp["error"].(map[string]any)["code"], params)
+			}
+		}
+	})
+
+	t.Run("batch_request_is_invalid", func(t *testing.T) {
+		// The revisions of MCP that the portal supports have no batches
 		assert := testarossa.For(t)
 		resp, _, err := rpcCallRaw(ctx, tester, []byte(`[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"ping"}]`))
 		assert.NoError(err)
 		errObj := resp["error"].(map[string]any)
-		assert.Equal(float64(rpcParseError), errObj["code"])
+		assert.Equal(float64(rpcInvalidRequest), errObj["code"])
+		assert.Nil(resp["id"])
 	})
 
 	t.Run("tools_list_excludes_other_features", func(t *testing.T) {
@@ -613,19 +662,64 @@ func TestMCPPortal_MCP(t *testing.T) { // MARKER: MCP
 	// Initialize the microservice under test
 	svc := NewService()
 
+	// Initialize a microservice with a function on another port, and one whose reply has the status of an error
+	assert := testarossa.For(t)
+	toolSvc := connector.New("tool.test")
+	err := toolSvc.Subscribe("OtherPort", func(w http.ResponseWriter, r *http.Request) error {
+		return httpx.WriteOutputPayload(w, doubleOut{Result: 1})
+	}, sub.At("POST", ":1234/other-port"), sub.Function(struct{}{}, doubleOut{}))
+	assert.NoError(err)
+	err = toolSvc.Subscribe("NoSuchRecord", func(w http.ResponseWriter, r *http.Request) error {
+		w.WriteHeader(http.StatusNotFound)
+		_, err := w.Write([]byte(`{"found":false}`))
+		return errors.Trace(err)
+	}, sub.At("POST", ":443/no-such-record"), sub.Function(struct{}{}, struct{}{}))
+	assert.NoError(err)
+
 	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := mcpportalapi.NewClient(tester)
-	_ = client
 
 	// Run the testing app
 	app := application.New()
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
+		openapiportal.NewService(),
+		calculator.NewService(),
+		toolSvc,
 		svc,
 		tester,
 	)
 	app.RunInTest(t)
+
+	// post sends an envelope to the portal on a port, and returns the result.
+	post := func(t *testing.T, port string, method string, params map[string]any) map[string]any {
+		assert := testarossa.For(t)
+		res, err := client.
+			WithOptions(pub.URL("https://mcp:"+port), pub.Header("MCP-Protocol-Version", "2025-11-25")).
+			MCP(ctx, "POST", "", map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+		assert.Must(assert.NoError(err))
+		var resp struct {
+			Result map[string]any `json:"result"`
+		}
+		err = json.NewDecoder(res.Body).Decode(&resp)
+		assert.Must(assert.NoError(err) && assert.NotNil(resp.Result))
+		return resp.Result
+	}
+	text := func(result map[string]any) string {
+		return strings.TrimSpace(result["content"].([]any)[0].(map[string]any)["text"].(string))
+	}
+	names := func(result map[string]any) map[string]bool {
+		names := map[string]bool{}
+		for _, tool := range result["tools"].([]any) {
+			names[tool.(map[string]any)["name"].(string)] = true
+		}
+		return names
+	}
+	arithmetic := utils.ToolName("Arithmetic", "GET", "calculator.example:443/arithmetic")
+	square := utils.ToolName("Square", "GET", "calculator.example:443/square")
+	otherPort := utils.ToolName("OtherPort", "POST", "tool.test:1234/other-port")
+	noSuchRecord := utils.ToolName("NoSuchRecord", "POST", "tool.test:443/no-such-record")
 
 	/*
 		HINT: Fill in test cases using the following pattern
@@ -639,6 +733,79 @@ func TestMCPPortal_MCP(t *testing.T) { // MARKER: MCP
 			}
 		})
 	*/
+
+	t.Run("function_that_takes_get", func(t *testing.T) {
+		assert := testarossa.For(t)
+		result := post(t, "443", "tools/call", map[string]any{
+			"name":      arithmetic,
+			"arguments": map[string]any{"x": 3, "op": "*", "y": 4},
+		})
+		assert.Nil(result["isError"])
+		assert.Equal(`{"xEcho":3,"opEcho":"*","yEcho":4,"result":12}`, text(result))
+	})
+
+	t.Run("no_arguments", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, params := range []map[string]any{{"name": square}, {"name": square, "arguments": nil}} {
+			result := post(t, "443", "tools/call", params)
+			assert.Nil(result["isError"], params)
+			assert.Equal("{}", text(result), params)
+		}
+	})
+
+	t.Run("tools_of_the_port", func(t *testing.T) {
+		assert := testarossa.For(t)
+		tools := names(post(t, "443", "tools/list", nil))
+		assert.True(tools[square] && !tools[otherPort], tools)
+		tools = names(post(t, "1234", "tools/list", nil))
+		assert.True(tools[otherPort] && !tools[square], tools)
+
+		result := post(t, "1234", "tools/call", map[string]any{"name": otherPort})
+		assert.Nil(result["isError"])
+		assert.Equal(`{"result":1}`, text(result))
+		for port, name := range map[string]string{"443": otherPort, "1234": square} {
+			result := post(t, port, "tools/call", map[string]any{"name": name})
+			assert.Equal(true, result["isError"], port)
+			assert.Equal("[404] tool not found", text(result), port)
+		}
+	})
+
+	t.Run("negative_reply_is_not_an_error", func(t *testing.T) {
+		assert := testarossa.For(t)
+		result := post(t, "443", "tools/call", map[string]any{"name": noSuchRecord})
+		assert.Nil(result["isError"])
+		assert.Equal(`{"found":false}`, text(result))
+	})
+}
+
+// TestMcpportal_FetchError checks the reply to a client when the OpenAPI portal fails or is missing.
+func TestMcpportal_FetchError(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(NewService(), tester)
+	app.RunInTest(t)
+
+	for _, method := range []string{"tools/list", "tools/call"} {
+		resp, _, err := rpcCall(t.Context(), tester, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  method,
+			"params":  map[string]any{"name": "Any"},
+		})
+		if assert.NoError(err) {
+			rpcErr, _ := resp["error"].(map[string]any)
+			assert.Equal(float64(rpcInternalError), rpcErr["code"], method)
+			assert.Contains(rpcErr["message"], "ack timeout", method)
+		}
+	}
+
+	svc := NewService()
+	assert.NoError(svc.SetDeployment(connector.PROD))
+	missing := errors.New("ack timeout: https://openapi.json", http.StatusNotFound, "[ack_timeout]")
+	assert.Equal("bad gateway", svc.fetchError(t.Context(), missing).Message)
 }
 
 // TestMcpportal_ErrorDetails checks that the message of an internal error is whole only in LOCAL and TESTING.
@@ -753,26 +920,19 @@ func TestMcpportal_Attachments(t *testing.T) {
 			assert.Equal(expected, resp["result"].(map[string]any)["content"], name)
 		}
 	}
-	// Links are of revision 2025-06-18, whose clients name theirs in a header
 	link := func(name string, uri string) map[string]any {
 		return map[string]any{"type": "resource_link", "name": name, "uri": uri}
 	}
 	manual := link("manual", "https://www.example.com/manual.pdf")
 	manual["mimeType"] = "application/pdf"
 	links := []any{link("website", "https://www.example.com/"), manual}
-	texts := []any{text("website: https://www.example.com/"), text("manual: https://www.example.com/manual.pdf")}
 	name := utils.ToolName("Link", "POST", "book.test:443/link")
-	for version, expected := range map[string][]any{
-		modernVersion: links,
-		"2025-11-25":  links,
-		"2025-06-18":  links,
-		"2025-03-26":  texts,
-		"":            texts,
-	} {
+	for _, version := range supportedVersions() {
 		params := map[string]any{"name": name}
-		options := []pub.Option{pub.POST("https://mcp/"), pub.ContentType("application/json")}
-		if version != "" {
-			options = append(options, pub.Header("MCP-Protocol-Version", version))
+		options := []pub.Option{
+			pub.POST("https://mcp/"),
+			pub.ContentType("application/json"),
+			pub.Header("MCP-Protocol-Version", version),
 		}
 		if version == modernVersion {
 			params["_meta"] = map[string]any{metaProtocolVersion: version, metaClientCapabilities: map[string]any{}}
@@ -789,7 +949,7 @@ func TestMcpportal_Attachments(t *testing.T) {
 			}
 			err = json.NewDecoder(res.Body).Decode(&resp)
 			assert.NoError(err)
-			assert.Equal(expected, resp.Result.Content, version)
+			assert.Equal(links, resp.Result.Content, version)
 		}
 	}
 }

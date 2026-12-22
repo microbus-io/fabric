@@ -19,10 +19,10 @@ general:
   hostname: mcp.core
   description: |-
     The MCP portal exposes the functions on the bus as tools to LLM clients via the Model Context Protocol.
-    Clients send JSON-RPC 2.0 envelopes to a single wire endpoint (POST //mcp:0); the service
+    Clients send JSON-RPC 2.0 envelopes to a single wire endpoint (POST //mcp:0); the microservice
     dispatches on the JSON-RPC method to handlers for server/discover, tools/list, and tools/call.
   package: github.com/microbus-io/fabric/coreservices/mcpportal
-  modifiedAt: "2026-12-19T02:10:16Z"
+  modifiedAt: "2026-12-22T17:39:53Z"
 
 webs:
   MCP:
@@ -30,7 +30,7 @@ webs:
       MCP is the JSON-RPC 2.0 wire endpoint for Model Context Protocol clients. It reads one envelope and
       dispatches on the JSON-RPC method to internal handlers for server/discover, tools/list, and tools/call,
       writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
-      protocol version, and of the earlier ones, which start with initialize. An envelope without an id is a
+      protocol version, and of 2025-11-25 and 2025-06-18, which start with initialize. An envelope without an id is a
       notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
       POST is answered with a 405.
     method: ANY

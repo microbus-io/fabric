@@ -17,6 +17,7 @@ limitations under the License.
 package mcpportal
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -29,8 +30,9 @@ import (
 // modernVersion is the revision of the MCP spec whose requests each name their protocol version, with no handshake.
 const modernVersion = "2026-07-28"
 
-// legacyVersions are the revisions of the MCP spec that open with an initialize handshake, latest first.
-var legacyVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
+// legacyVersions are the revisions of the MCP spec that open with an initialize handshake, and whose later requests name
+// the version in a header, latest first.
+var legacyVersions = []string{"2025-11-25", "2025-06-18"}
 
 // Keys of the _meta of a request or a result.
 const (
@@ -68,7 +70,8 @@ func negotiateVersion(params json.RawMessage) string {
 }
 
 // checkProtocol tells whether to serve the request by the rules of modernVersion or by those of legacyVersions, and
-// checks that it names a supported version and that its headers match its body.
+// checks that its header names a supported version and that its headers match its body. Only an initialize request may
+// name no version.
 func checkProtocol(r *http.Request, req *jsonrpcRequest) (modern bool, rpcErr *jsonrpcError) {
 	var p struct {
 		Meta map[string]json.RawMessage `json:"_meta"`
@@ -77,26 +80,23 @@ func checkProtocol(r *http.Request, req *jsonrpcRequest) (modern bool, rpcErr *j
 	_ = json.Unmarshal(req.Params, &p) // Handlers report malformed params
 	var version string
 	_ = json.Unmarshal(p.Meta[metaProtocolVersion], &version)
-	headerVersions := r.Header.Values("MCP-Protocol-Version")
+	headerVersion := r.Header.Get("MCP-Protocol-Version")
 
-	if version == "" {
-		if len(headerVersions) == 0 || slices.Contains(legacyVersions, headerVersions[0]) {
-			return false, nil
-		}
-		if headerVersions[0] == modernVersion {
-			return true, badRequest(rpcInvalidParams, "missing _meta field: "+metaProtocolVersion)
-		}
-		return true, unsupportedVersion(headerVersions[0])
-	}
-	if slices.Contains(legacyVersions, version) {
+	if req.Method == "initialize" && version == "" && len(r.Header.Values("MCP-Protocol-Version")) == 0 {
 		return false, nil
 	}
-	rpcErr = matchHeader(r, "MCP-Protocol-Version", version)
+	rpcErr = matchHeader(r, "MCP-Protocol-Version", cmp.Or(version, headerVersion))
 	if rpcErr != nil {
 		return true, rpcErr
 	}
-	if version != modernVersion {
-		return true, unsupportedVersion(version)
+	if slices.Contains(legacyVersions, headerVersion) {
+		return false, nil
+	}
+	if headerVersion != modernVersion {
+		return true, unsupportedVersion(headerVersion)
+	}
+	if version == "" {
+		return true, badRequest(rpcInvalidParams, "missing _meta field: "+metaProtocolVersion)
 	}
 	rpcErr = matchHeader(r, "Mcp-Method", req.Method)
 	if rpcErr != nil {
@@ -116,20 +116,21 @@ func checkProtocol(r *http.Request, req *jsonrpcRequest) (modern bool, rpcErr *j
 	return true, nil
 }
 
-// supportsLinks reports whether a client of legacyVersions supports links to resources, which 2025-06-18 added along with
-// the header that names the version. A client that sends no header is taken for an older one.
-func supportsLinks(r *http.Request) bool {
-	return r.Header.Get("MCP-Protocol-Version") >= "2025-06-18"
-}
-
 // matchHeader returns an error unless the request has exactly one value of the header, and it matches that of the body.
+// Only Mcp-Name may be encoded.
 func matchHeader(r *http.Request, name string, bodyValue string) *jsonrpcError {
 	values := r.Header.Values(name)
 	if len(values) == 0 {
 		return badRequest(rpcHeaderMismatch, "Header mismatch: missing "+name+" header")
 	}
-	value, ok := decodeHeader(values[0])
-	if !ok || value != bodyValue || len(values) > 1 {
+	if len(values) > 1 {
+		return badRequest(rpcHeaderMismatch, "Header mismatch: more than one "+name+" header")
+	}
+	value, ok := values[0], true
+	if name == "Mcp-Name" {
+		value, ok = decodeHeader(value)
+	}
+	if !ok || value != bodyValue {
 		message := "Header mismatch: " + name + " header does not match the body value " + strconv.Quote(bodyValue)
 		return badRequest(rpcHeaderMismatch, message)
 	}

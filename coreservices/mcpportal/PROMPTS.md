@@ -13,17 +13,18 @@ The `:0` wildcard means the MCP server accepts connections on any ingress port. 
 Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and `params` as `json.RawMessage` to echo IDs back unchanged and defer param decoding to each handler). Dispatch on `method`:
 
 - `tools/list` - fetch the OpenAPI portal aggregate and convert each function to an MCP tool descriptor (name, description, inputSchema). Web handlers, which have no typed input, are not exposed, and neither are tasks and workflows: an MCP tool call is synchronous and a workflow is not.
-- `tools/call` - re-fetch the aggregate, locate the named tool, reconstruct its bus URL as `"https:/" + pathKey`, POST the arguments as JSON, return the response body as the items of `content`.
+- `tools/call` - re-fetch the aggregate, locate the named tool, reconstruct its bus URL as `"https:/" + pathKey`, send the arguments as JSON with the method of the operation, return the response body as the items of `content`.
 - Notifications (any envelope without an `id`, whatever its method) - respond with HTTP 202 and no body, without dispatching. An `id` of `null` is a request.
 - Unknown methods - return JSON-RPC error code `-32601`.
+- A body that is not JSON - return `-32700`. JSON that is not a valid envelope, such as a batch or a `method` that is a number - return `-32600`, with the `id` if there is one.
 
 ### Protocol Versions
 
-Support MCP `2026-07-28` beside the older revisions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`, on the same endpoint and without sessions. A request is of the new kind if its `_meta` names a protocol version that is not one of the older ones. One without a version in its `_meta` is of the old kind, unless its `MCP-Protocol-Version` header names another version.
+Support MCP `2026-07-28` beside the older revisions `2025-11-25` and `2025-06-18`, on the same endpoint and without sessions. The `MCP-Protocol-Version` header decides which kind a request is of. It must appear once and match the version in the `_meta`, if there is one, or else respond with HTTP 400 and the error `-32020`. Only an `initialize` request may leave the version out, and is then of the old kind.
 
 For a request of the new kind:
 
-- Check that the `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name` headers each appear once and match the body, decoding a value sent as `=?base64?...?=`. Otherwise respond with HTTP 400 and the error `-32020`.
+- Check that the `Mcp-Method` and, for `tools/call`, `Mcp-Name` headers each appear once and match the body, decoding an `Mcp-Name` sent as `=?base64?...?=`. Otherwise respond with HTTP 400 and the error `-32020`.
 - Respond to an unsupported version with HTTP 400 and the error `-32022`, whose `data` has the `supported` and `requested` versions, and to a missing version or `clientCapabilities` in `_meta` with HTTP 400 and the error `-32602`.
 - `server/discover` - respond with `supportedVersions`, `capabilities: {tools: {}}`, `ttlMs` and `cacheScope: "public"`.
 - Add `resultType: "complete"` and the server's identity in `_meta` to each result, and `ttlMs` (30 seconds) and `cacheScope: "private"` to that of `tools/list`.
@@ -42,10 +43,10 @@ Iterate paths and methods in sorted order. Skip operations with an empty `x-name
 
 ### Tool Call
 
-Re-fetch the aggregate on every `tools/call` (the portal's distributed cache absorbs the cost). Resolve the named tool from the same catalog that `tools/list` reads. Return the JSON as a `text` item, without the attachments of the reply (`toolschema.TakeAttachments`). Follow it, for each attachment, with a `text` item that has its label, such as `cover:` or `chapters[0]:`, and an `image` or `audio` item, or for another media type an embedded `resource` with a `blob` and a URI made of the label. An attachment with a `URI` is a `resource_link` named by its label, or to a client older than `2025-06-18` a `text` item with the URI. Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`). Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
+Re-fetch the aggregate on every `tools/call` (the portal's distributed cache absorbs the cost). Resolve the named tool from the same catalog that `tools/list` reads. Return the JSON as a `text` item, without the attachments of the reply (`toolschema.TakeAttachments`). Follow it, for each attachment, with a `text` item that has its label, such as `cover:` or `chapters[0]:`, and an `image` or `audio` item, or for another media type an embedded `resource` with a `blob` and a URI made of the label. An attachment with a `URI` is a `resource_link` named by its label. Send `{}` for `arguments` that are missing or `null`, and refuse others that are not an object with the error `-32602`. Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`), which `utils.ToolError` gives. Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
 
 ### Design Notes
 
-- The service is stateless per request - no session state, no SSE, no `listChanged` notifications.
+- The microservice is stateless per request - no session state, no SSE, no `listChanged` notifications.
 - Tool discovery is claim-filtered at the source (the OpenAPI portal); no authorization logic lives here.
 - Tool names end with a hash of the operation's method and URL, so a name depends only on its own operation, and both `tools/list` and `tools/call` read them from the same catalog.
