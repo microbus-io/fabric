@@ -33,7 +33,7 @@ const Hostname = "bearer.token.core"
 const Name = "BearerToken"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 11
+const Version = 12
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `BearerToken signs long-lived JWTs with Ed25519 keys for external actor authentication.`

@@ -83,6 +83,9 @@ sets a new `PrivateKey`, in one change. The mark wins over the key wherever the 
   from then on. The config needs no callback, as it is read at each use. A replica that missed the refresh, or that gets its
   configs in another way, such as in code, collects the mark from the others within a minute, and returns it in place of its
   own key. If it still has the key as its `PrivateKey`, it fails `Mint` with a `503`, as verifiers would refuse the token.
+  `JWKS` reads the replica's own keys and those it collected under one lock. Otherwise a response could have the new key and
+  still the compromised one without its mark, and the verifier would trust that one until its next refresh
+  (`TestBearerToken_CompromisedDuringSync`).
 - **Verifiers.** They refuse the key from the response that marks it, and for its max age, also if a later response has the
   key without the mark. As the new key and the mark come together from the replica that has the config, a verifier that
   fetches the new key learns of the compromised one. So the first token of the new key, normally the next sign-in, ends

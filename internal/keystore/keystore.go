@@ -56,8 +56,8 @@ var ErrUnknownKey = errors.New("unknown key ID")
 // The kid is the ID of the key whose lookup started the fetch. The issuer may have to look for it among its replicas.
 // The keys are ephemeral if each replica of the issuer signs with a key of its own that goes when it shuts down. Such a key
 // is trusted for [MaxTokenLifetime] past its max age.
-// A nil key is one that the issuer reports as compromised. It is not trusted until the max age of the report passes, also
-// if a later fetch returns the key.
+// A nil key is one that the issuer reports as compromised. It is not trusted until the max age of the latest report passes,
+// also if a later fetch returns the key.
 // It must return once ctx is done, since the issuer's next fetch waits for it.
 type Fetcher func(ctx context.Context, issuer string, kid string) (
 	keys map[string]ed25519.PublicKey, maxAgeSeconds int, ephemeral bool, err error,

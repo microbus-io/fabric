@@ -26,6 +26,8 @@ import (
 	"encoding/pem"
 	"io"
 	"net/http"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -760,6 +762,95 @@ func TestBearerToken_CompromisedPrivateKey(t *testing.T) { // MARKER: Compromise
 		assert.NoError(err)
 		assert.Equal(want, published(t, before, ""))
 	})
+}
+
+// TestBearerToken_CompromisedDuringMint verifies that a token is not signed with a key that is replaced as compromised while
+// a claims transformer runs.
+func TestBearerToken_CompromisedDuringMint(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	leaked, replacement := generateTestPEM(), generateTestPEM()
+	svc := NewService()
+	svc.Init(func(svc *Service) (err error) {
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+	})
+	err := svc.AddClaimsTransformer(func(ctx context.Context, claims jwt.MapClaims) error {
+		err := svc.SetCompromisedPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+		if err != nil {
+			return err
+		}
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(replacement))
+	})
+	assert.NoError(err)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	signed, err := svc.Mint(t.Context(), map[string]any{"sub": "user1"})
+	assert.NoError(err)
+	token, _, err := jwt.NewParser().ParseUnverified(signed, jwt.MapClaims{})
+	assert.NoError(err)
+	key, err := bearertokenapi.PrivateKeyStr(replacement).Key()
+	assert.NoError(err)
+	assert.Equal(newKeyEntry(key).kid, token.Header["kid"])
+}
+
+// TestBearerToken_CompromisedDuringSync verifies that a replica that collects the key that replaces a compromised one never
+// returns it along with the compromised key without its mark, from which a verifier would go on trusting that key.
+func TestBearerToken_CompromisedDuringSync(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	leaked, replacement := generateTestPEM(), generateTestPEM()
+	before, after := NewService(), NewService()
+	before.Init(func(svc *Service) (err error) {
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+	})
+	after.Init(func(svc *Service) (err error) {
+		err = svc.SetCompromisedPrivateKey(bearertokenapi.PrivateKeyStr(leaked))
+		if err != nil {
+			return err
+		}
+		return svc.SetPrivateKey(bearertokenapi.PrivateKeyStr(replacement))
+	})
+	app := application.New()
+	app.Add(before)
+	app.Add(after)
+	app.RunInTest(t)
+	leakedKID, replacementKID := before.primary.kid, after.primary.kid
+
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				keys := before.knownKeys()
+				unmarked := slices.ContainsFunc(keys, func(key bearertokenapi.JWK) bool {
+					return key.KID == leakedKID && !key.Compromised
+				})
+				if unmarked && !assert.False(containsKey(keys, replacementKID)) {
+					return
+				}
+			}
+		})
+	}
+	for start := time.Now(); time.Since(start) < 500*time.Millisecond; {
+		before.mu.Lock()
+		before.peerKeys.Clear()
+		before.mu.Unlock()
+		err := before.SyncKeys(ctx)
+		assert.NoError(err)
+	}
+	close(done)
+	wg.Wait()
+	assert.True(containsKey(before.knownKeys(), replacementKID))
 }
 
 func TestBearerToken_KeysCollectedAtStartup(t *testing.T) {

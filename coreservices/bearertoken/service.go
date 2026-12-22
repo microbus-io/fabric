@@ -189,24 +189,6 @@ Mint signs a JWT with the given claims.
 Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 func (svc *Service) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
-	svc.mu.RLock()
-	key := svc.primary
-	alt := svc.alt
-	rotatedAt := svc.primaryRotatedAt
-	svc.mu.RUnlock()
-
-	if key == nil {
-		return "", errors.New("no signing key configured", http.StatusServiceUnavailable)
-	}
-
-	// A primary key that changed recently may not be published by every replica yet
-	if alt != nil && time.Since(rotatedAt) < keyActivationDelay && !svc.isCompromised(alt.kid) {
-		key = alt
-	}
-	if svc.isCompromised(key.kid) {
-		return "", errors.New("signing key is compromised", http.StatusServiceUnavailable)
-	}
-
 	now := time.Now().UTC()
 
 	var jwtClaims jwt.MapClaims
@@ -231,6 +213,23 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 	jwtClaims["exp"] = now.Add(svc.AuthTokenTTL() + 5*time.Minute).Unix() // 5 minutes of grace for clock skew
 	jwtClaims["jti"] = utils.RandomIdentifier(24)
 
+	// Choose the key last, since the keys can change while the transformers run
+	svc.mu.RLock()
+	key := svc.primary
+	alt := svc.alt
+	rotatedAt := svc.primaryRotatedAt
+	svc.mu.RUnlock()
+	if key == nil {
+		return "", errors.New("no signing key configured", http.StatusServiceUnavailable)
+	}
+	// A primary key that changed recently may not be published by every replica yet
+	if alt != nil && time.Since(rotatedAt) < keyActivationDelay && !svc.isCompromised(alt.kid) {
+		key = alt
+	}
+	if svc.isCompromised(key.kid) {
+		return "", errors.New("signing key is compromised", http.StatusServiceUnavailable)
+	}
+
 	t := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwtClaims)
 	t.Header["kid"] = key.kid
 
@@ -250,19 +249,13 @@ must not trust it longer unless a later response renews it. It must refuse a key
 for that long, also if another replica returns the key without the mark.
 */
 func (svc *Service) JWKS(ctx context.Context, kid string) (keys []bearertokenapi.JWK, maxAgeSeconds int, err error) { // MARKER: JWKS
-	keys, err = svc.knownKeys(ctx)
-	if err != nil {
-		return nil, 0, errors.Trace(err)
-	}
+	keys = svc.knownKeys()
 	if kid != "" && !containsKey(keys, kid) {
 		err = svc.SyncKeys(ctx)
 		if err != nil {
 			return nil, 0, errors.Trace(err)
 		}
-		keys, err = svc.knownKeys(ctx)
-		if err != nil {
-			return nil, 0, errors.Trace(err)
-		}
+		keys = svc.knownKeys()
 	}
 	return keys, int(svc.JWKSMaxAge() / time.Second), nil
 }
@@ -272,12 +265,23 @@ LocalKeys returns the public keys of this replica alone, in JWKS format, and the
 */
 func (svc *Service) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error) { // MARKER: LocalKeys
 	svc.mu.RLock()
-	primary := svc.primary
-	alt := svc.alt
-	svc.mu.RUnlock()
+	defer svc.mu.RUnlock()
+	return svc.localKeysLocked(), nil
+}
 
+// localKeysLocked returns the keys of LocalKeys. The caller must hold the lock.
+func (svc *Service) localKeysLocked() (keys []bearertokenapi.JWK) {
 	keys = []bearertokenapi.JWK{}
-	for _, ke := range []*keyEntry{primary, alt} {
+	compromised := svc.compromisedKID()
+	if compromised != "" {
+		keys = append(keys, bearertokenapi.JWK{
+			KTY:         "OKP",
+			CRV:         "Ed25519",
+			KID:         compromised,
+			Compromised: true,
+		})
+	}
+	for _, ke := range []*keyEntry{svc.primary, svc.alt} {
 		if ke == nil || svc.isCompromised(ke.kid) {
 			continue
 		}
@@ -290,16 +294,7 @@ func (svc *Service) LocalKeys(ctx context.Context) (keys []bearertokenapi.JWK, e
 			ALG: "EdDSA",
 		})
 	}
-	compromised := svc.compromisedKID()
-	if compromised != "" {
-		keys = append(keys, bearertokenapi.JWK{
-			KTY:         "OKP",
-			CRV:         "Ed25519",
-			KID:         compromised,
-			Compromised: true,
-		})
-	}
-	return keys, nil
+	return keys
 }
 
 /*
@@ -342,18 +337,17 @@ func (svc *Service) isCompromised(kid string) bool {
 }
 
 // knownKeys returns the public keys of this replica, and those it knows of the others.
-func (svc *Service) knownKeys(ctx context.Context) (keys []bearertokenapi.JWK, err error) {
-	keys, err = svc.LocalKeys(ctx)
-	if err != nil {
-		return nil, errors.Trace(err)
-	}
+func (svc *Service) knownKeys() (keys []bearertokenapi.JWK) {
+	svc.mu.RLock()
+	defer svc.mu.RUnlock()
+	keys = svc.localKeysLocked()
 	for kid := range svc.peerKeys.ToMap() {
 		key, ok := svc.peerKeys.Load(kid) // Not if it expired
 		if ok && !containsKey(keys, kid) {
 			keys = append(keys, key)
 		}
 	}
-	return keys, nil
+	return keys
 }
 
 // containsKey tells whether one of the keys has the given ID.

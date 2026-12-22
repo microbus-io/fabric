@@ -38,7 +38,7 @@ a verifier that was idle can hold an older fetch, and drop the key while its las
 refuses them, like one that never fetched the key.
 
 A response can also report a key as compromised, which the fetcher returns as a nil key. The store then refuses the key at
-once, and for the max age of the report, also if another response returns the key: the replica that sent it may not know
+once, and for the max age of the latest report, also if another response returns the key: the replica that sent it may not know
 of the report yet (`TestKeystore_CompromisedKey`). A lookup of the key past the refresh point starts a fetch, as for any
 other key, which renews the report. If that fetch returns the key instead, it counts as one that did not find its key, so
 that the pause applies: the report stays past its refresh point, and each lookup would otherwise start another fetch.

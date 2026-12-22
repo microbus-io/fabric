@@ -6,7 +6,7 @@ The service holds up to two key entries (primary and alternative) to support gra
 
 Replicas can hold different keys while a change rolls out, so each publishes the keys of the others too. At startup and in a `SyncKeys` ticker, every minute, it multicasts to `LocalKeys` and remembers the public keys of the other replicas, each for 30 minutes after it was last returned, in an `lru.Cache` with that max age and no limit on the weight. A peer that errors is left out with a warning.
 
-The secret config `CompromisedPrivateKey` holds a key whose tokens must be refused. `LocalKeys` returns it as a `JWK` with `Compromised` set and without its public key, and leaves out an unmarked entry of the same key. Whoever collects a marked key keeps it over an unmarked one, returns it in `JWKS` in place of the replica's own key, and does not return it in `LocalKeys`. `Mint` returns `503` rather than sign with a key that is marked by the config of any replica.
+The secret config `CompromisedPrivateKey` holds a key whose tokens must be refused. `LocalKeys` returns it as a `JWK` with `Compromised` set and without its public key, and leaves out an unmarked entry of the same key. Whoever collects a marked key keeps it over an unmarked one, returns it in `JWKS` in place of the replica's own key, and does not return it in `LocalKeys`. `Mint` returns `503` rather than sign with a key that is marked by the config of any replica, and chooses its key after the claims transformers ran. `JWKS` reads the replica's own keys and those it collected under one lock, so that it never returns a new key together with the one it replaces unmarked.
 
 Expose three endpoints:
 
