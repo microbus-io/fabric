@@ -4,7 +4,7 @@ Create a core microservice at hostname `mcp.core` that exposes the bus's tools t
 
 Expose one HTTP wire endpoint:
 
-- `MCP` on `ANY //mcp:0` - accepts JSON-RPC 2.0 envelopes by `POST` and dispatches on `method`. Answers any other HTTP method with a 405 and `Allow: POST`.
+- `MCP` on `ANY //mcp:0` - accepts JSON-RPC 2.0 envelopes by `POST` and dispatches on `method`. Answers any other HTTP method with a 405 and `Allow: POST`. Answers a request with an `Authorization: Bearer` header but no actor with a 401 and `WWW-Authenticate: Bearer error="invalid_token"`, whatever its method.
 
 The `:0` wildcard means the MCP server accepts connections on any ingress port. The `//` prefix makes the path root-relative, so the external URL is `https://ingress.host/mcp` regardless of which port the client connects on.
 
@@ -16,7 +16,7 @@ Read the entire request body, unmarshal as `jsonrpcRequest` (preserving `id` and
 - `tools/call` - re-fetch the aggregate, locate the named tool, reconstruct its bus URL as `"https:/" + pathKey`, send the arguments as JSON with the method of the operation, return the response body as the items of `content`.
 - Notifications (any envelope without an `id`, whatever its method) - respond with HTTP 202 and no body, without dispatching. An `id` of `null` is a request.
 - Unknown methods - return JSON-RPC error code `-32601`.
-- A body that is not JSON - return `-32700`. JSON that is not a valid envelope, such as a batch or a `method` that is a number - return `-32600`, with the `id` if there is one.
+- A body that is not JSON - return `-32700`. JSON that is not a valid envelope, such as a batch, one without a `method`, or one whose `id` is not a string, a number or null - return `-32600`, with the `id` if it is valid. `params` that are not an object - return `-32602`.
 
 ### Protocol Versions
 
@@ -43,7 +43,7 @@ Iterate paths and methods in sorted order. Skip operations with an empty `x-name
 
 ### Tool Call
 
-Re-fetch the aggregate on every `tools/call` (the portal's distributed cache absorbs the cost). Resolve the named tool from the same catalog that `tools/list` reads. Return the JSON as a `text` item, without the attachments of the reply (`toolschema.TakeAttachments`). Follow it, for each attachment, with a `text` item that has its label, such as `cover:` or `chapters[0]:`, and an `image` or `audio` item, or for another media type an embedded `resource` with a `blob` and a URI made of the label. An attachment with a `URI` is a `resource_link` named by its label. Send `{}` for `arguments` that are missing or `null`, and refuse others that are not an object with the error `-32602`. Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`), which `utils.ToolError` gives. Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
+Re-fetch the aggregate on every `tools/call` (the OpenAPI portal caches it). Resolve the named tool from the same catalog that `tools/list` reads. Return the JSON as a `text` item, without the attachments of the reply (`toolschema.TakeAttachments`). Follow it, for each attachment, with a `text` item that has its label, such as `cover:` or `chapters[0]:`, and an `image` or `audio` item, or for another media type an embedded `resource` with a `blob` and a URI made of the label. An attachment with a `URI` is a `resource_link` named by its label. Send `{}` for `arguments` that are missing or `null`, and refuse others that are not an object with the error `-32602`. Return errors as content blocks with `isError: true` rather than JSON-RPC errors, so the LLM can continue the conversation. Prefix the error message with the HTTP status code when present (e.g. `[404] tool not found`), which `utils.ToolError` gives. Set `isError: true` only when `svc.Request` returns an error, not on non-2xx responses with a nil error.
 
 ### Design Notes
 

@@ -86,7 +86,7 @@ dispatches on the JSON-RPC method to internal handlers for server/discover, tool
 writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
 protocol version, and of 2025-11-25 and 2025-06-18, which start with initialize. An envelope without an id is a
 notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
-POST is answered with a 405.`),
+POST is answered with a 405, and a bearer token that was not accepted, such as one that expired, with a 401.`),
 		sub.Web(),
 	)
 

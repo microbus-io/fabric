@@ -77,9 +77,20 @@ func checkProtocol(r *http.Request, req *jsonrpcRequest) (modern bool, rpcErr *j
 		Meta map[string]json.RawMessage `json:"_meta"`
 		Name string                     `json:"name"`
 	}
-	_ = json.Unmarshal(req.Params, &p) // Handlers report malformed params
+	if len(req.Params) > 0 {
+		err := json.Unmarshal(req.Params, &p)
+		if err != nil {
+			return false, badRequest(rpcInvalidParams, "invalid params")
+		}
+	}
 	var version string
-	_ = json.Unmarshal(p.Meta[metaProtocolVersion], &version)
+	rawVersion, ok := p.Meta[metaProtocolVersion]
+	if ok {
+		err := json.Unmarshal(rawVersion, &version)
+		if err != nil || version == "" {
+			return false, badRequest(rpcInvalidParams, "invalid _meta field: "+metaProtocolVersion)
+		}
+	}
 	headerVersion := r.Header.Get("MCP-Protocol-Version")
 
 	if req.Method == "initialize" && version == "" && len(r.Header.Values("MCP-Protocol-Version")) == 0 {

@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 409
+const Version = 410
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -209,66 +209,46 @@ BlockedPaths is a newline-separated list of paths or extensions to block with a 
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
 /.git/*. An entry of just /* blocks everything.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
+The default stops common probes for vulnerabilities early. This is not access control: an endpoint whose path is blocked can
+still be reached in other ways, such as a function that is a tool of the MCP portal. Use required claims to protect one.
 */
 var BlockedPaths = define.Config{ // MARKER: BlockedPaths
 	Name:  "BlockedPaths",
 	Value: string(""),
-	Default: `/geoserver
-/console/
-/.env
-/.amazon_aws
-/solr/admin/info/system
-/remote/login
-/Autodiscover/Autodiscover.xml
-/autodiscover/autodiscover.json
-/api/v2/static/not.found
-/api/sonicos/tfa
-/_ignition/execute-solution
-/admin.html
-/auth.html
-/auth1.html
-/readme.txt
-/__Additional
-/Portal0000.htm
-/docs/cplugError.html/
-/CSS/Miniweb.css
-/.git/*
+	Default: `/.git/*
+/_ignition/*
+/actuator/*
+/api/sonicos/*
+/autodiscover/*
+/catalog-portal/*
+/cf_scripts/*
 /cgi-bin/*
-/actuator/gateway/routes
-/actuator/health
-/Public/home/js/check.js
-/mifs/.;/services/LogService
+/containers/json
 /dns-query
-/ecp/Current/exporttool/microsoft.exchange.ediscovery.exporttool.application
-/owa/auth/x.js
-/static/admin/javascript/hetong.js
-/sslvpnLogin.html
+/ecp/*
+/geoserver/*
+/logon/LogonPoint/*
+/manager/html
+/mifs/*
+/owa/*
+/remote/login
+/remote/logincheck
+/solr/*
 /vpn/index.html
 /wsman
-/geoserver/web
-/remote/logincheck
-/epa/scripts/win/nsepa_setup.exe
-/.well-known/security.txt
-/cf_scripts/scripts/ajax/ckeditor/ckeditor.js
-/Temporary_Listen_Addresses/
-/manager/html
-/logon/LogonPoint/*
-/catalog-portal/ui/oauth/verify
-/error_log/.git/HEAD
-/containers/json
-/hello.world
-*.cfm
 *.asp
 *.aspx
+*.cfm
 *.cgi
+*.dll
+*.env
+*.esp
+*.exe
+*.jhtml
 *.jsa
 *.jsp
-*.shtml
-*.php
-*.jhtml
 *.mwsl
-*.dll
-*.esp
-*.exe`,
+*.php
+*.shtml`,
 	Callback: true,
 }

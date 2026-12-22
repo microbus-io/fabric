@@ -1414,6 +1414,19 @@ func TestHTTPIngress_OnChangedBlockedPaths(t *testing.T) { // MARKER: BlockedPat
 	)
 	app.RunInTest(t)
 
+	t.Run("default", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		for _, path := range []string{
+			"/.env", "/api/.env", "/.git/HEAD", "/geoserver", "/geoserver/web", "/autodiscover/Autodiscover.xml", "/a/wp-login.php",
+		} {
+			assert.True(svc.isPathBlocked(path), path)
+		}
+		for _, path := range []string{"/", "/mcp", "/my.service/page", "/my.service/admin.html", "/my.service/geoserver"} {
+			assert.False(svc.isPathBlocked(path), path)
+		}
+	})
+
 	t.Run("paths_prefixes_and_extensions_blocked", func(t *testing.T) {
 		assert := testarossa.For(t)
 

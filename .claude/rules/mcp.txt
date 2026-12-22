@@ -5,7 +5,10 @@
 
 A client sees, and can call, only the tools whose `requiredClaims` its token meets, on the port of its request, `:443`
 by default. A function without `requiredClaims` is a tool for everyone. `/mcp` itself is open: a client without a token
-gets the open tools there, not a `401`.
+gets the open tools there, not a `401`. A client whose token is invalid or expired does get a `401`.
+
+The `BlockedPaths` of `http.ingress.core` do not apply to tools. A function whose path is blocked is a tool all the same, so
+use `requiredClaims` to keep callers from it.
 
 ## Images, Audio and Other Files
 

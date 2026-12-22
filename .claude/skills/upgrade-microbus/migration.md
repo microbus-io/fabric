@@ -24,7 +24,8 @@ portal takes the HTTP method (3). An error no longer counts hops (4). A tool of 
 (5). An external client sees only the properties of an error that are marked for it (6). `flow.Retry` takes a jitter (7). The
 foreman's `Continue` and `Fork` take options (8). The weights and the default key of the fairness of
 flows change (9). `frame.Of(ctx).Tenant()` is removed (10). The token services refuse large numbers in claims, and their
-`JWKS` takes the ID of a key (11). `gencreds` and `gentopology` read the whole application (12).
+`JWKS` takes the ID of a key (11). The default `BlockedPaths` of the HTTP ingress block other paths (12). `gencreds` and
+`gentopology` read the whole application (13).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -199,7 +200,21 @@ grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '(JWKS|Loc
   and return that key also if another replica signs with it. A verifier asks one replica, and takes a key that is missing from
   the response for an unknown one. It no longer drops a key that a response omits, but lets it expire at its max age.
 
-### 12. Check the NATS Permissions
+### 12. Check the Routes Against `BlockedPaths` (Grep-Guided)
+
+The default `BlockedPaths` of `http.ingress.core` now block everything under the paths of some products that are often
+probed, such as `/solr/*` and `/actuator/*`, where they blocked single files, and any path that ends in `.env`. Skip this step if
+the project sets `BlockedPaths` itself. Otherwise find the hostnames and routes that are now blocked:
+
+```bash
+grep -rnE --include='definition.go' --exclude-dir=vendor --exclude-dir=.claude \
+  '(Hostname = "|Route: *"//)(_ignition|actuator|api/sonicos|autodiscover|catalog-portal|cf_scripts|ecp|geoserver|mifs|owa|solr)(:443|:0)?["/]|Route: *"[^"]*\.env"' .
+```
+
+If there are any, set `BlockedPaths` of `http.ingress.core` in `config.yaml` to the default, as its `manifest.yaml` has it, without
+the entry that blocks them. The value replaces the default, so it needs the other entries too.
+
+### 13. Check the NATS Permissions
 
 `gencreds` and `gentopology` no longer take `--manifests`. Replace it with `--bundle` and the `main.go` of the application, in the
 scripts of the project's deployment too:
@@ -218,7 +233,7 @@ of the project, and resolve its warnings as `.claude/rules/acl.txt` describes:
 go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
 ```
 
-### 13. Tell the User
+### 14. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
@@ -275,6 +290,8 @@ code. A result with a `NaN` or an `Infinity` fails the call with a `ValueError`,
 never came: return `None` in its place. Integers beyond 2^53 are no longer rounded. A `print` no longer corrupts the results,
 and reading stdin gets an end of file.
 
-The MCP portal now supports revision `2026-07-28` of MCP beside the older ones, with nothing to configure. It lists only
-functions as tools, where it listed web handlers too. Ask whether MCP clients use a web handler of the project as a tool:
+The MCP portal now supports revision `2026-07-28` of MCP beside `2025-11-25` and `2025-06-18`, with nothing to configure. It
+no longer supports the revisions before those, nor a request that does not name its revision in the `MCP-Protocol-Version`
+header, other than `initialize`. A client whose bearer token is invalid or expired gets a `401`, where it got the open tools.
+The portal lists only functions as tools, where it listed web handlers too. Ask whether MCP clients use a web handler of the project as a tool:
 if one is to stay a tool, add a function that does its work.

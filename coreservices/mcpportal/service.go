@@ -33,6 +33,7 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/mcpportal/mcpportalapi"
 	"github.com/microbus-io/fabric/coreservices/openapiportal/openapiportalapi"
+	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/toolschema"
 	"github.com/microbus-io/fabric/internal/utils"
@@ -102,9 +103,14 @@ dispatches on the JSON-RPC method to internal handlers for server/discover, tool
 writing one envelope back. It serves clients of revision 2026-07-28, whose requests each name their
 protocol version, and of 2025-11-25 and 2025-06-18, which start with initialize. An envelope without an id is a
 notification, which is not dispatched and is acknowledged with a 202 and no body. A method other than
-POST is answered with a 405.
+POST is answered with a 405, and a bearer token that was not accepted, such as one that expired, with a 401.
 */
 func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: MCP
+	if tokenRefused(r) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		w.WriteHeader(http.StatusUnauthorized)
+		return nil
+	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -119,7 +125,10 @@ func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { //
 	}
 	var req jsonrpcRequest
 	err = json.Unmarshal(body, &req)
-	if err != nil {
+	if !validID(req.ID) {
+		return writeRPCError(w, nil, &jsonrpcError{Code: rpcInvalidRequest, Message: "id is not a string or a number"})
+	}
+	if err != nil || req.Method == "" {
 		return writeRPCError(w, req.ID, &jsonrpcError{Code: rpcInvalidRequest, Message: "invalid request"})
 	}
 	if req.JSONRPC != "2.0" {
@@ -146,6 +155,18 @@ func (svc *Service) MCP(w http.ResponseWriter, r *http.Request) (err error) { //
 		return writeRPCError(w, req.ID, rpcErr)
 	}
 	return writeRPCResult(w, req.ID, result)
+}
+
+// tokenRefused reports whether the request has a bearer token but no actor, which is how the HTTP ingress passes on a
+// request whose token it did not accept.
+func tokenRefused(r *http.Request) bool {
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	return strings.EqualFold(scheme, "Bearer") && strings.TrimSpace(token) != "" && r.Header.Get(frame.HeaderActor) == ""
+}
+
+// validID reports whether the raw JSON of an id is a string, a number or null, or whether there is none.
+func validID(id json.RawMessage) bool {
+	return len(id) == 0 || !strings.ContainsRune("{[tf", rune(id[0]))
 }
 
 // dispatchLegacy handles a request by the rules of legacyVersions.

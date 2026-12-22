@@ -232,7 +232,9 @@ request is read, so it should be at least the ReadTimeout plus the longest time 
 		cfg.Description(`BlockedPaths is a newline-separated list of paths or extensions to block with a 404.
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
 /.git/*. An entry of just /* blocks everything.
-Extensions are specified with "*.ext" and are matched against the extension of the path only.`),
+Extensions are specified with "*.ext" and are matched against the extension of the path only.
+The default stops common probes for vulnerabilities early. This is not access control: an endpoint whose path is blocked can
+still be reached in other ways, such as a function that is a tool of the MCP portal. Use required claims to protect one.`),
 		cfg.DefaultValue(httpingressapi.BlockedPaths.Default),
 		cfg.OnChanged(svc.OnChangedBlockedPaths),
 	)
@@ -479,6 +481,8 @@ BlockedPaths is a newline-separated list of paths or extensions to block with a 
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
 /.git/*. An entry of just /* blocks everything.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
+The default stops common probes for vulnerabilities early. This is not access control: an endpoint whose path is blocked can
+still be reached in other ways, such as a function that is a tool of the MCP portal. Use required claims to protect one.
 */
 func (svc *Intermediate) BlockedPaths() (value string) { // MARKER: BlockedPaths
 	return svc.Config(httpingressapi.BlockedPaths.Name)

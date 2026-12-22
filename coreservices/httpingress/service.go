@@ -899,6 +899,8 @@ BlockedPaths is a newline-separated list of paths or extensions to block with a 
 Paths should not include any arguments and are matched exactly, or as a prefix when they end with /*, such as
 /.git/*. An entry of just /* blocks everything.
 Extensions are specified with "*.ext" and are matched against the extension of the path only.
+The default stops common probes for vulnerabilities early. This is not access control: an endpoint whose path is blocked can
+still be reached in other ways, such as a function that is a tool of the MCP portal. Use required claims to protect one.
 */
 func (svc *Service) OnChangedBlockedPaths(ctx context.Context) (err error) { // MARKER: BlockedPaths
 	value := svc.BlockedPaths()

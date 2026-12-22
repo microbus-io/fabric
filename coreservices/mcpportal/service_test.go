@@ -390,11 +390,35 @@ func TestMcpportal_Dispatch(t *testing.T) {
 
 	t.Run("invalid_request", func(t *testing.T) {
 		assert := testarossa.For(t)
-		for _, body := range []string{`{"jsonrpc":"2.0","method":5,"id":7}`, `{"id":7,"jsonrpc":2,"method":"ping"}`} {
+		for body, id := range map[string]any{
+			`{"jsonrpc":"2.0","method":5,"id":7}`:            float64(7),
+			`{"id":7,"jsonrpc":2,"method":"ping"}`:           float64(7),
+			`{"jsonrpc":"2.0","id":"a"}`:                     "a",
+			`{"jsonrpc":"2.0","id":7,"method":null}`:         float64(7),
+			`{"jsonrpc":"2.0","id":7,"method":""}`:           float64(7),
+			`{"jsonrpc":"2.0"}`:                              nil,
+			`{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}`: nil,
+			`{"jsonrpc":"2.0","id":[1],"method":"ping"}`:     nil,
+			`{"jsonrpc":"2.0","id":true,"method":"ping"}`:    nil,
+			`{"jsonrpc":"2.0","id":false,"method":5}`:        nil,
+		} {
 			resp, _, err := rpcCallRaw(ctx, tester, []byte(body))
 			if assert.NoError(err) {
-				assert.Equal(float64(rpcInvalidRequest), resp["error"].(map[string]any)["code"], body)
-				assert.Equal(float64(7), resp["id"], body)
+				rpcErr, _ := resp["error"].(map[string]any)
+				assert.Equal(float64(rpcInvalidRequest), rpcErr["code"], body)
+				assert.Equal(id, resp["id"], body)
+			}
+		}
+	})
+
+	t.Run("invalid_params", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for params, valid := range map[string]bool{`5`: false, `"x"`: false, `[1]`: false, `{}`: true, `null`: true, `{"_meta":null}`: true} {
+			resp, _, err := rpcCallRaw(ctx, tester, []byte(`{"jsonrpc":"2.0","id":7,"method":"ping","params":`+params+`}`))
+			if assert.NoError(err) {
+				rpcErr, _ := resp["error"].(map[string]any)
+				assert.Equal(valid, rpcErr == nil, params)
+				assert.True(valid || rpcErr["code"] == float64(rpcInvalidParams), params)
 			}
 		}
 	})

@@ -84,7 +84,9 @@ of the application is returned as data, or linked to by its external URL.
 
 ### `tools/call` re-fetches the aggregate
 
-The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs. The openapi portal's distributed cache already absorbs the cost, and a stateless handler avoids cache-invalidation logic when microservices come or go.
+The handler re-fetches the aggregate on every call rather than caching the mapping of tools to URLs, so that it has no cache to
+invalidate when microservices come or go. The distributed cache of the OpenAPI portal spares the multicast. What remains is the
+parsing of the document, which took 25 ms for 400 functions on an M1 Pro.
 
 ### An envelope without an `id` is a notification
 
@@ -95,7 +97,7 @@ acknowledgment is a `202` with no body, as the Streamable HTTP transport require
 
 ### Errors as content blocks, not JSON-RPC errors
 
-A tool that fails to invoke returns a `content` array with `isError: true` rather than a JSON-RPC error object. So does a tool that doesn't exist, to an older client. A client of `2026-07-28` gets a JSON-RPC error for it, as the spec asks, which tells it to fetch again a list of tools that it cached. This surfaces the failure to the model so the conversation can continue, rather than failing the whole turn. JSON-RPC errors are reserved for protocol-level failures (parse error, method not found, malformed params, `arguments` that are not an object, unsupported jsonrpc version).
+A tool that fails to invoke returns a `content` array with `isError: true` rather than a JSON-RPC error object. So does a tool that doesn't exist, to an older client. A client of `2026-07-28` gets a JSON-RPC error for it, as the spec asks, which tells it to fetch again a list of tools that it cached. This surfaces the failure to the model so the conversation can continue, rather than failing the whole turn. JSON-RPC errors are reserved for protocol-level failures (parse error, invalid envelope, method not found, malformed params, `arguments` that are not an object, unsupported jsonrpc version).
 
 The error message is plain text, prefixed with the HTTP status code when present (e.g. `[404] tool not found`). MCP clients pass the content directly to the model as natural language - JSON envelopes are unnecessary structure that the model would just have to parse out. The status code prefix is the one piece of structured information worth surfacing because models reason differently about retryable failures (5XX) versus permanent ones (4XX).
 
@@ -168,12 +170,26 @@ the version in the header, not by the method, so each request stands on its own 
   those of a client that leaves out the header, and they lack links. `initialize` answers their clients with the latest of
   the older revisions, as the spec asks, and they disconnect if they do not know it.
 
+`params`, `arguments` and `_meta` that are null are taken for none, which is how an encoder can write an empty one. This gets no
+request around the check of its headers, since a request whose body names no version is served by the version in its header.
+
 Add a revision to the lists in `protocol.go` only together with what it requires of the handlers.
+
+### A refused token is not taken for none
+
+The ingress passes a request whose bearer token it did not accept on as an anonymous one, for the sake of browsers
+(`coreservices/httpingress/CLAUDE.md`). A client of the portal would then see its tools disappear when its token expires, with
+nothing to tell the user why. The spec requires a `401` for such a token. The ingress leaves the `Authorization` header in the
+request, so the portal can tell: it answers a bearer token that comes without an actor with a `401`, by any method. A client
+without a token still gets the open tools.
+
+Only the header counts, by which the spec has clients send their token. The ingress takes a token from the `Authorization`
+cookie too, but that is for browsers, which are not clients of the portal: MCP is an envelope over the endpoints made for LLMs,
+and a page calls the endpoints themselves through the ingress.
 
 ### What is left to the ingress
 
 The spec requires a server to validate `Origin`, against DNS rebinding. The HTTP ingress does it for every endpoint: it
-serves only its `AllowedHosts`, and refuses with a `403` an origin that its lists of origins exclude. It also answers an
-invalid bearer token with a `401`. The portal does not publish the metadata of an authorization server, so a client gets
-its token some other way. An application that wants a `401` for a caller without one puts an endpoint of its own in
-front of the portal, as `.claude/rules/mcp.txt` describes.
+serves only its `AllowedHosts`, and refuses with a `403` an origin that its lists of origins exclude. The portal does not
+publish the metadata of an authorization server, so a client gets its token some other way. An application that wants a
+`401` for a caller without one puts an endpoint of its own in front of the portal, as `.claude/rules/mcp.txt` describes.

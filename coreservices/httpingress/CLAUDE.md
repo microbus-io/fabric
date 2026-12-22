@@ -40,7 +40,7 @@ browsers do not always preserve case in a path. `ServeHTTP` writes it in lowerca
 `resolveInternalURL`, at the end of the chain: middleware that a project applies by route, such as a rate limit, would
 then match only the spelling it was written for, and a client would get around it by another
 (`TestHTTPIngress_InternalHostSpellings`). The hosts of `BlockedPaths` and of the prefix of `OnRoutePrefix` are written
-in the same form, so an entry such as `/CSS/Miniweb.css` still matches. A port other than 443 stays in the path, since
+in the same form, so an entry such as `/CSS/style.css` still matches. A port other than 443 stays in the path, since
 it names another endpoint.
 
 `resolveInternalURL` answers `404` for any host that is not a lowercase name of letters, digits, hyphens, underscores

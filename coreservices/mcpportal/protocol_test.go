@@ -225,6 +225,17 @@ func TestMcpportal_Modern(t *testing.T) {
 		{"other_name_header", -32020, func(req *request) { req.headers.Set("Mcp-Name", "Other") }},
 		{"malformed_name_header", -32020, func(req *request) { req.headers.Set("Mcp-Name", "=?base64?*?=") }},
 		{"missing_meta", -32602, func(req *request) { req.meta = nil }},
+		{"version_not_a_string", -32602, func(req *request) { req.meta["io.modelcontextprotocol/protocolVersion"] = 5 }},
+		{"null_version", -32602, func(req *request) { req.meta["io.modelcontextprotocol/protocolVersion"] = nil }},
+		{"meta_not_an_object", -32602, func(req *request) { req.meta = nil; req.params["_meta"] = "x" }},
+		{"older_version_not_a_string", -32602, func(req *request) {
+			req.headers = http.Header{"Mcp-Protocol-Version": {"2025-11-25"}}
+			req.meta["io.modelcontextprotocol/protocolVersion"] = 5
+		}},
+		{"older_empty_version", -32602, func(req *request) {
+			req.headers = http.Header{"Mcp-Protocol-Version": {"2025-11-25"}}
+			req.meta["io.modelcontextprotocol/protocolVersion"] = ""
+		}},
 		{"missing_capabilities", -32602, func(req *request) { delete(req.meta, "io.modelcontextprotocol/clientCapabilities") }},
 		{"invalid_capabilities", -32602, func(req *request) { req.meta["io.modelcontextprotocol/clientCapabilities"] = "none" }},
 	} {
@@ -307,6 +318,7 @@ func TestMcpportal_OwnPaths(t *testing.T) {
 	}
 	const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{` +
 		`"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+	assert.NoError(toolSvc.Subscribe("OpenMCP", forward, sub.At("ANY", "//open-mcp"), sub.Web()))
 	list := func(url string, options ...pub.Option) (tools map[string]bool, err error) {
 		res, err := tester.Request(ctx, append(options,
 			pub.POST(url),
@@ -349,6 +361,24 @@ func TestMcpportal_OwnPaths(t *testing.T) {
 	assert.Equal(http.StatusUnauthorized, errors.StatusCode(err))
 	_, err = list("https://support-mcp", actor("sales"))
 	assert.Equal(http.StatusForbidden, errors.StatusCode(err))
+
+	// A bearer token that the ingress did not exchange for an actor is refused, rather than taken for none
+	bearer := pub.Header("Authorization", "Bearer x.y.z")
+	for _, url := range []string{"https://mcp:443", "https://open-mcp"} {
+		res, err := tester.Request(ctx, pub.POST(url), pub.Body(listTools), bearer)
+		if assert.NoError(err, url) {
+			assert.Equal(http.StatusUnauthorized, res.StatusCode, url)
+			assert.Equal(`Bearer error="invalid_token"`, res.Header.Get("WWW-Authenticate"), url)
+		}
+		tools, err = list(url, bearer, actor("support"))
+		assert.NoError(err, url)
+		assert.True(tools[openTool] && tools[supportTool], url, tools)
+		for _, none := range []string{"", "Bearer ", "Basic eDp5"} {
+			tools, err = list(url, pub.Header("Authorization", none))
+			assert.NoError(err, url, none)
+			assert.True(tools[openTool] && !tools[supportTool], url, none, tools)
+		}
+	}
 
 	res, err := tester.Request(ctx, pub.GET("https://support-mcp"), actor("support"))
 	if assert.NoError(err) {
