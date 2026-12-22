@@ -23,8 +23,8 @@ which this migration deletes (1). The project's own files may name the old paths
 portal takes the HTTP method (3). An error no longer counts hops (4). A tool of an LLM is named by its method and URL
 (5). An external client sees only the properties of an error that are marked for it (6). `flow.Retry` takes a jitter (7). The
 foreman's `Continue` and `Fork` take options (8). The weights and the default key of the fairness of
-flows change (9). `frame.Of(ctx).Tenant()` is removed (10). `gencreds` and
-`gentopology` read the whole application (11).
+flows change (9). `frame.Of(ctx).Tenant()` is removed (10). The token services refuse large numbers in claims, and their
+`JWKS` takes the ID of a key (11). `gencreds` and `gentopology` read the whole application (12).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -163,7 +163,43 @@ endpoints that need a tenant, as Multi-Tenancy in `.claude/rules/sequel.txt` sho
 all of them were tenant `0` to this code, so their data may be mixed, and a tenant column that is a number cannot hold their
 IDs, so it needs a migration of its own.
 
-### 11. Check the NATS Permissions
+### 11. Update the Uses of the Token Services (Grep-Guided)
+
+`Mint` of `bearer.token.core` and `access.token.core` refuses claims that hold a number of 2^53 or more, about 9 * 10^15, which
+was rounded when the token was read, possibly to the ID of someone else. Find the claims that the project mints, and those
+that its claims transformers set:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '\.Mint\(|AddClaimsTransformer' .
+```
+
+If an ID among them can be that large, such as a Snowflake ID, make it a string wherever the claim is written and read: at the
+mint, in the transformers, in the structs that the claims are parsed into, where an `int64` field takes the tag
+`json:"uid,string"`, and in `requiredClaims` and `IfActor`, which need quotes around it. Tell the user that those whose token
+holds such a number have to sign in again, and that a workflow that runs for one of them during the upgrade fails.
+
+The `DefaultTokenLifetime` config of `access.token.core` is removed. It had no effect, since every request has a time budget,
+which is the lifetime of the token. Remove it from the config files and the code:
+
+```bash
+grep -rnI --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude 'DefaultTokenLifetime' .
+```
+
+`JWKS` of both token services takes the ID of the key that the caller needs, and `LocalKeys` of `access.token.core` a hash of
+the keys that the caller holds. Find the code that calls or mocks them, which is rare, since only the framework needs them:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude '(JWKS|LocalKeys)\(' .
+```
+
+- At a call, pass the ID of the key, or `""` for none: `JWKS(ctx, "")` and `LocalKeys(ctx, "")`.
+- In a test, add `kid string` to the arguments of the handler that is given to `MockJWKS`, and `knownHash string` to that of the
+  access token service's `MockLocalKeys`.
+- If the project replaces a token service with one of its own at the same hostname, its `JWKS` should take the `kid` argument,
+  and return that key also if another replica signs with it. A verifier asks one replica, and takes a key that is missing from
+  the response for an unknown one. It no longer drops a key that a response omits, but lets it expire at its max age.
+
+### 12. Check the NATS Permissions
 
 `gencreds` and `gentopology` no longer take `--manifests`. Replace it with `--bundle` and the `main.go` of the application, in the
 scripts of the project's deployment too:
@@ -182,7 +218,7 @@ of the project, and resolve its warnings as `.claude/rules/acl.txt` describes:
 go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
 ```
 
-### 12. Tell the User
+### 13. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
@@ -227,7 +263,12 @@ If the project adds a claims transformer to the access token service, an error o
 a request or a step of a workflow. Both go on without an actor. A step whose transformer fails with a `5xx` is sent again
 later, where the flow failed. The rules in `.claude/rules/auth.txt` tell how a transformer should respond to a user who was
 deleted, that it should delete the claims that no longer apply, and that it should not return the `401` or `403` of something
-that it calls, which would make every user anonymous: offer to check the project's transformers for all three.
+that it calls, which would make every user anonymous: offer to check the project's transformers for all three. They also tell
+how to keep a transformer from undoing the claims that a microservice adjusted to impersonate its actor: if the project mints
+such claims, offer to check that too.
+
+The key that signs bearer tokens is now rotated in two steps, where it took three, and the new `CompromisedPrivateKey` config of
+`bearer.token.core` revokes a key that leaked. The production deployment guide on the documentation site describes both.
 
 If the project runs Python with `pyvenv`, which is now v1.2.0, tell the user what changed in the behavior of their Python
 code. A result with a `NaN` or an `Infinity` fails the call with a `ValueError`, where the caller waited for a reply that
