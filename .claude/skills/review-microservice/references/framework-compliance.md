@@ -25,6 +25,9 @@ Grep the hand-written `.go` files (same set as Step 1) for violations of Microbu
 - **`fmt.Errorf`** - must use `errors.New` instead
 - **`return err`** without `errors.Trace(err)` - all non-nil error returns must be traced (allow exceptions for `nil` checks and `errors.Trace` already applied in the same line)
 - **`fmt.Print`, `log.Print`, `println`** - structured logging must use `svc.LogDebug/Info/Warn/Error`
+- **A log message that varies** - the message of `svc.LogDebug/Info/Warn/Error` must be a fixed string, since it is a label of
+  the `microbus_log_messages` metric. Flag one that is concatenated, formatted with `fmt.Sprintf`, or the text of an error
+  or of a library, and move what varies to attributes. Its priority is higher if a client can choose the text.
 - **`context.Background()` or `context.TODO()`** - handlers must propagate the received context, not create a new root context
 - **`errors.Newc`, `errors.Newf`, `errors.Newcf`** - deprecated constructors; use `errors.New` instead
 - **`httpx.PathValues`** - deprecated; use `r.PathValue("name")` instead

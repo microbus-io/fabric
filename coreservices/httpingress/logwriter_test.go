@@ -19,6 +19,7 @@ package httpingress
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -31,19 +32,21 @@ import (
 	"github.com/microbus-io/testarossa"
 )
 
-// levelLogger records the messages of the log by their level.
+// levelLogger records the messages of the log by their level, and the texts that are logged with them.
 type levelLogger struct {
 	mux      sync.Mutex
 	messages map[string][]string
+	texts    []string
 }
 
-func (l *levelLogger) record(level string, msg string) {
+func (l *levelLogger) record(level string, msg string, args []any) {
 	l.mux.Lock()
 	defer l.mux.Unlock()
 	if l.messages == nil {
 		l.messages = map[string][]string{}
 	}
 	l.messages[level] = append(l.messages[level], msg)
+	l.texts = append(l.texts, fmt.Sprint(args...))
 }
 
 // count returns the number of messages of the level, once there are as many as expected, or after a while.
@@ -58,11 +61,19 @@ func (l *levelLogger) count(level string, expected int) int {
 	}
 }
 
-func (l *levelLogger) Lifetime() context.Context                             { return context.Background() }
-func (l *levelLogger) LogDebug(ctx context.Context, msg string, args ...any) { l.record("debug", msg) }
-func (l *levelLogger) LogInfo(ctx context.Context, msg string, args ...any)  { l.record("info", msg) }
-func (l *levelLogger) LogWarn(ctx context.Context, msg string, args ...any)  { l.record("warn", msg) }
-func (l *levelLogger) LogError(ctx context.Context, msg string, args ...any) { l.record("error", msg) }
+func (l *levelLogger) Lifetime() context.Context { return context.Background() }
+func (l *levelLogger) LogDebug(ctx context.Context, msg string, args ...any) {
+	l.record("debug", msg, args)
+}
+func (l *levelLogger) LogInfo(ctx context.Context, msg string, args ...any) {
+	l.record("info", msg, args)
+}
+func (l *levelLogger) LogWarn(ctx context.Context, msg string, args ...any) {
+	l.record("warn", msg, args)
+}
+func (l *levelLogger) LogError(ctx context.Context, msg string, args ...any) {
+	l.record("error", msg, args)
+}
 
 // TestHTTPIngress_ClientFaultsAreNotErrors checks that what a client does wrong on a connection is not logged as an error, and
 // that a failure of the server is.
@@ -126,4 +137,17 @@ func TestHTTPIngress_ClientFaultsAreNotErrors(t *testing.T) {
 		assert.Error(err)
 		assert.Equal(i+1, logger.count("error", i+1))
 	}
+
+	// The message is a label of a metric, so what differs between clients is logged beside it
+	logger.mux.Lock()
+	defer logger.mux.Unlock()
+	for level, messages := range logger.messages {
+		for _, message := range messages {
+			assert.Equal("HTTP server", message, level)
+		}
+	}
+	texts := strings.Join(logger.texts, "\n")
+	assert.Contains(texts, "127.0.0.1:")
+	assert.Contains(texts, "bogus greeting")
+	assert.Contains(texts, "failure of the server")
 }

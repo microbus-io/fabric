@@ -18,7 +18,10 @@ package transport
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -361,5 +364,52 @@ func TestTransport_WaitForSubObservesContext(t *testing.T) {
 	}
 	if dur := time.Since(t0); dur > 100*time.Millisecond {
 		t.Fatalf("WaitForSub waited %v on an expired context", dur)
+	}
+}
+
+// denyPublishAuth lets clients connect, and denies them every publish.
+type denyPublishAuth struct{}
+
+func (denyPublishAuth) Check(c natsserver.ClientAuthentication) bool {
+	c.RegisterUser(&natsserver.User{
+		Permissions: &natsserver.Permissions{
+			Publish: &natsserver.SubjectPermission{Deny: []string{">"}},
+		},
+	})
+	return true
+}
+
+// errorRecorder is a logger that passes on the errors that are logged.
+type errorRecorder chan [2]string
+
+func (r errorRecorder) LogInfo(ctx context.Context, msg string, args ...any) {}
+
+func (r errorRecorder) LogError(ctx context.Context, msg string, args ...any) {
+	r <- [2]string{msg, fmt.Sprint(args...)}
+}
+
+// TestTransport_ErrorsShareAMessage checks that the subject of an error is not in the message of the log, which labels a metric.
+func TestTransport_ErrorsShareAMessage(t *testing.T) {
+	startPoolTestNATS(t, denyPublishAuth{})
+	logged := make(errorRecorder, 2)
+	conn := &Conn{}
+	defer conn.Close()
+	err := conn.Open(t.Context(), "", logged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, subject := range []string{"orders.1001", "orders.1002"} {
+		err = conn.Publish(subject, httptest.NewRequest("GET", "/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case entry := <-logged:
+			if entry[0] != "NATS connection" || !strings.Contains(entry[1], subject) {
+				t.Errorf("expected the subject beside a fixed message, got %q", entry)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the violation was not logged")
+		}
 	}
 }

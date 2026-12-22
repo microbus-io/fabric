@@ -35,16 +35,16 @@ type logWriter struct {
 	svc serverLogger
 }
 
-// Write sends the output to the service's logger.
+// Write sends the output to the service's logger, as an attribute of a fixed message.
 func (lw *logWriter) Write(p []byte) (n int, err error) {
 	msg := string(p)
 	switch {
 	case strings.Contains(msg, "TLS handshake error"):
 		// Not logged, since scanners cause these all the time
 	case isClientFault(msg):
-		lw.svc.LogInfo(lw.svc.Lifetime(), msg)
+		lw.svc.LogInfo(lw.svc.Lifetime(), "HTTP server", "error", strings.TrimSuffix(msg, "\n"))
 	default:
-		lw.svc.LogError(lw.svc.Lifetime(), msg)
+		lw.svc.LogError(lw.svc.Lifetime(), "HTTP server", "error", strings.TrimSuffix(msg, "\n"))
 	}
 	return len(p), nil
 }

@@ -210,7 +210,8 @@ func (c *Conn) Open(ctx context.Context, hostname string, logger Logger) error {
 			if s != nil {
 				sub = s.Subject
 			}
-			logger.LogError(ctx, err.Error(),
+			logger.LogError(ctx, "NATS connection",
+				"error", err,
 				"subject", sub,
 				"server", c.ConnectedServerId(),
 			)

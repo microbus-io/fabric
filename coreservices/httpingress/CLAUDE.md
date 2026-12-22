@@ -95,7 +95,9 @@ logs a warning for each listed name that gets no certificate on a TLS port, at s
 `AllowedHosts` or `Ports` change. Do not refuse to start instead: a name can rightly have none, such as one reached only
 over plain HTTP. Nothing else tells an operator, since `logWriter` drops `net/http`'s handshake errors, which scanners
 cause all the time. For the same reason it logs as info what an HTTP/2 client does wrong, so that a client cannot set
-off the alerts that watch error logs. The check skips a wildcard, which names no single host to look up, and a port with
+off the alerts that watch error logs. The text of `net/http` is an attribute of the log entry and not its message, which is a
+label of `microbus_log_messages`: the text holds the client's address, so each connection would be a series of its own. The
+check skips a wildcard, which names no single host to look up, and a port with
 a default certificate, which is served to every client, whatever names it holds.
 
 When a config change marks a port `tls` right after its certificate was added, the store may not have indexed it yet: it

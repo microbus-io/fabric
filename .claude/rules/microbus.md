@@ -336,6 +336,8 @@ Compensation that must happen belongs in the workflow, as an `onError` transitio
 
 Use `svc.LogDebug`, `svc.LogInfo`, `svc.LogWarn` and `svc.LogError` to print to the log. Logs include attributes in the `slog` name=value pair pattern, e.g. `svc.LogError(ctx, "Job failed", "job", jobID, "error", err)`. Use the label `"error"` when logging an `error`. In most cases there is no need to log errors - any error returned from an endpoint is automatically logged by Microbus.
 
+Write the message as a fixed string, and put everything that varies in attributes, such as an ID or the text of an error. The message is a label of the `microbus_log_messages` metric, so one that varies adds a series to it for each value: write `svc.LogInfo(ctx, "Order shipped", "order", orderID)`, and not `svc.LogInfo(ctx, "Order "+orderID+" shipped")`.
+
 `svc.LogDebug` calls are filtered out by default. Set the env var `MICROBUS_LOG_DEBUG=1` (e.g. when running `go test` or starting a binary) to enable verbose debug output when diagnosing an issue.
 
 ### Distributed Tracing
