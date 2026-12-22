@@ -97,8 +97,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	svc.Subscribe( // MARKER: Mint
 		accesstokenapi.Mint.Name, svc.doMint,
 		sub.At(accesstokenapi.Mint.Method, accesstokenapi.Mint.Route),
-		sub.Description(`Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+		sub.Description(`Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
 Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.`),
 		sub.Function(accesstokenapi.MintIn{}, accesstokenapi.MintOut{}),
 	)
@@ -125,12 +124,6 @@ minutes, the longest that a token can live, since the replica that signed it may
 		cfg.Description(`KeyRotationInterval is the duration between Ed25519 key rotations.`),
 		cfg.DefaultValue(accesstokenapi.KeyRotationInterval.Default),
 		cfg.Validation(accesstokenapi.KeyRotationInterval.Validation),
-	)
-	svc.DefineConfig( // MARKER: DefaultTokenLifetime
-		accesstokenapi.DefaultTokenLifetime.Name,
-		cfg.Description(`DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.`),
-		cfg.DefaultValue(accesstokenapi.DefaultTokenLifetime.Default),
-		cfg.Validation(accesstokenapi.DefaultTokenLifetime.Validation),
 	)
 	svc.DefineConfig( // MARKER: MaxTokenLifetime
 		accesstokenapi.MaxTokenLifetime.Name,
@@ -242,20 +235,6 @@ func (svc *Intermediate) KeyRotationInterval() (value time.Duration) { // MARKER
 // SetKeyRotationInterval sets the value of the configuration property.
 func (svc *Intermediate) SetKeyRotationInterval(value time.Duration) (err error) { // MARKER: KeyRotationInterval
 	return svc.SetConfig(accesstokenapi.KeyRotationInterval.Name, value.String())
-}
-
-/*
-DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.
-*/
-func (svc *Intermediate) DefaultTokenLifetime() (value time.Duration) { // MARKER: DefaultTokenLifetime
-	_val := svc.Config(accesstokenapi.DefaultTokenLifetime.Name)
-	_dur, _ := time.ParseDuration(_val)
-	return _dur
-}
-
-// SetDefaultTokenLifetime sets the value of the configuration property.
-func (svc *Intermediate) SetDefaultTokenLifetime(value time.Duration) (err error) { // MARKER: DefaultTokenLifetime
-	return svc.SetConfig(accesstokenapi.DefaultTokenLifetime.Name, value.String())
 }
 
 /*

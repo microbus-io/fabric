@@ -323,6 +323,20 @@ func TestAccessToken_Mint(t *testing.T) { // MARKER: Mint
 		}
 	})
 
+	t.Run("lifetime_without_time_budget", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		// A direct call, which does not go over the bus
+		before := time.Now()
+		token, err := svc.Mint(ctx, map[string]any{"sub": "user1"})
+		after := time.Now()
+		if assert.NoError(err) {
+			exp := int64(claimsOf(token)["exp"].(float64))
+			assert.True(exp >= before.Add(15*time.Minute+5*time.Second).Unix())
+			assert.True(exp <= after.Add(15*time.Minute+5*time.Second).Unix())
+		}
+	})
+
 	t.Run("large_integer_is_refused", func(t *testing.T) {
 		assert := testarossa.For(t)
 

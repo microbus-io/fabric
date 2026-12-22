@@ -46,14 +46,6 @@ var KeyRotationInterval = define.Config{ // MARKER: KeyRotationInterval
 	Validation: "dur [2h,]",
 }
 
-// DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.
-var DefaultTokenLifetime = define.Config{ // MARKER: DefaultTokenLifetime
-	Name:       "DefaultTokenLifetime",
-	Value:      time.Duration(0),
-	Default:    "20s",
-	Validation: "dur [1s,15m]",
-}
-
 // MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
 var MaxTokenLifetime = define.Config{ // MARKER: MaxTokenLifetime
 	Name:       "MaxTokenLifetime",
@@ -71,8 +63,7 @@ var JWKSMaxAge = define.Config{ // MARKER: JWKSMaxAge
 }
 
 /*
-Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
 Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 var Mint = define.Function{ // MARKER: Mint

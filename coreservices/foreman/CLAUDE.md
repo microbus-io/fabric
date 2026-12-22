@@ -133,9 +133,8 @@ templates one - so a multi-shard deployment names every database explicitly.
 
 **Actor token is minted per `ExecuteTask` from baggage (`mintActorToken`).** The original caller's actor claims are
 captured into `FlowOptions.Baggage` at `Create`/`Run` and ride the dispatch ctx for the flow's whole life. Each task dispatch
-mints a *fresh* access token from those claims so the downstream task runs as that actor, even hours later. The
-`iss`/`idp` swap sets the minted token's issuer to the actor's original identity provider, so the downstream authorizes
-against the right issuer. No claims → empty token → unauthenticated dispatch.
+mints a *fresh* access token from those claims so the downstream task runs as that actor, even hours later. The claims go to
+`Mint` as they are, and it keeps the actor's identity provider. No claims → empty token → unauthenticated dispatch.
 
 The token is minted at `access.token.core` by name. Do not route the mint by the actor's `iss`, with a `ForHost`: the
 connector verifies actor tokens only of the token services it pins, so no other issuer can occur, and a host that is not a

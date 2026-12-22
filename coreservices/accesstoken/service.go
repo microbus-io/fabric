@@ -143,8 +143,7 @@ func (svc *Service) RotateKey(ctx context.Context) (err error) { // MARKER: Rota
 }
 
 /*
-Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
 Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 func (svc *Service) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
@@ -162,12 +161,12 @@ func (svc *Service) Mint(ctx context.Context, claims any) (token string, err err
 		signingKey = previous
 	}
 
-	// Determine lifetime from the time budget of the request
-	lifetime := frame.Of(ctx).TimeBudget()
-	if lifetime <= 0 {
-		lifetime = svc.DefaultTokenLifetime()
+	// Every request on the bus has a time budget, but not a direct call
+	lifetime := svc.MaxTokenLifetime()
+	budget := frame.Of(ctx).TimeBudget()
+	if budget > 0 {
+		lifetime = min(lifetime, budget)
 	}
-	lifetime = min(lifetime, svc.MaxTokenLifetime())
 	now := time.Now().UTC()
 	exp := now.Add(lifetime)
 

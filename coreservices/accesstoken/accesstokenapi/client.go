@@ -156,8 +156,7 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
 Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 func (_c Client) Mint(ctx context.Context, claims any) (token string, err error) { // MARKER: Mint
@@ -177,8 +176,7 @@ func (_res *MintResponse) Get() (token string, err error) { // MARKER: Mint
 }
 
 /*
-Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
 Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
 */
 func (_c MulticastClient) Mint(ctx context.Context, claims any) iter.Seq[*MintResponse] { // MARKER: Mint

@@ -130,6 +130,7 @@ func TestForemanIntegration(t *testing.T) {
 		c.Subscribe("WhoAmI", func(w http.ResponseWriter, r *http.Request) error {
 			var actor struct {
 				Sub   string   `json:"sub"`
+				IDP   string   `json:"idp"`
 				Roles []string `json:"roles"`
 			}
 			_, err := frame.Of(r).ParseActor(&actor)
@@ -138,6 +139,7 @@ func TestForemanIntegration(t *testing.T) {
 			}
 			return taskHandler(func(f *workflow.Flow) error {
 				f.SetString("sub", actor.Sub)
+				f.SetString("idp", actor.IDP)
 				f.SetStrings("roles", actor.Roles)
 				return nil
 			})(w, r)
@@ -391,6 +393,19 @@ func TestForemanIntegration(t *testing.T) {
 			// The task runs as the caller's actor
 			assert.Equal("alice", out.State.GetString("sub"))
 			assert.Equal([]string{"user"}, out.State.GetStrings("roles"))
+		}
+	})
+
+	t.Run("actor_keeps_its_identity_provider", func(t *testing.T) {
+		assert := testarossa.For(t)
+		for _, actor := range []map[string]any{
+			{"iss": "https://access.token.core", "idp": "https://bearer.token.core", "sub": "alice"},
+			{"iss": "https://bearer.token.core", "sub": "alice"},
+		} {
+			out, err := client.WithOptions(pub.Actor(actor)).Run(ctx, host+":428/whoami-graph", nil, nil)
+			if assert.NoError(err) && assert.Equal(workflow.StatusCompleted, out.Status, out.Error) {
+				assert.Equal("https://bearer.token.core", out.State.GetString("idp"))
+			}
 		}
 	})
 

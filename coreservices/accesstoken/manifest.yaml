@@ -19,7 +19,7 @@ general:
   hostname: access.token.core
   description: AccessToken generates short-lived JWTs signed with ephemeral Ed25519 keys for internal actor propagation.
   package: github.com/microbus-io/fabric/coreservices/accesstoken
-  modifiedAt: "2026-12-22T04:04:16Z"
+  modifiedAt: "2026-12-22T04:53:50Z"
 
 configs:
   KeyRotationInterval:
@@ -27,11 +27,6 @@ configs:
     description: KeyRotationInterval is the duration between Ed25519 key rotations.
     validation: dur [2h,]
     default: 6h
-  DefaultTokenLifetime:
-    signature: DefaultTokenLifetime() (value time.Duration)
-    description: DefaultTokenLifetime is the token lifetime used when no time budget is present in the request.
-    validation: dur [1s,15m]
-    default: 20s
   MaxTokenLifetime:
     signature: MaxTokenLifetime() (value time.Duration)
     description: MaxTokenLifetime is the maximum token lifetime regardless of the request's time budget.
@@ -47,8 +42,7 @@ functions:
   Mint:
     signature: Mint(claims any) (token string)
     description: |-
-      Mint signs a JWT with the given claims. The token's lifetime is derived from the request's time budget,
-      falling back to DefaultTokenLifetime if no budget is set, and capped at MaxTokenLifetime.
+      Mint signs a JWT with the given claims. The token's lifetime is the request's time budget, capped at MaxTokenLifetime.
       Claims with a number of 2^53 or more are refused with a 400, since a reader of the token would round it: use a string.
     method: ANY
     route: :666/mint

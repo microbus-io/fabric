@@ -181,8 +181,6 @@ func failedForGood(err error) error {
 // mintActorToken mints a fresh access token from the actor claims carried in the flow's baggage (captured
 // from the original caller at Create), so the downstream task runs as that actor. Returns an empty token
 // when the flow has no actor claims, or when a claims transformer refuses the actor with a 401 or a 403.
-// The iss/idp swap mirrors the legacy foreman: the minted token's issuer is the actor's original identity
-// provider.
 func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 	baggage := workflow.BaggageFrom(ctx)
 	if baggage.Len() == 0 {
@@ -194,12 +192,9 @@ func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 		return "", errors.Trace(err, http.StatusBadRequest)
 	}
 	iss, _ := actorClaims["iss"].(string)
-	iss = stripProto(iss)
 	if iss == "" {
 		return "", errors.New("actor has no iss claim", http.StatusBadRequest)
 	}
-	actorClaims["iss"] = actorClaims["idp"]
-	delete(actorClaims, "idp")
 	token, err := accesstokenapi.NewClient(svc).Mint(ctx, actorClaims)
 	switch errors.StatusCode(err) {
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -209,13 +204,4 @@ func (svc *Service) mintActorToken(ctx context.Context) (string, error) {
 		return "", errors.Trace(err)
 	}
 	return token, nil
-}
-
-// stripProto removes the scheme (e.g. "https://") from a URL, returning the bare host/path.
-func stripProto(u string) string {
-	_, right, cut := strings.Cut(u, "://")
-	if !cut {
-		return u
-	}
-	return right
 }
