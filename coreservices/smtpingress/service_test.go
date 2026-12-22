@@ -30,6 +30,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
@@ -45,8 +46,10 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/application"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/configurator"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
 	"github.com/microbus-io/fabric/env"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
@@ -193,7 +196,59 @@ func TestSMTPIngress_OnChangedMaxSize(t *testing.T) { // MARKER: MaxSize
 }
 
 func TestSMTPIngress_OnChangedMaxClients(t *testing.T) { // MARKER: MaxClients
-	t.Skip("requires an SMTP daemon")
+	t.Parallel()
+
+	svc := NewService()
+	svc.SetPorts("21036, 21037")
+	svc.SetMaxClients(2)
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	// dial connects to a port, and returns a function that reports whether the server greets the client within the time
+	dial := func(port int) (conn net.Conn, greeted func(within time.Duration) bool) {
+		conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn, func(within time.Duration) bool {
+			conn.SetReadDeadline(time.Now().Add(within))
+			n, _ := conn.Read(make([]byte, 100))
+			return n > 0
+		}
+	}
+
+	t.Run("divided_among_the_ports", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		first, greeted := dial(21036)
+		assert.True(greeted(5 * time.Second))
+		other, greeted := dial(21037)
+		defer other.Close()
+		assert.True(greeted(5 * time.Second))
+		// One more waits until another leaves
+		second, greeted := dial(21036)
+		defer second.Close()
+		assert.False(greeted(300 * time.Millisecond))
+		first.Close()
+		assert.True(greeted(5 * time.Second))
+	})
+
+	t.Run("change_limit", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetMaxClients(4)
+		assert.NoError(err)
+		for i := range 3 {
+			conn, greeted := dial(21036)
+			defer conn.Close()
+			if i < 2 {
+				assert.True(greeted(5 * time.Second))
+			} else {
+				assert.False(greeted(300 * time.Millisecond))
+			}
+		}
+	})
 }
 
 func TestSMTPIngress_OnChangedWorkers(t *testing.T) { // MARKER: Workers
@@ -566,9 +621,21 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 
 	svc := NewService()
 	svc.SetPorts(portsOf(port, "tls"))
+	tester := connector.New("tester.client")
 	app := application.New()
-	app.Add(svc)
+	app.Add(svc, tester)
 	app.RunInTest(t)
+
+	received := make(chan string, 1) // The Received header of the last message
+	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
+		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			received <- strings.Join(email.Headers.ExtraHeaders["Received"], "")
+			return nil
+		},
+	)
+	if assert.NoError(err) {
+		defer unsub()
+	}
 
 	// deliver sends a message over STARTTLS and returns the serial number of the server's certificate
 	deliver := func(port int, serverName string) (serial int64, err error) {
@@ -609,6 +676,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 	serial, err := deliver(port, "localhost")
 	if assert.NoError(err) {
 		assert.Equal(int64(1), serial)
+		assert.Contains(<-received, " with ESMTPS;")
 	}
 
 	// A renewed certificate is served without a restart
@@ -617,6 +685,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 	serial, err = deliver(port, "localhost")
 	if assert.NoError(err) {
 		assert.Equal(int64(2), serial)
+		<-received
 	}
 
 	// A restart serves a certificate added since the store's last check
@@ -627,6 +696,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 		serial, err = deliver(legacyPort, "legacy.localhost")
 		if assert.NoError(err) {
 			assert.Equal(int64(3), serial)
+			<-received
 		}
 	}
 
@@ -641,6 +711,9 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 			assert.NoError(err)
 			ok, _ := client.Extension("STARTTLS")
 			assert.False(ok)
+		}
+		if assert.NoError(sendMail(plainPort, "Plain")) {
+			assert.Contains(<-received, " with ESMTP;")
 		}
 	}
 }
@@ -721,13 +794,15 @@ func TestSMTPIngress_Chunking(t *testing.T) {
 	}
 	conn.Close()
 
-	// A chunk that the client cuts short is not delivered
-	conn = openTransaction(t, port)
+	// A chunk that the client cuts short is not delivered, whenever the server notices
 	truncated := "From: sender@example.com\r\nTo: rcpt@example.com\r\nSubject: Truncated\r\n\r\nHello\r\n"
-	conn.PrintfLine("BDAT %d LAST", len(truncated)+100)
-	conn.W.WriteString(truncated)
-	conn.W.Flush()
-	conn.Close()
+	for range 20 {
+		conn = openTransaction(t, port)
+		conn.PrintfLine("BDAT %d LAST", len(truncated)+100)
+		conn.W.WriteString(truncated)
+		conn.W.Flush()
+		conn.Close()
+	}
 
 	// A message sent after it is delivered, and the truncated one is not
 	assert.NoError(sendMail(port, "After truncated"))
@@ -1606,6 +1681,226 @@ func TestSMTPIngress_RefusedEmails(t *testing.T) { // MARKER: RefusedEmails
 	assert.Equal(len(messages), counted)
 	for reason := range messages {
 		assert.Contains(string(body), `reason="`+reason+`"`)
+	}
+
+	// Those that are refused once they are read are failures in the metrics of the requests
+	failed := false
+	for line := range strings.Lines(string(body)) {
+		if strings.HasPrefix(line, "microbus_server_request_duration_seconds_count{") && strings.Contains(line, `error="ERROR"`) {
+			failed = strings.HasSuffix(line, " "+strconv.Itoa(len(messages)-1)+"\n") // All but the one with the long line
+		}
+	}
+	assert.True(failed)
+}
+
+// TestSMTPIngress_Telemetry checks what is recorded of a message outside the server: nothing that identifies it on the span of
+// one that is delivered, and only the start of a long message ID in the log.
+func TestSMTPIngress_Telemetry(t *testing.T) {
+	// No parallel - sets environment variables
+	assert := testarossa.For(t)
+
+	var mux sync.Mutex
+	exported := map[string]string{}
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mux.Lock()
+		exported[r.URL.Path] += string(body)
+		mux.Unlock()
+	}))
+	defer collector.Close()
+	env.Push("OTEL_EXPORTER_OTLP_ENDPOINT", collector.URL)
+	defer env.Pop("OTEL_EXPORTER_OTLP_ENDPOINT")
+	env.Push("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	defer env.Pop("OTEL_EXPORTER_OTLP_PROTOCOL")
+
+	port := 21038
+	t.Run("send", func(t *testing.T) { // The telemetry is exported by the end of it, when the app shuts down
+		assert := testarossa.For(t)
+
+		svc := NewService()
+		svc.SetPorts(portsOf(port))
+		tester := connector.New("tester.client")
+		app := application.New()
+		app.Add(svc, tester)
+		app.RunInTest(t)
+		_, err := smtpingressapi.NewHook(tester).OnIncomingEmail(func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+			if email.Headers.Subject == "Failing" {
+				return errors.New("failing")
+			}
+			return nil
+		})
+		assert.NoError(err)
+
+		send := func(sender string, headers string) error {
+			return smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil, sender, []string{"rcpt@example.com"},
+				[]byte("From: a@example.com\r\n"+headers+"\r\nHello\r\n"))
+		}
+		assert.NoError(send("delivered@example.com", "Subject: Delivered\r\nMessage-ID: <"+strings.Repeat("i", 5000)+"@example.com>\r\n"))
+		assert.Error(send("failing@example.com", "Subject: Failing\r\nMessage-ID: <short@example.com>\r\n"))
+	})
+
+	mux.Lock()
+	defer mux.Unlock()
+	spans, logs := exported["/v1/traces"], exported["/v1/logs"]
+	assert.Contains(spans, "failing@example.com")
+	assert.NotContains(spans, "delivered@example.com")
+	assert.NotContains(spans, "Delivered")
+	assert.Contains(logs, "short@example.com")
+	assert.Contains(logs, strings.Repeat("i", 512-len("..."))+"...")
+	assert.NotContains(logs, strings.Repeat("i", 512-len("...")+1))
+}
+
+// TestSMTPIngress_LateHandlerForcesTrace checks that the trace of a message whose handler does not respond in time is exported in
+// PROD, where only the traces that are forced are. The microservice of a handler that returns an error forces it by itself.
+func TestSMTPIngress_LateHandlerForcesTrace(t *testing.T) {
+	// No parallel - sets environment variables, and the configurator reads the working directory
+	t.Chdir(t.TempDir())
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	var mux sync.Mutex
+	spans := ""
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.HasSuffix(r.URL.Path, "/traces") {
+			mux.Lock()
+			spans += string(body)
+			mux.Unlock()
+		}
+	}))
+	defer collector.Close()
+	for name, value := range map[string]string{
+		"MICROBUS_DEPLOYMENT":         connector.PROD,
+		"MICROBUS_PLANE":              utils.RandomIdentifier(12),
+		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+	} {
+		env.Push(name, value)
+		defer env.Pop(name)
+	}
+
+	port := 21039
+	err := os.WriteFile("config.yaml", []byte(Hostname+":\n  Ports: "+strconv.Itoa(port)+"\n  TimeBudget: 1s\n"), 0o600)
+	assert.NoError(err)
+	svc := NewService()
+	tester := connector.New("tester.client")
+	app := application.New() // RunInTest would run it in TESTING, where every trace is exported
+	app.Add(configurator.NewService())
+	app.Add(svc, tester)
+	err = app.Startup(ctx)
+	if err != nil && strings.Contains(err.Error(), "insecure transport") {
+		t.Skip("PROD does not start over NATS without TLS")
+	}
+	if !assert.NoError(err) {
+		return
+	}
+	_, err = smtpingressapi.NewHook(tester).OnIncomingEmail(func(ctx context.Context, email *smtpingressapi.Email) (err error) {
+		if email.Headers.Subject == "Late" {
+			time.Sleep(1500 * time.Millisecond) // Does not heed its context
+		}
+		return nil
+	})
+	assert.NoError(err)
+	for _, subject := range []string{"Delivered", "Late"} {
+		err = smtp.SendMail("127.0.0.1:"+strconv.Itoa(port), nil, subject+"@example.com", []string{"rcpt@example.com"},
+			[]byte("From: a@example.com\r\nSubject: "+subject+"\r\n\r\nHello\r\n"))
+		assert.Equal(subject == "Late", err != nil)
+	}
+	err = app.Shutdown(ctx) // Exports the spans
+	assert.NoError(err)
+
+	mux.Lock()
+	defer mux.Unlock()
+	assert.Contains(spans, "Late@example.com")
+	assert.NotContains(spans, "Delivered")
+	assert.Equal(1, strings.Count(spans, ":"+strconv.Itoa(port)), "One root span")
+}
+
+// TestSMTPIngress_ClientFaultIsAWarning checks that a client that resets its connection, as scanners do, does not log an error.
+func TestSMTPIngress_ClientFaultIsAWarning(t *testing.T) {
+	// No parallel - sets an environment variable
+	env.Push("MICROBUS_PROMETHEUS_EXPORTER", "1")
+	defer env.Pop("MICROBUS_PROMETHEUS_EXPORTER")
+	assert := testarossa.For(t)
+
+	port := 21040
+	svc := NewService()
+	svc.SetPorts(portsOf(port))
+	tester := connector.New("tester.client")
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+
+	conn := openTransaction(t, port)
+	assert.NoError(conn.Close())
+	raw, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if !assert.NoError(err) {
+		return
+	}
+	raw.Read(make([]byte, 100)) // The greeting
+	raw.(*net.TCPConn).SetLinger(0)
+	raw.Close()
+
+	logged := func(severity string) bool {
+		res, err := tester.Request(t.Context(), pub.GET("https://"+Hostname+":888/metrics"))
+		if !assert.NoError(err) {
+			return false
+		}
+		body, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		for line := range strings.Lines(string(body)) {
+			if strings.HasPrefix(line, "microbus_log_messages_total{") && strings.Contains(line, `severity="`+severity+`"`) {
+				return true
+			}
+		}
+		return false
+	}
+	for deadline := time.Now().Add(5 * time.Second); !logged("WARN") && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	assert.True(logged("WARN"))
+	assert.False(logged("ERROR"))
+}
+
+// TestSMTPIngress_ReplyTimeout checks that a client that does not read its replies cannot hold a connection for good.
+func TestSMTPIngress_ReplyTimeout(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	svc.SetPorts("21041")
+	app := application.New()
+	app.Add(svc)
+	app.RunInTest(t)
+
+	svc.mux.Lock()
+	defer svc.mux.Unlock()
+	if assert.Len(svc.servers, 1) {
+		assert.Equal(connTimeout, svc.servers[0].server.WriteTimeout)
+	}
+}
+
+// TestSMTPIngress_RefusalDetails checks that the error of the parser, which quotes the message, stays out of the log where a
+// credential in it would matter.
+func TestSMTPIngress_RefusalDetails(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	_, parserErr := emailParser.Parse(strings.NewReader("Content-Disposition: secret\r\n\r\nHello\r\n"))
+	assert.Error(parserErr)
+	for deployment, quoted := range map[string]bool{
+		connector.LOCAL:   true,
+		connector.TESTING: true,
+		connector.LAB:     false,
+		connector.PROD:    false,
+	} {
+		svc := NewService()
+		err := svc.SetDeployment(deployment)
+		assert.NoError(err)
+		details := fmt.Sprint(svc.refusalDetails("malformed", parserErr)...)
+		assert.Contains(details, "malformed")
+		assert.Contains(details, "Content-Disposition")
+		assert.Equal(quoted, strings.Contains(details, "secret"), deployment)
 	}
 }
 

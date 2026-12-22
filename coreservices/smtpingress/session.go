@@ -31,6 +31,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/smtpingress/smtpingressapi"
+	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/trc"
 )
@@ -286,7 +287,13 @@ func normalizeEmail(email *letters.Email) {
 
 // recordRefusal logs and counts a message that is refused for good, with the error of the parser if it is malformed.
 func (svc *Service) recordRefusal(ctx context.Context, reason string, err error) {
-	args := []any{"reason", reason}
+	svc.LogInfo(ctx, "Refused email", svc.refusalDetails(reason, err)...)
+	_ = svc.IncrementRefusedEmails(ctx, 1, reason)
+}
+
+// refusalDetails returns what is logged of a message that is refused, as arguments of the logger.
+func (svc *Service) refusalDetails(reason string, err error) (args []any) {
+	args = []any{"reason", reason}
 	if err != nil {
 		args = append(args, "cause", malformedCause(err))
 		if svc.Deployment() == connector.LOCAL || svc.Deployment() == connector.TESTING {
@@ -294,8 +301,7 @@ func (svc *Service) recordRefusal(ctx context.Context, reason string, err error)
 			args = append(args, "error", err)
 		}
 	}
-	svc.LogInfo(ctx, "Refused email", args...)
-	_ = svc.IncrementRefusedEmails(ctx, 1, reason)
+	return args
 }
 
 // malformedCause names what the parser could not parse, such as a header, from a fixed set of names that hold nothing
@@ -343,14 +349,14 @@ func (svc *Service) deliver(ctx context.Context, email *letters.Email) (err erro
 	svc.LogInfo(
 		ctx,
 		"Received email",
-		"messageID", string(email.Headers.MessageID),
+		"messageID", utils.TruncateString(string(email.Headers.MessageID), 512),
 		"date", email.Headers.Date.UTC(),
 	)
 	opt := pub.Timeout(svc.TimeBudget())
 	for i := range smtpingressapi.NewMulticastTrigger(svc).WithOptions(opt).OnIncomingEmail(ctx, email) {
 		sinkErr := i.Get()
 		if sinkErr != nil {
-			svc.LogError(ctx, "Dispatching save mail event", "error", sinkErr)
+			svc.LogError(ctx, "Handling incoming email", "error", sinkErr)
 			err = errors.New("dispatching email", sinkErr, http.StatusInternalServerError)
 		}
 	}

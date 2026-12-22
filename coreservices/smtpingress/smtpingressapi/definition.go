@@ -33,7 +33,7 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 195
+const Version = 196
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
