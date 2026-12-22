@@ -164,6 +164,8 @@ func (_res *OnIncomingEmailResponse) Get() (err error) { // MARKER: OnIncomingEm
 OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
 to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
 delivered twice, and a sink that refuses a message for good logs it and returns no error.
+The Envelope of the email has the addresses that it is sent from and to, which its headers need not agree with. Any client can
+name any address, so do not take the sender for verified.
 An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
 an empty Address.
 */
@@ -186,6 +188,8 @@ func (_c MulticastTrigger) OnIncomingEmail(ctx context.Context, email *Email) it
 OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
 to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
 delivered twice, and a sink that refuses a message for good logs it and returns no error.
+The Envelope of the email has the addresses that it is sent from and to, which its headers need not agree with. Any client can
+name any address, so do not take the sender for verified.
 An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
 an empty Address.
 */

@@ -626,10 +626,10 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 	app.Add(svc, tester)
 	app.RunInTest(t)
 
-	received := make(chan string, 1) // The Received header of the last message
+	received := make(chan smtpingressapi.Envelope, 1) // The envelope of the last message
 	unsub, err := smtpingressapi.NewHook(tester).OnIncomingEmail(
 		func(ctx context.Context, email *smtpingressapi.Email) (err error) {
-			received <- strings.Join(email.Headers.ExtraHeaders["Received"], "")
+			received <- email.Envelope
 			return nil
 		},
 	)
@@ -676,7 +676,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 	serial, err := deliver(port, "localhost")
 	if assert.NoError(err) {
 		assert.Equal(int64(1), serial)
-		assert.Contains(<-received, " with ESMTPS;")
+		assert.True((<-received).TLS)
 	}
 
 	// A renewed certificate is served without a restart
@@ -713,7 +713,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 			assert.False(ok)
 		}
 		if assert.NoError(sendMail(plainPort, "Plain")) {
-			assert.Contains(<-received, " with ESMTP;")
+			assert.False((<-received).TLS)
 		}
 	}
 }
@@ -1475,9 +1475,10 @@ func TestSMTPIngress_MessageStructure(t *testing.T) { // MARKER: MaxHeaderSize M
 		accepted(t, withParts(5, "message/rfc822", withNesting(10)))
 	})
 
-	t.Run("message_that_continues_the_delivery_header", func(t *testing.T) {
-		accepted(t, " x\r\n"+withNesting(3))
-		refused(t, " x\r\n"+withNesting(4))
+	t.Run("message_without_a_header", func(t *testing.T) {
+		accepted(t, "\r\nHello\r\n")
+		refused(t, " x\r\n"+withNesting(3)) // Starts with the continuation of a header
+		refused(t, "Hello\r\n")
 	})
 
 	t.Run("change_applies_to_the_next_message", func(t *testing.T) {
@@ -1573,22 +1574,56 @@ func TestSMTPIngress_EmailAsDelivered(t *testing.T) { // MARKER: OnIncomingEmail
 		assert.Equal("2006-01-02T15:04:05+02:00", email.Headers.Date.Format(time.RFC3339))
 	})
 
-	t.Run("recipient_in_delivery_headers", func(t *testing.T) {
+	t.Run("envelope", func(t *testing.T) {
 		assert := testarossa.For(t)
 
-		host, _ := os.Hostname()
-		for _, tc := range []struct{ rcpt, local, domain string }{
-			{"first.last+tag@example.org", "first.last+tag", "example.org"},
-			{`"sales@east"@example.org`, `"sales@east"`, "example.org"},
-			{`"a \" b"@example.org`, `"a \" b"`, "example.org"},
-			{`"plain"@example.org`, "plain", "example.org"},
-			{"postmaster", "postmaster", host},
-		} {
-			email := deliver(t, tc.rcpt, header+"\r\nHello\r\n")
-			assert.Equal([]string{tc.local + "@" + host}, email.Headers.ExtraHeaders["Delivered-To"], tc.rcpt)
-			if assert.Len(email.Headers.ExtraHeaders["Received"], 1) {
-				assert.Contains(email.Headers.ExtraHeaders["Received"][0], "by "+tc.domain+" with ESMTP;")
+		// send sends a message in the transaction of the commands
+		send := func(commands ...string) smtpingressapi.Envelope {
+			t.Helper()
+			conn, err := textproto.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer conn.Close()
+			conn.ReadResponse(220)
+			for _, command := range append([]string{"EHLO localhost"}, commands...) {
+				conn.PrintfLine("%s", command)
+				_, _, err := conn.ReadResponse(250)
+				assert.NoError(err, command)
+			}
+			conn.PrintfLine("DATA")
+			conn.ReadResponse(354)
+			conn.PrintfLine("From: author@example.com\r\nTo: list@example.com\r\nDelivered-To: forged@example.com\r\n\r\nHello\r\n.")
+			_, _, err = conn.ReadResponse(250)
+			assert.NoError(err)
+			email := <-received
+			// The headers are those of the message
+			assert.Equal("author@example.com", email.Headers.From[0].Address)
+			assert.Equal(map[string][]string{"Delivered-To": {"forged@example.com"}}, email.Headers.ExtraHeaders)
+			return email.Envelope
+		}
+		assert.Equal(smtpingressapi.Envelope{
+			From:       "bounces@example.com",
+			Recipients: []string{"alice@example.org", "bob@example.net", "Postmaster"},
+			ClientIP:   "127.0.0.1",
+		}, send("MAIL FROM:<bounces@example.com>", "RCPT TO:<alice@example.org>", "RCPT TO:<bob@example.net>", "RCPT TO:<Postmaster>"))
+
+		// A failure to deliver is reported without a sender
+		assert.Equal("", send("MAIL FROM:<>", "RCPT TO:<alice@example.org>").From)
+
+		// An address is quoted as it needs to be, so that it is not read as another
+		for given, expected := range map[string]string{
+			`first.last+tag@example.org`:      `first.last+tag@example.org`,
+			`"sales@east"@example.org`:        `"sales@east"@example.org`,
+			`"a \" b"@example.org`:            `"a \" b"@example.org`,
+			`"plain"@example.org`:             `plain@example.org`,
+			`"<x>"@example.org`:               `"<x>"@example.org`,
+			`@relay.example:x@example.org`:    `x@example.org`,
+			"j\u00fcrgen@b\u00fccher.example": "j\u00fcrgen@b\u00fccher.example",
+		} {
+			envelope := send("MAIL FROM:<"+given+">", "RCPT TO:<"+given+">")
+			assert.Equal(expected, envelope.From, given)
+			assert.Equal([]string{expected}, envelope.Recipients, given)
 		}
 	})
 
@@ -1617,17 +1652,75 @@ func TestSMTPIngress_EmailAsDelivered(t *testing.T) { // MARKER: OnIncomingEmail
 		}
 	})
 
-	t.Run("recipient_with_control_character_is_refused", func(t *testing.T) {
+	t.Run("malformed_address_is_refused", func(t *testing.T) {
 		assert := testarossa.For(t)
 
 		conn := openTransaction(t, port)
 		defer conn.Close()
-		conn.PrintfLine("RCPT TO:<\"a\rX: 1\"@example.org>")
-		_, _, err := conn.ReadResponse(501)
-		assert.NoError(err)
-		conn.PrintfLine("RCPT TO:<rcpt@example.org>")
-		_, _, err = conn.ReadResponse(250)
-		assert.NoError(err)
+		command := func(expectedCode int, format string, args ...any) {
+			t.Helper()
+			conn.PrintfLine(format, args...)
+			_, _, err := conn.ReadResponse(expectedCode)
+			assert.NoError(err)
+		}
+		const domain = "@example.org"
+		longest := strings.Repeat("a", 254-len(domain)) + domain
+		quoted := `"@` + strings.Repeat("a", 254-len(domain)-len(`"@"`)) + `"` + domain // The quotes count
+		command(501, "RCPT TO:<\"a\rX: 1\"@example.org>")
+		command(501, "RCPT TO:<a%s>", longest)
+		command(501, "RCPT TO:<%s>", strings.Replace(quoted, "@", "@a", 1))
+		command(250, "RCPT TO:<%s>", longest)
+		command(250, "RCPT TO:<%s>", quoted)
+		command(250, "RSET")
+		command(501, "MAIL FROM:<\"a\rX: 1\"@example.org>")
+		command(501, "MAIL FROM:<a%s>", longest)
+		command(501, "MAIL FROM:<%s>", strings.Replace(quoted, "@", "@a", 1))
+		command(250, "MAIL FROM:<%s>", longest) // None of those refused began a transaction
+		command(250, "RSET")
+		command(250, "MAIL FROM:<%s>", quoted)
+	})
+
+	t.Run("nested_transaction_is_refused", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		conn := openTransaction(t, port)
+		defer conn.Close()
+		command := func(expectedCode int, command string) {
+			t.Helper()
+			conn.PrintfLine("%s", command)
+			_, _, err := conn.ReadResponse(expectedCode)
+			assert.NoError(err, command)
+		}
+		deliver := func() (from string, recipients []string) {
+			t.Helper()
+			command(354, "DATA")
+			command(250, "Subject: Hello\r\n\r\nHello\r\n.")
+			email := <-received
+			return email.Envelope.From, email.Envelope.Recipients
+		}
+		for _, sender := range []string{"a@example.com", ""} {
+			command(250, "RSET")
+			command(250, "MAIL FROM:<"+sender+">")
+			command(250, "RCPT TO:<alice@example.org>")
+			command(503, "MAIL FROM:<b@example.com>")
+			command(250, "RCPT TO:<bob@example.net>")
+			from, recipients := deliver() // The first transaction goes on
+			assert.Equal(sender, from)
+			assert.Equal([]string{"alice@example.org", "bob@example.net"}, recipients)
+
+			// The end of a transaction, RSET and EHLO each allow another
+			command(250, "MAIL FROM:<c@example.com>")
+			command(250, "RCPT TO:<alice@example.org>")
+			command(250, "RSET")
+			command(250, "MAIL FROM:<d@example.com>")
+			command(250, "RCPT TO:<alice@example.org>")
+			command(250, "EHLO localhost")
+			command(250, "MAIL FROM:<e@example.com>")
+			command(250, "RCPT TO:<carol@example.org>")
+			from, recipients = deliver()
+			assert.Equal("e@example.com", from)
+			assert.Equal([]string{"carol@example.org"}, recipients)
+		}
 	})
 }
 

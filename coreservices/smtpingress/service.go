@@ -187,7 +187,6 @@ func (svc *Service) startServer(settings serverSettings) error {
 	}
 	be := &backend{
 		svc:     svc,
-		domain:  domain,
 		port:    strconv.Itoa(entry.Port),
 		maxSize: settings.maxSize,
 	}

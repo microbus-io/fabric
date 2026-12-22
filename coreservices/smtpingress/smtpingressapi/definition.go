@@ -33,7 +33,7 @@ const Hostname = "smtp.ingress.core"
 const Name = "SMTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 196
+const Version = 197
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The SMTP ingress microservice listens for incoming emails and fires corresponding events.`
@@ -189,6 +189,8 @@ var RefusedEmails = define.Metric{ // MARKER: RefusedEmails
 OnIncomingEmail is triggered when a new email message is received. A sink that returns an error has the sender told
 to try again later, so the sender delivers the message again, to every sink. Sinks must therefore tolerate a message
 delivered twice, and a sink that refuses a message for good logs it and returns no error.
+The Envelope of the email has the addresses that it is sent from and to, which its headers need not agree with. Any client can
+name any address, so do not take the sender for verified.
 An address in the headers of the email that is malformed, such as "undisclosed-recipients", has its text as the Name and
 an empty Address.
 */

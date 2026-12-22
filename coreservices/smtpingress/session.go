@@ -17,6 +17,7 @@ limitations under the License.
 package smtpingress
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -46,7 +47,17 @@ var (
 	replyBadRecipient = &smtp.SMTPError{
 		Code:         501,
 		EnhancedCode: smtp.EnhancedCode{5, 1, 3},
-		Message:      "Error: malformed recipient address",
+		Message:      "Error: recipient address malformed or too long",
+	}
+	replyBadSender = &smtp.SMTPError{
+		Code:         501,
+		EnhancedCode: smtp.EnhancedCode{5, 1, 7},
+		Message:      "Error: sender address malformed or too long",
+	}
+	replyNestedMail = &smtp.SMTPError{
+		Code:         503,
+		EnhancedCode: smtp.EnhancedCode{5, 5, 1},
+		Message:      "Error: nested MAIL command",
 	}
 	replyTemporaryFailure = &smtp.SMTPError{
 		Code:         451,
@@ -63,7 +74,6 @@ var (
 // backend creates the sessions of one SMTP server.
 type backend struct {
 	svc     *Service
-	domain  string
 	port    string
 	maxSize int64
 }
@@ -120,12 +130,14 @@ type session struct {
 	conn     *trackedConn
 	remoteIP string
 	tls      bool
+	begun    bool // A sender was accepted, which can be empty
 	from     string
 	rcptTo   []string
 }
 
 // Reset implements smtp.Session.
 func (s *session) Reset() {
+	s.begun = false
 	s.from = ""
 	s.rcptTo = nil
 }
@@ -137,21 +149,30 @@ func (s *session) Logout() error {
 
 // Mail implements smtp.Session.
 func (s *session) Mail(from string, opts *smtp.MailOptions) error {
+	if s.begun {
+		return replyNestedMail
+	}
 	if s.backend.maxSize == 0 || opts != nil && opts.Size > s.backend.maxSize {
 		return smtp.ErrDataTooLarge
+	}
+	from, ok := quoteAddress(from)
+	if !ok {
+		return replyBadSender
 	}
 	svc := s.backend.svc
 	if opts != nil && opts.Size > int64(svc.MemoryLimit())<<20-svc.memUsed.Load() {
 		// The declared size does not fit in what remains of the memory for messages being received
 		return replyInsufficientStorage
 	}
+	s.begun = true
 	s.from = from
 	return nil
 }
 
 // Rcpt implements smtp.Session.
 func (s *session) Rcpt(to string, opts *smtp.RcptOptions) error {
-	if strings.ContainsFunc(to, unicode.IsControl) {
+	to, ok := quoteAddress(to)
+	if !ok {
 		return replyBadRecipient
 	}
 	s.rcptTo = append(s.rcptTo, to)
@@ -207,11 +228,15 @@ func (s *session) Data(r io.Reader) error {
 	defer span.End()
 
 	startTime := time.Now()
-	var email *letters.Email
+	var email *smtpingressapi.Email
 	err = errors.CatchPanic(func() error {
-		email = svc.parseMessage(ctx, s.deliveryHeader(), data)
-		if email == nil {
+		parsed := svc.parseMessage(ctx, data)
+		if parsed == nil {
 			return nil
+		}
+		email = &smtpingressapi.Email{
+			Email:    *parsed,
+			Envelope: s.envelope(),
 		}
 		return errors.Trace(svc.deliver(ctx, email))
 	})
@@ -242,28 +267,27 @@ func (s *session) Data(r io.Reader) error {
 	return nil
 }
 
-// deliveryHeader returns the Delivered-To and Received headers that the server prepends to the message.
-func (s *session) deliveryHeader() string {
-	if len(s.rcptTo) == 0 {
-		return ""
+// envelope returns what is known of the message apart from its content.
+func (s *session) envelope() smtpingressapi.Envelope {
+	return smtpingressapi.Envelope{
+		From:       s.from,
+		Recipients: s.rcptTo,
+		ClientIP:   s.remoteIP,
+		TLS:        s.tls,
 	}
-	// The SMTP server removes the quotes of a local part, which may hold an @
-	user, toHost := s.rcptTo[0], s.backend.domain
-	at := strings.LastIndex(user, "@")
-	if at >= 0 {
-		user, toHost = user[:at], user[at+1:]
+}
+
+// quoteAddress restores the quotes of a local part that needs them, which the SMTP server removes. It may hold an @.
+// It returns false for an address that has control characters, or that is longer than what RFC 5321 has every server take.
+func quoteAddress(address string) (quoted string, ok bool) {
+	if strings.ContainsFunc(address, unicode.IsControl) {
+		return "", false // Quoting would drop them
 	}
-	deliveredTo := mail.Address{Address: user + "@" + s.backend.domain} // Quotes the local part if needed
-	protocol := "ESMTP"
-	if s.tls {
-		protocol = "ESMTPS"
+	quoted = "<" + address + ">"
+	if strings.Contains(address, "@") { // Neither empty nor postmaster
+		quoted = (&mail.Address{Address: address}).String()
 	}
-	var b strings.Builder
-	b.WriteString("Delivered-To: " + strings.Trim(deliveredTo.String(), "<>") + "\r\n")
-	b.WriteString("Received: from " + s.remoteIP + " ([" + s.remoteIP + "])\r\n")
-	b.WriteString("\tby " + toHost + " with " + protocol + ";\r\n")
-	b.WriteString("\t" + time.Now().Format(time.RFC1123Z) + "\r\n")
-	return b.String()
+	return quoted[1 : len(quoted)-1], len(quoted) <= 256
 }
 
 // normalizeEmail corrects what the parser leaves in an email that its sinks should not see.
@@ -328,13 +352,13 @@ func malformedCause(err error) string {
 
 // parseMessage parses the message. It returns nil for one that is refused, which exceeds the limits on its structure or
 // is malformed.
-func (svc *Service) parseMessage(ctx context.Context, deliveryHeader string, data []byte) *letters.Email {
-	exceeded := svc.exceededLimit(deliveryHeader, data)
+func (svc *Service) parseMessage(ctx context.Context, data []byte) *letters.Email {
+	exceeded := svc.exceededLimit(data)
 	if exceeded != "" {
 		svc.recordRefusal(ctx, exceeded, nil)
 		return nil
 	}
-	email, err := emailParser.Parse(messageReader(deliveryHeader, data))
+	email, err := emailParser.Parse(bytes.NewReader(data))
 	if err != nil {
 		svc.recordRefusal(ctx, "malformed", err)
 		return nil
@@ -345,7 +369,7 @@ func (svc *Service) parseMessage(ctx context.Context, deliveryHeader string, dat
 
 // deliver fires OnIncomingEmail, and returns an error with a 500 status if a sink fails, whatever the sink returned, or
 // does not respond within the TimeBudget.
-func (svc *Service) deliver(ctx context.Context, email *letters.Email) (err error) {
+func (svc *Service) deliver(ctx context.Context, email *smtpingressapi.Email) (err error) {
 	svc.LogInfo(
 		ctx,
 		"Received email",

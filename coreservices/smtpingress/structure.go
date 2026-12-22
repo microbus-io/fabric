@@ -26,12 +26,12 @@ import (
 )
 
 // exceededLimit returns the snake_case name of the config whose limit the structure of the message exceeds, or an empty
-// string if there is none. The delivery header is not counted. A malformed message is left for the parser to refuse.
-func (svc *Service) exceededLimit(deliveryHeader string, data []byte) string {
+// string if there is none. A malformed message is left for the parser to refuse.
+func (svc *Service) exceededLimit(data []byte) string {
 	if headerSize(data) > svc.MaxHeaderSize()<<10 {
 		return "max_header_size"
 	}
-	msg, err := mail.ReadMessage(messageReader(deliveryHeader, data))
+	msg, err := mail.ReadMessage(bytes.NewReader(data))
 	if err != nil {
 		return ""
 	}
@@ -80,9 +80,4 @@ func headerSize(data []byte) int {
 		size += line + 1
 	}
 	return size
-}
-
-// messageReader reads the message with the delivery header prepended.
-func messageReader(deliveryHeader string, data []byte) io.Reader {
-	return io.MultiReader(strings.NewReader(deliveryHeader), bytes.NewReader(data))
 }

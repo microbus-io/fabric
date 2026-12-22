@@ -65,7 +65,10 @@ outcome that matters is that an attack delays mail rather than lose it or end th
   what remains gets a transient `452`. The count leaves out the spare capacity of the buffers, up to as much again, and
   what parsing takes, which the limits on the structure bound. A client can still keep the budget full, which takes
   limits at the network's edge to prevent: limits by client IP do not stop a distributed attack.
-- **Recipients.** A message takes at most 100, the least that RFC 5321 allows, as go-smtp holds them all.
+- **Recipients.** A message takes at most 100, the least that RFC 5321 allows, as go-smtp holds them all. An address takes
+  at most 254 bytes, also the least, since the envelope goes to every handler and `MemoryLimit` does not count it: a command
+  line can hold 100 KB, so a small message could otherwise carry an envelope of 9 MB. Do not limit the local part to the 64
+  bytes that the RFC also names. A sender that encodes the recipient in the address for bounces can exceed them.
 - **Size.** `MaxSize` is the largest message accepted, and 0 accepts none. go-smtp refuses a message of exactly its own
   limit, and reads 0 as no limit, so it is given one byte more, and the session enforces the limit itself. A
   `MemoryLimit` below `MaxSize` takes its place, since a larger message can never fit: it gets the permanent `552`, not
@@ -109,8 +112,7 @@ walks the parts first, and stops at the first one past a limit. `MaxHeaderSize` 
 MB takes some 175 MB to parse.
 
 The walk must see a message as `letters` does, or a message can pass it and still be costly. It uses the same
-`mime/multipart` reader, descends into at least the parts that `letters` does, and reads the message with the delivery
-header prepended, which a message that starts with a space continues.
+`mime/multipart` reader, and descends into at least the parts that `letters` does.
 
 Do not replace the walk with a count of `multipart/` in the data: a message that forwards 60 ordinary ones holds it 121
 times, with one level of nesting. Nor with the filters of `letters`, which are not called for a multipart and cannot end
@@ -125,10 +127,13 @@ chunk. That is accepted, as it can shorten only its own message.
 
 ### What the handlers receive
 
-- **The delivery headers.** `Delivered-To` is the user of the first recipient at the server's host name, and `Received`
-  names the client's address and the first recipient's domain. go-smtp removes the quotes of a local part, so
-  `"sales@east"@example.org` arrives with two `@`: `deliveryHeader` splits at the last and quotes the local part again,
-  or a handler would read another address.
+- **The envelope.** It has every recipient, since the headers of the message can leave some out, and is a field of its own, so
+  that `Envelope.From` is not taken for `Headers.From`. Do not add it to the message as a header, such as `Delivered-To`: a
+  client can send that header too. go-smtp removes the quotes of a local part, so `"sales@east"@example.org` arrives with
+  two `@`. `quoteAddress` puts them back, or a handler would read another address.
+- **One transaction.** go-smtp passes on a `MAIL FROM` within a transaction without a `Reset`, and keeps the recipients of
+  the first sender. `Mail` refuses it. Do not clear the recipients instead: go-smtp would still count its own, and take a
+  message that has none.
 - **Malformed addresses.** `letters` refuses a whole message for one address that it cannot parse, and real senders
   write them: a name that holds an unquoted `@`, `root`, or `undisclosed-recipients`. The parsers in `address.go` take
   over when those of `letters` fail. What holds no valid address becomes a name with an empty address, so a handler must
