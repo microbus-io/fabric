@@ -750,7 +750,8 @@ the argument is reserved on upgrades only, and endpoints that are not dialed for
 The upgraded connection and label index belong to the ingress replica. With `WebSocketsEnabled` off, an upgrade
 request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
 fails on the answer. Turning it off drains the open connections, as a shutdown does, but leaves the catalog open, so
-that upgrades work again when it is turned back on. An upgrade checks the switch again after it adds its connection to
+that upgrades work again when it is turned back on. They take calls for their grace, and the catalog lists them then, as at
+a shutdown: a relay that refused every call at once would disagree with a catalog that lists them. An upgrade checks the switch again after it adds its connection to
 the catalog: one whose endpoint was still answering when the switch went off is not yet in the catalog that the drain
 walks, so it would otherwise be accepted after the switch is off.
 
@@ -848,17 +849,20 @@ every authentication middleware sets through the frame, and leaves it out when i
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
 
-The bus-only relay, `WSRelay` on `:435/{path...}`, is a manual subscription, activated in `OnStartup` and deactivated after
-the drain. `OnStartup` puts the ingress live, the relay and the catalog included, before it opens the listeners: a client acts
+The bus-only relay, `WSRelay` on `:435/{path...}`, and the catalog are manual subscriptions (`socketSubscriptions`),
+activated in `OnStartup` and deactivated after the drain. `OnStartup` puts the ingress live, the relay and the catalog included, before it opens the listeners: a client acts
 on its connection as soon as it has the `101`, for example by calling a handler that looks for it, so the connection must be
 reachable on the bus by then (`TestHTTPIngress_WebSocketFindableOnceListening`). The connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on
 them for half of the shutdown budget, and then cancels them. An automatic relay would hold back the `go-away` until its
 calls in flight complete, while clients keep opening connections, and would cancel those calls when half of the budget is
-spent rather than let them finish within the drain.
+spent rather than let them finish within the drain. An automatic catalog would be off the bus for the whole drain, so
+`WebSockets`, which looks the connections up on every call, would find none of the replica's, neither those yet to get
+their `go-away`, spread over the drain, nor those in their grace, and pushes would be lost at every deploy.
 
-A connection that is draining takes calls for a grace of 4 seconds after its `go-away` (`socketGoAwayGrace`), while its
-client opens another, and the `:444` catalog, `WSFind`, `WSAddLabels`, `WSRemoveLabels` and `WSClose` on `:444/ws-*`,
-treats it as any other then. `WSFind` reports the end of the grace as `WSConn.DrainDeadline`, so that a gateway can pass
+A connection that is draining takes calls for a grace of 4 seconds from when its `go-away` is written
+(`socketGoAwayGrace`), while its client opens another. A grace counted from when the `go-away` was queued could end before
+a writer held up by a slow client sent it, and the connection would then close as soon as the client got it. During the
+grace, the `:444` catalog, `WSFind`, `WSAddLabels`, `WSRemoveLabels` and `WSClose` on `:444/ws-*`, treats it as any other. `WSFind` reports the end of the grace as `WSConn.DrainDeadline`, so that a gateway can pass
 over a connection that is about to stop taking calls. A client that has already opened another connection gets the calls
 of `WebSockets` on the newer one, and one that has not yet gets them on the old one. After the grace, the connection takes
 no new calls, `WSFind` leaves it out, and the writer closes it with `1001` once no call is pending, which it checks as each
@@ -867,9 +871,7 @@ was lost, and an idle connection closed about 1 ms after its `go-away`. Do not c
 whatever is pending: the reply of a worker's long task comes back on the connection that sent it, so the call would fail
 with `severed`, and the foreman would run the step again, for every long task at every reconnect. After the grace, a
 caller that still holds the old host gets `websocket_gone`, and looks the client up again, so the connection drains rather
-than takes calls for as long as it lives. The grace is a constant, since no deployment is expected to tune it. When the
-ingress shuts down, the catalog's subscriptions are automatic, off the bus before the drain begins, while the relay,
-manual, takes calls to the connections whose hosts the callers know until the drain ends.
+than takes calls for as long as it lives. The grace is a constant, since no deployment is expected to tune it.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
 reports as `WSConn.Host`. The connector routes the request to the ingress replica by its `id-` segment and
@@ -1071,7 +1073,7 @@ A call that the client does not answer fails with a fault code that tells the ca
 the work may have run:
 
 - `websocket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, or closed before
-  the ingress started writing the request's last chunk, or WebSockets are turned off. A connection's host never comes back, since a client that
+  the ingress started writing the request's last chunk. A connection's host never comes back, since a client that
   reconnects gets another, so sending the request to it again cannot succeed: the caller looks for the client's new
   connection, or for another client.
 - `severed`, a `410`: the connection closed once the ingress had started writing the last chunk, before the reply. The

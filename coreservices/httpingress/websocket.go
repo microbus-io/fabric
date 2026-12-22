@@ -52,6 +52,16 @@ const (
 	labelSub       = "sub"
 )
 
+// socketSubscriptions are the relay and the catalog, which take calls from the start of OnStartup until the connections have
+// drained in OnShutdown, since a connection is to be found and reached for as long as it takes calls.
+var socketSubscriptions = []string{
+	httpingressapi.WSRelay.Name,
+	httpingressapi.WSFind.Name,
+	httpingressapi.WSAddLabels.Name,
+	httpingressapi.WSRemoveLabels.Name,
+	httpingressapi.WSClose.Name,
+}
+
 // Seams for tests
 const (
 	checkpointListening        = "listening"        // OnStartup, once the listeners are open
@@ -76,11 +86,12 @@ func socketGone(conn string) error {
 
 // socketWrite is a message queued for the client, written one chunk at a time.
 type socketWrite struct {
-	msg   *socketMessage
-	ctx   context.Context
-	call  *socketCall
-	index int // Chunks written
-	count int // Chunks in all, set when the message is prepared before its first chunk
+	msg    *socketMessage
+	ctx    context.Context
+	call   *socketCall
+	goAway bool // The grace of the drain starts once it is written
+	index  int  // Chunks written
+	count  int  // Chunks in all, set when the message is prepared before its first chunk
 }
 
 // isSocketUpgrade reports whether r asks to upgrade to a WebSocket.
@@ -424,9 +435,6 @@ func (svc *Service) socketPeer(conn string) (*socket, error) {
 }
 
 func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error {
-	if !svc.WebSocketsEnabled() {
-		return errors.New("WebSockets are not enabled", http.StatusGone, "[websocket_gone]") // All drained
-	}
 	conn, ok := socketOfHost(r.Host)
 	if !ok {
 		return errors.New("the host does not name a WebSocket connection with an ext- segment", http.StatusBadRequest)

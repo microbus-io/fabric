@@ -50,10 +50,11 @@ func TestHTTPIngress_WebSocketUpgradePolicy(t *testing.T) {
 	if err == nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("disabled upgrade: %v, %v", res, err)
 	}
-	// With WebSockets off, the relay refuses calls to clients
-	_, err = f.api.WSRelay(f.ctx, "GET", "/anything", nil)
-	if !isSocketGone(err) {
-		t.Fatalf("relay while disabled: %v", err)
+	// With WebSockets off, no connection is open, so a call to one is gone
+	unknown := "ext-" + strings.Repeat("0", 20) + "." + f.svc.ID() + "." + httpingressapi.Hostname
+	result := receiveSocketFixture(t, f.ctx, f.send(f.ctx, unknown, "/anything", nil))
+	if !isSocketGone(result.err) {
+		t.Fatalf("relay while disabled: %v", result.err)
 	}
 	err = f.svc.SetWebSocketsEnabled(true)
 	if err != nil {
@@ -669,18 +670,23 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 			t.Fatal("the listener stayed open during the drain")
 		}
 	}
-	// The draining connection still takes calls through the relay, while the catalog is off the bus
-	during := f.send(f.ctx, host, "/during", nil)
-	m := f.read(conn)
-	if m.path != "/during" {
-		t.Fatalf("call during the drain: %+v", m)
-	}
-	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
-	f.requireResult(during, 200, "taken")
+	// During its grace, the draining connection is found by its labels and takes calls, as the catalog stays on the bus
 	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
-	if err != nil || len(listed) != 0 {
+	if err != nil || len(listed) != 1 || listed[0].Host != host || listed[0].DrainDeadline.IsZero() {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
+	ws, err := httpingressapi.WebSockets(f.gateway, httpingressapi.WSSelector{"audience": "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	during := make(chan socketCallResult, 1)
+	go func() {
+		res, err := ws.Request(f.ctx, onMessage("hi")...)
+		during <- socketCallResult{res, err}
+	}()
+	m := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
+	f.requireResult(during, 200, "taken")
 	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(pending, 200, "done")
 	// The client closes its connection, as it does once it has another
@@ -688,6 +694,49 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	err = receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestHTTPIngress_WebSocketGraceStartsOnceSent checks that the grace of a draining connection starts when its client gets
+// go-away, and not before, while the writer is held.
+func TestHTTPIngress_WebSocketGraceStartsOnceSent(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, _, id := f.dial()
+	s, err := f.svc.socketPeer(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writing := f.svc.seams.Waiter(checkpointSocketChunk)
+	f.svc.seams.Break(checkpointSocketChunk)
+	defer f.svc.seams.Resume(checkpointSocketChunk)
+	s.drain()
+	receiveSocketFixture(t, f.ctx, writing)
+	s.mu.Lock()
+	deadline := s.drainDeadline
+	s.mu.Unlock()
+	if !deadline.IsZero() {
+		t.Fatal("the grace started while go-away was held")
+	}
+	released := time.Now()
+	f.svc.seams.Resume(checkpointSocketChunk)
+	if goaway := f.read(conn); goaway.path != "/go-away" {
+		t.Fatalf("go-away: %+v", goaway)
+	}
+	for {
+		s.mu.Lock()
+		deadline = s.drainDeadline
+		s.mu.Unlock()
+		if !deadline.IsZero() {
+			break
+		}
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-f.ctx.Done():
+			t.Fatal("the grace did not start")
+		}
+	}
+	if deadline.Before(released.Add(socketGoAwayGrace)) {
+		t.Fatalf("the grace ends %v after go-away was released", deadline.Sub(released))
 	}
 }
 
@@ -944,7 +993,8 @@ func testWebSocketsDisabled(t *testing.T) {
 	call := f.send(f.ctx, host, "/pending", nil)
 	m := f.read(conn)
 
-	// Turning WebSockets off drains the open connections: go-away, then a close once the grace is over and no call is pending
+	// Turning WebSockets off drains the open connections as a shutdown does: go-away, calls during the grace, then a close
+	// once the grace is over and no call is pending
 	err := f.svc.SetWebSocketsEnabled(false)
 	if err != nil {
 		t.Fatal(err)
@@ -952,6 +1002,13 @@ func testWebSocketsDisabled(t *testing.T) {
 	if goaway := f.read(conn); goaway.path != "/go-away" {
 		t.Fatalf("after WebSockets were turned off: %+v", goaway)
 	}
+	if !f.isListed(id) {
+		t.Fatal("connection not listed during its grace")
+	}
+	during := f.send(f.ctx, host, "/during", nil)
+	n := f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", n.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
+	f.requireResult(during, 200, "taken")
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(call, 200, "done")
 	_, _, err = conn.Read(f.ctx)

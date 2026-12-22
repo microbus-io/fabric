@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 426
+const Version = 427
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -308,7 +308,7 @@ replica.
 */
 var WSFind = define.Function{ // MARKER: WSFind
 	Name: "WSFind",
-	Host: Hostname, Method: "POST", Route: ":444/ws-find", LoadBalancing: define.None,
+	Host: Hostname, Method: "POST", Route: ":444/ws-find", LoadBalancing: define.None, Manual: true,
 	In: WSFindIn{}, Out: WSFindOut{},
 }
 
@@ -326,7 +326,7 @@ clientKey and sub itself, so they cannot be added. Call it with the multicast cl
 */
 var WSAddLabels = define.Function{ // MARKER: WSAddLabels
 	Name: "WSAddLabels",
-	Host: Hostname, Method: "POST", Route: ":444/ws-add-labels", LoadBalancing: define.None,
+	Host: Hostname, Method: "POST", Route: ":444/ws-add-labels", LoadBalancing: define.None, Manual: true,
 	In: WSAddLabelsIn{}, Out: WSAddLabelsOut{},
 }
 
@@ -344,7 +344,7 @@ labels clientKey and sub itself, so they cannot be removed. Call it with the mul
 */
 var WSRemoveLabels = define.Function{ // MARKER: WSRemoveLabels
 	Name: "WSRemoveLabels",
-	Host: Hostname, Method: "POST", Route: ":444/ws-remove-labels", LoadBalancing: define.None,
+	Host: Hostname, Method: "POST", Route: ":444/ws-remove-labels", LoadBalancing: define.None, Manual: true,
 	In: WSRemoveLabelsIn{}, Out: WSRemoveLabelsOut{},
 }
 
@@ -362,7 +362,7 @@ reconnect. Call it with the multicast client to wait for every replica.
 */
 var WSClose = define.Function{ // MARKER: WSClose
 	Name: "WSClose",
-	Host: Hostname, Method: "POST", Route: ":444/ws-close", LoadBalancing: define.None,
+	Host: Hostname, Method: "POST", Route: ":444/ws-close", LoadBalancing: define.None, Manual: true,
 	In: WSCloseIn{}, Out: WSCloseOut{},
 }
 

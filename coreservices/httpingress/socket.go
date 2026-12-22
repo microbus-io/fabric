@@ -54,7 +54,7 @@ type socket struct {
 	mu            sync.Mutex
 	reason        string
 	draining      bool        // Go-away is sent
-	drainDeadline time.Time   // When the grace of a draining connection ends
+	drainDeadline time.Time   // When the grace of a draining connection ends, set once go-away is written
 	drainTimer    *time.Timer // Ends the grace
 	retired       bool        // The grace is over, so the connection takes no new calls and closes once none is pending
 	wake          chan struct{}
@@ -139,9 +139,9 @@ func (s *socket) signal() {
 	}
 }
 
-// drain posts go-away to the client on its control port, :888, so that it opens another connection. The connection takes
-// calls for a grace, while the client reconnects, then takes no new calls and closes once none is pending. The ingress
-// awaits no reply, so a reply is dropped as any reply to no pending call.
+// drain posts go-away to the client on its control port, :888, so that it opens another connection. Once go-away is
+// written, the connection takes calls for a grace, while the client reconnects, then takes no new calls and closes once
+// none is pending. The ingress awaits no reply, so a reply is dropped as any reply to no pending call.
 func (s *socket) drain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -149,8 +149,6 @@ func (s *socket) drain() {
 		return
 	}
 	s.draining = true
-	s.drainDeadline = time.Now().Add(socketGoAwayGrace)
-	s.drainTimer = time.AfterFunc(socketGoAwayGrace, s.retire)
 	h := make(http.Header)
 	h.Set("Host", s.id+":888")
 	frame.Of(h).SetMessageID(utils.RandomIdentifier(22))
@@ -160,9 +158,16 @@ func (s *socket) drain() {
 			start:  "POST /go-away HTTP/1.1",
 			header: h,
 		},
-		ctx: s.ctx,
+		ctx:    s.ctx,
+		goAway: true,
 	})
 	s.signal()
+}
+
+// startGraceLocked starts the grace of a draining connection, once its client has go-away. The caller holds s.mu.
+func (s *socket) startGraceLocked() {
+	s.drainDeadline = time.Now().Add(socketGoAwayGrace)
+	s.drainTimer = time.AfterFunc(socketGoAwayGrace, s.retire)
 }
 
 // retire ends the grace of a draining connection, after which it takes no new calls, and has the writer close it once
@@ -282,6 +287,9 @@ func (s *socket) writeLoop() {
 		s.mu.Lock()
 		if ok && job.index < job.count {
 			s.queue.PushBack(job)
+		}
+		if ok && job.goAway {
+			s.startGraceLocked()
 		}
 		s.mu.Unlock()
 		if !ok {

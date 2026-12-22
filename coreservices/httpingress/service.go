@@ -143,7 +143,7 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 	// Live before the listeners open, so that a connection can be found and reached once its client has the 101
 	svc.sockets.Store(newSocketCatalog())
-	err = svc.ActivateSubscription(httpingressapi.WSRelay.Name)
+	err = svc.ActivateSubscription(socketSubscriptions...)
 	if err != nil {
 		return errors.Trace(err)
 	}
@@ -219,7 +219,7 @@ func (svc *Service) OnShutdown(ctx context.Context) (err error) {
 		}
 	}
 	socketsDrained.Wait()
-	errs = append(errs, svc.DeactivateSubscription(ctx, httpingressapi.WSRelay.Name))
+	errs = append(errs, svc.DeactivateSubscription(ctx, socketSubscriptions...))
 	return errors.Trace(errors.Join(errs...))
 }
 

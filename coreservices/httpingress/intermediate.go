@@ -115,6 +115,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
 replica.`),
 		sub.NoQueue(),
+		sub.Manual(),
 		sub.Function(httpingressapi.WSFindIn{}, httpingressapi.WSFindOut{}),
 	)
 	svc.Subscribe( // MARKER: WSAddLabels
@@ -123,6 +124,7 @@ replica.`),
 		sub.Description(`WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
 clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
+		sub.Manual(),
 		sub.Function(httpingressapi.WSAddLabelsIn{}, httpingressapi.WSAddLabelsOut{}),
 	)
 	svc.Subscribe( // MARKER: WSRemoveLabels
@@ -131,6 +133,7 @@ clientKey and sub itself, so they cannot be added. Call it with the multicast cl
 		sub.Description(`WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
 labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
+		sub.Manual(),
 		sub.Function(httpingressapi.WSRemoveLabelsIn{}, httpingressapi.WSRemoveLabelsOut{}),
 	)
 	svc.Subscribe( // MARKER: WSClose
@@ -139,6 +142,7 @@ labels clientKey and sub itself, so they cannot be removed. Call it with the mul
 		sub.Description(`WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
 reconnect. Call it with the multicast client to wait for every replica.`),
 		sub.NoQueue(),
+		sub.Manual(),
 		sub.Function(httpingressapi.WSCloseIn{}, httpingressapi.WSCloseOut{}),
 	)
 	svc.Subscribe( // MARKER: WSRelay
