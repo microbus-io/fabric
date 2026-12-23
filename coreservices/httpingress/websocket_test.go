@@ -394,7 +394,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 	aliceOld, _, _ := dial("clientKey=shared0123456789", "alice")
 	mallory, _, _ := dial("clientKey=shared0123456789", "mallory")
 	aliceNew, _, _ := dial("clientKey=shared0123456789", "alice")
-	ws, err := httpingressapi.WebSockets(f.gateway, httpingressapi.WSSelector{"clientKey": "shared0123456789"})
+	ws, err := httpingressapi.WSMulticast(f.gateway, httpingressapi.WSSelector{"clientKey": "shared0123456789"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -675,7 +675,7 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Host != host || listed[0].DrainDeadline.IsZero() {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
-	ws, err := httpingressapi.WebSockets(f.gateway, httpingressapi.WSSelector{"audience": "fixture"})
+	ws, err := httpingressapi.WSUnicast(f.gateway, httpingressapi.WSSelector{"audience": "fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,18 +6,18 @@
 	// Initialize the microservice under test
 	svc := NewService()
 
-{{if .Remote}}	// A mock of the microservice stands in for a remote client, under a hostname of its own
-	remote := NewMock()
-	remote.SetHostname("remote.client")
-
-	// A mock of the HTTP ingress finds a connection that leads to it
+{{if .Remote}}	// A mock of the HTTP ingress finds a connection, and its relay stands in for the remote client of the connection
 	ingress := httpingress.NewMock()
 	ingress.MockWSFind(func(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) {
 		// HINT: Verify the labels that the microservice looks for
-		return []httpingressapi.WSConn{{"{{"}}ID: "a", Host: "ext-a.remote.client"{{"}}"}}, nil
+		return []httpingressapi.WSConn{{"{{"}}ID: "a", Host: "ext-a.http.ingress.core"{{"}}"}}, nil
 	})
 
-{{end}}{{if or (eq .Kind "Function") (eq .Kind "Web")}}	// Initialize the tester client
+{{end}}{{if and .Remote (eq .Kind "OutboundEvent")}}	// Initialize the tester
+	tester := connector.New("tester.client")
+	_ = tester
+
+{{else if or .Remote (eq .Kind "Function") (eq .Kind "Web")}}	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := {{.APIPkg}}.NewClient(tester)
 	_ = client
@@ -49,8 +49,7 @@
 	app.Add(
 		// HINT: Add microservices or mocks required for this test
 		svc,
-{{if .Remote}}		remote,
-		ingress,
+{{if .Remote}}		ingress,
 {{end}}{{if eq .Kind "Workflow"}}		foreman.NewService(),
 {{end}}{{if .UsesTester}}		tester,
 {{end}}	)
@@ -60,7 +59,7 @@
 		HINT: Fill in test cases using the following pattern
 {{- if eq .Kind "Task"}}.
 		Use WithOutputFlow to also verify control signals (Goto, Retry, Interrupt, Sleep) if applicable.
-{{- else if eq .Kind "OutboundEvent"}}.
+{{- else if and (eq .Kind "OutboundEvent") (not .Remote)}}.
 		Enter distinct alphanumeric queue names in sub.Queue when hooking multiple times to simulate multiple clients.
 {{- end}}
 
@@ -98,12 +97,20 @@
 			)
 {{end}}{{end}}
 
-{{- define "hintRemote"}}			remote.Mock{{.Marker}}({{if eq .Kind "Web"}}func(w http.ResponseWriter, r *http.Request) (err error){{else}}func({{.Call.Sig}}) ({{.Call.Results}}){{end}} {
+{{- define "hintRemote"}}{{if eq .Kind "OutboundEvent"}}			ingress.MockWSRelay(func(w http.ResponseWriter, r *http.Request) (err error) {
+				var in {{.APIPkg}}.{{.Marker}}In
+				err = httpx.ReadInputPayload(r, {{.APIPkg}}.{{.Marker}}.Route, &in)
 				// Verify what the remote client gets, and reply as it would
-				return
+				return httpx.WriteOutputPayload(w, {{.APIPkg}}.{{.Marker}}Out{})
+			})
+			// Have the microservice fire {{.Marker}}, such as by calling the function or the inbound event that fires it, and verify
+			// what it does with the replies
+{{else}}			ingress.MockWSRelay(func(w http.ResponseWriter, r *http.Request) (err error) {
+				// Verify what the remote client gets at r.URL.Path, and reply as it would
+				return nil
 			})
 			// Call a function of the microservice that sends to {{.Marker}}, and verify its result
-{{end}}
+{{end}}{{end}}
 
 {{- define "hintWeb"}}			res, err := client{{template "asActor" .}}.{{.Marker}}(ctx, {{if eq .WebShape "any"}}"GET", "", nil{{else if eq .WebShape "body"}}"", nil{{else}}""{{end}})
 			if assert.NoError(err) {

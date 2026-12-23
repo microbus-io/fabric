@@ -144,7 +144,10 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 			v.imports = append(v.imports, apiRef)
 		case "Function", "Task", "Workflow", "OutboundEvent":
 			v.Call = standardMock(f.name, f.name, svc.apiPkg, "", false, svc.fieldsOf(f.in), svc.fieldsOf(f.out))
-			v.imports = append(v.imports, apiRef)
+			if !isRemote(f) {
+				// The scaffold of a remote event names the api package only in its hint
+				v.imports = append(v.imports, apiRef)
+			}
 			if f.kind == "Workflow" {
 				v.imports = append(v.imports, pathRef(impForeman))
 			}

@@ -4,7 +4,7 @@
 
 PUB {{plane}}.reply._.weird_fixture.>
 PUB {{plane}}.safe.*.weird_fixture.weird_fixture.>
-PUB {{plane}}.safe.435.weird_fixture.*.*.*.>
+PUB {{plane}}.safe.435.weird_fixture.http_ingress_core.*.*.>
 PUB {{plane}}.safe.444.weird_fixture.http_ingress_core.*.POST.ws-find
 PUB {{plane}}.safe.888.weird_fixture.>
 

@@ -61,8 +61,8 @@ Start a route with `//` or `https://` to set an absolute path mapped to the root
 ### Ports
 
 The route port selects where a subscription matches. Conventional assignments include `:443` for standard
-endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:435` for endpoints that remote clients serve
-over a WebSocket (see `httpingressapi.WebSockets`), `:888` for management, and `:666` for trust roots. A subscription on `:0` matches any port in the ordinary mesh subject namespace.
+endpoints, `:444` for mesh-internal endpoints, `:417` for events, `:428` for tasks, `:435` for events that remote clients serve
+over a WebSocket (see `httpingressapi.WSMulticast`), `:888` for management, and `:666` for trust roots. A subscription on `:0` matches any port in the ordinary mesh subject namespace.
 
 The table shows which destination ports the firewall permits for a matching route on a configured HTTP ingress.
 

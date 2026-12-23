@@ -33,83 +33,116 @@ import (
 )
 
 /*
-WebSockets returns a publisher that sends requests to the remote clients that are connected to the HTTP ingress over a
-WebSocket, such as browsers and workers, and whose labels match the selector. Give it to the generated client of the
-microservice that defines what the remote clients serve, on port :435.
+WSMulticast returns a router that sends each request to all the remote clients that are connected to the HTTP ingress over a
+WebSocket, such as browsers and workers, and whose labels match the selector. Give it to the generated multicast trigger of
+the microservice that defines the events that the remote clients serve, on port :435.
 
-	lobby, err := httpingressapi.WebSockets(svc, httpingressapi.WSSelector{"room": "lobby"})
+	lobby, err := httpingressapi.WSMulticast(svc, httpingressapi.WSSelector{"room": "lobby"})
 	if err != nil {
 		return errors.Trace(err)
 	}
-	for r := range chatroomapi.NewMulticastClient(lobby).OnMessage(ctx, user, text) {
+	for r := range chatroomapi.NewMulticastTrigger(lobby).OnMessage(ctx, user, text) {
 		err := r.Get()
 		// ...
 	}
 
 It returns an error if the selector is not valid, such as one that names no label.
 
-A client that reconnects has two connections for a moment, and gets a request on the newer one only, or on the older one
-if the newer is gone. The connections of a client have the same clientKey, which the client gives at the upgrade, and the
-same sub, that of the actor that upgraded them, if any.
+A request goes to every matching client, and leaves out those that are gone. It is sent to none of them if a replica of the
+ingress fails to look for its connections. Publish returns the reply of each. It awaits the reply of each, so limit it with
+[pub.Timeout] if a client may not answer. Request returns an error, since it would return one reply of many: take [WSUnicast]
+to send to one client.
 
-A unicast goes to one matching client, picked at random. If it is gone, another is tried. When none is left, the error is a
-410 with the fault code websocket_gone, which has the foreman send the step of a workflow again.
+A client that reconnects has two connections for a moment, and gets a request on the newer one only, or on the older one if
+the newer is gone. The connections of a client have the same clientKey, which the client gives at the upgrade, and the same
+sub, that of the actor that upgraded them, if any.
 
-A multicast goes to all matching clients, and leaves out those that are gone. It is sent to none of them if a replica of
-the ingress fails to look for its connections. It awaits the reply of each, so limit it with [pub.Timeout] if a client may
-not answer.
+An error that a remote client replies with is returned as an error. The router can also be used as is, with the options of
+any request. The URL must be on port :435, where the remote clients serve, so that the arguments of an endpoint that the
+microservice serves itself are not sent to them by mistake. Of the URL, only the path and the query reach the client. Name the
+host of the ingress in it, whose relay the router is granted already, so that the caller is granted nothing more, and declare
+pub.Grant(httpingressapi.WSRelay) when the URL is known only at run time.
 
-An error that a remote client replies with is returned as an error. The publisher can also be used as is, with the options
-of any request. The URL must be on port :435, where the remote clients serve, so that the arguments of an endpoint that the
-microservice serves itself are not sent to them by mistake. Of the URL, only the path and the query reach the client, so any
-hostname will do.
-
-	res, err := lobby.Request(ctx, pub.POST("https://remote.client:435/on-message"), pub.Body(message))
-
-To send to one connection that is already known, use the ForHost of the generated client instead, with the Host of its [WSConn].
+	for r := range lobby.Publish(ctx, pub.POST("https://http.ingress.core:435/on-message"), pub.Body(message)) {
+		// ...
+	}
 */
-func WebSockets(svc service.Publisher, selector WSSelector) (service.Publisher, error) {
+func WSMulticast(svc service.Publisher, selector WSSelector) (service.Publisher, error) {
 	err := selector.Validate()
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	publish := func(ctx context.Context, options []pub.Option) iter.Seq[*pub.Response] {
+		req, err := newWebSocketRequest(options)
+		if err != nil {
+			return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, errors.Trace(err)))
+		}
+		ctx, cancel := req.withTimeout(ctx)
+		return publishWebSockets(ctx, cancel, svc, selector, req)
+	}
 	return webSocketPublisher{
 		request: func(ctx context.Context, options []pub.Option) (*http.Response, error) {
-			req, err := newWebSocketRequest(options)
-			if err != nil {
-				return nil, errors.Trace(err)
-			}
-			ctx, cancel := req.withTimeout(ctx)
-			defer cancel()
-			return requestWebSocket(ctx, svc, selector, req)
+			return nil, errors.New("WSMulticast sends to every matching client: use Publish, or WSUnicast to send to one")
 		},
+		publish: publish,
+	}, nil
+}
+
+/*
+WSUnicast returns a router that sends each request to one of the remote clients that are connected to the HTTP ingress over a
+WebSocket, and whose labels match the selector, picked at random, such as a step of a workflow to one of many workers. Give it to
+the generated multicast trigger of the microservice that defines the events that the remote clients serve, on port :435.
+
+	worker, err := httpingressapi.WSUnicast(svc, httpingressapi.WSSelector{"kind": "gpu"})
+	if err != nil {
+		return errors.Trace(err)
+	}
+	for r := range gatewayapi.NewMulticastTrigger(worker).OnStep(ctx, step) {
+		result, err := r.Get()
+		// ...
+	}
+
+It returns an error if the selector is not valid, such as one that names no label.
+
+If the client is gone, another is tried. When none is left, the error is a 410 with the fault code websocket_gone, which has the
+foreman send the step of a workflow again. Request returns the reply of the client, and Publish yields it alone. The rest is as
+[WSMulticast] describes.
+*/
+func WSUnicast(svc service.Publisher, selector WSSelector) (service.Publisher, error) {
+	err := selector.Validate()
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	request := func(ctx context.Context, options []pub.Option) (*http.Response, error) {
+		req, err := newWebSocketRequest(options)
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+		ctx, cancel := req.withTimeout(ctx)
+		defer cancel()
+		return requestWebSocket(ctx, svc, selector, req)
+	}
+	return webSocketPublisher{
+		request: request,
 		publish: func(ctx context.Context, options []pub.Option) iter.Seq[*pub.Response] {
-			req, err := newWebSocketRequest(options)
-			if err != nil {
-				return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, errors.Trace(err)))
-			}
-			ctx, cancel := req.withTimeout(ctx)
-			if !req.Multicast {
-				defer cancel()
-				return pub.NewSoloResponseQueue(newWebSocketResponse(requestWebSocket(ctx, svc, selector, req)))
-			}
-			return publishWebSockets(ctx, cancel, svc, selector, req)
+			return pub.NewSoloResponseQueue(newWebSocketResponse(request(ctx, options)))
 		},
 	}, nil
 }
 
-// webSocketPublisher holds functions rather than the microservice, so that gencreds can follow it from [WebSockets].
+// webSocketPublisher holds functions rather than the microservice, so that gencreds can follow it from [WSMulticast] and
+// [WSUnicast].
 type webSocketPublisher struct {
 	request func(ctx context.Context, options []pub.Option) (*http.Response, error)
 	publish func(ctx context.Context, options []pub.Option) iter.Seq[*pub.Response]
 }
 
-// Request sends a request to one of the connections and returns its reply.
+// Request sends a request to the connections and returns a reply.
 func (p webSocketPublisher) Request(ctx context.Context, options ...pub.Option) (*http.Response, error) {
 	return p.request(ctx, options)
 }
 
-// Publish sends a request to all of the connections and returns an iterator over their replies.
+// Publish sends a request to the connections and returns an iterator over their replies.
 func (p webSocketPublisher) Publish(ctx context.Context, options ...pub.Option) iter.Seq[*pub.Response] {
 	return p.publish(ctx, options)
 }
@@ -219,7 +252,7 @@ func sendToWebSocket(
 		},
 		pub.CopyHeaders(req.Header.Clone()),
 		pub.Body(req.body),
-		pub.GrantURL("ANY https://*:435/{path...}"), // Of the ingress, by the host of a connection
+		pub.Grant(WSRelay), // Whatever connection the extension segment of the host names
 	)
 	switch errors.FaultCode(err) {
 	case "websocket_gone", "ack_timeout":

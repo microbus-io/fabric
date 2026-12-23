@@ -22,6 +22,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -176,8 +177,8 @@ func TestTestScaffoldClaimsWithCommentEnd(t *testing.T) {
 	}
 }
 
-// TestTestScaffoldRemote pins that the test of an endpoint that remote clients serve has the mock of the microservice stand in for
-// one, under another hostname, and that it parses.
+// TestTestScaffoldRemote pins that the test of an endpoint that remote clients serve mocks the HTTP ingress, whose relay stands in
+// for a remote client, and that it parses.
 func TestTestScaffoldRemote(t *testing.T) {
 	assert := testarossa.For(t)
 	route := map[string]ast.Expr{"Route": &ast.BasicLit{Kind: token.STRING, Value: `":435/on-message"`}}
@@ -185,7 +186,7 @@ func TestTestScaffoldRemote(t *testing.T) {
 		name:   "Svc",
 		apiPkg: "svcapi",
 		features: []feature{
-			{name: "OnMessage", kind: "Function", attrs: route},
+			{name: "OnMessage", kind: "OutboundEvent", attrs: route},
 			{name: "Upload", kind: "Web", attrs: route},
 		},
 	}
@@ -196,9 +197,18 @@ func TestTestScaffoldRemote(t *testing.T) {
 	if assert.NoError(err) {
 		_, err = parser.ParseFile(token.NewFileSet(), "", "package svc\n"+string(out), parser.AllErrors)
 		assert.NoError(err)
-		assert.Contains(string(out), `remote.SetHostname("remote.client")`)
-		assert.Contains(string(out), `[]httpingressapi.WSConn{{ID: "a", Host: "ext-a.remote.client"}}`)
-		assert.Contains(string(out), "remote.MockOnMessage(func(ctx context.Context) (err error) {")
-		assert.Contains(string(out), "remote.MockUpload(func(w http.ResponseWriter, r *http.Request) (err error) {")
+		assert.Contains(string(out), `[]httpingressapi.WSConn{{ID: "a", Host: "ext-a.http.ingress.core"}}`)
+		assert.Equal(2, strings.Count(string(out), "ingress.MockWSRelay(func(w http.ResponseWriter, r *http.Request) (err error) {"))
+		assert.Contains(string(out), "err = httpx.ReadInputPayload(r, svcapi.OnMessage.Route, &in)")
+		assert.Contains(string(out), "return httpx.WriteOutputPayload(w, svcapi.OnMessageOut{})")
+		event, _, _ := strings.Cut(string(out), "func TestSvc_Upload(")
+		assert.NotContains(event, "NewClient")
+		assert.NotContains(event, "NewHook")
+	}
+	// The scaffold of a remote event names the api package only in its hint, which a microservice with events alone has no
+	// other use for, so importing it would not compile
+	for _, v := range views {
+		usesAPI := slices.ContainsFunc(v.imports, func(ref importRef) bool { return ref.path == "example.com/svc/svcapi" })
+		assert.Equal(v.Kind == "Web", usesAPI, v.Kind)
 	}
 }

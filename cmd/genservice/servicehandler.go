@@ -185,9 +185,9 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 }
 
 // isRemote returns whether the remote clients of the HTTP ingress serve the endpoint, over their WebSockets, rather than the
-// microservice, which is so for the functions and web handlers on port :435.
+// microservice, which is so for the outbound events and web handlers on port :435. A function there is refused.
 func isRemote(f feature) bool {
-	if f.kind != "Function" && f.kind != "Web" {
+	if f.kind != "Function" && f.kind != "Web" && f.kind != "OutboundEvent" {
 		return false
 	}
 	u, err := httpx.ParseURL(httpx.JoinHostAndPath("host", attrString(f.attrs, "Route")))

@@ -847,7 +847,7 @@ the call and `sub` from its actor, so a page that passes the key of another user
 connections. The edge reads the key from the query whatever the case of its name, refuses two of them, and passes the key
 that labels the connection to the upgrade endpoint as `clientKey`, so the two agree. Neither label can be assigned by the
 upgrade endpoint, which fails the upgrade with a `502`, nor added or removed through the catalog, which answers a `400`:
-`WebSockets` relies on them to tell clients apart. The labels are reserved rather than fields of `WSConn`, so that a selector
+The routers rely on them to tell clients apart. The labels are reserved rather than fields of `WSConn`, so that a selector
 can name them like any other. The edge reads `sub` from the actor header that the chain left on the request it ran, which
 every authentication middleware sets through the frame, and leaves it out when it is not a valid value of a label.
 
@@ -861,7 +861,7 @@ reachable on the bus by then (`TestHTTPIngress_WebSocketFindableOnceListening`).
 them for half of the shutdown budget, and then cancels them. An automatic relay would hold back the `go-away` until its
 calls in flight complete, while clients keep opening connections, and would cancel those calls when half of the budget is
 spent rather than let them finish within the drain. An automatic catalog would be off the bus for the whole drain, so
-`WebSockets`, which looks the connections up on every call, would find none of the replica's, neither those yet to get
+a router, which looks the connections up on every call, would find none of the replica's, neither those yet to get
 their `go-away`, spread over the drain, nor those in their grace, and pushes would be lost at every deploy.
 
 A connection that is draining takes calls for a grace of 4 seconds from when its `go-away` is written
@@ -869,7 +869,7 @@ A connection that is draining takes calls for a grace of 4 seconds from when its
 a writer held up by a slow client sent it, and the connection would then close as soon as the client got it. During the
 grace, the `:444` catalog, `WSFind`, `WSAddLabels`, `WSRemoveLabels` and `WSClose` on `:444/ws-*`, treats it as any other. `WSFind` reports the end of the grace as `WSConn.DrainDeadline`, so that a gateway can pass
 over a connection that is about to stop taking calls. A client that has already opened another connection gets the calls
-of `WebSockets` on the newer one, and one that has not yet gets them on the old one. After the grace, the connection takes
+of a router on the newer one, and one that has not yet gets them on the old one. After the grace, the connection takes
 no new calls, `WSFind` leaves it out, and the writer closes it with `1001` once no call is pending, which it checks as each
 call completes, so no timer polls it. Without the grace, every push between the `go-away` and the client's next connection
 was lost, and an idle connection closed about 1 ms after its `go-away`. Do not close a connection at the end of its grace
@@ -885,39 +885,50 @@ drops the `ext-` segment, and the relay reads the connection ID from that segmen
 request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
 connection is not in the path. A request whose host has no `ext-` segment is a `400`.
 
-A caller addresses a connection as it would a microservice, with `ForHost(host)`: with the generated client of the
-microservice that defines what the remote clients serve, on port `:435`, or with the generated `WSRelay` for a request without a
-definition.
+A call to remote clients is an outbound event of the microservice that wraps them, a wrapper, on port `:435`, rather than a
+function: it is declared where it is fired and served elsewhere, and so has no handler, no required claims and no time budget
+of its own, which a function on `:435` would have had to fake. genservice refuses a function there. The port marks the event as
+one for remote clients, and keeps its traffic apart on dashboards. The path that a client serves is the event's route as
+declared, with nothing rewritten, so an event `OnAreYouBusy` that is to reach `/are-you-busy` declares that route. A request
+to one connection whose host is known goes through the generated `WSRelay`, with `ForHost(host)`.
 
-`httpingressapi.WebSockets` addresses the connections by their labels. It returns a `service.Publisher`, which is all that a
-generated client needs, so a call to remote clients is typed as any other. It runs in the process of its caller, and only finds
-the connections with `WSFind` and sends to each through the relay. Do not move it into the connector, such as by having `Publish`
-recognize port `:435`: every connector would then know of the ingress and its labels, and with the relay on `:888`, where a
-control endpoint has to be, every microservice could send to every user's browser.
+The wrapper fires an event with its generated multicast trigger, given a router of `httpingressapi` rather than `svc`:
+`WSMulticast`, which sends to every matching client, or `WSUnicast`, which sends to one of them at random, such as a step to
+one of many workers. Returning after the first reply of a multicast is not a unicast: every client got the request, and does
+the work. A router is a `service.Publisher`, which is all that a generated trigger needs, so the call is typed as any other.
+It runs in the process of its caller, finds the connections with `WSFind`, and sends to each at its own host,
+`ext-<conn>.id-<ingress>.http.ingress.core:435/<path>`, through the relay, so the replies come back per client. An envelope to
+every replica, with the selector, was considered and dropped: it would cost a few messages per replica rather than three per
+client, but its replies would come back per replica, a replica's together once its slowest client answered. Do not move the
+routers into the connector, such as by having `Publish` recognize port `:435`: every connector would then know of the ingress
+and its labels, and with the relay on `:888`, where a control endpoint has to be, every microservice could send to every
+user's browser.
 
-- **The relay is on `:435`, as the endpoints that remote clients serve are,** so the publisher replaces only the hostname of a
-  request. That is also what lets a test have the `Mock` of a microservice stand in for its remote clients: a mock of `WSFind`
-  returns hosts that lead to it. A relay on another port, or under a path of its own, would break it.
+- **A router is granted the relay of the ingress alone,** `pub.Grant(WSRelay)`, whose host a grant compares without the
+  `ext-` and `id-` segments, rather than `:435` on any host. A request to a connection whose host is not the ingress's is
+  refused before it is sent. So a test of a wrapper mocks the ingress: its `WSFind` to return a connection on the ingress's
+  host, and its `WSRelay` to answer as the client.
 - **The path is sent as the options left it.** Going through `pub.URL` or `pub.RelativeURL` again would fill the path arguments
   twice, and resolve a `..` in one of them, so that a room named `..` would reach another endpoint of the client.
-- **A unicast tries another connection only if the first is gone,** told by `websocket_gone`, or by the `ack_timeout` of a
+- **`WSUnicast` tries another connection only if the first is gone,** told by `websocket_gone`, or by the `ack_timeout` of a
   relay that is gone with its replica. After `severed`, the first may have done the work.
-- **A multicast is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those of
-  all. A unicast makes do with the connections that the other replicas found.
-- **Only port `:435`.** A request to another port is refused, so that passing the publisher to the generated client of an
-  endpoint that the microservice serves itself, such as on `:443`, does not send that endpoint's arguments to the remote
-  clients.
-- **A selector that is not valid fails `WebSockets` itself,** which returns an error, rather than the first call, where a
-  multicast that no one iterates would hide it.
+- **`WSMulticast` is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those
+  of all. `WSUnicast` makes do with the connections that the other replicas found. The `Publish` of `WSUnicast` yields its one
+  reply, which is how a generated trigger calls it. The `Request` of `WSMulticast` returns an error rather than one reply of
+  many: it would also return before it had sent to every client, whose sends end with the caller's context.
+- **Only port `:435`.** A request to another port is refused, so that passing a router to the generated client of an endpoint
+  that the microservice serves itself, such as on `:443`, does not send that endpoint's arguments to the remote clients.
+- **A selector that is not valid fails the constructor of a router,** which returns an error, rather than the first call, where
+  a multicast that no one iterates would hide it.
 - **One request per client.** A client that reconnects holds two connections for a moment, so a multicast would reach it
-  twice. The publisher groups the connections that the replicas found by `clientKey` and `sub`, and sends to the newest of
+  twice. The router groups the connections that the replicas found by `clientKey` and `sub`, and sends to the newest of
   each group, or to the next if that one is gone. It groups only the connections that match the selector, and by `sub` too,
   so that a page that connects with the key of another user's client does not take the place of that client's connection: its
   own `sub` puts it in a group of its own. An anonymous client has no `sub`, and is grouped by its key alone. A connection
   without a `clientKey`, as a mock of `WSFind` returns, is a client of its own. The newest is by `ConnectedAt`, which the
   replicas' clocks set, so a skew between them can pick the older connection, which still takes calls until its client
   closes it.
-- **The publisher is made of closures over the `svc` that it is given,** and not a struct with it in a field. `gencreds` follows
+- **A router is made of closures over the `svc` that it is given,** and not a struct with it in a field. `gencreds` follows
   a parameter into a closure, and so grants the caller the lookup and the relay. It does not follow a field, and would grant
   nothing (`cmd/gencreds/testdata/weird` pins it).
 
@@ -944,7 +955,7 @@ UTF-8, not empty, without control characters: text that is not UTF-8 would not s
 control character would reach the logs. Values match byte for byte. The ingress does not normalize them, which would change
 values that the application compares, so an application normalizes the text that users type. Their `Validate` method
 is the one place that the rules of names and values live: `dv8` calls it on the input of every catalog endpoint, and
-`WebSockets` and the edge call it themselves. Inside the ingress, labels are `map[string][]string`, indexed by name and value,
+the routers and the edge call it themselves. Inside the ingress, labels are `map[string][]string`, indexed by name and value,
 and a lookup starts with the smallest bucket of the selector's names.
 
 The ingress announces no connects or disconnects. A client is treated like a microservice, which does not
