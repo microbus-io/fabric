@@ -566,11 +566,15 @@ checks are here rather than at run time, since the tag and the method are fixed 
 
 `validateBodyArguments` refuses an argument by the name of a field of the `HTTPRequestBody`. An LLM or an MCP client gives the
 arguments of a tool side by side, where the two would be one: `PUT /persons/{key}` could not tell the key in the path from the
-`Key` of the `Person`. An event is not a tool, but follows the same rule for consistency. The fields of the body are found without type-checking (`jsonFieldNames`), by following
-aliases, defined types and embedded structs from one package to the next, and have the names that `encoding/json` gives them. The
-type can be of any package, so this asks the go command for its directory (`build.Import`) and reads its types alone
-(`parseTypes`), since the rules that `parseService` enforces are for api packages. A body that is a map or `any` has no fields to
-compare, and a tool cannot set a key of it by the name of an argument.
+`Key` of the `Person`. An event is not a tool, but follows the same rule for consistency. A body that is a map or `any` has no
+fields to compare, and a tool cannot set a key of it by the name of an argument.
+
+The fields of the body are those of its struct and of the structs that it embeds (`bodyFieldNames`), found without type-checking
+by following aliases and defined types, also into other packages. A field that another hides counts too, though `encoding/json`
+ignores it: do not apply its rules for embedded fields here. They have many cases, and would only allow an argument that a reader
+takes for a field of the body. The type can be of any package, so `parseTypes` asks `go list` for the files that are built, by
+the platform and the build tags in `GOFLAGS`, and reads their types alone, since the rules that `parseService` enforces are for
+api packages.
 
 `validatePathArguments` refuses two routes that differ only in the names of their path arguments, also if their methods differ:
 OpenAPI considers `/persons/{key}` and `/persons/{personKey}` identical, and does not allow both in a document.

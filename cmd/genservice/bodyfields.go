@@ -17,13 +17,12 @@ limitations under the License.
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
-	"go/ast"
-	"go/build"
 	"go/parser"
 	"go/token"
-	"os"
-	"path/filepath"
+	"os/exec"
 	"slices"
 	"strings"
 )
@@ -34,21 +33,17 @@ func validateBodyArguments(svc *service, ft feature, dir string) error {
 	if ft.kind != "Function" && ft.kind != "OutboundEvent" {
 		return nil
 	}
-	dir, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
 	args := svc.fieldsOf(ft.in)
 	for _, body := range args {
 		if body.goName != "HTTPRequestBody" || len(args) == 1 {
 			continue
 		}
-		names, err := svc.jsonFieldNames(body.typ, svc.structs[ft.in].file, dir)
+		names, err := svc.bodyFieldNames(body.typ, svc.structs[ft.in].file, dir)
 		if err != nil {
 			return fmt.Errorf("httpRequestBody of %s: %w", ft.name, err)
 		}
 		for _, arg := range args {
-			if !slices.Contains(names, arg.jsonName) {
+			if arg.jsonName == "" || !slices.Contains(names, arg.jsonName) {
 				continue
 			}
 			return fmt.Errorf("argument %s of %s has the name of a field of its httpRequestBody, and each name must stand for one value: rename the argument, such as to %s, in %s, its json tag, the handler if there is one, and the Route if it is in the path", arg.jsonName, ft.name, lowerFirst(typeName(body.typ))+arg.goName, ft.in)
@@ -76,64 +71,38 @@ type structRef struct {
 	def *structDef
 }
 
-// jsonFieldNames returns the names of the fields that encoding/json gives the type typ, as rendered from file, or none if
-// it is not a struct. dir is the absolute path from which other packages are found.
-func (svc *service) jsonFieldNames(typ string, file *fileImports, dir string) (names []string, err error) {
-	root, err := svc.findStruct(typ, file, dir)
-	if err != nil || root.def == nil {
+// bodyFieldNames returns the names in JSON of the fields of the type typ, as rendered from file, and of the structs that it
+// embeds, or none if it is not a struct. dir is the directory from which other packages are found.
+func (svc *service) bodyFieldNames(typ string, file *fileImports, dir string) (names []string, err error) {
+	body, err := svc.findStruct(typ, file, dir)
+	if err != nil {
 		return nil, err
 	}
-	// As in encoding/json, a name goes to the least deeply embedded field that has it. Of several at that depth, it goes to
-	// the only one whose tag gives it, or else to none.
-	type occurrences struct{ tagged, untagged int }
-	taken := map[string]bool{}
-	visited := map[*structDef]bool{}
-	level := []structRef{root}
-	for len(level) > 0 {
-		fields := map[string]occurrences{}
-		add := func(name string, tagged bool) {
-			n := fields[name]
-			if tagged {
-				n.tagged++
-			} else {
-				n.untagged++
-			}
-			fields[name] = n
+	visited := map[*structDef]bool{
+		nil: true, // Not a struct
+	}
+	pending := []structRef{body}
+	for len(pending) > 0 {
+		s := pending[0]
+		pending = pending[1:]
+		if visited[s.def] {
+			continue
 		}
-		var next []structRef
-		embeddings := map[*structDef]int{}
-		for _, s := range level {
-			visited[s.def] = true
-			for _, x := range s.def.fields {
-				if x.jsonName != "" {
-					add(x.jsonName, x.tagged)
-				}
-			}
-			for _, x := range s.def.embedded {
-				child, err := s.pkg.findStruct(x.typ, s.def.file, dir)
-				if err != nil {
-					return nil, err
-				}
-				switch {
-				case x.jsonName == "-":
-				case child.def == nil && !ast.IsExported(typeName(x.typ)):
-				case x.jsonName != "":
-					add(x.jsonName, true)
-				case child.def == nil:
-					add(typeName(x.typ), false)
-				case !visited[child.def] && embeddings[child.def] < 2: // Two are enough to be ambiguous
-					embeddings[child.def]++
-					next = append(next, child)
-				}
-			}
+		visited[s.def] = true
+		for _, x := range s.def.fields {
+			names = append(names, x.jsonName)
 		}
-		for name, n := range fields {
-			if !taken[name] && (n.tagged == 1 || n.tagged == 0 && n.untagged == 1) {
-				names = append(names, name)
+		for _, x := range s.def.embedded {
+			if x.jsonName != "" {
+				names = append(names, x.jsonName) // Is a field of its own
+				continue
 			}
-			taken[name] = true
+			child, err := s.pkg.findStruct(x.typ, s.def.file, dir)
+			if err != nil {
+				return nil, err
+			}
+			pending = append(pending, child)
 		}
-		level = next
 	}
 	return names, nil
 }
@@ -149,13 +118,7 @@ func (svc *service) findStruct(typ string, file *fileImports, dir string) (struc
 		if err != nil {
 			return structRef{}, nil
 		}
-		ctx := build.Default
-		ctx.Dir = dir // Where it runs the go command, which finds the packages of the module of dir and its dependencies
-		pkg, err := ctx.Import(ref.path, dir, build.FindOnly)
-		if err != nil {
-			return structRef{}, err
-		}
-		other, err := parseTypes(pkg.Dir)
+		other, err := parseTypes(ref.path, dir)
 		if err != nil {
 			return structRef{}, err
 		}
@@ -168,26 +131,31 @@ func (svc *service) findStruct(typ string, file *fileImports, dir string) (struc
 	return structRef{pkg: svc, def: svc.structs[typ]}, nil
 }
 
-// parseTypes reads the type declarations of the package in dir, which need not be an api package.
-func parseTypes(dir string) (*service, error) {
-	entries, err := os.ReadDir(dir)
+// parseTypes reads the type declarations of the package that code in dir imports by path, which need not be an api package.
+func parseTypes(path string, dir string) (*service, error) {
+	cmd := exec.Command("go", "list", "-f",
+		`{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}{{range .CgoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}`, "--", path)
+	cmd.Dir = dir
+	out, err := cmd.Output()
 	if err != nil {
-		return nil, err
+		var stderr []byte
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			stderr = bytes.TrimSpace(ee.Stderr)
+		}
+		return nil, fmt.Errorf("go list %s: %w: %s", path, err, stderr)
 	}
 	svc := &service{
 		structs:    map[string]*structDef{},
 		nonStructs: map[string]typeDecl{},
 	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	for file := range strings.Lines(strings.TrimSpace(string(out))) {
+		file = strings.TrimSpace(file)
+		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}
-		collectStructs(svc, f, importsOf(path, f))
+		collectStructs(svc, f, importsOf(file, f))
 	}
 	return svc, nil
 }

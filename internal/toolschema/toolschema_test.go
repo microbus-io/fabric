@@ -196,6 +196,30 @@ func TestToolSchema_Input(t *testing.T) {
 		}
 	})
 
+	t.Run("parameter_required_in_body_too", func(t *testing.T) {
+		assert := testarossa.For(t)
+		doc := document(t, nil)
+		op := operation(t, `{"type":"object","required":["x","id","name"],"properties":{
+			"id":{"type":"integer"},"name":{"type":"string"},"x":{"type":"string"}}}`)
+		op.Parameters = []*openapi.Parameter{
+			{Name: "id", In: "path", Schema: &jsonschema.Schema{Type: "string"}, Required: true},
+		}
+		assert.Equal([]string{"id", "x", "name"}, Input(doc, op).Required)
+	})
+
+	t.Run("limits_of_map_beside_parameters", func(t *testing.T) {
+		doc := document(t, nil)
+		body := `{"type":"object","minProperties":1,"maxProperties":1,"propertyNames":{"maxLength":1},
+			"additionalProperties":{"type":"string","maxLength":3}}`
+		op := operation(t, body)
+		equalJSON(t, body, doc, op)
+		op.Parameters = []*openapi.Parameter{
+			{Name: "id", In: "path", Schema: &jsonschema.Schema{Type: "string"}, Required: true},
+		}
+		equalJSON(t, `{"type":"object","required":["id"],"properties":{"id":{"type":"string"}},
+			"additionalProperties":{"type":"string","maxLength":3}}`, doc, op)
+	})
+
 	t.Run("recursive_types", func(t *testing.T) {
 		doc := document(t, map[string]string{
 			// A recursive type at the root is an object in place, not a reference

@@ -19,6 +19,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -732,6 +733,10 @@ func TestParseServiceRejectsArgumentNamedAsBodyField(t *testing.T) {
 		assert.NoError(os.MkdirAll(filepath.Dir(path), 0o755))
 		assert.NoError(os.WriteFile(path, []byte(src), 0o644))
 	}
+	otherOS := "windows"
+	if runtime.GOOS == otherOS {
+		otherOS = "linux"
+	}
 	write("go.mod", "module example.com/app\n")
 	write("shared/shared.go", `package shared
 
@@ -748,6 +753,11 @@ type Item struct {
 `)
 	write("shared/odd/odd.go", "package other\n\ntype Record struct {\n\tKey int `json:\"key\"`\n}\n")
 	write("shared/unresolved.go", "package shared\n\nimport \"example.com/app/shared/odd\"\n\ntype Odd struct {\n\tother.Record\n}\n")
+	t.Setenv("GOFLAGS", "-tags=custom")
+	write("shared/z_ignored.go", "//go:build ignore\n\npackage main\n\ntype Item struct{}\n")
+	write("shared/z_"+otherOS+".go", "package shared\n\ntype Item struct{}\n")
+	write("shared/tag.go", "//go:build custom\n\npackage shared\n\ntype Plain struct {\n\tID int `json:\"id\"`\n}\n")
+	write("shared/z_tag.go", "//go:build !custom\n\npackage shared\n\ntype Plain struct {\n\tKey int `json:\"key\"`\n}\n")
 	write("shared/base/base.go", "package base\n\ntype Record struct {\n\tKey int `json:\"key\"`\n}\n")
 
 	parse := func(kind string, body string, types string) error {
@@ -769,6 +779,8 @@ type Item struct {
 		{"alias", "*A", withKey + "type A = B\ntype B T\n", "key"},
 		{"generic", "*G[int]", "type G[X any] struct {\n\tKey X `json:\"key\"`\n}\n", "key"},
 		{"embedded", "E", withKey + "type E struct {\n\t*T\n}\n", "key"},
+		{"embedded_deeper", "E", withKey + "type D struct {\n\tT\n}\ntype E struct {\n\tD\n}\n", "key"},
+		{"embedded_twice", "E", withKey + "type U T\ntype E struct {\n\tT\n\tU\n}\n", "key"},
 		{"embedded_with_name", "E", withoutKey + "type E struct {\n\tT `json:\"key\"`\n}\n", "key"},
 		{"another_package", "*shared.Item", "", "key"},
 		{"alias_of_another_package", "Item", "type Item = shared.Item\n", "key"},
@@ -784,7 +796,6 @@ type Item struct {
 	for _, tc := range []struct{ name, body, types string }{
 		{"no_such_field", "*T", withoutKey},
 		{"case_of_letters", "T", "type T struct {\n\tKEY int\n}\n"},
-		{"ambiguous", "E", withKey + "type U T\ntype E struct {\n\tT\n\tU\n}\n"},
 		{"list", "[]T", withKey},
 		{"map", "map[string]T", withKey},
 		{"any", "any", ""},
@@ -793,6 +804,7 @@ type Item struct {
 		{"embedded_ignored", "E", withKey + "type E struct {\n\tT `json:\"-\"`\n}\n"},
 		{"embeds_itself", "E", "type E struct {\n\t*E\n}\n"},
 		{"name_not_suggested_by_path", "shared.Odd", ""},
+		{"file_left_out_of_build", "shared.Plain", ""},
 	} {
 		assert.NoError(parse("Function", tc.body, tc.types), tc.name)
 	}

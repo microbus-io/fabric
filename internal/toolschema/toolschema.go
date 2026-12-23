@@ -154,7 +154,8 @@ func isBoolean(schema *jsonschema.Schema, value bool) bool {
 	return err == nil && string(b) == strconv.FormatBool(value)
 }
 
-// merge returns the schema of an object that has the properties of both schemas.
+// merge returns the schema of an object that has the properties of both schemas. What the body allows of its properties as a
+// whole is left out, since it does not hold for the parameters beside them.
 func merge(parameters *jsonschema.Schema, body *jsonschema.Schema) *jsonschema.Schema {
 	if parameters.Properties.Len() == 0 {
 		return body
@@ -172,7 +173,15 @@ func merge(parameters *jsonschema.Schema, body *jsonschema.Schema) *jsonschema.S
 			merged.Properties.Set(pair.Key, pair.Value)
 		}
 	}
-	merged.Required = slices.Concat(parameters.Required, body.Required)
+	merged.MinProperties = nil
+	merged.MaxProperties = nil
+	merged.PropertyNames = nil
+	merged.Required = nil
+	for _, name := range slices.Concat(parameters.Required, body.Required) {
+		if !slices.Contains(merged.Required, name) { // JSON Schema requires them to be unique
+			merged.Required = append(merged.Required, name)
+		}
+	}
 	return &merged
 }
 

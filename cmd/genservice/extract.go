@@ -90,7 +90,6 @@ type fieldDef struct {
 	goName   string // Go field name, e.g. "CreditScore" or "HTTPRequestBody"
 	typ      string // rendered Go type, e.g. "int", "[]string", "*Pet"
 	jsonName string // name encoding/json marshals the field under, e.g. "creditScore"; empty if it is not marshaled
-	tagged   bool   // the json tag gives the name
 	asString bool   // the json tag carries the ",string" option
 
 	refs []importRef // the packages the type refers to
@@ -398,7 +397,6 @@ func collectStructs(svc *service, f *ast.File, file *fileImports) {
 							goName:   n.Name,
 							typ:      typ,
 							jsonName: name,
-							tagged:   tagName != "",
 							asString: asString,
 						})
 					}
