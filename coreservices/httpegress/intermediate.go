@@ -93,16 +93,28 @@ localhost or a name under it, or a host that is not a standard hostname or IP ad
 connects to every other destination, and is responsible for enforcing the policy on them.
 
 The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
-Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.`),
+Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
+
+A response whose body is larger than MaxResponseSize is refused with a 502. The header Max-Response-Size sets another limit
+for one request, in bytes. It is read from the proxied request, or else from the request to this endpoint, and is not sent
+to the destination.`),
 		sub.Web(),
 	)
 	svc.DefineConfig( // MARKER: ResponseMemoryLimit
 		httpegressapi.ResponseMemoryLimit.Name,
-		cfg.Description(`ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes. Half of it holds the bodies of
-the responses being read, since publishing a body copies it once more. A response that does not fit is refused with a
-502.`),
+		cfg.Description(`ResponseMemoryLimit is the memory capacity used to relay responses, in megabytes. The bodies of the responses being read
+may together take a quarter of it, since relaying a body takes up to four times its size. A response that does not fit is
+refused with a 502. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
+or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.`),
 		cfg.DefaultValue(httpegressapi.ResponseMemoryLimit.Default),
 		cfg.Validation(httpegressapi.ResponseMemoryLimit.Validation),
+	)
+	svc.DefineConfig( // MARKER: MaxResponseSize
+		httpegressapi.MaxResponseSize.Name,
+		cfg.Description(`MaxResponseSize is the size of the largest response body to relay, in megabytes, decompressed. A larger response is refused
+with a 502. A request that expects more, or less, sets its own limit, in bytes, in the header Max-Response-Size.`),
+		cfg.DefaultValue(httpegressapi.MaxResponseSize.Default),
+		cfg.Validation(httpegressapi.MaxResponseSize.Validation),
 	)
 
 	return svc
@@ -135,9 +147,10 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes. Half of it holds the bodies of
-the responses being read, since publishing a body copies it once more. A response that does not fit is refused with a
-502.
+ResponseMemoryLimit is the memory capacity used to relay responses, in megabytes. The bodies of the responses being read
+may together take a quarter of it, since relaying a body takes up to four times its size. A response that does not fit is
+refused with a 502. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
+or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.
 */
 func (svc *Intermediate) ResponseMemoryLimit() (value int) { // MARKER: ResponseMemoryLimit
 	_val := svc.Config(httpegressapi.ResponseMemoryLimit.Name)
@@ -148,4 +161,19 @@ func (svc *Intermediate) ResponseMemoryLimit() (value int) { // MARKER: Response
 // SetResponseMemoryLimit sets the value of the configuration property.
 func (svc *Intermediate) SetResponseMemoryLimit(value int) (err error) { // MARKER: ResponseMemoryLimit
 	return svc.SetConfig(httpegressapi.ResponseMemoryLimit.Name, strconv.Itoa(value))
+}
+
+/*
+MaxResponseSize is the size of the largest response body to relay, in megabytes, decompressed. A larger response is refused
+with a 502. A request that expects more, or less, sets its own limit, in bytes, in the header Max-Response-Size.
+*/
+func (svc *Intermediate) MaxResponseSize() (value int) { // MARKER: MaxResponseSize
+	_val := svc.Config(httpegressapi.MaxResponseSize.Name)
+	_i, _ := strconv.ParseInt(_val, 10, 64)
+	return int(_i)
+}
+
+// SetMaxResponseSize sets the value of the configuration property.
+func (svc *Intermediate) SetMaxResponseSize(value int) (err error) { // MARKER: MaxResponseSize
+	return svc.SetConfig(httpegressapi.MaxResponseSize.Name, strconv.Itoa(value))
 }

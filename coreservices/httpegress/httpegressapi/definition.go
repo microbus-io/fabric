@@ -31,20 +31,32 @@ const Hostname = "http.egress.core"
 const Name = "HTTPEgress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 169
+const Version = 170
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP egress microservice relays HTTP requests to the internet.`
 
 /*
-ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes. Half of it holds the bodies of
-the responses being read, since publishing a body copies it once more. A response that does not fit is refused with a
-502.
+ResponseMemoryLimit is the memory capacity used to relay responses, in megabytes. The bodies of the responses being read
+may together take a quarter of it, since relaying a body takes up to four times its size. A response that does not fit is
+refused with a 502. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
+or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.
 */
 var ResponseMemoryLimit = define.Config{ // MARKER: ResponseMemoryLimit
 	Name:       "ResponseMemoryLimit",
 	Value:      int(0),
-	Default:    "4096",
+	Default:    "0",
+	Validation: "int [0,]",
+}
+
+/*
+MaxResponseSize is the size of the largest response body to relay, in megabytes, decompressed. A larger response is refused
+with a 502. A request that expects more, or less, sets its own limit, in bytes, in the header Max-Response-Size.
+*/
+var MaxResponseSize = define.Config{ // MARKER: MaxResponseSize
+	Name:       "MaxResponseSize",
+	Value:      int(0),
+	Default:    "4",
 	Validation: "int [1,]",
 }
 
@@ -60,6 +72,10 @@ connects to every other destination, and is responsible for enforcing the policy
 
 The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
 Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
+
+A response whose body is larger than MaxResponseSize is refused with a 502. The header Max-Response-Size sets another limit
+for one request, in bytes. It is read from the proxied request, or else from the request to this endpoint, and is not sent
+to the destination.
 */
 var MakeRequest = define.Web{ // MARKER: MakeRequest
 	Name: "MakeRequest",

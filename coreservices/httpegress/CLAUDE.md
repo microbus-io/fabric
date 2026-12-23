@@ -126,24 +126,39 @@ server selected, which is compressed when the caller set `Accept-Encoding` itsel
 unasked, as RFC 9110 lets it. The body of such a response is not read: over HTTP/2, Go's client gives a `204` or a `304`
 that declares a length a body that fails with an unexpected end.
 
+### A request limits its response
+
+The egress holds every response it relays in memory, since the connector buffers a handler's response to publish it, and a
+destination is not trusted to keep its responses small. No one size fits all requests: an application can mean to
+download hundreds of megabytes from one API, and never expect more than a few kilobytes from another. Only the caller
+knows, so the request sets its limit, in the header `Max-Response-Size`, and `MaxResponseSize` is what a request that does
+not say gets. It can therefore be low, so that a request that gets much more than its author expected fails instead of
+filling the memory. A microservice that wraps one API sets the header on its requests, which makes the limit one per
+destination.
+
+The header is read from the proxied request, or else from the message to the egress, which is the only one that the
+callers of `Get` and `Post` can add to. It is in bytes, as `Content-Length` is, where the config is in megabytes, as the
+other sizes that operators set. One that is not a positive number is a `400`, rather than the default that its caller
+wanted to change.
+
+A body is counted as it is read, decoded when the response is compressed, so a few megabytes of gzip that decode to
+gigabytes are refused once they reach the limit. A response that declares a length over the limit is refused before it is
+read, unless it is to be decoded, since its length is then the compressed one. A response to a `HEAD` request, a `204` and a
+`304` have no body, so the length they declare is not checked. A refusal is a `502`, as from a gateway that got a response
+it could not relay; a `413` would tell the caller its own request was too large.
+
 ### Responses share a memory limit
 
-The egress holds every response it relays in memory, since the connector buffers a handler's response to publish it,
-and a destination is not trusted to keep its responses small. `ResponseMemoryLimit` bounds them the way the ingress's
-`RequestMemoryLimit` bounds request bodies: the bodies of the responses being read may together take half of it, since
-publishing a response copies it once more. `writeResponse` counts each body's bytes as it reads them, decoded when the
-response is compressed, so a few megabytes of gzip that decode to gigabytes are refused once they reach the limit, and
-a response that declares a length that would not fit is refused before it is read, unless it is to be decoded, since its
-length is then the compressed one. A response to a `HEAD` request, a
-`204` and a `304` have no body, so the length they declare is not checked. A refusal is a `502`, as from a gateway
-that got a response it could not relay; a `413` would tell the caller its own request was too
-large.
+What keeps the process from running out of memory, whatever limits its requests set, is `ResponseMemoryLimit`. It bounds
+the bodies of all the responses being read, as the ingress's `RequestMemoryLimit` bounds the bodies of requests, and by
+the same rule, `mem.BodiesLimit`: a quarter of the capacity, which by default depends on the memory of the process. A
+response that does not fit is refused as one over its own limit is, but the error says that memory is insufficient, since
+it may fit later.
 
 The count covers less than the memory it stands for. It is released when `writeResponse` returns, but the connector
 still holds the response after the handler returns, while it publishes it, so responses being published are not
-counted at all. The buffers grow by doubling, so their capacity can approach twice the bytes counted. A brotli decoder
-allocates a window of up to 16 MB, sized by the stream's header, which is not counted either. These are known gaps,
-not design choices.
+counted at all. A brotli decoder allocates a window of up to 16 MB, sized by the stream's header, which is not counted
+either. These are known gaps, not design choices.
 
 The body is decoded straight into the response, with no buffer of its own between them. A decoding error, or a refusal,
 part way through leaves a partial response behind, but the connector discards whatever a handler wrote when it returns

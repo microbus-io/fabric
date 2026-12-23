@@ -109,8 +109,10 @@ not start without one; a port without it is plain HTTP. Port 80 is always plaint
 	)
 	svc.DefineConfig( // MARKER: RequestMemoryLimit
 		httpingressapi.RequestMemoryLimit.Name,
-		cfg.Description(`RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
-the requests being read, since forwarding a body copies it once more.`),
+		cfg.Description(`RequestMemoryLimit is the memory capacity used to forward requests, in megabytes. The bodies of the requests in flight may
+together take a quarter of it, since forwarding a body takes up to four times its size. A request that does not fit is
+refused with a 413. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
+or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.`),
 		cfg.DefaultValue(httpingressapi.RequestMemoryLimit.Default),
 		cfg.Validation(httpingressapi.RequestMemoryLimit.Validation),
 	)
@@ -297,8 +299,10 @@ func (svc *Intermediate) SetPorts(value httpingressapi.PortsStr) (err error) { /
 }
 
 /*
-RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
-the requests being read, since forwarding a body copies it once more.
+RequestMemoryLimit is the memory capacity used to forward requests, in megabytes. The bodies of the requests in flight may
+together take a quarter of it, since forwarding a body takes up to four times its size. A request that does not fit is
+refused with a 413. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
+or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.
 */
 func (svc *Intermediate) RequestMemoryLimit() (value int) { // MARKER: RequestMemoryLimit
 	_val := svc.Config(httpingressapi.RequestMemoryLimit.Name)

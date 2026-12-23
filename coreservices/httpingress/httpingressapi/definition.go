@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 410
+const Version = 411
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -61,14 +61,16 @@ var Ports = define.Config{ // MARKER: Ports
 }
 
 /*
-RequestMemoryLimit is the memory capacity used to hold pending requests, in megabytes. Half of it holds the bodies of
-the requests being read, since forwarding a body copies it once more.
+RequestMemoryLimit is the memory capacity used to forward requests, in megabytes. The bodies of the requests in flight may
+together take a quarter of it, since forwarding a body takes up to four times its size. A request that does not fit is
+refused with a 413. The default of 0 stands for a quarter of the memory that the process may use: its GOMEMLIMIT, if set,
+or on Linux the limit of its container or the memory of the machine. Where that is not known, it is 4096.
 */
 var RequestMemoryLimit = define.Config{ // MARKER: RequestMemoryLimit
 	Name:       "RequestMemoryLimit",
 	Value:      int(0),
-	Default:    "4096",
-	Validation: "int [1,]",
+	Default:    "0",
+	Validation: "int [0,]",
 }
 
 /*

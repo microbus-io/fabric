@@ -19,6 +19,7 @@ package httpegress
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
@@ -26,6 +27,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -34,9 +36,13 @@ import (
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/frame"
 	"github.com/microbus-io/fabric/httpx"
+	"github.com/microbus-io/fabric/internal/mem"
 	"github.com/microbus-io/fabric/trc"
 	"golang.org/x/net/http/httpproxy"
 )
+
+// maxResponseSizeHeader is the header with which a request sets the largest response body that it expects, in bytes.
+const maxResponseSizeHeader = "Max-Response-Size"
 
 /*
 Service implements the http.egress.core microservice.
@@ -96,6 +102,10 @@ connects to every other destination, and is responsible for enforcing the policy
 
 The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
 Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
+
+A response whose body is larger than MaxResponseSize is refused with a 502. The header Max-Response-Size sets another limit
+for one request, in bytes. It is read from the proxied request, or else from the request to this endpoint, and is not sent
+to the destination.
 */
 func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: MakeRequest
 	ctx := r.Context()
@@ -110,6 +120,14 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 		return errors.New("unsupported URL scheme '%s'", req.URL.Scheme, http.StatusBadRequest)
+	}
+	maxSize := int64(svc.MaxResponseSize()) << 20
+	if h := cmp.Or(req.Header.Get(maxResponseSizeHeader), r.Header.Get(maxResponseSizeHeader)); h != "" {
+		maxSize, err = strconv.ParseInt(h, 10, 64)
+		if err != nil || maxSize <= 0 {
+			return errors.New("invalid %s header '%s'", maxResponseSizeHeader, h, http.StatusBadRequest)
+		}
+		req.Header.Del(maxResponseSizeHeader)
 	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
 	if _, ok := req.Header["User-Agent"]; !ok {
@@ -147,7 +165,7 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 	resp, err := svc.client.Do(req)
 	if err == nil {
 		defer resp.Body.Close()
-		err = svc.writeResponse(w, resp, decode)
+		err = svc.writeResponse(w, resp, decode, maxSize)
 	} else {
 		err = svc.remoteError(ctx, err)
 	}
@@ -234,14 +252,14 @@ func (svc *Service) readProxiedRequest(r *http.Request) (req *http.Request, err 
 
 // writeResponse writes the response to w, with its body decoded, if decode is set, when it is compressed in a coding
 // the egress asked for.
-// The bodies of the responses being written share the memory that ResponseMemoryLimit sets, and a response that does
-// not fit is refused with a 502, as is a body that fails to read or to decode.
-func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, decode bool) (err error) {
+// A response whose body is larger than maxSize is refused with a 502. The bodies of the responses being written share the
+// memory that ResponseMemoryLimit sets, and one that does not fit is refused with a 502 too, as is a body that fails to
+// read or to decode.
+func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, decode bool, maxSize int64) (err error) {
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		return errors.New("protocol upgrades are not supported", http.StatusBadGateway)
 	}
-	limit := int64(svc.ResponseMemoryLimit()) * 1024 * 1024
-	limit /= 2 // Publishing the response copies it once more
+	limit := mem.BodiesLimit(svc.ResponseMemoryLimit())
 	bodiless := resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified ||
 		(resp.Request != nil && resp.Request.Method == http.MethodHead)
 	var body io.Reader = resp.Body
@@ -261,7 +279,10 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 			coding: coding,
 		}
 	default:
-		// The length of a body to be decoded is not what counts against the limit
+		// The length of a body to be decoded is not what counts against the limits
+		if !bodiless && resp.ContentLength > maxSize {
+			return errTooLarge(maxSize)
+		}
 		if !bodiless && resp.ContentLength > 0 && svc.respMemoryUsed.Load()+resp.ContentLength > limit {
 			return errors.New("insufficient memory", http.StatusBadGateway)
 		}
@@ -281,9 +302,10 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 		}
 	}
 	bounded := &boundedBody{
-		body:  body,
-		used:  &svc.respMemoryUsed,
-		limit: limit,
+		body:    body,
+		maxSize: maxSize,
+		used:    &svc.respMemoryUsed,
+		limit:   limit,
 	}
 	defer func() {
 		svc.respMemoryUsed.Add(-bounded.held) // Release the memory once the response is written, or fails
@@ -293,13 +315,19 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 	return errors.Trace(err)
 }
 
-// boundedBody counts the bytes read from a body against the memory shared by the responses being written, and fails the
-// read that takes it past the limit.
+// errTooLarge returns the error of a response whose body is larger than maxSize.
+func errTooLarge(maxSize int64) error {
+	return errors.New("response is larger than %d bytes", maxSize, http.StatusBadGateway)
+}
+
+// boundedBody counts the bytes read from a body, and fails the read that takes the body past its own limit, or the
+// responses being written past the limit on the memory that they share.
 type boundedBody struct {
-	body  io.Reader
-	used  *atomic.Int64
-	held  int64
-	limit int64
+	body    io.Reader
+	maxSize int64
+	used    *atomic.Int64
+	held    int64
+	limit   int64
 }
 
 // Read implements the io.Reader interface. An error reading or decoding the body is the remote server's, and is
@@ -308,7 +336,11 @@ func (bb *boundedBody) Read(p []byte) (n int, err error) {
 	n, err = bb.body.Read(p)
 	if n > 0 {
 		bb.held += int64(n)
-		if bb.used.Add(int64(n)) > bb.limit {
+		used := bb.used.Add(int64(n))
+		if bb.held > bb.maxSize {
+			return n, errTooLarge(bb.maxSize)
+		}
+		if used > bb.limit {
 			return n, errors.New("insufficient memory", http.StatusBadGateway)
 		}
 	}

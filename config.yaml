@@ -50,7 +50,8 @@ smtp.ingress.core:
   # MaxNesting: 10
 
 http.egress.core:
-  # ResponseMemoryLimit: 4096
+  # ResponseMemoryLimit: 0
+  # MaxResponseSize: 4
 
 petstore.example:
   # RemoteBaseURL: https://petstore3.swagger.io/api/v3

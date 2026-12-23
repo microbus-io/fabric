@@ -387,7 +387,7 @@ func TestHTTPEgress_MakeRequest(t *testing.T) { // MARKER: MakeRequest
 		assert := testarossa.For(t)
 
 		origLimit := svc.ResponseMemoryLimit()
-		svc.SetResponseMemoryLimit(1) // 1MB, half of which holds responses
+		svc.SetResponseMemoryLimit(2) // 2MB, a quarter of which holds responses
 		defer svc.SetResponseMemoryLimit(origLimit)
 
 		// A response over the limit is refused, before it is read when it declares its length
@@ -1952,7 +1952,7 @@ func TestHttpegress_BodilessResponse(t *testing.T) { // MARKER: MakeRequest
 	app := application.New()
 	app.Add(svc, tester)
 	app.RunInTest(t)
-	svc.SetResponseMemoryLimit(1) // 1MB, half of which holds responses
+	svc.SetResponseMemoryLimit(2) // 2MB, a quarter of which holds responses
 
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		status, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
@@ -1985,6 +1985,110 @@ func TestHttpegress_BodilessResponse(t *testing.T) { // MARKER: MakeRequest
 				)
 			}
 		})
+	}
+}
+
+// TestHttpegress_MaxResponseSize checks that a response over the limit is refused, whatever its framing, that a request can
+// set a limit of its own, and that the remote server is not told of it.
+func TestHttpegress_MaxResponseSize(t *testing.T) { // MARKER: MaxResponseSize
+	t.Parallel()
+	ctx := t.Context()
+
+	svc := NewService()
+	tester := connector.New("tester.client")
+	client := httpegressapi.NewClient(tester)
+	app := application.New()
+	app.Add(svc, tester)
+	app.RunInTest(t)
+	svc.SetMaxResponseSize(1)
+
+	const mb = 1 << 20
+	var told atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Max-Response-Size") != "" {
+			told.Store(true)
+		}
+		size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+		body := make([]byte, size)
+		switch r.URL.Path {
+		case "/declared":
+			w.Header().Set("Content-Length", strconv.Itoa(size))
+			w.Write(body)
+		case "/chunked":
+			w.(http.Flusher).Flush()
+			w.Write(body)
+		case "/gzip":
+			w.Header().Set("Content-Encoding", "gzip")
+			zw := gzip.NewWriter(w)
+			zw.Write(body)
+			zw.Close()
+		case "/stalled":
+			// Declares a length, then sends nothing until the request is abandoned
+			w.Header().Set("Content-Length", strconv.Itoa(size))
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		name   string
+		size   int
+		header string // On the request
+		option string // On the message to the egress
+		status int
+	}{
+		{"at_config", mb, "", "", http.StatusOK},
+		{"over_config", mb + 1, "", "", http.StatusBadGateway},
+		{"raised", 2 * mb, "2097152", "", http.StatusOK},
+		{"over_raised", 2*mb + 1, "2097152", "", http.StatusBadGateway},
+		{"over_lowered", 1001, "1000", "", http.StatusBadGateway},
+		{"raised_by_option", 2 * mb, "", "2097152", http.StatusOK},
+		{"header_before_option", 1001, "1000", "2097152", http.StatusBadGateway},
+		{"zero", 1, "0", "", http.StatusBadRequest},
+		{"negative", 1, "-1", "", http.StatusBadRequest},
+		{"not_a_number", 1, "2MB", "", http.StatusBadRequest},
+	} {
+		for _, framing := range []string{"declared", "chunked", "gzip"} {
+			t.Run(tc.name+"_"+framing, func(t *testing.T) {
+				assert := testarossa.For(t)
+
+				req, err := http.NewRequest(http.MethodGet, server.URL+"/"+framing+"?size="+strconv.Itoa(tc.size), nil)
+				assert.NoError(err)
+				if tc.header != "" {
+					req.Header.Set("Max-Response-Size", tc.header)
+				}
+				res, err := client.WithOptions(pub.Header("Max-Response-Size", tc.option)).Do(ctx, req)
+				if tc.status == http.StatusOK {
+					if assert.NoError(err) {
+						body, err := io.ReadAll(res.Body)
+						assert.NoError(err)
+						assert.Len(body, tc.size)
+					}
+					return
+				}
+				if assert.Error(err) {
+					assert.Equal(tc.status, errors.StatusCode(err))
+					assert.NotContains(err.Error(), "memory") // That is temporary, where this is not
+				}
+			})
+		}
+	}
+	assert := testarossa.For(t)
+	assert.False(told.Load())
+
+	// A response that declares a length over the limit is refused before it is read
+	stallCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	_, err := client.Get(stallCtx, server.URL+"/stalled?size="+strconv.Itoa(2*mb))
+	assert.Equal(http.StatusBadGateway, errors.StatusCode(err))
+
+	// A response without a body is not refused for the length that it declares
+	req, _ := http.NewRequest(http.MethodHead, server.URL+"/declared?size="+strconv.Itoa(2*mb), nil)
+	res, err := client.Do(ctx, req)
+	if assert.NoError(err) {
+		assert.Equal(int64(2*mb), res.ContentLength)
 	}
 }
 

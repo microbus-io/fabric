@@ -425,8 +425,8 @@ func TestHttpingress_Incoming(t *testing.T) {
 		svc.SetRequestMemoryLimit(1) // 1MB
 		defer svc.SetRequestMemoryLimit(origLimit)
 
-		// Small request at 25% of capacity
-		payload := utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 4)
+		// Small request at 12.5% of capacity
+		payload := utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 8)
 		res, err := httpClient.Post("http://localhost:22000/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			b, err := io.ReadAll(res.Body)
@@ -435,15 +435,15 @@ func TestHttpingress_Incoming(t *testing.T) {
 			}
 		}
 
-		// Big request at 55% of capacity
-		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 55 / 100)
+		// Big request at 30% of capacity
+		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 30 / 100)
 		res, err = httpClient.Post("http://localhost:22000/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusRequestEntityTooLarge, res.StatusCode)
 		}
 
-		// Two small requests that together are over 50% of capacity
-		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 3)
+		// Two small requests that together are over 25% of capacity
+		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 / 6)
 		returned := make(chan bool)
 		go func() {
 			res, err = httpClient.Post("http://localhost:22000/request.memory.limit/hold", "text/plain", strings.NewReader(payload))
@@ -464,7 +464,7 @@ func TestHttpingress_Incoming(t *testing.T) {
 		}
 
 		// The memory is released once the requests are done
-		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 45 / 100)
+		payload = utils.RandomIdentifier(svc.RequestMemoryLimit() * 1024 * 1024 * 22 / 100)
 		res, err = httpClient.Post("http://localhost:22000/request.memory.limit/ok", "text/plain", strings.NewReader(payload))
 		if assert.NoError(err) {
 			assert.Equal(http.StatusOK, res.StatusCode)

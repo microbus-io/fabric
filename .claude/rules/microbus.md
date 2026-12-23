@@ -385,6 +385,26 @@ func (svc *Service) FetchListFromWeb(ctx context.Context) (result []string, err 
 
 Add the HTTP egress proxy to the main app in `main/main.go`, if not already added.
 
+The egress refuses with a `502` a response whose body is larger than its `MaxResponseSize` config, 4MB by default. Set the
+header `Max-Response-Size` of a request that expects a larger response to the most it should take, in bytes. The egress
+does not send it to the destination. Set a low one for a URL that a user or an LLM chose. A microservice that wraps a
+remote API sets it on the requests that need it, rather than raise `MaxResponseSize` for the whole application:
+
+```go
+req, _ := http.NewRequest(http.MethodGet, "https://example.com/export.json", nil)
+req.Header.Set("Max-Response-Size", strconv.Itoa(500<<20)) // 500MB
+resp, err := httpegressapi.NewClient(svc).Do(ctx, req)
+```
+
+With `Get` and `Post`, which take no request, give it as an option of the client:
+`httpegressapi.NewClient(svc).WithOptions(pub.Header("Max-Response-Size", strconv.Itoa(500<<20))).Get(ctx, url)`.
+
+A response is held in memory whole, and takes up to four times its size while it is relayed. The responses being read may
+together take a quarter of the egress's `ResponseMemoryLimit` config, which by default is a sixteenth of the memory of the
+process, such as 128MB of 2GB, and one that does not fit is refused with a `502` whatever its header says. An application
+that downloads large files needs the memory for them, or fetches them in parts with the `Range` header, if the server
+supports it.
+
 ### Miscellaneous
 
 - **Sleeping**: `svc.Sleep(ctx, dur)` returns early if `ctx` or the microservice's lifetime is canceled,

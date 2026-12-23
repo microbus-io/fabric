@@ -87,6 +87,10 @@ connects to every other destination, and is responsible for enforcing the policy
 
 The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
 Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
+
+A response whose body is larger than MaxResponseSize is refused with a 502. The header Max-Response-Size sets another limit
+for one request, in bytes. It is read from the proxied request, or else from the request to this endpoint, and is not sent
+to the destination.
 */
 func (_c Client) MakeRequest(ctx context.Context, relativeURL string, body any) (res *http.Response, err error) { // MARKER: MakeRequest
 	return _c.svc.Request(
@@ -112,6 +116,10 @@ connects to every other destination, and is responsible for enforcing the policy
 
 The headers that the bus adds to a message are not sent to the destination, nor accepted from it: those that begin with
 Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a 502.
+
+A response whose body is larger than MaxResponseSize is refused with a 502. The header Max-Response-Size sets another limit
+for one request, in bytes. It is read from the proxied request, or else from the request to this endpoint, and is not sent
+to the destination.
 */
 func (_c MulticastClient) MakeRequest(ctx context.Context, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: MakeRequest
 	return _c.svc.Publish(

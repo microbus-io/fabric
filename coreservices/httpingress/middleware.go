@@ -27,6 +27,7 @@ import (
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
+	"github.com/microbus-io/fabric/internal/mem"
 )
 
 // Middleware names
@@ -75,7 +76,7 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 	m.Append(RootPath, middleware.RootPath("/root"))
 	m.Append(RequestEncoding, middleware.RequestEncoding())
 	m.Append(RequestBody, middleware.RequestBody(func() int64 {
-		return int64(svc.RequestMemoryLimit()) * 1024 * 1024 / 2 // Publishing copies the body once more
+		return mem.BodiesLimit(svc.RequestMemoryLimit())
 	}))
 	m.Append(Timeout, middleware.Timeout(func() time.Duration {
 		return svc.TimeBudget()

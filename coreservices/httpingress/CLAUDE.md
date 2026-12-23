@@ -521,7 +521,7 @@ claims refuses it after the body is read and `100 Continue` is sent. That protec
 by claims itself, `requiredClaims` are checked downstream, after the upload whatever the order, and an anonymous client
 can make the ingress read a body up to the limit by sending it to any URL, including one on a hostname that does not
 exist. What protects the memory shared by the requests in flight is `RequestMemoryLimit` and `ReadTimeout`, not
-claims. A middleware that must refuse before the upload goes before `RequestBody`, where the actor is not yet known.
+claims. `mem.BodiesLimit` gives how much of it the bodies may take, and why. A middleware that must refuse before the upload goes before `RequestBody`, where the actor is not yet known.
 Likewise, the internal-port firewall in `serveHTTP` runs after the upload, so a request to a blocked port has its body
 read before its `404`, as one to a hostname that does not exist does.
 
