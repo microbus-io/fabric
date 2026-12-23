@@ -25,7 +25,8 @@ portal takes the HTTP method (3). An error no longer counts hops (4). A tool of 
 foreman's `Continue` and `Fork` take options (8). The weights and the default key of the fairness of
 flows change (9). `frame.Of(ctx).Tenant()` is removed (10). The token services refuse large numbers in claims, and their
 `JWKS` takes the ID of a key (11). The default `BlockedPaths` of the HTTP ingress block other paths (12). `genservice`
-refuses some names of arguments (13). `gencreds` and `gentopology` read the whole application (14).
+refuses some names of arguments (13). The HTTP egress refuses a response over 4 MB unless its request takes more, and both HTTP
+proxies take less memory (14). `gencreds` and `gentopology` read the whole application (15).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -240,7 +241,41 @@ A renamed path argument also changes the function as a tool of an LLM. Search th
 instead. The name that an LLM and an MCP client know the tool by changes too, so an MCP client must list the tools again. If the
 project stores the names of tools, such as in a list of those that a client may call, tell the user to correct them.
 
-### 14. Check the NATS Permissions
+### 14. Raise the Limit of Large Responses (Grep-Guided)
+
+The HTTP egress now refuses a response whose body is larger than 4 MB, decompressed, with a `502`, unless its request sets the header
+`Max-Response-Size` to a higher limit, in bytes. No test that mocks the egress fails for it. Find the requests:
+
+```bash
+grep -rnE --include='*.go' --exclude-dir=vendor --exclude-dir=.claude 'httpegressapi\.New(Multicast)?Client' .
+```
+
+Work out for each whether its response can be that large, such as a file, an image, an export, a report or a list without a limit. Ask
+the user where the code does not tell. Set the header on those that can, with a limit that fits what they expect:
+
+- On a request that is given to `Do`: `req.Header.Set("Max-Response-Size", strconv.Itoa(500<<20)) // 500MB`.
+- With `Get` and `Post`: `httpegressapi.NewClient(svc).WithOptions(pub.Header("Max-Response-Size", strconv.Itoa(500<<20)))`.
+
+A helper that all the requests to one API share, such as the `makeWebRequest` of an imported OpenAPI document, can take the limit of the
+largest. Rather than raise `MaxResponseSize` in `config.yaml`, which is the limit of all requests that do not set one, set the header.
+
+`RequestMemoryLimit` of `http.ingress.core` and `ResponseMemoryLimit` of `http.egress.core` now default to a quarter of the memory of the
+process, where they were 4096 MB, and the bodies held at once may take a quarter of either, where they could take half. Find those that
+the project sets:
+
+```bash
+grep -rnIE --exclude-dir=.git --exclude-dir=vendor --exclude-dir=node_modules --exclude-dir=.claude \
+  '(Request|Response)MemoryLimit' .
+```
+
+Double a value that was chosen for the size of the bodies that it takes, if the process has the memory, and offer to remove one of 4096,
+which was the default. Change the tests that depend on the half. If the project relays large uploads or downloads, tell the user how much
+a process now takes at once by default: a sixteenth of its memory, such as 128 MB of 2 GB, for each of the two.
+
+The egress also ignores a TLS dialer of `http.DefaultTransport`, and logs a warning. Search the project for `DialTLS`, and if it sets one
+there, such as to pin certificates, tell the user that it does not apply to requests through the egress.
+
+### 15. Check the NATS Permissions
 
 `gencreds` and `gentopology` no longer take `--manifests`. Replace it with `--bundle` and the `main.go` of the application, in the
 scripts of the project's deployment too:
@@ -259,7 +294,7 @@ of the project, and resolve its warnings as `.claude/rules/acl.txt` describes:
 go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
 ```
 
-### 15. Tell the User
+### 16. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
