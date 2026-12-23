@@ -138,8 +138,8 @@ destination.
 
 The header is read from the proxied request, or else from the message to the egress, which is the only one that the
 callers of `Get` and `Post` can add to. It is in bytes, as `Content-Length` is, where the config is in megabytes, as the
-other sizes that operators set. One that is not a positive number is a `400`, rather than the default that its caller
-wanted to change.
+other sizes that operators set. One that is not a single positive number, a blank one included, is a `400`, rather than
+the default that its caller wanted to change.
 
 A body is counted as it is read, decoded when the response is compressed, so a few megabytes of gzip that decode to
 gigabytes are refused once they reach the limit. A response that declares a length over the limit is refused before it is

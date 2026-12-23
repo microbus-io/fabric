@@ -11,6 +11,9 @@
   `MemoryMax=` of a systemd service, the limit of a pod on a parent of its container, and a container that shares the
   host's cgroup namespace all put the limit elsewhere. The path comes from `/proc/self/cgroup`, and one that does not
   exist under the mount is walked up until it does.
+- **The cgroup filesystem is assumed at `/sys/fs/cgroup`,** mounted from the root of the hierarchy, of the process's
+  cgroup namespace or of its own cgroup, as container runtimes do. `/proc/self/mountinfo` is not parsed for another
+  layout, where `GOMEMLIMIT` tells the limit.
 - **Values of 2^62 and up are no limit.** cgroup v1 reports none as a number just under 2^63, and v2 writes `max`.
 - **Physical memory caps the answer of the cgroup,** so one that is absent or cannot be read still yields a number.
 - **Nothing outside Linux,** since there is no portable way to read the physical memory without a dependency.

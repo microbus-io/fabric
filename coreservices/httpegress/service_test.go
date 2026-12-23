@@ -2005,7 +2005,7 @@ func TestHttpegress_MaxResponseSize(t *testing.T) { // MARKER: MaxResponseSize
 	const mb = 1 << 20
 	var told atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Max-Response-Size") != "" {
+		if len(r.Header.Values("Max-Response-Size")) > 0 {
 			told.Store(true)
 		}
 		size, _ := strconv.Atoi(r.URL.Query().Get("size"))
@@ -2035,20 +2035,24 @@ func TestHttpegress_MaxResponseSize(t *testing.T) { // MARKER: MaxResponseSize
 	for _, tc := range []struct {
 		name   string
 		size   int
-		header string // On the request
-		option string // On the message to the egress
+		header []string // On the request
+		option string   // On the message to the egress
 		status int
 	}{
-		{"at_config", mb, "", "", http.StatusOK},
-		{"over_config", mb + 1, "", "", http.StatusBadGateway},
-		{"raised", 2 * mb, "2097152", "", http.StatusOK},
-		{"over_raised", 2*mb + 1, "2097152", "", http.StatusBadGateway},
-		{"over_lowered", 1001, "1000", "", http.StatusBadGateway},
-		{"raised_by_option", 2 * mb, "", "2097152", http.StatusOK},
-		{"header_before_option", 1001, "1000", "2097152", http.StatusBadGateway},
-		{"zero", 1, "0", "", http.StatusBadRequest},
-		{"negative", 1, "-1", "", http.StatusBadRequest},
-		{"not_a_number", 1, "2MB", "", http.StatusBadRequest},
+		{"at_config", mb, nil, "", http.StatusOK},
+		{"over_config", mb + 1, nil, "", http.StatusBadGateway},
+		{"raised", 2 * mb, []string{"2097152"}, "", http.StatusOK},
+		{"over_raised", 2*mb + 1, []string{"2097152"}, "", http.StatusBadGateway},
+		{"over_lowered", 1001, []string{"1000"}, "", http.StatusBadGateway},
+		{"raised_by_option", 2 * mb, nil, "2097152", http.StatusOK},
+		{"header_before_option", 1001, []string{"1000"}, "2097152", http.StatusBadGateway},
+		{"zero", 1, []string{"0"}, "", http.StatusBadRequest},
+		{"negative", 1, []string{"-1"}, "", http.StatusBadRequest},
+		{"not_a_number", 1, []string{"2MB"}, "", http.StatusBadRequest},
+		{"blank", 1, []string{""}, "", http.StatusBadRequest},
+		{"blank_before_option", 1, []string{""}, "2097152", http.StatusBadRequest},
+		{"repeated", 1, []string{"1000", "2000"}, "", http.StatusBadRequest},
+		{"blank_and_number", 1, []string{"", "1000"}, "", http.StatusBadRequest},
 	} {
 		for _, framing := range []string{"declared", "chunked", "gzip"} {
 			t.Run(tc.name+"_"+framing, func(t *testing.T) {
@@ -2056,8 +2060,8 @@ func TestHttpegress_MaxResponseSize(t *testing.T) { // MARKER: MaxResponseSize
 
 				req, err := http.NewRequest(http.MethodGet, server.URL+"/"+framing+"?size="+strconv.Itoa(tc.size), nil)
 				assert.NoError(err)
-				if tc.header != "" {
-					req.Header.Set("Max-Response-Size", tc.header)
+				if tc.header != nil {
+					req.Header["Max-Response-Size"] = tc.header
 				}
 				res, err := client.WithOptions(pub.Header("Max-Response-Size", tc.option)).Do(ctx, req)
 				if tc.status == http.StatusOK {

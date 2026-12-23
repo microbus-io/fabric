@@ -19,7 +19,6 @@ package httpegress
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
@@ -122,12 +121,17 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		return errors.New("unsupported URL scheme '%s'", req.URL.Scheme, http.StatusBadRequest)
 	}
 	maxSize := int64(svc.MaxResponseSize()) << 20
-	if h := cmp.Or(req.Header.Get(maxResponseSizeHeader), r.Header.Get(maxResponseSizeHeader)); h != "" {
+	limits := req.Header.Values(maxResponseSizeHeader)
+	if len(limits) == 0 {
+		limits = r.Header.Values(maxResponseSizeHeader)
+	}
+	req.Header.Del(maxResponseSizeHeader)
+	if len(limits) > 0 {
+		h := strings.Join(limits, ", ") // More than one does not parse
 		maxSize, err = strconv.ParseInt(h, 10, 64)
 		if err != nil || maxSize <= 0 {
 			return errors.New("invalid %s header '%s'", maxResponseSizeHeader, h, http.StatusBadRequest)
 		}
-		req.Header.Del(maxResponseSizeHeader)
 	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
 	if _, ok := req.Header["User-Agent"]; !ok {
