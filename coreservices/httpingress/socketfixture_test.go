@@ -91,7 +91,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 				return errors.New("upgrade header '%s' reached the endpoint", name, http.StatusBadRequest)
 			}
 		}
-		labels := httpingressapi.WSLabels{"audience": "fixture"}
+		labels := httpingressapi.SocketLabels{"audience": "fixture"}
 		tab := r.URL.Query().Get("tab")
 		if tab != "" {
 			labels["tab"] = []string{tab}
@@ -273,11 +273,11 @@ func (f *socketFixture) dialClient(clientKey string) (conn *websocket.Conn, host
 	if conn.Subprotocol() != webSocketProtocol {
 		f.t.Fatalf("upgrade headers: %v", res.Header)
 	}
-	found, err := f.findWebSockets(httpingressapi.WSSelector{"clientKey": clientKey})
+	found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": clientKey})
 	if err != nil || len(found) == 0 {
 		f.t.Fatalf("connection with clientKey %s: %+v, %v", clientKey, found, err)
 	}
-	newest := slices.MaxFunc(found, func(a, b httpingressapi.WSConn) int { return a.ConnectedAt.Compare(b.ConnectedAt) })
+	newest := slices.MaxFunc(found, func(a, b httpingressapi.Socket) int { return a.ConnectedAt.Compare(b.ConnectedAt) })
 	return conn, newest.Host, newest.ID, res
 }
 
@@ -367,16 +367,16 @@ func (f *socketFixture) send(ctx context.Context, host, path string, data []byte
 func (f *socketFixture) sendMethod(ctx context.Context, host, method, path string, data []byte) <-chan socketCallResult {
 	ch := make(chan socketCallResult, 1)
 	go func() {
-		res, err := f.api.ForHost(host).WithOptions(pub.Baggage("Fixture", "private")).WSRelay(ctx, method, path, data)
+		res, err := f.api.ForHost(host).WithOptions(pub.Baggage("Fixture", "private")).RelayToSocket(ctx, method, path, data)
 		ch <- socketCallResult{res, err}
 	}()
 	return ch
 }
 
 // findWebSockets finds the connections on every ingress replica whose labels match the selector.
-func (f *socketFixture) findWebSockets(selector httpingressapi.WSSelector) ([]httpingressapi.WSConn, error) {
-	var connections []httpingressapi.WSConn
-	for res := range httpingressapi.NewMulticastClient(f.gateway).WSFind(f.ctx, selector) {
+func (f *socketFixture) findWebSockets(selector httpingressapi.SocketSelector) ([]httpingressapi.Socket, error) {
+	var connections []httpingressapi.Socket
+	for res := range httpingressapi.NewMulticastClient(f.gateway).FindSockets(f.ctx, selector) {
 		listed, err := res.Get()
 		if err != nil {
 			return nil, err
@@ -386,20 +386,20 @@ func (f *socketFixture) findWebSockets(selector httpingressapi.WSSelector) ([]ht
 	return connections, nil
 }
 
-// closeConn closes a connection with WSClose, by its clientKey, which no other connection of the fixture has.
+// closeConn closes a connection with CloseSockets, by its clientKey, which no other connection of the fixture has.
 func (f *socketFixture) closeConn(id string) error {
 	f.t.Helper()
-	return f.api.WSClose(f.ctx, httpingressapi.WSSelector{"clientKey": f.labelsOf(id)["clientKey"]})
+	return f.api.CloseSockets(f.ctx, httpingressapi.SocketSelector{"clientKey": f.labelsOf(id)["clientKey"]})
 }
 
 // isListed reports whether the catalog lists the connection, which it does not once the connection drains or closes.
 func (f *socketFixture) isListed(id string) bool {
 	f.t.Helper()
-	listed, err := f.findWebSockets(httpingressapi.WSSelector{"audience": "fixture"})
+	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return slices.ContainsFunc(listed, func(c httpingressapi.WSConn) bool { return c.ID == id })
+	return slices.ContainsFunc(listed, func(c httpingressapi.Socket) bool { return c.ID == id })
 }
 
 func (f *socketFixture) requireResult(ch <-chan socketCallResult, status int, body string) {

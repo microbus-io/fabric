@@ -197,8 +197,8 @@ func TestTestScaffoldRemote(t *testing.T) {
 	if assert.NoError(err) {
 		_, err = parser.ParseFile(token.NewFileSet(), "", "package svc\n"+string(out), parser.AllErrors)
 		assert.NoError(err)
-		assert.Contains(string(out), `[]httpingressapi.WSConn{{ID: "a", Host: "ext-a.http.ingress.core"}}`)
-		assert.Equal(2, strings.Count(string(out), "ingress.MockWSRelay(func(w http.ResponseWriter, r *http.Request) (err error) {"))
+		assert.Contains(string(out), `[]httpingressapi.Socket{{ID: "a", Host: "ext-a.http.ingress.core"}}`)
+		assert.Equal(2, strings.Count(string(out), "ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {"))
 		assert.Contains(string(out), "err = httpx.ReadInputPayload(r, svcapi.OnMessage.Route, &in)")
 		assert.Contains(string(out), "return httpx.WriteOutputPayload(w, svcapi.OnMessageOut{})")
 		event, _, _ := strings.Cut(string(out), "func TestSvc_Upload(")

@@ -748,7 +748,7 @@ single `service.go` output.
   where a silent zero return would look valid.
 - **A web handler on `:435` returns an error** (`isRemote`). Remote clients of the HTTP ingress serve it, so there is nothing
   to implement, and a zero return would hide a call that went to the microservice rather than through the ingress. The rule
-  holds only for what is scaffolded: the `WSRelay` of the ingress is on `:435` too, and has its handler and its test already.
+  holds only for what is scaffolded: the `RelayToSocket` of the ingress is on `:435` too, and has its handler and its test already.
   A call to remote clients is otherwise an outbound event on `:435`, which has no handler, and `validateAttrs` refuses a
   function there, which would have needed a handler that only fails, and required claims that only its mock would check.
 - **Append-only, keyed by method existence.** `existingServiceMethods` scans every hand-written `.go` file for
@@ -788,7 +788,7 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
   includes them). Imports are computed from the compiling part only (e.g. a workflow scaffold pulls in
   `foreman`/`foremanapi`, everything else stays in the comment).
 - **The test of an outbound event or a web handler on `:435` does not call it.** Its setup adds a mock of the HTTP ingress whose
-  `WSFind` finds a connection on the ingress's host, and its HINT has the mock's `WSRelay` answer as the remote client, and the
+  `FindSockets` finds a connection on the ingress's host, and its HINT has the mock's `RelayToSocket` answer as the remote client, and the
   agent call the function that fires the event, since that is what the microservice does with it. The router of the ingress
   is granted its relay alone, so the client cannot be stood in for at another host, such as by a `NewHook` of the event. The
   scaffold of an event has a tester and no client, since a microservice with events alone has no `Client` to call.

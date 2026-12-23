@@ -56,72 +56,72 @@ func TestHttpingress_Mock(t *testing.T) {
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("w_s_find", func(t *testing.T) { // MARKER: WSFind
+	t.Run("find_sockets", func(t *testing.T) { // MARKER: FindSockets
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.WSFindIn
+			in     httpingressapi.FindSocketsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSFind(func(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) {
+		_local.mock.MockFindSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error) {
 			return
 		})
-		_, err := _local.mock.WSFind(ctx, _sublocal.in.Selector)
+		_, err := _local.mock.FindSockets(ctx, _sublocal.in.Selector)
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("w_s_add_labels", func(t *testing.T) { // MARKER: WSAddLabels
+	t.Run("add_socket_labels", func(t *testing.T) { // MARKER: AddSocketLabels
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.WSAddLabelsIn
+			in     httpingressapi.AddSocketLabelsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSAddLabels(func(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) {
+		_local.mock.MockAddSocketLabels(func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		err := _local.mock.WSAddLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
+		err := _local.mock.AddSocketLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("w_s_remove_labels", func(t *testing.T) { // MARKER: WSRemoveLabels
+	t.Run("remove_socket_labels", func(t *testing.T) { // MARKER: RemoveSocketLabels
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.WSRemoveLabelsIn
+			in     httpingressapi.RemoveSocketLabelsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSRemoveLabels(func(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) {
+		_local.mock.MockRemoveSocketLabels(func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) {
 			return
 		})
-		err := _local.mock.WSRemoveLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
+		err := _local.mock.RemoveSocketLabels(ctx, _sublocal.in.Selector, _sublocal.in.Labels)
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("w_s_close", func(t *testing.T) { // MARKER: WSClose
+	t.Run("close_sockets", func(t *testing.T) { // MARKER: CloseSockets
 		_sublocal := struct {
 			assert *testarossa.Asserter
-			in     httpingressapi.WSCloseIn
+			in     httpingressapi.CloseSocketsIn
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSClose(func(ctx context.Context, selector httpingressapi.WSSelector) (err error) {
+		_local.mock.MockCloseSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (err error) {
 			return
 		})
-		err := _local.mock.WSClose(ctx, _sublocal.in.Selector)
+		err := _local.mock.CloseSockets(ctx, _sublocal.in.Selector)
 		_sublocal.assert.NoError(err)
 	})
 
-	t.Run("w_s_relay", func(t *testing.T) { // MARKER: WSRelay
+	t.Run("relay_to_socket", func(t *testing.T) { // MARKER: RelayToSocket
 		_sublocal := struct {
 			assert *testarossa.Asserter
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockWSRelay(func(w http.ResponseWriter, r *http.Request) (err error) {
+		_local.mock.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 			return nil
 		})
-		err := _local.mock.WSRelay(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
+		err := _local.mock.RelayToSocket(httpx.NewResponseRecorder(), httpx.MustNewRequest("GET", "/", nil))
 		_sublocal.assert.NoError(err)
 	})
 

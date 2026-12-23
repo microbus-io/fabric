@@ -198,47 +198,47 @@ configs:
     default: 1h
 
 functions:
-  WSFind:
-    signature: WSFind(selector WSSelector) (connections []WSConn)
+  FindSockets:
+    signature: FindSockets(selector SocketSelector) (sockets []Socket)
     description: |-
-      WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+      FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
       the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
       replica.
     method: POST
-    route: :444/ws-find
+    route: :444/find-sockets
     loadBalancing: none
-  WSAddLabels:
-    signature: WSAddLabels(selector WSSelector, labels WSLabels)
+  AddSocketLabels:
+    signature: AddSocketLabels(selector SocketSelector, labels SocketLabels)
     description: |-
-      WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+      AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
       clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
     method: POST
-    route: :444/ws-add-labels
+    route: :444/add-socket-labels
     loadBalancing: none
-  WSRemoveLabels:
-    signature: WSRemoveLabels(selector WSSelector, labels WSLabels)
+  RemoveSocketLabels:
+    signature: RemoveSocketLabels(selector SocketSelector, labels SocketLabels)
     description: |-
-      WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+      RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
       labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
     method: POST
-    route: :444/ws-remove-labels
+    route: :444/remove-socket-labels
     loadBalancing: none
-  WSClose:
-    signature: WSClose(selector WSSelector)
+  CloseSockets:
+    signature: CloseSockets(selector SocketSelector)
     description: |-
-      WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+      CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
       reconnect. Call it with the multicast client to wait for every replica.
     method: POST
-    route: :444/ws-close
+    route: :444/close-sockets
     loadBalancing: none
 
 webs:
-  WSRelay:
+  RelayToSocket:
     description: |-
-      WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+      RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
       client's reply.
       Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
-      multicast trigger, given a router of this package, WSMulticast or WSUnicast, which find the connections by their labels.
+      multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
       An error that the client replies with is returned as an error, with its status and no fault code.
       A call that the client does not answer fails with one of these fault codes:

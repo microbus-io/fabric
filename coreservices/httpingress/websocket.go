@@ -55,11 +55,11 @@ const (
 // socketSubscriptions are the relay and the catalog, which take calls from the start of OnStartup until the connections have
 // drained in OnShutdown, since a connection is to be found and reached for as long as it takes calls.
 var socketSubscriptions = []string{
-	httpingressapi.WSRelay.Name,
-	httpingressapi.WSFind.Name,
-	httpingressapi.WSAddLabels.Name,
-	httpingressapi.WSRemoveLabels.Name,
-	httpingressapi.WSClose.Name,
+	httpingressapi.RelayToSocket.Name,
+	httpingressapi.FindSockets.Name,
+	httpingressapi.AddSocketLabels.Name,
+	httpingressapi.RemoveSocketLabels.Name,
+	httpingressapi.CloseSockets.Name,
 }
 
 // Seams for tests
@@ -274,7 +274,7 @@ func (svc *Service) callUpgradeEndpoint(
 	if ctx.Err() != nil {
 		return failed(errors.New("WebSocket upgrade timed out", http.StatusGatewayTimeout))
 	}
-	var assigned httpingressapi.WSLabels
+	var assigned httpingressapi.SocketLabels
 	if len(answer.Labels) > 0 {
 		err = json.Unmarshal(answer.Labels, &assigned)
 		if err != nil {
@@ -321,7 +321,7 @@ func actorSubject(r *http.Request) string {
 		return ""
 	}
 	sub, _ := actor.Sub.(string)
-	if len(httpingressapi.WSLabels{labelSub: sub}.Values(labelSub)) == 0 {
+	if len(httpingressapi.SocketLabels{labelSub: sub}.Values(labelSub)) == 0 {
 		return ""
 	}
 	return sub
@@ -332,13 +332,13 @@ func actorSubject(r *http.Request) string {
 func socketLabelsOf[M ~map[string]any](labels M) map[string][]string {
 	result := make(map[string][]string, len(labels)+2)
 	for name := range labels {
-		result[name] = httpingressapi.WSLabels(labels).Values(name)
+		result[name] = httpingressapi.SocketLabels(labels).Values(name)
 	}
 	return result
 }
 
 // relabelSockets adds labels to, or removes them from, the connections whose labels match the selector.
-func (svc *Service) relabelSockets(selector httpingressapi.WSSelector, labels httpingressapi.WSLabels, add bool) error {
+func (svc *Service) relabelSockets(selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels, add bool) error {
 	for _, name := range []string{labelClientKey, labelSub} {
 		if _, ok := labels[name]; ok {
 			return errors.New("the WebSocket label '%s' is set by the ingress", name, http.StatusBadRequest)

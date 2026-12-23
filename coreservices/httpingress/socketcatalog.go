@@ -159,14 +159,14 @@ func matchesSelector(labels, selector map[string][]string) bool {
 }
 
 // list returns the connections whose labels match the selector, other than those that take no new calls.
-func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSConn, error) {
+func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Socket, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	matched, err := c.matchLocked(selector)
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	result := make([]httpingressapi.WSConn, 0, len(matched))
+	result := make([]httpingressapi.Socket, 0, len(matched))
 	for _, s := range matched {
 		s.mu.Lock()
 		drainDeadline, retired := s.drainDeadline, s.retired
@@ -174,11 +174,11 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.WSC
 		if retired {
 			continue // Takes no new calls
 		}
-		labels := make(httpingressapi.WSLabels, len(s.labels))
+		labels := make(httpingressapi.SocketLabels, len(s.labels))
 		for key, values := range s.labels {
 			labels[key] = slices.Clone(values)
 		}
-		result = append(result, httpingressapi.WSConn{
+		result = append(result, httpingressapi.Socket{
 			ID:            s.id,
 			Host:          s.host,
 			ConnectedAt:   s.connectedAt,

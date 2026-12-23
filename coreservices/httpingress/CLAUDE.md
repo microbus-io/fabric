@@ -741,7 +741,7 @@ proxy.
 the upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
 recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other request,
 to the endpoint the client dialed, adding a fresh random `nonce` argument. That endpoint is a functional endpoint of the
-application, e.g. `Connect(ctx, nonce string, clientKey string) (nonceEcho string, labels httpingressapi.WSLabels, err
+application, e.g. `Connect(ctx, nonce string, clientKey string) (nonceEcho string, labels httpingressapi.SocketLabels, err
 error)`. It accepts by echoing the nonce in `nonceEcho`, assigns the initial labels, and declines with an error, such as
 a `401` from its `requiredClaims`. The edge reads the recorded answer: an answer that echoes the nonce completes the
 handshake, a 1xx becomes a `502`, and anything else reaches the client as it is, so the client's handshake fails on a
@@ -765,7 +765,7 @@ entry once `websocket.Accept` returns. A client acts on a connection as soon as 
 calling a handler that finds the connection by its labels, so an entry added after the `101` could be missing when the
 handler looks. Until the connection is attached, calls to it wait in its queue, since its writer has not started. A
 close through the catalog in that window is carried out as the connection is attached: with its close frame and status
-if `WSClose` asked for one, or at once if a failure did. Until `run` owns the connection, a deferred
+if `CloseSockets` asked for one, or at once if a failure did. Until `run` owns the connection, a deferred
 cleanup removes the entry, closes its `done` channel and closes the accepted connection if the handshake fails or
 panics, so `ServeHTTP`'s recovery of a panic cannot leave a dead connection in the catalog for the drain to wait on.
 
@@ -847,14 +847,14 @@ the call and `sub` from its actor, so a page that passes the key of another user
 connections. The edge reads the key from the query whatever the case of its name, refuses two of them, and passes the key
 that labels the connection to the upgrade endpoint as `clientKey`, so the two agree. Neither label can be assigned by the
 upgrade endpoint, which fails the upgrade with a `502`, nor added or removed through the catalog, which answers a `400`:
-The routers rely on them to tell clients apart. The labels are reserved rather than fields of `WSConn`, so that a selector
+The routers rely on them to tell clients apart. The labels are reserved rather than fields of `Socket`, so that a selector
 can name them like any other. The edge reads `sub` from the actor header that the chain left on the request it ran, which
 every authentication middleware sets through the frame, and leaves it out when it is not a valid value of a label.
 
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
 
-The bus-only relay, `WSRelay` on `:435/{path...}`, and the catalog are manual subscriptions (`socketSubscriptions`),
+The bus-only relay, `RelayToSocket` on `:435/{path...}`, and the catalog are manual subscriptions (`socketSubscriptions`),
 activated in `OnStartup` and deactivated after the drain. `OnStartup` puts the ingress live, the relay and the catalog included, before it opens the listeners: a client acts
 on its connection as soon as it has the `101`, for example by calling a handler that looks for it, so the connection must be
 reachable on the bus by then (`TestHTTPIngress_WebSocketFindableOnceListening`). The connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on
@@ -865,21 +865,23 @@ a router, which looks the connections up on every call, would find none of the r
 their `go-away`, spread over the drain, nor those in their grace, and pushes would be lost at every deploy.
 
 A connection that is draining takes calls for a grace of 4 seconds from when its `go-away` is written
-(`socketGoAwayGrace`), while its client opens another. A grace counted from when the `go-away` was queued could end before
-a writer held up by a slow client sent it, and the connection would then close as soon as the client got it. During the
-grace, the `:444` catalog, `WSFind`, `WSAddLabels`, `WSRemoveLabels` and `WSClose` on `:444/ws-*`, treats it as any other. `WSFind` reports the end of the grace as `WSConn.DrainDeadline`, so that a gateway can pass
-over a connection that is about to stop taking calls. A client that has already opened another connection gets the calls
-of a router on the newer one, and one that has not yet gets them on the old one. After the grace, the connection takes
-no new calls, `WSFind` leaves it out, and the writer closes it with `1001` once no call is pending, which it checks as each
-call completes, so no timer polls it. Without the grace, every push between the `go-away` and the client's next connection
-was lost, and an idle connection closed about 1 ms after its `go-away`. Do not close a connection at the end of its grace
-whatever is pending: the reply of a worker's long task comes back on the connection that sent it, so the call would fail
-with `severed`, and the foreman would run the step again, for every long task at every reconnect. After the grace, a
-caller that still holds the old host gets `websocket_gone`, and looks the client up again, so the connection drains rather
-than takes calls for as long as it lives. The grace is a constant, since no deployment is expected to tune it.
+(`socketGoAwayGrace`), while its client opens another. A grace counted from when the `go-away` was queued could end
+before a writer held up by a slow client sent it, and the connection would then close as soon as the client got it.
+During the grace, the `:444` catalog, `FindSockets`, `AddSocketLabels`, `RemoveSocketLabels` and `CloseSockets` on
+`:444`, treats it as any other. `FindSockets` reports the end of the grace as `Socket.DrainDeadline`, so that a gateway
+can pass over a connection that is about to stop taking calls. A client that has already opened another connection gets
+the calls of a router on the newer one, and one that has not yet gets them on the old one. After the grace, the
+connection takes no new calls, `FindSockets` leaves it out, and the writer closes it with `1001` once no call is
+pending, which it checks as each call completes, so no timer polls it. Without the grace, every push between the
+`go-away` and the client's next connection was lost, and an idle connection closed about 1 ms after its `go-away`. Do
+not close a connection at the end of its grace whatever is pending: the reply of a worker's long task comes back on the
+connection that sent it, so the call would fail with `severed`, and the foreman would run the step again, for every long
+task at every reconnect. After the grace, a caller that still holds the old host gets `websocket_gone`, and looks the
+client up again, so the connection drains rather than takes calls for as long as it lives. The grace is a constant,
+since no deployment is expected to tune it.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
-reports as `WSConn.Host`. The connector routes the request to the ingress replica by its `id-` segment and
+reports as `Socket.Host`. The connector routes the request to the ingress replica by its `id-` segment and
 drops the `ext-` segment, and the relay reads the connection ID from that segment of the `Host`
 (`connector/CLAUDE.md`, "`ext-` segments carry data past routing"). The whole path and query are the client's, so a
 request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
@@ -890,13 +892,13 @@ function: it is declared where it is fired and served elsewhere, and so has no h
 of its own, which a function on `:435` would have had to fake. genservice refuses a function there. The port marks the event as
 one for remote clients, and keeps its traffic apart on dashboards. The path that a client serves is the event's route as
 declared, with nothing rewritten, so an event `OnAreYouBusy` that is to reach `/are-you-busy` declares that route. A request
-to one connection whose host is known goes through the generated `WSRelay`, with `ForHost(host)`.
+to one connection whose host is known goes through the generated `RelayToSocket`, with `ForHost(host)`.
 
 The wrapper fires an event with its generated multicast trigger, given a router of `httpingressapi` rather than `svc`:
-`WSMulticast`, which sends to every matching client, or `WSUnicast`, which sends to one of them at random, such as a step to
+`AllSockets`, which sends to every matching client, or `AnySocket`, which sends to one of them at random, such as a step to
 one of many workers. Returning after the first reply of a multicast is not a unicast: every client got the request, and does
 the work. A router is a `service.Publisher`, which is all that a generated trigger needs, so the call is typed as any other.
-It runs in the process of its caller, finds the connections with `WSFind`, and sends to each at its own host,
+It runs in the process of its caller, finds the connections with `FindSockets`, and sends to each at its own host,
 `ext-<conn>.id-<ingress>.http.ingress.core:435/<path>`, through the relay, so the replies come back per client. An envelope to
 every replica, with the selector, was considered and dropped: it would cost a few messages per replica rather than three per
 client, but its replies would come back per replica, a replica's together once its slowest client answered. Do not move the
@@ -904,17 +906,17 @@ routers into the connector, such as by having `Publish` recognize port `:435`: e
 and its labels, and with the relay on `:888`, where a control endpoint has to be, every microservice could send to every
 user's browser.
 
-- **A router is granted the relay of the ingress alone,** `pub.Grant(WSRelay)`, whose host a grant compares without the
-  `ext-` and `id-` segments, rather than `:435` on any host. A request to a connection whose host is not the ingress's is
-  refused before it is sent. So a test of a wrapper mocks the ingress: its `WSFind` to return a connection on the ingress's
-  host, and its `WSRelay` to answer as the client.
+- **A router is granted the relay of the ingress alone,** `pub.Grant(RelayToSocket)`, whose host a grant compares
+  without the `ext-` and `id-` segments, rather than `:435` on any host. A request to a connection whose host is not the
+  ingress's is refused before it is sent. So a test of a wrapper mocks the ingress: its `FindSockets` to return a
+  connection on the ingress's host, and its `RelayToSocket` to answer as the client.
 - **The path is sent as the options left it.** Going through `pub.URL` or `pub.RelativeURL` again would fill the path arguments
   twice, and resolve a `..` in one of them, so that a room named `..` would reach another endpoint of the client.
-- **`WSUnicast` tries another connection only if the first is gone,** told by `websocket_gone`, or by the `ack_timeout` of a
+- **`AnySocket` tries another connection only if the first is gone,** told by `websocket_gone`, or by the `ack_timeout` of a
   relay that is gone with its replica. After `severed`, the first may have done the work.
-- **`WSMulticast` is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those
-  of all. `WSUnicast` makes do with the connections that the other replicas found. The `Publish` of `WSUnicast` yields its one
-  reply, which is how a generated trigger calls it. The `Request` of `WSMulticast` returns an error rather than one reply of
+- **`AllSockets` is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those
+  of all. `AnySocket` makes do with the connections that the other replicas found. The `Publish` of `AnySocket` yields its one
+  reply, which is how a generated trigger calls it. The `Request` of `AllSockets` returns an error rather than one reply of
   many: it would also return before it had sent to every client, whose sends end with the caller's context.
 - **Only port `:435`.** A request to another port is refused, so that passing a router to the generated client of an endpoint
   that the microservice serves itself, such as on `:443`, does not send that endpoint's arguments to the remote clients.
@@ -925,38 +927,40 @@ user's browser.
   each group, or to the next if that one is gone. It groups only the connections that match the selector, and by `sub` too,
   so that a page that connects with the key of another user's client does not take the place of that client's connection: its
   own `sub` puts it in a group of its own. An anonymous client has no `sub`, and is grouped by its key alone. A connection
-  without a `clientKey`, as a mock of `WSFind` returns, is a client of its own. The newest is by `ConnectedAt`, which the
+  without a `clientKey`, as a mock of `FindSockets` returns, is a client of its own. The newest is by `ConnectedAt`, which the
   replicas' clocks set, so a skew between them can pick the older connection, which still takes calls until its client
   closes it.
 - **A router is made of closures over the `svc` that it is given,** and not a struct with it in a field. `gencreds` follows
   a parameter into a closure, and so grants the caller the lookup and the relay. It does not follow a field, and would grant
   nothing (`cmd/gencreds/testdata/weird` pins it).
 
-The catalog acts by selector, never by connection, since an application knows the labels of its clients rather than their
-connections, which can be gone by the time it acts. Every replica subscribes to the catalog without a queue, and acts on its
-own connections, so a gateway calls it with the multicast client to wait for all of them, and treats a replica that fails to
-answer as an incomplete list rather than as missing connections. The unicast client returns once the first replica answers,
-while the others may still be at work. A selector that names no label is refused, since every connection would match it, and
-`WSClose` with it would close them all. Nothing reports the number of connections changed: a replica that does not answer in
-time is left out of it, and the two connections of a client that reconnects count twice, so it would be a lower bound that
-callers took for an exact count.
+The catalog acts by selector, never by connection, since an application knows the labels of its clients rather than
+their connections, which can be gone by the time it acts. Every replica subscribes to the catalog without a queue, and
+acts on its own connections, so a gateway calls it with the multicast client to wait for all of them, and treats a
+replica that fails to answer as an incomplete list rather than as missing connections. The unicast client returns once
+the first replica answers, while the others may still be at work. A selector that names no label is refused, since every
+connection would match it, and `CloseSockets` with it would close them all. Nothing reports the number of connections
+changed: a replica that does not answer in time is left out of it, and the two connections of a client that reconnects
+count twice, so it would be a lower bound that callers took for an exact count.
 
-The catalog's routes carry no path arguments: the selector goes in the body. Path arguments make a route readable to external
-REST clients, and the catalog is reachable only on the bus, where a functional endpoint's arguments travel in the query or body
-anyway. Each route is its handler's name in kebab-case, under a `ws-` prefix that keeps the WebSocket endpoints together on
-`:444`.
+The catalog's routes carry no path arguments: the selector goes in the body. Path arguments make a route readable to
+external REST clients, and the catalog is reachable only on the bus, where a functional endpoint's arguments travel in
+the query or body anyway. Each route is its handler's name in kebab-case. The WebSocket parts of the API are named after
+the socket, one capital to a word, as `FindSockets` and `SocketSelector`, rather than with a prefix of capitals such as
+`WS`. The configs, which operators read, keep "WebSocket" in full, as does the fault code `websocket_gone`.
 
-`WSLabels` are a connection's labels and `WSSelector` picks connections. They are two types over the same `map[string]any`,
-so that the compiler catches one passed for the other, as in `WSAddLabels(ctx, selector, labels)`. A value is one value of
-any scalar type, or a slice for several, so that the common case of one value needs no list. On a connection, several values
-of a label are all of them, and in a selector any one of them. Both marshal to JSON as a list of strings per label, and read
-back one value as well as a list, so an upgrade endpoint that returns `map[string]string` still works. A value is any text in
-UTF-8, not empty, without control characters: text that is not UTF-8 would not survive JSON, which replaces its bytes, and a
-control character would reach the logs. Values match byte for byte. The ingress does not normalize them, which would change
-values that the application compares, so an application normalizes the text that users type. Their `Validate` method
-is the one place that the rules of names and values live: `dv8` calls it on the input of every catalog endpoint, and
-the routers and the edge call it themselves. Inside the ingress, labels are `map[string][]string`, indexed by name and value,
-and a lookup starts with the smallest bucket of the selector's names.
+`SocketLabels` are a connection's labels and `SocketSelector` picks connections. They are two types over the same
+`map[string]any`, so that the compiler catches one passed for the other, as in `AddSocketLabels(ctx, selector, labels)`.
+A value is one value of any scalar type, or a slice for several, so that the common case of one value needs no list. On
+a connection, several values of a label are all of them, and in a selector any one of them. Both marshal to JSON as a
+list of strings per label, and read back one value as well as a list, so an upgrade endpoint that returns
+`map[string]string` still works. A value is any text in UTF-8, not empty, without control characters: text that is not
+UTF-8 would not survive JSON, which replaces its bytes, and a control character would reach the logs. Values match byte
+for byte. The ingress does not normalize them, which would change values that the application compares, so an
+application normalizes the text that users type. Their `Validate` method is the one place that the rules of names and
+values live: `dv8` calls it on the input of every catalog endpoint, and the routers and the edge call it themselves.
+Inside the ingress, labels are `map[string][]string`, indexed by name and value, and a lookup starts with the smallest
+bucket of the selector's names.
 
 The ingress announces no connects or disconnects. A client is treated like a microservice, which does not
 announce going online or offline either, and the catalog is the source of truth for which connections exist.
@@ -1032,7 +1036,7 @@ means the same: start nothing new on this connection, open another, and let what
 
 A client serves only those two ports, which keeps remote clients simple. A caller reaches the default one through the
 `:435` relay, which passes on the path but never a port, and only the ingress sends to `:888`. A control action that an
-application wants on a connection is an endpoint of the ingress, as `WSClose` is, rather than a request a
+application wants on a connection is an endpoint of the ingress, as `CloseSockets` is, rather than a request a
 gateway relays to the client.
 
 The ingress does not limit the load a connection brings. Nothing caps the connections, the requests in flight on a
@@ -1043,8 +1047,8 @@ pong timeout, and the heartbeat then closes the connection.
 The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 seconds) and the handshake timeout (10
 seconds) are constants rather than configs, because no deployment is expected to tune them.
 
-A close the ingress means, a drain that has finished or a gateway's `WSClose`, sends a close frame with a status:
-`1001` going away for a drain, which asks the client to reconnect, and `1000` normal closure for `WSClose`, which asks
+A close the ingress means, a drain that has finished or a gateway's `CloseSockets`, sends a close frame with a status:
+`1001` going away for a drain, which asks the client to reconnect, and `1000` normal closure for `CloseSockets`, which asks
 it not to. A failure, a missed heartbeat or a drain forced at its deadline closes without one, which the client sees
 as `1006`, a dropped connection. The close runs on a goroutine of its own, because the WebSocket library waits up to
 five seconds for the client's own close frame, and the client sends it only while it reads. The connection's context

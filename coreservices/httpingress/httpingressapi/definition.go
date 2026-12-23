@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 429
+const Version = 430
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -280,10 +280,10 @@ var WebSocketMaxLifetime = define.Config{ // MARKER: WebSocketMaxLifetime
 }
 
 /*
-WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
-multicast trigger, given a router of this package, WSMulticast or WSUnicast, which find the connections by their labels.
+multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
@@ -296,79 +296,79 @@ If the replica of the ingress that holds the connection is gone, the call fails 
 no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
 fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
 */
-var WSRelay = define.Web{ // MARKER: WSRelay
-	Name: "WSRelay",
+var RelayToSocket = define.Web{ // MARKER: RelayToSocket
+	Name: "RelayToSocket",
 	Host: Hostname, Method: "ANY", Route: ":435/{path...}", Manual: true,
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
 the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
 replica.
 */
-var WSFind = define.Function{ // MARKER: WSFind
-	Name: "WSFind",
-	Host: Hostname, Method: "POST", Route: ":444/ws-find", LoadBalancing: define.None, Manual: true,
-	In: WSFindIn{}, Out: WSFindOut{},
+var FindSockets = define.Function{ // MARKER: FindSockets
+	Name: "FindSockets",
+	Host: Hostname, Method: "POST", Route: ":444/find-sockets", LoadBalancing: define.None, Manual: true,
+	In: FindSocketsIn{}, Out: FindSocketsOut{},
 }
 
-type WSFindIn struct { // MARKER: WSFind
-	Selector WSSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
+type FindSocketsIn struct { // MARKER: FindSockets
+	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
 }
 
-type WSFindOut struct { // MARKER: WSFind
-	Connections []WSConn `json:"connections,omitzero" jsonschema_description:"Matching live connections"`
+type FindSocketsOut struct { // MARKER: FindSockets
+	Sockets []Socket `json:"sockets,omitzero" jsonschema_description:"Matching sockets"`
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
 clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
-var WSAddLabels = define.Function{ // MARKER: WSAddLabels
-	Name: "WSAddLabels",
-	Host: Hostname, Method: "POST", Route: ":444/ws-add-labels", LoadBalancing: define.None, Manual: true,
-	In: WSAddLabelsIn{}, Out: WSAddLabelsOut{},
+var AddSocketLabels = define.Function{ // MARKER: AddSocketLabels
+	Name: "AddSocketLabels",
+	Host: Hostname, Method: "POST", Route: ":444/add-socket-labels", LoadBalancing: define.None, Manual: true,
+	In: AddSocketLabelsIn{}, Out: AddSocketLabelsOut{},
 }
 
-type WSAddLabelsIn struct { // MARKER: WSAddLabels
-	Selector WSSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
-	Labels   WSLabels   `json:"labels,omitzero" jsonschema_description:"Labels to add"`
+type AddSocketLabelsIn struct { // MARKER: AddSocketLabels
+	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
+	Labels   SocketLabels   `json:"labels,omitzero" jsonschema_description:"Labels to add"`
 }
 
-type WSAddLabelsOut struct { // MARKER: WSAddLabels
+type AddSocketLabelsOut struct { // MARKER: AddSocketLabels
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
 labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
-var WSRemoveLabels = define.Function{ // MARKER: WSRemoveLabels
-	Name: "WSRemoveLabels",
-	Host: Hostname, Method: "POST", Route: ":444/ws-remove-labels", LoadBalancing: define.None, Manual: true,
-	In: WSRemoveLabelsIn{}, Out: WSRemoveLabelsOut{},
+var RemoveSocketLabels = define.Function{ // MARKER: RemoveSocketLabels
+	Name: "RemoveSocketLabels",
+	Host: Hostname, Method: "POST", Route: ":444/remove-socket-labels", LoadBalancing: define.None, Manual: true,
+	In: RemoveSocketLabelsIn{}, Out: RemoveSocketLabelsOut{},
 }
 
-type WSRemoveLabelsIn struct { // MARKER: WSRemoveLabels
-	Selector WSSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
-	Labels   WSLabels   `json:"labels,omitzero" jsonschema_description:"Labels to remove"`
+type RemoveSocketLabelsIn struct { // MARKER: RemoveSocketLabels
+	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
+	Labels   SocketLabels   `json:"labels,omitzero" jsonschema_description:"Labels to remove"`
 }
 
-type WSRemoveLabelsOut struct { // MARKER: WSRemoveLabels
+type RemoveSocketLabelsOut struct { // MARKER: RemoveSocketLabels
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
 reconnect. Call it with the multicast client to wait for every replica.
 */
-var WSClose = define.Function{ // MARKER: WSClose
-	Name: "WSClose",
-	Host: Hostname, Method: "POST", Route: ":444/ws-close", LoadBalancing: define.None, Manual: true,
-	In: WSCloseIn{}, Out: WSCloseOut{},
+var CloseSockets = define.Function{ // MARKER: CloseSockets
+	Name: "CloseSockets",
+	Host: Hostname, Method: "POST", Route: ":444/close-sockets", LoadBalancing: define.None, Manual: true,
+	In: CloseSocketsIn{}, Out: CloseSocketsOut{},
 }
 
-type WSCloseIn struct { // MARKER: WSClose
-	Selector WSSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
+type CloseSocketsIn struct { // MARKER: CloseSockets
+	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
 }
 
-type WSCloseOut struct { // MARKER: WSClose
+type CloseSocketsOut struct { // MARKER: CloseSockets
 }

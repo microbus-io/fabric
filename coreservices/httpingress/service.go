@@ -1167,10 +1167,10 @@ func (svc *Service) trustedProxyPrefixes() []netip.Prefix {
 }
 
 /*
-WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
-multicast trigger, given a router of this package, WSMulticast or WSUnicast, which find the connections by their labels.
+multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
@@ -1183,45 +1183,45 @@ If the replica of the ingress that holds the connection is gone, the call fails 
 no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
 fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
 */
-func (svc *Service) WSRelay(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: WSRelay
+func (svc *Service) RelayToSocket(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: RelayToSocket
 	return svc.relayWebSocket(w, r)
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
 the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
 replica.
 */
-func (svc *Service) WSFind(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) { // MARKER: WSFind
+func (svc *Service) FindSockets(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error) { // MARKER: FindSockets
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil, nil
 	}
-	connections, err = catalog.list(socketLabelsOf(selector))
-	return connections, errors.Trace(err)
+	sockets, err = catalog.list(socketLabelsOf(selector))
+	return sockets, errors.Trace(err)
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
 clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
-func (svc *Service) WSAddLabels(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) { // MARKER: WSAddLabels
+func (svc *Service) AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: AddSocketLabels
 	return errors.Trace(svc.relabelSockets(selector, labels, true))
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
 labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
-func (svc *Service) WSRemoveLabels(ctx context.Context, selector httpingressapi.WSSelector, labels httpingressapi.WSLabels) (err error) { // MARKER: WSRemoveLabels
+func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: RemoveSocketLabels
 	return errors.Trace(svc.relabelSockets(selector, labels, false))
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
 reconnect. Call it with the multicast client to wait for every replica.
 */
-func (svc *Service) WSClose(ctx context.Context, selector httpingressapi.WSSelector) (err error) { // MARKER: WSClose
+func (svc *Service) CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: CloseSockets
 	catalog := svc.sockets.Load()
 	if catalog == nil {
 		return nil

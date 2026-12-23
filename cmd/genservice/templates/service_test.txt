@@ -8,9 +8,9 @@
 
 {{if .Remote}}	// A mock of the HTTP ingress finds a connection, and its relay stands in for the remote client of the connection
 	ingress := httpingress.NewMock()
-	ingress.MockWSFind(func(ctx context.Context, selector httpingressapi.WSSelector) (connections []httpingressapi.WSConn, err error) {
+	ingress.MockFindSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (connections []httpingressapi.Socket, err error) {
 		// HINT: Verify the labels that the microservice looks for
-		return []httpingressapi.WSConn{{"{{"}}ID: "a", Host: "ext-a.http.ingress.core"{{"}}"}}, nil
+		return []httpingressapi.Socket{{"{{"}}ID: "a", Host: "ext-a.http.ingress.core"{{"}}"}}, nil
 	})
 
 {{end}}{{if and .Remote (eq .Kind "OutboundEvent")}}	// Initialize the tester
@@ -97,7 +97,7 @@
 			)
 {{end}}{{end}}
 
-{{- define "hintRemote"}}{{if eq .Kind "OutboundEvent"}}			ingress.MockWSRelay(func(w http.ResponseWriter, r *http.Request) (err error) {
+{{- define "hintRemote"}}{{if eq .Kind "OutboundEvent"}}			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 				var in {{.APIPkg}}.{{.Marker}}In
 				err = httpx.ReadInputPayload(r, {{.APIPkg}}.{{.Marker}}.Route, &in)
 				// Verify what the remote client gets, and reply as it would
@@ -105,7 +105,7 @@
 			})
 			// Have the microservice fire {{.Marker}}, such as by calling the function or the inbound event that fires it, and verify
 			// what it does with the replies
-{{else}}			ingress.MockWSRelay(func(w http.ResponseWriter, r *http.Request) (err error) {
+{{else}}			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 				// Verify what the remote client gets at r.URL.Path, and reply as it would
 				return nil
 			})

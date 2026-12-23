@@ -82,15 +82,15 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 	for _, name := range names {
 		conn, _, id := f.dial()
 		conns[name] = conn
-		one := httpingressapi.WSSelector{"clientKey": f.labelsOf(id)["clientKey"]}
-		err := f.api.WSAddLabels(f.ctx, one, httpingressapi.WSLabels{"name": name, "team": "red"})
+		one := httpingressapi.SocketSelector{"clientKey": f.labelsOf(id)["clientKey"]}
+		err := f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"name": name, "team": "red"})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	// multicast and unicast return the routers of a selector that is valid
-	router := func(t *testing.T, newRouter func(service.Publisher, httpingressapi.WSSelector) (service.Publisher, error),
-		selector httpingressapi.WSSelector) service.Publisher {
+	router := func(t *testing.T, newRouter func(service.Publisher, httpingressapi.SocketSelector) (service.Publisher, error),
+		selector httpingressapi.SocketSelector) service.Publisher {
 		t.Helper()
 		ws, err := newRouter(f.gateway, selector)
 		if err != nil {
@@ -98,11 +98,11 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 		}
 		return ws
 	}
-	multicast := func(t *testing.T, selector httpingressapi.WSSelector) service.Publisher {
-		return router(t, httpingressapi.WSMulticast, selector)
+	multicast := func(t *testing.T, selector httpingressapi.SocketSelector) service.Publisher {
+		return router(t, httpingressapi.AllSockets, selector)
 	}
-	unicast := func(t *testing.T, selector httpingressapi.WSSelector) service.Publisher {
-		return router(t, httpingressapi.WSUnicast, selector)
+	unicast := func(t *testing.T, selector httpingressapi.SocketSelector) service.Publisher {
+		return router(t, httpingressapi.AnySocket, selector)
 	}
 	// reply reads the request that a client got, checks it, and replies to it
 	reply := func(t *testing.T, name string) {
@@ -118,13 +118,13 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 	t.Run("multicast", func(t *testing.T) {
 		assert := testarossa.For(t)
 		for _, tc := range []struct {
-			selector httpingressapi.WSSelector
+			selector httpingressapi.SocketSelector
 			expected []string
 		}{
-			{httpingressapi.WSSelector{"team": "red"}, []string{"one", "three", "two"}},
-			{httpingressapi.WSSelector{"name": []string{"one", "two"}}, []string{"one", "two"}},
-			{httpingressapi.WSSelector{"name": []string{"one", "two"}, "team": "red"}, []string{"one", "two"}},
-			{httpingressapi.WSSelector{"name": "one", "team": "blue"}, []string{}},
+			{httpingressapi.SocketSelector{"team": "red"}, []string{"one", "three", "two"}},
+			{httpingressapi.SocketSelector{"name": []string{"one", "two"}}, []string{"one", "two"}},
+			{httpingressapi.SocketSelector{"name": []string{"one", "two"}, "team": "red"}, []string{"one", "two"}},
+			{httpingressapi.SocketSelector{"name": "one", "team": "blue"}, []string{}},
 		} {
 			// The requests are sent before the replies are iterated
 			responses := multicast(t, tc.selector).Publish(f.ctx, onMessage("hi")...)
@@ -142,7 +142,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 
 	t.Run("error_and_silence", func(t *testing.T) {
 		assert := testarossa.For(t)
-		ws := multicast(t, httpingressapi.WSSelector{"team": "red"})
+		ws := multicast(t, httpingressapi.SocketSelector{"team": "red"})
 		responses := ws.Publish(f.ctx, onMessage("hi", pub.Timeout(time.Second))...)
 		reply(t, "one")
 		m := f.read(conns["two"])
@@ -163,7 +163,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 
 	t.Run("path_arguments_are_filled_once", func(t *testing.T) {
 		assert := testarossa.For(t)
-		ws := multicast(t, httpingressapi.WSSelector{"name": "one"})
+		ws := multicast(t, httpingressapi.SocketSelector{"name": "one"})
 		for room, path := range map[string]string{
 			"a/b":     "/rooms/a%2Fb/enter?x=1",
 			"..":      "/rooms/../enter?x=1", // Would be another endpoint of the client if it were resolved
@@ -188,7 +188,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 		ctx, cancel := context.WithTimeout(f.ctx, time.Second)
 		defer cancel()
 		for _, ws := range []service.Publisher{
-			multicast(t, httpingressapi.WSSelector{"name": "one"}), unicast(t, httpingressapi.WSSelector{"name": "one"}),
+			multicast(t, httpingressapi.SocketSelector{"name": "one"}), unicast(t, httpingressapi.SocketSelector{"name": "one"}),
 		} {
 			for _, u := range []string{"https://any.host/x", "https://any.host:443/x", "https://any.host:444/x"} {
 				for r := range ws.Publish(ctx, pub.POST(u)) {
@@ -199,7 +199,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 				}
 			}
 		}
-		_, err := unicast(t, httpingressapi.WSSelector{"name": "one"}).Request(ctx, pub.POST("https://any.host:443/x"))
+		_, err := unicast(t, httpingressapi.SocketSelector{"name": "one"}).Request(ctx, pub.POST("https://any.host:443/x"))
 		if assert.Error(err) {
 			assert.Contains(err.Error(), "port 435")
 		}
@@ -210,7 +210,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 		key := strings.ToLower(utils.RandomIdentifier(16))
 		older, olderHost, _, _ := f.dialClient(key)
 		newer, _, _, _ := f.dialClient(key)
-		ws := multicast(t, httpingressapi.WSSelector{"clientKey": key})
+		ws := multicast(t, httpingressapi.SocketSelector{"clientKey": key})
 		responses := ws.Publish(f.ctx, onMessage("hi")...)
 		m := f.read(newer)
 		f.write(newer, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("newer"))
@@ -250,7 +250,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 				}
 			}()
 		}
-		ws := unicast(t, httpingressapi.WSSelector{"name": []string{"one", "two"}})
+		ws := unicast(t, httpingressapi.SocketSelector{"name": []string{"one", "two"}})
 		for range 40 {
 			res, err := ws.Request(f.ctx, onMessage("hi")...)
 			assert.NoError(err)
@@ -270,7 +270,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 	t.Parallel()
 
-	var connections []httpingressapi.WSConn
+	var connections []httpingressapi.Socket
 	var severed atomic.Int32
 	// hostOf returns the host of a connection whose client is named by its extension segment. The one named nobody is held by
 	// a replica that is gone.
@@ -284,7 +284,7 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 	clientsAt := func(names ...string) {
 		connections = nil
 		for _, name := range names {
-			connections = append(connections, httpingressapi.WSConn{Host: hostOf(name)})
+			connections = append(connections, httpingressapi.Socket{Host: hostOf(name)})
 		}
 	}
 	// relay answers as the client that the extension segment of the host names
@@ -301,28 +301,28 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 		return nil
 	}
 	ingress := NewMock()
-	ingress.MockWSFind(func(ctx context.Context, selector httpingressapi.WSSelector) ([]httpingressapi.WSConn, error) {
+	ingress.MockFindSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) ([]httpingressapi.Socket, error) {
 		return slices.Clone(connections), nil
 	})
-	ingress.MockWSRelay(relay)
+	ingress.MockRelayToSocket(relay)
 	failing := NewMock() // Another replica of the ingress
 	isFailing := false
-	failing.MockWSFind(func(ctx context.Context, selector httpingressapi.WSSelector) ([]httpingressapi.WSConn, error) {
+	failing.MockFindSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) ([]httpingressapi.Socket, error) {
 		if isFailing {
 			return nil, errors.New("cannot look", http.StatusInternalServerError)
 		}
 		return nil, nil
 	})
-	failing.MockWSRelay(relay)
+	failing.MockRelayToSocket(relay)
 	tester := connector.New("tester.client")
 	app := application.New()
 	app.Add(ingress, failing, tester)
 	app.RunInTest(t)
-	multi, err := httpingressapi.WSMulticast(tester, httpingressapi.WSSelector{"room": "lobby"})
+	multi, err := httpingressapi.AllSockets(tester, httpingressapi.SocketSelector{"room": "lobby"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	uni, err := httpingressapi.WSUnicast(tester, httpingressapi.WSSelector{"room": "lobby"})
+	uni, err := httpingressapi.AnySocket(tester, httpingressapi.SocketSelector{"room": "lobby"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 	t.Run("only_the_relay_of_the_ingress", func(t *testing.T) {
 		assert := testarossa.For(t)
 		// The routers are granted the relay of the ingress alone, whatever host a lookup returns
-		connections = []httpingressapi.WSConn{{Host: "ext-a.remote.client"}}
+		connections = []httpingressapi.Socket{{Host: "ext-a.remote.client"}}
 		_, err := uni.Request(t.Context(), onMessage("hi")...)
 		if assert.Error(err) {
 			assert.Contains(err.Error(), "is not granted")
@@ -385,30 +385,30 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 	t.Run("one_request_per_client", func(t *testing.T) {
 		assert := testarossa.For(t)
 		start := time.Now()
-		conn := func(host string, age time.Duration, labels httpingressapi.WSLabels) httpingressapi.WSConn {
-			return httpingressapi.WSConn{Host: hostOf(host), ConnectedAt: start.Add(-age), Labels: labels}
+		conn := func(host string, age time.Duration, labels httpingressapi.SocketLabels) httpingressapi.Socket {
+			return httpingressapi.Socket{Host: hostOf(host), ConnectedAt: start.Add(-age), Labels: labels}
 		}
-		alice := httpingressapi.WSLabels{"clientKey": "k", "sub": "alice"}
+		alice := httpingressapi.SocketLabels{"clientKey": "k", "sub": "alice"}
 		for _, tc := range []struct {
 			name     string
-			conns    []httpingressapi.WSConn
+			conns    []httpingressapi.Socket
 			expected []string
 		}{
-			{"newer_of_a_client", []httpingressapi.WSConn{
+			{"newer_of_a_client", []httpingressapi.Socket{
 				conn("older", 2*time.Second, alice), conn("newer", time.Second, alice),
 			}, []string{"newer"}},
-			{"older_when_newer_is_gone", []httpingressapi.WSConn{
+			{"older_when_newer_is_gone", []httpingressapi.Socket{
 				conn("older", 2*time.Second, alice), conn("gone", time.Second, alice),
 			}, []string{"older"}},
-			{"same_key_of_another_user", []httpingressapi.WSConn{
+			{"same_key_of_another_user", []httpingressapi.Socket{
 				conn("older", 2*time.Second, alice),
-				conn("newer", time.Second, httpingressapi.WSLabels{"clientKey": "k", "sub": "mallory"}),
+				conn("newer", time.Second, httpingressapi.SocketLabels{"clientKey": "k", "sub": "mallory"}),
 			}, []string{"newer", "older"}},
-			{"same_key_without_a_user", []httpingressapi.WSConn{
-				conn("older", 2*time.Second, httpingressapi.WSLabels{"clientKey": "k"}),
-				conn("newer", time.Second, httpingressapi.WSLabels{"clientKey": "k"}),
+			{"same_key_without_a_user", []httpingressapi.Socket{
+				conn("older", 2*time.Second, httpingressapi.SocketLabels{"clientKey": "k"}),
+				conn("newer", time.Second, httpingressapi.SocketLabels{"clientKey": "k"}),
 			}, []string{"newer"}},
-			{"no_key", []httpingressapi.WSConn{
+			{"no_key", []httpingressapi.Socket{
 				conn("older", 2*time.Second, nil), conn("newer", time.Second, nil),
 			}, []string{"newer", "older"}},
 		} {
@@ -422,7 +422,7 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 
 	t.Run("invalid_selectors", func(t *testing.T) {
 		assert := testarossa.For(t)
-		for _, selector := range []httpingressapi.WSSelector{
+		for _, selector := range []httpingressapi.SocketSelector{
 			nil,
 			{},
 			{"room": nil},
@@ -435,8 +435,8 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 			{"room": struct{}{}},
 			{"bad name": "lobby"},
 		} {
-			for _, newRouter := range []func(service.Publisher, httpingressapi.WSSelector) (service.Publisher, error){
-				httpingressapi.WSMulticast, httpingressapi.WSUnicast,
+			for _, newRouter := range []func(service.Publisher, httpingressapi.SocketSelector) (service.Publisher, error){
+				httpingressapi.AllSockets, httpingressapi.AnySocket,
 			} {
 				ws, err := newRouter(tester, selector)
 				assert.Error(err, selector)
@@ -444,7 +444,7 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 			}
 		}
 		// Values of other types are written as text, and a slice holds several
-		for _, selector := range []httpingressapi.WSSelector{
+		for _, selector := range []httpingressapi.SocketSelector{
 			{"room": "caf\u00e9"},
 			{"room": "\u623f\u95f4"},
 			{"room": " lobby "},
@@ -452,7 +452,7 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 			{"room": []int{7, 8}},
 			{"room": []any{"lobby", 7, true}},
 		} {
-			_, err := httpingressapi.WSMulticast(tester, selector)
+			_, err := httpingressapi.AllSockets(tester, selector)
 			assert.NoError(err, selector)
 		}
 	})

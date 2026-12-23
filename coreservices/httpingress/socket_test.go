@@ -136,7 +136,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		large := strings.Repeat("x", 30<<10) // Close to the limit, of which the rest is for the other headers
 		done := make(chan *http.Response, 1)
 		go func() {
-			res, err := f.api.ForHost(host).WithOptions(pub.Header("X-Large", large)).WSRelay(f.ctx, "POST", "/headers", nil)
+			res, err := f.api.ForHost(host).WithOptions(pub.Header("X-Large", large)).RelayToSocket(f.ctx, "POST", "/headers", nil)
 			if err != nil {
 				t.Error(err)
 			}
@@ -214,7 +214,7 @@ func TestHTTPIngress_WebSocketOversizedHeaders(t *testing.T) {
 
 	// A call whose headers do not fit fails alone
 	big := pub.Header("X-Big", strings.Repeat("x", socketHeaderLimit))
-	_, err := f.api.ForHost(host).WithOptions(big).WSRelay(f.ctx, "POST", "/big", nil)
+	_, err := f.api.ForHost(host).WithOptions(big).RelayToSocket(f.ctx, "POST", "/big", nil)
 	if errors.StatusCode(err) != http.StatusRequestHeaderFieldsTooLarge {
 		t.Fatalf("oversized call: %v", err)
 	}
@@ -411,7 +411,7 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 	})
 	call := make(chan socketCallResult, 1)
 	go func() {
-		res, err := f.api.ForHost(host).WithOptions(headers).WSRelay(f.ctx, "GET", "/headers", nil)
+		res, err := f.api.ForHost(host).WithOptions(headers).RelayToSocket(f.ctx, "GET", "/headers", nil)
 		call <- socketCallResult{res, err}
 	}()
 	m := f.read(conn)
@@ -423,7 +423,7 @@ func TestHTTPIngress_WebSocketCallerHeaders(t *testing.T) {
 
 	// A host in capitals reaches the same connection
 	go func() {
-		res, err := f.api.ForHost(strings.ToUpper(host)).WSRelay(f.ctx, "GET", "/capitals", nil)
+		res, err := f.api.ForHost(strings.ToUpper(host)).RelayToSocket(f.ctx, "GET", "/capitals", nil)
 		call <- socketCallResult{res, err}
 	}()
 	m = f.read(conn)

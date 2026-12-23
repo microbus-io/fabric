@@ -30,12 +30,12 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 	f := newSocketFixture(t, true)
 	conn, host, id := f.dial()
 	other, _, otherID := f.dial()
-	selector := httpingressapi.WSSelector{"audience": "fixture"}
-	one := httpingressapi.WSSelector{"audience": "fixture", "clientKey": f.labelsOf(id)["clientKey"]}
+	selector := httpingressapi.SocketSelector{"audience": "fixture"}
+	one := httpingressapi.SocketSelector{"audience": "fixture", "clientKey": f.labelsOf(id)["clientKey"]}
 	switch operation {
 	case "list":
 		seen := 0
-		for result := range httpingressapi.NewMulticastClient(f.gateway).WSFind(f.ctx, one) {
+		for result := range httpingressapi.NewMulticastClient(f.gateway).FindSockets(f.ctx, one) {
 			list, err := result.Get()
 			if err != nil {
 				t.Fatal(err)
@@ -55,14 +55,14 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			t.Fatalf("got %d catalog responses", seen)
 		}
 		// A selector that names no label would match every connection
-		for result := range httpingressapi.NewMulticastClient(f.gateway).WSFind(f.ctx, httpingressapi.WSSelector{}) {
+		for result := range httpingressapi.NewMulticastClient(f.gateway).FindSockets(f.ctx, httpingressapi.SocketSelector{}) {
 			_, err := result.Get()
 			if errors.StatusCode(err) != http.StatusBadRequest {
 				t.Fatalf("empty selector: %v", err)
 			}
 		}
 	case "add":
-		err := f.api.WSAddLabels(f.ctx, one, httpingressapi.WSLabels{"room": []string{"lobby", "annex"}})
+		err := f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,17 +71,17 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 		}
 		// The labels that the ingress sets cannot be added
 		for _, name := range []string{"clientKey", "sub"} {
-			err = f.api.WSAddLabels(f.ctx, one, httpingressapi.WSLabels{name: "other"})
+			err = f.api.AddSocketLabels(f.ctx, one, httpingressapi.SocketLabels{name: "other"})
 			if errors.StatusCode(err) != http.StatusBadRequest {
 				t.Fatalf("adding %s: %v", name, err)
 			}
 		}
 	case "remove":
-		err := f.api.WSAddLabels(f.ctx, selector, httpingressapi.WSLabels{"room": []string{"lobby", "annex"}})
+		err := f.api.AddSocketLabels(f.ctx, selector, httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = f.api.WSRemoveLabels(f.ctx, one, httpingressapi.WSLabels{"room": "lobby", "audience": "fixture"})
+		err = f.api.RemoveSocketLabels(f.ctx, one, httpingressapi.SocketLabels{"room": "lobby", "audience": "fixture"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,13 +93,13 @@ func testWebSocketCatalog(t *testing.T, operation string) {
 			t.Fatalf("labels of the other connection: %v", f.labelsOf(otherID))
 		}
 		for _, name := range []string{"clientKey", "sub"} {
-			err = f.api.WSRemoveLabels(f.ctx, one, httpingressapi.WSLabels{name: "other"})
+			err = f.api.RemoveSocketLabels(f.ctx, one, httpingressapi.SocketLabels{name: "other"})
 			if errors.StatusCode(err) != http.StatusBadRequest {
 				t.Fatalf("removing %s: %v", name, err)
 			}
 		}
 	case "close":
-		err := f.api.WSClose(f.ctx, one)
+		err := f.api.CloseSockets(f.ctx, one)
 		if err != nil {
 			t.Fatal(err)
 		}

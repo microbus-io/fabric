@@ -29,37 +29,37 @@ import (
 )
 
 /*
-WSLabels are the labels of a WebSocket connection, by which a [WSSelector] finds it. A label has a name and one or more
+SocketLabels are the labels of a WebSocket connection, by which a [SocketSelector] finds it. A label has a name and one or more
 values. A value is a string, a number or a bool, or a slice of them for several values.
 
-	httpingressapi.WSLabels{"room": room, "user": userID}
-	httpingressapi.WSLabels{"room": []string{"lobby", "annex"}} // In both rooms
+	httpingressapi.SocketLabels{"room": room, "user": userID}
+	httpingressapi.SocketLabels{"room": []string{"lobby", "annex"}} // In both rooms
 
 A name is made of letters, digits, hyphens, underscores and periods. A value is text in UTF-8, not empty, without control
 characters. Values match byte for byte, so normalize text that users type, which can write an accented letter in more than
-one way. The ingress sets the labels clientKey and sub itself, so the upgrade endpoint and [WSAddLabels] cannot.
+one way. The ingress sets the labels clientKey and sub itself, so the upgrade endpoint and [AddSocketLabels] cannot.
 */
-type WSLabels map[string]any
+type SocketLabels map[string]any
 
 // Values returns the values of a label as text, or nil if there is no such label or its value is not valid.
-func (l WSLabels) Values(name string) []string {
+func (l SocketLabels) Values(name string) []string {
 	values, _ := labelValues(l[name])
 	return values
 }
 
 // Validate checks the names and the values of the labels.
-func (l WSLabels) Validate() error {
+func (l SocketLabels) Validate() error {
 	_, err := normalizeLabels(l)
 	return errors.Trace(err)
 }
 
 // MarshalJSON writes each label as a list of its values.
-func (l WSLabels) MarshalJSON() ([]byte, error) {
+func (l SocketLabels) MarshalJSON() ([]byte, error) {
 	return marshalLabels(l)
 }
 
 // UnmarshalJSON reads each label as a list of its values, or as one value.
-func (l *WSLabels) UnmarshalJSON(data []byte) error {
+func (l *SocketLabels) UnmarshalJSON(data []byte) error {
 	labels, err := unmarshalLabels(data)
 	if err != nil {
 		return errors.Trace(err)
@@ -69,28 +69,28 @@ func (l *WSLabels) UnmarshalJSON(data []byte) error {
 }
 
 /*
-WSSelector selects WebSocket connections by their labels. A connection matches if it has every name of the selector, with
+SocketSelector selects WebSocket connections by their labels. A connection matches if it has every name of the selector, with
 one of the values that are given for it.
 
-	httpingressapi.WSSelector{"room": "lobby", "role": "admin"}   // In the lobby, and an admin
-	httpingressapi.WSSelector{"room": []string{"lobby", "annex"}} // In the lobby, or in the annex
-	httpingressapi.WSSelector{"sub": userID, "clientKey": key}    // One client of the user
+	httpingressapi.SocketSelector{"room": "lobby", "role": "admin"}   // In the lobby, and an admin
+	httpingressapi.SocketSelector{"room": []string{"lobby", "annex"}} // In the lobby, or in the annex
+	httpingressapi.SocketSelector{"sub": userID, "clientKey": key}    // One client of the user
 
 Besides the labels of the upgrade endpoint, a connection has clientKey, which its client gives at the upgrade, and sub,
 the subject of the actor that upgraded it, if any. A request that a page sends about its own connection carries the
 clientKey, and selecting by sub too keeps a page that sends the clientKey of another user from reaching that user.
 */
-type WSSelector map[string]any
+type SocketSelector map[string]any
 
 // Values returns the values that the selector accepts for a label as text, or nil if it names no such label or its value
 // is not valid.
-func (s WSSelector) Values(name string) []string {
+func (s SocketSelector) Values(name string) []string {
 	values, _ := labelValues(s[name])
 	return values
 }
 
 // Validate checks the names and the values of the selector, which must name at least one label.
-func (s WSSelector) Validate() error {
+func (s SocketSelector) Validate() error {
 	if len(s) == 0 {
 		return errors.New("a WebSocket selector must name at least one label")
 	}
@@ -99,17 +99,17 @@ func (s WSSelector) Validate() error {
 }
 
 // MarshalJSON writes each label as a list of its values.
-func (s WSSelector) MarshalJSON() ([]byte, error) {
+func (s SocketSelector) MarshalJSON() ([]byte, error) {
 	return marshalLabels(s)
 }
 
 // UnmarshalJSON reads each label as a list of its values, or as one value.
-func (s *WSSelector) UnmarshalJSON(data []byte) error {
+func (s *SocketSelector) UnmarshalJSON(data []byte) error {
 	labels, err := unmarshalLabels(data)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	*s = WSSelector(labels)
+	*s = SocketSelector(labels)
 	return nil
 }
 
@@ -123,7 +123,7 @@ func marshalLabels(labels map[string]any) ([]byte, error) {
 }
 
 // unmarshalLabels reads each label as a list of its values, or as one value, and keeps the values as a list of strings.
-func unmarshalLabels(data []byte) (WSLabels, error) {
+func unmarshalLabels(data []byte) (SocketLabels, error) {
 	var raw map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber() // Read a number as it is written, rather than as a float
@@ -138,7 +138,7 @@ func unmarshalLabels(data []byte) (WSLabels, error) {
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
-	labels := make(WSLabels, len(normalized))
+	labels := make(SocketLabels, len(normalized))
 	for name, values := range normalized {
 		labels[name] = values
 	}

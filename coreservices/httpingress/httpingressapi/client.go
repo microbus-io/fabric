@@ -156,40 +156,40 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
 the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
 replica.
 */
-func (_c Client) WSFind(ctx context.Context, selector WSSelector) (connections []WSConn, err error) { // MARKER: WSFind
-	_in := WSFindIn{Selector: selector}
-	_out := WSFindOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSFind.Method, WSFind.Route, &_in, &_out)
-	return _out.Connections, err // No trace
+func (_c Client) FindSockets(ctx context.Context, selector SocketSelector) (sockets []Socket, err error) { // MARKER: FindSockets
+	_in := FindSocketsIn{Selector: selector}
+	_out := FindSocketsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, FindSockets.Method, FindSockets.Route, &_in, &_out)
+	return _out.Sockets, err // No trace
 }
 
-// WSFindResponse packs the response of WSFind.
-type WSFindResponse multicastResponse // MARKER: WSFind
+// FindSocketsResponse packs the response of FindSockets.
+type FindSocketsResponse multicastResponse // MARKER: FindSockets
 
-// Get unpacks the return arguments of WSFind.
-func (_res *WSFindResponse) Get() (connections []WSConn, err error) { // MARKER: WSFind
-	_d := _res.data.(*WSFindOut)
-	return _d.Connections, _res.err
+// Get unpacks the return arguments of FindSockets.
+func (_res *FindSocketsResponse) Get() (sockets []Socket, err error) { // MARKER: FindSockets
+	_d := _res.data.(*FindSocketsOut)
+	return _d.Sockets, _res.err
 }
 
 /*
-WSFind finds the connections of this replica whose labels match the selector. A connection that is draining is found for
+FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
 the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
 replica.
 */
-func (_c MulticastClient) WSFind(ctx context.Context, selector WSSelector) iter.Seq[*WSFindResponse] { // MARKER: WSFind
-	_in := WSFindIn{Selector: selector}
-	_out := WSFindOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSFind.Method, WSFind.Route, &_in, &_out)
-	return func(yield func(*WSFindResponse) bool) {
+func (_c MulticastClient) FindSockets(ctx context.Context, selector SocketSelector) iter.Seq[*FindSocketsResponse] { // MARKER: FindSockets
+	_in := FindSocketsIn{Selector: selector}
+	_out := FindSocketsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, FindSockets.Method, FindSockets.Route, &_in, &_out)
+	return func(yield func(*FindSocketsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*WSFindResponse)(_r)) {
+			if !yield((*FindSocketsResponse)(_r)) {
 				return
 			}
 		}
@@ -197,37 +197,37 @@ func (_c MulticastClient) WSFind(ctx context.Context, selector WSSelector) iter.
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
 clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
-func (_c Client) WSAddLabels(ctx context.Context, selector WSSelector, labels WSLabels) (err error) { // MARKER: WSAddLabels
-	_in := WSAddLabelsIn{Selector: selector, Labels: labels}
-	_out := WSAddLabelsOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSAddLabels.Method, WSAddLabels.Route, &_in, &_out)
+func (_c Client) AddSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: AddSocketLabels
+	_in := AddSocketLabelsIn{Selector: selector, Labels: labels}
+	_out := AddSocketLabelsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, AddSocketLabels.Method, AddSocketLabels.Route, &_in, &_out)
 	return err // No trace
 }
 
-// WSAddLabelsResponse packs the response of WSAddLabels.
-type WSAddLabelsResponse multicastResponse // MARKER: WSAddLabels
+// AddSocketLabelsResponse packs the response of AddSocketLabels.
+type AddSocketLabelsResponse multicastResponse // MARKER: AddSocketLabels
 
-// Get unpacks the return arguments of WSAddLabels.
-func (_res *WSAddLabelsResponse) Get() (err error) { // MARKER: WSAddLabels
+// Get unpacks the return arguments of AddSocketLabels.
+func (_res *AddSocketLabelsResponse) Get() (err error) { // MARKER: AddSocketLabels
 	return _res.err
 }
 
 /*
-WSAddLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
+AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
 clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
-func (_c MulticastClient) WSAddLabels(ctx context.Context, selector WSSelector, labels WSLabels) iter.Seq[*WSAddLabelsResponse] { // MARKER: WSAddLabels
-	_in := WSAddLabelsIn{Selector: selector, Labels: labels}
-	_out := WSAddLabelsOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSAddLabels.Method, WSAddLabels.Route, &_in, &_out)
-	return func(yield func(*WSAddLabelsResponse) bool) {
+func (_c MulticastClient) AddSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*AddSocketLabelsResponse] { // MARKER: AddSocketLabels
+	_in := AddSocketLabelsIn{Selector: selector, Labels: labels}
+	_out := AddSocketLabelsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, AddSocketLabels.Method, AddSocketLabels.Route, &_in, &_out)
+	return func(yield func(*AddSocketLabelsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*WSAddLabelsResponse)(_r)) {
+			if !yield((*AddSocketLabelsResponse)(_r)) {
 				return
 			}
 		}
@@ -235,37 +235,37 @@ func (_c MulticastClient) WSAddLabels(ctx context.Context, selector WSSelector, 
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
 labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
-func (_c Client) WSRemoveLabels(ctx context.Context, selector WSSelector, labels WSLabels) (err error) { // MARKER: WSRemoveLabels
-	_in := WSRemoveLabelsIn{Selector: selector, Labels: labels}
-	_out := WSRemoveLabelsOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSRemoveLabels.Method, WSRemoveLabels.Route, &_in, &_out)
+func (_c Client) RemoveSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: RemoveSocketLabels
+	_in := RemoveSocketLabelsIn{Selector: selector, Labels: labels}
+	_out := RemoveSocketLabelsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, RemoveSocketLabels.Method, RemoveSocketLabels.Route, &_in, &_out)
 	return err // No trace
 }
 
-// WSRemoveLabelsResponse packs the response of WSRemoveLabels.
-type WSRemoveLabelsResponse multicastResponse // MARKER: WSRemoveLabels
+// RemoveSocketLabelsResponse packs the response of RemoveSocketLabels.
+type RemoveSocketLabelsResponse multicastResponse // MARKER: RemoveSocketLabels
 
-// Get unpacks the return arguments of WSRemoveLabels.
-func (_res *WSRemoveLabelsResponse) Get() (err error) { // MARKER: WSRemoveLabels
+// Get unpacks the return arguments of RemoveSocketLabels.
+func (_res *RemoveSocketLabelsResponse) Get() (err error) { // MARKER: RemoveSocketLabels
 	return _res.err
 }
 
 /*
-WSRemoveLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
+RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
 labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
-func (_c MulticastClient) WSRemoveLabels(ctx context.Context, selector WSSelector, labels WSLabels) iter.Seq[*WSRemoveLabelsResponse] { // MARKER: WSRemoveLabels
-	_in := WSRemoveLabelsIn{Selector: selector, Labels: labels}
-	_out := WSRemoveLabelsOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSRemoveLabels.Method, WSRemoveLabels.Route, &_in, &_out)
-	return func(yield func(*WSRemoveLabelsResponse) bool) {
+func (_c MulticastClient) RemoveSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*RemoveSocketLabelsResponse] { // MARKER: RemoveSocketLabels
+	_in := RemoveSocketLabelsIn{Selector: selector, Labels: labels}
+	_out := RemoveSocketLabelsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, RemoveSocketLabels.Method, RemoveSocketLabels.Route, &_in, &_out)
+	return func(yield func(*RemoveSocketLabelsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*WSRemoveLabelsResponse)(_r)) {
+			if !yield((*RemoveSocketLabelsResponse)(_r)) {
 				return
 			}
 		}
@@ -273,37 +273,37 @@ func (_c MulticastClient) WSRemoveLabels(ctx context.Context, selector WSSelecto
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
 reconnect. Call it with the multicast client to wait for every replica.
 */
-func (_c Client) WSClose(ctx context.Context, selector WSSelector) (err error) { // MARKER: WSClose
-	_in := WSCloseIn{Selector: selector}
-	_out := WSCloseOut{}
-	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, WSClose.Method, WSClose.Route, &_in, &_out)
+func (_c Client) CloseSockets(ctx context.Context, selector SocketSelector) (err error) { // MARKER: CloseSockets
+	_in := CloseSocketsIn{Selector: selector}
+	_out := CloseSocketsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, CloseSockets.Method, CloseSockets.Route, &_in, &_out)
 	return err // No trace
 }
 
-// WSCloseResponse packs the response of WSClose.
-type WSCloseResponse multicastResponse // MARKER: WSClose
+// CloseSocketsResponse packs the response of CloseSockets.
+type CloseSocketsResponse multicastResponse // MARKER: CloseSockets
 
-// Get unpacks the return arguments of WSClose.
-func (_res *WSCloseResponse) Get() (err error) { // MARKER: WSClose
+// Get unpacks the return arguments of CloseSockets.
+func (_res *CloseSocketsResponse) Get() (err error) { // MARKER: CloseSockets
 	return _res.err
 }
 
 /*
-WSClose closes the connections of every replica whose labels match the selector, and tells their clients not to
+CloseSockets closes the connections of every replica whose labels match the selector, and tells their clients not to
 reconnect. Call it with the multicast client to wait for every replica.
 */
-func (_c MulticastClient) WSClose(ctx context.Context, selector WSSelector) iter.Seq[*WSCloseResponse] { // MARKER: WSClose
-	_in := WSCloseIn{Selector: selector}
-	_out := WSCloseOut{}
-	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, WSClose.Method, WSClose.Route, &_in, &_out)
-	return func(yield func(*WSCloseResponse) bool) {
+func (_c MulticastClient) CloseSockets(ctx context.Context, selector SocketSelector) iter.Seq[*CloseSocketsResponse] { // MARKER: CloseSockets
+	_in := CloseSocketsIn{Selector: selector}
+	_out := CloseSocketsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, CloseSockets.Method, CloseSockets.Route, &_in, &_out)
+	return func(yield func(*CloseSocketsResponse) bool) {
 		for _r := range _queue {
 			_clone := _out
 			_r.data = &_clone
-			if !yield((*WSCloseResponse)(_r)) {
+			if !yield((*CloseSocketsResponse)(_r)) {
 				return
 			}
 		}
@@ -311,10 +311,10 @@ func (_c MulticastClient) WSClose(ctx context.Context, selector WSSelector) iter
 }
 
 /*
-WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
-multicast trigger, given a router of this package, WSMulticast or WSUnicast, which find the connections by their labels.
+multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
@@ -327,9 +327,9 @@ If the replica of the ingress that holds the connection is gone, the call fails 
 no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
 fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
 */
-func (_c Client) WSRelay(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: WSRelay
+func (_c Client) RelayToSocket(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: RelayToSocket
 	if method == "" {
-		method = WSRelay.Method
+		method = RelayToSocket.Method
 	}
 	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
@@ -337,19 +337,19 @@ func (_c Client) WSRelay(ctx context.Context, method string, relativeURL string,
 	return _c.svc.Request(
 		ctx,
 		pub.Method(method),
-		pub.URL(httpx.JoinHostAndPath(_c.host, WSRelay.Route)),
+		pub.URL(httpx.JoinHostAndPath(_c.host, RelayToSocket.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
-		pub.Confine(WSRelay.Method, _c.host, WSRelay.Route),
+		pub.Confine(RelayToSocket.Method, _c.host, RelayToSocket.Route),
 	)
 }
 
 /*
-WSRelay relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
+RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
 client's reply.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
-multicast trigger, given a router of this package, WSMulticast or WSUnicast, which find the connections by their labels.
+multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
 A call that the client does not answer fails with one of these fault codes:
@@ -362,9 +362,9 @@ If the replica of the ingress that holds the connection is gone, the call fails 
 no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
 fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
 */
-func (_c MulticastClient) WSRelay(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: WSRelay
+func (_c MulticastClient) RelayToSocket(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: RelayToSocket
 	if method == "" {
-		method = WSRelay.Method
+		method = RelayToSocket.Method
 	}
 	if strings.ToUpper(method) == "ANY" {
 		method = "POST"
@@ -372,10 +372,10 @@ func (_c MulticastClient) WSRelay(ctx context.Context, method string, relativeUR
 	return _c.svc.Publish(
 		ctx,
 		pub.Method(method),
-		pub.URL(httpx.JoinHostAndPath(_c.host, WSRelay.Route)),
+		pub.URL(httpx.JoinHostAndPath(_c.host, RelayToSocket.Route)),
 		pub.RelativeURL(relativeURL),
 		pub.Body(body),
 		pub.Options(_c.opts...),
-		pub.Confine(WSRelay.Method, _c.host, WSRelay.Route),
+		pub.Confine(RelayToSocket.Method, _c.host, RelayToSocket.Route),
 	)
 }
