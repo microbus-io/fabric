@@ -225,3 +225,15 @@ func TruncateString(s string, maxLen int) string {
 func IsJSONObject(text []byte) bool {
 	return bytes.HasPrefix(bytes.TrimSpace(text), []byte("{")) && json.Valid(text)
 }
+
+// UnescapeBraces returns the URL with the braces of its path arguments, such as {name}, written plainly, after they were
+// escaped by the String method of a url.URL. The query is left as it is.
+func UnescapeBraces(u string) string {
+	path, query, hasQuery := strings.Cut(u, "?")
+	path = strings.ReplaceAll(path, "%7B", "{")
+	path = strings.ReplaceAll(path, "%7D", "}")
+	if hasQuery {
+		path += "?" + query
+	}
+	return path
+}

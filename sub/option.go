@@ -29,10 +29,16 @@ import (
 // Option is used to construct a subscription in Connector.Subscribe
 type Option func(sub *Subscription) error
 
-// Queue names the queue of the subscription.
+// maxQueueLength is the length of the longest queue name.
+const maxQueueLength = 1024
+
+// Queue names the queue of the subscription, in letters, digits and dots, up to 1024 characters.
 // Requests will be load-balanced among all consumers with the same queue name
 func Queue(queue string) Option {
 	return func(sub *Subscription) error {
+		if len(queue) > maxQueueLength {
+			return errors.New("queue name too long at %d characters", len(queue))
+		}
 		match, err := regexp.MatchString(`^[a-zA-Z0-9\.]+$`, queue)
 		if err != nil {
 			return errors.Trace(err)

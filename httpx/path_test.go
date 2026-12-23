@@ -126,17 +126,23 @@ func TestHttpx_FillPathArguments(t *testing.T) {
 	for _, u := range []string{
 		"https://example.com/article/{user}?user=123&x=%zz",
 		"https://example.com/article/{user}?user=123;x=1",
-		"https://example.com/article?x=%zz&j={}",
 	} {
 		_, err := FillPathArguments(u)
 		if assert.Error(err) {
 			assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 		}
 	}
-	// No braces, no parsing
-	resolved, err := FillPathArguments("https://example.com/article?x=%zz")
-	if assert.NoError(err) {
-		assert.Equal("https://example.com/article?x=%zz", resolved)
+	// Without path arguments, the URL is left as it is
+	for _, u := range []string{
+		"https://example.com/article?x=%zz",
+		"https://example.com/article?x=%zz&j={}",
+		"https://example.com/article?z={a,b}&a=1",
+		"https://example.com/article/a{user}/{b/{}?user=1,2&a=1",
+	} {
+		resolved, err := FillPathArguments(u)
+		if assert.NoError(err) {
+			assert.Equal(u, resolved)
+		}
 	}
 }
 

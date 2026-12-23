@@ -54,9 +54,7 @@ func URL(url string) Option {
 			return errors.Trace(err)
 		}
 		u.RawQuery += req.queryArgs
-		req.URL = u.String()
-		req.URL = strings.ReplaceAll(req.URL, "%7B", "{")
-		req.URL = strings.ReplaceAll(req.URL, "%7D", "}")
+		req.URL = utils.UnescapeBraces(u.String())
 		return nil
 	}
 }
@@ -329,9 +327,7 @@ func QueryArg(name string, value any) Option {
 				u.RawQuery += "&"
 			}
 			u.RawQuery += url.QueryEscape(name) + "=" + url.QueryEscape(v)
-			req.URL = u.String()
-			req.URL = strings.ReplaceAll(req.URL, "%7B", "{")
-			req.URL = strings.ReplaceAll(req.URL, "%7D", "}")
+			req.URL = utils.UnescapeBraces(u.String())
 		}
 		return nil
 	}
@@ -357,9 +353,7 @@ func QueryString(encodedQueryArgs string) Option {
 				u.RawQuery += "&"
 			}
 			u.RawQuery += encodedQueryArgs
-			req.URL = u.String()
-			req.URL = strings.ReplaceAll(req.URL, "%7B", "{")
-			req.URL = strings.ReplaceAll(req.URL, "%7D", "}")
+			req.URL = utils.UnescapeBraces(u.String())
 		}
 		return nil
 	}

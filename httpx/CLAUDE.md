@@ -356,13 +356,18 @@ means `:443`.
 ### `FillPathArguments` and `ResolveURL` unescape `{` and `}`
 
 `url.Parse` percent-encodes braces (`{` -> `%7B`, `}` -> `%7D`), which is correct for arbitrary URLs but breaks
-Microbus's parameterized-route format. `ResolveURL` does a post-pass `ReplaceAll` to restore the literal braces.
+Microbus's parameterized-route format. `ResolveURL` restores the literal braces of the path (`utils.UnescapeBraces`), as
+the options of `pub` that set the URL do. Do not restore those of the query: it has no path arguments, and is sent as the
+caller wrote it.
+
 `FillPathArguments` lifts query-string values into matching `{name}` placeholders before publishing - so a client can
 pass path args as either part of the URL or as query args, and the framework normalizes.
 
-`FillPathArguments` parses the query only when the URL holds a brace, and a query it cannot parse, such as one with an
-invalid escape or a `;` separator, is a 400. The URL is the caller's, and at the HTTP ingress it is an external
-client's, where a 5xx forces a trace that every microservice is asked to export.
+`FillPathArguments` parses the query only when the path has a path argument, and returns any other URL as it is. Do not
+encode the query of such a URL again: it can take three times the length, such as of a comma as `%2C`, and with the
+headers outgrow what a message on the bus sets aside for them, and its arguments change order, which breaks a signature
+over the query. A query that it cannot parse, such as one with an invalid escape or a `;` separator, is a 400, since the
+URL is the caller's.
 
 ### `ParseURL` leaves out the scheme's default port
 

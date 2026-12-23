@@ -302,6 +302,16 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		frame.Of(httpReq).SetHeartbeat(heartbeat)
 	}
 
+	size := len(httpReq.Method) + len(req.URL) + len(httpReq.Host) + headerSize(httpReq.Header)
+	if size > maxHeaderSize {
+		err = errors.New(
+			"request headers too large at %d bytes", size,
+			http.StatusRequestHeaderFieldsTooLarge,
+			c.Span(ctx).TraceID(),
+		)
+		return pub.NewSoloResponseQueue(pub.NewErrorResponse(nil, err))
+	}
+
 	// Fragment large requests
 	fragger, err := httpx.NewFragRequest(httpReq, c.maxFragmentSize)
 	if err != nil {

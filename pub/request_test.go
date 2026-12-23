@@ -484,6 +484,36 @@ func TestPub_FillPathArguments(t *testing.T) {
 	assert.Equal("/user/5/details", httpReq.URL.Path)
 }
 
+// TestPub_QueryAsWritten checks that a query is sent as it is written, whichever option sets it, when the URL has no path
+// arguments to fill from it.
+func TestPub_QueryAsWritten(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	query := "z=%7Bx%7D&a=1,2&b={y}"
+	url := "https://my.host/a%7Bb%7D"
+	for name, options := range map[string][]Option{
+		"URL":                {GET(url + "?" + query)},
+		"RelativeURL":        {GET(url), RelativeURL("?" + query)},
+		"QueryString_after":  {GET(url), QueryString(query)},
+		"QueryString_before": {QueryString(query), GET(url)},
+	} {
+		req, err := NewRequest(options...)
+		if assert.NoError(err, name) {
+			assert.Equal("https://my.host/a{b}?"+query, req.URL, name)
+		}
+	}
+	for _, options := range [][]Option{
+		{GET(url), QueryArg("q", "{x}"), QueryArg("a", 1)},
+		{QueryArg("q", "{x}"), QueryArg("a", 1), GET(url)},
+	} {
+		req, err := NewRequest(options...)
+		if assert.NoError(err) {
+			assert.Equal("https://my.host/a{b}?q=%7Bx%7D&a=1", req.URL)
+		}
+	}
+}
+
 func signTestJWT(t *testing.T, claims jwt.MapClaims) string {
 	assert := testarossa.For(t)
 	_, priv, err := ed25519.GenerateKey(rand.Reader)

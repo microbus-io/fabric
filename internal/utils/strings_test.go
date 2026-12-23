@@ -180,3 +180,18 @@ func TestUtils_IsJSONObject(t *testing.T) {
 		assert.False(IsJSONObject([]byte(text)), text)
 	}
 }
+
+func TestUtils_UnescapeBraces(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	for u, expected := range map[string]string{
+		"https://my.host/items/%7Bid%7D":            "https://my.host/items/{id}",
+		"https://my.host/items/%7Bid%7D?id=%7Bx%7D": "https://my.host/items/{id}?id=%7Bx%7D",
+		"https://my.host/items?q={x}&r=%7By%7D?%7B": "https://my.host/items?q={x}&r=%7By%7D?%7B",
+		"https://my.host/%7Bpath...%7D?":            "https://my.host/{path...}?",
+		"https://my.host/items/1":                   "https://my.host/items/1",
+	} {
+		assert.Equal(expected, UnescapeBraces(u))
+	}
+}

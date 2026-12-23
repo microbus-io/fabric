@@ -2361,16 +2361,17 @@ func TestHTTPIngress_EncodedBraces(t *testing.T) {
 		{"/braces.example/files/%7Bp...%7D?p=a/../../secret", http.StatusBadRequest, ""},
 		{"/braces.example/%7Ba%2Fb%7D?a%252Fb=secret", http.StatusBadRequest, ""},
 		{"/braces.example/%7Bp%7D?p=%7Bq%7D&q=secret", http.StatusBadRequest, ""},
-		// Other braces are forwarded as they are, with the arguments of the query sorted
-		{"/braces.example/items/a%7Bid%7D?id=x&a=1", http.StatusOK, "Item /items/a%7Bid%7D?a=1&id=x"},
-		{"/braces.example/items/%7Bid?id=x&a=1", http.StatusOK, "Item /items/%7Bid?a=1&id=x"},
-		{"/braces.example/items/1?id=%7Bx%7D", http.StatusOK, "Item /items/1?id=%7Bx%7D"},
+		// Other braces are forwarded, and the arguments of the query stay in order
+		{"/braces.example/items/a%7Bid%7D?id=x&a=1", http.StatusOK, "Item /items/a%7Bid%7D?id=x&a=1"},
+		{"/braces.example/items/%7Bid?id=x&a=1", http.StatusOK, "Item /items/%7Bid?id=x&a=1"},
+		{"/braces.example/items/1?id=%7Bx%7D&a=1,2", http.StatusOK, "Item /items/1?id=%7Bx%7D&a=1,2"},
 		// A .. stays on the subscription the path names
 		{"/braces.example/files/a/../../secret", http.StatusOK, "Files /files/a/../../secret"},
 		// The host cannot be filled
 		{"/%7Bh%7D/secret?h=braces.example", http.StatusNotFound, ""},
-		// A query that cannot be parsed is the client's error
-		{"/braces.example/secret?q=1;j=%7B%7D", http.StatusBadRequest, ""},
+		// A query that cannot be parsed is left to the microservice, with braces or without
+		{"/braces.example/secret?q=1;j=2", http.StatusOK, "Secret /secret?q=1;j=2"},
+		{"/braces.example/secret?q=1;j={}", http.StatusOK, "Secret /secret?q=1;j={}"},
 	}
 	for _, tc := range testCases {
 		res, err := http.Get("http://127.0.0.1:" + port + tc.path)
@@ -2439,7 +2440,11 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 	for _, path := range []string{"%FF", "caf%C3", "a%00b", "a%0Ab", "a%7Fb", "a%C2%85b"} {
 		assert.Equal(http.StatusBadRequest, sendWithHost("GET", base+path, "app.example"), path)
 	}
-	assert.Equal(http.StatusRequestURITooLong, sendWithHost("GET", base+strings.Repeat("a", 1024), "app.example"))
+	longest := strings.Repeat("a", maxRequestPathLen-len("/malformed.example/any/"))
+	assert.Equal(http.StatusOK, sendWithHost("GET", base+longest, "app.example"))
+	assert.Equal(http.StatusRequestURITooLong, sendWithHost("GET", base+longest+"a", "app.example"))
+	// The connector refuses a shorter one whose characters take more room in the subject
+	assert.Equal(http.StatusRequestURITooLong, sendWithHost("GET", base+strings.Repeat("_", 400), "app.example"))
 
 	// A request target with no slash after its scheme, which hides its path from the middleware, is refused
 	for target, statusCode := range map[string]int{
@@ -2454,7 +2459,7 @@ func TestHTTPIngress_MalformedRequests(t *testing.T) {
 	}
 
 	mux.Lock()
-	assert.Equal([]string{"GET", "GET", "GET", "PATCH", "GET", "GET", "GET"}, methods)
+	assert.Equal([]string{"GET", "GET", "GET", "PATCH", "GET", "GET", "GET", "GET"}, methods)
 	mux.Unlock()
 }
 
@@ -2614,12 +2619,31 @@ func TestHTTPIngress_AdmitRequest(t *testing.T) {
 	assert.NoError(admitRequest(r))
 
 	// A path that a handler in front rewrote, or that a request built in code holds, is measured too
-	r.URL.Path = "/" + strings.Repeat("a", maxRequestURILen)
+	r.URL.Path = "/" + strings.Repeat("a", maxRequestPathLen)
 	assert.Equal(http.StatusRequestURITooLong, errors.StatusCode(admitRequest(r)))
 	r = httptest.NewRequest("GET", "/svc.example/path", nil)
 	r.RequestURI = ""
-	r.URL.Path = "/" + strings.Repeat("a", maxRequestURILen)
+	r.URL.Path = "/" + strings.Repeat("a", maxRequestPathLen)
 	assert.Equal(http.StatusRequestURITooLong, errors.StatusCode(admitRequest(r)))
+
+	// Only the path counts against its limit, as it is escaped
+	origin := "http://" + strings.Repeat("a", 60) + ".example"
+	query := "?q=" + strings.Repeat("x", 4*maxRequestPathLen)
+	for path, statusCode := range map[string]int{
+		"/svc.example/" + strings.Repeat("a", maxRequestPathLen-13):       http.StatusOK,
+		"/svc.example/" + strings.Repeat("a", maxRequestPathLen-12):       http.StatusRequestURITooLong,
+		"/svc.example/" + strings.Repeat("%20", (maxRequestPathLen-13)/3): http.StatusOK,
+		"/svc.example/" + strings.Repeat("%20", maxRequestPathLen/3):      http.StatusRequestURITooLong,
+	} {
+		for _, target := range []string{path, path + query, origin + path + query} {
+			err := admitRequest(httptest.NewRequest("GET", target, nil))
+			if statusCode == http.StatusOK {
+				assert.NoError(err)
+			} else {
+				assert.Equal(statusCode, errors.StatusCode(err))
+			}
+		}
+	}
 }
 
 func TestHTTPIngress_ValidPath(t *testing.T) {
@@ -3944,6 +3968,70 @@ func TestHttpingress_LargeRequestHeaders(t *testing.T) {
 					received, err := io.ReadAll(res.Body)
 					assert.NoError(err)
 					assert.Equal(fmt.Sprintf("%d %d", headerSize, bodySize), string(received))
+				}
+			})
+		}
+	}
+}
+
+// TestHTTPIngress_LongQuery checks that a query is limited only with the headers of the request, and that it reaches the
+// microservice at the length it was sent, so that it fits the messages of the bus, also when its body takes several.
+func TestHTTPIngress_LongQuery(t *testing.T) {
+	t.Parallel()
+
+	port := "22087"
+	svc := NewService()
+	svc.SetPorts(httpingressapi.PortsStr(port))
+	app := application.New()
+	app.Add(
+		svc,
+		connector.New("long.query").Init(func(c *connector.Connector) (err error) {
+			c.Subscribe("Echo",
+				func(w http.ResponseWriter, r *http.Request) error {
+					n, err := io.Copy(io.Discard, r.Body)
+					if err != nil {
+						return errors.Trace(err)
+					}
+					fmt.Fprintf(w, "%d %d", len(r.URL.RawQuery), n)
+					return nil
+				},
+				sub.At("POST", "echo"),
+				sub.Web(),
+			)
+			return nil
+		}),
+	)
+	app.RunInTest(t)
+
+	httpClient := http.Client{Timeout: 8 * time.Second}
+	for _, bodySize := range []int{2, 3 << 20} {
+		for _, tc := range []struct {
+			name   string
+			query  string
+			status int
+		}{
+			{"plain", "q=" + strings.Repeat("x", 30<<10), http.StatusOK},
+			{"braces", "b={}&q=" + strings.Repeat(",", 30<<10), http.StatusOK}, // Three times longer if encoded again
+			{"over_limit", "q=" + strings.Repeat("x", 40<<10), http.StatusRequestHeaderFieldsTooLarge},
+		} {
+			t.Run(fmt.Sprintf("%s_%d", tc.name, bodySize), func(t *testing.T) {
+				assert := testarossa.For(t)
+
+				// The body is sent only once the headers are accepted
+				body := strings.NewReader(strings.Repeat("x", bodySize))
+				req, err := http.NewRequest("POST", "http://127.0.0.1:"+port+"/long.query/echo?"+tc.query, body)
+				assert.NoError(err)
+				req.Header.Set("Expect", "100-continue")
+				res, err := httpClient.Do(req)
+				if !assert.NoError(err) {
+					return
+				}
+				defer res.Body.Close()
+				assert.Equal(tc.status, res.StatusCode)
+				if tc.status == http.StatusOK {
+					received, err := io.ReadAll(res.Body)
+					assert.NoError(err)
+					assert.Equal(fmt.Sprintf("%d %d", len(tc.query), bodySize), string(received))
 				}
 			})
 		}

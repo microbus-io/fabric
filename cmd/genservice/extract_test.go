@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -208,6 +209,25 @@ func TestParseServiceRejectsNonLiteralAttributes(t *testing.T) {
 		if assert.Error(err, tc.decl) {
 			assert.Contains(err.Error(), tc.field+" field of Feature", tc.decl)
 			assert.Contains(err.Error(), tc.want, tc.decl)
+		}
+	}
+}
+
+// TestParseServiceRejectsInvalidQueue pins that a queue name that a subscription refuses is rejected, rather than fail the
+// microservice when it starts.
+func TestParseServiceRejectsInvalidQueue(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, decl := range []string{
+		`define.Function{Name: "Feature", Host: Hostname, Method: "GET", Route: "/f", LoadBalancing: "%s"}`,
+		`define.InboundEvent{Name: "Feature", LoadBalancing: "%s"}`,
+	} {
+		for queue, want := range map[string]string{
+			"my-queue":                "invalid queue name",
+			strings.Repeat("q", 1025): "queue name too long",
+		} {
+			_, err := parseService(writeDefinition(t, "var Feature = "+fmt.Sprintf(decl, queue)))
+			assert.Contains(err, "LoadBalancing field of Feature")
+			assert.Contains(err, want)
 		}
 	}
 }

@@ -18,6 +18,7 @@ package sub
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/microbus-io/testarossa"
@@ -133,6 +134,11 @@ func TestSub_Apply(t *testing.T) {
 	s.Apply(DefaultQueue())
 	assert.Equal("www.example.com", s.Queue)
 
+	err = s.Apply(Queue(strings.Repeat("q", 1024)))
+	assert.NoError(err)
+	err = s.Apply(Queue(strings.Repeat("q", 1025)))
+	assert.Contains(err, "too long")
+	assert.Len(s.Queue, 1024)
 	err = s.Apply(Queue("$$$"))
 	assert.Error(err)
 }

@@ -702,9 +702,8 @@ sits between the dest and the method, carrying an instance prefix (`id-XXXX`), a
 
 A request whose derived subject exceeds 1024 characters (`maxSubjectLength`) is rejected by `Publish` with a
 `414 Request URI Too Long` before touching the bus, and `activateSub` refuses to subscribe to a subject over the
-same cap - NATS recommends short subjects, and the cap bounds attacker-lengthened URLs. The HTTP ingress enforces
-the same bound at the edge, rejecting external request paths longer than 1024 so oversized URLs never enter the
-mesh, its logs, or its spans.
+same cap - NATS recommends short subjects, and the cap bounds attacker-lengthened URLs. The HTTP ingress refuses most
+oversized URLs earlier, by the length of the path, so that they do not enter its logs or spans.
 
 The slot keeps per-instance and locality-aware addressing on a separate axis from the dest hostname so publishers
 can target without ambiguous segment-level reasoning. The URL hostname may be preceded by segments with the reserved
@@ -895,6 +894,22 @@ because the short-circuit receiver of the localized attempt can still be reading
 have been lost or delayed while its handler runs. Rewinding one shared reader would move that handler's cursor, or
 race with its reads, and hand it a truncated body. A fragmented body needs no such care, since each attempt builds a
 new fragmentor whose fragments get readers of their own.
+
+### Headers fit what each message sets aside for them
+
+A message holds the headers and a fragment of the body, and NATS takes no message over its limit, of 1 MB by default. The
+body is cut into fragments that leave `headerReserve` (64 KB) for the headers, which every fragment repeats. Headers over
+that fit beside a small body and not beside a large one, so they are refused whatever the size of the body
+(`maxHeaderSize`), and whatever the transport. A failure that waits for a large body, or for NATS, shows up in production
+rather than in a test. The headers are measured before the body is cut, since each fragment adds its number to them, and
+`maxHeaderSize` leaves 4 KB for that and for the other control headers that the connector adds late. Each has a limit of
+its own, such as the name of the queue, of up to 1 KB (`sub.Queue`). The two constants go together: a higher limit on the
+headers needs smaller fragments of the body.
+
+`Publish` refuses the request with a `431` before it sends anything, as it refuses a long subject with a `414`. A handler
+whose response has headers over the limit fails with a `500`, since the fault is its own and not that of the request. Its
+caller was acked, so a response that is not sent would have it wait out its time budget
+(`TestConnector_ResponseHeadersTooLarge`).
 
 ### Fragment reassembly
 

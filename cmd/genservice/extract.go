@@ -478,6 +478,13 @@ func validateAttrs(svc *service, ft feature) error {
 			return fmt.Errorf("Route field of %s is not valid, so the microservice would fail to start: %w", ft.name, err)
 		}
 	}
+	if lb := loadBalancingValue(ft.attrs["LoadBalancing"]); lb != "" && lb != "none" && lb != "default" {
+		// A subscription refuses the same queues when the microservice starts
+		err := sub.Queue(lb)(&sub.Subscription{})
+		if err != nil {
+			return fmt.Errorf("LoadBalancing field of %s is not valid, so the microservice would fail to start: %w", ft.name, err)
+		}
+	}
 	if ft.kind == "Metric" {
 		seen := map[string]bool{}
 		taken := []string{"ctx", "value", "err", "svc", "float64", svc.apiPkg}

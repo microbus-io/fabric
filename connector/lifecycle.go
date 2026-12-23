@@ -217,7 +217,7 @@ func (c *Connector) Startup(ctx context.Context) (err error) {
 		return errors.Trace(err)
 	}
 
-	c.maxFragmentSize = c.transportConn.MaxPayload() - 64<<10 // Up to 64K for headers
+	c.maxFragmentSize = c.transportConn.MaxPayload() - headerReserve
 	if c.maxFragmentSize < 64<<10 {
 		return errors.New("message size limit is too restrictive")
 	}

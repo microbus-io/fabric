@@ -24,8 +24,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -829,4 +831,120 @@ func TestConnector_LateFragmentedResponse(t *testing.T) {
 			assert.Equal(1, strings.Count(buf.String(), "Response received after timeout"))
 		})
 	}
+}
+
+// TestConnector_RequestHeadersTooLarge checks that a request whose headers, query included, exceed their limit is refused
+// before it is sent, whatever the size of its body, and that the largest that is accepted fits in each message of a
+// request in ten fragments.
+func TestConnector_RequestHeadersTooLarge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	var handled atomic.Int32
+	server := New("request.headers.too.large.server")
+	server.Subscribe("Size",
+		func(w http.ResponseWriter, r *http.Request) error {
+			handled.Add(1)
+			n, err := io.Copy(io.Discard, r.Body)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			w.Write([]byte(strconv.FormatInt(n, 10)))
+			return nil
+		},
+		sub.At("POST", "size"),
+		sub.Web(),
+	)
+	client := New("request.headers.too.large.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	send := func(option pub.Option, bodySize int) error {
+		res, err := client.Request(ctx,
+			pub.POST("https://request.headers.too.large.server/size"),
+			pub.Body(bytes.Repeat([]byte("x"), bodySize)),
+			option,
+		)
+		if err != nil {
+			return err
+		}
+		received, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		assert.Equal(strconv.Itoa(bodySize), string(received))
+		return nil
+	}
+	for name, padding := range map[string]func(n int) pub.Option{
+		"header": func(n int) pub.Option { return pub.Header("X-Large", strings.Repeat("x", n)) },
+		"query":  func(n int) pub.Option { return pub.QueryArg("q", strings.Repeat("x", n)) },
+	} {
+		handled.Store(0)
+		for _, bodySize := range []int{2, 2 * int(client.maxFragmentSize)} {
+			err := send(padding(headerReserve), bodySize)
+			assert.Contains(err, "headers too large", name)
+			assert.Equal(http.StatusRequestHeaderFieldsTooLarge, errors.StatusCode(err), name)
+		}
+		assert.Zero(handled.Load(), name)
+
+		largest := sort.Search(headerReserve, func(n int) bool { return send(padding(n+1), 2) != nil })
+		assert.True(largest > maxHeaderSize-1<<10, "%s of %d", name, largest)
+		largest -= 8 // For the digits of a larger Content-Length
+		assert.NoError(send(padding(largest), 10*int(client.maxFragmentSize)), name)
+	}
+}
+
+// TestConnector_ResponseHeadersTooLarge checks that the caller gets an error at once when the headers of a response exceed
+// their limit, whatever the size of its body, and that the largest that is accepted fits in each message of a response in
+// ten fragments.
+func TestConnector_ResponseHeadersTooLarge(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	server := New("response.headers.too.large.server")
+	server.Subscribe("Respond",
+		func(w http.ResponseWriter, r *http.Request) error {
+			header, _ := strconv.Atoi(r.URL.Query().Get("header"))
+			body, _ := strconv.Atoi(r.URL.Query().Get("body"))
+			w.Header().Set("X-Large", strings.Repeat("x", header))
+			w.Write(bytes.Repeat([]byte("x"), body))
+			return nil
+		},
+		sub.At("GET", "respond"),
+		sub.Web(),
+		sub.Queue(strings.Repeat("q", 1024)), // Among the headers that are added to the response after the check
+	)
+	client := New("response.headers.too.large.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if assert.NoError(err) {
+			defer con.Shutdown(ctx)
+		}
+	}
+	get := func(headerSize int, bodySize int) error {
+		res, err := client.Request(ctx,
+			pub.GET("https://response.headers.too.large.server/respond"),
+			pub.QueryArg("header", headerSize),
+			pub.QueryArg("body", bodySize),
+			pub.Timeout(8*time.Second),
+		)
+		if err != nil {
+			return err
+		}
+		received, err := io.ReadAll(res.Body)
+		assert.NoError(err)
+		assert.Len(received, bodySize)
+		return nil
+	}
+	for _, bodySize := range []int{2, 2 * int(server.maxFragmentSize)} {
+		err := get(headerReserve, bodySize)
+		assert.Contains(err, "headers too large")
+		assert.Equal(http.StatusInternalServerError, errors.StatusCode(err))
+	}
+	largest := sort.Search(headerReserve, func(n int) bool { return get(n+1, 2) != nil })
+	assert.True(largest > maxHeaderSize-1<<10, "%d", largest)
+	assert.NoError(get(largest, 10*int(server.maxFragmentSize)))
 }

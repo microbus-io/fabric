@@ -71,9 +71,8 @@ the client wrote them.
 Do not fill the path here instead: a filled value can be a path argument itself, as in `?p=%7Bq%7D&q=secret`, which
 `Publish` would fill in turn.
 
-In a URL that holds a brace anywhere, `Publish` re-encodes the query with its arguments sorted, so a microservice that
-checks a signature over the raw query sees it reordered, and a query that cannot be parsed is a `400`, rather than a
-`500`, which would force a trace.
+The query reaches the microservice as the client wrote it, so that one that checks a signature over it can. `Publish`
+encodes a query again only when it fills path arguments, and an external URL has none.
 
 A `..` in a path is not cleaned, since the ingress serves through no `ServeMux`. Routing does not resolve it: each path
 segment is escaped into the subject, so the request stays on the subscription its path names.
@@ -552,11 +551,11 @@ Three other designs were tried and dropped:
 
 ### Request headers fit a message
 
-The connector sets aside 64KB of each message for headers, and repeats a request's headers in each of its fragments.
-With Go's default limit of 1MB, a request with a 100KB header and a 2MB body fails to publish over NATS and is answered
-with a `500`, so anyone could set off error logs and forced traces at will. The ingress limits the headers it reads to
-32KB, whatever the transport, and Go answers a `431` past that, before the request reaches the ingress. The other half
-is for what is added after the check: 4KB of slack that Go allows, the actor's token, and the headers of the bus.
+The connector refuses a request whose headers do not fit the 64KB that each message sets aside for them. The ingress
+limits the headers it reads to half of that, 32KB (`MaxHeaderBytes`), and Go answers a `431` past it, before the request
+reaches the ingress, so that nothing is spent on it. The request line counts as a header, and so does the query in it,
+which is why `Publish` must not make a query longer (`TestHTTPIngress_LongQuery`). The other half is for what is added
+after the check: 4KB of slack that Go allows, the actor's token, and the headers of the bus.
 
 ### A declared length goes out only in response to `HEAD`
 
@@ -606,18 +605,19 @@ Before the span starts, `ServeHTTP` refuses a malformed request (`admitRequest`,
 - a request target with a scheme and no slash after it, such as `GET x:echo.example/secret`, with `400`. `net/http`
   puts all of it in `URL.Opaque` and leaves the path empty, so `BlockedPaths`, middleware applied by route, the log and
   the span would see `/` while `resolveInternalURL` forwarded to `https://echo.example/secret`;
-- a request URI as the client sent it, or a decoded path, longer than 1024 bytes, with `414`. The path is measured
-  too because the span records it, and it can be longer than the request URI when a handler in front of `ServeHTTP`
-  rewrites it, or when a request built in code has no request URI;
+- a path longer than 960 bytes, with `414`, since it goes into the subject on the bus and into the span. The connector
+  limits the subject to 1024 bytes, and the rest is for its other parts, such as the plane and the method. This is an
+  early check, and the connector's own `414` is the exact one: a character such as a dot or an underscore takes three
+  bytes in the subject. The path is measured as escaped in a URL, which is never shorter than decoded;
 - a decoded path that is not valid UTF-8 or holds a control character, such as `%00` or `%0A`, with `400`.
 
 A refused request gets no span and reaches no middleware, so it is not logged and nothing downstream sees it. It is
 still counted in the request metrics, with the method label `OTHER` when its method is not standard, so malformed
 traffic stays visible. Middleware can still rewrite the path after the check, and the `Logger` middleware can run in a
 chain outside the ingress, so the `Logger` makes the path it logs valid UTF-8 before it cuts it to its own lengths
-(`utils.TruncateString`), and `resolveInternalURL` keeps its own `414`. The query and the headers are not checked:
-neither is recorded in spans or logs, and handlers decode them safely. A client that percent-encodes a path in a legacy
-charset, such as Latin-1 `%E9`, is refused; browsers encode it in UTF-8.
+(`utils.TruncateString`). The query and the headers are not checked: neither is recorded in spans or logs, and handlers
+decode them safely. The query does not count against the length of the path, since it is not part of the subject. A
+client that percent-encodes a path in a legacy charset, such as Latin-1 `%E9`, is refused; browsers encode it in UTF-8.
 
 A `Host` is not well formed with a port outside 1 to 65535 or one written with a sign or leading zeros, brackets around
 anything but an IPv6 address, a port with no hostname, an empty label such as in `x..y` or `.x.y` (a trailing dot is

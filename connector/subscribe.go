@@ -970,6 +970,12 @@ func (c *Connector) handleRequest(
 			return s.Handler.(HTTPHandler)(httpRecorder, httpReq)
 		})
 	}
+	if handlerErr == nil {
+		size := headerSize(httpRecorder.Header())
+		if size > maxHeaderSize {
+			handlerErr = errors.New("response headers too large at %d bytes", size)
+		}
+	}
 	outOfTime := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(handlerErr, context.DeadlineExceeded)
 	cancel()
 	responseCode := httpRecorder.StatusCode()

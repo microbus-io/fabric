@@ -52,8 +52,8 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
-// maxRequestURILen is the length of the longest request URI the ingress forwards, in bytes.
-const maxRequestURILen = 1024
+// maxRequestPathLen is the length of the longest path the ingress forwards, escaped as in a URL, in bytes.
+const maxRequestPathLen = 960 // Leaves room for the rest of the subject, which the connector limits to 1024
 
 // shutdownReserve is the most of the ingress's shutdown budget that draining the HTTP servers leaves to the rest of its
 // shutdown. It is capped at half of what remains.
@@ -662,8 +662,8 @@ func listenerPort(r *http.Request) int {
 
 // admitRequest admits a request at the gate of the ingress, or returns the error with which to refuse it when it is
 // malformed: a method that microservices do not accept, a Host that is not well formed, a request target with no slash
-// after its scheme, such as x:host/path, a request URI or a path longer than maxRequestURILen, or a path that is not
-// valid UTF-8 or holds a control character.
+// after its scheme, such as x:host/path, a path longer than maxRequestPathLen, or a path that is not valid UTF-8 or
+// holds a control character.
 func admitRequest(r *http.Request) error {
 	if !httpx.IsStandardMethod(r.Method) {
 		return errors.New("unsupported method", http.StatusNotImplemented)
@@ -674,7 +674,7 @@ func admitRequest(r *http.Request) error {
 	if r.URL.Opaque != "" {
 		return errors.New("invalid request target", http.StatusBadRequest)
 	}
-	if len(r.RequestURI) > maxRequestURILen || len(r.URL.Path) > maxRequestURILen {
+	if len(r.URL.EscapedPath()) > maxRequestPathLen {
 		return errors.New("", http.StatusRequestURITooLong)
 	}
 	if !validPath(r.URL.Path) {
@@ -838,10 +838,6 @@ func resolveInternalURL(externalURL *url.URL) (natsURL *url.URL, err error) {
 	externalURI := externalURL.RequestURI()
 	if !strings.HasPrefix(externalURI, "/") {
 		externalURI = "/" + externalURI
-	}
-	// NATS subject caps at 1024 so reject outright
-	if len(externalURI) > maxRequestURILen {
-		return nil, errors.New("", http.StatusRequestURITooLong)
 	}
 	internalURL, err := httpx.ParseURL("https:/" + externalURI) // First part of the URL is the internal host
 	if err != nil {

@@ -19,6 +19,7 @@ package httpx
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/microbus-io/errors"
@@ -68,10 +69,7 @@ func ResolveURL(base string, relative string) (resolved string, err error) {
 		return "", errors.Trace(err)
 	}
 	resolvedURL := baseURL.ResolveReference(relativeURL)
-	result := resolvedURL.String()
-	result = strings.ReplaceAll(result, "%7B", "{")
-	result = strings.ReplaceAll(result, "%7D", "}")
-	return result, nil
+	return utils.UnescapeBraces(resolvedURL.String()), nil
 }
 
 // ParseURL returns a canonical version of the parsed URL, with the scheme filled in if omitted and the scheme's
@@ -130,21 +128,26 @@ func pathArgument(segment string) (name string, greedy bool, ok bool) {
 	return name, greedy, name != ""
 }
 
-// FillPathArguments transfers query arguments into path arguments, if present.
+// FillPathArguments transfers query arguments into the path arguments of the URL, such as {name}, and empties those that
+// have none. A URL without path arguments is returned as it is.
 // A query that cannot be parsed is an error with status 400.
 func FillPathArguments(u string) (resolved string, err error) {
-	if !strings.Contains(u, "{") {
+	path, q, _ := strings.Cut(u, "?")
+	if !strings.Contains(path, "{") {
 		return u, nil
 	}
-	var query url.Values
-	u, q, found := strings.Cut(u, "?")
-	if found {
-		query, err = url.ParseQuery(q)
-		if err != nil {
-			return "", errors.Trace(err, http.StatusBadRequest)
-		}
+	parts := strings.Split(path, "/")
+	hasArguments := slices.ContainsFunc(parts, func(part string) bool {
+		_, _, ok := pathArgument(part)
+		return ok
+	})
+	if !hasArguments {
+		return u, nil
 	}
-	parts := strings.Split(u, "/")
+	query, err := url.ParseQuery(q)
+	if err != nil {
+		return "", errors.Trace(err, http.StatusBadRequest)
+	}
 	for i := range parts {
 		name, greedy, ok := pathArgument(parts[i])
 		if !ok {

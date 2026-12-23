@@ -200,7 +200,8 @@ applicable, a `signature`. The YAML is self-describing; the non-obvious decode r
 - **`method`** (webs/functions/events): one of `GET HEAD POST PUT DELETE OPTIONS TRACE PATCH`, or `ANY` for
   all methods. Case-insensitive; unknown tokens are rejected at registration with `405`.
 - **`loadBalancing`**: `default` (load-balanced on the hostname queue), `none` (multicast to all peers), or a custom
-  queue name matching `^[a-zA-Z0-9\.]+$` (load-balanced within the queue, multicast across queues).
+  queue name matching `^[a-zA-Z0-9\.]+$`, of up to 1024 characters (load-balanced within the queue, multicast across
+  queues).
 - **`requiredClaims`**: a boolean expression over JWT claims; the request is denied if unmet (syntax in Required JWT
   Claims above).
 - **`timeBudget`**: per-endpoint max duration declared via the `sub.TimeBudget` option. The framework shortens the

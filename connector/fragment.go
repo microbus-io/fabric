@@ -27,6 +27,24 @@ import (
 	"github.com/microbus-io/fabric/sub"
 )
 
+// headerReserve is the part of each message that is set aside for its headers, in bytes. The rest is for the body.
+const headerReserve = 64 << 10
+
+// maxHeaderSize is the most that the headers of a request or a response may take, in bytes. It leaves room in the
+// headerReserve for the control headers that are added after the others are measured.
+const maxHeaderSize = headerReserve - 4<<10
+
+// headerSize returns the length of the headers as HTTP writes them, in bytes.
+func headerSize(h http.Header) int {
+	size := 0
+	for name, values := range h {
+		for _, value := range values {
+			size += len(name) + len(": ") + len(value) + len("\r\n")
+		}
+	}
+	return size
+}
+
 // transferKey identifies the transfer that a fragment belongs to. It includes the hostname of the sender, which is
 // verified, so that a fragment cannot join the transfer of another sender, and for a request the activation of the
 // subscription, so that it cannot join a transfer on another subscription.
