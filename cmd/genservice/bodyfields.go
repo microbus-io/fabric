@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os/exec"
@@ -100,6 +101,10 @@ func (svc *service) bodyFieldNames(typ string, file *fileImports, dir string) (n
 			child, err := s.pkg.findStruct(x.typ, s.def.file, dir)
 			if err != nil {
 				return nil, err
+			}
+			if child.def == nil && ast.IsExported(typeName(x.typ)) {
+				names = append(names, typeName(x.typ)) // Not a struct, so a field by the name of its type
+				continue
 			}
 			pending = append(pending, child)
 		}
