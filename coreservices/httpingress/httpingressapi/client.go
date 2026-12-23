@@ -317,15 +317,14 @@ Rather than call it directly, fire the events that the remote clients serve, def
 multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
-A call that the client does not answer fails with one of these fault codes:
-- websocket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does
-not come back, so find the client's new connection, or another client.
+A call that the client does not answer fails with one of these:
+- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does not
+come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
-- time_budget, a 408: the client did not reply in time.
+- a 504: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
-If the replica of the ingress that holds the connection is gone, the call fails with the ack_timeout of any request that
-no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
-fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
+If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
+request that no microservice takes, which means the same as socket_gone.
 */
 func (_c Client) RelayToSocket(ctx context.Context, method string, relativeURL string, body any) (res *http.Response, err error) { // MARKER: RelayToSocket
 	if method == "" {
@@ -352,15 +351,14 @@ Rather than call it directly, fire the events that the remote clients serve, def
 multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
 An error that the client replies with is returned as an error, with its status and no fault code.
-A call that the client does not answer fails with one of these fault codes:
-- websocket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does
-not come back, so find the client's new connection, or another client.
+A call that the client does not answer fails with one of these:
+- socket_gone, a 410: the connection is closed, or closing, and the request did not reach the client. The host does not
+come back, so find the client's new connection, or another client.
 - severed, a 410: the connection closed after the request was sent and before the reply. The client may have done the work.
-- time_budget, a 408: the client did not reply in time.
+- a 504: the client did not reply in time.
 A request with more than 32KB of headers fails with a 431.
-If the replica of the ingress that holds the connection is gone, the call fails with the ack_timeout of any request that
-no microservice takes, which means the same as websocket_gone. An endpoint that returns it should return a 410 with the
-fault code websocket_gone instead, since the framework turns an ack_timeout that is returned into a 502.
+If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
+request that no microservice takes, which means the same as socket_gone.
 */
 func (_c MulticastClient) RelayToSocket(ctx context.Context, method string, relativeURL string, body any) iter.Seq[*pub.Response] { // MARKER: RelayToSocket
 	if method == "" {

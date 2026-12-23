@@ -102,8 +102,7 @@ var FlowExpiration = define.Config{ // MARKER: FlowExpiration
 
 /*
 RedeliveryHorizon is how long the foreman keeps sending a step again while its task cannot be delivered: no
-microservice takes it, the token of its actor cannot be minted, the WebSocket client that it passed the work to is gone,
-or its work was cut off before it replied. It counts
+microservice takes it, the token of its actor cannot be minted, or its work was cut off before it replied. It counts
 the waits between attempts, from 1 second doubling to 1 hour, so the default of 96 hours covers an outage over a long
 weekend. A step past it fails with a 503.
 */

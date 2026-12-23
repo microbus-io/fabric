@@ -158,7 +158,7 @@ func TestHTTPIngress_WebSockets(t *testing.T) {
 				codes[errors.StatusCode(err)]++
 			}
 		}
-		assert.Equal(map[int]int{200: 1, 403: 1, 408: 1}, codes)
+		assert.Equal(map[int]int{200: 1, 403: 1, 504: 1}, codes)
 	})
 
 	t.Run("path_arguments_are_filled_once", func(t *testing.T) {
@@ -292,7 +292,7 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 		name, _, _ := strings.Cut(strings.TrimPrefix(r.Host, "ext-"), ".")
 		switch name {
 		case "gone":
-			return errors.New("gone", http.StatusGone, "[websocket_gone]")
+			return errors.New("gone", http.StatusGone, "[socket_gone]")
 		case "severed":
 			severed.Add(1)
 			return errors.New("cut off", http.StatusGone, "[severed]")
@@ -346,8 +346,8 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 		for _, names := range [][]string{{}, {"gone", "nobody"}} {
 			clientsAt(names...)
 			_, err := uni.Request(t.Context(), onMessage("hi")...)
-			assert.Equal(http.StatusGone, errors.StatusCode(err))
-			assert.Equal("websocket_gone", errors.FaultCode(err))
+			assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+			assert.Equal("undelivered", errors.FaultCode(err))
 			assert.Equal([]string{}, publishAll(t.Context(), multi, onMessage("hi")))
 		}
 	})

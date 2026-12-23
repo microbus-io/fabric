@@ -875,7 +875,7 @@ pending, which it checks as each call completes, so no timer polls it. Without t
 `go-away` and the client's next connection was lost, and an idle connection closed about 1 ms after its `go-away`. Do
 not close a connection at the end of its grace whatever is pending: the reply of a worker's long task comes back on the
 connection that sent it, so the call would fail with `severed`, and the foreman would run the step again, for every long
-task at every reconnect. After the grace, a caller that still holds the old host gets `websocket_gone`, and looks the
+task at every reconnect. After the grace, a caller that still holds the old host gets `socket_gone`, and looks the
 client up again, so the connection drains rather than takes calls for as long as it lives. The grace is a constant,
 since no deployment is expected to tune it.
 
@@ -911,8 +911,10 @@ user's browser.
   connection on the ingress's host, and its `RelayToSocket` to answer as the client.
 - **The path is sent as the options left it.** Going through `pub.URL` or `pub.RelativeURL` again would fill the path arguments
   twice, and resolve a `..` in one of them, so that a room named `..` would reach another endpoint of the client.
-- **`AnySocket` tries another connection only if the first is gone,** told by `websocket_gone`, or by the `ack_timeout` of a
-  relay that is gone with its replica. After `severed`, the first may have done the work.
+- **`AnySocket` tries another connection only if the first is gone,** told by `socket_gone`, or by the `undelivered` of a
+  relay that is gone with its replica, or that was shutting down. After `severed`, the first may have done the work. When
+  no connection is left, it returns `undelivered` itself, a `404`, as a unicast that no microservice took does, so the code
+  reaches only its caller.
 - **`AllSockets` is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those
   of all. `AnySocket` makes do with the connections that the other replicas found. The `Publish` of `AnySocket` yields its one
   reply, which is how a generated trigger calls it. The `Request` of `AllSockets` returns an error rather than one reply of
@@ -946,7 +948,7 @@ The catalog's routes carry no path arguments: the selector goes in the body. Pat
 external REST clients, and the catalog is reachable only on the bus, where a functional endpoint's arguments travel in
 the query or body anyway. Each route is its handler's name in kebab-case. The WebSocket parts of the API are named after
 the socket, one capital to a word, as `FindSockets` and `SocketSelector`, rather than with a prefix of capitals such as
-`WS`. The configs, which operators read, keep "WebSocket" in full, as does the fault code `websocket_gone`.
+`WS`, and so is the fault code `socket_gone`. The configs, which operators read, keep "WebSocket" in full.
 
 `SocketLabels` are a connection's labels and `SocketSelector` picks connections. They are two types over the same
 `map[string]any`, so that the compiler catches one passed for the other, as in `AddSocketLabels(ctx, selector, labels)`.
@@ -1112,13 +1114,13 @@ Set `MICROBUS_SHUTDOWN_TIME_BUDGET` and the process termination grace period to 
 A call that the client does not answer fails with a fault code that tells the caller, the upstream microservice, whether
 the work may have run:
 
-- `websocket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, or closed before
+- `socket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, or closed before
   the ingress started writing the request's last chunk. A connection's host never comes back, since a client that
   reconnects gets another, so sending the request to it again cannot succeed: the caller looks for the client's new
-  connection, or for another client.
+  connection, or for another client. It is the ingress's own code, which its routers read.
 - `severed`, a `410`: the connection closed once the ingress had started writing the last chunk, before the reply. The
   client may have done the work, and may still be doing it, which is what the code means anywhere else.
-- `time_budget`, a `408`: the budget ran out while the ingress waited for the reply.
+- A `504`, with no fault code: the budget ran out while the ingress waited for the reply.
 
 A `410` without a fault code is the client's own answer. The code, and not the status, is what a caller can rely on, so
 the relay must never pass on one that a client sends: a client that could raise `severed` would have the foreman send
@@ -1126,17 +1128,14 @@ its step again.
 
 Do not give the first two a 5xx status, `severed` included, which is a `503` elsewhere. The connector logs a 5xx as an
 error and forces a trace, a broadcast to every microservice, so a client could set off both at will by disconnecting, and
-every deploy and every connection that reaches its maximum lifetime would. Nor `ack_timeout` to the first: the caller's
-connector clears it from every error that a reply carries.
+every deploy and every connection that reaches its maximum lifetime would. Nor `undelivered` to the first: the relay is
+a handler, and the connector clears that code from the error a handler returns.
 
-When the ingress replica that holds the connection is gone, no relay is there to answer, and the caller gets the
-`ack_timeout` of its own connector, which means the same as `websocket_gone`. Returned as it is, it reaches the next
-caller as a `502` without a fault code, and the foreman fails the step, though nothing ran. So a gateway that passes work
-to a client returns `websocket_gone` in its place.
+When the ingress replica that holds the connection is gone, no relay is there to answer, and the caller gets
+`undelivered` from its own connector, which means the same as `socket_gone`, and the routers treat the two alike.
 
-The foreman sends a step again on either code. For it a client is a worker, and a step is to run at least once, so the
-step waits for a worker to come rather than fail (`coreservices/foreman/CLAUDE.md`). A task that calls a client for
-another purpose, such as to notify a browser whose tab may be closed, must not return the error as it is.
+The foreman reads neither `socket_gone` nor the `undelivered` of a router, which a task's handler cannot pass on, so
+whether a client that is gone fails a step is up to its task (`coreservices/foreman/CLAUDE.md`).
 
 Headers over the protocol's limit fail with a `431` and no fault code, since the same request would fail every time.
 
@@ -1161,7 +1160,7 @@ Clients do not acknowledge requests, so the attempt to write the last chunk is t
 reach the client" and "may have run". The call is marked once the chunk is encoded and before it is written, since a
 client can reply before the write returns. It is marked under the lock that marks the connection closing, and no chunk is
 written once the connection is closing: the close frame goes out in the background, so a chunk written before it would
-reach the client after its call was reported as `websocket_gone` (`TestHTTPIngress_WebSocketClosedWhileWriting`). A close
+reach the client after its call was reported as `socket_gone` (`TestHTTPIngress_WebSocketClosedWhileWriting`). A close
 that comes after the mark finds the call sent, and reports it as `severed`, whether the chunk then goes out before the
 close frame or not. The boundary is not exact in either direction: a write that fails may still have delivered some of
 its bytes, and one that succeeds does not prove that the client read them, so both are reported as "may have run". Asking

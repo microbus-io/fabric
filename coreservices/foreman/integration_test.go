@@ -1269,14 +1269,14 @@ func testTaskReplicaShutdown(t *testing.T, host string, wait func(c *connector.C
 	}
 }
 
-// TestForemanIntegration_WebSocketWorker checks that a step is sent again when the WebSocket client that its task passed
-// the work to went away: at once if the work did not reach the client, and otherwise only past the step's deadline.
+// TestForemanIntegration_WebSocketWorker checks that a step whose task's WebSocket client was cut off is sent again
+// past the step's deadline, and that a client that the work did not reach is the task's answer, which fails the step.
 func TestForemanIntegration_WebSocketWorker(t *testing.T) {
 	t.Parallel()
 	const budget = 3 * time.Second
 	for faultCode, name := range map[string]string{
-		"websocket_gone": "gone",
-		"severed":        "severed",
+		"socket_gone": "gone",
+		"severed":     "severed",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1329,11 +1329,16 @@ func TestForemanIntegration_WebSocketWorker(t *testing.T) {
 			if !assert.NoError(err) {
 				return
 			}
+			if faultCode == "socket_gone" {
+				assert.Equal(workflow.StatusFailed, out.Status)
+				assert.Len(runs, 1)
+				return
+			}
 			assert.Equal(workflow.StatusCompleted, out.Status, out.Error)
 			assert.Equal(1, out.State.GetInt("redeliveries"))
 			first, second := <-runs, <-runs
 			waited := second.Sub(first)
-			assert.Equal(faultCode == "severed", waited >= budget, "sent again after %v", waited)
+			assert.True(waited >= budget, "sent again after %v", waited)
 		})
 	}
 }

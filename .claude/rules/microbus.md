@@ -525,7 +525,7 @@ return errors.New("another person has this email", http.StatusConflict, "cause",
 
 A fault code names the cause of an error independent of its status code, so that a caller can act on the cause without
 parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
-external clients outside `LOCAL` and `TESTING`. The framework marks three of the errors it raises:
+external clients outside `LOCAL` and `TESTING`. The framework marks two of the errors it raises:
 
 - `undelivered`: the request did not reach a handler. It is a `503` when the microservice that took the request
   refused it, because it was shutting down or the body did not arrive in full. It is a `404` when no microservice
@@ -539,11 +539,6 @@ external clients outside `LOCAL` and `TESTING`. The framework marks three of the
   or went away while it worked on it, its reply was lost on the bus, or a reply sent in fragments stopped arriving. The
   work may have been done, and may still be running. It reaches the callers further up too, since their work was cut
   off with it. It is a `410` if what went away is a WebSocket client of the HTTP ingress.
-- `websocket_gone`, a `410`: a WebSocket client of the HTTP ingress went away before the request reached it, so nothing
-  ran there. Find the client's new connection, or another client. A task that returns this error, or `severed`, is sent
-  again until it succeeds, so handle it in a task that calls a client whose absence is not a failure, such as a browser.
-  A call to a client can also fail with `undelivered`, when the replica of the ingress that held its connection is gone.
-  It means the same, so return `errors.New("client is gone", http.StatusGone, "[websocket_gone]")` in its place.
 
 A time budget that runs out is a `504`, with no fault code.
 

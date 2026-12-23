@@ -116,7 +116,7 @@ func testWebSocketRoundTrip(t *testing.T) {
 		pending := f.send(ctx, host, "/expire", nil)
 		call := f.read(conn)
 		result := receiveSocketFixture(t, f.ctx, pending)
-		if errors.StatusCode(result.err) != http.StatusRequestTimeout || errors.FaultCode(result.err) != "time_budget" {
+		if errors.StatusCode(result.err) != http.StatusGatewayTimeout || errors.FaultCode(result.err) != "" {
 			t.Fatalf("expired call: %v", result.err)
 		}
 		// The late reply is dropped, and the next message to the client is the next request
@@ -498,7 +498,7 @@ func TestHTTPIngress_WebSocketPartialRepliesReleased(t *testing.T) {
 	f.write(conn, "HTTP/1.1 200 OK", outgoingID, http.Header{frame.HeaderFragment: {"1/2"}}, []byte("partial"))
 	waitForPartial(true)
 	result := receiveSocketFixture(t, f.ctx, call)
-	if errors.StatusCode(result.err) != http.StatusRequestTimeout || errors.FaultCode(result.err) != "time_budget" {
+	if errors.StatusCode(result.err) != http.StatusGatewayTimeout || errors.FaultCode(result.err) != "" {
 		t.Fatalf("expired call: %v", result.err)
 	}
 	waitForPartial(false)

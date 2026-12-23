@@ -1073,7 +1073,7 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	}
 	// A host that is not a connection's reaches nothing
 	result = receiveSocketFixture(t, f.ctx, f.send(f.ctx, id, "/x", nil))
-	if errors.FaultCode(result.err) != "ack_timeout" {
+	if errors.FaultCode(result.err) != "undelivered" {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
 	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})

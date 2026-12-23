@@ -105,9 +105,9 @@ the generated multicast trigger of the microservice that defines the events that
 
 It returns an error if the selector is not valid, such as one that names no label.
 
-If the client is gone, another is tried. When none is left, the error is a 410 with the fault code websocket_gone, which has the
-foreman send the step of a workflow again. Request returns the reply of the client, and Publish yields it alone. The rest is as
-[AllSockets] describes.
+If the client is gone, another is tried. When none is left, the error is a 404 with the fault code undelivered, as for a request
+that no microservice takes. Request returns the reply of the client, and Publish yields it alone. The rest is as [AllSockets]
+describes.
 */
 func AnySocket(svc service.Publisher, selector SocketSelector) (service.Publisher, error) {
 	err := selector.Validate()
@@ -256,7 +256,7 @@ func sendToWebSocket(
 		pub.Grant(RelayToSocket), // Whatever connection the extension segment of the host names
 	)
 	switch errors.FaultCode(err) {
-	case "websocket_gone", "ack_timeout":
+	case "socket_gone", "undelivered":
 		return nil, true, errors.Trace(err)
 	}
 	return res, false, err // No trace
@@ -283,7 +283,7 @@ func requestWebSocket(
 	if findErr != nil {
 		return nil, errors.Trace(findErr)
 	}
-	return nil, errors.New("no WebSocket client matches the selector", http.StatusGone, "[websocket_gone]")
+	return nil, errors.New("no WebSocket client matches the selector", http.StatusNotFound, "[undelivered]")
 }
 
 // publishWebSockets sends a request to all matching clients in parallel, and cancels the context once all have replied. It

@@ -536,8 +536,8 @@ the one thing a caller decides: whether the work can have run.
   responder that did take the request.
 - `severed`: the work was cut off and may run again: a responder that went silent while it worked on a request (see
   "Heartbeats tell a caller that its responder went away"), a handler that a shutdown cancelled, and a reply whose
-  fragments stopped arriving, or found no transfer to join, or whose answers did not all arrive. It is a `503`.
-  The HTTP ingress raises it as a `410` when a WebSocket client disconnects before its reply.
+  fragments stopped arriving, or found no transfer to join, or whose answers did not all arrive. It is a `503`,
+  and the HTTP ingress raises it as a `410` when a WebSocket client disconnects before its reply.
 
 A time budget that runs out is a `504`, with no fault code: one too small to send a request (`Publish`, `makeRequest`)
 or to serve it (`handleRequest`), one that runs out while awaiting the response, a transfer or a wait for keys that
@@ -562,7 +562,8 @@ is not a `503`, which suggests that a retry will succeed: the hostname may be a 
 error to which the handler gave another status keeps the status. The connector's own errors from before the handler
 (`ownUndelivered`) keep the code, since they are about the request itself. The rule is in `handleRequest` because that
 is the hop: where a handler's error becomes a reply, over either transport. The locality fallback, `refreshConfig`, the
-distributed cache, the foreman's dispatch and the HTTP ingress's token exchange act on it.
+distributed cache, the foreman's dispatch, the HTTP ingress's token exchange and the routers to WebSocket clients act
+on it.
 
 A caller takes `undelivered` on the word of the responder's connector, so a process that writes its replies to NATS
 itself could send it. It could send `severed` too, which also has its caller send the work again, so all it would gain

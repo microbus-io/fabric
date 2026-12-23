@@ -82,7 +82,7 @@ type socketCall struct {
 
 // socketGone is the error of a call that did not reach the client, because its connection is closed or closing.
 func socketGone(conn string) error {
-	return errors.New("the WebSocket connection is gone", http.StatusGone, "[websocket_gone]", "conn", conn)
+	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", conn)
 }
 
 // socketWrite is a message queued for the client, written one chunk at a time.

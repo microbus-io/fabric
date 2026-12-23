@@ -340,8 +340,8 @@ func (s *socket) writeChunk(job *socketWrite) bool {
 }
 
 // request sends a request to the client and waits for its reply. A call that did not reach the client, because the
-// connection is closed or draining, fails with websocket_gone, one whose connection closes before the reply with severed,
-// one whose context ends with time_budget, and one that the client answers with an error with that error.
+// connection is closed or draining, fails with socket_gone, one whose connection closes before the reply with severed,
+// one whose context ends with a 504, and one that the client answers with an error with that error.
 func (s *socket) request(
 	ctx context.Context, method string, path string, h http.Header, body []byte,
 ) (*http.Response, error) {
@@ -395,7 +395,7 @@ func (s *socket) request(
 		return nil, callErr
 	}
 	if !s.closing.Load() || ctx.Err() != nil {
-		return nil, errors.New("timeout", http.StatusRequestTimeout, "[time_budget]", "conn", s.id)
+		return nil, errors.New("timeout", http.StatusGatewayTimeout, "conn", s.id)
 	}
 	if sent {
 		// The whole request was written, so the client may have run it
