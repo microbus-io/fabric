@@ -50,8 +50,9 @@ It returns an error if the selector is not valid, such as one that names no labe
 
 A request goes to every matching client, and leaves out those that are gone. It is sent to none of them if a replica of the
 ingress fails to look for its connections. Publish returns the reply of each. It awaits the reply of each, so limit it with
-[pub.Timeout] if a client may not answer. Request returns an error, since it would return one reply of many: take [AnySocket]
-to send to one client.
+[pub.Timeout] if a client may not answer. The requests end with the context, as any call does, so range over the replies
+before a handler returns, or fire and forget in svc.Go. Request returns an error, since it would return one reply of many:
+take [AnySocket] to send to one client.
 
 A client that reconnects has two connections for a moment, and gets a request on the newer one only, or on the older one if
 the newer is gone. The connections of a client have the same clientKey, which the client gives at the upgrade, and the same
@@ -286,8 +287,8 @@ func requestWebSocket(
 }
 
 // publishWebSockets sends a request to all matching clients in parallel, and cancels the context once all have replied. It
-// tries the connections of a client newest first, until one is not gone. It returns when the requests are on their way,
-// whether or not the replies are iterated.
+// tries the connections of a client newest first, until one is not gone. It returns once it has found the connections, and
+// sends on goroutines of its own, on ctx, so a request that has not gone out when ctx ends is not sent, as with any call.
 func publishWebSockets(
 	ctx context.Context, cancel context.CancelFunc, svc service.Publisher, selector SocketSelector, req *webSocketRequest,
 ) iter.Seq[*pub.Response] {

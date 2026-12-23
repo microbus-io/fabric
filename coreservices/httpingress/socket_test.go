@@ -190,8 +190,8 @@ func TestHTTPIngress_WebSocketHeartbeat(t *testing.T) {
 	m := f.read(conn)
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
 	f.requireResult(call, 200, "ok")
-	// The fixture no longer reads, so it cannot respond to a ping
-	if s.ping(100 * time.Millisecond) {
+	// The fixture no longer reads, so it cannot respond to a ping, and no chunk was written since
+	if s.ping(100*time.Millisecond, time.Now()) {
 		t.Fatal("unanswered ping succeeded")
 	}
 	ticker := time.NewTicker(50 * time.Millisecond)

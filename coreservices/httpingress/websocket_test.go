@@ -17,6 +17,7 @@ limitations under the License.
 package httpingress
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -594,6 +595,105 @@ func TestHTTPIngress_WebSocketDisabledDuringUpgrade(t *testing.T) {
 	res := receiveSocketFixture(t, f.ctx, dialed)
 	if res == nil || res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("upgrade answered after WebSockets were turned off: %v", res)
+	}
+}
+
+// TestHTTPIngress_WebSocketOversizedReply checks that a reply in one message over the limit fails its own call with a 502 and no
+// fault code, and no other call on the connection, which stays open.
+func TestHTTPIngress_WebSocketOversizedReply(t *testing.T) {
+	f := newSocketFixture(t, true)
+	conn, host, _ := f.dial()
+	big := f.send(f.ctx, host, "/big", nil)
+	small := f.send(f.ctx, host, "/small", nil)
+	got := map[string]fixtureFrame{}
+	for range 2 {
+		m := f.read(conn)
+		got[m.path] = m
+	}
+	f.write(conn, "HTTP/1.1 200 OK", got["/big"].h.Get(frame.HeaderMsgId), nil, bytes.Repeat([]byte("x"), socketMessageLimit))
+	f.write(conn, "HTTP/1.1 200 OK", got["/small"].h.Get(frame.HeaderMsgId), nil, []byte("small"))
+	result := receiveSocketFixture(t, f.ctx, big)
+	if errors.StatusCode(result.err) != http.StatusBadGateway || errors.FaultCode(result.err) != "" {
+		t.Fatalf("oversized reply: %v", result.err)
+	}
+	f.requireResult(small, http.StatusOK, "small")
+
+	// A message held open past the limit fails its call at once, before it ends
+	open := f.send(f.ctx, host, "/open", nil)
+	m := f.read(conn)
+	w, err := conn.Writer(f.ctx, websocket.MessageBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := "HTTP/1.1 200 OK\r\n" + frame.HeaderMsgId + ": " + m.h.Get(frame.HeaderMsgId) + "\r\n" +
+		frame.HeaderOpCode + ": " + frame.OpCodeResponse + "\r\n\r\n"
+	_, err = w.Write([]byte(head))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Well past the limit, since the library holds the tail of a frame that is not the last until its buffer fills
+	_, err = w.Write(bytes.Repeat([]byte("x"), 2*socketMessageLimit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-open:
+		if errors.StatusCode(result.err) != http.StatusBadGateway {
+			t.Fatalf("reply held open: %v", result.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the call of a reply held open past the limit did not fail before the reply ended")
+	}
+	err = w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The connection takes calls still
+	after := f.send(f.ctx, host, "/after", nil)
+	m = f.read(conn)
+	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("after"))
+	f.requireResult(after, http.StatusOK, "after")
+}
+
+// TestHTTPIngress_WebSocketHeartbeatProgress checks that the heartbeat takes a chunk written since the last ping for a sign of
+// life, as of a client on a slow link whose pong waits behind the data on its way, and closes a connection that shows neither.
+func TestHTTPIngress_WebSocketHeartbeatProgress(t *testing.T) {
+	f := newSocketFixture(t, true)
+	// The client does not read, so it answers no ping
+	_, host, id := f.dial()
+	s, err := f.svc.socketPeer(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now()
+	call := f.send(f.ctx, host, "/progress", nil)
+	for s.lastWrite.Load() <= since.UnixNano() {
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-f.ctx.Done():
+			t.Fatal("no chunk was written")
+		}
+	}
+	// It is not pinged at all, since the write of a ping behind a full buffer would have the library close it
+	pinged := time.Now()
+	if !s.ping(time.Second, since) {
+		t.Fatal("closed a connection that took a chunk since the last ping")
+	}
+	if time.Since(pinged) > 500*time.Millisecond {
+		t.Fatal("pinged a connection that took a chunk since the last ping")
+	}
+	if s.ping(100*time.Millisecond, time.Now()) {
+		t.Fatal("kept a connection that took no chunk and answered no ping")
+	}
+	select {
+	case <-s.done:
+	case <-f.ctx.Done():
+		t.Fatal("the connection outlived the heartbeat")
+	}
+	result := receiveSocketFixture(t, f.ctx, call)
+	if errors.FaultCode(result.err) != "severed" {
+		t.Fatalf("call on the connection that the heartbeat closed: %v", result.err)
 	}
 }
 

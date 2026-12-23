@@ -37,8 +37,9 @@ import (
 )
 
 const (
-	webSocketProtocol      = "microbus.v1" // Versioned subprotocol for HTTP messages over WebSocket
-	socketChunkBytes       = 64 * 1024     // Body bytes per WebSocket message that the ingress sends
+	webSocketProtocol      = "microbus.v1"                        // Versioned subprotocol for HTTP messages over WebSocket
+	socketChunkBytes       = 64 * 1024                            // Body bytes per WebSocket message that the ingress sends
+	socketMessageLimit     = socketChunkBytes + socketHeaderLimit // Bytes of a WebSocket message that a client sends, at most
 	socketPingInterval     = 30 * time.Second
 	socketPongTimeout      = 10 * time.Second
 	socketHandshakeTimeout = 10 * time.Second

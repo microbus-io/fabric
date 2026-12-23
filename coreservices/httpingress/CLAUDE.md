@@ -826,7 +826,6 @@ The socket carries the ingress's requests to the client and the client's replies
 its own calls over HTTP, as any client of the ingress does, with keep-alive or HTTP/2 to keep them cheap. The ingress
 drops any message from a client that is not a reply to a call pending on its connection, a request, a malformed
 message or a text frame included, rather than closing the socket, since a reply can arrive after its call gave up.
-Only what the WebSocket library enforces, such as the read limit, closes it.
 
 Requests from the client went over the socket in an earlier version, and were dropped because they made the socket a
 second entry point into the middleware chain. It had to be kept aligned with REST on header limits, `Content-Length`,
@@ -978,6 +977,17 @@ message with a short header costs nothing the limit does not allow, and is not r
 cap because it is parsed into a map. The chunk size sets how finely the ingress interleaves the messages it sends: its
 writer rotates through its queue a chunk at a time, so a large message holds up the others for one chunk at most.
 
+The read loop holds each message to the limit itself, with the WebSocket library's own limit turned off, since the
+library closes the connection on a message over its limit, which fails every call in flight on it with `severed`, and
+the foreman would send the step of a reply that is too large to one worker after another, closing each. The loop reads
+up to the limit, discards the rest of a message over it without holding it, so that the limit still bounds the memory of
+a message, and fails only the call that it replies to (`refuseOversized`). The call fails as soon as the limit is
+passed, before the rest is discarded, so that a client that holds an oversized message open does not hold the call until
+its time budget runs out. That failure is a `502` with no fault code: the caller did nothing wrong, the reply was not
+valid, and the foreman does not send it again. A client that sends a message without end only keeps its own connection
+busy. Raising the limit would only move the point at which a client has to chunk, and raise the memory that each
+connection may hold.
+
 The body is the rest of the message after the blank line, and `Content-Length` is optional. A value that is present
 must be a valid number, since HTTP's parser rejects one that is not, but it is not compared with the body: the ingress
 replaces it with the length of the body it received, so a client, such as a page's JavaScript, need not count the
@@ -1041,8 +1051,18 @@ gateway relays to the client.
 
 The ingress does not limit the load a connection brings. Nothing caps the connections, the requests in flight on a
 connection, or the bytes it queues and reassembles, and socket messages do not count against `RequestMemoryLimit`
-as REST request bodies do. A client that stops reading blocks the writer until a ping cannot be written within the
-pong timeout, and the heartbeat then closes the connection.
+as REST request bodies do.
+
+The heartbeat tells a client that is gone from one that is slow. A client reads its socket in order, so the pong to a
+ping waits behind the data already on its way, and a client that reads steadily on a slow link answers late while a
+large transfer drains: one at about 90 KB/s with a megabyte in the buffers takes more than the pong timeout. So a
+connection that took a chunk since the previous ping is not pinged, and one that took none is closed unless it answers
+the ping (`socket.ping`), which a client that takes less than a chunk in the ping interval and the pong timeout, 40
+seconds, fails. The ping is skipped rather than its failure forgiven: the library closes the connection itself when the
+write of a ping times out behind a full buffer, so a ping on a slow link would close it regardless. A writer that is
+stuck holds the library's lock for writes, so the ping then waits for the lock, which times out without closing
+anything, and the heartbeat closes the connection. A client that stops reading makes no progress once the buffers are
+full, so the heartbeat still closes it. Whether a call is too slow is its time budget's to say, not the heartbeat's.
 
 The chunk size (64 KiB), the ping interval (30 seconds), the pong timeout (10 seconds) and the handshake timeout (10
 seconds) are constants rather than configs, because no deployment is expected to tune them.
@@ -1170,7 +1190,7 @@ above:
   requests' chunks.
 - Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`, and `Microbus-Op-Code`:
   `Res`, or `Err` for an error, with the error in the body as `{"err":{"error":"message","statusCode":500}}`. Send a body over
-  64 KiB in chunks, each WebSocket message at most 96 KiB with a header block of at most 32 KiB. `Content-Length` is
-  optional.
+  64 KiB in chunks, each WebSocket message at most 96 KiB with a header block of at most 32 KiB. A reply in a message over
+  that fails its call with a `502`. `Content-Length` is optional.
 - Apply `Microbus-Time-Budget`, in milliseconds, to the request. A reply after it has run out is dropped.
 - Send nothing over the socket but replies, and make its own calls over HTTP. The ingress drops anything else.

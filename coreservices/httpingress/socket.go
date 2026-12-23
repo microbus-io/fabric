@@ -19,6 +19,7 @@ package httpingress
 import (
 	"container/list"
 	"context"
+	"io"
 	"net/http"
 	"strconv"
 	"sync"
@@ -47,6 +48,7 @@ type socket struct {
 	done        chan struct{}
 	closing     atomic.Bool   // A close has begun, so the catalog no longer reports the connection
 	closed      chan struct{} // Closed when a close begins, ending the calls pending on the connection
+	lastWrite   atomic.Int64  // When a chunk was last written to the client, in Unix nanoseconds
 	expiry      time.Duration // How long the connection stays open before it drains
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
@@ -184,7 +186,7 @@ func (s *socket) retire() {
 func (s *socket) run() {
 	expire := time.AfterFunc(s.expiry, s.drain)
 	defer expire.Stop()
-	s.conn.SetReadLimit(int64(socketChunkBytes + socketHeaderLimit))
+	s.conn.SetReadLimit(-1) // The read loop holds a message to socketMessageLimit itself, and fails only the call of one over it
 	var tasks sync.WaitGroup
 	tasks.Go(s.writeLoop)
 	tasks.Go(s.pingLoop)
@@ -201,32 +203,40 @@ func (s *socket) run() {
 	close(s.done)
 }
 
-// pingLoop pings the client periodically until the connection closes or the client stops answering.
+// pingLoop pings the client periodically until the connection closes or the client shows no sign of life.
 func (s *socket) pingLoop() {
 	periodic := time.NewTicker(socketPingInterval)
 	defer periodic.Stop()
+	since := time.Now()
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-periodic.C:
-			if !s.ping(socketPongTimeout) {
+			pinged := time.Now()
+			if !s.ping(socketPongTimeout, since) {
 				return
 			}
+			since = pinged
 		}
 	}
 }
 
-// ping closes the connection unless the client answers a ping within the timeout.
-func (s *socket) ping(timeout time.Duration) bool {
+// ping closes the connection unless a chunk was written to it since the given time, or the client answers a ping within the
+// timeout. A chunk written is a sign of life, and it is not pinged then: a pong waits behind the data already on its way, and the
+// library closes the connection when the write of a ping times out behind a full buffer.
+func (s *socket) ping(timeout time.Duration, since time.Time) bool {
+	if s.lastWrite.Load() > since.UnixNano() {
+		return true
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 	err := s.conn.Ping(ctx)
-	if err != nil {
-		s.terminate("heartbeat")
-		return false
+	if err == nil {
+		return true
 	}
-	return true
+	s.terminate("heartbeat")
+	return false
 }
 
 // enqueueLocked queues a message for the writer. The caller holds s.mu.
@@ -325,6 +335,7 @@ func (s *socket) writeChunk(job *socketWrite) bool {
 		s.terminate("write_failed")
 		return false
 	}
+	s.lastWrite.Store(time.Now().UnixNano())
 	return true
 }
 
@@ -443,17 +454,35 @@ func (s *socket) assembleReply(m *socketMessage) (*socketMessage, error) {
 // pending call, since a reply can arrive after its call gave up.
 func (s *socket) readLoop() {
 	for {
-		kind, data, err := s.conn.Read(s.ctx)
+		kind, reader, err := s.conn.Reader(s.ctx)
 		if err != nil {
 			return
 		}
-		err = s.receive(kind, data)
+		data, err := io.ReadAll(io.LimitReader(reader, socketMessageLimit+1))
 		if err != nil {
-			s.svc.LogDebug(s.ctx, "Dropped a message of a WebSocket client",
-				"conn", s.id,
-				"error", err,
-			)
+			return
 		}
+		if len(data) > socketMessageLimit {
+			// The call fails at once, whenever the message ends, and the rest is discarded rather than held, so that the limit
+			// bounds the memory of a message
+			s.logDropped(s.refuseOversized(kind, data))
+			_, err = io.Copy(io.Discard, reader)
+			if err != nil {
+				return
+			}
+			continue
+		}
+		s.logDropped(s.receive(kind, data))
+	}
+}
+
+// logDropped logs the error of a message of the client that was dropped, if any.
+func (s *socket) logDropped(err error) {
+	if err != nil {
+		s.svc.LogDebug(s.ctx, "Dropped a message of a WebSocket client",
+			"conn", s.id,
+			"error", err,
+		)
 	}
 }
 
@@ -474,6 +503,31 @@ func (s *socket) receive(kind websocket.MessageType, data []byte) error {
 		s.receiveReply(m)
 	}
 	return nil
+}
+
+// refuseOversized fails the call that a message over socketMessageLimit replies to, which the client was to send in chunks. It
+// is given the start of the message, which holds its header block. Only that call fails, rather than every call on the
+// connection, and it is no fault of the caller, so it fails with a 502 and no fault code, which the foreman does not send again.
+func (s *socket) refuseOversized(kind websocket.MessageType, start []byte) error {
+	if kind != websocket.MessageBinary {
+		return errors.New("not a binary message")
+	}
+	m, err := parseSocketMessage(start)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if call := s.pending[m.id]; call != nil && call.sent && call.err == nil {
+		select {
+		case call.reply <- nil:
+			call.err = errors.New("the WebSocket client replied in a message over %d bytes, rather than in chunks",
+				socketMessageLimit, http.StatusBadGateway, "conn", s.id,
+			)
+		default:
+		}
+	}
+	return errors.New("message over %d bytes", socketMessageLimit)
 }
 
 // receiveReply delivers a client's reply to the call that awaits it. A reply that no sent call awaits is dropped.
