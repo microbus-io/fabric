@@ -31,7 +31,7 @@ const Hostname = "yellowpages.example"
 const Name = "YellowPages"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 17
+const Version = 18
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `YellowPages persists persons in a SQL database.`
@@ -150,13 +150,13 @@ type CreateRESTOut struct { // MARKER: CreateREST
 // LoadREST loads a person by key via REST.
 var LoadREST = define.Function{ // MARKER: LoadREST
 	Name: "LoadREST",
-	Host: Hostname, Method: "GET", Route: "/persons/{key}",
+	Host: Hostname, Method: "GET", Route: "/persons/{personKey}",
 	In: LoadRESTIn{}, Out: LoadRESTOut{},
 }
 
 // LoadRESTIn are the input arguments of LoadREST.
 type LoadRESTIn struct { // MARKER: LoadREST
-	Key int `json:"key,omitzero"`
+	PersonKey int `json:"personKey,omitzero"`
 }
 
 // LoadRESTOut are the output arguments of LoadREST.
@@ -168,13 +168,13 @@ type LoadRESTOut struct { // MARKER: LoadREST
 // StoreREST updates an existing person via REST.
 var StoreREST = define.Function{ // MARKER: StoreREST
 	Name: "StoreREST",
-	Host: Hostname, Method: "PUT", Route: "/persons/{key}",
+	Host: Hostname, Method: "PUT", Route: "/persons/{personKey}",
 	In: StoreRESTIn{}, Out: StoreRESTOut{},
 }
 
 // StoreRESTIn are the input arguments of StoreREST.
 type StoreRESTIn struct { // MARKER: StoreREST
-	Key             int     `json:"key,omitzero"`
+	PersonKey       int     `json:"personKey,omitzero"`
 	HTTPRequestBody *Person `json:"-" jsonschema_description:"The new values of the person"`
 }
 
@@ -186,13 +186,13 @@ type StoreRESTOut struct { // MARKER: StoreREST
 // DeleteREST deletes an existing person via REST.
 var DeleteREST = define.Function{ // MARKER: DeleteREST
 	Name: "DeleteREST",
-	Host: Hostname, Method: "DELETE", Route: "/persons/{key}",
+	Host: Hostname, Method: "DELETE", Route: "/persons/{personKey}",
 	In: DeleteRESTIn{}, Out: DeleteRESTOut{},
 }
 
 // DeleteRESTIn are the input arguments of DeleteREST.
 type DeleteRESTIn struct { // MARKER: DeleteREST
-	Key int `json:"key,omitzero"`
+	PersonKey int `json:"personKey,omitzero"`
 }
 
 // DeleteRESTOut are the output arguments of DeleteREST.

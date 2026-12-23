@@ -721,6 +721,124 @@ func TestParseServiceRejectsBodyOfBodilessMethod(t *testing.T) {
 	}
 }
 
+// TestParseServiceRejectsArgumentNamedAsBodyField pins that no argument has the name of a field of the HTTPRequestBody,
+// whether the type of the body is declared in the api package or in another.
+func TestParseServiceRejectsArgumentNamedAsBodyField(t *testing.T) {
+	assert := testarossa.For(t)
+	root := t.TempDir()
+	apiDir := filepath.Join(root, "svc", "svcapi")
+	write := func(name string, src string) {
+		path := filepath.Join(root, name)
+		assert.NoError(os.MkdirAll(filepath.Dir(path), 0o755))
+		assert.NoError(os.WriteFile(path, []byte(src), 0o644))
+	}
+	write("go.mod", "module example.com/app\n")
+	write("shared/shared.go", `package shared
+
+import (
+	"example.com/app/shared/base"
+	clock "time"
+)
+
+type Item struct {
+	base.Record
+	Name string `+"`json:\"name,omitzero\"`"+`
+	At   clock.Time `+"`json:\"at\"`"+`
+}
+`)
+	write("shared/odd/odd.go", "package other\n\ntype Record struct {\n\tKey int `json:\"key\"`\n}\n")
+	write("shared/unresolved.go", "package shared\n\nimport \"example.com/app/shared/odd\"\n\ntype Odd struct {\n\tother.Record\n}\n")
+	write("shared/base/base.go", "package base\n\ntype Record struct {\n\tKey int `json:\"key\"`\n}\n")
+
+	parse := func(kind string, body string, types string) error {
+		write("svc/svcapi/definition.go", "package svcapi\n\nimport (\n\t\"net/url\"\n\n\t\"example.com/app/shared\"\n"+
+			"\t\"github.com/microbus-io/fabric/define\"\n)\n\nconst Hostname = \"my.service\"\n\n"+
+			"var F = define."+kind+"{Name: \"F\", Host: Hostname, Method: \"PUT\", Route: \"/f/{key}\", In: FIn{}, Out: FOut{}}\n"+
+			"type FIn struct {\n\tKey int `json:\"key\"`\n\tHost string `json:\"Host\"`\n\tHTTPRequestBody "+body+" `json:\"-\"`\n}\n"+
+			"type FOut struct{}\n"+types+"\n")
+		_, err := parseService(apiDir)
+		return err
+	}
+	const (
+		withKey    = "type T struct {\n\tKey string `json:\"key\"`\n}\n"
+		withoutKey = "type T struct {\n\tID int `json:\"id\"`\n\tKey int `json:\"-\"`\n\tkey int\n}\n"
+	)
+	for _, tc := range []struct{ name, body, types, arg string }{
+		{"struct", "T", withKey, "key"},
+		{"pointer", "*T", withKey, "key"},
+		{"alias", "*A", withKey + "type A = B\ntype B T\n", "key"},
+		{"generic", "*G[int]", "type G[X any] struct {\n\tKey X `json:\"key\"`\n}\n", "key"},
+		{"embedded", "E", withKey + "type E struct {\n\t*T\n}\n", "key"},
+		{"embedded_with_name", "E", withoutKey + "type E struct {\n\tT `json:\"key\"`\n}\n", "key"},
+		{"another_package", "*shared.Item", "", "key"},
+		{"alias_of_another_package", "Item", "type Item = shared.Item\n", "key"},
+		{"standard_library", "url.URL", "", "Host"},
+	} {
+		for _, kind := range []string{"Function", "OutboundEvent"} {
+			err := parse(kind, tc.body, tc.types)
+			if assert.Error(err, tc.name) {
+				assert.Contains(err.Error(), "argument "+tc.arg+" of F has the name of a field of its httpRequestBody", tc.name)
+			}
+		}
+	}
+	for _, tc := range []struct{ name, body, types string }{
+		{"no_such_field", "*T", withoutKey},
+		{"case_of_letters", "T", "type T struct {\n\tKEY int\n}\n"},
+		{"ambiguous", "E", withKey + "type U T\ntype E struct {\n\tT\n\tU\n}\n"},
+		{"list", "[]T", withKey},
+		{"map", "map[string]T", withKey},
+		{"any", "any", ""},
+		{"nested", "N", withKey + "type N struct {\n\tT T `json:\"t\"`\n}\n"},
+		{"embedded_under_its_name", "E", withKey + "type E struct {\n\tT `json:\"t\"`\n}\n"},
+		{"embedded_ignored", "E", withKey + "type E struct {\n\tT `json:\"-\"`\n}\n"},
+		{"embeds_itself", "E", "type E struct {\n\t*E\n}\n"},
+		{"name_not_suggested_by_path", "shared.Odd", ""},
+	} {
+		assert.NoError(parse("Function", tc.body, tc.types), tc.name)
+	}
+
+	// The directory can be relative
+	assert.Error(parse("Function", "*shared.Item", ""))
+	t.Chdir(filepath.Join(root, "svc"))
+	_, err := parseService("svcapi")
+	if assert.Error(err) {
+		assert.Contains(err.Error(), "argument key of F has the name of a field of its httpRequestBody")
+	}
+}
+
+// TestParseServiceRejectsPathArgumentsOfTwoNames pins that routes that match the same paths name their arguments alike.
+func TestParseServiceRejectsPathArgumentsOfTwoNames(t *testing.T) {
+	assert := testarossa.For(t)
+	parse := func(route1 string, route2 string) error {
+		_, err := parseService(writeDefinition(t, `
+var F = define.Web{Name: "F", Host: Hostname, Method: "GET", Route: "`+route1+`"}
+var G = define.Web{Name: "G", Host: Hostname, Method: "PUT", Route: "`+route2+`"}`))
+		return err
+	}
+	for _, routes := range [][2]string{
+		{"/x/{a}", "/x/{b}"},
+		{"/x/{a}", ":443/x/{b}"},
+		{"/x/{a}", "//my.service/x/{b}"},
+		{"/x/{a}", "/x/{b...}"},
+		{"/x/{a}/y/{b}", "/x/{a}/y/{c}"},
+	} {
+		err := parse(routes[0], routes[1])
+		if assert.Error(err, routes) {
+			assert.Contains(err.Error(), "of F and G differ only in the names of their path arguments", routes)
+		}
+	}
+	for _, routes := range [][2]string{
+		{"/x/{a}", "/x/{a}"},
+		{"/x/{a}", "/x/{a...}"},
+		{"/x/{a}", "/y/{b}"},
+		{"/x/{a}", ":444/x/{b}"},
+		{"/x/{a}", "//other.host/x/{b}"},
+		{"/x/{a}/y", "/x/{b}/z"},
+	} {
+		assert.NoError(parse(routes[0], routes[1]), routes)
+	}
+}
+
 // TestParseServiceRejectsUnusableMetricLabels pins that a metric's label becomes a parameter of its recorder, so it is
 // an identifier that is not a keyword or a name the recorder uses, listed once.
 func TestParseServiceRejectsUnusableMetricLabels(t *testing.T) {

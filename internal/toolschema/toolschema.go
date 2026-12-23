@@ -28,7 +28,9 @@ import (
 	"strings"
 
 	"github.com/invopop/jsonschema"
+	"github.com/microbus-io/errors"
 
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/openapi"
 )
 
@@ -47,14 +49,14 @@ func TakesObject(doc *openapi.Document, op *openapi.Operation) bool {
 	return body.Type == "object" || body.Type == "" && body.Ref == "" && !isBoolean(body, false)
 }
 
-// Input returns the JSON Schema of the input of an operation that TakesObject. It is the schema of the request body, or
-// if there is none, an object whose properties are the operation's parameters. The schema is of type "object" and
-// stands on its own: the types it refers to are inlined, other than recursive ones, which are under its $defs. The
-// properties keep their order.
+// Input returns the JSON Schema of the input of an operation that TakesObject, an object whose properties are the
+// operation's parameters and the fields of its request body, if there is one. The schema stands on its own: the types it
+// refers to are inlined, other than recursive ones, which are under its $defs. The properties keep their order.
 func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
-	input := bodySchema(doc, op)
-	if input == nil {
-		input = parametersSchema(op)
+	input := parametersSchema(op)
+	body := bodySchema(doc, op)
+	if body != nil {
+		input = merge(input, body)
 	}
 	in := &inliner{
 		doc:       doc,
@@ -72,6 +74,55 @@ func Input(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 		schema.Definitions = in.defs
 	}
 	return schema
+}
+
+// QueryArguments returns the names of the arguments of an operation that a call sends in the query of its request: the
+// parameters of the operation that its request body has no field for. There are none if it has no request body.
+func QueryArguments(doc *openapi.Document, op *openapi.Operation) (names []string) {
+	body := bodySchema(doc, op)
+	if body == nil {
+		return nil
+	}
+	for pair := parametersSchema(op).Properties.Oldest(); pair != nil; pair = pair.Next() {
+		if body.Properties != nil {
+			_, ok := body.Properties.Get(pair.Key)
+			if ok {
+				continue
+			}
+		}
+		names = append(names, pair.Key)
+	}
+	return names
+}
+
+// SplitArguments splits the arguments of a tool call, a JSON object, between the query and the body of its request.
+// The query gets the queryArguments, other than those that are null, which are taken for not given.
+func SplitArguments(arguments json.RawMessage, queryArguments []string) (query url.Values, body json.RawMessage, err error) {
+	if len(queryArguments) == 0 {
+		return nil, arguments, nil
+	}
+	var inBody map[string]json.RawMessage
+	err = json.Unmarshal(arguments, &inBody)
+	if err != nil {
+		return nil, nil, errors.Trace(err)
+	}
+	inQuery := map[string]json.RawMessage{}
+	for _, name := range queryArguments {
+		value, ok := inBody[name]
+		if ok && string(value) != "null" {
+			inQuery[name] = value
+		}
+		delete(inBody, name)
+	}
+	query, err = httpx.EncodeDeepObject(inQuery)
+	if err != nil {
+		return nil, nil, errors.Trace(err)
+	}
+	body, err = json.Marshal(inBody)
+	if err != nil {
+		return nil, nil, errors.Trace(err)
+	}
+	return query, body, nil
 }
 
 // Output returns the JSON Schema of the JSON that an operation returns when it succeeds, or nil if the document does not
@@ -101,6 +152,28 @@ func Output(doc *openapi.Document, op *openapi.Operation) *jsonschema.Schema {
 func isBoolean(schema *jsonschema.Schema, value bool) bool {
 	b, err := json.Marshal(schema)
 	return err == nil && string(b) == strconv.FormatBool(value)
+}
+
+// merge returns the schema of an object that has the properties of both schemas.
+func merge(parameters *jsonschema.Schema, body *jsonschema.Schema) *jsonschema.Schema {
+	if parameters.Properties.Len() == 0 {
+		return body
+	}
+	merged := jsonschema.Schema{} // Admits any input too, but can be given properties
+	if !isBoolean(body, true) {
+		merged = *body
+	}
+	merged.Properties = jsonschema.NewProperties()
+	for _, schema := range []*jsonschema.Schema{parameters, body} {
+		if schema.Properties == nil {
+			continue
+		}
+		for pair := schema.Properties.Oldest(); pair != nil; pair = pair.Next() {
+			merged.Properties.Set(pair.Key, pair.Value)
+		}
+	}
+	merged.Required = slices.Concat(parameters.Required, body.Required)
+	return &merged
 }
 
 // bodySchema returns the schema of the operation's request body, or nil if it has none.

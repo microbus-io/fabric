@@ -49,9 +49,9 @@ type ToDo interface {
 	Delete(ctx context.Context, key int) (deleted bool, err error)                                                                   // MARKER: Delete
 	List(ctx context.Context, query yellowpagesapi.Query) (persons []*yellowpagesapi.Person, err error)                              // MARKER: List
 	CreateREST(ctx context.Context, httpRequestBody *yellowpagesapi.Person) (key int, httpStatusCode int, err error)                 // MARKER: CreateREST
-	LoadREST(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error)                  // MARKER: LoadREST
-	StoreREST(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error)                  // MARKER: StoreREST
-	DeleteREST(ctx context.Context, key int) (httpStatusCode int, err error)                                                         // MARKER: DeleteREST
+	LoadREST(ctx context.Context, personKey int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error)            // MARKER: LoadREST
+	StoreREST(ctx context.Context, personKey int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error)            // MARKER: StoreREST
+	DeleteREST(ctx context.Context, personKey int) (httpStatusCode int, err error)                                                   // MARKER: DeleteREST
 	ListREST(ctx context.Context, q yellowpagesapi.Query) (httpResponseBody []*yellowpagesapi.Person, httpStatusCode int, err error) // MARKER: ListREST
 	Demo(w http.ResponseWriter, r *http.Request) (err error)                                                                         // MARKER: Demo
 }
@@ -302,7 +302,7 @@ func (svc *Intermediate) doLoadREST(w http.ResponseWriter, r *http.Request) (err
 	var in yellowpagesapi.LoadRESTIn
 	var out yellowpagesapi.LoadRESTOut
 	err = marshalFunction(w, r, yellowpagesapi.LoadREST.Route, &in, &out, func(_ any, _ any) error {
-		out.HTTPResponseBody, out.HTTPStatusCode, err = svc.LoadREST(r.Context(), in.Key)
+		out.HTTPResponseBody, out.HTTPStatusCode, err = svc.LoadREST(r.Context(), in.PersonKey)
 		return err // No trace
 	})
 	return err // No trace
@@ -313,7 +313,7 @@ func (svc *Intermediate) doStoreREST(w http.ResponseWriter, r *http.Request) (er
 	var in yellowpagesapi.StoreRESTIn
 	var out yellowpagesapi.StoreRESTOut
 	err = marshalFunction(w, r, yellowpagesapi.StoreREST.Route, &in, &out, func(_ any, _ any) error {
-		out.HTTPStatusCode, err = svc.StoreREST(r.Context(), in.Key, in.HTTPRequestBody)
+		out.HTTPStatusCode, err = svc.StoreREST(r.Context(), in.PersonKey, in.HTTPRequestBody)
 		return err // No trace
 	})
 	return err // No trace
@@ -324,7 +324,7 @@ func (svc *Intermediate) doDeleteREST(w http.ResponseWriter, r *http.Request) (e
 	var in yellowpagesapi.DeleteRESTIn
 	var out yellowpagesapi.DeleteRESTOut
 	err = marshalFunction(w, r, yellowpagesapi.DeleteREST.Route, &in, &out, func(_ any, _ any) error {
-		out.HTTPStatusCode, err = svc.DeleteREST(r.Context(), in.Key)
+		out.HTTPStatusCode, err = svc.DeleteREST(r.Context(), in.PersonKey)
 		return err // No trace
 	})
 	return err // No trace

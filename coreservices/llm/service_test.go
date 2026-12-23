@@ -1109,6 +1109,105 @@ func TestLLM_ToolInputNotObject(t *testing.T) {
 	assert.Equal(http.StatusBadRequest, errors.StatusCode(err))
 }
 
+// storeIn has arguments in the path and the query beside a body.
+type storeIn struct {
+	Key             string      `json:"key"`
+	Notify          bool        `json:"notify"`
+	HTTPRequestBody storeRecord `json:"-"`
+}
+type storeRecord struct {
+	Name string `json:"name"`
+}
+type storeOut struct {
+	Key    string      `json:"key"`
+	Notify bool        `json:"notify"`
+	Record storeRecord `json:"record"`
+}
+
+// labelIn has arguments beside a body that can have any field.
+type labelIn struct {
+	Key             string            `json:"key"`
+	Count           int64             `json:"count"`
+	HTTPRequestBody map[string]string `json:"-"`
+}
+type labelOut struct {
+	Key    string            `json:"key"`
+	Count  int64             `json:"count"`
+	Labels map[string]string `json:"labels"`
+}
+
+// subscribeStore subscribes two functions that return the arguments that they were given.
+func subscribeStore(c *connector.Connector) error {
+	err := c.Subscribe("Label", func(w http.ResponseWriter, r *http.Request) error {
+		var in labelIn
+		err := httpx.ReadInputPayload(r, "/label/{key}", &in)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		return httpx.WriteOutputPayload(w, labelOut{
+			Key:    in.Key,
+			Count:  in.Count,
+			Labels: in.HTTPRequestBody,
+		})
+	}, sub.At("PUT", "/label/{key}"), sub.Function(labelIn{}, labelOut{}))
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return c.Subscribe("Store", func(w http.ResponseWriter, r *http.Request) error {
+		var in storeIn
+		err := httpx.ReadInputPayload(r, "/store/{key}", &in)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		return httpx.WriteOutputPayload(w, storeOut{
+			Key:    in.Key,
+			Notify: in.Notify,
+			Record: in.HTTPRequestBody,
+		})
+	}, sub.At("PUT", "/store/{key}"), sub.Function(storeIn{}, storeOut{}))
+}
+
+// TestLLM_ToolPathArguments checks that a tool with an httpRequestBody gets the arguments in its path and its query too.
+func TestLLM_ToolPathArguments(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	assert := testarossa.For(t)
+
+	svc := NewService()
+	toolSvc := connector.New("path.arguments.test")
+	assert.NoError(subscribeStore(toolSvc))
+	app := application.New()
+	app.Add(svc, toolSvc)
+	app.RunInTest(t)
+
+	tools, err := svc.fetchTools(ctx, []string{
+		"PUT https://path.arguments.test/store/{key}",
+		"PUT https://path.arguments.test/label/{key}",
+	})
+	assert.NoError(err)
+	if !assert.Len(tools, 2) {
+		return
+	}
+	for _, tc := range []struct {
+		tool      int
+		arguments string
+		expected  string
+	}{
+		{0, `{"key":"a/b","name":"Ann","notify":true}`, `{"key":"a/b","notify":true,"record":{"name":"Ann"}}`},
+		{0, `{"key":null,"name":"Ann","notify":null}`, `{"key":"","notify":false,"record":{"name":"Ann"}}`},
+		{0, `{"key":"../x?notify=true#y"}`, `{"key":"../x?notify=true#y","notify":false,"record":{"name":""}}`},
+		{0, `{"key":"a","notify":"yes"}`, `{"error":"invalid value for argument 'notify' of type bool"}`},
+		{1, `{"key":"a/b","count":9007199254740993,"color":"red"}`, `{"key":"a/b","count":9007199254740993,"labels":{"color":"red"}}`},
+	} {
+		result, err := svc.executeTool(ctx, llmapi.ToolCall{
+			Name:      tools[tc.tool].Name,
+			Arguments: json.RawMessage(tc.arguments),
+		}, tools)
+		assert.NoError(err)
+		assert.Equal(tc.expected, strings.TrimSpace(result.Output), tc.arguments)
+	}
+}
+
 // TestLLM_ToolErrorDetails checks that the message of an internal error is whole only in LOCAL and TESTING.
 func TestLLM_ToolErrorDetails(t *testing.T) {
 	t.Parallel()

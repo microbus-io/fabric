@@ -311,7 +311,8 @@ func buildConfig(svc *service, f feature) *configView {
 
 // isNamedString returns whether typ is a type that the api package defines over string, such as type PortSpec string.
 func isNamedString(svc *service, typ string) bool {
-	return svc.nonStructs[typ] == typeDecl{typ: "string"}
+	decl := svc.nonStructs[typ]
+	return decl.typ == "string" && !decl.alias
 }
 
 // buildMetric builds the view for a metric.

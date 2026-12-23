@@ -17,8 +17,8 @@ Add JSON endpoints `Create`, `Load` (returning `found`), `Store` (returning `sto
 and `List`, which filters by first name, last name and email, orders by key, and pages with a limit (100 by
 default, at most 1000) and an offset.
 
-Add REST endpoints that wrap them: `POST /persons`, `GET /persons/{key}`, `PUT /persons/{key}`,
-`DELETE /persons/{key}` and `GET /persons`, returning 201, 200, 204 and 404 as appropriate.
+Add REST endpoints that wrap them: `POST /persons`, `GET /persons/{personKey}`, `PUT /persons/{personKey}`,
+`DELETE /persons/{personKey}` and `GET /persons`, returning 201, 200, 204 and 404 as appropriate.
 
 Creating or storing a person with the email of another person returns a 409 error, on every supported database.
 

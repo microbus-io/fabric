@@ -173,6 +173,29 @@ func TestToolSchema_Input(t *testing.T) {
 		},"$defs":{"Node":{"type":"object","properties":{"next":{"$ref":"#/$defs/Node"}}}}}`, doc, op)
 	})
 
+	t.Run("parameters_and_body", func(t *testing.T) {
+		doc := document(t, map[string]string{
+			"IN":   `{"$ref":"#/components/schemas/Node"}`,
+			"Node": `{"type":"object","required":["name"],"properties":{"name":{"type":"string"},"next":{"$ref":"#/components/schemas/Node"}}}`,
+		})
+		for body, expected := range map[string]string{
+			`{"$ref":"#/components/schemas/IN"}`: `{"type":"object","required":["id","name"],"properties":{
+				"id":{"type":"string"},"x":{"type":"boolean"},"name":{"type":"string"},"next":{"$ref":"#/$defs/Node"}},
+				"$defs":{"Node":{"type":"object","required":["name"],"properties":{
+				"name":{"type":"string"},"next":{"$ref":"#/$defs/Node"}}}}}`,
+			`{"type":"object","additionalProperties":{"type":"string"}}`: `{"type":"object","additionalProperties":{"type":"string"},
+				"required":["id"],"properties":{"id":{"type":"string"},"x":{"type":"boolean"}}}`,
+			`true`: `{"type":"object","required":["id"],"properties":{"id":{"type":"string"},"x":{"type":"boolean"}}}`,
+		} {
+			op := operation(t, body)
+			op.Parameters = []*openapi.Parameter{
+				{Name: "id", In: "path", Schema: &jsonschema.Schema{Type: "string"}, Required: true},
+				{Name: "x", In: "query", Schema: &jsonschema.Schema{Type: "boolean"}},
+			}
+			equalJSON(t, expected, doc, op)
+		}
+	})
+
 	t.Run("recursive_types", func(t *testing.T) {
 		doc := document(t, map[string]string{
 			// A recursive type at the root is an object in place, not a reference
@@ -253,4 +276,81 @@ func TestToolSchema_Output(t *testing.T) {
 	}
 	testarossa.Nil(t, Output(doc, &openapi.Operation{}))
 	testarossa.Nil(t, Output(doc, &openapi.Operation{Responses: map[string]*openapi.Response{"2XX": {}}}))
+}
+
+// TestToolSchema_QueryArguments checks that the query gets the parameters that the body has no field for.
+func TestToolSchema_QueryArguments(t *testing.T) {
+	t.Parallel()
+
+	doc := document(t, map[string]string{
+		"IN": `{"type":"object","properties":{"name":{"type":"string"},"KEY":{"type":"string"}}}`,
+	})
+	parameters := []*openapi.Parameter{
+		{Name: "key", In: "path"},
+		{Name: "x", In: "query"},
+	}
+	for _, tc := range []struct {
+		name     string
+		body     string
+		expected []string
+	}{
+		{"struct", `{"$ref":"#/components/schemas/IN"}`, []string{"key", "x"}},
+		{"map", `{"type":"object","additionalProperties":{"type":"string"}}`, []string{"key", "x"}},
+		{"any", `true`, []string{"key", "x"}},
+		{"fields_of_the_body", `{"type":"object","properties":{"key":{"type":"string"},"x":{"type":"string"}}}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			op := operation(t, tc.body)
+			op.Parameters = parameters
+			assert.Equal(tc.expected, QueryArguments(doc, op))
+		})
+	}
+
+	t.Run("no_body", func(t *testing.T) {
+		assert := testarossa.For(t)
+		assert.Len(QueryArguments(doc, &openapi.Operation{Parameters: parameters}), 0)
+	})
+
+	t.Run("path_of_workflow", func(t *testing.T) {
+		assert := testarossa.For(t)
+		op := operation(t, `{"$ref":"#/components/schemas/IN"}`)
+		op.Parameters = parameters[:1]
+		op.XFeatureType = openapi.FeatureWorkflow
+		assert.Len(QueryArguments(doc, op), 0)
+	})
+}
+
+// TestToolSchema_SplitArguments checks which part of a request each argument goes to.
+func TestToolSchema_SplitArguments(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name           string
+		arguments      string
+		queryArguments []string
+		query          string
+		body           string
+	}{
+		{"none_in_query", `{ "b":1, "a":null }`, nil, ``, `{ "b":1, "a":null }`},
+		{"both", `{"key":"a/b","n":9007199254740993,"name":"Ann","big":9007199254740993}`, []string{"key", "n"},
+			`key=a%2Fb&n=9007199254740993`, `{"big":9007199254740993,"name":"Ann"}`},
+		{"nested", `{"key":{"x":[1,2]},"name":{"x":[1,2]}}`, []string{"key"}, `key%5Bx%5D%5B0%5D=1&key%5Bx%5D%5B1%5D=2`, `{"name":{"x":[1,2]}}`},
+		{"null", `{"key":null,"name":null}`, []string{"key"}, ``, `{"name":null}`},
+		{"text_null", `{"key":"null"}`, []string{"key"}, `key=%22null%22`, `{}`},
+		{"not_given", `{"name":"Ann"}`, []string{"key"}, ``, `{"name":"Ann"}`},
+		{"case_of_letters", `{"key":"a","KEY":"b"}`, []string{"key"}, `key=a`, `{"KEY":"b"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			query, body, err := SplitArguments(json.RawMessage(tc.arguments), tc.queryArguments)
+			assert.NoError(err)
+			assert.Equal(tc.query, query.Encode())
+			assert.Equal(tc.body, string(body))
+		})
+	}
+
+	assert := testarossa.For(t)
+	_, _, err := SplitArguments(json.RawMessage(`[1]`), []string{"key"})
+	assert.Error(err)
 }

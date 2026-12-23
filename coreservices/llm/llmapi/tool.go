@@ -22,13 +22,14 @@ import "encoding/json"
 // produced internally by the LLM service from the OpenAPI documents of each requested host;
 // callers of [Client.Chat] supply endpoint URLs, not Tool values.
 type Tool struct {
-	Name         string          `json:"name,omitzero" jsonschema_description:"Name is the tool name presented to the LLM"`
-	Description  string          `json:"description,omitzero" jsonschema_description:"Description is the natural-language description shown to the LLM"`
-	InputSchema  json.RawMessage `json:"inputSchema,omitzero" jsonschema_description:"InputSchema is the JSON Schema for the tool's input parameters"`
-	OutputSchema json.RawMessage `json:"outputSchema,omitzero" jsonschema_description:"OutputSchema is the JSON Schema of what the tool returns, if it is known"`
-	URL          string          `json:"url,omitzero" jsonschema_description:"URL is the Microbus endpoint URL invoked when the LLM calls this tool"`
-	Method       string          `json:"method,omitzero" jsonschema_description:"Method is the HTTP method used to invoke the endpoint"`
-	Type         string          `json:"type,omitzero" jsonschema_description:"Type is the endpoint kind (function/workflow). Workflow tools are dispatched as dynamic subgraphs"`
+	Name           string          `json:"name,omitzero" jsonschema_description:"Name is the tool name presented to the LLM"`
+	Description    string          `json:"description,omitzero" jsonschema_description:"Description is the natural-language description shown to the LLM"`
+	InputSchema    json.RawMessage `json:"inputSchema,omitzero" jsonschema_description:"InputSchema is the JSON Schema for the tool's input parameters"`
+	QueryArguments []string        `json:"queryArguments,omitzero" jsonschema_description:"QueryArguments are the names of the arguments that a call sends in the query of its request. It sends the others in the body"`
+	OutputSchema   json.RawMessage `json:"outputSchema,omitzero" jsonschema_description:"OutputSchema is the JSON Schema of what the tool returns, if it is known"`
+	URL            string          `json:"url,omitzero" jsonschema_description:"URL is the Microbus endpoint URL invoked when the LLM calls this tool"`
+	Method         string          `json:"method,omitzero" jsonschema_description:"Method is the HTTP method used to invoke the endpoint"`
+	Type           string          `json:"type,omitzero" jsonschema_description:"Type is the endpoint kind (function/workflow). Workflow tools are dispatched as dynamic subgraphs"`
 }
 
 // ToolCall represents an LLM's request to invoke a tool. It is the tool_call variant of an Item; its

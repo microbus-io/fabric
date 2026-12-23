@@ -147,10 +147,10 @@ func TestYellowpages_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockLoadREST(func(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) {
+		_local.mock.MockLoadREST(func(ctx context.Context, personKey int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) {
 			return
 		})
-		_, _, err := _local.mock.LoadREST(ctx, _sublocal.in.Key)
+		_, _, err := _local.mock.LoadREST(ctx, _sublocal.in.PersonKey)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -161,10 +161,10 @@ func TestYellowpages_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockStoreREST(func(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) {
+		_local.mock.MockStoreREST(func(ctx context.Context, personKey int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) {
 			return
 		})
-		_, err := _local.mock.StoreREST(ctx, _sublocal.in.Key, _sublocal.in.HTTPRequestBody)
+		_, err := _local.mock.StoreREST(ctx, _sublocal.in.PersonKey, _sublocal.in.HTTPRequestBody)
 		_sublocal.assert.NoError(err)
 	})
 
@@ -175,10 +175,10 @@ func TestYellowpages_Mock(t *testing.T) {
 		}{}
 		_sublocal.assert = testarossa.For(t)
 
-		_local.mock.MockDeleteREST(func(ctx context.Context, key int) (httpStatusCode int, err error) {
+		_local.mock.MockDeleteREST(func(ctx context.Context, personKey int) (httpStatusCode int, err error) {
 			return
 		})
-		_, err := _local.mock.DeleteREST(ctx, _sublocal.in.Key)
+		_, err := _local.mock.DeleteREST(ctx, _sublocal.in.PersonKey)
 		_sublocal.assert.NoError(err)
 	})
 

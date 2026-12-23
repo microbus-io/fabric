@@ -605,6 +605,34 @@ func TestMcpportal_ToolsCallEndToEnd(t *testing.T) {
 	})
 }
 
+// storeIn has arguments in the path and the query beside a body whose fields are all strings.
+type storeIn struct {
+	Key             string            `json:"key"`
+	Notify          bool              `json:"notify"`
+	HTTPRequestBody map[string]string `json:"-"`
+}
+type storeOut struct {
+	Key    string            `json:"key"`
+	Notify bool              `json:"notify"`
+	Record map[string]string `json:"record"`
+}
+
+// subscribeStore subscribes a function that returns the arguments that it was given.
+func subscribeStore(c *connector.Connector) error {
+	return c.Subscribe("Store", func(w http.ResponseWriter, r *http.Request) error {
+		var in storeIn
+		err := httpx.ReadInputPayload(r, "/store/{key}", &in)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		return httpx.WriteOutputPayload(w, storeOut{
+			Key:    in.Key,
+			Notify: in.Notify,
+			Record: in.HTTPRequestBody,
+		})
+	}, sub.At("PUT", "/store/{key}"), sub.Function(storeIn{}, storeOut{}))
+}
+
 type listBodyIn struct {
 	HTTPRequestBody []string `json:"-"`
 }
@@ -631,6 +659,7 @@ func TestMcpportal_InputSchemas(t *testing.T) {
 	}
 	toolSvc := connector.New("input.schemas.test")
 	assert.NoError(toolSvc.Subscribe("ListBody", echo, sub.Function(listBodyIn{}, doubleOut{})))
+	assert.NoError(subscribeStore(toolSvc))
 	assert.NoError(toolSvc.Subscribe("AnyBody", echo, sub.Function(anyBodyIn{}, doubleOut{})))
 	assert.NoError(toolSvc.Subscribe("Tree", echo, sub.Function(treeIn{}, doubleOut{})))
 
@@ -661,6 +690,24 @@ func TestMcpportal_InputSchemas(t *testing.T) {
 	if assert.NotNil(tree) {
 		assert.Len(tree["$defs"], 1)
 	}
+
+	// The arguments in the path and the query are beside the fields of the body
+	store := utils.ToolName("Store", "PUT", "input.schemas.test:443/store/{key}")
+	b, _ := json.Marshal(schemas[store])
+	assert.Equal(`{"additionalProperties":{"type":"string"},"properties":{"key":{"type":"string"},"notify":{"type":"boolean"}},`+
+		`"required":["key"],"type":"object"}`, string(b))
+	resp, _, err = rpcCall(ctx, tester, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      store,
+			"arguments": map[string]any{"key": "a/b", "name": "Ann", "notify": true},
+		},
+	})
+	assert.NoError(err)
+	b, _ = json.Marshal(resp["result"].(map[string]any)["content"])
+	assert.Contains(string(b), `{\"key\":\"a/b\",\"notify\":true,\"record\":{\"name\":\"Ann\"}}`)
 
 	// A tool that is not listed cannot be called either
 	resp, _, err = rpcCall(ctx, tester, map[string]any{

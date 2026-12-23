@@ -6,7 +6,7 @@ The `yellowpages.example` microservice is the example of a SQL-backed microservi
 (first name, last name, email, birthday) in a SQL database through the sequel package, following
 `.claude/rules/sequel.txt`. It exposes the same five operations twice: as JSON endpoints (`Create`, `Load`,
 `Store`, `Delete`, `List`) for callers inside the application, and as REST endpoints on `/persons` and
-`/persons/{key}` for callers outside it. The `Demo` web page drives the REST endpoints, and the `take-tour` skill
+`/persons/{personKey}` for callers outside it. The `Demo` web page drives the REST endpoints, and the `take-tour` skill
 links to it.
 
 ## Design notes

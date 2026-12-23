@@ -221,8 +221,14 @@ with literal text (e.g. `/{provider}.json`), failing at subscription time - not 
 `go vet`. When a remote route has this shape, adjust only the Microbus-facing route so each argument is a full
 segment, splitting the suffix off: `/specs/{provider}/{api}.json` -> `/specs/{provider}/{api}/api.json`. The
 Step 10 handler still builds the original remote URL via `svc.remoteURL(...)`, so delegation stays
-byte-transparent; only the route callers use to reach this microservice changes. This is the sole sanctioned
-exception to "never rename routes".
+byte-transparent; only the route callers use to reach this microservice changes.
+
+**Rename an argument that has the name of a field of the request body.** `cmd/genservice` refuses it. For
+`PUT /things/{id}` with a `Thing` that has an `id`, name the path argument after the type, `/things/{thingID}`, in the
+route, the In struct and its `json` tag. Do the same in every other route that has the same path, such as
+`GET /things/{id}`, whose arguments must be named alike. The remote URL has the value of a path argument and not its name,
+so it does not change. For a query argument, the Step 10 handler sends the remote API the name that the spec gives. These
+two are the only exceptions to "never rename routes".
 
 **Security.** This microservice injects a stored credential when it calls the remote API. Use `RequiredClaims`
 to authorize access to each endpoint that uses it. Choose the port using the Ports table in
@@ -263,7 +269,8 @@ type RemoteFunctionOut struct { // MARKER: RemoteFunction
 
 For a body-bearing operation (`requestBody` present, e.g. a POST create), the In struct instead carries an
 `HTTPRequestBody` field of the body type (`HTTPRequestBody *Thing` with a `json:"-"` tag), alongside any path
-or query fields; the Step 10 handler passes it as the `in` argument to `makeFunctionRequest`.
+or query fields, none of which has the name of a field of the body; the Step 10 handler passes it as the `in`
+argument to `makeFunctionRequest`.
 
 **Web endpoints** (`feature: web`): follow the `add-web` skill. Append the `define.Web` var (a raw web
 handler has no In/Out structs):

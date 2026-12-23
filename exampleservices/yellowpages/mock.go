@@ -36,9 +36,9 @@ type Mock struct {
 	mockDelete     func(ctx context.Context, key int) (deleted bool, err error)                                                                 // MARKER: Delete
 	mockList       func(ctx context.Context, query yellowpagesapi.Query) (persons []*yellowpagesapi.Person, err error)                          // MARKER: List
 	mockCreateREST func(ctx context.Context, httpRequestBody *yellowpagesapi.Person) (key int, httpStatusCode int, err error)                   // MARKER: CreateREST
-	mockLoadREST   func(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error)                  // MARKER: LoadREST
-	mockStoreREST  func(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error)                   // MARKER: StoreREST
-	mockDeleteREST func(ctx context.Context, key int) (httpStatusCode int, err error)                                                           // MARKER: DeleteREST
+	mockLoadREST   func(ctx context.Context, personKey int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error)            // MARKER: LoadREST
+	mockStoreREST  func(ctx context.Context, personKey int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error)             // MARKER: StoreREST
+	mockDeleteREST func(ctx context.Context, personKey int) (httpStatusCode int, err error)                                                     // MARKER: DeleteREST
 	mockListREST   func(ctx context.Context, q yellowpagesapi.Query) (httpResponseBody []*yellowpagesapi.Person, httpStatusCode int, err error) // MARKER: ListREST
 	mockDemo       func(w http.ResponseWriter, r *http.Request) (err error)                                                                     // MARKER: Demo
 }
@@ -149,43 +149,43 @@ func (svc *Mock) CreateREST(ctx context.Context, httpRequestBody *yellowpagesapi
 }
 
 // MockLoadREST sets up a mock handler for LoadREST.
-func (svc *Mock) MockLoadREST(handler func(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error)) *Mock { // MARKER: LoadREST
+func (svc *Mock) MockLoadREST(handler func(ctx context.Context, personKey int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error)) *Mock { // MARKER: LoadREST
 	svc.mockLoadREST = handler
 	return svc
 }
 
 // LoadREST executes the mock handler.
-func (svc *Mock) LoadREST(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) { // MARKER: LoadREST
+func (svc *Mock) LoadREST(ctx context.Context, personKey int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) { // MARKER: LoadREST
 	if svc.mockLoadREST != nil {
-		httpResponseBody, httpStatusCode, err = svc.mockLoadREST(ctx, key)
+		httpResponseBody, httpStatusCode, err = svc.mockLoadREST(ctx, personKey)
 	}
 	return httpResponseBody, httpStatusCode, errors.Trace(err)
 }
 
 // MockStoreREST sets up a mock handler for StoreREST.
-func (svc *Mock) MockStoreREST(handler func(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error)) *Mock { // MARKER: StoreREST
+func (svc *Mock) MockStoreREST(handler func(ctx context.Context, personKey int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error)) *Mock { // MARKER: StoreREST
 	svc.mockStoreREST = handler
 	return svc
 }
 
 // StoreREST executes the mock handler.
-func (svc *Mock) StoreREST(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) { // MARKER: StoreREST
+func (svc *Mock) StoreREST(ctx context.Context, personKey int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) { // MARKER: StoreREST
 	if svc.mockStoreREST != nil {
-		httpStatusCode, err = svc.mockStoreREST(ctx, key, httpRequestBody)
+		httpStatusCode, err = svc.mockStoreREST(ctx, personKey, httpRequestBody)
 	}
 	return httpStatusCode, errors.Trace(err)
 }
 
 // MockDeleteREST sets up a mock handler for DeleteREST.
-func (svc *Mock) MockDeleteREST(handler func(ctx context.Context, key int) (httpStatusCode int, err error)) *Mock { // MARKER: DeleteREST
+func (svc *Mock) MockDeleteREST(handler func(ctx context.Context, personKey int) (httpStatusCode int, err error)) *Mock { // MARKER: DeleteREST
 	svc.mockDeleteREST = handler
 	return svc
 }
 
 // DeleteREST executes the mock handler.
-func (svc *Mock) DeleteREST(ctx context.Context, key int) (httpStatusCode int, err error) { // MARKER: DeleteREST
+func (svc *Mock) DeleteREST(ctx context.Context, personKey int) (httpStatusCode int, err error) { // MARKER: DeleteREST
 	if svc.mockDeleteREST != nil {
-		httpStatusCode, err = svc.mockDeleteREST(ctx, key)
+		httpStatusCode, err = svc.mockDeleteREST(ctx, personKey)
 	}
 	return httpStatusCode, errors.Trace(err)
 }

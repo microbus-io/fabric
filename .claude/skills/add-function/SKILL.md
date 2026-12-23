@@ -54,6 +54,7 @@ Constraints:
 - The function name must start with an uppercase letter
 - A return argument named `httpStatusCode` must be of type `int`
 - If the return argument `httpResponseBody` is present, no other return argument other than `httpStatusCode` and `error` can be present
+- If there is an `httpRequestBody`, no other input argument can have the name of one of its fields, e.g. use `personKey` for a `Person` that has a `Key`
 - The magic HTTP argument names `httpRequestBody`, `httpResponseBody` and `httpStatusCode` are documented in the rules file under "Magic HTTP Arguments"
 
 #### Step 3: Determine the Method and Route
@@ -64,7 +65,7 @@ The route of the endpoint is resolved relative to the hostname of the microservi
 
 To set a port other than the default 443, prefix the route with the port, e.g. `:1234/my-function`.
 
-Encase path arguments with `{}` , e.g. `/section/{section}/page/{page...}`.
+Encase path arguments with `{}` , e.g. `/section/{section}/page/{page...}`. If another route of the microservice has the same path but for the names of its arguments, use its names.
 
 Prefix the route with `//` to set a hostname other than that of this microservice, e.g. `//another.host.name:1234/on-something`
 

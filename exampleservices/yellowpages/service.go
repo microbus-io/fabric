@@ -265,8 +265,8 @@ func (svc *Service) CreateREST(ctx context.Context, httpRequestBody *yellowpages
 /*
 LoadREST loads a person by key via REST.
 */
-func (svc *Service) LoadREST(ctx context.Context, key int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) { // MARKER: LoadREST
-	person, found, err := svc.Load(ctx, key)
+func (svc *Service) LoadREST(ctx context.Context, personKey int) (httpResponseBody *yellowpagesapi.Person, httpStatusCode int, err error) { // MARKER: LoadREST
+	person, found, err := svc.Load(ctx, personKey)
 	if err != nil {
 		return nil, 0, errors.Trace(err)
 	}
@@ -279,11 +279,11 @@ func (svc *Service) LoadREST(ctx context.Context, key int) (httpResponseBody *ye
 /*
 StoreREST updates an existing person via REST.
 */
-func (svc *Service) StoreREST(ctx context.Context, key int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) { // MARKER: StoreREST
+func (svc *Service) StoreREST(ctx context.Context, personKey int, httpRequestBody *yellowpagesapi.Person) (httpStatusCode int, err error) { // MARKER: StoreREST
 	if httpRequestBody == nil {
 		return 0, errors.New("person is required", http.StatusBadRequest)
 	}
-	httpRequestBody.Key = key
+	httpRequestBody.Key = personKey
 	stored, err := svc.Store(ctx, httpRequestBody)
 	if err != nil {
 		return 0, errors.Trace(err)
@@ -297,8 +297,8 @@ func (svc *Service) StoreREST(ctx context.Context, key int, httpRequestBody *yel
 /*
 DeleteREST deletes an existing person via REST.
 */
-func (svc *Service) DeleteREST(ctx context.Context, key int) (httpStatusCode int, err error) { // MARKER: DeleteREST
-	deleted, err := svc.Delete(ctx, key)
+func (svc *Service) DeleteREST(ctx context.Context, personKey int) (httpStatusCode int, err error) { // MARKER: DeleteREST
+	deleted, err := svc.Delete(ctx, personKey)
 	if err != nil {
 		return 0, errors.Trace(err)
 	}

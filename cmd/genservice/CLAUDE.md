@@ -564,6 +564,17 @@ without the tag a request body would also be sent in the URL, and a status code 
 an `HTTPRequestBody` with a method that has no body, such as `GET`, whose client would drop it without an error. The
 checks are here rather than at run time, since the tag and the method are fixed when the code is written.
 
+`validateBodyArguments` refuses an argument by the name of a field of the `HTTPRequestBody`. An LLM or an MCP client gives the
+arguments of a tool side by side, where the two would be one: `PUT /persons/{key}` could not tell the key in the path from the
+`Key` of the `Person`. An event is not a tool, but follows the same rule for consistency. The fields of the body are found without type-checking (`jsonFieldNames`), by following
+aliases, defined types and embedded structs from one package to the next, and have the names that `encoding/json` gives them. The
+type can be of any package, so this asks the go command for its directory (`build.Import`) and reads its types alone
+(`parseTypes`), since the rules that `parseService` enforces are for api packages. A body that is a map or `any` has no fields to
+compare, and a tool cannot set a key of it by the name of an argument.
+
+`validatePathArguments` refuses two routes that differ only in the names of their path arguments, also if their methods differ:
+OpenAPI considers `/persons/{key}` and `/persons/{personKey}` identical, and does not allow both in a document.
+
 A metric's labels become parameters of its recorder by name, so each must be a Go identifier that is not a keyword or a
 name the recorder uses (`ctx`, `value`, `err`, `svc`, `float64` and the api package), listed once. Any other
 predeclared name works, so a label can be named `error`, as the connector's own metrics name one. A dotted label such as

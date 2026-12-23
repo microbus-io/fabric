@@ -31,6 +31,12 @@ may reject all of it over one tool. An operation whose request body is a list or
 catalog. It could not work as a tool either, since the `arguments` of a call are always an object. An untyped body does
 accept an object, so it is listed, with the type added.
 
+`httpRequestBody` is a convention of the Go code that a client does not see: the fields of the body are arguments of the tool,
+beside those that the function takes from its path and its query. A call sends the latter in the query, since the body has no
+place for them (`toolschema.SplitArguments`), and leaves the path arguments of the URL empty, which a function then takes from
+the query. Do not fill the path, as `pub` does from the query of any other request: a request is routed by its decoded path, so
+with a slash in an argument a call would reach another endpoint than that of the tool.
+
 The client does not have the OpenAPI document, so `toolschema.Input` resolves every reference into it. It inlines a
 type where it can, since not every client or model API follows references. A type that refers to itself, directly or
 through others, goes under the `$defs` of the tool's own schema instead, once. Do not inline such types up to the point

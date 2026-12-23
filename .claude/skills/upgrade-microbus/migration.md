@@ -24,8 +24,8 @@ portal takes the HTTP method (3). An error no longer counts hops (4). A tool of 
 (5). An external client sees only the properties of an error that are marked for it (6). `flow.Retry` takes a jitter (7). The
 foreman's `Continue` and `Fork` take options (8). The weights and the default key of the fairness of
 flows change (9). `frame.Of(ctx).Tenant()` is removed (10). The token services refuse large numbers in claims, and their
-`JWKS` takes the ID of a key (11). The default `BlockedPaths` of the HTTP ingress block other paths (12). `gencreds` and
-`gentopology` read the whole application (13).
+`JWKS` takes the ID of a key (11). The default `BlockedPaths` of the HTTP ingress block other paths (12). `genservice`
+refuses some names of arguments (13). `gencreds` and `gentopology` read the whole application (14).
 
 ### 1. Delete the Old Folders of the Skills
 
@@ -208,13 +208,39 @@ the project sets `BlockedPaths` itself. Otherwise find the hostnames and routes 
 
 ```bash
 grep -rnE --include='definition.go' --exclude-dir=vendor --exclude-dir=.claude \
-  '(Hostname = "|Route: *"//)(_ignition|actuator|api/sonicos|autodiscover|catalog-portal|cf_scripts|ecp|geoserver|mifs|owa|solr)(:443|:0)?["/]|Route: *"[^"]*\.env"' .
+  -e '(Hostname *= *["`]|Route: *["`](https:)?//)(_ignition|actuator|api/sonicos|autodiscover|catalog-portal|cf_scripts|ecp|geoserver|mifs|owa|solr)(:443|:0)?["`/]' \
+  -e '(Hostname *= *|Route: *)["`][^"`]*\.env(:443|:0)?/?["`]' .
 ```
 
-If there are any, set `BlockedPaths` of `http.ingress.core` in `config.yaml` to the default, as its `manifest.yaml` has it, without
-the entry that blocks them. The value replaces the default, so it needs the other entries too.
+Of a microservice whose hostname ends in `.env`, only the root path is blocked. If there are any, set `BlockedPaths` of
+`http.ingress.core` in `config.yaml` to the default, as its `manifest.yaml` has it, without the entry that blocks them. The value
+replaces the default, so it needs the other entries too.
 
-### 13. Check the NATS Permissions
+### 13. Rename the Arguments That `genservice` Refuses
+
+`genservice` now refuses an argument of a function or an event that has the name of a field of its `httpRequestBody`, such as the
+`key` of `PUT /persons/{key}` where the `Person` in the body has a `Key`. It also refuses two routes that differ only in the names of
+their path arguments, such as `GET /persons/{key}` and `PUT /persons/{personKey}`. Find them:
+
+```bash
+find . -path '*api/definition.go' -not -path './vendor/*' -not -path './.claude/*' | while read -r def; do
+  svcdir="$(dirname "$(dirname "$def")")"
+  go run github.com/microbus-io/fabric/cmd/genservice -check "$svcdir" 2>&1 |
+    grep -E 'has the name of a field|differ only in the names' | sed "s|^|$svcdir: |"
+done
+```
+
+Rename the argument in the `definition.go` as the error says, together with the parameter of its handler in `service.go`, and run
+it again, since it reports one error of a microservice at a time. The generated client takes arguments by their position, so its
+callers do not change. Those that name the argument do, such as with `pub.QueryArg`. The name of a path argument is not in the
+URL that clients use. That of a query argument is, so ask the user before renaming one that clients outside the project may use.
+
+A renamed path argument also changes the function as a tool of an LLM. Search the code for the old name in braces, such as
+`{key}`, to find the tools that are given to `Chat` or `ChatLoop` as a literal URL, and use the `MethodURL()` of the endpoint
+instead. The name that an LLM and an MCP client know the tool by changes too, so an MCP client must list the tools again. If the
+project stores the names of tools, such as in a list of those that a client may call, tell the user to correct them.
+
+### 14. Check the NATS Permissions
 
 `gencreds` and `gentopology` no longer take `--manifests`. Replace it with `--bundle` and the `main.go` of the application, in the
 scripts of the project's deployment too:
@@ -233,7 +259,7 @@ of the project, and resolve its warnings as `.claude/rules/acl.txt` describes:
 go run github.com/microbus-io/fabric/cmd/gencreds --bundle main/main.go --check
 ```
 
-### 14. Tell the User
+### 15. Tell the User
 
 Claude Code now loads the skills on its own: each can be run as a slash command, such as `/add-function`, and Claude may
 follow one when a request matches its description. A session that started before the upgrade may need a restart to list
@@ -260,6 +286,9 @@ fails with a `400` if the provider or the model does not take one, such as audio
 A result of a function that is a tool, and has a string `mediaType` and a `[]byte` `data` in its JSON, is now an attachment:
 `Chat`, `ChatLoop` and the MCP portal take it out of the JSON, and show it to the model as an image or a file. That includes
 types of the project that happen to have these fields, not only `llmapi.Attachment`. Look for them, and tell the user of any.
+
+An LLM and an MCP client now see all the arguments of a function with an `httpRequestBody`, where they saw only the fields of the
+body, and the others were always zero.
 
 A workflow that `ChatLoop` runs as a tool now gets only the arguments that its `In` struct declares, and the LLM gets only
 the fields that its `Out` struct declares, where both were the whole state. For each workflow of the project in a list of

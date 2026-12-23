@@ -19,7 +19,7 @@ general:
   hostname: yellowpages.example
   description: YellowPages persists persons in a SQL database.
   package: github.com/microbus-io/fabric/exampleservices/yellowpages
-  modifiedAt: "2026-11-09T03:44:28Z"
+  modifiedAt: "2026-12-22T20:26:51Z"
 
 configs:
   SQLDataSourceName:
@@ -59,20 +59,20 @@ functions:
     method: POST
     route: /persons
   LoadREST:
-    signature: LoadREST(key int) (httpResponseBody *Person, httpStatusCode int)
+    signature: LoadREST(personKey int) (httpResponseBody *Person, httpStatusCode int)
     description: LoadREST loads a person by key via REST.
     method: GET
-    route: /persons/{key}
+    route: /persons/{personKey}
   StoreREST:
-    signature: StoreREST(key int, httpRequestBody *Person) (httpStatusCode int)
+    signature: StoreREST(personKey int, httpRequestBody *Person) (httpStatusCode int)
     description: StoreREST updates an existing person via REST.
     method: PUT
-    route: /persons/{key}
+    route: /persons/{personKey}
   DeleteREST:
-    signature: DeleteREST(key int) (httpStatusCode int)
+    signature: DeleteREST(personKey int) (httpStatusCode int)
     description: DeleteREST deletes an existing person via REST.
     method: DELETE
-    route: /persons/{key}
+    route: /persons/{personKey}
   ListREST:
     signature: ListREST(q Query) (httpResponseBody []*Person, httpStatusCode int)
     description: ListREST lists persons matching the query via REST.

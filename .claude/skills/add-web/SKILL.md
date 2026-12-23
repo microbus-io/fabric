@@ -41,7 +41,7 @@ The route of the endpoint is resolved relative to the hostname of the microservi
 
 To set a port other than the default 443, prefix the route with the port, e.g. `:123/my-web`.
 
-Encase path arguments with `{}` , e.g. `/section/{section}/page/{page...}`.
+Encase path arguments with `{}` , e.g. `/section/{section}/page/{page...}`. If another route of the microservice has the same path but for the names of its arguments, use its names.
 
 Prefix the route with `//` to set a hostname other than that of this microservice, e.g. `//another.host.name:1234/on-something`
 

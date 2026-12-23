@@ -31,6 +31,7 @@ import (
 	"github.com/invopop/jsonschema"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/httpx"
 	"github.com/microbus-io/fabric/internal/toolschema"
 	"github.com/microbus-io/fabric/internal/utils"
 	"github.com/microbus-io/fabric/openapi"
@@ -241,13 +242,14 @@ func operationToTool(toolURL, method string, op *openapi.Operation, doc *openapi
 		}
 	}
 	return llmapi.Tool{
-		Name:         name,
-		Description:  op.Description,
-		InputSchema:  schema,
-		OutputSchema: outputSchema,
-		URL:          toolURL,
-		Method:       strings.ToUpper(method),
-		Type:         op.XFeatureType,
+		Name:           name,
+		Description:    op.Description,
+		InputSchema:    schema,
+		QueryArguments: toolschema.QueryArguments(doc, op),
+		OutputSchema:   outputSchema,
+		URL:            toolURL,
+		Method:         strings.ToUpper(method),
+		Type:           op.XFeatureType,
 	}, nil
 }
 
@@ -378,11 +380,22 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		outcome = "error"
 		return failed(err), nil
 	}
+	query, body, err := toolschema.SplitArguments(arguments, def.QueryArguments)
+	if err != nil {
+		outcome = "error"
+		return failed(err), nil
+	}
 
 	// Ensure the URL has a scheme
 	toolURL := def.URL
 	if !strings.Contains(toolURL, "://") {
 		toolURL = "https://" + toolURL
+	}
+	// Empty the path arguments, which the request would otherwise fill from its query
+	toolURL, err = httpx.FillPathArguments(toolURL)
+	if err != nil {
+		outcome = "error"
+		return result, errors.Trace(err)
 	}
 
 	// Use the method from the tool definition, default to POST
@@ -397,7 +410,8 @@ func (svc *Service) executeTool(ctx context.Context, tc llmapi.ToolCall, tools [
 		pub.Method(method),
 		pub.URL(toolURL),
 		pub.GrantURL("ANY https://*:0/{path...}"),
-		pub.Body(arguments),
+		pub.Query(query),
+		pub.Body(body),
 		pub.ContentType("application/json"),
 	)
 	if err != nil {

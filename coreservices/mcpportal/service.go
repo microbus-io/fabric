@@ -354,13 +354,22 @@ func (svc *Service) handleToolsCall(r *http.Request, params json.RawMessage, mod
 		return svc.errorContent(errors.New("tool not found", "name", p.Name, http.StatusNotFound)), nil
 	}
 
-	// Path keys are `/host:port/route`; reconstruct the full bus URL.
-	toolURL := "https:/" + tool.path
+	query, body, err := toolschema.SplitArguments(arguments, toolschema.QueryArguments(doc, tool.op))
+	if err != nil {
+		return svc.errorContent(err), nil
+	}
+	// Path keys are `/host:port/route`; reconstruct the full bus URL. Empty its path arguments, which the request would
+	// otherwise fill from its query.
+	toolURL, err := httpx.FillPathArguments("https:/" + tool.path)
+	if err != nil {
+		return svc.errorContent(err), nil
+	}
 	res, err := svc.Request(r.Context(),
 		pub.Method(tool.method),
 		pub.URL(toolURL),
 		pub.GrantURL("ANY https://*:0/{path...}"),
-		pub.Body(arguments),
+		pub.Query(query),
+		pub.Body(body),
 		pub.ContentType("application/json"),
 	)
 	if err != nil {

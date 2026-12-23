@@ -181,8 +181,8 @@ A SQL-backed microservice can expose its data in either style, or both:
 - **JSON (RPC-style) functional endpoints**, such as `Create(ctx, person) (key, err)` and
   `Load(ctx, key) (person, found, err)`, with typed In/Out structs, called through the generated client by other
   microservices. The natural choice for data used inside the application.
-- **REST endpoints**, with resource routes and HTTP verbs (`POST /persons`, `GET /persons/{key}`,
-  `PUT /persons/{key}`, `DELETE /persons/{key}`, `GET /persons`), built on the magic `httpRequestBody`,
+- **REST endpoints**, with resource routes and HTTP verbs (`POST /persons`, `GET /persons/{personKey}`,
+  `PUT /persons/{personKey}`, `DELETE /persons/{personKey}`, `GET /persons`), built on the magic `httpRequestBody`,
   `httpResponseBody` and `httpStatusCode` arguments, so the body is the object itself and the status code carries
   the outcome. The natural choice for an API consumed outside the application.
 
@@ -190,8 +190,8 @@ When a microservice offers both, the REST endpoints are thin wrappers that call 
 translate the result into HTTP terms, so the SQL lives in one place:
 
 ```go
-func (svc *Service) LoadREST(ctx context.Context, key int) (httpResponseBody *myserviceapi.Person, httpStatusCode int, err error) { // MARKER: LoadREST
-	person, found, err := svc.Load(ctx, key)
+func (svc *Service) LoadREST(ctx context.Context, personKey int) (httpResponseBody *myserviceapi.Person, httpStatusCode int, err error) { // MARKER: LoadREST
+	person, found, err := svc.Load(ctx, personKey)
 	if err != nil {
 		return nil, 0, errors.Trace(err)
 	}

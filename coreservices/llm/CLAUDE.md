@@ -88,6 +88,10 @@ prefix, the odds of a collision of the 48-bit hash are about n^2/2^49.
 
 The internal `ChatLoop` workflow and `InitChat`/`ExecuteTool` tasks carry already-resolved `[]llmapi.Tool` between steps via flow state - only the caller-facing `Chat` shape is `[]string`. `ExecuteTool` branches on `Tool.Type == FeatureWorkflow` to dispatch workflow tools as dynamic subgraphs; all other types go through a direct bus call.
 
+`Tool.QueryArguments` tells that call which arguments to send in the query: those of the path and the query of a function with an
+`httpRequestBody`, whose body has no place for them. They are resolved with the rest of the tool, since `ExecuteTool` does not have
+the OpenAPI document. The notes of the MCP portal explain why the call leaves the path empty.
+
 ### Token Usage Tracking
 
 Each provider's `Turn` populates `llmapi.Usage` with input/output/cache-read/cache-write tokens, the resolved model identifier, and `Turns: 1`. `Chat` aggregates per-turn usage via `Usage.Add` and returns the aggregate alongside the messages. The `LLMTokens` counter metric (Prometheus name `microbus_llm_tokens_total`, labeled by `provider`, `model`, `direction`) is emitted from `logCompletion` for each turn so cost-by-model dashboards work out of the box.

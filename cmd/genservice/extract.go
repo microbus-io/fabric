@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -74,8 +75,14 @@ type feature struct {
 type structDef struct {
 	name     string
 	fields   []fieldDef
-	embedded []string     // rendered types of the anonymous (embedded) fields, which are not flattened into fields
+	embedded []embedded   // the anonymous fields, which are not flattened into fields
 	file     *fileImports // the imports of the file that declares the struct
+}
+
+// embedded is an anonymous field of a struct.
+type embedded struct {
+	typ      string // rendered Go type, e.g. "*Pet"
+	jsonName string // name in the json tag, "-" if it is not marshaled; empty if it has none
 }
 
 // fieldDef is a single struct field.
@@ -83,6 +90,7 @@ type fieldDef struct {
 	goName   string // Go field name, e.g. "CreditScore" or "HTTPRequestBody"
 	typ      string // rendered Go type, e.g. "int", "[]string", "*Pet"
 	jsonName string // name encoding/json marshals the field under, e.g. "creditScore"; empty if it is not marshaled
+	tagged   bool   // the json tag gives the name
 	asString bool   // the json tag carries the ",string" option
 
 	refs []importRef // the packages the type refers to
@@ -92,6 +100,7 @@ type fieldDef struct {
 type typeDecl struct {
 	typ   string
 	alias bool
+	file  *fileImports // the imports of the file that declares the type
 }
 
 // resolveAlias returns the type that typ, if it is an alias that the api package declares, stands for. An alias of
@@ -229,6 +238,14 @@ func parseService(dir string) (*service, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = validateBodyArguments(svc, ft, dir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	err = validatePathArguments(svc)
+	if err != nil {
+		return nil, err
 	}
 	return svc, nil
 }
@@ -360,19 +377,30 @@ func collectStructs(svc *service, f *ast.File, file *fileImports) {
 			}
 			st, ok := ts.Type.(*ast.StructType)
 			if !ok {
-				svc.nonStructs[ts.Name.Name] = typeDecl{typ: exprString(ts.Type), alias: ts.Assign.IsValid()}
+				svc.nonStructs[ts.Name.Name] = typeDecl{
+					typ:   exprString(ts.Type),
+					alias: ts.Assign.IsValid(),
+					file:  file,
+				}
 				continue
 			}
 			sd := &structDef{name: ts.Name.Name, file: file}
 			if st.Fields != nil {
 				for _, field := range st.Fields.List {
 					typ := exprString(field.Type)
+					tagName, _, _ := strings.Cut(jsonTag(field.Tag), ",")
 					if len(field.Names) == 0 {
-						sd.embedded = append(sd.embedded, typ)
+						sd.embedded = append(sd.embedded, embedded{typ: typ, jsonName: tagName})
 					}
 					for _, n := range field.Names {
 						name, asString := jsonName(n.Name, field.Tag)
-						sd.fields = append(sd.fields, fieldDef{goName: n.Name, typ: typ, jsonName: name, asString: asString})
+						sd.fields = append(sd.fields, fieldDef{
+							goName:   n.Name,
+							typ:      typ,
+							jsonName: name,
+							tagged:   tagName != "",
+							asString: asString,
+						})
 					}
 				}
 			}
@@ -610,23 +638,42 @@ func validateMagicFields(svc *service, ft feature) error {
 	return nil
 }
 
+// pathArgument matches a path argument of a route.
+var pathArgument = regexp.MustCompile(`\{([^/{}]*?)(\.\.\.)?\}`)
+
+// validatePathArguments rejects two routes that differ only in the names of their path arguments, which are the same path
+// to OpenAPI.
+func validatePathArguments(svc *service) error {
+	type routed struct{ feature, route, path string }
+	seen := map[string]routed{}
+	for _, ft := range svc.features {
+		if !routableKinds[ft.kind] {
+			continue
+		}
+		route := attrString(ft.attrs, "Route")
+		u, err := httpx.ParseURL(httpx.JoinHostAndPath(svc.hostname, route))
+		if err != nil {
+			return fmt.Errorf("route of %s: %w", ft.name, err)
+		}
+		path := pathArgument.ReplaceAllString(u.Path, "{$1}")
+		shape := strings.ToLower(u.Hostname()) + ":" + httpx.EffectivePort(u) + pathArgument.ReplaceAllString(path, "{}")
+		other, ok := seen[shape]
+		if !ok {
+			seen[shape] = routed{ft.name, route, path}
+		} else if other.path != path {
+			return fmt.Errorf("the routes of %s and %s differ only in the names of their path arguments, %s and %s, and are one path to OpenAPI: name the arguments alike", other.feature, ft.name, other.route, route)
+		}
+	}
+	return nil
+}
+
 // jsonName returns the name encoding/json marshals a field under: the json tag's name, else the Go name. It
 // returns empty for an unexported field or one tagged "-". asString reports the tag's ",string" option.
 func jsonName(goName string, tag *ast.BasicLit) (name string, asString bool) {
 	if !ast.IsExported(goName) {
 		return "", false
 	}
-	if tag == nil {
-		return goName, false
-	}
-	unquoted, err := strconv.Unquote(tag.Value)
-	if err != nil {
-		return goName, false
-	}
-	j, ok := reflect.StructTag(unquoted).Lookup("json")
-	if !ok {
-		return goName, false
-	}
+	j := jsonTag(tag)
 	if j == "-" {
 		return "", false
 	}
@@ -635,6 +682,18 @@ func jsonName(goName string, tag *ast.BasicLit) (name string, asString bool) {
 		name = goName
 	}
 	return name, slices.Contains(strings.Split(opts, ","), "string")
+}
+
+// jsonTag returns the value of the json key of a field's tag, or empty if it has none.
+func jsonTag(tag *ast.BasicLit) string {
+	if tag == nil {
+		return ""
+	}
+	unquoted, err := strconv.Unquote(tag.Value)
+	if err != nil {
+		return ""
+	}
+	return reflect.StructTag(unquoted).Get("json")
 }
 
 // carrierKinds are the feature kinds that declare In and Out structs.
@@ -677,7 +736,7 @@ func validateCarriers(svc *service, ft feature) error {
 			return fmt.Errorf("%s of %s is %s: name it %s, after the feature, and set %s: %s{}, giving each feature a struct of its own", side, ft.name, id.Name, want, side, want)
 		}
 		if len(sd.embedded) > 0 {
-			return fmt.Errorf("%s struct %s of %s embeds %s, whose fields genservice does not flatten: declare each field explicitly instead", side, id.Name, ft.name, sd.embedded[0])
+			return fmt.Errorf("%s struct %s of %s embeds %s, whose fields genservice does not flatten: declare each field explicitly instead", side, id.Name, ft.name, sd.embedded[0].typ)
 		}
 	}
 	return nil

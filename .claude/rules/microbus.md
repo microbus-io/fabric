@@ -54,7 +54,7 @@ Set a port by prepending it to the route, e.g. `:123/my-path`. A port alone with
 
 Encase path arguments in curly braces, e.g. `/foo/{foo}/bar/{bar}`. Append a `...` to the name of the last path argument to capture the remainder of the path, e.g. `/my-path/{greedy...}`. Every path argument has a name, used once in the route. Path arguments must span an entire segment of the route. A route such as `/x{bad}x` is not allowed, and neither is one with a query or a fragment, such as `/search?q=x`.
 
-The routes of a microservice may not overlap: no request may match two of its subscriptions, or it fails to start. A path argument matches any value, so `/orders/{id}` overlaps with `/orders/search` for the same method or `ANY`. Give one of them another path, such as `/order-search`, or handle both in one endpoint. The port `:0` matches any port, so `:0/{path...}` overlaps with the built-in endpoints on `:888`: name the port instead.
+The routes of a microservice may not overlap: no request may match two of its subscriptions, or it fails to start. A path argument matches any value, so `/orders/{id}` overlaps with `/orders/search` for the same method or `ANY`. Give one of them another path, such as `/order-search`, or handle both in one endpoint. Routes that differ only in the names of their path arguments must name them alike, also if their methods differ, since they are one path to OpenAPI: not `GET /orders/{id}` and `DELETE /orders/{orderID}`. The port `:0` matches any port, so `:0/{path...}` overlaps with the built-in endpoints on `:888`: name the port instead.
 
 Start a route with `//` or `https://` to set an absolute path mapped to the root of the ingress proxy (e.g. `//my/path` becomes `https://webserver.hostname/my/path`). The special route `//root` maps to `/`.
 
@@ -91,7 +91,7 @@ caller bundles, and keep trust-root microservices isolated from untrusted caller
 
 Functional endpoints use typed Go function signatures for their inputs and outputs. Three special argument names - `httpRequestBody`, `httpResponseBody` and `httpStatusCode` - provide direct control over HTTP request/response semantics from within a functional endpoint.
 
-- **`httpRequestBody`** - Input argument deserialized directly from the HTTP request body. Other inputs come from query/path arguments.
+- **`httpRequestBody`** - Input argument deserialized directly from the HTTP request body. Other inputs come from query/path arguments. None of them can have the name of a field of the `httpRequestBody`, in a function or an event, so that each name stands for one value: for a `Person` with a `Key`, use `PUT /persons/{personKey}`, and not `{key}`.
 - **`httpResponseBody`** - Output argument serialized as the sole HTTP response body. Other outputs are excluded. It is JSON whatever its type, so use a web handler to return an image or a file to a browser.
 - **`httpStatusCode`** - `int` output argument that sets the HTTP status code (defaults to `200`).
 
@@ -590,6 +590,8 @@ To let an LLM invoke endpoints from other microservices, pass a `[]string` of en
 Use `MethodURL()` rather than `URL()`: a URL without a method stands for `POST`, and fails the call if the endpoint takes another.
 
 Only functions can be `Chat` tools, and not web handlers, which have no typed input to describe to the LLM; a tool that names any other feature type, or an endpoint the caller's claims do not satisfy, fails the `Chat` call. A `FeatureWorkflow` endpoint can be a tool only of the `ChatLoop` workflow, which runs it as a dynamic subgraph: `Chat` is synchronous and rejects workflow tools with a `400`. The MCP portal exposes only functions. Each tool is named after its endpoint name and a hash of its method and URL (e.g. `Arithmetic_770e749299d7`), so same-named endpoints stay distinct; the endpoint's godoc is the tool's description.
+
+The LLM sees the arguments of a function side by side, whether they are in its path, its query or the fields of its `httpRequestBody`.
 
 Take an ID that can exceed 2^53, about 9 * 10^15, such as a Snowflake ID, as a `string` in an endpoint that is a tool. Gemini rounds a larger number in the arguments of a tool, so an integer argument gets another ID, or fails the call.
 

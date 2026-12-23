@@ -380,8 +380,8 @@ func (_c MulticastClient) CreateREST(ctx context.Context, httpRequestBody *Perso
 /*
 LoadREST loads a person by key via REST.
 */
-func (_c Client) LoadREST(ctx context.Context, key int) (httpResponseBody *Person, httpStatusCode int, err error) { // MARKER: LoadREST
-	_in := LoadRESTIn{Key: key}
+func (_c Client) LoadREST(ctx context.Context, personKey int) (httpResponseBody *Person, httpStatusCode int, err error) { // MARKER: LoadREST
+	_in := LoadRESTIn{PersonKey: personKey}
 	_out := LoadRESTOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, LoadREST.Method, LoadREST.Route, &_in, &_out)
 	return _out.HTTPResponseBody, _out.HTTPStatusCode, err // No trace
@@ -399,8 +399,8 @@ func (_res *LoadRESTResponse) Get() (httpResponseBody *Person, httpStatusCode in
 /*
 LoadREST loads a person by key via REST.
 */
-func (_c MulticastClient) LoadREST(ctx context.Context, key int) iter.Seq[*LoadRESTResponse] { // MARKER: LoadREST
-	_in := LoadRESTIn{Key: key}
+func (_c MulticastClient) LoadREST(ctx context.Context, personKey int) iter.Seq[*LoadRESTResponse] { // MARKER: LoadREST
+	_in := LoadRESTIn{PersonKey: personKey}
 	_out := LoadRESTOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, LoadREST.Method, LoadREST.Route, &_in, &_out)
 	return func(yield func(*LoadRESTResponse) bool) {
@@ -417,8 +417,8 @@ func (_c MulticastClient) LoadREST(ctx context.Context, key int) iter.Seq[*LoadR
 /*
 StoreREST updates an existing person via REST.
 */
-func (_c Client) StoreREST(ctx context.Context, key int, httpRequestBody *Person) (httpStatusCode int, err error) { // MARKER: StoreREST
-	_in := StoreRESTIn{Key: key, HTTPRequestBody: httpRequestBody}
+func (_c Client) StoreREST(ctx context.Context, personKey int, httpRequestBody *Person) (httpStatusCode int, err error) { // MARKER: StoreREST
+	_in := StoreRESTIn{PersonKey: personKey, HTTPRequestBody: httpRequestBody}
 	_out := StoreRESTOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, StoreREST.Method, StoreREST.Route, &_in, &_out)
 	return _out.HTTPStatusCode, err // No trace
@@ -436,8 +436,8 @@ func (_res *StoreRESTResponse) Get() (httpStatusCode int, err error) { // MARKER
 /*
 StoreREST updates an existing person via REST.
 */
-func (_c MulticastClient) StoreREST(ctx context.Context, key int, httpRequestBody *Person) iter.Seq[*StoreRESTResponse] { // MARKER: StoreREST
-	_in := StoreRESTIn{Key: key, HTTPRequestBody: httpRequestBody}
+func (_c MulticastClient) StoreREST(ctx context.Context, personKey int, httpRequestBody *Person) iter.Seq[*StoreRESTResponse] { // MARKER: StoreREST
+	_in := StoreRESTIn{PersonKey: personKey, HTTPRequestBody: httpRequestBody}
 	_out := StoreRESTOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, StoreREST.Method, StoreREST.Route, &_in, &_out)
 	return func(yield func(*StoreRESTResponse) bool) {
@@ -454,8 +454,8 @@ func (_c MulticastClient) StoreREST(ctx context.Context, key int, httpRequestBod
 /*
 DeleteREST deletes an existing person via REST.
 */
-func (_c Client) DeleteREST(ctx context.Context, key int) (httpStatusCode int, err error) { // MARKER: DeleteREST
-	_in := DeleteRESTIn{Key: key}
+func (_c Client) DeleteREST(ctx context.Context, personKey int) (httpStatusCode int, err error) { // MARKER: DeleteREST
+	_in := DeleteRESTIn{PersonKey: personKey}
 	_out := DeleteRESTOut{}
 	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, DeleteREST.Method, DeleteREST.Route, &_in, &_out)
 	return _out.HTTPStatusCode, err // No trace
@@ -473,8 +473,8 @@ func (_res *DeleteRESTResponse) Get() (httpStatusCode int, err error) { // MARKE
 /*
 DeleteREST deletes an existing person via REST.
 */
-func (_c MulticastClient) DeleteREST(ctx context.Context, key int) iter.Seq[*DeleteRESTResponse] { // MARKER: DeleteREST
-	_in := DeleteRESTIn{Key: key}
+func (_c MulticastClient) DeleteREST(ctx context.Context, personKey int) iter.Seq[*DeleteRESTResponse] { // MARKER: DeleteREST
+	_in := DeleteRESTIn{PersonKey: personKey}
 	_out := DeleteRESTOut{}
 	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, DeleteREST.Method, DeleteREST.Route, &_in, &_out)
 	return func(yield func(*DeleteRESTResponse) bool) {

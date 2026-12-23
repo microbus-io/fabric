@@ -73,9 +73,9 @@ func TestCanonicalizeToolURL(t *testing.T) {
 		},
 		{
 			name:     "named path arg passes through",
-			raw:      "https://yellowpages.example:443/persons/{key}",
+			raw:      "https://yellowpages.example:443/persons/{personKey}",
 			hostPort: "yellowpages.example:443",
-			docKey:   "/yellowpages.example:443/persons/{key}",
+			docKey:   "/yellowpages.example:443/persons/{personKey}",
 		},
 		{
 			name:     "greedy path arg has dots stripped",
