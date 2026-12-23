@@ -28,10 +28,10 @@ import (
 	"github.com/microbus-io/fabric/httpx"
 )
 
-// send has the egress make the request.
-func (c Client) send(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
+// checkHost returns an error for a request without a URL, or whose Host is not that of its URL.
+func checkHost(req *http.Request) (err error) {
 	if req.URL == nil {
-		return nil, errors.New("request has no URL", http.StatusBadRequest)
+		return errors.New("request has no URL", http.StatusBadRequest)
 	}
 	// WriteProxy would send the request to its Host rather than to the host of its URL
 	if req.Host != "" {
@@ -41,10 +41,22 @@ func (c Client) send(ctx context.Context, req *http.Request) (resp *http.Respons
 		}
 		if !strings.EqualFold(host.Hostname(), req.URL.Hostname()) ||
 			httpx.EffectivePort(host) != httpx.EffectivePort(req.URL) {
-			return nil, errors.New("host '%s' of request differs from host '%s' of its URL", req.Host, req.URL.Host,
+			return errors.New("host '%s' of request differs from host '%s' of its URL", req.Host, req.URL.Host,
 				http.StatusBadRequest,
 			)
 		}
+	}
+	return nil
+}
+
+// send has the egress make the request. It closes the body of the request, also when it does not send it.
+func (c Client) send(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
+	err = checkHost(req)
+	if err != nil {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, errors.Trace(err)
 	}
 	// WriteProxy leaves out the user and password of the URL
 	if user := req.URL.User; user != nil && req.Header.Get("Authorization") == "" {
@@ -96,7 +108,8 @@ func (c Client) Post(ctx context.Context, url string, contentType string, body a
 // As with [http.Client], the ContentLength of the response to a HEAD request is the length that its Content-Length
 // header declares, that of the representation the server selected, compressed if its Content-Encoding says so, or -1
 // when it declares none.
-// Unlike with [http.Client], the Host of the request must be empty or that of its URL.
+// Unlike with [http.Client], the Host of the request must be empty or that of its URL, and the response has neither its
+// Request nor its Trailer set.
 func (c Client) Do(ctx context.Context, req *http.Request) (resp *http.Response, err error) {
 	resp, err = c.send(ctx, req)
 	if err != nil {

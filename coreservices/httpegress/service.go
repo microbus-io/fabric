@@ -69,6 +69,9 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 			)
 		}
 	}
+	if defaultHasTLSDialer() {
+		svc.LogWarn(ctx, "Ignoring the TLS dialer of http.DefaultTransport")
+	}
 	svc.client = newEgressClient(newEgressTransport(guarded, proxy))
 	return nil
 }
@@ -109,6 +112,9 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		return errors.New("unsupported URL scheme '%s'", req.URL.Scheme, http.StatusBadRequest)
 	}
 	req.RequestURI = "" // Avoid "http: Request.RequestURI can't be set in client requests"
+	if _, ok := req.Header["User-Agent"]; !ok {
+		req.Header.Set("User-Agent", "") // The caller left it out, and Go would send its own
+	}
 	for k := range req.Header {
 		if isBusHeader(k) {
 			req.Header.Del(k)
@@ -143,20 +149,19 @@ func (svc *Service) MakeRequest(w http.ResponseWriter, r *http.Request) (err err
 		defer resp.Body.Close()
 		err = svc.writeResponse(w, resp, decode)
 	} else {
-		err = svc.upstreamError(ctx, err)
+		err = svc.remoteError(ctx, err)
 	}
 	if err != nil {
 		// OpenTelemetry: record the error
 		span.SetError(err)
-		svc.ForceTrace(ctx)
 	} else {
-		span.SetOK(http.StatusOK)
+		span.SetOK(resp.StatusCode)
 	}
 	return errors.Trace(err)
 }
 
 // isBusHeader reports whether the header, given by its canonical name, is one that the bus adds to a message, and must
-// not pass between the bus and the upstream.
+// not pass between the bus and the remote server.
 func isBusHeader(h string) bool {
 	return strings.HasPrefix(h, frame.HeaderPrefix) || h == "Traceparent" || h == "Tracestate"
 }
@@ -167,10 +172,10 @@ func (svc *Service) hidesURLs() bool {
 	return svc.Deployment() != connector.LOCAL && svc.Deployment() != connector.TESTING
 }
 
-// upstreamError prepares an error of the HTTP client to be returned. It sets a 502 on an error that has no status of
+// remoteError prepares an error of the HTTP client to be returned. It sets a 502 on an error that has no status of
 // its own, unless the request's context ended, and leaves only the hostname of the URL in the message if URLs are
 // hidden.
-func (svc *Service) upstreamError(ctx context.Context, err error) error {
+func (svc *Service) remoteError(ctx context.Context, err error) error {
 	var urlErr *url.Error
 	if svc.hidesURLs() && errors.As(err, &urlErr) {
 		hostname := ""
@@ -240,18 +245,21 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 	bodiless := resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified ||
 		(resp.Request != nil && resp.Request.Method == http.MethodHead)
 	var body io.Reader = resp.Body
+	if bodiless {
+		body = http.NoBody // Go's client can fail to read the body of a response that has none but declares a length
+	}
 	coding := ""
 	if codings := resp.Header.Values("Content-Encoding"); decode && len(codings) == 1 && !bodiless {
 		coding = strings.ToLower(strings.TrimSpace(codings[0])) // A list of codings is passed on as it arrived
 	}
+	decoded := false
 	switch coding {
 	case "br", "gzip", "x-gzip", "deflate":
-		decoded := &decodedBody{
+		decoded = true
+		body = &decodedBody{
 			body:   resp.Body,
 			coding: coding,
 		}
-		defer decoded.Close()
-		body = decoded
 	default:
 		// The length of a body to be decoded is not what counts against the limit
 		if !bodiless && resp.ContentLength > 0 && svc.respMemoryUsed.Load()+resp.ContentLength > limit {
@@ -260,12 +268,12 @@ func (svc *Service) writeResponse(w http.ResponseWriter, resp *http.Response, de
 	}
 	for k, vv := range resp.Header {
 		if k == "Connection" || k == "Keep-Alive" {
-			continue // They are about the connection to the upstream
+			continue // They are about the connection to the remote server
 		}
 		if isBusHeader(k) {
 			continue // Only the bus sets them
 		}
-		if body != resp.Body && (k == "Content-Encoding" || k == "Content-Length") {
+		if decoded && (k == "Content-Encoding" || k == "Content-Length") {
 			continue // The body is written decoded, and its length is set when it is published
 		}
 		for _, v := range vv {
@@ -294,8 +302,8 @@ type boundedBody struct {
 	limit int64
 }
 
-// Read implements the io.Reader interface. An error reading or decoding the body is the upstream's, and is returned
-// with a 502, unless it is the end of the body or of the request's context.
+// Read implements the io.Reader interface. An error reading or decoding the body is the remote server's, and is
+// returned with a 502, unless it is the end of the body or of the request's context.
 func (bb *boundedBody) Read(p []byte) (n int, err error) {
 	n, err = bb.body.Read(p)
 	if n > 0 {
@@ -342,14 +350,6 @@ func (db *decodedBody) Read(p []byte) (n int, err error) {
 	return db.decoder.Read(p)
 }
 
-// Close closes the decoder.
-func (db *decodedBody) Close() error {
-	if closer, ok := db.decoder.(io.Closer); ok {
-		return closer.Close()
-	}
-	return nil
-}
-
 // newDecoder returns a reader that decodes the body from the coding.
 func newDecoder(coding string, body *bufio.Reader) (io.Reader, error) {
 	switch coding {
@@ -365,7 +365,7 @@ func newDecoder(coding string, body *bufio.Reader) (io.Reader, error) {
 
 // newDeflateReader returns a reader that decodes a deflate body: as zlib when it begins with a zlib header, and as raw
 // deflate otherwise.
-func newDeflateReader(body *bufio.Reader) (io.ReadCloser, error) {
+func newDeflateReader(body *bufio.Reader) (io.Reader, error) {
 	header, _ := body.Peek(2)
 	if len(header) == 2 && header[0]&0x0F == 8 && (uint16(header[0])<<8|uint16(header[1]))%31 == 0 {
 		return zlib.NewReader(body)

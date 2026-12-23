@@ -17,7 +17,9 @@ limitations under the License.
 package httpegress
 
 import (
+	"cmp"
 	"context"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -44,7 +46,9 @@ destination and is trusted to enforce the rest of the policy. It also refuses a 
 */
 func newEgressTransport(guarded bool, proxy *httpproxy.Config) *http.Transport {
 	transport := defaultTransport()
-	transport.MaxIdleConnsPerHost = transport.MaxIdleConns
+	transport.DialTLS = nil // Either would be used in place of DialContext for a direct https request
+	transport.DialTLSContext = nil
+	transport.MaxIdleConnsPerHost = cmp.Or(transport.MaxIdleConns, math.MaxInt) // Zero is no limit in all, but 2 per host
 	transport.MaxResponseHeaderBytes = maxResponseHeaderBytes
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	selectProxy := proxy.ProxyFunc()
@@ -123,6 +127,12 @@ func defaultTransport() *http.Transport {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
+}
+
+// defaultHasTLSDialer reports whether Go's default transport has a TLS dialer, which the transport of the egress ignores.
+func defaultHasTLSDialer() bool {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	return ok && (transport.DialTLS != nil || transport.DialTLSContext != nil)
 }
 
 // parseProxyURL parses a proxy address the way the proxy config does, assuming the http scheme when it has none. It

@@ -98,7 +98,9 @@ Microbus-, Traceparent and Tracestate. A destination that cannot be reached is a
 	)
 	svc.DefineConfig( // MARKER: ResponseMemoryLimit
 		httpegressapi.ResponseMemoryLimit.Name,
-		cfg.Description(`ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.`),
+		cfg.Description(`ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes. Half of it holds the bodies of
+the responses being read, since publishing a body copies it once more. A response that does not fit is refused with a
+502.`),
 		cfg.DefaultValue(httpegressapi.ResponseMemoryLimit.Default),
 		cfg.Validation(httpegressapi.ResponseMemoryLimit.Validation),
 	)
@@ -133,7 +135,9 @@ func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
 }
 
 /*
-ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.
+ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes. Half of it holds the bodies of
+the responses being read, since publishing a body copies it once more. A response that does not fit is refused with a
+502.
 */
 func (svc *Intermediate) ResponseMemoryLimit() (value int) { // MARKER: ResponseMemoryLimit
 	_val := svc.Config(httpegressapi.ResponseMemoryLimit.Name)

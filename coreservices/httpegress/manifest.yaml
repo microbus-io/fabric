@@ -19,12 +19,15 @@ general:
   hostname: http.egress.core
   description: The HTTP egress microservice relays HTTP requests to the internet.
   package: github.com/microbus-io/fabric/coreservices/httpegress
-  modifiedAt: "2026-12-13T20:27:03Z"
+  modifiedAt: "2026-12-23T01:52:41Z"
 
 configs:
   ResponseMemoryLimit:
     signature: ResponseMemoryLimit() (value int)
-    description: ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes.
+    description: |-
+      ResponseMemoryLimit is the memory capacity used to hold pending responses, in megabytes. Half of it holds the bodies of
+      the responses being read, since publishing a body copies it once more. A response that does not fit is refused with a
+      502.
     validation: int [1,]
     default: "4096"
 

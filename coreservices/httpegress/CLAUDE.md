@@ -2,9 +2,9 @@
 
 ## Design Rationale
 
-### The handler releases each upstream connection
+### The handler releases each connection
 
-`MakeRequest` closes the upstream response body as soon as the round trip succeeds, by `defer`, so every path
+`MakeRequest` closes the body of the remote server's response as soon as the round trip succeeds, by `defer`, so every path
 releases the connection: a full read, a decoder that fails early, and a writer that fails part way. The connector
 cancels the handler's context once the handler returns, which also tears down an unread connection, but egress
 cleanup should not depend on when or whether that happens. A body read to EOF returns its connection to the pool
@@ -42,6 +42,12 @@ to be closed, failing its response part way. A request that acquires the client 
 and finds only live connections or dials new ones. The tracked connections are the raw dialed sockets, with TLS layered
 above them, so closing them under the lock does not block on the network.
 
+The dialers are always the egress's own. Go dials a direct https request with the `DialTLSContext` or `DialTLS` of the
+transport, when it has one, and not with its `DialContext`, which would leave the connection neither checked by the guard
+nor tracked. The transport therefore drops those that an application gave Go's default transport. An application can rely
+on such a dialer, such as to pin certificates, so `OnStartup` logs a warning rather than drop it silently. It is not an
+error, since the certificates are still verified.
+
 ### Errors leave out the URL in LAB and PROD
 
 An error of Go's HTTP client quotes the URL of the request, whose query, and sometimes path, carries a credential in
@@ -50,21 +56,30 @@ such as in the reply of a failed tool. In LAB and PROD, errors therefore name on
 request leaves out the path. In LOCAL and TESTING they keep the URL, which a developer needs to see what failed.
 
 The errors of parsing a proxied request or the `Location` of a redirect quote them too, so `readProxiedRequest` and
-`upstreamError` follow the same rule. Only the text of Go's error tells the latter apart, and
+`remoteError` follow the same rule. Only the text of Go's error tells the latter apart, and
 `TestHttpegress_FailedRequest` fails if Go rewords it. The client does not follow it: a URL that does not parse fails in
 the caller's own code, as it does with `http.NewRequest`.
 
 A request that fails before there is a response is a `502`, as is a body that fails to read, so that a caller can tell
-an upstream that is down from a failure of the egress. An error with a status of its own, such as the `403` of a
+a remote server that is down from a failure of the egress. An error with a status of its own, such as the `403` of a
 refusal, keeps it, and one that ends the request's context stays without a status, so that the connector gives it the
 `408` of a time budget that ran out.
+
+`MakeRequest` does not force the trace of an error. The connector does, for those that are failures, and a refusal is not
+one: a client can cause it at will, by the URL that it gives to a microservice that fetches it.
 
 ### The headers of the bus stay on the bus
 
 A microservice that forwards the headers of its incoming request would send the caller's access token, in
-`Microbus-Actor`, to the remote party. In the other direction, an upstream that sends `Microbus-Fragment` would have the
+`Microbus-Actor`, to the remote party. In the other direction, a server that sends `Microbus-Fragment` would have the
 caller's connector wait for fragments that never come. `MakeRequest` removes the headers of the bus from both. It cannot
 do the same for `Cookie` or `Authorization`, which a caller also sets on purpose for the remote party.
+
+### A redirect to another host carries no `Referer`
+
+Go's HTTP client gives each redirect a `Referer` with the whole URL that led to it, other than its user and password. An
+API can take its key in the query and redirect to another party, such as a file host, so `checkRedirect` removes the
+`Referer` when the host changes. One that the caller set is kept, since the caller chose what it tells.
 
 ### The client refuses what it cannot pass on
 
@@ -97,18 +112,19 @@ disagree on. The coding is matched regardless of case, and `x-gzip` is read as `
 `deflate` response is read as zlib when it begins with a zlib header, the format RFC 9110 gives `deflate`, and as raw
 deflate otherwise, which many servers send instead. A response with any other coding, or a list of codings, in one
 header line or several, is passed on as it arrived, with its `Content-Encoding`. A body that fails to decode is the
-upstream's error, a `502`.
+server's error, a `502`.
 
 The egress asks for compression, and decodes, only when the caller did not set `Accept-Encoding` or `Range` itself, and
 the method is not `HEAD`, as `http.Client` does. A caller that set `Accept-Encoding` asked for the coding it gets, so
 its response is passed on encoded. A response to a `Range` request is a slice of the representation, and of a
-compressed one when the upstream compresses, which no decoder can start in the middle of, and whose `Content-Range`
-would count compressed bytes. A `HEAD` request is sent without `Accept-Encoding`, so that an upstream that compresses
+compressed one when the server compresses, which no decoder can start in the middle of, and whose `Content-Range`
+would count compressed bytes. A `HEAD` request is sent without `Accept-Encoding`, so that a server that compresses
 only when asked declares the length of the uncompressed body, which is what a caller asking for a file's size usually
 wants. A response without a body, to `HEAD` or with a `204` or `304`, is not decoded and keeps its `Content-Encoding`
 and `Content-Length`, which describe a body that is not there. Its length is therefore that of the representation the
-upstream selected, which is compressed when the caller set `Accept-Encoding` itself, or when the upstream compresses
-unasked, as RFC 9110 lets it.
+server selected, which is compressed when the caller set `Accept-Encoding` itself, or when the server compresses
+unasked, as RFC 9110 lets it. The body of such a response is not read: over HTTP/2, Go's client gives a `204` or a `304`
+that declares a length a body that fails with an unexpected end.
 
 ### Responses share a memory limit
 
@@ -120,7 +136,7 @@ response is compressed, so a few megabytes of gzip that decode to gigabytes are 
 a response that declares a length that would not fit is refused before it is read, unless it is to be decoded, since its
 length is then the compressed one. A response to a `HEAD` request, a
 `204` and a `304` have no body, so the length they declare is not checked. A refusal is a `502`, as from a gateway
-whose upstream answered with a response it could not relay; a `413` would tell the caller its own request was too
+that got a response it could not relay; a `413` would tell the caller its own request was too
 large.
 
 The count covers less than the memory it stands for. It is released when `writeResponse` returns, but the connector
