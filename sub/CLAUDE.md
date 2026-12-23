@@ -99,7 +99,7 @@ prior `Manual` or `NoTrace` in a programmatically composed option list. In hand-
 framework infrastructure) is responsible for calling `Connector.ActivateSubscription` once the backing resource is
 ready, and `Connector.DeactivateSubscription` when it goes away. Typical backing resources: a Python venv, the
 distributed cache, an ML model load, a database pool, anything not ready by the end of `OnStartup` or that may need to
-be rebuilt mid-lifecycle (e.g. on a `410 Gone` from an upstream allocator).
+be rebuilt mid-lifecycle (e.g. on a `410 Gone` from a remote allocator).
 
 Pair with `Tag(...)` to group related subscriptions and operate on them as a set by iterating
 `Connector.Subscriptions()`.

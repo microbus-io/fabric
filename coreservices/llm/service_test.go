@@ -719,7 +719,7 @@ func TestLLM_CallLLMRateLimitRetry(t *testing.T) {
 // catalogs the shape of the resulting error. It is a manual investigation aid for the 429 / rate-limit
 // classification work: paste real provider API keys below and enable with LLM_PROBE=1. The providers also
 // log the raw status, headers, and body of every non-OK response, so run with -v to see both the
-// normalized TracedError (statusCode / message / properties) and the raw upstream response.
+// normalized TracedError (statusCode / message / properties) and the raw response of the provider.
 //
 // Do not commit real keys.
 func TestLLM_ErrorProbe(t *testing.T) {

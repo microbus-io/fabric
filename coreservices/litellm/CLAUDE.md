@@ -63,7 +63,7 @@ the explicit-provider path never depends on the fetch. Reasoning detection stays
 `input_tokens_details.cached_tokens` to `InputTokens`, the cached portion to `CacheReadTokens`,
 `output_tokens` to `OutputTokens`, `output_tokens_details.reasoning_tokens` to `ReasoningTokens`, no write count.
 LiteLLM normalizes most backends into this shape, but for non-OpenAI backends some fields (notably cached- and
-reasoning-token details) may be absent and surface as zero. This is a fidelity limit of the upstream proxy, not a
+reasoning-token details) may be absent and surface as zero. This is a fidelity limit of the LiteLLM proxy, not a
 bug here.
 
 ### Reasoning effort
@@ -72,7 +72,7 @@ bug here.
 `reasoning.summary:"auto"`, gated on the runtime `knownReasoning(model)` check (the same `reasoningSeen` signal that
 gates `include=reasoning.encrypted_content`), since a non-reasoning backend `400`s on a `reasoning` field. The value is
 passed through unchanged (llm.core does not normalize effort); the accepted set depends on the operator-defined backend
-model, and an unsupported level returns the upstream `400`.
+model, and an unsupported level returns the `400` of the provider.
 
 Types (`Message`, `Tool`, `ToolCall`, `Usage`, `TurnOptions`) are imported from `llmapi` to ensure a uniform
 interface across all provider microservices.
@@ -82,7 +82,7 @@ interface across all provider microservices.
 The request always sends `num_retries: 0` (the field has no `omitzero`, so the zero is on the wire). LiteLLM's own
 retry decision, `litellm._should_retry(status_code)`, mirrors the OpenAI SDK: it retries on the `x-should-retry: true`
 header, `408`, `409`, `429`, and `>= 500`, and declines on `x-should-retry: false`. It is **status-code-only** (plus
-that header) - it never inspects the body. So for upstreams that bury a permanent failure inside a `429` (OpenAI
+that header) - it never inspects the body. So for providers that bury a permanent failure inside a `429` (OpenAI
 `insufficient_quota` / request-too-large, Gemini `RESOURCE_EXHAUSTED`), LiteLLM would retry the poison case until its
 count ran out, because only the body distinguishes it and LiteLLM doesn't read the body. (Anthropic behind LiteLLM is
 the exception: it sends `x-should-retry: false`, which LiteLLM honors.) Retries must live in exactly one place -
@@ -102,10 +102,10 @@ not limited to the types that are known to work, as with the other providers: wh
 LiteLLM to know. One that it refuses fails the conversation. The forms are from LiteLLM's source code, and were not tested
 against a proxy.
 
-### Rate-limit handling: accept the poison risk (no per-upstream heuristic)
+### Rate-limit handling: accept the poison risk (no per-provider heuristic)
 
-LiteLLM fronts many upstream accounts behind one key/hostname, so the body-parsing poison heuristic the other three
-providers use is upstream-specific and not worth replicating here. Instead this provider treats **every `429` as
+LiteLLM fronts many provider accounts behind one key/hostname, so the body-parsing poison heuristic the other three
+providers use is provider-specific and not worth replicating here. Instead this provider treats **every `429` as
 retryable**: it attaches a `retryAfter` (from OpenAI's `retry-after-ms` or `Retry-After`, the same two as LiteLLM
 forwards them with an `llm_provider-` prefix, the OpenAI-style `X-Ratelimit-Reset-*`, or a 60s default - see
 `litellmRetryAfter`) and arms the same per-model preemption gate as the other providers. A genuine throttle (the common

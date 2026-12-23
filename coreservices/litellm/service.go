@@ -52,7 +52,7 @@ const maxRetryAfter = 24 * time.Hour
 
 // litellmRetryAfter derives the wait to observe after a LiteLLM 429, at most 24 hours. It prefers an explicit
 // retry-after-ms, then Retry-After (seconds, or an HTTP date), then the same two as LiteLLM forwards them from
-// upstream, then the OpenAI-style reset durations, and finally a 60s default so a throttle is always retryable.
+// the provider, then the OpenAI-style reset durations, and finally a 60s default so a throttle is always retryable.
 func litellmRetryAfter(h http.Header) string {
 	for _, prefix := range []string{"", "llm_provider-"} {
 		wait, ok := retryAfterMillis(h.Get(prefix + "retry-after-ms"))
@@ -469,7 +469,7 @@ func (svc *Service) Turn(ctx context.Context, model string, items []llmapi.Item,
 		}
 		// retryAfter is the retry signal to ChatLoop. LiteLLM's retry decision is status-code-only and cannot detect
 		// the poison case, so we treat any 429 as retryable and rely on CallLLM's bounded retry cap plus metrics to
-		// contain a permanently-too-large request (the litellm exception - no per-upstream poison heuristic here).
+		// contain a permanently-too-large request (the litellm exception - no per-provider poison heuristic here).
 		if httpResp.StatusCode == http.StatusTooManyRequests {
 			ra := litellmRetryAfter(httpResp.Header)
 			props = append(props, "retryAfter", ra, "retryAfter!", ra)
