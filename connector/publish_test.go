@@ -5447,8 +5447,16 @@ func TestConnector_NopCancelledInBusyInbox(t *testing.T) {
 			})
 		}()
 		assert.True(awaitVisits(client, checkpointAckTimerFired, closed+1))
+		paused := client.seams.Waiter(checkpointCallerDone)
 		cancel()
-		assert.True(client.seams.WaitTimeout(t.Context(), checkpointCallerDone, 8*time.Second))
+		select {
+		case <-paused:
+		case err := <-done:
+			// The cancellation came before the caller awaited its replies again, which ends the request at once
+			assert.True(errors.Is(err, context.Canceled))
+			client.seams.Resume(checkpointCallerDone)
+			continue
+		}
 		time.Sleep(budget)
 		var wg sync.WaitGroup
 		for _, box := range client.reqs.Snapshot() {
