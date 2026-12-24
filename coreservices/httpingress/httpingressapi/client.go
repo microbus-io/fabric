@@ -312,7 +312,8 @@ func (_c MulticastClient) CloseSockets(ctx context.Context, selector SocketSelec
 
 /*
 RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
-client's reply.
+client's reply. It receives the requests to port :435 of every host, and refuses with a 400 one whose host has no such
+segment.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
 multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
@@ -346,7 +347,8 @@ func (_c Client) RelayToSocket(ctx context.Context, method string, relativeURL s
 
 /*
 RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
-client's reply.
+client's reply. It receives the requests to port :435 of every host, and refuses with a 400 one whose host has no such
+segment.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
 multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 

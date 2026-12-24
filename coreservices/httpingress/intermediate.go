@@ -149,7 +149,8 @@ reconnect. Call it with the multicast client to wait for every replica.`),
 		httpingressapi.RelayToSocket.Name, svc.RelayToSocket,
 		sub.At(httpingressapi.RelayToSocket.Method, httpingressapi.RelayToSocket.Route),
 		sub.Description(`RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
-client's reply.
+client's reply. It receives the requests to port :435 of every host, and refuses with a 400 one whose host has no such
+segment.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
 multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
@@ -162,6 +163,7 @@ come back, so find the client's new connection, or another client.
 A request with more than 32KB of headers fails with a 431.
 If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
 request that no microservice takes, which means the same as socket_gone.`),
+		sub.NoQueue(),
 		sub.Manual(),
 		sub.Web(),
 	)

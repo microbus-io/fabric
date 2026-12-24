@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 432
+const Version = 433
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -281,7 +281,8 @@ var WebSocketMaxLifetime = define.Config{ // MARKER: WebSocketMaxLifetime
 
 /*
 RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
-client's reply.
+client's reply. It receives the requests to port :435 of every host, and refuses with a 400 one whose host has no such
+segment.
 Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
 multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
@@ -297,7 +298,7 @@ request that no microservice takes, which means the same as socket_gone.
 */
 var RelayToSocket = define.Web{ // MARKER: RelayToSocket
 	Name: "RelayToSocket",
-	Host: Hostname, Method: "ANY", Route: ":435/{path...}", Manual: true,
+	Host: Hostname, Method: "ANY", Route: "//*:435/{path...}", LoadBalancing: define.None, Manual: true,
 }
 
 /*

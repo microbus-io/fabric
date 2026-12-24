@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-23T17:29:08Z"
+  modifiedAt: "2026-12-24T07:43:10Z"
 
 configs:
   TimeBudget:
@@ -236,7 +236,8 @@ webs:
   RelayToSocket:
     description: |-
       RelayToSocket relays a request to the WebSocket connection that the ext- segment of its host names, and returns the
-      client's reply.
+      client's reply. It receives the requests to port :435 of every host, and refuses with a 400 one whose host has no such
+      segment.
       Rather than call it directly, fire the events that the remote clients serve, defined on port :435, with their generated
       multicast trigger, given a router of this package, AllSockets or AnySocket, which find the connections by their labels.
 
@@ -250,4 +251,5 @@ webs:
       If the replica of the ingress that holds the connection is gone, the call fails with the fault code undelivered of any
       request that no microservice takes, which means the same as socket_gone.
     method: ANY
-    route: :435/{path...}
+    route: //*:435/{path...}
+    loadBalancing: none

@@ -272,13 +272,14 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 
 	var connections []httpingressapi.Socket
 	var severed atomic.Int32
+	ingress := NewMock()
 	// hostOf returns the host of a connection whose client is named by its extension segment. The one named nobody is held by
 	// a replica that is gone.
 	hostOf := func(name string) string {
 		if name == "nobody" {
 			return "ext-nobody.id-nobody." + httpingressapi.Hostname
 		}
-		return "ext-" + name + "." + httpingressapi.Hostname
+		return "ext-" + name + "." + ingress.ID() + "." + httpingressapi.Hostname
 	}
 	// clientsAt sets the connections that the ingress finds, each of a client of its own
 	clientsAt := func(names ...string) {
@@ -300,7 +301,6 @@ func TestHTTPIngress_WebSocketsGone(t *testing.T) {
 		fmt.Fprint(w, name)
 		return nil
 	}
-	ingress := NewMock()
 	ingress.MockFindSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) ([]httpingressapi.Socket, error) {
 		return slices.Clone(connections), nil
 	})

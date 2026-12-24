@@ -853,15 +853,17 @@ every authentication middleware sets through the frame, and leaves it out when i
 The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
 handshake carries the user's cookies whatever page opened it.
 
-The bus-only relay, `RelayToSocket` on `:435/{path...}`, and the catalog are manual subscriptions (`socketSubscriptions`),
-activated in `OnStartup` and deactivated after the drain. `OnStartup` puts the ingress live, the relay and the catalog included, before it opens the listeners: a client acts
-on its connection as soon as it has the `101`, for example by calling a handler that looks for it, so the connection must be
-reachable on the bus by then (`TestHTTPIngress_WebSocketFindableOnceListening`). The connector takes automatic subscriptions off the bus before `OnShutdown`, waits for the requests in flight on
-them for half of the shutdown budget, and then cancels them. An automatic relay would hold back the `go-away` until its
-calls in flight complete, while clients keep opening connections, and would cancel those calls when half of the budget is
-spent rather than let them finish within the drain. An automatic catalog would be off the bus for the whole drain, so
-a router, which looks the connections up on every call, would find none of the replica's, neither those yet to get
-their `go-away`, spread over the drain, nor those in their grace, and pushes would be lost at every deploy.
+The bus-only relay, `RelayToSocket` on `//*:435/{path...}`, and the catalog are manual subscriptions
+(`socketSubscriptions`), activated in `OnStartup` and deactivated after the drain. `OnStartup` puts the ingress live,
+the relay and the catalog included, before it opens the listeners: a client acts on its connection as soon as it has the
+`101`, for example by calling a handler that looks for it, so the connection must be reachable on the bus by then
+(`TestHTTPIngress_WebSocketFindableOnceListening`). The connector takes automatic subscriptions off the bus before
+`OnShutdown`, waits for the requests in flight on them for half of the shutdown budget, and then cancels them. An
+automatic relay would hold back the `go-away` until its calls in flight complete, while clients keep opening
+connections, and would cancel those calls when half of the budget is spent rather than let them finish within the drain.
+An automatic catalog would be off the bus for the whole drain, so a router, which looks the connections up on every
+call, would find none of the replica's, neither those yet to get their `go-away`, spread over the drain, nor those in
+their grace, and pushes would be lost at every deploy.
 
 A connection that is draining takes calls for a grace of 4 seconds from when its `go-away` is written
 (`socketGoAwayGrace`), while its client opens another. A grace counted from when the `go-away` was queued could end
@@ -884,15 +886,23 @@ reports as `Socket.Host`. The connector routes the request to the ingress replic
 drops the `ext-` segment, and the relay reads the connection ID from that segment of the `Host`
 (`connector/CLAUDE.md`, "`ext-` segments carry data past routing"). The whole path and query are the client's, so a
 request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
-connection is not in the path. A request whose host has no `ext-` segment is a `400`.
+connection is not in the path.
 
-A call to remote clients is an outbound event of the microservice that wraps them, a wrapper, on port `:435`: it is declared
-where it is fired and served elsewhere, and so has no handler, no required claims and no time budget of its own. Who may send
-it is for the wrapper's own endpoints to say, such as a function with required claims that fires the event through a router.
-The port marks the event as one for remote clients, and keeps its traffic apart on dashboards. A function or a web handler on
-`:435` is an ordinary endpoint of its microservice, which the routers never reach. The path that a client serves is the event's route as
-declared, with nothing rewritten, so an event `OnAreYouBusy` that is to reach `/are-you-busy` declares that route. A request
-to one connection whose host is known goes through the generated `RelayToSocket`, with `ForHost(host)`.
+The relay owns port `:435` on every host, without a queue, so each replica receives every request to the port, whichever
+microservice's host it names. A request to a connection names the replica by its `id-` segment, and reaches it alone.
+One whose host has no `ext-` segment is a `400` from each replica, such as an event of a wrapper that is fired without a
+router. Do not answer it with nothing instead: the event would reach no one, and its sender would not know. The cost is
+that a function or a web handler on `:435` does not work beside the ingress, since the `400` of a replica often comes
+before its answer, and a unicast takes the first.
+
+A call to remote clients is an outbound event of the microservice that wraps them, a wrapper, on port `:435`: it is
+declared where it is fired and served elsewhere, and so has no handler, no required claims and no time budget of its
+own. Who may send it is for the wrapper's own endpoints to say, such as a function with required claims that fires the
+event through a router. The port marks the event as one for remote clients, and keeps its traffic apart on dashboards. A
+function or a web handler on `:435` is an ordinary endpoint of its microservice, which the routers never reach, but the
+relay receives its requests too. The path that a client serves is the event's route as declared, with nothing rewritten,
+so an event `OnAreYouBusy` that is to reach `/are-you-busy` declares that route. A request to one connection whose host
+is known goes through the generated `RelayToSocket`, with `ForHost(host)`.
 
 The wrapper fires an event with its generated multicast trigger, given a router of `httpingressapi` rather than `svc`:
 `AllSockets`, which sends to every matching client, or `AnySocket`, which sends to one of them at random, such as a step to

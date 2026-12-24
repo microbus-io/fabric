@@ -38,6 +38,7 @@ import (
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/middleware"
 	"github.com/microbus-io/fabric/frame"
+	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/seamster"
 )
@@ -1071,9 +1072,9 @@ func TestHTTPIngress_WebSocketAddressing(t *testing.T) {
 	if !isSocketGone(result.err) {
 		t.Fatalf("relay to an unknown connection: %v", result.err)
 	}
-	// A host that is not a connection's reaches nothing
+	// The relay receives the requests to every host, and refuses one that is not a connection's
 	result = receiveSocketFixture(t, f.ctx, f.send(f.ctx, id, "/x", nil))
-	if errors.FaultCode(result.err) != "undelivered" {
+	if errors.StatusCode(result.err) != http.StatusBadRequest {
 		t.Fatalf("relay to an ID rather than a host: %v", result.err)
 	}
 	listed, err := f.findWebSockets(httpingressapi.SocketSelector{"audience": "fixture"})
@@ -1292,5 +1293,18 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 		}
 		f.write(conns[i], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(strconv.Itoa(i)))
 		f.requireResult(call, 200, strconv.Itoa(i))
+	}
+
+	// An event on the host of another microservice reaches every replica, which refuse it
+	refused := map[string]bool{}
+	for r := range gateway.Publish(ctx, pub.POST("https://chatroom.example:435/on-message")) {
+		res, err := r.Get()
+		if errors.StatusCode(err) != http.StatusBadRequest {
+			t.Fatalf("event without a connection: %v", err)
+		}
+		refused[frame.Of(res).FromID()] = true
+	}
+	if len(refused) != 2 || !refused[replicas[0].ID()] || !refused[replicas[1].ID()] {
+		t.Fatalf("event refused by %v", refused)
 	}
 }
