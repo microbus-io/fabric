@@ -46,6 +46,7 @@ import (
 	"github.com/microbus-io/fabric/exampleservices/browser"
 	"github.com/microbus-io/fabric/exampleservices/calculator"
 	"github.com/microbus-io/fabric/exampleservices/chatbox"
+	"github.com/microbus-io/fabric/exampleservices/chatroom"
 	"github.com/microbus-io/fabric/exampleservices/creditflow"
 	"github.com/microbus-io/fabric/exampleservices/embedder"
 	"github.com/microbus-io/fabric/exampleservices/eventsink"
@@ -113,6 +114,7 @@ func main() {
 		embedder.NewService(),
 		creditflow.NewService(),
 		chatbox.NewService(),
+		chatroom.NewService(),
 		weather.NewService(),
 		flightbooking.NewService(),
 		banksupport.NewService(),

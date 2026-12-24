@@ -122,6 +122,7 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		w.Header().Set("Content-Type", "application/json")
 		return json.NewEncoder(w).Encode(map[string]map[string]string{"values": {
 			"Ports":             strconv.Itoa(port),
+			"AllowedHosts":      "localhost", // Some deployments require one
 			"WebSocketsEnabled": strconv.FormatBool(enabled),
 		}})
 	}, sub.At("POST", "//configurator.core:888/values"), sub.Web())

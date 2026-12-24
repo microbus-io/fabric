@@ -67,7 +67,8 @@ describes. Read it before working on the `upgrade-microbus` skill or the release
   accounts, may start one with `natsserver.NewServer` and point the transport at it through the environment, which
   keeps it from running in parallel.
 - **A test that listens on a TCP port uses a fixed port of its own,** from a range that its package alone uses, below
-  the ephemeral ranges: 21000-21099 for the SMTP ingress and 22000-22099 for the HTTP ingress. A port taken from `:0`
+  the ephemeral ranges: 21000-21099 for the SMTP ingress, 22000-22099 for the HTTP ingress and 23000-23099 for the chatroom
+  example. A port taken from `:0`
   and closed can be given to another process of the test run before the test listens on it, and on macOS the test's
   wildcard listen then still succeeds while another process holds the port on `127.0.0.1`, which takes its traffic.
 

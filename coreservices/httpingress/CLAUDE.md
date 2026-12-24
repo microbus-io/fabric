@@ -1084,8 +1084,10 @@ when it adds the connection to the catalog, since the drain may start in between
 close it again.
 
 The connections drain beside the HTTP servers, to the same deadline (`drainContext`): the shutdown budget less
-`shutdownReserve`, or `drainTimeoutNoDeadline` when the shutdown context has no deadline. One after the other, the two
-drains would split the budget, and the listeners would keep accepting requests for the whole drain of the connections.
+`shutdownReserve`, or `drainTimeoutNoDeadline` when the shutdown context has no deadline. In `LOCAL` they have only a
+second (`socketDrainTimeoutLocal`), since there is no other replica for the clients to move to, and a page left open
+would hold up every restart of the application. One after the other, the two drains would split the budget, and the
+listeners would keep accepting requests for the whole drain of the connections.
 Neither waits on the other: `http.Server.Shutdown` does not wait for hijacked connections, and an upgrade still waiting
 on its endpoint is an ordinary request in flight, which the catalog refuses once the drain has started. The drain sends
 each connection its `go-away` at a random moment of the first half of the time left before the overlap, rather than all at once, which would have every client reconnect to the replicas that are left at the same moment, and also when a `go-away`

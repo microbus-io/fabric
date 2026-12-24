@@ -102,14 +102,25 @@ Fire the event with its generated multicast trigger, and select the clients with
 ```go
 for r := range chatroomapi.NewMulticastTrigger(svc).
 	WithOptions(httpingressapi.Select("room", room), pub.Timeout(2*time.Second)).
-	Message(ctx, id, room, user, text) {
-	seen, err := r.Get()
+	Introduce(ctx) {
+	user, err := r.Get()
 	if err != nil {
-		svc.LogWarn(ctx, "Sending message", "client", frame.Of(r.HTTPResponse).OnBehalfOf(), "error", err)
+		svc.LogWarn(ctx, "Asking for the user", "client", frame.Of(r.HTTPResponse).OnBehalfOf(), "error", err)
 		continue
 	}
-	// ...
+	users = append(users, user)
 }
+```
+
+To send without waiting for the replies, call the trigger in `svc.Go`:
+
+```go
+err = svc.Go(ctx, func(ctx context.Context) (err error) {
+	chatroomapi.NewMulticastTrigger(svc).
+		WithOptions(httpingressapi.Select("room", room), pub.Timeout(20*time.Second)).
+		Message(ctx, id, room, user, text)
+	return nil
+})
 ```
 
 - Each client that matches replies for itself. If none matches, there are no replies. That is also what you get if a replica
@@ -117,7 +128,6 @@ for r := range chatroomapi.NewMulticastTrigger(svc).
 - `Select` takes the names and values of labels in pairs, all of which a client has to match. A value can be a slice, of which
   the client has any.
 - Set a short `pub.Timeout`, since a page may be frozen or on a slow network. A client that does not reply in time is a `504`.
-- To send without waiting for the replies, call the trigger in `svc.Go`.
 - Do not return the error of a client as your own, since one client would then decide what the caller of another gets. Log it,
   or count it.
 - Do not trust what a client replies any more than the input of an external request.
@@ -204,6 +214,8 @@ drain, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least `4 * (N + 4)` seconds. Th
 for the last call on the connection of the last client to be told. Add twice the time the ingress spends on other work
 before it starts draining. If other groups shut down first, allow for the time they take too.
 
+In `LOCAL`, a shutdown gives the connections only a second, so that an open page does not hold up a restart.
+
 Set Kubernetes' `terminationGracePeriodSeconds` above the application budget. A call still awaiting a reply when the ingress
 cuts the connection fails with `severed`.
 
@@ -221,7 +233,7 @@ ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err erro
 	var in chatroomapi.MessageIn
 	err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 	assert.NoError(err)
-	return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{Seen: true})
+	return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{})
 })
 ```
 
@@ -246,25 +258,27 @@ const client = connect("https://chatroom.example/connect", {
 			if (message.room === room) { // Or it was on its way when the page left that room
 				showMessage(message)
 			}
-			return { seen: !document.hidden }
 		},
+		"/introduce": () => ({ user: userName() }),
 	},
-	onConnected: () => joinRoom(room),
+	onConnected: joinRoom,
 	onDisconnected: () => showStatus("Offline"),
 	onClosed: ({ message }) => showStatus(`Closed: ${message}`),
 })
 
-// joinRoom joins a room, or moves to another one. It makes one call at a time, and waits for each to end, or a slow one could undo
-// a later one. Cancelling a call does not help, since the server may still carry it out.
-function joinRoom(name) {
-	if (name !== room) {
-		room = name
-		loadedID = 0
-		shownIDs.clear()
-		clearMessages()
-	}
-	joining = joining.catch(() => {}).then(() => name === room && loadRoom(name))
+// joinRoom joins the room that the page is in. It makes one call at a time, and waits for each to end, or a slow one could undo a
+// later one. Cancelling a call does not help, since the server may still carry it out.
+function joinRoom() {
+	joining = joining.catch(() => {}).then(() => loadRoom(room))
 	return joining
+}
+
+function pickRoom(name) {
+	room = name
+	loadedID = 0
+	shownIDs.clear()
+	clearMessages()
+	joinRoom().catch(() => showStatus("Pick the room again"))
 }
 
 async function loadRoom(name) {
@@ -283,7 +297,7 @@ async function loadRoom(name) {
 	}
 	const { messages = [] } = await res.json() // An empty list is left out
 	if (name !== room) {
-		return // The user moved on
+		return // The user moved on, and the next call is for the other room
 	}
 	for (const message of messages) {
 		showMessage(message)

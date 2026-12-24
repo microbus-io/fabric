@@ -66,6 +66,9 @@ const shutdownReserve = 4 * time.Second
 // has no deadline.
 const drainTimeoutNoDeadline = time.Minute
 
+// socketDrainTimeoutLocal bounds the drain of the WebSocket connections in LOCAL.
+const socketDrainTimeoutLocal = time.Second
+
 /*
 Service implements the http.ingress.core microservice.
 
@@ -189,11 +192,15 @@ func (svc *Service) OnStartup(ctx context.Context) (err error) {
 
 // OnShutdown is called when the microservice is shut down.
 func (svc *Service) OnShutdown(ctx context.Context) (err error) {
-	// The WebSocket connections drain beside the HTTP servers, to the same deadline
+	// The WebSocket connections drain beside the HTTP servers, to the same deadline or sooner
 	var socketsDrained sync.WaitGroup
 	if catalog := svc.sockets.Load(); catalog != nil {
 		drainCtx, cancel := drainContext(ctx)
 		defer cancel()
+		if svc.Deployment() == connector.LOCAL {
+			drainCtx, cancel = context.WithTimeout(drainCtx, socketDrainTimeoutLocal)
+			defer cancel()
+		}
 		socketsDrained.Go(func() {
 			catalog.drain(drainCtx)
 		})

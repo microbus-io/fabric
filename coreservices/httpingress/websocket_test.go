@@ -217,7 +217,7 @@ func TestHTTPIngress_WebSocketFindableAtUpgrade(t *testing.T) {
 }
 
 func TestHTTPIngress_WebSocketDrainBeforeAttachment(t *testing.T) {
-	f := newDeployedSocketFixture(t, true, connector.LOCAL)
+	f := newDeployedSocketFixture(t, true, connector.LAB)
 	reached := f.svc.seams.Waiter(checkpointSocketAccepted)
 	f.svc.seams.Break(checkpointSocketAccepted)
 	defer f.svc.seams.Resume(checkpointSocketAccepted)
@@ -719,7 +719,7 @@ func TestHTTPIngress_WebSocketHandshakePanic(t *testing.T) {
 }
 
 func TestHTTPIngress_WebSocketDrain(t *testing.T) {
-	f := newDeployedSocketFixture(t, true, connector.LOCAL)
+	f := newDeployedSocketFixture(t, true, connector.LAB)
 	conn, host, id := f.dial()
 	pending := f.send(f.ctx, host, "/finish", nil)
 	call := f.read(conn)
@@ -764,6 +764,30 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	err = receiveSocketFixture(t, f.ctx, drained)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestHTTPIngress_WebSocketDrainLocal checks that a page left open does not hold up the shutdown of an ingress in LOCAL.
+func TestHTTPIngress_WebSocketDrainLocal(t *testing.T) {
+	f := newDeployedSocketFixture(t, true, connector.LOCAL)
+	conn, _, _ := f.dial()
+	drained := make(chan error, 1)
+	t0 := time.Now()
+	go func() {
+		drained <- f.shutdown(f.ctx)
+	}()
+	goaway := f.read(conn)
+	if goaway.path != "/go-away" {
+		t.Fatalf("go-away: %+v", goaway)
+	}
+	// The client has nowhere to go, and does not reply
+	err := receiveSocketFixture(t, f.ctx, drained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(t0)
+	if elapsed < socketDrainTimeoutLocal || elapsed > socketDrainTimeoutLocal+2*time.Second {
+		t.Fatalf("the shutdown took %v", elapsed)
 	}
 }
 
@@ -880,7 +904,7 @@ func TestHTTPIngress_WebSocketNotReplaced(t *testing.T) {
 
 func TestHTTPIngress_WebSocketUpgradeDuringDrain(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
-	f := newDeployedSocketFixture(t, true, connector.LOCAL, holdUpgrade(entered, release))
+	f := newDeployedSocketFixture(t, true, connector.LAB, holdUpgrade(entered, release))
 	// A pending call on another connection holds the drain open
 	conn, host, _ := f.dial()
 	pending := f.send(f.ctx, host, "/finish", nil)

@@ -34,6 +34,8 @@ graph LR
     browser.example --- browser.example.cloud@{shape: cloud, label: "various"}
     calculator.example[Calculator<br>calculator.example]
     chatbox.example[Chatbox<br>chatbox.example] ---> llm.core
+    chatroom.example[Chatroom<br>chatroom.example] ---> http.ingress.core
+    chatroom.example --- chatroom.example.db[(SQL)]
     creditflow.example[CreditFlow<br>creditflow.example] ---> foreman.core
     embedder.example[Embedder<br>embedder.example] --- embedder.example.py[[Py]]
     eventsource.example[EventSource<br>eventsource.example] -..-> eventsink.example[EventSink<br>eventsink.example]
@@ -46,7 +48,7 @@ graph LR
     weather.example[Weather<br>weather.example] ---> llm.core
     yellowpages.example[YellowPages<br>yellowpages.example] --- yellowpages.example.db[(SQL)]
 
-    class agentstudio.dev,banksupport.example,browser.example,calculator.example,chatbox.example,creditflow.example,embedder.example,eventsink.example,eventsource.example,flightbooking.example,hello.example,helloworld.example,login.example,messaging.example,weather.example,yellowpages.example svc
+    class agentstudio.dev,banksupport.example,browser.example,calculator.example,chatbox.example,chatroom.example,creditflow.example,embedder.example,eventsink.example,eventsource.example,flightbooking.example,hello.example,helloworld.example,login.example,messaging.example,weather.example,yellowpages.example svc
     class configurator.core,http.egress.core,foreman.core,http.ingress.core,llm.core,chatgpt.llm.core,claude.llm.core,gemini.llm.core,lite.llm.core,mcp.core,metrics.core,openapi.core core
     class access.token.core,bearer.token.core danger
-    class http.egress.core.cloud,foreman.core.db,chatgpt.llm.core.cloud,claude.llm.core.cloud,gemini.llm.core.cloud,lite.llm.core.cloud,browser.example.cloud,embedder.example.py,yellowpages.example.db ext
+    class http.egress.core.cloud,foreman.core.db,chatgpt.llm.core.cloud,claude.llm.core.cloud,gemini.llm.core.cloud,lite.llm.core.cloud,browser.example.cloud,chatroom.example.db,embedder.example.py,yellowpages.example.db ext

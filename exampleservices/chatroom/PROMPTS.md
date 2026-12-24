@@ -1,0 +1,20 @@
+## Chatroom
+
+Create `chatroom.example`, an example microservice of a chat with three fixed rooms, `general`, `random` and `help`,
+that shows how a microservice calls the pages of browsers over the WebSockets of the HTTP ingress.
+
+- Keep the messages in a SQL database, as `.claude/rules/sequel.txt` describes, with an index by room and ID.
+- `Connect(clientKey) (socketKey)` lets a page open a WebSocket, with `AllocateSocket` of the HTTP ingress.
+- `JoinRoom(clientKey, room, sinceID) (messages)` labels the connection of the page with the room, and then returns the
+  messages of the room after `sinceID`, the latest 100 at most, in order. An unknown room is a 404.
+- `Send(room, user, text) (id)` stores a message, then fires `Message` at the pages of the room, without waiting for them.
+- `Message(id, room, user, text)` is served by the page on port `:435`.
+- `Introduce() (user)` and `ShowUsers(room, users)` are served by the page on port `:435`. The first returns the name of its
+  user, and the second shows who is in the room.
+- `RefreshUsers` is a ticker of 10 seconds. For each room, it fires `Introduce` at the pages, waits up to 2 seconds for their
+  replies, checks the names, since a page can answer anything, sorts them, and fires `ShowUsers` if the list changed since this
+  replica last did. `JoinRoom` does the same in the background, and always shows the list in the room that was joined.
+- `Demo` serves the page at `/demo`: a name, by default a common first name and an initial, such as "Bob W", a button for
+  each room, such as "#general", who is in the room, the messages, and a form to send one. It uses `/sockets/client.js`, joins its room in `onConnected`, makes one call to join at a time, and ignores a
+  message of another room.
+- Do not require a login. Say in comments where an application checks who the user is.

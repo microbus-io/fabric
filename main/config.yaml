@@ -21,3 +21,7 @@ directory.example:
 
 llm.core:
   ProviderHostname: chatbox.example
+
+http.ingress.core:
+  # The page of chatroom.example gets its messages over a WebSocket
+  WebSocketsEnabled: true

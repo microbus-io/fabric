@@ -39,7 +39,7 @@ Read the local `CLAUDE.md` file in the microservice's directory. It contains mic
 
 #### Step 2: Check That Clients Can Connect
 
-The microservice is the wrapper of one kind of client. It needs a function that accepts their connections, as Accepting a Connection in `.claude/rules/websockets.txt` describes. If it has none, add it first, with the `add-function` skill, and make sure that `WebSocketsEnabled` is set for `http.ingress.core`.
+The microservice is the wrapper of one kind of client. It needs a function that accepts their connections, as Accepting a Client in `.claude/rules/websockets.txt` describes. If it has none, add it first, with the `add-function` skill, and make sure that `WebSocketsEnabled` is set for `http.ingress.core`.
 
 #### Step 3: Determine the Signature
 

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Chatroom Demo</title>
+	<style>
+		body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 20px; background: #f5f5f5; }
+		h1 { color: #333; }
+		.bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+		.bar label { font-size: 0.95em; color: #555; }
+		.bar input { padding: 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; }
+		#rooms button { padding: 8px 16px; background: #e8e8e8; border: 1px solid #ccc; border-radius: 6px; font-size: 14px; cursor: pointer; }
+		#rooms button.current { background: #1976d2; border-color: #1976d2; color: white; }
+		#status { margin-left: auto; font-size: 0.9em; color: #666; }
+		#messages { background: white; border: 1px solid #ddd; border-radius: 8px; padding: 20px; height: 360px; overflow-y: auto; margin-bottom: 16px; }
+		.message { margin: 8px 0; padding: 8px 12px; border-radius: 6px; background: #f5f5f5; overflow-wrap: anywhere; }
+		.message.mine { background: #e3f2fd; }
+		.message b { margin-right: 8px; }
+		#present { min-height: 1.2em; margin-bottom: 12px; font-size: 0.95em; color: #555; }
+		#send { display: flex; gap: 8px; }
+		#send input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; }
+		#send button { padding: 10px 24px; background: #1976d2; color: white; border: none; border-radius: 6px; font-size: 16px; cursor: pointer; }
+	</style>
+</head>
+<body>
+	<h1>Chatroom Demo</h1>
+	<p>Open this page in two windows to chat between them. Each gets the messages of its room over a <strong>WebSocket</strong>.</p>
+
+	<div class="bar">
+		<label for="user">Your name:</label>
+		<input id="user" maxlength="32" autocomplete="off">
+		<span id="status">Connecting...</span>
+	</div>
+	<div class="bar" id="rooms">
+		{{range .}}<button type="button" data-room="{{.}}">#{{.}}</button>
+		{{end}}
+	</div>
+	<div id="present"></div>
+	<div id="messages"></div>
+	<form id="send">
+		<input id="text" maxlength="1000" placeholder="Type a message" autocomplete="off" autofocus>
+		<button>Send</button>
+	</form>
+
+	<script type="module">
+		import { connect } from "../sockets/client.js"
+
+		const element = (id) => document.getElementById(id)
+		const roomButtons = [...element("rooms").querySelectorAll("button")]
+
+		let room = roomButtons[0].dataset.room
+		let loadedID = 0 // The last message that the page loaded
+		let joining = Promise.resolve()
+
+		const client = connect("https://chatroom.example/connect", {
+			functions: {
+				"/message": (message) => {
+					if (message.room === room) { // Or it was on its way when the page left that room
+						showMessage(message)
+					}
+				},
+				"/introduce": () => ({ user: element("user").value }),
+				"/show-users": ({ room: shown, users = [] }) => {
+					if (shown === room) {
+						element("present").textContent = `Here now: ${users.join(", ")}`
+					}
+				},
+			},
+			onConnected: joinRoom,
+			onDisconnected: () => showStatus("Offline, connecting..."),
+			onClosed: ({ message }) => showStatus(`Disconnected: ${message}`),
+		})
+
+		// joinRoom has the server send the page the messages of its room, and loads those that are new. It runs for each new
+		// connection, and when the user picks another room. It makes one call at a time, or a slow one could undo a later one.
+		function joinRoom() {
+			joining = joining.catch(() => {}).then(async () => {
+				const joined = room
+				const { messages = [] } = await call("join-room", { clientKey: client.key, room: joined, sinceID: loadedID })
+				if (joined !== room) {
+					return // The user moved on, and the next call is for the other room
+				}
+				for (const message of messages) {
+					showMessage(message)
+					loadedID = message.id
+				}
+				showStatus("Online")
+			})
+			return joining
+		}
+
+		// call calls an endpoint of this microservice.
+		async function call(path, args) {
+			const res = await fetch(path, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(args),
+				signal: AbortSignal.timeout(30_000), // The network may be stuck
+			})
+			const body = await res.json()
+			if (!res.ok) {
+				throw new Error(body.err.error)
+			}
+			return body
+		}
+
+		function pickRoom(name) {
+			room = name
+			loadedID = 0
+			element("messages").replaceChildren()
+			element("present").textContent = ""
+			roomButtons.forEach((button) => button.classList.toggle("current", button.dataset.room === room))
+		}
+
+		// showMessage shows a message in its place, unless it is there: one can come both on its own and among those loaded.
+		function showMessage({ id, user, text }) {
+			if (element(`message-${id}`)) {
+				return
+			}
+			const name = document.createElement("b")
+			name.textContent = user
+			const line = document.createElement("div")
+			line.id = `message-${id}`
+			line.className = user === element("user").value ? "message mine" : "message"
+			line.append(name, text)
+			const list = element("messages")
+			const next = [...list.children].find((other) => Number(other.id.slice("message-".length)) > id)
+			list.insertBefore(line, next ?? null)
+			list.scrollTop = list.scrollHeight
+		}
+
+		function showStatus(status) {
+			element("status").textContent = status
+		}
+
+		roomButtons.forEach((button) => button.addEventListener("click", () => {
+			pickRoom(button.dataset.room)
+			joinRoom().catch((err) => showStatus(`Pick the room again: ${err.message}`))
+		}))
+
+		element("send").addEventListener("submit", async (event) => {
+			event.preventDefault()
+			const text = element("text").value.trim()
+			if (!text) {
+				return
+			}
+			element("text").value = ""
+			try {
+				await call("send", { room, user: element("user").value, text })
+			} catch (err) {
+				element("text").value = text
+				showStatus(`Not sent: ${err.message}`)
+			}
+		})
+
+		// A random name, until the user picks one
+		const names = [
+			"Alice", "Bob", "Brian", "Carol", "Dana", "David", "Emma", "Frank", "Grace", "Henry", "Irene", "Jack", "Karen", "Larry",
+			"Maria", "Nick", "Olivia", "Peter", "Rachel", "Sam", "Tina", "Victor", "Wendy", "Zoe",
+		]
+		const pick = (list) => list[Math.floor(Math.random() * list.length)]
+		element("user").value = `${pick(names)} ${pick("ABCDEFGHIJKLMNOPQRSTUVWXYZ")}`
+		pickRoom(room)
+	</script>
+</body>
+</html>
