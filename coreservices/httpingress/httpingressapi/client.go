@@ -156,6 +156,90 @@ func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Optio
 }
 
 /*
+AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
+with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
+has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
+the client go, such as that of the microservice that defines them.
+*/
+func (_c Client) AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) { // MARKER: AllocateSocket
+	_in := AllocateSocketIn{Hostname: hostname, ClientKey: clientKey}
+	_out := AllocateSocketOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, AllocateSocket.Method, AllocateSocket.Route, &_in, &_out)
+	return _out.SocketKey, err // No trace
+}
+
+// AllocateSocketResponse packs the response of AllocateSocket.
+type AllocateSocketResponse multicastResponse // MARKER: AllocateSocket
+
+// Get unpacks the return arguments of AllocateSocket.
+func (_res *AllocateSocketResponse) Get() (socketKey string, err error) { // MARKER: AllocateSocket
+	_d := _res.data.(*AllocateSocketOut)
+	return _d.SocketKey, _res.err
+}
+
+/*
+AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
+with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
+has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
+the client go, such as that of the microservice that defines them.
+*/
+func (_c MulticastClient) AllocateSocket(ctx context.Context, hostname string, clientKey string) iter.Seq[*AllocateSocketResponse] { // MARKER: AllocateSocket
+	_in := AllocateSocketIn{Hostname: hostname, ClientKey: clientKey}
+	_out := AllocateSocketOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, AllocateSocket.Method, AllocateSocket.Route, &_in, &_out)
+	return func(yield func(*AllocateSocketResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*AllocateSocketResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
+ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+connection. The replica to which a client connects calls it.
+*/
+func (_c Client) ClaimSocket(ctx context.Context, socketKey string) (labels SocketLabels, err error) { // MARKER: ClaimSocket
+	_in := ClaimSocketIn{SocketKey: socketKey}
+	_out := ClaimSocketOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, ClaimSocket.Method, ClaimSocket.Route, &_in, &_out)
+	return _out.Labels, err // No trace
+}
+
+// ClaimSocketResponse packs the response of ClaimSocket.
+type ClaimSocketResponse multicastResponse // MARKER: ClaimSocket
+
+// Get unpacks the return arguments of ClaimSocket.
+func (_res *ClaimSocketResponse) Get() (labels SocketLabels, err error) { // MARKER: ClaimSocket
+	_d := _res.data.(*ClaimSocketOut)
+	return _d.Labels, _res.err
+}
+
+/*
+ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+connection. The replica to which a client connects calls it.
+*/
+func (_c MulticastClient) ClaimSocket(ctx context.Context, socketKey string) iter.Seq[*ClaimSocketResponse] { // MARKER: ClaimSocket
+	_in := ClaimSocketIn{SocketKey: socketKey}
+	_out := ClaimSocketOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, ClaimSocket.Method, ClaimSocket.Route, &_in, &_out)
+	return func(yield func(*ClaimSocketResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*ClaimSocketResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
 FindSockets finds the connections of this replica whose labels match the selector. A connection that is draining is found for
 the few seconds that it takes calls while its client reconnects. Call it with the multicast client to search every
 replica.
@@ -198,7 +282,7 @@ func (_c MulticastClient) FindSockets(ctx context.Context, selector SocketSelect
 
 /*
 AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) AddSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: AddSocketLabels
 	_in := AddSocketLabelsIn{Selector: selector, Labels: labels}
@@ -217,7 +301,7 @@ func (_res *AddSocketLabelsResponse) Get() (err error) { // MARKER: AddSocketLab
 
 /*
 AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) AddSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*AddSocketLabelsResponse] { // MARKER: AddSocketLabels
 	_in := AddSocketLabelsIn{Selector: selector, Labels: labels}
@@ -235,8 +319,48 @@ func (_c MulticastClient) AddSocketLabels(ctx context.Context, selector SocketSe
 }
 
 /*
+SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
+they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+*/
+func (_c Client) SetSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: SetSocketLabels
+	_in := SetSocketLabelsIn{Selector: selector, Labels: labels}
+	_out := SetSocketLabelsOut{}
+	err = marshalRequest(ctx, _c.svc, _c.opts, _c.host, SetSocketLabels.Method, SetSocketLabels.Route, &_in, &_out)
+	return err // No trace
+}
+
+// SetSocketLabelsResponse packs the response of SetSocketLabels.
+type SetSocketLabelsResponse multicastResponse // MARKER: SetSocketLabels
+
+// Get unpacks the return arguments of SetSocketLabels.
+func (_res *SetSocketLabelsResponse) Get() (err error) { // MARKER: SetSocketLabels
+	return _res.err
+}
+
+/*
+SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
+they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+*/
+func (_c MulticastClient) SetSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*SetSocketLabelsResponse] { // MARKER: SetSocketLabels
+	_in := SetSocketLabelsIn{Selector: selector, Labels: labels}
+	_out := SetSocketLabelsOut{}
+	_queue := marshalPublish(ctx, _c.svc, _c.opts, _c.host, SetSocketLabels.Method, SetSocketLabels.Route, &_in, &_out)
+	return func(yield func(*SetSocketLabelsResponse) bool) {
+		for _r := range _queue {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*SetSocketLabelsResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
 RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (_c Client) RemoveSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) (err error) { // MARKER: RemoveSocketLabels
 	_in := RemoveSocketLabelsIn{Selector: selector, Labels: labels}
@@ -255,7 +379,7 @@ func (_res *RemoveSocketLabelsResponse) Get() (err error) { // MARKER: RemoveSoc
 
 /*
 RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (_c MulticastClient) RemoveSocketLabels(ctx context.Context, selector SocketSelector, labels SocketLabels) iter.Seq[*RemoveSocketLabelsResponse] { // MARKER: RemoveSocketLabels
 	_in := RemoveSocketLabelsIn{Selector: selector, Labels: labels}
@@ -308,6 +432,38 @@ func (_c MulticastClient) CloseSockets(ctx context.Context, selector SocketSelec
 			}
 		}
 	}
+}
+
+/*
+ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
+microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
+off.
+*/
+func (_c Client) ClientJS(ctx context.Context, relativeURL string) (res *http.Response, err error) { // MARKER: ClientJS
+	return _c.svc.Request(
+		ctx,
+		pub.Method(ClientJS.Method),
+		pub.URL(httpx.JoinHostAndPath(_c.host, ClientJS.Route)),
+		pub.RelativeURL(relativeURL),
+		pub.Options(_c.opts...),
+		pub.Confine(ClientJS.Method, _c.host, ClientJS.Route),
+	)
+}
+
+/*
+ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
+microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
+off.
+*/
+func (_c MulticastClient) ClientJS(ctx context.Context, relativeURL string) iter.Seq[*pub.Response] { // MARKER: ClientJS
+	return _c.svc.Publish(
+		ctx,
+		pub.Method(ClientJS.Method),
+		pub.URL(httpx.JoinHostAndPath(_c.host, ClientJS.Route)),
+		pub.RelativeURL(relativeURL),
+		pub.Options(_c.opts...),
+		pub.Confine(ClientJS.Method, _c.host, ClientJS.Route),
+	)
 }
 
 /*

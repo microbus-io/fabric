@@ -29,6 +29,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
+	"github.com/microbus-io/fabric/lru"
 )
 
 // socketNotFound is the error of a catalog operation on a connection this replica does not hold.
@@ -48,13 +49,24 @@ type socketCatalog struct {
 	stopping bool
 	entries  map[string]*socket
 	index    map[socketLabel]map[string]bool
+	reserved *lru.Cache[string, map[string][]string] // The labels of connections yet to open, by key
 }
 
 func newSocketCatalog() *socketCatalog {
 	return &socketCatalog{
-		entries: make(map[string]*socket),
-		index:   make(map[socketLabel]map[string]bool),
+		entries:  make(map[string]*socket),
+		index:    make(map[socketLabel]map[string]bool),
+		reserved: lru.New[string, map[string][]string](socketReservedMax, socketReserveTimeout),
 	}
+}
+
+// claim returns the labels of the connection that a key reserves, which are nil if there is none, and forgets them.
+func (c *socketCatalog) claim(key string) (labels map[string][]string) {
+	c.mu.Lock() // So that two claims do not both load it
+	defer c.mu.Unlock()
+	labels, _ = c.reserved.Load(key)
+	c.reserved.Delete(key)
+	return labels
 }
 
 // isStopping reports whether the catalog is draining and refuses new connections.
@@ -170,7 +182,7 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Soc
 	result := make([]httpingressapi.Socket, 0, len(matched))
 	for _, s := range matched {
 		s.mu.Lock()
-		drainDeadline, retired := s.drainDeadline, s.retired
+		draining, retired := s.goAwayID != "", s.retired
 		s.mu.Unlock()
 		if retired {
 			continue // Takes no new calls
@@ -180,11 +192,11 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Soc
 			labels[key] = slices.Clone(values)
 		}
 		result = append(result, httpingressapi.Socket{
-			ID:            s.id,
-			Host:          s.host,
-			ConnectedAt:   s.connectedAt,
-			Labels:        labels,
-			DrainDeadline: drainDeadline,
+			ID:          s.id,
+			Host:        s.host,
+			ConnectedAt: s.connectedAt,
+			Labels:      labels,
+			Draining:    draining,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
@@ -224,8 +236,23 @@ func (c *socketCatalog) clients(selector map[string][]string) (clients [][]*sock
 	return clients, nil
 }
 
-// relabel adds labels to, or removes them from, the connections whose labels match the selector.
-func (c *socketCatalog) relabel(selector, labels map[string][]string, add bool) error {
+// addValues, setValues and removeValues change the values that a connection has for a label by those given.
+func addValues(values, given []string) []string {
+	return setValues(nil, append(values, given...))
+}
+
+func setValues(_, given []string) []string {
+	values := slices.Clone(given)
+	slices.Sort(values)
+	return slices.Compact(values)
+}
+
+func removeValues(values, given []string) []string {
+	return slices.DeleteFunc(values, func(value string) bool { return slices.Contains(given, value) })
+}
+
+// relabel changes the values of labels, of the connections whose labels match the selector.
+func (c *socketCatalog) relabel(selector, labels map[string][]string, change func(values, given []string) []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	matched, err := c.matchLocked(selector)
@@ -233,28 +260,17 @@ func (c *socketCatalog) relabel(selector, labels map[string][]string, add bool) 
 		return errors.Trace(err)
 	}
 	for _, s := range matched {
-		next := make(map[string][]string, len(s.labels)+len(labels))
-		for key, values := range s.labels {
-			next[key] = slices.Clone(values)
-		}
-		for key, values := range labels {
-			if len(values) == 0 {
+		for name, given := range labels {
+			if len(given) == 0 {
 				continue
 			}
-			if add {
-				next[key] = append(next[key], values...)
-				slices.Sort(next[key])
-				next[key] = slices.Compact(next[key])
-				continue
-			}
-			next[key] = slices.DeleteFunc(next[key], func(value string) bool { return slices.Contains(values, value) })
-			if len(next[key]) == 0 {
-				delete(next, key)
+			c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, false)
+			s.labels[name] = change(s.labels[name], given)
+			c.indexLabels(s.id, map[string][]string{name: s.labels[name]}, true)
+			if len(s.labels[name]) == 0 {
+				delete(s.labels, name)
 			}
 		}
-		c.indexLabels(s.id, s.labels, false)
-		s.labels = next
-		c.indexLabels(s.id, s.labels, true)
 	}
 	return nil
 }
@@ -284,7 +300,7 @@ func (c *socketCatalog) all() []*socket {
 	return entries
 }
 
-// drain drains every connection, at a random moment of the first half of the time that ctx leaves after the grace, so
+// drain drains every connection, at a random moment of the first half of the time that ctx leaves before the overlap, so
 // that the clients do not all reconnect at once, and those told last still have time to complete their calls. It closes
 // the connections still open when ctx is done.
 func (c *socketCatalog) drain(ctx context.Context) {
@@ -294,7 +310,7 @@ func (c *socketCatalog) drain(ctx context.Context) {
 	var spread time.Duration
 	deadline, ok := ctx.Deadline()
 	if ok {
-		spread = max(time.Until(deadline)-socketGoAwayGrace, 0) / 2
+		spread = max(time.Until(deadline)-socketOverlap, 0) / 2
 	}
 	entries := c.all()
 	for _, s := range entries {

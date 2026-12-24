@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -85,67 +86,14 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 		c(f.svc)
 	}
 	err := f.gateway.Subscribe("Connect", func(w http.ResponseWriter, r *http.Request) error {
-		// Answers as a functional endpoint with a nonce input and nonceEcho and labels outputs would
-		for _, name := range []string{"Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version"} {
-			if r.Header.Get(name) != "" {
-				return errors.New("upgrade header '%s' reached the endpoint", name, http.StatusBadRequest)
-			}
-		}
-		labels := httpingressapi.SocketLabels{"audience": "fixture"}
-		tab := r.URL.Query().Get("tab")
-		if tab != "" {
-			labels["tab"] = []string{tab}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-Client-Key", r.URL.Query().Get("clientKey")) // As the endpoint got it
-		return json.NewEncoder(w).Encode(map[string]any{
-			"nonceEcho": r.URL.Query().Get("nonce"),
-			"labels":    labels,
-		})
-	}, sub.At("GET", "/connect"), sub.Web())
+		return acceptSocket(f.gateway, w, r)
+	}, sub.At("POST", "/connect"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = f.gateway.Subscribe("ConnectDeclined", func(w http.ResponseWriter, r *http.Request) error {
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(map[string]any{
-			"labels": map[string]string{"audience": "fixture"},
-		})
-	}, sub.At("GET", "/connect-declined"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.gateway.Subscribe("ConnectWithHeaders", func(w http.ResponseWriter, r *http.Request) error {
-		// Sets headers for the client beside those of the handshake and of the body
-		w.Header().Set("Set-Cookie", "session=refreshed; Path=/; HttpOnly")
-		w.Header().Set("X-Fixture", "kept")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'")
-		w.Header().Set("Sec-WebSocket-Extensions", "x-bogus")
-		w.Header().Set("Proxy-Authenticate", "Basic")
-		w.Header().Set("Repr-Digest", "sha-256=:AAAA:")
-		w.Header().Set("Etag", `"answer"`)
-		w.Header().Set("Content-Type", "application/json")
-		return json.NewEncoder(w).Encode(map[string]any{
-			"nonceEcho": r.URL.Query().Get("nonce"),
-			"labels":    map[string]string{"audience": "fixture"},
-		})
-	}, sub.At("GET", "/connect-headers"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.gateway.Subscribe("Reflect", func(w http.ResponseWriter, r *http.Request) error {
-		// Serves content the client chose, as a file download or a document store does
-		w.Header().Set("Content-Type", "text/plain")
-		_, err := w.Write([]byte(r.URL.Query().Get("content")))
-		return err
-	}, sub.At("GET", "/reflect"), sub.Web())
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = f.gateway.Subscribe("Switch", func(w http.ResponseWriter, r *http.Request) error {
-		w.WriteHeader(http.StatusSwitchingProtocols)
-		return nil
-	}, sub.At("GET", "/switch"), sub.Web())
+	err = f.gateway.Subscribe("Join", func(w http.ResponseWriter, r *http.Request) error {
+		return joinSocket(f.gateway, w, r)
+	}, sub.At("POST", "/join"), sub.Web())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,6 +160,135 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	return f
 }
 
+// chatroomHost is the host that the clients of the fixture act as.
+const chatroomHost = "chatroom.example"
+
+// acceptSocket serves the function that accepts a client.
+func acceptSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		ClientKey string `json:"clientKey"`
+	}
+	err := json.NewDecoder(r.Body).Decode(&in)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	socketKey, err := httpingressapi.NewClient(gateway).AllocateSocket(r.Context(), chatroomHost, in.ClientKey)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(map[string]string{"socketKey": socketKey})
+}
+
+// allocateSocket has the fixture at the base URL accept a client, and returns the key of its connection, or the status of a refusal.
+func allocateSocket(ctx context.Context, base string, clientKey string, header http.Header) (socketKey string, status int, err error) {
+	body, err := json.Marshal(map[string]string{"clientKey": clientKey})
+	if err != nil {
+		return "", 0, errors.Trace(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", base+"/socket.fixture/connect", bytes.NewReader(body))
+	if err != nil {
+		return "", 0, errors.Trace(err)
+	}
+	maps.Copy(req.Header, header)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", 0, errors.Trace(err)
+	}
+	defer res.Body.Close()
+	var out struct {
+		SocketKey string `json:"socketKey"`
+	}
+	err = json.NewDecoder(res.Body).Decode(&out)
+	return out.SocketKey, res.StatusCode, errors.Trace(err)
+}
+
+// joinSocket serves the function that labels the connections of a client with the tab that the client names.
+func joinSocket(gateway *connector.Connector, w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		ClientKey string `json:"clientKey"`
+		Tab       string `json:"tab"`
+	}
+	err := json.NewDecoder(r.Body).Decode(&in)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	client := httpingressapi.NewMulticastClient(gateway)
+	selector := httpingressapi.SocketSelector{"clientKey": in.ClientKey}
+	for r := range client.SetSocketLabels(r.Context(), selector, httpingressapi.SocketLabels{"tab": in.Tab}) {
+		err = r.Get()
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return nil
+}
+
+// openSocket opens the connection that a key reserves, at the ingress at the base URL.
+func openSocket(ctx context.Context, base string, socketKey string) (*websocket.Conn, *http.Response, error) {
+	conn, res, err := websocket.Dial(ctx, base+socketConnectPath+"?key="+socketKey, &websocket.DialOptions{
+		Subprotocols: []string{webSocketProtocol},
+	})
+	if err == nil {
+		conn.SetReadLimit(socketChunkBytes + socketHeaderLimit)
+	}
+	return conn, res, err
+}
+
+// connect opens a connection of a client, and labels it as the application does.
+func (f *socketFixture) connect(clientKey string, labels httpingressapi.SocketLabels) *websocket.Conn {
+	f.t.Helper()
+	socketKey, status, err := allocateSocket(f.ctx, f.base, clientKey, nil)
+	if err != nil || socketKey == "" {
+		f.t.Fatalf("allocate: %d, %v", status, err)
+	}
+	conn, res, err := openSocket(f.ctx, f.base, socketKey)
+	if err != nil {
+		f.t.Fatalf("upgrade: %v, response %v", err, res)
+	}
+	f.t.Cleanup(func() { conn.CloseNow() })
+	if conn.Subprotocol() != webSocketProtocol {
+		f.t.Fatalf("upgrade headers: %v", res.Header)
+	}
+	f.label(clientKey, labels)
+	return conn
+}
+
+// label adds labels to the connections of a client.
+func (f *socketFixture) label(clientKey string, labels httpingressapi.SocketLabels) {
+	f.t.Helper()
+	if len(labels) == 0 {
+		return
+	}
+	client := httpingressapi.NewMulticastClient(f.gateway)
+	for r := range client.AddSocketLabels(f.ctx, httpingressapi.SocketSelector{"clientKey": clientKey}, labels) {
+		err := r.Get()
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// waitReplaced waits until the client of a draining connection has replied to go-away.
+func (f *socketFixture) waitReplaced(s *socket) {
+	f.t.Helper()
+	for isRetiring := false; !isRetiring; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		isRetiring = s.retireTimer != nil
+		s.mu.Unlock()
+		if f.ctx.Err() != nil {
+			f.t.Fatal("the connection was not replaced")
+		}
+	}
+}
+
+// endOverlap waits until a draining connection is replaced, and ends the time that it still takes calls.
+func (f *socketFixture) endOverlap(s *socket) {
+	f.t.Helper()
+	f.waitReplaced(s)
+	s.retireTimer.Reset(0)
+}
+
 func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T) T {
 	t.Helper()
 	select {
@@ -250,30 +327,13 @@ func (f *socketFixture) waitPending(id string, count int) {
 // reached on one connection does.
 func (f *socketFixture) dial() (conn *websocket.Conn, host string, id string) {
 	f.t.Helper()
-	conn, host, id, _ = f.dialClient(strings.ToLower(utils.RandomIdentifier(16)))
-	return conn, host, id
-}
-
-// dialClient opens a connection with the client's key, and returns its host and ID, and the response to the upgrade.
-func (f *socketFixture) dialClient(clientKey string) (conn *websocket.Conn, host string, id string, res *http.Response) {
-	f.t.Helper()
-	conn, res, err := websocket.Dial(f.ctx, f.base+"/socket.fixture/connect?clientKey="+clientKey, &websocket.DialOptions{
-		Subprotocols: []string{webSocketProtocol},
-	})
-	if err != nil {
-		f.t.Fatalf("upgrade: %v, response %v", err, res)
-	}
-	f.t.Cleanup(func() { conn.CloseNow() })
-	conn.SetReadLimit(socketChunkBytes + socketHeaderLimit)
-	if conn.Subprotocol() != webSocketProtocol {
-		f.t.Fatalf("upgrade headers: %v", res.Header)
-	}
+	clientKey := strings.ToLower(utils.RandomIdentifier(16))
+	conn = f.connect(clientKey, httpingressapi.SocketLabels{"audience": "fixture"})
 	found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": clientKey})
-	if err != nil || len(found) == 0 {
+	if err != nil || len(found) != 1 {
 		f.t.Fatalf("connection with clientKey %s: %+v, %v", clientKey, found, err)
 	}
-	newest := slices.MaxFunc(found, func(a, b httpingressapi.Socket) int { return a.ConnectedAt.Compare(b.ConnectedAt) })
-	return conn, newest.Host, newest.ID, res
+	return conn, found[0].Host, found[0].ID
 }
 
 type fixtureFrame struct {
@@ -353,6 +413,12 @@ func (f *socketFixture) write(conn *websocket.Conn, start, id string, h http.Hea
 type socketCallResult struct {
 	res *http.Response
 	err error
+}
+
+// replyGoAway replies to go-away, as a client does once it has another connection.
+func (f *socketFixture) replyGoAway(conn *websocket.Conn, goAway fixtureFrame) {
+	f.t.Helper()
+	f.write(conn, "HTTP/1.1 200 OK", goAway.h.Get(frame.HeaderMsgId), nil, nil)
 }
 
 func (f *socketFixture) send(ctx context.Context, host, path string, data []byte) <-chan socketCallResult {

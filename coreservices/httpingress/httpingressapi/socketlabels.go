@@ -37,7 +37,8 @@ values. A value is a string, a number or a bool, or a slice of them for several 
 
 A name is made of letters, digits, hyphens, underscores and periods. A value is text in UTF-8, not empty, without control
 characters. Values match byte for byte, so normalize text that users type, which can write an accented letter in more than
-one way. The ingress sets the labels clientKey and sub itself, so the upgrade endpoint and [AddSocketLabels] cannot.
+one way. The ingress sets the labels hostname, clientKey and sub itself, so an application
+cannot.
 */
 type SocketLabels map[string]any
 
@@ -76,9 +77,10 @@ one of the values that are given for it.
 	httpingressapi.SocketSelector{"room": []string{"lobby", "annex"}} // In the lobby, or in the annex
 	httpingressapi.SocketSelector{"sub": userID, "clientKey": key}    // One client of the user
 
-Besides the labels of the upgrade endpoint, a connection has clientKey, which its client gives at the upgrade, and sub,
-the subject of the actor that upgraded it, if any. A request that a page sends about its own connection carries the
-clientKey, and selecting by sub too keeps a page that sends the clientKey of another user from reaching that user.
+Besides the labels that the application gave it, a connection has hostname, the host that its client acts as; clientKey, the
+random key that the client passes when it connects; and sub, the subject of the actor for which it was reserved, if any. A
+request that a page sends about its own connection carries the clientKey, and selecting by sub too keeps a page that sends the
+clientKey of another user from reaching that user. Labels are a means to find a connection, and not a security boundary.
 */
 type SocketSelector map[string]any
 

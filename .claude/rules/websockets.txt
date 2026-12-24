@@ -6,52 +6,91 @@ application over ordinary HTTP, and not over the WebSocket.
 
 - **The wrapper** is the microservice that stands for one kind of client, such as `chatroom.example` for the pages of a chat.
   It has the endpoint that accepts the connections, and it defines what the clients serve.
-- **Labels** tell the connections apart, such as by room or by user. A call names the labels of the clients that it is for,
-  and never a connection.
+- **The client acts as a microservice at the hostname of its wrapper,** on port `:435`. It gets the events that are sent there,
+  and none of those of another wrapper.
+- **Labels** tell the clients of a wrapper apart, such as by room or by user. A call names the labels of the clients that it is
+  for, and never a connection.
+- **Labels are not a security boundary.** They are a means to find a connection. One can stay on a connection after its user
+  lost access, until it is removed or the connection drops. Do not send over the WebSocket what such a user must not see. Send a
+  signal instead, such as "message 12345 is new", and have the client fetch the message over HTTP, which checks access.
 
 ## Turning It On
 
 Set `WebSocketsEnabled: true` for `http.ingress.core` in `config.yaml`. A page of the ingress's own origin may connect. List
-any other origin in `AllowedCredentialedOrigins`.
+any other origin in `AllowedCredentialedOrigins`. `AllowedUncredentialedOrigins` is not enough, since the page's request to
+connect carries the user's cookie.
 
-## Accepting a Connection
+## Accepting a Client
 
-The client dials a function of the wrapper. Add it with the `add-function` skill, on port `:443`, with the method `GET`:
+The client calls a function of the wrapper to connect. Add it with the `add-function` skill, on port `:443`, with the method
+`POST`:
 
 ```go
 // ConnectIn are the input arguments of Connect.
 type ConnectIn struct { // MARKER: Connect
-	Nonce string `json:"nonce,omitzero"`
-	Room  string `json:"room,omitzero"`
+	ClientKey string `json:"clientKey,omitzero"`
 }
 
 // ConnectOut are the output arguments of Connect.
 type ConnectOut struct { // MARKER: Connect
-	NonceEcho string                      `json:"nonceEcho,omitzero"`
-	Labels    httpingressapi.SocketLabels `json:"labels,omitzero"`
+	SocketKey string `json:"socketKey,omitzero"`
 }
 ```
 
 ```go
-func (svc *Service) Connect(ctx context.Context, nonce string, room string) (nonceEcho string, labels httpingressapi.SocketLabels, err error) { // MARKER: Connect
-	// Return an error to refuse the connection
-	return nonce, httpingressapi.SocketLabels{"chat.room": room}, nil
+func (svc *Service) Connect(ctx context.Context, clientKey string) (socketKey string, err error) { // MARKER: Connect
+	// Return an error to refuse the client
+	socketKey, err = httpingressapi.NewClient(svc).AllocateSocket(ctx, chatroomapi.Hostname, clientKey)
+	return socketKey, errors.Trace(err)
 }
 ```
 
-- Returning the `nonce` in `nonceEcho` is what accepts the connection. The ingress makes it up, and the client never sees it.
-- Set `requiredClaims`, or check the actor, to say who may connect, and check that the user may have each label that you
-  assign. A user who is labeled with a room gets what is sent to the room. The claims are checked at the upgrade only. A
-  connection lasts for up to `WebSocketMaxLifetime`, an hour by default, after which the client connects again.
-- A browser cannot set headers on a WebSocket, so its page authenticates with the `Authorization` cookie.
-- A label matches the clients of every wrapper, so start its name with what it belongs to, such as `chat.room`.
-- The ingress sets two labels itself, and refuses them from `Connect`: `sub`, the subject of the actor, and `clientKey`, the
-  random key that the client passes when it connects.
+- `AllocateSocket` reserves a connection. Whoever has the key that it returns can open the connection, once and within 30
+  seconds, so return it to the client only. The names `clientKey` and `socketKey` are fixed. Take other arguments if the
+  claims of the actor do not tell whether the client may connect, such as an invite code.
+- Set `requiredClaims`, or check the actor, to say who may connect. The client calls the function again about once an hour, by
+  `WebSocketMaxLifetime`, so a user who may no longer connect is cut off by then.
+- Pass the `Hostname` of the wrapper, which is that of the events that it defines. To use another name, such as
+  `chatroom.remote`, define the events with it too, e.g. `Route: "//chatroom.remote:435/message"`.
+- The ingress gives the connection three labels, which an application cannot give: `hostname`; `clientKey`, a random key that
+  the client makes up and passes with its calls; and `sub`, the subject of the actor, if any.
+
+## Labeling a Client
+
+The client asks for its other labels once it is connected, such as when it joins a room:
+
+```go
+func (svc *Service) JoinRoom(ctx context.Context, clientKey string, room string, sinceID int) (messages []chatroomapi.ChatMessage, err error) { // MARKER: JoinRoom
+	// Check that the user may enter the room
+	selector := httpingressapi.SocketSelector{"clientKey": clientKey}
+	for r := range httpingressapi.NewMulticastClient(svc).SetSocketLabels(ctx, selector, httpingressapi.SocketLabels{"room": room}) {
+		err = r.Get()
+		if err != nil {
+			return nil, errors.Trace(err)
+		}
+	}
+	messages, err = svc.loadMessages(ctx, room, sinceID)
+	return messages, errors.Trace(err)
+}
+```
+
+- The `clientKey` is a secret of the page, so it is enough to select its connection. If the user is signed in, add the `sub` of
+  the actor, so that a page that got hold of the `clientKey` of another user reaches no one.
+- Label the connection first, and load what the client missed after, so that nothing falls between the two. Take the ID of the
+  last message that the client loaded, and return only those after it.
+- `SetSocketLabels` replaces the values that a label has, so the same function moves a client to another room. `AddSocketLabels`
+  keeps them, so the client would be in both rooms.
+- The client calls the function for every new connection: at first, after a drop, and about once an hour, when the ingress has it
+  replace its connection. The old connection stays, with its labels, until the call succeeds.
 
 ## What the Clients Serve
 
 Define each function that the clients serve with the `add-websocket-function` skill. It is an outbound event of the wrapper on
 port `:435`, with no handler in the application.
+
+Any microservice can fire such an event, with the trigger of the wrapper's `*api` package. If the wrapper is not to know of an
+event, another microservice can define it at the hostname of the wrapper, e.g. `Route: "//chatroom.example:435/me-too"`, which
+nothing checks against the wrapper.
 
 Keep the application's own functions and web handlers off port `:435`. The ingress receives every request to that port, and
 answers those that are not for its clients with an error, which can reach the caller first.
@@ -62,8 +101,8 @@ Fire the event with its generated multicast trigger, and select the clients with
 
 ```go
 for r := range chatroomapi.NewMulticastTrigger(svc).
-	WithOptions(httpingressapi.Select("chat.room", room), pub.Timeout(2*time.Second)).
-	Message(ctx, text) {
+	WithOptions(httpingressapi.Select("room", room), pub.Timeout(2*time.Second)).
+	Message(ctx, id, room, user, text) {
 	seen, err := r.Get()
 	if err != nil {
 		svc.LogWarn(ctx, "Sending message", "client", frame.Of(r.HTTPResponse).OnBehalfOf(), "error", err)
@@ -82,14 +121,13 @@ for r := range chatroomapi.NewMulticastTrigger(svc).
 - Do not return the error of a client as your own, since one client would then decide what the caller of another gets. Log it,
   or count it.
 - Do not trust what a client replies any more than the input of an external request.
-- Expose the call as a function of the wrapper, such as `Send(room, text)`, with the `requiredClaims` of whoever may send. Any
-  other microservice can also fire the event itself, with the trigger of the wrapper's `*api` package.
+- Expose the call as a function of the wrapper, such as `Send(room, text)`, with the `requiredClaims` of whoever may send.
 
-To reach the one page that made a request, have it pass its `clientKey` with the request, and select by the key and by the
-user, so that a page that passes the key of another user reaches no one:
+To reach the one page that made a request, have it pass its `clientKey` with the request, and select by it, and by the `sub` of
+the actor if the user is signed in:
 
 ```go
-httpingressapi.Select("clientKey", clientKey, "sub", actor.Subject)
+httpingressapi.Select("clientKey", clientKey, "sub", actor.Sub)
 ```
 
 ### Calling One of Many
@@ -101,7 +139,7 @@ only on `socket_gone`, since the first worker may already have done the job afte
 ```go
 func (svc *Service) renderOne(ctx context.Context, job string) (string, error) {
 	var sockets []httpingressapi.Socket
-	selector := httpingressapi.SocketSelector{"worker.kind": "gpu"}
+	selector := httpingressapi.SocketSelector{"hostname": workerapi.Hostname, "kind": "gpu"}
 	for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, selector) {
 		found, err := r.Get()
 		if err != nil {
@@ -135,42 +173,51 @@ workers:
 | `undelivered`, a `404` | No replica acked the unicast in time, or the client had nothing to answer. Retry only what is safe to repeat |
 | A `400` | The event was fired without `httpingressapi.Select` |
 
-A client that is offline misses what is sent meanwhile, and nothing tells the sender. Keep what must not be lost, such as the
-messages of a room, in a database, and have the client load what it missed when it connects.
+A client that is offline misses what is sent meanwhile, a message can be lost on the bus, and nothing tells the sender. Keep
+what must not be lost, such as the messages of a room, in a database, and have the client load what it missed when it connects.
 
 A task that returns `severed` is run again by the foreman. `socket_gone` fails its step, so a task that needs a worker, and
 finds none, arms `flow.Retry`.
 
 ## Changing Labels, and Closing Connections
 
-`AddSocketLabels`, `RemoveSocketLabels` and `CloseSockets` of `httpingressapi` act on every connection that a
-`SocketSelector` matches, such as when a user leaves a room or loses access. Call them with
+`AddSocketLabels`, `SetSocketLabels`, `RemoveSocketLabels`, `CloseSockets` and `FindSockets` of `httpingressapi` act on every
+connection that a `SocketSelector` matches, such as when a user leaves a room. Call them with
 `httpingressapi.NewMulticastClient(svc)`, and range over the responses, so that every replica of the ingress acts.
+
+A selector matches the connections that have all the labels that it names, those of other wrappers included. Add the `hostname`
+to it if another wrapper may use the same label, such as `room`.
 
 ## Long Calls and Deployments
 
+When a connection reaches its maximum lifetime, or its replica shuts down, the ingress asks the client to open another. The
+old one takes calls until the client confirms that it has the new one, and for 2 seconds more, and stays open until the
+calls pending on it complete. The ingress cuts the old one off, with its pending calls, if the client has not confirmed
+within a minute. A shutdown cuts it off at the deadline of the ingress's part of the budget, even while calls are pending.
+
 For calls of up to N seconds, plan for at least `2 * (N + 4)` seconds remaining when the ingress starts draining WebSockets.
-It reserves 4 seconds for shutdown. It sets aside another 4 seconds for the grace during which a connection still takes
-calls after `go-away`, and spreads the `go-away` notices over the first half of the rest.
+It reserves 4 seconds for shutdown, and the 2 seconds after the confirmation, and spreads its notices to the clients over the
+first half of the rest. This allows a client a second to open its new connection and confirm it.
 
 If the ingress starts last and another group is running, it gets half the application's shutdown budget. With an immediate
 drain, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least `4 * (N + 4)` seconds. The default of 28 seconds then leaves 3 seconds
-for a call accepted at the end of the last connection's grace. Add twice the time the ingress spends on other work before
-it starts draining. If other groups shut down first, allow for the time they take too.
+for the last call on the connection of the last client to be told. Add twice the time the ingress spends on other work
+before it starts draining. If other groups shut down first, allow for the time they take too.
 
 Set Kubernetes' `terminationGracePeriodSeconds` above the application budget. A call still awaiting a reply when the ingress
 cuts the connection fails with `severed`.
 
 ## Testing
 
-Add a mock of the ingress to the test app of the wrapper. Its `RelayToSocket` gets the event in place of the clients:
+Add a mock of the ingress to the test app of the wrapper. Its `AllocateSocket` gets the client that connects, its
+`SetSocketLabels` the labels, and its `RelayToSocket` gets the event in place of the clients:
 
 ```go
 ingress := httpingress.NewMock()
 ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 	selector, err := httpingressapi.SelectorOf(r)
 	assert.NoError(err)
-	assert.Equal([]string{"lobby"}, selector.Values("chat.room"))
+	assert.Equal([]string{"lobby"}, selector.Values("room"))
 	var in chatroomapi.MessageIn
 	err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
 	assert.NoError(err)
@@ -181,12 +228,96 @@ ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err erro
 Always check the selector. The mock answers whatever the labels are, so a test that does not check them passes when the wrong
 clients are selected.
 
-## Writing a Client
+## Writing a Page
 
-Microbus has no client library yet. A client speaks the protocol `microbus.v1`, described in the design notes of the HTTP
-ingress, under "What a WebSocket client implements" and "WebSocket wire protocol". Read them before writing a client:
+The ingress serves a JavaScript client at `/sockets/client.js`:
+
+```js
+import { connect } from "/sockets/client.js"
+
+let room = "general"
+let loadedID = 0 // The last message that the page loaded
+const shownIDs = new Set()
+let joining = Promise.resolve()
+
+const client = connect("https://chatroom.example/connect", {
+	functions: {
+		"/message": (message) => {
+			if (message.room === room) { // Or it was on its way when the page left that room
+				showMessage(message)
+			}
+			return { seen: !document.hidden }
+		},
+	},
+	onConnected: () => joinRoom(room),
+	onDisconnected: () => showStatus("Offline"),
+	onClosed: ({ message }) => showStatus(`Closed: ${message}`),
+})
+
+// joinRoom joins a room, or moves to another one. It makes one call at a time, and waits for each to end, or a slow one could undo
+// a later one. Cancelling a call does not help, since the server may still carry it out.
+function joinRoom(name) {
+	if (name !== room) {
+		room = name
+		loadedID = 0
+		shownIDs.clear()
+		clearMessages()
+	}
+	joining = joining.catch(() => {}).then(() => name === room && loadRoom(name))
+	return joining
+}
+
+async function loadRoom(name) {
+	const res = await fetch("/chatroom.example/join-room", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ clientKey: client.key, room: name, sinceID: loadedID }),
+		signal: AbortSignal.timeout(30_000), // The network may be stuck
+	})
+	if (res.status === 403) {
+		showStatus(`No access to ${name}`) // For the user to pick another room
+		return
+	}
+	if (!res.ok) {
+		throw new Error(`join-room: ${res.status}`) // The client tries again
+	}
+	const { messages = [] } = await res.json() // An empty list is left out
+	if (name !== room) {
+		return // The user moved on
+	}
+	for (const message of messages) {
+		showMessage(message)
+		loadedID = message.id
+	}
+	showStatus("Online")
+}
+
+function showMessage({ id, user, text }) {
+	if (!shownIDs.has(id)) { // It can come both as an event and among those loaded
+		shownIDs.add(id)
+		appendMessage(user, text)
+	}
+}
+```
+
+- The URL names the function of the wrapper that accepts the page. Its arguments besides `clientKey` go in `connArgs`.
+- `functions` are what the page serves, by path. One gets the arguments of the event, and `{ signal }`, which fires when its time
+  budget runs out. It returns the results, of which `httpStatusCode` sets the status, or throws, such as an `HTTPError` that it
+  imports from the client too.
+- `onConnected` runs for every new connection. Have it ask for the labels of the page, load what is new, and return its promise.
+  The page is connected once it succeeds. If it throws, or takes over a minute, the client goes on with the connection that it
+  has, if any, and tries again, at most every 30 seconds. So throw if a call may succeed later, and handle one that will not, such
+  as a `403`, without throwing.
+- `onDisconnected` runs when the page has no connection. The client goes on trying by itself.
+- `onClosed` runs when the client no longer tries, because the function refused the page, or the server closed the connection.
+
+## Writing Another Client
+
+A client in another language speaks the protocol `microbus.v1`, described in the design notes of the HTTP ingress, under "What a
+WebSocket client implements" and "WebSocket wire protocol". Read them, and `resources/client.js`, before writing one:
 
 ```bash
 ver=$(go list -m -f '{{.Version}}' github.com/microbus-io/fabric)
-cat "$(go env GOMODCACHE)/github.com/microbus-io/fabric@$ver/coreservices/httpingress/CLAUDE.md"
+cd "$(go env GOMODCACHE)/github.com/microbus-io/fabric@$ver/coreservices/httpingress"
+cat CLAUDE.md resources/client.js
 ```

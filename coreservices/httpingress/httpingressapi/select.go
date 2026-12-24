@@ -47,8 +47,8 @@ be a slice, of which the client has any.
 	httpingressapi.Select("room", []string{"lobby", "annex"}) // In the lobby, or in the annex
 	httpingressapi.Select("sub", userID, "clientKey", key)     // One client of the user
 
-A selector matches the clients of every microservice that accepts WebSockets, so give a label a name that tells whose it is
-if another uses the name too, such as chat.room. See [SocketSelector] for the labels that the ingress sets itself.
+The event is for the clients that act as the host that it is sent to only, which is that of the microservice that defines it.
+See [SocketSelector] for the labels that the ingress sets itself.
 
 Each client that matches gets the event, and its reply is a response of its own, whose frame tells which client it is
 from. Its OnBehalfOf is the host of the client's connection, which can be given to [Client.ForHost] to call

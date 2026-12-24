@@ -30,10 +30,14 @@ import (
 // Mock is a mockable version of the microservice, allowing functions, event sinks and web handlers to be mocked.
 type Mock struct {
 	*Intermediate
+	mockAllocateSocket                        func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)                        // MARKER: AllocateSocket
+	mockClaimSocket                           func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)                       // MARKER: ClaimSocket
 	mockFindSockets                           func(ctx context.Context, selector httpingressapi.SocketSelector) (sockets []httpingressapi.Socket, err error)    // MARKER: FindSockets
 	mockAddSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: AddSocketLabels
+	mockSetSocketLabels                       func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: SetSocketLabels
 	mockRemoveSocketLabels                    func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) // MARKER: RemoveSocketLabels
 	mockCloseSockets                          func(ctx context.Context, selector httpingressapi.SocketSelector) (err error)                                     // MARKER: CloseSockets
+	mockClientJS                              func(w http.ResponseWriter, r *http.Request) (err error)                                                          // MARKER: ClientJS
 	mockRelayToSocket                         func(w http.ResponseWriter, r *http.Request) (err error)                                                          // MARKER: RelayToSocket
 	mockOnChangedPorts                        func(ctx context.Context) (err error)                                                                             // MARKER: Ports
 	mockOnChangedAllowedCredentialedOrigins   func(ctx context.Context) (err error)                                                                             // MARKER: AllowedCredentialedOrigins
@@ -56,9 +60,11 @@ func NewMock() *Mock {
 	// The mock activates its manual subscriptions itself, having no resource to wait for
 	svc.onMockedStartup = func(ctx context.Context) (err error) {
 		err = svc.ActivateSubscription(
+			httpingressapi.ClaimSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
 			httpingressapi.AddSocketLabels.Name,
+			httpingressapi.SetSocketLabels.Name,
 			httpingressapi.RemoveSocketLabels.Name,
 			httpingressapi.CloseSockets.Name,
 		)
@@ -66,9 +72,11 @@ func NewMock() *Mock {
 	}
 	svc.onMockedShutdown = func(ctx context.Context) (err error) {
 		err = svc.DeactivateSubscription(ctx,
+			httpingressapi.ClaimSocket.Name,
 			httpingressapi.RelayToSocket.Name,
 			httpingressapi.FindSockets.Name,
 			httpingressapi.AddSocketLabels.Name,
+			httpingressapi.SetSocketLabels.Name,
 			httpingressapi.RemoveSocketLabels.Name,
 			httpingressapi.CloseSockets.Name,
 		)
@@ -88,6 +96,34 @@ func (svc *Mock) OnStartup(ctx context.Context) (err error) {
 // OnShutdown is called when the microservice is shut down.
 func (svc *Mock) OnShutdown(ctx context.Context) (err error) {
 	return nil
+}
+
+// MockAllocateSocket sets up a mock handler for AllocateSocket.
+func (svc *Mock) MockAllocateSocket(handler func(ctx context.Context, hostname string, clientKey string) (socketKey string, err error)) *Mock { // MARKER: AllocateSocket
+	svc.mockAllocateSocket = handler
+	return svc
+}
+
+// AllocateSocket executes the mock handler.
+func (svc *Mock) AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) { // MARKER: AllocateSocket
+	if svc.mockAllocateSocket != nil {
+		socketKey, err = svc.mockAllocateSocket(ctx, hostname, clientKey)
+	}
+	return socketKey, errors.Trace(err)
+}
+
+// MockClaimSocket sets up a mock handler for ClaimSocket.
+func (svc *Mock) MockClaimSocket(handler func(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error)) *Mock { // MARKER: ClaimSocket
+	svc.mockClaimSocket = handler
+	return svc
+}
+
+// ClaimSocket executes the mock handler.
+func (svc *Mock) ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
+	if svc.mockClaimSocket != nil {
+		labels, err = svc.mockClaimSocket(ctx, socketKey)
+	}
+	return labels, errors.Trace(err)
 }
 
 // MockFindSockets sets up a mock handler for FindSockets.
@@ -118,6 +154,20 @@ func (svc *Mock) AddSocketLabels(ctx context.Context, selector httpingressapi.So
 	return errors.Trace(err)
 }
 
+// MockSetSocketLabels sets up a mock handler for SetSocketLabels.
+func (svc *Mock) MockSetSocketLabels(handler func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)) *Mock { // MARKER: SetSocketLabels
+	svc.mockSetSocketLabels = handler
+	return svc
+}
+
+// SetSocketLabels executes the mock handler.
+func (svc *Mock) SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: SetSocketLabels
+	if svc.mockSetSocketLabels != nil {
+		err = svc.mockSetSocketLabels(ctx, selector, labels)
+	}
+	return errors.Trace(err)
+}
+
 // MockRemoveSocketLabels sets up a mock handler for RemoveSocketLabels.
 func (svc *Mock) MockRemoveSocketLabels(handler func(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error)) *Mock { // MARKER: RemoveSocketLabels
 	svc.mockRemoveSocketLabels = handler
@@ -142,6 +192,20 @@ func (svc *Mock) MockCloseSockets(handler func(ctx context.Context, selector htt
 func (svc *Mock) CloseSockets(ctx context.Context, selector httpingressapi.SocketSelector) (err error) { // MARKER: CloseSockets
 	if svc.mockCloseSockets != nil {
 		err = svc.mockCloseSockets(ctx, selector)
+	}
+	return errors.Trace(err)
+}
+
+// MockClientJS sets up a mock handler for ClientJS.
+func (svc *Mock) MockClientJS(handler func(w http.ResponseWriter, r *http.Request) (err error)) *Mock { // MARKER: ClientJS
+	svc.mockClientJS = handler
+	return svc
+}
+
+// ClientJS executes the mock handler.
+func (svc *Mock) ClientJS(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ClientJS
+	if svc.mockClientJS != nil {
+		err = svc.mockClientJS(w, r)
 	}
 	return errors.Trace(err)
 }

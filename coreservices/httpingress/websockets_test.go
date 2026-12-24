@@ -37,7 +37,7 @@ import (
 
 // fireOnMessage fires an event as a generated multicast trigger does, at the clients that the option selects.
 func (f *socketFixture) fireOnMessage(selection pub.Option, more ...pub.Option) iter.Seq[*pub.Response] {
-	const host, route = "chatroom.example", ":435/rooms/{room}/on-message"
+	const host, route = chatroomHost, ":435/rooms/{room}/on-message"
 	return f.gateway.Publish(f.ctx,
 		pub.Method("POST"),
 		pub.URL(httpx.JoinHostAndPath(host, route)),
@@ -163,7 +163,7 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 			"%7Bx%7D": "/rooms/%257Bx%257D/enter?x=1",
 		} {
 			responses := f.gateway.Publish(f.ctx,
-				pub.GET("https://any.host:435/rooms/{room}/enter?x=1"), pub.QueryArg("room", room),
+				pub.GET("https://chatroom.example:435/rooms/{room}/enter?x=1"), pub.QueryArg("room", room),
 				httpingressapi.Select("name", "one"),
 			)
 			m := f.read(conns["one"])
@@ -177,8 +177,17 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 	t.Run("one_event_per_client", func(t *testing.T) {
 		assert := testarossa.For(t)
 		key := strings.ToLower(utils.RandomIdentifier(16))
-		older, olderHost, _, _ := f.dialClient(key)
-		newer, newerHost, newerID, _ := f.dialClient(key)
+		older := f.connect(key, httpingressapi.SocketLabels{"tab": "older"})
+		found, err := f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
+		assert.NoError(err)
+		assert.Len(found, 1)
+		olderHost := found[0].Host
+		newer := f.connect(key, httpingressapi.SocketLabels{"tab": "newer"})
+		found, err = f.findWebSockets(httpingressapi.SocketSelector{"clientKey": key})
+		assert.NoError(err)
+		assert.Len(found, 2)
+		found = slices.DeleteFunc(found, func(s httpingressapi.Socket) bool { return s.Host == olderHost })
+		newerHost, newerID := found[0].Host, found[0].ID
 		serve := func(conn *websocket.Conn, name string) {
 			m := f.read(conn)
 			assert.Equal("/rooms/a%20b/on-message", m.path)
@@ -202,6 +211,16 @@ func TestHTTPIngress_SocketEvents(t *testing.T) {
 		assert.Equal(map[string]string{olderHost: "older"}, repliesOf(t, responses))
 		older.CloseNow()
 		newer.CloseNow()
+	})
+
+	t.Run("another_host", func(t *testing.T) {
+		assert := testarossa.For(t)
+		// An event is for the clients that act as its host only, whatever their labels
+		_, err := f.gateway.Request(f.ctx, pub.POST("https://another.example:435/x"), httpingressapi.Select("team", "red"))
+		assert.Equal("undelivered", errors.FaultCode(err))
+		_, err = f.gateway.Request(f.ctx, pub.POST("https://another.example:435/x"),
+			httpingressapi.Select("team", "red", "hostname", chatroomHost))
+		assert.Equal("undelivered", errors.FaultCode(err))
 	})
 
 	t.Run("no_match", func(t *testing.T) {

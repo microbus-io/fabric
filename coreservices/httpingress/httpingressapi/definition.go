@@ -33,7 +33,7 @@ const Hostname = "http.ingress.core"
 const Name = "HTTPIngress"
 
 // Version is a generation counter bumped on each regeneration, not a semantic version.
-const Version = 435
+const Version = 437
 
 // Description is the human-readable summary of the microservice, surfaced in OpenAPI and discovery.
 const Description = `The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.`
@@ -268,8 +268,8 @@ var WebSocketsEnabled = define.Config{ // MARKER: WebSocketsEnabled
 
 /*
 WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
-outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect, and closes the connection
-once the calls pending on it complete. Each connection's lifetime is shortened by up to a tenth at random, so connections
+outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect. It closes the connection
+once the client has and the calls pending on it complete, or after a minute if the client has not. Each connection's lifetime is shortened by up to a tenth at random, so connections
 opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.
 */
 var WebSocketMaxLifetime = define.Config{ // MARKER: WebSocketMaxLifetime
@@ -277,6 +277,56 @@ var WebSocketMaxLifetime = define.Config{ // MARKER: WebSocketMaxLifetime
 	Value:      time.Duration(0),
 	Default:    "1h",
 	Validation: "dur [1s,24h]",
+}
+
+/*
+ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
+microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
+off.
+*/
+var ClientJS = define.Web{ // MARKER: ClientJS
+	Name: "ClientJS",
+	Host: Hostname, Method: "GET", Route: "//sockets/client.js",
+}
+
+/*
+AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
+with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
+has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
+the client go, such as that of the microservice that defines them.
+*/
+var AllocateSocket = define.Function{ // MARKER: AllocateSocket
+	Name: "AllocateSocket",
+	Host: Hostname, Method: "POST", Route: ":444/allocate-socket",
+	In: AllocateSocketIn{}, Out: AllocateSocketOut{},
+}
+
+type AllocateSocketIn struct { // MARKER: AllocateSocket
+	Hostname  string `json:"hostname,omitzero" jsonschema_description:"Hostname of the events that the client gets"`
+	ClientKey string `json:"clientKey,omitzero" jsonschema_description:"Random key of 16 to 64 letters and digits that the client made up, or empty for a client of its own"`
+}
+
+type AllocateSocketOut struct { // MARKER: AllocateSocket
+	SocketKey string `json:"socketKey,omitzero" jsonschema_description:"Key with which the client opens the connection"`
+}
+
+/*
+ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+connection. The replica to which a client connects calls it.
+*/
+var ClaimSocket = define.Function{ // MARKER: ClaimSocket
+	Name: "ClaimSocket",
+	Host: Hostname, Method: "POST", Route: ":444/claim-socket", Manual: true,
+	In: ClaimSocketIn{}, Out: ClaimSocketOut{},
+}
+
+type ClaimSocketIn struct { // MARKER: ClaimSocket
+	SocketKey string `json:"socketKey,omitzero" jsonschema_description:"Key of the reservation"`
+}
+
+type ClaimSocketOut struct { // MARKER: ClaimSocket
+	Labels SocketLabels `json:"labels,omitzero" jsonschema_description:"Labels of the connection: hostname, clientKey and sub"`
 }
 
 /*
@@ -322,7 +372,7 @@ type FindSocketsOut struct { // MARKER: FindSockets
 
 /*
 AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 var AddSocketLabels = define.Function{ // MARKER: AddSocketLabels
 	Name: "AddSocketLabels",
@@ -339,8 +389,27 @@ type AddSocketLabelsOut struct { // MARKER: AddSocketLabels
 }
 
 /*
+SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
+they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+*/
+var SetSocketLabels = define.Function{ // MARKER: SetSocketLabels
+	Name: "SetSocketLabels",
+	Host: Hostname, Method: "POST", Route: ":444/set-socket-labels", LoadBalancing: define.None, Manual: true,
+	In: SetSocketLabelsIn{}, Out: SetSocketLabelsOut{},
+}
+
+type SetSocketLabelsIn struct { // MARKER: SetSocketLabels
+	Selector SocketSelector `json:"selector,omitzero" jsonschema_description:"Labels that a connection must have, with the values that each may have"`
+	Labels   SocketLabels   `json:"labels,omitzero" jsonschema_description:"Labels to set"`
+}
+
+type SetSocketLabelsOut struct { // MARKER: SetSocketLabels
+}
+
+/*
 RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 var RemoveSocketLabels = define.Function{ // MARKER: RemoveSocketLabels
 	Name: "RemoveSocketLabels",

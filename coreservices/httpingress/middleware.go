@@ -43,7 +43,6 @@ const (
 	Enter           = "Enter"
 	SecureRedirect  = "SecureRedirect"
 	CORS            = "CORS"
-	WebSocket       = "WebSocket"
 	RootPath        = "RootPath"
 	RequestEncoding = "RequestEncoding"
 	RequestBody     = "RequestBody"
@@ -72,10 +71,6 @@ func (svc *Service) defaultMiddleware() *middleware.Chain {
 		return svc.secure443.Load()
 	}))
 	m.Append(CORS, middleware.Cors(svc.corsAllowedOrigin))
-	// After CORS, which must still see the upgrade headers that this middleware strips
-	m.Append(WebSocket, middleware.WebSocket(func(r *http.Request, origin string) bool {
-		return loadSet(&svc.credentialedOrigins)[browserOrigin(origin)] || svc.sameOrigin(r, origin)
-	}))
 	m.Append(RootPath, middleware.RootPath("/root"))
 	m.Append(RequestEncoding, middleware.RequestEncoding())
 	m.Append(RequestBody, middleware.RequestBody(func() int64 {

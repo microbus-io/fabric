@@ -4114,3 +4114,117 @@ func TestHTTPIngress_CloseSockets(t *testing.T) { // MARKER: CloseSockets
 func TestHTTPIngress_OnChangedWebSocketsEnabled(t *testing.T) { // MARKER: WebSocketsEnabled
 	testWebSocketsDisabled(t)
 }
+
+func TestHTTPIngress_ClientJS(t *testing.T) { // MARKER: ClientJS
+	t.Parallel()
+	ctx := t.Context()
+
+	// Initialize the microservice under test
+	svc := NewService()
+	svc.SetPorts("22036")
+
+	// Initialize the tester client
+	tester := connector.New("tester.client")
+	client := httpingressapi.NewClient(tester)
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			res, err := client.ClientJS(ctx, "")
+			if assert.NoError(err) {
+				assert.Expect(res.StatusCode, http.StatusOK)
+			}
+		})
+	*/
+
+	t.Run("web_sockets_disabled", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		_, err := client.ClientJS(ctx, "")
+		assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+	})
+
+	t.Run("checked_on_every_load", func(t *testing.T) {
+		assert := testarossa.For(t)
+
+		err := svc.SetWebSocketsEnabled(true)
+		assert.NoError(err)
+		load := func(eTag string) *http.Response {
+			req, err := http.NewRequest("GET", "http://localhost:22036/sockets/client.js", nil)
+			assert.NoError(err)
+			req.Header.Set("If-None-Match", eTag)
+			req.Close = true // The shutdown waits for a connection that the client keeps unused
+			res, err := http.DefaultClient.Do(req)
+			if !assert.NoError(err) {
+				t.FailNow()
+			}
+			defer res.Body.Close()
+			return res
+		}
+		res := load("")
+		assert.Equal(http.StatusOK, res.StatusCode)
+		assert.True(strings.HasPrefix(res.Header.Get("Content-Type"), "text/javascript"))
+		assert.Equal("no-cache", res.Header.Get("Cache-Control"))
+		assert.Equal(http.StatusNotModified, load(res.Header.Get("Etag")).StatusCode)
+	})
+}
+
+func TestHTTPIngress_SetSocketLabels(t *testing.T) { // MARKER: SetSocketLabels
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			err := client.SetSocketLabels(ctx, selector, labels)
+			assert.NoError(err)
+		})
+	*/
+	testWebSocketCatalog(t, "set")
+}
+
+func TestHTTPIngress_AllocateSocket(t *testing.T) { // MARKER: AllocateSocket
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			socketKey, err := client.AllocateSocket(ctx, clientKey, labels)
+			assert.Expect(
+				socketKey, expectedSocketKey,
+				err, nil,
+			)
+		})
+	*/
+	testSocketReservation(t, "allocate")
+}
+
+func TestHTTPIngress_ClaimSocket(t *testing.T) { // MARKER: ClaimSocket
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			labels, err := client.ClaimSocket(ctx, socketKey)
+			assert.Expect(
+				labels, expectedLabels,
+				err, nil,
+			)
+		})
+	*/
+	testSocketReservation(t, "claim")
+}

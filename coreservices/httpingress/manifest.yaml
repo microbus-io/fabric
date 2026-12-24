@@ -19,7 +19,7 @@ general:
   hostname: http.ingress.core
   description: The HTTP ingress microservice relays incoming HTTP requests to the NATS bus.
   package: github.com/microbus-io/fabric/coreservices/httpingress
-  modifiedAt: "2026-12-24T07:48:45Z"
+  modifiedAt: "2026-12-24T20:37:33Z"
 
 configs:
   TimeBudget:
@@ -191,13 +191,30 @@ configs:
     signature: WebSocketMaxLifetime() (value time.Duration)
     description: |-
       WebSocketMaxLifetime is the longest a WebSocket connection stays open, from 1 second to 24 hours, and at least a minute
-      outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect, and closes the connection
-      once the calls pending on it complete. Each connection's lifetime is shortened by up to a tenth at random, so connections
+      outside the LOCAL and TESTING deployments. At its end, the ingress asks the client to reconnect. It closes the connection
+      once the client has and the calls pending on it complete, or after a minute if the client has not. Each connection's lifetime is shortened by up to a tenth at random, so connections
       opened together do not reconnect together. Clients that reconnect now and then spread over the replicas of the ingress.
     validation: dur [1s,24h]
     default: 1h
 
 functions:
+  AllocateSocket:
+    signature: AllocateSocket(hostname string, clientKey string) (socketKey string)
+    description: |-
+      AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
+      with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
+      has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+      if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
+      the client go, such as that of the microservice that defines them.
+    method: POST
+    route: :444/allocate-socket
+  ClaimSocket:
+    signature: ClaimSocket(socketKey string) (labels SocketLabels)
+    description: |-
+      ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+      connection. The replica to which a client connects calls it.
+    method: POST
+    route: :444/claim-socket
   FindSockets:
     signature: FindSockets(selector SocketSelector) (sockets []Socket)
     description: |-
@@ -211,15 +228,24 @@ functions:
     signature: AddSocketLabels(selector SocketSelector, labels SocketLabels)
     description: |-
       AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-      clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+      hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
     method: POST
     route: :444/add-socket-labels
+    loadBalancing: none
+  SetSocketLabels:
+    signature: SetSocketLabels(selector SocketSelector, labels SocketLabels)
+    description: |-
+      SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
+      they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+      labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+    method: POST
+    route: :444/set-socket-labels
     loadBalancing: none
   RemoveSocketLabels:
     signature: RemoveSocketLabels(selector SocketSelector, labels SocketLabels)
     description: |-
       RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-      labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+      labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
     method: POST
     route: :444/remove-socket-labels
     loadBalancing: none
@@ -233,6 +259,13 @@ functions:
     loadBalancing: none
 
 webs:
+  ClientJS:
+    description: |-
+      ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
+      microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
+      off.
+    method: GET
+    route: //sockets/client.js
   RelayToSocket:
     description: |-
       RelayToSocket relays the requests to port :435 of every host to remote clients, over their WebSocket connections, and

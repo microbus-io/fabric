@@ -429,36 +429,20 @@ what a middleware is responsible for. A project that removes or replaces a middl
 defensive copies would make each job harder to find and to change, and still would not cover every way a chain can be
 edited.
 
-WebSocket upgrades are checked by a middleware of their own, `WebSocket`: an upgrade is admitted only from the request's
-own origin or from `AllowedCredentialedOrigins`. The other answers rely on the browser, and a browser enforces none of
-them on a WebSocket. It applies no CORS to the handshake and sends the user's cookies whatever page opened it, so the
-default of sending no CORS headers, which counts on the browser to block the cross-origin read, and an uncredentialed
-origin, which counts on it to withhold credentials, would both let any page open a socket authenticated as the user
-(cross-site WebSocket hijacking). The defaults stay lax for REST, where the browser does enforce them.
-
-The check is its own middleware rather than a branch of the CORS callback, because a CORS policy fails safe for REST
-and open for WebSockets. A replaced or loosened CORS middleware still leaves the browser blocking cross-origin reads,
-but nothing blocks a socket except the server's check of its origin. With the check inside the CORS callback, an
-application that replaced CORS to suit its REST API, say with an `*` for a public API, would have let any site open a
-socket as the user without choosing to. `Cors` therefore passes upgrades through, and the `WebSocket` middleware,
-which follows it in the chain, decides them. An application that needs another rule for upgrades, such as a webview
-that sends an unusual `Origin`, replaces `WebSocket` by name. The edge does not repeat the check, so that the chain
-stays the one place to customize it.
-
-Same-origin for an upgrade is decided by `sameOrigin`, as for a page's own requests in CORS ("CORS recognizes a page's
-own origin from the browser"): the browser's `Sec-Fetch-Site` when it sends one, otherwise an `https` origin naming the
-host the request addressed, or, in `LOCAL`, an `http` origin naming a loopback host on a request from a loopback peer.
-The forwarding headers are not read. Behind a TLS-terminating proxy the request reaches the ingress over plain HTTP,
-but the origin is compared with `https` and the `Host` the proxy keeps, so no proxy needs to be listed for the check to
-admit the page.
+WebSocket upgrades need no origin check of their own, beyond what `Cors` does for any request. A browser applies no CORS to a
+handshake, and sends the user's cookies with it whatever page opened it, so an ingress that authenticated the handshake by
+its cookies would let any page open a socket as the user (cross-site WebSocket hijacking). The handshake is not
+authenticated by them, but by a key that reserves the connection ("WebSocket upgrades and connection identity"). The key is
+in the response to an ordinary request, which a page of another origin cannot read. Do not have an upgrade read the actor,
+or anything else that the browser attaches by itself.
 
 ### `ServeHTTP` recovers panics and forces traces on server errors
 
 `ServeHTTP` is the only place that recovers a panic. A panic in the middleware chain unwinds past `ErrorPrinter`
 and the `Logger` middleware, so `ServeHTTP` logs it and writes the `500` itself, through an `ErrorPrinter` made for
 the purpose, so the client gets the same JSON and the same redaction as for any other error. It writes only when its
-own call panicked: a returned error has already been answered, by `ErrorPrinter`, by the endpoint's answer to an
-upgrade, or by `websocket.Accept`, and a second write would add a response to it.
+own call panicked: a returned error has already been answered, by `ErrorPrinter` or by `websocket.Accept`, and a second
+write would add a response to it.
 
 It also replaces a response whose status is outside 200 to 999 with a `500`, such as the `0` of a failed call that a
 microservice passed on. `net/http` panics on most of those, after the point where `ServeHTTP` recovers one, so the
@@ -737,28 +721,43 @@ proxy.
 
 ### WebSocket upgrades and connection identity
 
-`WebSocketsEnabled` turns on HTTP/1.1 upgrades on the same listeners that serve REST. The edge, `serveWebSocket`, owns
-the upgrade from start to end, because only the edge holds the client's connection: the middleware chain writes into a
-recorder. It assigns the connection ID and runs the client's `GET` through the middleware chain like any other request,
-to the endpoint the client dialed, adding a fresh random `nonce` argument. That endpoint is a functional endpoint of the
-application, e.g. `Connect(ctx, nonce string, clientKey string) (nonceEcho string, labels httpingressapi.SocketLabels, err
-error)`. It accepts by echoing the nonce in `nonceEcho`, assigns the initial labels, and declines with an error, such as
-a `401` from its `requiredClaims`. The edge reads the recorded answer: an answer that echoes the nonce completes the
-handshake, a 1xx becomes a `502`, and anything else reaches the client as it is, so the client's handshake fails on a
-status other than `101`. An upgrade that already carries a `nonce` argument, in any case, is refused with a `400`, so
-the argument is reserved on upgrades only, and endpoints that are not dialed for one may use the name freely. The
-middleware chain logs the request and the error that the endpoint returned, but not what the edge makes of the answer,
-so the edge logs that itself: an answer of `200` that does not echo the nonce as info, since a client sets it off by
-dialing any page, as with every request it sends, and its own failures after the chain, such as labels that are not
-valid, as errors, with the label in their `cause`. The refusals before the chain, of a malformed handshake and of a
-replica that is draining, are not logged, as other malformed requests are not.
-The upgraded connection and label index belong to the ingress replica. With `WebSocketsEnabled` off, an upgrade
-request is served as an ordinary request, as it was before the ingress supported WebSockets, and the client's handshake
-fails on the answer. Turning it off drains the open connections, as a shutdown does, but leaves the catalog open, so
-that upgrades work again when it is turned back on. They take calls for their grace, and the catalog lists them then, as at
-a shutdown: a relay that refused every call at once would disagree with a catalog that lists them. An upgrade checks the switch again after it adds its connection to
-the catalog: one whose endpoint was still answering when the switch went off is not yet in the catalog that the drain
-walks, so it would otherwise be accepted after the switch is off.
+A client connects in two steps. It calls a function of the application over HTTP, e.g. `Connect(ctx, clientKey string)
+(socketKey string, err error)`, which checks who the client is, and has the ingress reserve a connection (`AllocateSocket`).
+Then it opens the connection at `/sockets/connect?key=`, with the key that it got.
+
+- **A refusal is the answer of an ordinary function,** with its status and message. A browser does not tell a page why a
+  WebSocket failed. If the handshake itself asked the application, the page would have to ask again with a plain request to
+  learn that it is signed out, and the function would run twice.
+- **Only a function that reserves a connection can open one.** If an answer of the application accepted the upgrade, the
+  ingress would have to tell it from that of any other endpoint that a client names, such as a file that the client uploaded.
+- **The key is a bearer secret.** It is random, is claimed once, and lasts for 30 seconds (`socketReserveTimeout`). It travels
+  in a query, so a proxy may log it, by which time it was used.
+- **A reservation has no labels of the application.** The client asks for them once it is connected, with a call that labels
+  its connection in the catalog. Labels in the reservation would be out of reach of the functions that change labels, both
+  while it waits and while a replica claims it from another, so a user who lost access in between would keep them.
+- **The hostname is an argument** rather than that of the microservice that calls `AllocateSocket`, which a wrapper may do
+  through another microservice.
+- **A replica keeps 65,536 reservations at most** (`socketReservedMax`), and drops the oldest, since anyone may be able to call
+  a function that reserves one, and need not open it. A client whose reservation was dropped starts over.
+- **Any replica can take the connection,** so the load balancer need not be sticky. The reservation stays on the replica that
+  made it, whose ID is in the key, and the replica that the client connects to claims it from there over the bus
+  (`ClaimSocket`), also when it is itself. When that replica is gone, so is the reservation, with a `404`, and the client starts
+  over. `ClaimSocket` is a manual subscription, so that the reservations of a replica that shuts down can be claimed until it
+  has drained.
+
+`WebSocketsEnabled` turns this on, on the same listeners that serve REST. The edge, `serveWebSocket`, owns the upgrade from
+start to end, because only the edge holds the client's connection: the middleware chain writes into a recorder. It runs a
+copy of the request through the chain, so that the logs, `Hosts` and what a project adds see an upgrade as any request. At
+the end of the chain, `serveInternal` claims the key rather than call a microservice, and hands the labels to the edge in the
+`socketUpgrade` of the context. An upgrade on any other path is served as an ordinary request, and so are all upgrades with
+`WebSocketsEnabled` off, so the client's handshake fails on the answer. The refusals before the chain, of a malformed
+handshake and of a replica that is draining, are not logged, as other malformed requests are not.
+
+The connection and its labels belong to the replica that took it. Turning `WebSocketsEnabled` off drains the open
+connections, as a shutdown does, but leaves the catalog open, so that upgrades work again when it is turned back on. A client
+cannot open another connection then, so its connection takes calls until its time to do so is up (`socketReplaceTimeout`). An
+upgrade checks the switch again after it adds its connection to the catalog: one that was in the middleware chain when the
+switch went off is not yet in the catalog that the drain walks, so it would otherwise be accepted after the switch is off.
 
 The edge adds the connection to the catalog before it accepts the upgrade, and attaches the accepted connection to the
 entry once `websocket.Accept` returns. A client acts on a connection as soon as it receives the `101`, for example by
@@ -775,50 +774,15 @@ handshake there, and a fault panics there. The ingress creates its `Seamster` in
 on the calling goroutine's stack, and `OnStartup` runs on the application's goroutine rather than the test's. A test that
 holds the startup itself sets one before, since `NewService` is generated.
 
-The endpoint answers `200` with a JSON body rather than `101`. The bus parses responses as HTTP/1.1, which gives a 1xx
-response no body, so labels in the body of a `101` would survive within one process, where the response passes by
-pointer, and be lost between processes over NATS. The echoed nonce is the opt-in that `101` would have been. Without
-one, every `GET` endpoint that answers `200` would accept an upgrade: `requiredClaims` on the upgrade endpoint would
-control nothing, since a client could dial any public endpoint instead, and turning on `WebSocketsEnabled` would open
-sockets across the whole application.
-
-The opt-in must be bound to the one upgrade, which a fixed field such as `acceptWebSocketUpgrade: true`, an earlier
-design, was not. Any endpoint that serves content a client controls, a file download or a document store, could serve
-a body that accepts, with labels the client chose, so a client could catalog its connection as another user's and
-receive that user's pushes. The client never sees the nonce: the edge adds it only to the request it runs through the
-chain, after the client's own `nonce` was refused. An endpoint that echoes its query string could repeat the nonce,
-but only under the query's own key, not in the field the edge reads, since that takes knowing the value in advance.
-
-`ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets: `101` for an
-accepted upgrade, or the edge's own refusal. `serveWebSocket` runs the chain on a clone of the request, because the
-middleware strips the upgrade's headers that `websocket.Accept` still reads from the original, and it gives the clone
-a context with the clone's own frame.
-`ServeHTTP` puts the original request's frame in the context, and `Publish` copies the actor, the baggage and the client
-IP from the context's frame, so a clone left with that context would carry the client's own headers past the middleware
-that strips and rewrites them.
-
-The answer is read at the edge rather than translated into a `101` by a middleware. The edge, outside the chain,
-needs the labels, and a middleware can hand them out only through a side channel in the context or by re-encoding
-the answer as headers, a second form of the same contract. The edge removes `Accept-Encoding` from the request it
-runs through the chain, because it reads the answer itself and the compression middleware would otherwise encode it.
-A 1xx becomes a `502` because a web handler behind the bus could answer `101` itself, which must not be copied to
-the client's connection. The headers of an answer that accepts reach the client with the `101`, such as a cookie that a
-middleware refreshed, other than those of the handshake, which `websocket.Accept` sets, the hop-by-hop ones, and those of
-the body, which the edge reads rather than forwards. The headers of the body are those that `ErrorPrinter` replaces, its
-digests included, and `copyUpgradeHeaders` keeps a copy of the list. The `WebSocket` middleware recognizes the upgrade by its `Upgrade` header, which the edge
-leaves on the request it runs through the chain, and once it admits the upgrade it strips `Connection`, the headers
-that `Connection` names, `Upgrade` and `Sec-WebSocket-*`, so the endpoint sees a plain `GET`. It follows `CORS`, which
-passes upgrades through, since a middleware after it can no longer tell that the request is an upgrade.
-
-The order matters for admission, not for safety. With `WebSocket` placed before `CORS`, a cross-origin upgrade is still
-refused, but `CORS` then sees the admitted upgrade as a plain `GET` with an `Origin` and judges it by the REST rules.
-The default rules admit every origin that `WebSocket` admits, but a stricter CORS policy that a project substitutes
-would refuse sockets that `WebSocket` admitted. The order can only add refusals, never admissions.
+`ServeHTTP` traces and meters an upgrade like any other request, with the status the client gets. `serveWebSocket` runs the
+chain on a clone of the request, because the middleware strips headers that `websocket.Accept` still reads from the original,
+and it gives the clone a context with the clone's own frame. `ServeHTTP` puts the original request's frame in the context,
+and `Publish` copies the actor, the baggage and the client IP from the context's frame, so a clone left with that context
+would carry the client's own headers past the middleware that strips and rewrites them.
 
 The connection ID is 20 random lowercase letters and digits, about 100 bits. It identifies nothing but the connection:
 the replica is named by the `id-` segment of the connection's host. It must never collide but need not be secret, since
-a gateway lists connections through the catalog anyway. The upgrade endpoint does not need it, and assigns labels by
-which gateways find the connection later.
+a gateway lists connections through the catalog anyway.
 
 ### A socket carries requests from the ingress only
 
@@ -836,22 +800,17 @@ message, so it sent its authenticated calls with `fetch` anyway. Without it, a c
 requests by their ID, with no map of its own calls awaiting replies.
 
 A call over HTTP does not say which connection its client holds. A handler that must reach that one connection selects it by
-two labels that the ingress gives every connection at the upgrade. `clientKey` is the argument of that name that the client
-passes, a random key that it makes up when it starts and keeps in memory, the same at every upgrade, and that it also passes
-with the calls that act on its connection. A client that passes none is a client of its own, keyed by its connection ID. A key is 16 to 64 letters and digits, the form of
-a connection ID: an anonymous client has no `sub`, so only a key that no one can guess keeps another client from being grouped
-with it, and the minimum rules out keys such as `1`, though it cannot prove that a key is random.
-`sub` is the subject of the actor that the middleware set on the upgrade, if any. A handler selects on both, `clientKey` from
-the call and `sub` from its actor, so a page that passes the key of another user's client reaches none of that user's
-connections. The edge reads the key from the query whatever the case of its name, refuses two of them, and passes the key
-that labels the connection to the upgrade endpoint as `clientKey`, so the two agree. Neither label can be assigned by the
-upgrade endpoint, which fails the upgrade with a `502`, nor added or removed through the catalog, which answers a `400`:
+two of the labels that the ingress gives every connection. `clientKey` is a random key that the client makes up when it starts and
+keeps in memory. It passes the key each time that it connects, and with the calls that act on its connection. A client that
+passes none is a client of its own, keyed by its connection ID. A key is 16 to 64 letters and digits, the form of a
+connection ID: an anonymous client has no `sub`, so only a key that no one can guess keeps another client from being grouped
+with it, and the minimum rules out keys such as `1`, though it cannot prove that a key is random. `sub` is the subject of the
+actor of the call to `AllocateSocket`, which is that of the client's own request, if any. A handler selects on both,
+`clientKey` from the call and `sub` from its actor, so a page that passes the key of another user's client reaches none of
+that user's connections. The third label is the `hostname` that the client acts as. None of them can be changed through the
+catalog, which answers a `400`:
 The relay relies on them to tell clients apart. The labels are reserved rather than fields of `Socket`, so that a selector
-can name them like any other. The edge reads `sub` from the actor header that the chain left on the request it ran, which
-every authentication middleware sets through the frame, and leaves it out when it is not a valid value of a label.
-
-The `WebSocket` middleware admits an upgrade only from same-origin or from `AllowedCredentialedOrigins`, because a
-handshake carries the user's cookies whatever page opened it.
+can name them like any other. A `sub` that is not a valid value of a label is left out.
 
 The bus-only relay, `RelayToSocket` on `//*:435/{path...}`, and the catalog are manual subscriptions
 (`socketSubscriptions`), activated in `OnStartup` and deactivated after the drain. `OnStartup` puts the ingress live,
@@ -862,22 +821,40 @@ the relay and the catalog included, before it opens the listeners: a client acts
 automatic relay would hold back the `go-away` until its calls in flight complete, while clients keep opening
 connections, and would cancel those calls when half of the budget is spent rather than let them finish within the drain.
 Off the bus for the whole drain, they would reach and find none of the replica's connections, neither those yet to get
-their `go-away`, spread over the drain, nor those in their grace, and events would be lost at every deploy.
+their `go-away`, spread over the drain, nor those whose clients are yet to reconnect, and events would be lost at every
+deploy.
 
-A connection that is draining takes calls for a grace of 4 seconds from when its `go-away` is written
-(`socketGoAwayGrace`), while its client opens another. A grace counted from when the `go-away` was queued could end
-before a writer held up by a slow client sent it, and the connection would then close as soon as the client got it.
-During the grace, the `:444` catalog, `FindSockets`, `AddSocketLabels`, `RemoveSocketLabels` and `CloseSockets` on
-`:444`, treats it as any other. `FindSockets` reports the end of the grace as `Socket.DrainDeadline`, so that a gateway
-can pass over a connection that is about to stop taking calls. A client that has not opened another connection yet gets
-the events of the grace on the old one. After the grace, the connection takes no new calls, `FindSockets` leaves it out,
-and the writer closes it with `1001` once no call is pending, which it checks as each call completes, so no timer polls
-it. Without the grace, every push between the `go-away` and the client's next connection was lost, and an idle
-connection closed about 1 ms after its `go-away`. Do not close a connection at the end of its grace whatever is pending:
-the reply of a worker's long task comes back on the connection that sent it, so the call would fail with `severed`, and
-the foreman would run the step again, for every long task at every reconnect. After the grace, a caller that still holds
-the old host gets `socket_gone`, and looks the client up again, so the connection drains rather than takes calls for as
-long as it lives. The grace is a constant, since no deployment is expected to tune it.
+A connection that is draining takes calls until its client replies to the `go-away`, which the client does once it has
+another connection, and for 2 seconds more (`socketOverlap`). Do not end it a few seconds after the `go-away` instead: when
+the client takes longer to reconnect, events reach neither connection, and the client, which has had a connection open all
+along, cannot tell. Only the op code `Res` counts as the reply, since a client that does not know `go-away` may answer it
+with an error.
+
+The new connection has no labels of the application, and its client asks for them again, as it does after a drop. It replies to
+the `go-away` only once it has them, so the client is always found by its labels on one of the two. Do not have the ingress
+copy the labels from the old connection to the new one instead, to spare the client the call: the application can change them
+at the same moment, and the change reaches the two replicas at different moments, so the new connection can end up with the
+old labels, or with both, and nothing tells the client.
+
+The 2 seconds are for an event that is under way as the client moves. A replica picks the connections of an event when it
+gets it, and two replicas get it at different moments. Without the overlap, the client's new replica could handle an event
+before the client connected, and its old one after the client left. The bus waits less for a replica to take a request, an
+ack timeout of 300 milliseconds by default, so a replica that lags by more has missed the event as far as its sender can
+tell. The client drops the repeat of an event that reaches it on both. This makes a loss unlikely rather than impossible,
+as a message can also be lost on the bus.
+
+Until the end of the overlap, the catalog treats the connection as any other. `FindSockets` marks it as `Socket.Draining`,
+so that a gateway can pass over a connection that a shutdown may cut off in the middle of a long call. After it, the
+connection takes no new calls, `FindSockets` leaves it out, and the writer closes it with `1001` once no call is pending,
+which it checks as each call completes, so no timer polls it. Do not close it while calls are pending: the reply of a
+worker's long task comes back on the connection that sent it, so the call would fail with `severed`, and the foreman would
+run the step again, for every long task at every reconnect. A caller that still holds the old host gets `socket_gone`, and
+looks the client up again.
+
+A client that does not reply within a minute (`socketReplaceTimeout`), or by the deadline of a shutdown if that is sooner,
+such as a page that is frozen, loses the connection, with the calls pending on it. The minute keeps a client that ignores
+`go-away` from staying connected longer than its credentials are good for. Once the client has replied, only a shutdown
+cuts off the calls that are pending.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
 reports as `Socket.Host`. The connector routes the request to the ingress replica by its `id-` segment and
@@ -931,9 +908,9 @@ has to be, every microservice could send to every user's browser.
 - **The ingress does not pick one of many clients,** such as a worker for a step. A caller that sends work to one finds
   them with `FindSockets`, picks one, and calls its host. Returning after the first reply of an event is not that: every
   client got the event, and does the work.
-- **A selector is not scoped to the wrapper that fires the event.** It matches the connections of every wrapper, which
-  share one space of labels, so an application gives a label a name that tells whose it is, such as `chat.room`, or
-  shares one on purpose.
+- **An event is for the clients that act as its host.** The relay adds the `hostname` of the event to the selector, over one that
+  the sender may have given. A client serves paths and has labels that mean something to its own wrapper only, and a page can
+  be connected to several. The catalog does not do so, since it does not know for which wrapper it is called.
 - **A selector that is not valid fails the event before it is sent,** in the caller, where a multicast that no one
   iterates would hide it if the ingress refused it.
 
@@ -952,11 +929,16 @@ the query or body anyway. Each route is its handler's name in kebab-case. The We
 the socket, one capital to a word, as `FindSockets` and `SocketSelector`, rather than with a prefix of capitals such as
 `WS`, and so is the fault code `socket_gone`. The configs, which operators read, keep "WebSocket" in full.
 
+`SetSocketLabels` replaces the values of the labels that it names, so that a page moves to another room in one step, and the
+caller need not know the room that it leaves. Do not offer one call that takes labels to add and labels to remove instead:
+the caller would have to know the old room, and the two arguments are of one type, so the compiler would not catch one
+passed for the other.
+
 `SocketLabels` are a connection's labels and `SocketSelector` picks connections. They are two types over the same
 `map[string]any`, so that the compiler catches one passed for the other, as in `AddSocketLabels(ctx, selector, labels)`.
 A value is one value of any scalar type, or a slice for several, so that the common case of one value needs no list. On
 a connection, several values of a label are all of them, and in a selector any one of them. Both marshal to JSON as a
-list of strings per label, and read back one value as well as a list, so an upgrade endpoint that returns
+list of strings per label, and read back one value as well as a list, so a caller that sends a
 `map[string]string` still works. A value is any text in UTF-8, not empty, without control characters: text that is not
 UTF-8 would not survive JSON, which replaces its bytes, and a control character would reach the logs. Values match byte
 for byte. The ingress does not normalize them, which would change values that the application compares, so an
@@ -1030,11 +1012,11 @@ nothing marks when the last reader is done, so a freed block could be overwritte
 - A request's `Host` is the connection ID. An application request names no port, meaning the default, as HTTP
   leaves out a default port. A control request names port 888, where Microbus keeps its control endpoints:
   `POST /go-away` with `Host: <conn>:888` means the connection is draining. The client opens another connection at
-  once, keeps reading and serving the old one, which takes calls for a few seconds and then only completes those
-  pending, and closes it once it has the new one and has answered every request of the old one, or the ingress closes
-  it. The ingress spreads its `go-away`s over time itself, so that the clients of a replica do not reconnect at once.
-  It sends `go-away` ahead of requests already queued, which can therefore arrive after it, and awaits no reply to it. A client sends only
-  replies, and the ingress drops any other message.
+  once, keeps reading and serving the old one, and replies to the `go-away` with a `Res` on the old one once it has the
+  new one, and the application labeled it. Shortly after, the ingress sends no new requests on the old one, and closes
+  it with `1001` once those pending are answered. The ingress spreads its `go-away`s over time itself, so that the
+  clients of a replica do not reconnect at once. It sends `go-away` ahead of requests already queued, which can
+  therefore arrive after it. A client sends only replies, and the ingress drops any other message.
 - Requests are not cancelled, as on the bus. A call whose time budget expires fails at the ingress, which drops
   the client's late reply, and the client applies the same budget to the request.
 
@@ -1086,30 +1068,31 @@ drain's deadline cuts short a client that never answers its close frame.
 
 A connection stays open at most `WebSocketMaxLifetime`, an hour by default, at the end of which the ingress drains it alone,
 as it drains them all at shutdown. A timer of each connection, started as it opens, sends the `go-away`, and the drain
-starts another that ends the grace. The lifetime is from 1 second to 24 hours, and at least a minute outside `LOCAL` and
+starts another that drops the connection if its client does not replace it. The lifetime is from 1 second to 24 hours, and at least a minute outside `LOCAL` and
 `TESTING` (`socketLifetime`), since a lifetime of seconds is only for trying out reconnects, and in production it would
 have every client reconnect all the time. The rule of a config is the same in every deployment, so the minute is applied
-rather than validated. There is no setting for "no limit". Without a limit, a connection could outlive what authorized it: the upgrade's credentials authenticate the
-upgrade only, and the labels it assigned, often from the user's claims, would keep delivering pushes to a user whose
-access was revoked. Long connections also stay on the replicas they opened on, so new replicas after a scale-out or a
+rather than validated. There is no setting for "no limit". Without a limit, a connection could outlive what authorized it: the application checks
+the user when it reserves the connection only, and the labels that it assigned would keep
+delivering pushes to a user whose access was revoked. They are a means to find a connection, and not a
+security boundary, as the rules tell an application. Long connections also stay on the replicas they opened on, so new replicas after a scale-out or a
 deploy get no share of them until they reconnect. Each connection's lifetime is shortened by up to a tenth at random,
 or the connections opened together, say during a deploy, would expire and reconnect together. A connection takes the
 value in effect when it opens.
 
-During the drain of a shutdown the ingress refuses new upgrades with a `503`, checking before it calls the upgrade endpoint and again when it adds the connection to the catalog, before
-accepting it, since the drain may start while the endpoint is answering, and accepting the upgrade then would only close
-it again.
+During the drain of a shutdown the ingress refuses new upgrades with a `503`. It checks before it claims the key, and again
+when it adds the connection to the catalog, since the drain may start in between, and accepting the upgrade then would only
+close it again.
 
 The connections drain beside the HTTP servers, to the same deadline (`drainContext`): the shutdown budget less
 `shutdownReserve`, or `drainTimeoutNoDeadline` when the shutdown context has no deadline. One after the other, the two
 drains would split the budget, and the listeners would keep accepting requests for the whole drain of the connections.
 Neither waits on the other: `http.Server.Shutdown` does not wait for hijacked connections, and an upgrade still waiting
 on its endpoint is an ordinary request in flight, which the catalog refuses once the drain has started. The drain sends
-each connection its `go-away` at a random moment of the first half of the time left after the grace, rather than all at
-once, which would have every client reconnect to the replicas that are left at the same moment, and also when a `go-away`
+each connection its `go-away` at a random moment of the first half of the time left before the overlap, rather than all at once, which would have every client reconnect to the replicas that are left at the same moment, and also when a `go-away`
 of the connection's lifetime is due later. The spreading is the ingress's, rather than a moment that each client picks,
-so that a shutdown can bring a `go-away` forward. The first half leaves the connections told last time to complete
-their calls. The drain ends `shutdownReserve` before the shutdown's budget, so the shutdown's context does not end with
+so that a shutdown can bring a `go-away` forward. The second half leaves the clients told last time to reconnect
+and to complete their calls. A client that never replies, such as a page that is frozen, or any if no other replica is
+there to take it, holds the drain up to the deadline, or until its minute is over. The drain ends `shutdownReserve` before the shutdown's budget, so the shutdown's context does not end with
 it. A connection still open at the deadline is closed without a close frame, so a deploy cuts off a call to a client
 that runs longer.
 Set `MICROBUS_SHUTDOWN_TIME_BUDGET` and the process termination grace period to accommodate longer drains.
@@ -1175,27 +1158,37 @@ library.
 A client library, in any language, is a small HTTP server on a socket it dialed. What it must do, all of it described
 above:
 
-- Dial the upgrade endpoint with the `microbus.v1` subprotocol, authenticating as the upgrade endpoint requires. Make up
-  a random `clientKey` of 16 to 64 letters and digits when it starts, keep it in memory only, since tabs can share storage, and pass it as the `clientKey` argument at every upgrade, the same across reconnects, and
-  with the calls of the application that act on its connection. Do not pass a `nonce` argument, which the ingress
-  reserves on upgrades.
-- Reconnect when the connection closes with `1001` going away or drops without a close frame, but not after `1000`
-  normal closure, which a gateway sends to end the connection on purpose.
+- Make up a random `clientKey` of 16 to 64 letters and digits when it starts, and keep it in memory only, since tabs can share
+  storage. Pass it each time that it connects, the same across reconnects, and with the calls of the application that act on
+  its connection.
+- Connect in two steps: call the function of the application that accepts the client, authenticating as it requires, and open
+  a WebSocket at `/sockets/connect?key=` of the ingress with the `socketKey` that it returns, and the subprotocol
+  `microbus.v1`. A key opens one connection, so start over at every attempt. Stop when the function refuses the client
+  with a `4xx`, other than a `408` or a `429`, but try once more after a `404`, which a microservice that is down for a moment
+  gives too. If the WebSocket fails, or anything else, try again after a while.
+- Reconnect when the connection drops, but not after `1000` normal closure, which a gateway sends to end the connection on
+  purpose. A new connection has no labels, also when it replaces another, so have the application ask for them each time, and
+  load what is new. Take that for a part of connecting: if it fails, or the new connection drops meanwhile, give that one up,
+  stay on the one that it was to replace, and try again after a while. An attempt that was given up must not reply to a
+  `go-away`, however late it completes.
 - Read continuously. The WebSocket stack answers the ingress's pings only while the client reads, and a client that
   stops is closed by the heartbeat.
 - Serve requests on two ports: the default one, which `Host` names with the bare connection ID, for the
   application's requests, and `:888`, which `Host` names as `<conn>:888`, for the ingress's control requests. The
   only control request is `POST /go-away`: open another connection at once, keep reading and serving the old one,
-  including requests that first arrive after `go-away`, and close it once the new one is open and every request of
-  the old one is answered. The ingress stops sending to the old connection a few seconds after `go-away`.
+  including requests that first arrive after `go-away`, and reply to the `go-away` on the old one, with the op code `Res`,
+  once the new one is open and has its labels. The ingress sends requests to the old one until shortly after, and closes it once every
+  request on it is answered. It drops one that has no reply to its `go-away` within a minute, or by the deadline of a
+  shutdown if that is sooner.
 - Reassemble a request sent in chunks (`Microbus-Fragment: index/count`), whose chunks may interleave with other
   requests' chunks. Do so for each connection apart, since another connection can bring the chunks of the same request.
 - Claim the `Microbus-Msg-Id` of each request once its last chunk is in, before handling it, in a cache that the sockets
   of the client share. A client that reconnects can get the same request on its old connection and on its new one, under
   the same ID. Handle the one that is complete first, and answer the other with `Microbus-Op-Code: Nop`, whether or not
   the first is done. Do not answer before the last chunk, since the ingress drops a reply to a request that it is still
-  sending. Keep the ID for the `Microbus-Time-Budget` of the request and 10 seconds more: the other copy can wait behind
-  other messages of its connection for as long as the budget lasts.
+  sending. Remember the IDs of the last requests, such as 1,000. Do not remember them for a time, since a page that is
+  suspended between the two copies gets the second one whenever it resumes, nor only while one connection replaces another:
+  the first copy can come before the `go-away`, and the second after the next.
 - Answer each request with exactly one HTTP/1.1 response carrying the request's `Microbus-Msg-Id`, and
   `Microbus-Op-Code`: `Res`, `Nop` for a repeat, or `Err` for an error, with the error in the body as
   `{"err":{"error":"message","statusCode":500}}`. Send a body over 64 KiB in chunks, each WebSocket message at most 96

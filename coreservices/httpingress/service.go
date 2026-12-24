@@ -768,6 +768,10 @@ func (svc *Service) writeError(w http.ResponseWriter, r *http.Request, err error
 // It is the innermost handler of the middleware chain.
 func (svc *Service) serveInternal(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
+	upgrade, ok := ctx.Value(socketUpgradeKey{}).(*socketUpgrade)
+	if ok {
+		return svc.claimUpgrade(ctx, upgrade, r.URL.Query().Get("key")) // No trace
+	}
 
 	// Use the first segment of the path as the hostname to contact
 	u, err := resolveInternalURL(r.URL)
@@ -1203,18 +1207,18 @@ func (svc *Service) FindSockets(ctx context.Context, selector httpingressapi.Soc
 
 /*
 AddSocketLabels adds labels to the connections of every replica whose labels match the selector. The ingress sets the labels
-clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
+hostname, clientKey and sub itself, so they cannot be added. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) AddSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: AddSocketLabels
-	return errors.Trace(svc.relabelSockets(selector, labels, true))
+	return errors.Trace(svc.relabelSockets(selector, labels, addValues))
 }
 
 /*
 RemoveSocketLabels removes labels from the connections of every replica whose labels match the selector. The ingress sets the
-labels clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
+labels hostname, clientKey and sub itself, so they cannot be removed. Call it with the multicast client to wait for every replica.
 */
 func (svc *Service) RemoveSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: RemoveSocketLabels
-	return errors.Trace(svc.relabelSockets(selector, labels, false))
+	return errors.Trace(svc.relabelSockets(selector, labels, removeValues))
 }
 
 /*
@@ -1243,4 +1247,81 @@ func (svc *Service) OnChangedWebSocketsEnabled(ctx context.Context) (err error) 
 		s.drain()
 	}
 	return nil
+}
+
+/*
+ClientJS serves the JavaScript client with which a page connects to the ingress over a WebSocket, and serves the functions that
+microservices call. It is an ES module, which a page imports from /sockets/client.js. It is not found while WebSocketsEnabled is
+off.
+*/
+func (svc *Service) ClientJS(w http.ResponseWriter, r *http.Request) (err error) { // MARKER: ClientJS
+	if !svc.WebSocketsEnabled() {
+		return errors.New("", http.StatusNotFound)
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache") // An old copy may not speak the protocol of this version
+	err = svc.ServeResFile("client.js", w, r)
+	return errors.Trace(err)
+}
+
+/*
+SetSocketLabels sets labels of the connections of every replica whose labels match the selector, in place of the values that
+they have for these labels, such as to move a page from one room to another. Their other labels stay. The ingress sets the
+labels hostname, clientKey and sub itself, so they cannot be set. Call it with the multicast client to wait for every replica.
+*/
+func (svc *Service) SetSocketLabels(ctx context.Context, selector httpingressapi.SocketSelector, labels httpingressapi.SocketLabels) (err error) { // MARKER: SetSocketLabels
+	return errors.Trace(svc.relabelSockets(selector, labels, setValues))
+}
+
+/*
+AllocateSocket reserves a WebSocket connection for a client that acts as a microservice at the hostname, and returns the key
+with which the client opens it at /sockets/connect?key=. The key opens the connection once, and within 30 seconds, for whoever
+has it, so return it to the client only. The connection has three labels, which the ingress sets itself: hostname; clientKey,
+if the client passes one; and sub, the subject of the actor of the call, if any. The hostname is where the events that are for
+the client go, such as that of the microservice that defines them.
+*/
+func (svc *Service) AllocateSocket(ctx context.Context, hostname string, clientKey string) (socketKey string, err error) { // MARKER: AllocateSocket
+	catalog := svc.sockets.Load()
+	if catalog == nil || !svc.WebSocketsEnabled() {
+		return "", errors.New("WebSocket connection unavailable", http.StatusServiceUnavailable)
+	}
+	hostname = strings.ToLower(hostname)
+	err = httpx.ValidateHostname(hostname)
+	if err != nil {
+		return "", errors.Trace(err, http.StatusBadRequest)
+	}
+	labels := map[string][]string{labelHostname: {hostname}}
+	if clientKey != "" {
+		if !validClientKey(clientKey) {
+			return "", errors.New("the clientKey of a WebSocket client must be 16 to 64 letters and digits", http.StatusBadRequest)
+		}
+		labels[labelClientKey] = []string{clientKey}
+	}
+	sub := actorSubject(ctx)
+	if sub != "" {
+		labels[labelSub] = []string{sub}
+	}
+	socketKey = newSocketKey(svc.ID())
+	catalog.reserved.Store(socketKey, labels)
+	return socketKey, nil
+}
+
+/*
+ClaimSocket takes the reservation of a WebSocket connection from the replica that holds it, and returns the labels of the
+connection. The replica to which a client connects calls it.
+*/
+func (svc *Service) ClaimSocket(ctx context.Context, socketKey string) (labels httpingressapi.SocketLabels, err error) { // MARKER: ClaimSocket
+	catalog := svc.sockets.Load()
+	if catalog == nil {
+		return nil, errSocketKeyNotFound()
+	}
+	reserved := catalog.claim(socketKey)
+	if reserved == nil {
+		return nil, errSocketKeyNotFound()
+	}
+	labels = make(httpingressapi.SocketLabels, len(reserved))
+	for name, values := range reserved {
+		labels[name] = values
+	}
+	return labels, nil
 }

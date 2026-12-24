@@ -32,16 +32,12 @@ request with a 403. The literal "*" value allows any origin; it is never credent
 refused passes the request on with no CORS headers, so browsers allow only same-origin reads of its response.
 The Authorization cookie is removed from the request of an allowed origin that is not credentialed.
 The CORS headers replace those that the rest of the chain set. Every response varies by Origin.
-WebSocket upgrades pass through untouched, because browsers apply no CORS to them.
 */
 func Cors(
 	allowedOrigin func(r *http.Request, origin string) (allowed string, credentialed bool, refuse bool),
 ) Middleware {
 	return func(next connector.HTTPHandler) connector.HTTPHandler {
 		return func(w http.ResponseWriter, r *http.Request) error {
-			if isWebSocketUpgrade(r) {
-				return next(w, r) // No trace
-			}
 			// https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
 			w.Header().Add("Vary", "Origin")
 			origin := r.Header.Get("Origin")

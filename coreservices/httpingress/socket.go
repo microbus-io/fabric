@@ -53,15 +53,15 @@ type socket struct {
 
 	closeStatus websocket.StatusCode // The status of a deliberate close, set with reason under mu
 
-	mu            sync.Mutex
-	reason        string
-	draining      bool        // Go-away is sent
-	drainDeadline time.Time   // When the grace of a draining connection ends, set once go-away is written
-	drainTimer    *time.Timer // Ends the grace
-	retired       bool        // The grace is over, so the connection takes no new calls and closes once none is pending
-	wake          chan struct{}
-	queue         list.List
-	pending       map[string]*socketCall
+	mu          sync.Mutex
+	reason      string
+	goAwayID    string      // The ID of the go-away request, once the connection drains
+	drainTimer  *time.Timer // Drops a draining connection that its client does not replace
+	retireTimer *time.Timer // Retires one that its client replaced, or nil until it does
+	retired     bool        // The connection takes no new calls, and closes once none is pending
+	wake        chan struct{}
+	queue       list.List
+	pending     map[string]*socketCall
 }
 
 // terminate closes the connection at once, and records the reason it ended unless one was recorded already. It also
@@ -141,39 +141,52 @@ func (s *socket) signal() {
 	}
 }
 
-// drain posts go-away to the client on its control port, :888, so that it opens another connection. Once go-away is
-// written, the connection takes calls for a grace, while the client reconnects, then takes no new calls and closes once
-// none is pending. The ingress awaits no reply, so a reply is dropped as any reply to no pending call.
+// drain posts go-away to the client on its control port, :888, so that it opens another connection. The connection takes calls
+// until the client replies, which it does once it has the other one, and is dropped if it does not reply in time.
 func (s *socket) drain() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.draining || s.reason != "" {
+	if s.goAwayID != "" || s.reason != "" {
 		return
 	}
-	s.draining = true
+	s.goAwayID = utils.RandomIdentifier(22)
 	h := make(http.Header)
 	h.Set("Host", s.id+":888")
-	frame.Of(h).SetMessageID(utils.RandomIdentifier(22))
+	frame.Of(h).SetMessageID(s.goAwayID)
 	// Written before the next chunk of any other message
 	s.queue.PushFront(&socketWrite{
 		msg: &socketMessage{
 			start:  "POST /go-away HTTP/1.1",
 			header: h,
 		},
-		ctx:    s.ctx,
-		goAway: true,
+		ctx: s.ctx,
 	})
 	s.signal()
+	s.drainTimer = time.AfterFunc(socketReplaceTimeout, s.giveUp)
 }
 
-// startGraceLocked starts the grace of a draining connection, once its client has go-away. The caller holds s.mu.
-func (s *socket) startGraceLocked() {
-	s.drainDeadline = time.Now().Add(socketGoAwayGrace)
-	s.drainTimer = time.AfterFunc(socketGoAwayGrace, s.retire)
+// giveUp drops a draining connection, unless its client replied to go-away.
+func (s *socket) giveUp() {
+	s.mu.Lock()
+	isReplaced := s.retireTimer != nil
+	s.mu.Unlock()
+	if !isReplaced {
+		s.terminate("not_replaced")
+	}
 }
 
-// retire ends the grace of a draining connection, after which it takes no new calls, and has the writer close it once
-// none is pending.
+// replaced is called when the client replies to go-away. The connection takes calls for a while longer.
+func (s *socket) replaced() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retireTimer != nil {
+		return
+	}
+	s.drainTimer.Stop()
+	s.retireTimer = time.AfterFunc(socketOverlap, s.retire)
+}
+
+// retire has the connection take no new calls, and the writer close it once none is pending.
 func (s *socket) retire() {
 	s.mu.Lock()
 	s.retired = true
@@ -196,8 +209,10 @@ func (s *socket) run() {
 	s.catalog.remove(s)
 	s.mu.Lock()
 	s.queue.Init()
-	if s.drainTimer != nil {
-		s.drainTimer.Stop()
+	for _, timer := range []*time.Timer{s.drainTimer, s.retireTimer} {
+		if timer != nil {
+			timer.Stop()
+		}
 	}
 	s.mu.Unlock()
 	close(s.done)
@@ -246,7 +261,7 @@ func (s *socket) enqueueLocked(job *socketWrite) {
 }
 
 // writeLoop writes the queued messages to the client a chunk at a time, rotating among them so that a large message
-// does not hold up the others. It closes a draining connection whose grace is over once nothing remains to write or await.
+// does not hold up the others. It closes a retired connection once nothing remains to write or await.
 func (s *socket) writeLoop() {
 	// A closing connection writes nothing more, not even a queued chunk after its close frame
 	for s.ctx.Err() == nil && !s.closing.Load() {
@@ -298,9 +313,6 @@ func (s *socket) writeLoop() {
 		if ok && job.index < job.count {
 			s.queue.PushBack(job)
 		}
-		if ok && job.goAway {
-			s.startGraceLocked()
-		}
 		s.mu.Unlock()
 		if !ok {
 			return
@@ -340,7 +352,7 @@ func (s *socket) writeChunk(job *socketWrite) bool {
 }
 
 // request sends a request to the client and waits for its reply. A call that did not reach the client, because the
-// connection is closed or draining, fails with socket_gone, one whose connection closes before the reply with severed,
+// connection is closed or retired, fails with socket_gone, one whose connection closes before the reply with severed,
 // one whose context ends with a 504, and one that the client answers with an error with that error. The reply has the op
 // code Nop if the client got a request with the same ID on another connection.
 func (s *socket) request(
@@ -500,7 +512,7 @@ func (s *socket) logDropped(err error) {
 	}
 }
 
-// receive handles a message from the client, or returns an error if it is not a reply to a pending call.
+// receive handles a message from the client, or returns an error if it is not a reply to a pending call or to go-away.
 func (s *socket) receive(kind websocket.MessageType, data []byte) error {
 	if kind != websocket.MessageBinary {
 		return errors.New("not a binary message")
@@ -508,6 +520,13 @@ func (s *socket) receive(kind websocket.MessageType, data []byte) error {
 	m, err := parseSocketMessage(data)
 	if err != nil {
 		return errors.Trace(err)
+	}
+	s.mu.Lock()
+	isGoAwayReply := m.id == s.goAwayID && frame.Of(m.header).OpCode() == frame.OpCodeResponse
+	s.mu.Unlock()
+	if isGoAwayReply {
+		s.replaced()
+		return nil
 	}
 	m, err = s.assembleReply(m)
 	if err != nil {
