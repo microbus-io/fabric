@@ -22,7 +22,7 @@ package connector
 // every consult site is wrapped in c.seams.Enabled().
 
 // faultDropAck names the fault that makes ackRequest skip sending the ack for one subscription, yielding a
-// unicast 404 ack-timeout or a multicast zero-responder.
+// unicast 404 undelivered or a multicast zero-responder.
 func faultDropAck(subName string) string {
 	return "dropAck:" + subName
 }

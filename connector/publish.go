@@ -60,7 +60,7 @@ func (c *Connector) POST(ctx context.Context, url string, body any) (*http.Respo
 // its response does not arrive, it returns a 504 when the time budget runs out, or a 503 marked severed when the
 // responder goes silent.
 // If ctx is cancelled, Request returns an error that wraps [context.Canceled]: at once if it was cancelled before the
-// call, which then sends nothing, and otherwise once a responder acknowledged the request, or the ack timeout error if
+// call, which then sends nothing, and otherwise once a responder acknowledged the request, or the 404 error if
 // none did. The responder is not told, and may still complete the request. If one acknowledged the request before it
 // was cancelled or timed out, the error comes with an http.Response whose frame identifies it.
 func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.Response, error) {

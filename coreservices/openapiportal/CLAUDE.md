@@ -47,8 +47,8 @@ In Microbus an error is just an error: 4XX and 5XX always share the same `Stream
 ### A hostname in the URL is the client's to get right
 
 `?hostname=` is typed by a person or built by a client, so a hostname that is not valid is a `400`, and one that no
-microservice has is a `404`, rather than the `502` that an ack timeout becomes. A `5xx` would force a trace, a broadcast to
-every microservice, which a client could then cause at will.
+microservice has is a `404`, rather than the `502` that the `undelivered` `404` of the call becomes when it is returned.
+A `5xx` would force a trace, a broadcast to every microservice, which a client could then cause at will.
 
 ### The Explorer's links are relative
 

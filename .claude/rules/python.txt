@@ -18,7 +18,7 @@ The relationship is 1:1: one microservice replica owns one venv. If multiple mic
 
 ### Lifecycle
 
-A Python-backed endpoint must not be subscribed on the bus until its venv is ready, otherwise callers arriving during `OnStartup` either block for minutes (while `pip install` runs) or get a confusing 503. Each Python-backed endpoint is registered with `sub.Manual()` plus `sub.Tag("python")` (see `.claude/rules/microbus.md`). The connector skips manual subs during `Startup`, the microservice goes live on the bus for control-plane traffic, and unicast callers see a clean 404 ack-timeout (load-balancing routes around the cold replica) until the `pyvenv.LivenessCallback` fires `StateReady` and the microservice's `activatePythonSubs()` helper iterates `svc.Subscriptions()` to bring every entry tagged `"python"` onto the bus. Tagging keeps Python subs separate from any other manual groups the microservice may own.
+A Python-backed endpoint must not be subscribed on the bus until its venv is ready, otherwise callers arriving during `OnStartup` either block for minutes (while `pip install` runs) or get a confusing 503. Each Python-backed endpoint is registered with `sub.Manual()` plus `sub.Tag("python")` (see `.claude/rules/microbus.md`). The connector skips manual subs during `Startup`, the microservice goes live on the bus for control-plane traffic, and unicast callers get a 404 `undelivered` (load-balancing routes around the cold replica) until the `pyvenv.LivenessCallback` fires `StateReady` and the microservice's `activatePythonSubs()` helper iterates `svc.Subscriptions()` to bring every entry tagged `"python"` onto the bus. Tagging keeps Python subs separate from any other manual groups the microservice may own.
 
 The canonical wiring is:
 
@@ -98,7 +98,7 @@ if svc.venv == nil || !svc.venv.Ready() {
 }
 ```
 
-In normal operation the manual subscription is off the bus until the venv reaches Ready, so callers see a clean 404 ack-timeout rather than a 503. The 503 guard is defense-in-depth: if a caller somehow reaches the handler while the venv is starting or recovering, the explicit error is friendlier than a `Call`/`CallAndAwait` returning `ErrNotReady` deeper down.
+In normal operation the manual subscription is off the bus until the venv reaches Ready, so callers get a 404 `undelivered` rather than a 503. The 503 guard is defense-in-depth: if a caller somehow reaches the handler while the venv is starting or recovering, the explicit error is friendlier than a `Call`/`CallAndAwait` returning `ErrNotReady` deeper down.
 
 ### Testing scenarios
 
@@ -108,7 +108,7 @@ Tests do not spin up the Python venv by default. The auto-start in `OnStartup` i
 |---|---|---|---|
 | 1 | Mock + direct method call (e.g. `mock.MyFunction(ctx, ...)`) | `mock := myservice.NewMock(); mock.MockMyFunction(...); mock.MyFunction(ctx, ...)`. No `application.RunInTest` needed. | Zero |
 | 2 | Mock + cross-service over the bus | Add `myservice.NewMock()` to the test app. The generated `Mock` activates every Manual sub on the bus as it starts, so callers reach the Mock's handlers without any extra setup. | Zero |
-| 3 | Real service + no Python calls | Add `myservice.NewService()` to the test app. The venv is constructed in `OnStartup` but not started, so the Python endpoints stay off the bus, as in every deployment, and a call to one fails with a 404 ack timeout. Tests in this scenario don't call them. | Zero |
+| 3 | Real service + no Python calls | Add `myservice.NewService()` to the test app. The venv is constructed in `OnStartup` but not started, so the Python endpoints stay off the bus, as in every deployment, and a call to one fails with a 404 `undelivered`. Tests in this scenario don't call them. | Zero |
 | 4 | Real service + real Python from the service's own package | Add `myservice.NewService()` to the test app. After `app.RunInTest(t)`, call `svc.StartPyVenv(ctx)`. Returns when Ready or errors. | 30s+ on first run, fast on cached venv |
 | 5 | Real service + real Python from an upstream's tests | Same as scenario 4. `StartPyVenv` is exported precisely so cross-package tests can drive it. The upstream's test app adds the real downstream service and calls `downstream.StartPyVenv(ctx)` after `RunInTest`. | Same as 4 |
 | 6 | Production deployment | Auto-start fires from `OnStartup` in the background; the microservice goes live on the bus immediately for control-plane traffic; Python-tagged subs activate when the venv reaches Ready. | Test concern doesn't apply |

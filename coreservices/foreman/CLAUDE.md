@@ -40,8 +40,8 @@ work was cut off, the task could not arm its own `flow.Retry`, so `ExecuteTask` 
 returns `nil`, and the engine sends the step again as it stands. It reads the fault codes of the connector:
 
 - `undelivered` of the task: no handler took it, so nothing ran, and the step waits for its backoff alone. It is only
-  ever about the foreman's own call: the connector clears it from the error that a task returns, so an ack timeout that a
-  task ran into on a call of its own arrives as a `502`, an ordinary failure.
+  ever about the foreman's own call: the connector clears it from the error that a task returns, so the `404` of a
+  call of the task's own that no microservice took arrives as a `502`, an ordinary failure.
 - An error of the mint of the actor's token, other than a 4xx that is not `undelivered` or `severed`, a timeout or a
   rate limit: the task was not sent, so it is safe to send whatever went wrong. The mint runs the claims transformers of
   the application, whose errors often have no status and are a `500`, such as that of a database that is down for a
@@ -265,7 +265,7 @@ actor, so the request passes the actor on and nothing is minted.
 **`LoadGraph` tells a missing worker from a missing graph.** An `undelivered` request for the graph, or for the mint of
 the actor's token for it, means no microservice handled it, which the engine hands back to a calling task's `flow.Subgraph` as
 a 503 it may wait out with `flow.Retry`. A `404` returned by a responding endpoint means there is no such graph,
-reported to the engine as `(nil, nil)`, which it turns into its own 404. An ack timeout that the endpoint ran into on a
+reported to the engine as `(nil, nil)`, which it turns into its own 404. An `undelivered` `404` that the endpoint ran into on a
 call of its own arrives as a `502` and is returned as it is: a 503 would have the calling task wait out what may be a
 mistake in a URL for as long as it retries. An unknown route on a live host also ack-times out on the bus, so in
 practice the generated workflow endpoints yield the 503. A graph host that is `severed` while it serves the graph, or a
@@ -282,7 +282,7 @@ task of a call it cancelled is not told and may run on, so the engine hands its 
 its time budget plus 30 seconds, by when that run is over unless it ignores its context. `ExecuteTask` meets what the
 engine asks of a host for this: a call on a context that has ended is not sent, the time budget travels with the call to
 the task and ends it there, and a call cancelled while it waits returns an error that wraps `context.Canceled`, never a
-success. A call cancelled within its ack window ends as an ack timeout, for which `ExecuteTask` arms `flow.Redeliver`;
+success. A call cancelled within its ack window ends with `undelivered`, for which `ExecuteTask` arms `flow.Redeliver`;
 the engine still waits the time budget plus 30 seconds, since its `Shutdown` cancelled the call
 (`TestForemanIntegration_ShutdownHandsBackTask`).
 

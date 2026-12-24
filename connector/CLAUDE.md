@@ -87,8 +87,8 @@ closes that window. Each activation stores a new number in the subscription, whi
 `onRequest`, and `DeactivateSubscription` stores zero. `onRequest` counts the request first and then drops it if the
 numbers differ, so that either the drain sees the count or the request sees the activation over. A number rather than a
 flag also drops a delivery dispatched before a deactivation that arrives after a reactivation, whose caller has given up
-on an ack timeout and may have retried elsewhere. A dropped request is answered by no one, so its caller gets an ack
-timeout, even if another replica could have taken it.
+on an ack timeout and may have retried elsewhere. A dropped request is answered by no one, so its caller gets a
+`404` `undelivered`, even if another replica could have taken it.
 
 Only `DeactivateSubscription` and `deactivateLeftoverSubs` end the activation, since only there can a request find its
 resource gone. Shutdown and `Unsubscribe` take a subscription off without it, and what the transport had already
@@ -693,7 +693,7 @@ request.
 Only a request that no handler took triggers the fallback, which `Publish` recognizes by its `undelivered` fault code,
 as the foreman does: one that no responder in the slot acked, or that the one that did refused before its handler ran,
 such as while shutting down. A `404` returned by a handler is the handler's answer, and retrying it would run the
-handler a second time, repeating whatever it did. An ack timeout that the handler ran into on a downstream call of its
+handler a second time, repeating whatever it did. An `undelivered` `404` that the handler ran into on a downstream call of its
 own, and returned, arrives as a `502` without the code, and is returned as it is
 (`TestConnector_LocalityNoRetryOnHandlerAckTimeout`).
 
@@ -1065,10 +1065,10 @@ share - without this fan-out only the connector that hit the error would flush.
 
 An error a handler returns forces its trace only with a 5xx status, a time budget that ran out included. Most 4xx are
 outcomes, not failures: a `404` from a lookup, a `401` or `403`, a `400` from validating what a user sent. A client can
-set them off at will on any public endpoint, and each forced trace costs a broadcast to every microservice. An ack
-timeout that a handler returns forces the trace too, since the handler's reply is a `502` (see "Fault
+set them off at will on any public endpoint, and each forced trace costs a broadcast to every microservice. An
+`undelivered` `404` that a handler returns forces the trace too, since the handler's reply is a `502` (see "Fault
 codes mark the errors that callers decide on"): the endpoint exists, so a dependency that does not answer is a bug to
-report. Do not exempt a handler that builds a downstream URL from what the client sent. One that returns the ack timeout
+report. Do not exempt a handler that builds a downstream URL from what the client sent. One that returns that `404`
 without handling it has a bug too, even though a client can then set it off at will.
 
 The log grades a handler's error by the same rule, so that the log and the trace agree on what failed: a 5xx is logged

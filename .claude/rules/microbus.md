@@ -159,7 +159,7 @@ subscription registered with `svc.Subscribe` after the microservice is live is a
 
 ### Manual subscriptions and per-name activation
 
-A subscription can be registered with the `sub.Manual()` option, in which case the connector skips it during the user-business activation wave of `Startup` and during the deactivation wave of `Shutdown`. The subscription stays off the bus and unicast callers see a clean 404 ack-timeout until user code (typically inside `OnStartup` or a resource-ready callback) brings it online via `svc.ActivateSubscription(names...)`, which waits for NATS to confirm the named subscriptions before it returns. The confirmation is best effort: a failure is logged, not returned, and NATS registers the subscriptions when the connection comes back. A subscription generated from `definition.go` is named by its declaration's `Name` field, e.g. `svc.ActivateSubscription(myapi.MyFunction.Name)`. The symmetric `svc.DeactivateSubscription(ctx, names...)` takes it back off the bus while leaving it registered, and returns once the requests in flight on it complete, or `ctx` ends, so that the resource behind it can be released safely. In `OnShutdown`, requests that do not complete within half of the time left of the shutdown budget are cancelled, as those on automatic subscriptions are before it, so that time is left to release the resource. A manual subscription belongs to the microservice through `OnShutdown`, which takes it off before it releases the resource; one still active after `OnShutdown` is taken off without waiting for its requests, and logged.
+A subscription can be registered with the `sub.Manual()` option, in which case the connector skips it during the user-business activation wave of `Startup` and during the deactivation wave of `Shutdown`. The subscription stays off the bus, and unicast callers get a `404` `undelivered`, until user code (typically inside `OnStartup` or a resource-ready callback) brings it online via `svc.ActivateSubscription(names...)`, which waits for NATS to confirm the named subscriptions before it returns. The confirmation is best effort: a failure is logged, not returned, and NATS registers the subscriptions when the connection comes back. A subscription generated from `definition.go` is named by its declaration's `Name` field, e.g. `svc.ActivateSubscription(myapi.MyFunction.Name)`. The symmetric `svc.DeactivateSubscription(ctx, names...)` takes it back off the bus while leaving it registered, and returns once the requests in flight on it complete, or `ctx` ends, so that the resource behind it can be released safely. In `OnShutdown`, requests that do not complete within half of the time left of the shutdown budget are cancelled, as those on automatic subscriptions are before it, so that time is left to release the resource. A manual subscription belongs to the microservice through `OnShutdown`, which takes it off before it releases the resource; one still active after `OnShutdown` is taken off without waiting for its requests, and logged.
 
 Useful when a handler depends on a heavy resource (Python venv, database connection, ML model load) that isn't ready by the end of `OnStartup`, or that may need to be rebuilt mid-lifecycle (e.g. on a `410 Gone` from a remote allocator). The microservice goes live on the bus immediately for control-plane reachability while the manual handler stays off-bus until the resource is provisioned. Unicast callers' load balancing routes around the cold replica until the sub activates.
 
@@ -318,7 +318,7 @@ The `ctx` of a handler ends when the handler returns, and a call to another micr
 a call that must outlast the handler, such as an event that is fired and forgotten: make such a call in `svc.Go`, or
 range over its responses before the handler returns. The `ctx` that `svc.Parallel` gives its jobs ends the same way,
 when `svc.Parallel` returns, or as soon as a job fails. A call on a `ctx` that is already cancelled is not sent. One
-whose `ctx` is cancelled while it waits returns an error that wraps `context.Canceled`, or the usual `404` ack timeout
+whose `ctx` is cancelled while it waits returns an error that wraps `context.Canceled`, or the usual `404` `undelivered`
 if none took the request. The other microservice is not told, and may still complete the work, as after a timeout, so
 retry only what is safe to repeat.
 
@@ -527,12 +527,14 @@ A fault code names the cause of an error independent of its status code, so that
 parsing the message. Read it with `errors.FaultCode(err)`. It survives wrapping and the bus, and is not shown to
 external clients outside `LOCAL` and `TESTING`. The framework marks two of the errors it raises:
 
-- `undelivered`: no microservice handled the request, so nothing ran. It is a `404` when no microservice took the
-  request, and a `503` when the one that took it was shutting down, or its body did not arrive in full. Only the
-  microservice that made the request sees it: a handler that returns it replies to its own caller without the fault
-  code, and with a `502` in place of a `404`, so a `404` from a microservice is always its own answer, such as a record
-  that does not exist. To answer otherwise when a dependency is missing, check for `undelivered` where the call is made,
-  and return the error you want.
+- `undelivered`: the request did not reach a handler. It is a `503` when the microservice that took the request
+  refused it, because it was shutting down or the body did not arrive in full. It is a `404` when no microservice
+  acked the request in time, which almost always means that none took it, but an ack that is late or lost on the bus
+  can hide one that did, whose handler then runs. So retry after a `404` only what is safe to repeat. Only the
+  microservice that made the request sees the fault code: a handler that returns it replies to its own caller without
+  the code, and with a `502` in place of a `404`, so a `404` from a microservice is always its own answer, such as a
+  record that does not exist. To answer otherwise when a dependency is missing, check for `undelivered` where the call
+  is made, and return the error you want.
 - `severed`, a `503`: the work was cut off and may run again, because the microservice that took the request shut down
   or went away while it worked on it, its reply was lost on the bus, or a reply sent in fragments stopped arriving. The
   work may have been done, and may still be running. It reaches the callers further up too, since their work was cut

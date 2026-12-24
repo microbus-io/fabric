@@ -28,7 +28,7 @@ func (svc *Service) StartPyVenv(ctx context.Context) error {
 
 // onVenvLiveness reacts to async venv lifecycle transitions. StateReady activates the
 // python-tagged subscriptions so calls into the venv accept traffic. StateDied deactivates
-// them so callers see a clean 404 ack-timeout until recovery completes.
+// them so callers get a 404 undelivered until recovery completes.
 func (svc *Service) onVenvLiveness(state pyvenv.State, err error) {
 	ctx := svc.Lifetime()
 	switch state {

@@ -5,7 +5,7 @@ the bus: the requests it makes, the events it hooks, and its own subscriptions. 
 permissions, and `cmd/gentopology` into the edges of its diagram.
 
 The rule it must keep: a call is granted to the microservice that makes it, or it gives a warning. A grant that is missing
-shows only in production, as a `404` ack timeout.
+shows only in production, as a `404` `undelivered`.
 
 ## How the application is read
 

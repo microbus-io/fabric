@@ -2454,7 +2454,7 @@ func TestConnector_ManualSubscription(t *testing.T) {
 	assert.NoError(err)
 	defer con.Shutdown(ctx)
 
-	// Before ActivateSubscription, callers see a 404 ack-timeout because the sub
+	// Before ActivateSubscription, callers get a 404 undelivered because the sub
 	// is registered but not on the bus.
 	_, err = con.GET(ctx, "https://manual.subscription.connector/manual-endpoint")
 	assert.Error(err)

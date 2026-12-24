@@ -243,8 +243,8 @@ DeactivateSubscription takes the named subscriptions off the bus, leaving them r
 [Connector.ActivateSubscription] can bring them back. It returns once the requests in flight on them complete, so
 that the resource behind them can be released safely, or once ctx ends, in which case it returns an error with the
 subscriptions off the bus nonetheless. It also returns an error, with the status 409, if one of them is activated
-again before that. Callers see a 404 ack timeout while a subscription is off, and load balancing routes around the
-replica.
+again before that. Callers get a 404 marked undelivered while a subscription is off, and load balancing routes
+around the replica.
 
 In OnShutdown, take the manual subscriptions off this way before releasing what they use. The requests in flight
 then have up to half of the time left of the shutdown to complete before their contexts are canceled, as those on

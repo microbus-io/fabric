@@ -2,7 +2,7 @@
 
 In production, each microservice connects to NATS with credentials of its own, which permit only the calls that its code
 makes. `cmd/gencreds` derives them from the code of the application when it is deployed. A call that they do not permit
-fails with a `404` ack timeout, and only in production: during development and in tests nothing is refused. So the code has
+fails with a `404` `undelivered`, and only in production: during development and in tests nothing is refused. So the code has
 to show what it calls, and which microservice calls it, or declare it.
 
 Check the application from the root of the project. This needs no key, changes nothing, and fails if there are warnings:
