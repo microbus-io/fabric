@@ -73,7 +73,8 @@ for r := range chatroomapi.NewMulticastTrigger(svc).
 }
 ```
 
-- Each client that matches replies for itself. No reply means that no client matches.
+- Each client that matches replies for itself. If none matches, there are no replies. That is also what you get if a replica
+  of the ingress does not ack the event in time.
 - `Select` takes the names and values of labels in pairs, all of which a client has to match. A value can be a slice, of which
   the client has any.
 - Set a short `pub.Timeout`, since a page may be frozen or on a slow network. A client that does not reply in time is a `504`.
@@ -93,26 +94,34 @@ httpingressapi.Select("clientKey", clientKey, "sub", actor.Subject)
 
 ### Calling One of Many
 
-An event goes to every client that matches. To give a job to one worker of many, find them, pick one, and call its host:
+Find the workers on every replica, then call one connection at a time. `ForHost` picks the connection. Use `pub.Unicast()`
+so that a missing replica gives an `undelivered` error. A multicast to that host would yield no responses. Try the next worker
+only on `socket_gone`, since the first worker may already have done the job after a timeout or a lost ack.
 
 ```go
-var sockets []httpingressapi.Socket
-for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, httpingressapi.SocketSelector{"worker.kind": "gpu"}) {
-	found, err := r.Get()
-	if err != nil {
-		return errors.Trace(err)
-	}
-	sockets = append(sockets, found...)
-}
-rand.Shuffle(len(sockets), func(i, j int) { sockets[i], sockets[j] = sockets[j], sockets[i] })
-for _, socket := range sockets {
-	for r := range workerapi.NewMulticastTrigger(svc).ForHost(socket.Host).Render(ctx, job) {
-		result, err := r.Get()
-		if errors.FaultCode(err) == "socket_gone" {
-			continue // The worker left before it got the job, so try another
+func (svc *Service) renderOne(ctx context.Context, job string) (string, error) {
+	var sockets []httpingressapi.Socket
+	selector := httpingressapi.SocketSelector{"worker.kind": "gpu"}
+	for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, selector) {
+		found, err := r.Get()
+		if err != nil {
+			return "", errors.Trace(err)
 		}
-		// ...
+		sockets = append(sockets, found...)
 	}
+	rand.Shuffle(len(sockets), func(i, j int) { sockets[i], sockets[j] = sockets[j], sockets[i] })
+workers:
+	for _, socket := range sockets {
+		for r := range workerapi.NewMulticastTrigger(svc).ForHost(socket.Host).
+			WithOptions(pub.Unicast()).Render(ctx, job) {
+			result, err := r.Get()
+			if errors.FaultCode(err) == "socket_gone" {
+				continue workers // The worker did not get the job
+			}
+			return result, errors.Trace(err)
+		}
+	}
+	return "", errors.New("no worker available", http.StatusServiceUnavailable)
 }
 ```
 
@@ -123,7 +132,7 @@ for _, socket := range sockets {
 | An error with no fault code | The client replied with it, whatever the status, or it is a `504` because the client did not reply in time |
 | `severed`, a `410` | The connection closed after the client got the request. It may have done the work, so repeat only what is safe to |
 | `socket_gone`, a `410` | Only when calling the host of a connection: the client did not get the request. An event leaves such a client out |
-| `undelivered`, a `404` | Only when calling the host of a connection: its replica of the ingress is gone, which means the same as `socket_gone` |
+| `undelivered`, a `404` | No replica acked the unicast in time, or the client had nothing to answer. Retry only what is safe to repeat |
 | A `400` | The event was fired without `httpingressapi.Select` |
 
 A client that is offline misses what is sent meanwhile, and nothing tells the sender. Keep what must not be lost, such as the
@@ -140,10 +149,17 @@ finds none, arms `flow.Retry`.
 
 ## Long Calls and Deployments
 
-When the ingress shuts down, its clients connect to another replica, and the calls to them have a limited time to complete.
-For calls of up to N seconds, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least 4 * (N + 4) seconds, and
-`terminationGracePeriodSeconds` of Kubernetes above that. The default of 28 seconds covers calls of 3 seconds. A call that
-runs longer fails with `severed`.
+For calls of up to N seconds, plan for at least `2 * (N + 4)` seconds remaining when the ingress starts draining WebSockets.
+It reserves 4 seconds for shutdown. It sets aside another 4 seconds for the grace during which a connection still takes
+calls after `go-away`, and spreads the `go-away` notices over the first half of the rest.
+
+If the ingress starts last and another group is running, it gets half the application's shutdown budget. With an immediate
+drain, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least `4 * (N + 4)` seconds. The default of 28 seconds then leaves 3 seconds
+for a call accepted at the end of the last connection's grace. Add twice the time the ingress spends on other work before
+it starts draining. If other groups shut down first, allow for the time they take too.
+
+Set Kubernetes' `terminationGracePeriodSeconds` above the application budget. A call still awaiting a reply when the ingress
+cuts the connection fails with `severed`.
 
 ## Testing
 

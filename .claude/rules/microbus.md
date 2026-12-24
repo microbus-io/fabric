@@ -534,12 +534,13 @@ external clients outside `LOCAL` and `TESTING`. The framework marks two of the e
 
 - `undelivered`: the request did not reach a handler, or none that it reached had an answer (see Answering More Than
   Once). It is a `503` when the microservice that took the request refused it, because it was shutting down or the body
-  did not arrive in full. It is a `404` when no microservice acked the request in time, which almost always means that
-  none took it, but an ack that is late or lost on the bus can hide one that did, whose handler then runs. So retry
-  after a `404` only what is safe to repeat. Only the microservice that made the request sees the fault code: a handler
-  that returns it replies to its own caller without the code, and with a `502` in place of a `404`, so a `404` from a
-  microservice is always its own answer, such as a record that does not exist. To answer otherwise when a dependency is
-  missing, check for `undelivered` where the call is made, and return the error you want.
+  did not arrive in full. It is a `404` that says `no answer` when every microservice that acked the request had nothing
+  to answer. It is a `404` too when none acked the request in time, which almost always means that none took it, but an
+  ack that is late or lost on the bus can hide one that did, whose handler then runs. So retry after a `404` only what
+  is safe to repeat. Only the microservice that made the request sees the fault code: a handler that returns it replies
+  to its own caller without the code, and with a `502` in place of a `404`, so a `404` from a microservice is always its
+  own answer, such as a record that does not exist. To answer otherwise when a dependency is missing, check for
+  `undelivered` where the call is made, and return the error you want.
 - `severed`, a `503`: the work was cut off and may run again, because the microservice that took the request shut down
   or went away while it worked on it, its reply was lost on the bus, or a reply sent in fragments stopped arriving. The
   work may have been done, and may still be running. It reaches the callers further up too, since their work was cut
