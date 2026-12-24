@@ -3859,7 +3859,7 @@ func TestHTTPIngress_HostsWithoutCert(t *testing.T) {
 	assert.NoError(err)
 	assert.Equal([]string{"a.example"}, svc.hostsWithoutCert(port))
 	writeTestCert(t, strconv.Itoa(port))
-	assert.True(svc.certs.ReloadIfChanged(t.Context()))
+	svc.certs.ReloadIfChanged(t.Context()) // The store's own first check may have reloaded it already
 	assert.Len(svc.hostsWithoutCert(port), 0)
 }
 

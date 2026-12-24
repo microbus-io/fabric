@@ -681,7 +681,7 @@ func TestSMTPIngress_StartTLS(t *testing.T) {
 
 	// A renewed certificate is served without a restart
 	roots.AddCert(writeCert(t, strconv.Itoa(port), 2, "localhost"))
-	assert.True(svc.certs.ReloadIfChanged(ctx))
+	svc.certs.ReloadIfChanged(ctx) // The store's own check may have reloaded it already
 	serial, err = deliver(port, "localhost")
 	if assert.NoError(err) {
 		assert.Equal(int64(2), serial)
