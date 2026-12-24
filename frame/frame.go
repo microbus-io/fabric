@@ -55,6 +55,10 @@ const (
 	OpCodeAck      = "Ack"
 	OpCodeRequest  = "Req"
 	OpCodeResponse = "Res"
+
+	// OpCodeNop marks the reply of a handler that has no answer to the request and did nothing with it, so its caller may
+	// send the request again.
+	OpCodeNop = "Nop"
 )
 
 type contextKeyType struct{}

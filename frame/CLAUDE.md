@@ -72,7 +72,7 @@ Baggage entries land in headers named `Microbus-Baggage-<name>`. Because HTTP he
 
 ### Op codes are short wire constants
 
-`OpCodeError` (`Err`), `OpCodeAck` (`Ack`), `OpCodeRequest` (`Req`), `OpCodeResponse` (`Res`) are the four control-message types carried in `Microbus-Op-Code`. They're three-letter strings to keep header overhead low; new op codes should follow the same pattern.
+`OpCodeError` (`Err`), `OpCodeAck` (`Ack`), `OpCodeRequest` (`Req`), `OpCodeResponse` (`Res`), `OpCodeNop` (`Nop`) are the five control-message types carried in `Microbus-Op-Code`. A `Nop` is a reply with nothing to say, which its caller does not see (`connector/CLAUDE.md`). They're three-letter strings to keep header overhead low; new op codes should follow the same pattern.
 
 ### `ClientIP` is attribution, not identity
 

@@ -366,6 +366,30 @@ developer paused in a debugger. The threshold is not exposed; LOCAL is the gatin
 once the time budget has run out too: the budget ends the request at once, and a window reopened would only leave it not
 knowing who acked, so that a cancelled request would end as timed out.
 
+### A `Nop` is a reply that its caller does not see
+
+A request can reach a responder that has nothing to answer, such as a replica of a proxy without a queue that does not
+hold what the request names. It replies with the op code `Nop`, which its handler sets on its response in place of the
+`Res` that the connector would. An error that the handler returns is sent as an `Err` whether it set `Nop` or not.
+
+A `Nop` counts as the reply of its responder in all but the result. A multicast does not yield it, learns its sender
+among the known responders, and completes early once every one of them replied, those with a `Nop` included. Do not have
+such a responder stay silent instead: its ack is out by then, so its caller would wait out the time budget for it. Nor
+send an empty response, which a unicast would return in place of the answer of another replica.
+
+A unicast takes the first response or error, and waits past a `Nop` for the others that acked. If they all sent a `Nop`,
+another responder may still ack, so the unicast is back to not knowing who took the request: it waits for the ack window
+to end, a cancellation waits with it, and it then fails as a request that no one acked does, with a `404` marked
+`undelivered`, whose message says `no answer`. A handler did run, but it did nothing with the request, so sending it
+again is as safe as after an ack timeout. The error comes with a `Nop` as its `http.Response`, whose frame names a
+responder that sent one, where an ack timeout has none.
+
+A unicast takes the replicas of a microservice to be identical, so the `Nop` of one stands for them all. It is not sent
+again to a wider locality, nor from the short-circuit transport to NATS, in search of a replica with an answer
+(`TestConnector_NopLocalityNoRetry`). The replicas of a stateful microservice are not identical, such as those of the
+HTTP ingress, each of which holds connections of its own: its caller finds the replica first, and addresses it by its
+instance ID.
+
 ### A caller that stops waiting gets an error for each outstanding responder
 
 A caller stops waiting when its time budget runs out, or when its context is cancelled. Each responder that acked and
@@ -379,18 +403,18 @@ responder means that no one is known to have taken the request, which is not pro
 or lost.
 
 A cancellation takes effect only once it is known who acked: when the ack window of a multicast ends, or its known
-responders acked, and with the first ack of a unicast. Do not act on it sooner. A caller that gives up within the ack
-window could not tell that no one is listening from acks that had yet to arrive. The wait is an ack timeout at most,
-after which a request that no one acked ends as it does without a cancellation: a unicast with its ack timeout, and a
-multicast with no responses. A time budget runs out only after the ack window, unless `pub.Timeout` sets one that is
-shorter. If the window is still open then, a last error without a responder stands for those that did not get to ack.
-The window of a multicast can close early, once its known responders acked, and then there is no such error. A
-cancellation that waits for the acks stays a cancellation when the time budget runs out while they are read. When both
-deadlines have passed by the time the timer is read, the one that came first decides how the request ends: a
+responders acked, and with the first ack of a unicast, unless a `Nop` follows it. Do not act on it sooner. A caller that
+gives up within the ack window could not tell that no one is listening from acks that had yet to arrive. The wait is an
+ack timeout at most, after which a request that no one acked ends as it does without a cancellation: a unicast with its
+ack timeout, and a multicast with no responses. A time budget runs out only after the ack window, unless `pub.Timeout`
+sets one that is shorter. If the window is still open then, a last error without a responder stands for those that did
+not get to ack. The window of a multicast can close early, once its known responders acked, and then there is no such
+error. A cancellation that waits for the acks stays a cancellation when the time budget runs out while they are read.
+When both deadlines have passed by the time the timer is read, the one that came first decides how the request ends: a
 cancellation if the ack window closed first, and a timeout if the budget ran out first. The collector reads the
 cancellation from the context where it decides, rather than keep it in a flag, so that one that has not reached the
-collector's loop yet counts too. The context does not tell when it was cancelled, so a cancellation that came after
-the budget ran out, but before a collector that was late reading its timer decided, counts as having come first. Do not
+collector's loop yet counts too. The context does not tell when it was cancelled, so a cancellation that came after the
+budget ran out, but before a collector that was late reading its timer decided, counts as having come first. Do not
 record the time of the cancellation to tell the two apart: the loop records only what it has read, which a late
 collector has not, and a cancellation at about the moment the budget runs out may end the request either way.
 
@@ -462,11 +486,12 @@ connector marks the errors it raises that a caller decides on with a fault code 
 the one thing a caller decides: whether the work can have run.
 
 - `undelivered`: no handler took the request, so nothing ran, and it can be sent again at once. It is the `404` of a
-  unicast that no responder acked (`makeRequest`), and the `503` of a request that the responder's connector failed
-  before its handler ran: one that reaches its handler after the shutdown's drain, one that a shutdown cancels while
-  it waits for an actor's key, and one whose body cannot arrive in full, because its subscription went off the bus
-  (`rejectPartialRequests`), its fragments stopped arriving, or a fragment found no transfer to join. The `404` is
-  inferred from silence, so an ack that is late or lost over NATS can hide a responder that did take the request.
+  unicast that no responder acked, or whose responders all sent a `Nop` (`makeRequest`), and the `503` of a request
+  that the responder's connector failed before its handler ran: one that reaches its handler after the shutdown's
+  drain, one that a shutdown cancels while it waits for an actor's key, and one whose body cannot arrive in full,
+  because its subscription went off the bus (`rejectPartialRequests`), its fragments stopped arriving, or a fragment
+  found no transfer to join. The `404` is inferred from silence, so an ack that is late or lost over NATS can hide a
+  responder that did take the request.
 - `severed`: the work was cut off and may run again: a responder that went silent while it worked on a request (see
   "Heartbeats tell a caller that its responder went away"), a handler that a shutdown cancelled, and a reply whose
   fragments stopped arriving, or found no transfer to join. It is a `503`.
@@ -653,7 +678,7 @@ next multicast returns without it and then relearns. That happens as often as th
 timeout, the same rate at which a cold multicast misses it, and a responder that churns often calls for a longer ack
 timeout.
 
-Acks, responses and errors all count, because a response can arrive before its ack. A message with any other op
+Acks, responses, errors and `Nop`s all count, because a reply can arrive before its ack. A message with any other op
 code does not.
 
 The multicast's marker outlives its registration in `cachedMulticasts`, keyed by message ID. Its max age is the
@@ -698,9 +723,10 @@ request.
 
 Only a request that no handler took triggers the fallback, which `Publish` recognizes by its `undelivered` fault code,
 as the foreman does: one that no responder in the slot acked, or that the one that did refused before its handler ran,
-such as while shutting down. A `404` returned by a handler is the handler's answer, and retrying it would run the
-handler a second time, repeating whatever it did. An `undelivered` `404` that the handler ran into on a downstream call of its
-own, and returned, arrives as a `502` without the code, and is returned as it is
+such as while shutting down. A replica that sent a `Nop` did take the request, though its error has the code too: it
+comes with the `Nop`, which `Publish` checks for. A `404` returned by a handler is the handler's answer, and retrying it
+would run the handler a second time, repeating whatever it did. An `undelivered` `404` that the handler ran into on a
+downstream call of its own, and returned, arrives as a `502` without the code, and is returned as it is
 (`TestConnector_LocalityNoRetryOnHandlerAckTimeout`).
 
 A request whose host already carries a slot skips locality optimization: an instance ID (`https://id-<id>.host/...`)
@@ -904,7 +930,9 @@ a local copy, which both keeps the fragmentor alive for the send and leaves the 
 An ack arriving after the release is presumed absent by the same contract that governs ack-or-fail-fast, and is
 logged rather than served; its transfer fails at the receiver's defrag timeout. The collector ignores that responder's
 later replies too, such as the error of the expired transfer. Recorded, its ack would have the request wait for a reply
-that cannot come but as that error, and report it, or wait out the whole time budget when the error is lost.
+that cannot come but as that error, and report it, or wait out the whole time budget when the error is lost. The ack can
+be the last message in the inbox, so the collector checks whether the request is complete after it too
+(`TestConnector_LateAckAfterLastReply`).
 
 Because the release mutates `req.Body`, the locality-aware retry in `Publish` (which re-issues the same
 `pub.Request` at the original URL) stashes the body beforehand and restores it before retrying. That case genuinely

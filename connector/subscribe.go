@@ -1116,7 +1116,8 @@ func (c *Connector) handleRequest(
 	frame.Of(httpResponse).SetQueue(queue)
 	if handlerErr != nil {
 		frame.Of(httpResponse).SetOpCode(frame.OpCodeError)
-	} else {
+	} else if frame.Of(httpResponse).OpCode() != frame.OpCodeNop {
+		// A handler with nothing to answer sets Nop itself
 		frame.Of(httpResponse).SetOpCode(frame.OpCodeResponse)
 	}
 	frame.Of(httpResponse).SetLocality(c.locality)

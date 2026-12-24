@@ -56,13 +56,14 @@ func (c *Connector) POST(ctx context.Context, url string, body any) (*http.Respo
 }
 
 // Request makes an HTTP request then awaits and returns a single response synchronously.
-// If no microservice acknowledges the request, it returns a 404 error with the fault code undelivered. If one does but
-// its response does not arrive, it returns a 504 when the time budget runs out, or a 503 marked severed when the
-// responder goes silent.
+// If no microservice acknowledges the request, or none of those that do has an answer to it, it returns a 404 error with
+// the fault code undelivered. If one does but its response does not arrive, it returns a 504 when the time budget runs
+// out, or a 503 marked severed when the responder goes silent.
 // If ctx is cancelled, Request returns an error that wraps [context.Canceled]: at once if it was cancelled before the
 // call, which then sends nothing, and otherwise once a responder acknowledged the request, or the 404 error if
-// none did. The responder is not told, and may still complete the request. If one acknowledged the request before it
-// was cancelled or timed out, the error comes with an http.Response whose frame identifies it.
+// none did, or if all those that did replied that they have no answer. The responder is not told, and may still complete
+// the request. If one that acknowledged the request did not reply before it was cancelled or timed out, or none had an
+// answer, the error comes with an http.Response whose frame identifies the responder.
 func (c *Connector) Request(ctx context.Context, options ...pub.Option) (*http.Response, error) {
 	options = append(options, pub.Unicast())
 	for qi := range c.Publish(ctx, options...) {
@@ -199,8 +200,8 @@ func (c *Connector) Publish(ctx context.Context, options ...pub.Option) iter.Seq
 			return rr
 		}
 		res, err := firstResponse(queue).Get()
-		if lastKnownLocality != "" && errors.FaultCode(err) == "undelivered" {
-			// No responder at the localized URL so retry at the original URL
+		if lastKnownLocality != "" && errors.FaultCode(err) == "undelivered" && frame.Of(res).OpCode() != frame.OpCodeNop {
+			// No responder at the localized URL so retry at the original URL. One that sent a nop did respond
 			c.localResponder.Delete(localityCacheKey)
 			lastKnownLocality = ""
 			req.URL = origURL
@@ -506,12 +507,18 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		defer wake.Stop()
 		var fragmentsSent map[string]bool // Only a request in fragments sends any
 		var absent map[string]bool        // Responders whose ack came after the body was released
-		// completed tells if a multicast has all its responses, unless a message already delivered is from a responder
-		// outside the known responders. It is checked after every message, a heartbeat included, which can be the last
-		// in the inbox
-		completed := func() bool {
-			if !req.Multicast || !doneWaitingForAcks || countResponses == 0 || countResponses != len(seenIDs) || box.Len() != 0 {
-				return false
+		var lastNop *http.Response        // The last reply that was a nop
+		// endReplied ends a request whose responders all replied
+		endReplied := func() {
+			if !req.Multicast {
+				// A unicast returns with its first answer, so none of the replies was one
+				soloResponse = pub.NewErrorResponse(lastNop, errors.New(
+					"no answer: %s", req.Canonical(),
+					http.StatusNotFound,
+					"[undelivered]",
+					c.Span(ctx).TraceID(),
+				))
+				return
 			}
 			// Known responders optimization
 			if c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
@@ -521,6 +528,15 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					"responders", enumResponders(seenQueues),
 				)
 			}
+		}
+		// completed tells if the request has all its replies, and ends it, unless a message already delivered is from a
+		// responder outside the known responders. It is checked after every message, a heartbeat included, which can be
+		// the last in the inbox
+		completed := func() bool {
+			if !doneWaitingForAcks || countResponses == 0 || countResponses != len(seenIDs) || box.Len() != 0 {
+				return false
+			}
+			endReplied()
 			return true
 		}
 		handleMessage := func(response *http.Response) (done bool) {
@@ -529,7 +545,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			// A responder that acks after the body was released never gets the rest of it, so it is presumed absent, and
 			// so are its later replies, such as the error of its transfer when it expires
 			if absent[fromID] {
-				return false
+				return completed()
 			}
 			if opCode == frame.OpCodeAck && seenIDs[fromID] != "" {
 				// A later ack of a responder that acked already, a heartbeat or the ack of a fragment, says it is still there
@@ -553,7 +569,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 					"fromID", fromID,
 					"subject", subject,
 				)
-				return false
+				return completed()
 			}
 			queue := responderQueue(response)
 			// A responder replies once, but a transfer that expired yields an error for each fragment that arrives after it
@@ -678,14 +694,21 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				}
 			}
 
-			// Response or error (i.e. not an ack)
-			if (opCode == frame.OpCodeResponse || opCode == frame.OpCodeError) && !duplicate {
-				if !req.Multicast {
+			// Response, error or nop (i.e. not an ack)
+			if (opCode == frame.OpCodeResponse || opCode == frame.OpCodeError || opCode == frame.OpCodeNop) && !duplicate {
+				if !req.Multicast && opCode != frame.OpCodeNop {
 					// Return the first result found immediately
 					return true
 				}
 				seenIDs[fromID] = opCode
 				countResponses++
+				if opCode == frame.OpCodeNop {
+					lastNop = response
+				}
+				if !req.Multicast && ackWindowOpen && countResponses == len(seenIDs) {
+					// No one that acked has an answer, but another responder may still ack
+					doneWaitingForAcks = false
+				}
 			}
 
 			return completed()
@@ -863,14 +886,7 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 			}
 			if countResponses == len(seenIDs) {
 				// All responses have been received
-				// Known responders optimization
-				if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
-					c.LogDebug(ctx, "Caching responders",
-						"msg", msgID,
-						"subject", subject,
-						"responders", enumResponders(seenQueues),
-					)
-				}
+				endReplied()
 				return true
 			}
 			return false
@@ -879,7 +895,8 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 		callerDone := ctx.Done()
 		c.seams.Checkpoint(c.Lifetime(), checkpointAwaitingResponses)
 		for {
-			// A cancellation takes effect once it is known who acked: for a unicast, with the first ack
+			// A cancellation takes effect once it is known who acked: for a unicast, with the first ack that is not
+			// followed by a nop
 			if box.Len() == 0 && doneWaitingForAcks && ctx.Err() == context.Canceled {
 				endCancelled()
 				return
@@ -1062,7 +1079,7 @@ func (c *Connector) handleLateResponse(msgID string, response *http.Response) {
 	}
 	switch frm.OpCode() {
 	case frame.OpCodeAck:
-	case frame.OpCodeResponse, frame.OpCodeError:
+	case frame.OpCodeResponse, frame.OpCodeError, frame.OpCodeNop:
 		subject, ok := c.postRequestData.Load("timeout:"+msgID, lru.NoBump())
 		if ok {
 			c.LogInfo(c.Lifetime(), "Response received after timeout",

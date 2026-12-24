@@ -2327,6 +2327,12 @@ func TestConnector_LateResponderRules(t *testing.T) {
 	assert.False(con.knownResponders.Exists(subject))
 	assert.NotEqual(gen, con.knownRespondersGeneration(hostKey))
 
+	// So does an unexpected responder's nop
+	gen = expect("nop")
+	late("nop", frame.OpCodeNop, "beta")
+	assert.False(con.knownResponders.Exists(subject))
+	assert.NotEqual(gen, con.knownRespondersGeneration(hostKey))
+
 	// Once they are evicted, there is nothing to fence
 	gen = expect("evicted")
 	con.knownResponders.Delete(subject)
@@ -4569,4 +4575,451 @@ func TestConnector_EveryHostEvictsKnownResponders(t *testing.T) {
 	caller.ackTimeout = ackTimeout
 	got = answers(t, caller.Publish(ctx, pub.GET("https://"+wrapperHost+":435/cached")))
 	assert.Equal([]string{proxy.ID() + " " + wrapperHost + ":435", "wrapper"}, got)
+}
+
+// nopReplicas starts two replicas of a microservice and a caller. A replica replies to a request to /cast as the query
+// argument named after its ID tells: nop, error, nop-error, or else its ID. It holds its reply until hold is closed if
+// its ID is the value of the argument hold.
+func nopReplicas(t *testing.T, hostname string) (alpha *Connector, beta *Connector, caller *Connector, hold *atomic.Pointer[chan struct{}]) {
+	hold = &atomic.Pointer[chan struct{}]{}
+	replica := func() *Connector {
+		con := New(hostname)
+		err := con.Subscribe("Cast", func(w http.ResponseWriter, r *http.Request) error {
+			q := r.URL.Query()
+			if q.Get("hold") == con.ID() {
+				<-*hold.Load()
+			}
+			reply := q.Get(con.ID())
+			if reply == "nop" || reply == "nop-error" {
+				frame.Of(w).SetOpCode(frame.OpCodeNop)
+			}
+			if reply == "error" || reply == "nop-error" {
+				return errors.New("failed", http.StatusConflict)
+			}
+			if reply != "nop" {
+				w.Write([]byte(con.ID()))
+			}
+			return nil
+		}, sub.At("GET", "cast"), sub.Web(), sub.NoQueue())
+		testarossa.For(t).NoError(err)
+		return con
+	}
+	alpha, beta, caller = replica(), replica(), New("caller."+hostname)
+	for _, con := range []*Connector{alpha, beta, caller} {
+		err := con.Startup(t.Context())
+		if !testarossa.For(t).NoError(err) {
+			t.FailNow()
+		}
+		t.Cleanup(func() {
+			con.Shutdown(context.Background())
+		})
+	}
+	return alpha, beta, caller, hold
+}
+
+func TestConnector_Nop(t *testing.T) {
+	t.Parallel()
+	const hostname = "nop.connector"
+	alpha, beta, caller, _ := nopReplicas(t, hostname)
+	const url = "https://" + hostname + "/cast"
+
+	for _, test := range []struct {
+		name  string
+		alpha string
+		beta  string
+		want  []string // The results of a multicast, any of which a unicast can return
+	}{
+		{
+			name:  "one_answers",
+			alpha: "nop",
+			want:  []string{beta.ID()},
+		},
+		{
+			name: "the_other_answers",
+			beta: "nop",
+			want: []string{alpha.ID()},
+		},
+		{
+			name:  "none_answers",
+			alpha: "nop",
+			beta:  "nop",
+		},
+		{
+			name:  "one_fails",
+			alpha: "nop",
+			beta:  "error",
+			want:  []string{"failed"},
+		},
+		{
+			name:  "error_of_a_nop",
+			alpha: "nop-error",
+			beta:  "nop",
+			want:  []string{"failed"},
+		},
+		{
+			name: "both_answer",
+			want: []string{alpha.ID(), beta.ID()},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			assert := testarossa.For(t)
+			options := []pub.Option{
+				pub.GET(url),
+				pub.QueryArg(alpha.ID(), test.alpha),
+				pub.QueryArg(beta.ID(), test.beta),
+			}
+			result := func(res *http.Response, err error) string {
+				if err != nil {
+					return err.Error()
+				}
+				assert.Equal(frame.OpCodeResponse, frame.Of(res).OpCode())
+				body, _ := io.ReadAll(res.Body)
+				return string(body)
+			}
+
+			var got []string
+			for r := range caller.Publish(t.Context(), options...) {
+				got = append(got, result(r.Get()))
+			}
+			slices.Sort(got)
+			slices.Sort(test.want)
+			assert.Equal(test.want, got)
+
+			res, err := caller.Request(t.Context(), options...)
+			if len(test.want) > 0 {
+				assert.Contains(test.want, result(res, err))
+			} else if assert.Error(err) {
+				assert.Equal("undelivered", errors.FaultCode(err))
+				assert.Equal(http.StatusNotFound, errors.StatusCode(err))
+				assert.Contains(err.Error(), "no answer: "+url)
+				assert.Equal(frame.OpCodeNop, frame.Of(res).OpCode())
+				assert.Contains([]string{alpha.ID(), beta.ID()}, frame.Of(res).FromID())
+			}
+		})
+	}
+}
+
+// TestConnector_NopUnicastWaits checks that a unicast that got a nop waits for the other responders, and no longer.
+func TestConnector_NopUnicastWaits(t *testing.T) {
+	t.Parallel()
+	const hostname = "nop.unicast.waits.connector"
+	alpha, beta, caller, hold := nopReplicas(t, hostname)
+	const url = "https://" + hostname + "/cast"
+	ackTimeout := caller.ackTimeout
+
+	type result struct {
+		res *http.Response
+		err error
+	}
+	// request has alpha reply with a nop at once, and beta hold its own reply until the returned release is called
+	request := func(ctx context.Context, betaReply string) (done chan result, release func()) {
+		held := make(chan struct{})
+		hold.Store(&held)
+		sent := alpha.seams.Visits(checkpointBeforeResponseSend)
+		done = make(chan result, 1)
+		go func() {
+			res, err := caller.Request(ctx,
+				pub.GET(url),
+				pub.QueryArg(alpha.ID(), "nop"),
+				pub.QueryArg(beta.ID(), betaReply),
+				pub.QueryArg("hold", beta.ID()),
+				pub.Timeout(8*time.Second),
+			)
+			done <- result{
+				res: res,
+				err: err,
+			}
+		}()
+		testarossa.For(t).True(awaitVisits(alpha, checkpointBeforeResponseSend, sent+1))
+		time.Sleep(50 * time.Millisecond) // The caller reads the nop
+		return done, sync.OnceFunc(func() { close(held) })
+	}
+
+	t.Run("within_the_ack_window", func(t *testing.T) {
+		assert := testarossa.For(t)
+		caller.ackTimeout = 4 * time.Second
+		t0 := time.Now()
+		done, release := request(t.Context(), "")
+		defer release()
+		assert.Len(done, 0)
+		release()
+		r := <-done
+		if assert.NoError(r.err) {
+			assert.Equal(beta.ID(), frame.Of(r.res).FromID())
+		}
+		assert.True(time.Since(t0) < 2*time.Second, "the unicast took %v", time.Since(t0))
+	})
+
+	t.Run("past_the_ack_window", func(t *testing.T) {
+		assert := testarossa.For(t)
+		caller.ackTimeout = ackTimeout
+		for _, reply := range []string{"", "nop"} {
+			closed := caller.seams.Visits(checkpointAckTimerFired)
+			done, release := request(t.Context(), reply)
+			defer release()
+			assert.True(awaitVisits(caller, checkpointAckTimerFired, closed+1))
+			assert.Len(done, 0)
+			release()
+			r := <-done
+			if reply == "nop" {
+				assert.Equal("undelivered", errors.FaultCode(r.err))
+			} else if assert.NoError(r.err) {
+				assert.Equal(beta.ID(), frame.Of(r.res).FromID())
+			}
+		}
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		assert := testarossa.For(t)
+		caller.ackTimeout = 4 * time.Second
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done, release := request(ctx, "")
+		defer release()
+		cancel()
+		r := <-done
+		assert.True(errors.Is(r.err, context.Canceled))
+		assert.Equal(beta.ID(), frame.Of(r.res).FromID()) // Not the one that has nothing to answer
+	})
+}
+
+// TestConnector_NopBeforeAnotherAck checks that a unicast whose only responder so far sent a nop waits out the ack
+// window for others, also if it is cancelled.
+func TestConnector_NopBeforeAnotherAck(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	server := New("nop.before.another.ack.server")
+	server.Subscribe("Nop", func(w http.ResponseWriter, r *http.Request) error {
+		frame.Of(w).SetOpCode(frame.OpCodeNop)
+		return nil
+	}, sub.At("GET", "nop"), sub.Web())
+	client := New("nop.before.another.ack.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+	client.ackTimeout = time.Second
+
+	request := func(ctx context.Context) (done chan error, res **http.Response) {
+		sent := server.seams.Visits(checkpointBeforeResponseSend)
+		done = make(chan error, 1)
+		res = new(*http.Response)
+		go func() {
+			var err error
+			*res, err = client.Request(ctx, pub.GET("https://nop.before.another.ack.server/nop"))
+			done <- err
+		}()
+		assert.True(awaitVisits(server, checkpointBeforeResponseSend, sent+1))
+		time.Sleep(50 * time.Millisecond) // The client reads the nop
+		return done, res
+	}
+
+	// Another responder acks and answers after the nop was read
+	done, res := request(ctx)
+	assert.Len(done, 0)
+	for _, box := range client.reqs.Snapshot() {
+		for _, opCode := range []string{frame.OpCodeAck, frame.OpCodeResponse} {
+			msg := &http.Response{
+				StatusCode: http.StatusAccepted,
+				Header:     http.Header{},
+				Body:       http.NoBody,
+			}
+			frame.Of(msg).SetOpCode(opCode)
+			frame.Of(msg).SetFromID("id-another")
+			box.Push(msg)
+		}
+	}
+	if assert.NoError(<-done) {
+		assert.Equal("id-another", frame.Of(*res).FromID())
+	}
+
+	// A cancellation waits for the ack window too, which tells that no other responder takes the request
+	t0 := time.Now()
+	cancelCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done, _ = request(cancelCtx)
+	cancel()
+	assert.Equal("undelivered", errors.FaultCode(<-done))
+	assert.True(time.Since(t0) >= client.ackTimeout, "the unicast took %v", time.Since(t0))
+}
+
+// TestConnector_NopKnownResponders checks that a responder that sends a nop is among the known responders, and that a
+// multicast completes early with it.
+func TestConnector_NopKnownResponders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	const hostname = "nop.known.responders.connector"
+	alpha, beta, caller, _ := nopReplicas(t, hostname)
+	caller.ackTimeout = 2 * time.Second
+
+	multicast := func(alphaReply string, betaReply string) (count int, took time.Duration) {
+		t0 := time.Now()
+		for r := range caller.Publish(t.Context(),
+			pub.GET("https://"+hostname+"/cast"),
+			pub.QueryArg(alpha.ID(), alphaReply),
+			pub.QueryArg(beta.ID(), betaReply),
+		) {
+			_, err := r.Get()
+			assert.NoError(err)
+			count++
+		}
+		return count, time.Since(t0)
+	}
+
+	count, took := multicast("nop", "")
+	assert.Equal(1, count)
+	assert.True(took >= caller.ackTimeout, "the multicast took %v", took)
+	subject := SubjectOfRequest(caller.plane, "443", caller.hostname, hostname, "", "GET", "/cast")
+	responders, _ := caller.knownResponders.Load(subject)
+	assert.Len(responders, 2)
+
+	for _, replies := range [][2]string{{"nop", ""}, {"", "nop"}, {"nop", "nop"}, {"", ""}} {
+		count, took = multicast(replies[0], replies[1])
+		want := 0
+		for _, reply := range replies {
+			if reply == "" {
+				want++
+			}
+		}
+		assert.Equal(want, count)
+		assert.True(took < caller.ackTimeout/2, "the multicast took %v", took)
+	}
+}
+
+// TestConnector_NopLocalityNoRetry checks that the nop of a replica in the caller's locality is final: the request is not
+// sent again to the others.
+func TestConnector_NopLocalityNoRetry(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	ctx := t.Context()
+
+	const hostname = "nop.locality.no.retry.connector"
+	near, far := New(hostname), New(hostname)
+	near.SetLocality("az1.dc2.west.us")
+	far.SetLocality("az1.dc1.north.eu")
+	var nearCalls, farCalls atomic.Int32
+	near.Subscribe("Find", func(w http.ResponseWriter, r *http.Request) error {
+		nearCalls.Add(1)
+		frame.Of(w).SetOpCode(frame.OpCodeNop)
+		return nil
+	}, sub.At("GET", "find"), sub.Web(), sub.NoQueue())
+	far.Subscribe("Find", func(w http.ResponseWriter, r *http.Request) error {
+		farCalls.Add(1)
+		return nil
+	}, sub.At("GET", "find"), sub.Web(), sub.NoQueue())
+	caller := New("caller." + hostname)
+	caller.SetLocality("az1.dc2.west.us")
+	for _, con := range []*Connector{near, far, caller} {
+		err := con.Startup(ctx)
+		if !assert.NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+
+	const url = "https://" + hostname + "/find"
+	caller.localResponder.Store(url, "us-west-dc2-az1")
+	res, err := caller.GET(ctx, url)
+	assert.Equal("undelivered", errors.FaultCode(err))
+	assert.Equal(near.ID(), frame.Of(res).FromID())
+	assert.Equal(int32(1), nearCalls.Load())
+	assert.Equal(int32(0), farCalls.Load())
+	locality, _ := caller.localResponder.Load(url)
+	assert.Equal("us-west-dc2-az1", locality) // The caller keeps the locality that it learned
+
+	// A locality where no one takes the request is still given up
+	near.Shutdown(ctx)
+	_, err = caller.GET(ctx, url)
+	assert.NoError(err)
+	assert.Equal(int32(1), farCalls.Load())
+	assert.False(caller.localResponder.Exists(url))
+}
+
+// TestConnector_LateAckAfterLastReply checks that a request in fragments ends with its last reply also if an ack that
+// came too late is read after it.
+func TestConnector_LateAckAfterLastReply(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	release := make(chan struct{}, 1)
+	server := New("late.ack.after.last.reply.server")
+	server.Subscribe("Big", func(w http.ResponseWriter, r *http.Request) error {
+		<-release
+		if r.URL.Query().Get("nop") != "" {
+			frame.Of(w).SetOpCode(frame.OpCodeNop)
+		}
+		return nil
+	}, sub.At("POST", "big"), sub.Web())
+	client := New("late.ack.after.last.reply.client")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(ctx)
+		if !testarossa.For(t).NoError(err) {
+			return
+		}
+		defer con.Shutdown(ctx)
+	}
+	client.maxFragmentSize = 1024
+
+	// request sends a request, and has it read a late ack right after the reply
+	request := func(t *testing.T, options ...pub.Option) (errs []error) {
+		assert := testarossa.For(t)
+		client.seams.Break(checkpointAckTimerFired)
+		defer client.seams.Resume(checkpointAckTimerFired)
+		done := make(chan []error, 1)
+		go func() {
+			var errs []error
+			for r := range client.Publish(ctx, append(options,
+				pub.Body(strings.Repeat("x", 1500)),
+				pub.Timeout(4*time.Second),
+			)...) {
+				_, err := r.Get()
+				errs = append(errs, err)
+			}
+			done <- errs
+		}()
+		assert.True(client.seams.WaitTimeout(ctx, checkpointAckTimerFired, 8*time.Second))
+		release <- struct{}{}
+		pushed := false
+		for deadline := time.Now().Add(2 * time.Second); !pushed && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			for _, box := range client.reqs.Snapshot() {
+				box.mux.Lock()
+				n := len(box.queue)
+				replied := n > 0 && frame.Of(box.queue[n-1]).OpCode() != frame.OpCodeAck
+				box.mux.Unlock()
+				if replied {
+					ack := &http.Response{
+						StatusCode: http.StatusContinue,
+						Header:     http.Header{},
+					}
+					frame.Of(ack).SetOpCode(frame.OpCodeAck)
+					frame.Of(ack).SetFromID("id-late")
+					pushed = box.Push(ack)
+				}
+			}
+		}
+		assert.True(pushed)
+		client.seams.Resume(checkpointAckTimerFired)
+		return <-done
+	}
+
+	const url = "https://late.ack.after.last.reply.server/big"
+	t.Run("multicast", func(t *testing.T) {
+		assert := testarossa.For(t)
+		errs := request(t, pub.POST(url))
+		if assert.Len(errs, 1) {
+			assert.NoError(errs[0])
+		}
+	})
+	t.Run("unicast", func(t *testing.T) {
+		assert := testarossa.For(t)
+		errs := request(t, pub.POST(url), pub.QueryArg("nop", "1"), pub.Unicast())
+		if assert.Len(errs, 1) {
+			assert.Equal("undelivered", errors.FaultCode(errs[0]))
+		}
+	})
 }
