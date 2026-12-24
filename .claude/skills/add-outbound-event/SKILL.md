@@ -12,6 +12,8 @@ metadata:
 
 **CRITICAL**: Keep the `// MARKER: OnMyEvent` comment on the `define.OutboundEvent` var and on its In/Out structs.
 
+**IMPORTANT**: For an event that browsers or other remote clients are to receive over a WebSocket, on port `:435`, use the `add-websocket-function` skill instead.
+
 **IMPORTANT**: Outbound events are not exposed via OpenAPI. The connector's built-in `:888/openapi.json` handler filters them out automatically.
 
 ## Workflow

@@ -1,0 +1,176 @@
+# Remote Clients Over WebSockets
+
+A browser, a worker or any other client outside the application can keep a WebSocket open to the HTTP ingress, over which
+microservices call it. The client then serves requests, much as a microservice does. It makes its own calls to the
+application over ordinary HTTP, and not over the WebSocket.
+
+- **The wrapper** is the microservice that stands for one kind of client, such as `chatroom.example` for the pages of a chat.
+  It has the endpoint that accepts the connections, and it defines what the clients serve.
+- **Labels** tell the connections apart, such as by room or by user. A call names the labels of the clients that it is for,
+  and never a connection.
+
+## Turning It On
+
+Set `WebSocketsEnabled: true` for `http.ingress.core` in `config.yaml`. A page of the ingress's own origin may connect. List
+any other origin in `AllowedCredentialedOrigins`.
+
+## Accepting a Connection
+
+The client dials a function of the wrapper. Add it with the `add-function` skill, on port `:443`, with the method `GET`:
+
+```go
+// ConnectIn are the input arguments of Connect.
+type ConnectIn struct { // MARKER: Connect
+	Nonce string `json:"nonce,omitzero"`
+	Room  string `json:"room,omitzero"`
+}
+
+// ConnectOut are the output arguments of Connect.
+type ConnectOut struct { // MARKER: Connect
+	NonceEcho string                      `json:"nonceEcho,omitzero"`
+	Labels    httpingressapi.SocketLabels `json:"labels,omitzero"`
+}
+```
+
+```go
+func (svc *Service) Connect(ctx context.Context, nonce string, room string) (nonceEcho string, labels httpingressapi.SocketLabels, err error) { // MARKER: Connect
+	// Return an error to refuse the connection
+	return nonce, httpingressapi.SocketLabels{"chat.room": room}, nil
+}
+```
+
+- Returning the `nonce` in `nonceEcho` is what accepts the connection. The ingress makes it up, and the client never sees it.
+- Set `requiredClaims`, or check the actor, to say who may connect, and check that the user may have each label that you
+  assign. A user who is labeled with a room gets what is sent to the room. The claims are checked at the upgrade only. A
+  connection lasts for up to `WebSocketMaxLifetime`, an hour by default, after which the client connects again.
+- A browser cannot set headers on a WebSocket, so its page authenticates with the `Authorization` cookie.
+- A label matches the clients of every wrapper, so start its name with what it belongs to, such as `chat.room`.
+- The ingress sets two labels itself, and refuses them from `Connect`: `sub`, the subject of the actor, and `clientKey`, the
+  random key that the client passes when it connects.
+
+## What the Clients Serve
+
+Define each function that the clients serve with the `add-websocket-function` skill. It is an outbound event of the wrapper on
+port `:435`, with no handler in the application.
+
+Keep the application's own functions and web handlers off port `:435`. The ingress receives every request to that port, and
+answers those that are not for its clients with an error, which can reach the caller first.
+
+## Calling the Clients
+
+Fire the event with its generated multicast trigger, and select the clients with `httpingressapi.Select`:
+
+```go
+for r := range chatroomapi.NewMulticastTrigger(svc).
+	WithOptions(httpingressapi.Select("chat.room", room), pub.Timeout(2*time.Second)).
+	Message(ctx, text) {
+	seen, err := r.Get()
+	if err != nil {
+		svc.LogWarn(ctx, "Sending message", "client", frame.Of(r.HTTPResponse).OnBehalfOf(), "error", err)
+		continue
+	}
+	// ...
+}
+```
+
+- Each client that matches replies for itself. No reply means that no client matches.
+- `Select` takes the names and values of labels in pairs, all of which a client has to match. A value can be a slice, of which
+  the client has any.
+- Set a short `pub.Timeout`, since a page may be frozen or on a slow network. A client that does not reply in time is a `504`.
+- To send without waiting for the replies, call the trigger in `svc.Go`.
+- Do not return the error of a client as your own, since one client would then decide what the caller of another gets. Log it,
+  or count it.
+- Do not trust what a client replies any more than the input of an external request.
+- Expose the call as a function of the wrapper, such as `Send(room, text)`, with the `requiredClaims` of whoever may send. Any
+  other microservice can also fire the event itself, with the trigger of the wrapper's `*api` package.
+
+To reach the one page that made a request, have it pass its `clientKey` with the request, and select by the key and by the
+user, so that a page that passes the key of another user reaches no one:
+
+```go
+httpingressapi.Select("clientKey", clientKey, "sub", actor.Subject)
+```
+
+### Calling One of Many
+
+An event goes to every client that matches. To give a job to one worker of many, find them, pick one, and call its host:
+
+```go
+var sockets []httpingressapi.Socket
+for r := range httpingressapi.NewMulticastClient(svc).FindSockets(ctx, httpingressapi.SocketSelector{"worker.kind": "gpu"}) {
+	found, err := r.Get()
+	if err != nil {
+		return errors.Trace(err)
+	}
+	sockets = append(sockets, found...)
+}
+rand.Shuffle(len(sockets), func(i, j int) { sockets[i], sockets[j] = sockets[j], sockets[i] })
+for _, socket := range sockets {
+	for r := range workerapi.NewMulticastTrigger(svc).ForHost(socket.Host).Render(ctx, job) {
+		result, err := r.Get()
+		if errors.FaultCode(err) == "socket_gone" {
+			continue // The worker left before it got the job, so try another
+		}
+		// ...
+	}
+}
+```
+
+### What Can Go Wrong
+
+| Error | Meaning |
+| --- | --- |
+| An error with no fault code | The client replied with it, whatever the status, or it is a `504` because the client did not reply in time |
+| `severed`, a `410` | The connection closed after the client got the request. It may have done the work, so repeat only what is safe to |
+| `socket_gone`, a `410` | Only when calling the host of a connection: the client did not get the request. An event leaves such a client out |
+| `undelivered`, a `404` | Only when calling the host of a connection: its replica of the ingress is gone, which means the same as `socket_gone` |
+| A `400` | The event was fired without `httpingressapi.Select` |
+
+A client that is offline misses what is sent meanwhile, and nothing tells the sender. Keep what must not be lost, such as the
+messages of a room, in a database, and have the client load what it missed when it connects.
+
+A task that returns `severed` is run again by the foreman. `socket_gone` fails its step, so a task that needs a worker, and
+finds none, arms `flow.Retry`.
+
+## Changing Labels, and Closing Connections
+
+`AddSocketLabels`, `RemoveSocketLabels` and `CloseSockets` of `httpingressapi` act on every connection that a
+`SocketSelector` matches, such as when a user leaves a room or loses access. Call them with
+`httpingressapi.NewMulticastClient(svc)`, and range over the responses, so that every replica of the ingress acts.
+
+## Long Calls and Deployments
+
+When the ingress shuts down, its clients connect to another replica, and the calls to them have a limited time to complete.
+For calls of up to N seconds, set `MICROBUS_SHUTDOWN_TIME_BUDGET` to at least 4 * (N + 4) seconds, and
+`terminationGracePeriodSeconds` of Kubernetes above that. The default of 28 seconds covers calls of 3 seconds. A call that
+runs longer fails with `severed`.
+
+## Testing
+
+Add a mock of the ingress to the test app of the wrapper. Its `RelayToSocket` gets the event in place of the clients:
+
+```go
+ingress := httpingress.NewMock()
+ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+	selector, err := httpingressapi.SelectorOf(r)
+	assert.NoError(err)
+	assert.Equal([]string{"lobby"}, selector.Values("chat.room"))
+	var in chatroomapi.MessageIn
+	err = httpx.ReadInputPayload(r, chatroomapi.Message.Route, &in)
+	assert.NoError(err)
+	return httpx.WriteOutputPayload(w, chatroomapi.MessageOut{Seen: true})
+})
+```
+
+Always check the selector. The mock answers whatever the labels are, so a test that does not check them passes when the wrong
+clients are selected.
+
+## Writing a Client
+
+Microbus has no client library yet. A client speaks the protocol `microbus.v1`, described in the design notes of the HTTP
+ingress, under "What a WebSocket client implements" and "WebSocket wire protocol". Read them before writing a client:
+
+```bash
+ver=$(go list -m -f '{{.Version}}' github.com/microbus-io/fabric)
+cat "$(go env GOMODCACHE)/github.com/microbus-io/fabric@$ver/coreservices/httpingress/CLAUDE.md"
+```
