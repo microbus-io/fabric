@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -396,11 +397,7 @@ func TestHTTPIngress_WebSocketClientLabels(t *testing.T) {
 	aliceOld, _, _ := dial("clientKey=shared0123456789", "alice")
 	mallory, _, _ := dial("clientKey=shared0123456789", "mallory")
 	aliceNew, _, _ := dial("clientKey=shared0123456789", "alice")
-	ws, err := httpingressapi.AllSockets(f.gateway, httpingressapi.SocketSelector{"clientKey": "shared0123456789"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	responses := ws.Publish(f.ctx, onMessage("hi")...)
+	responses := f.fireOnMessage(httpingressapi.Select("clientKey", "shared0123456789"))
 	for _, conn := range []*websocket.Conn{mallory, aliceNew} {
 		m := f.read(conn)
 		f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("ok"))
@@ -776,18 +773,13 @@ func TestHTTPIngress_WebSocketDrain(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Host != host || listed[0].DrainDeadline.IsZero() {
 		t.Fatalf("list during drain: %+v, %v", listed, err)
 	}
-	ws, err := httpingressapi.AnySocket(f.gateway, httpingressapi.SocketSelector{"audience": "fixture"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	during := make(chan socketCallResult, 1)
-	go func() {
-		res, err := ws.Request(f.ctx, onMessage("hi")...)
-		during <- socketCallResult{res, err}
-	}()
+	during := f.fireOnMessage(httpingressapi.Select("audience", "fixture"))
 	m := f.read(conn)
 	f.write(conn, "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte("taken"))
-	f.requireResult(during, 200, "taken")
+	replies := repliesOf(t, during)
+	if len(replies) != 1 || replies[host] != "taken" {
+		t.Fatalf("event during the drain: %v", replies)
+	}
 	f.write(conn, "HTTP/1.1 200 OK", call.h.Get(frame.HeaderMsgId), nil, []byte("done"))
 	f.requireResult(pending, 200, "done")
 	// The client closes its connection, as it does once it has another
@@ -1295,7 +1287,22 @@ func TestHTTPIngress_WebSocketTwoReplicas(t *testing.T) {
 		f.requireResult(call, 200, strconv.Itoa(i))
 	}
 
-	// An event on the host of another microservice reaches every replica, which refuse it
+	// An event reaches the clients of every replica
+	responses := gateway.Publish(ctx, pub.POST("https://chatroom.example:435/on-message"),
+		httpingressapi.Select("audience", "two-replicas"),
+	)
+	want := map[string]string{}
+	for i := range replicas {
+		m := f.read(conns[i])
+		f.write(conns[i], "HTTP/1.1 200 OK", m.h.Get(frame.HeaderMsgId), nil, []byte(strconv.Itoa(i)))
+		want[hosts[i]] = strconv.Itoa(i)
+	}
+	got := repliesOf(t, responses)
+	if !maps.Equal(want, got) {
+		t.Fatalf("replies across replicas: %v", got)
+	}
+
+	// Every replica refuses one that selects no clients
 	refused := map[string]bool{}
 	for r := range gateway.Publish(ctx, pub.POST("https://chatroom.example:435/on-message")) {
 		res, err := r.Get()

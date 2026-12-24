@@ -212,11 +212,6 @@ func newDeployedSocketFixture(t *testing.T, enabled bool, deployment string, cus
 	return f
 }
 
-// isSocketGone reports whether the error is of a call that did not reach the client.
-func isSocketGone(err error) bool {
-	return errors.StatusCode(err) == http.StatusGone && errors.FaultCode(err) == "socket_gone"
-}
-
 func receiveSocketFixture[T any](t *testing.T, ctx context.Context, ch <-chan T) T {
 	t.Helper()
 	select {

@@ -6,12 +6,8 @@
 	// Initialize the microservice under test
 	svc := NewService()
 
-{{if .Remote}}	// A mock of the HTTP ingress finds a connection, and its relay stands in for the remote client of the connection
+{{if .Remote}}	// A mock of the HTTP ingress stands in for the remote clients that get the event
 	ingress := httpingress.NewMock()
-	ingress.MockFindSockets(func(ctx context.Context, selector httpingressapi.SocketSelector) (connections []httpingressapi.Socket, err error) {
-		// HINT: Verify the labels that the microservice looks for
-		return []httpingressapi.Socket{{"{{"}}ID: "a", Host: "ext-a.http.ingress.core"{{"}}"}}, nil
-	})
 
 {{end}}{{if .Remote}}	// Initialize the tester
 	tester := connector.New("tester.client")
@@ -98,9 +94,11 @@
 {{end}}{{end}}
 
 {{- define "hintRemote"}}			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+				selector, err := httpingressapi.SelectorOf(r)
+				// Verify the labels of the remote clients that the event is for, such as selector.Values("room")
 				var in {{.APIPkg}}.{{.Marker}}In
 				err = httpx.ReadInputPayload(r, {{.APIPkg}}.{{.Marker}}.Route, &in)
-				// Verify what the remote client gets, and reply as it would
+				// Verify what the remote clients get, and reply as one of them would
 				return httpx.WriteOutputPayload(w, {{.APIPkg}}.{{.Marker}}Out{})
 			})
 			// Have the microservice fire {{.Marker}}, such as by calling the function or the inbound event that fires it, and verify

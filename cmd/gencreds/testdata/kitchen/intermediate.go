@@ -72,6 +72,8 @@ func (svc *Service) Init(initializer func(svc *Service) (err error)) *Service {
 type Intermediate struct {
 	*connector.Connector
 	ToDo
+	onMockedStartup  func(ctx context.Context) (err error)
+	onMockedShutdown func(ctx context.Context) (err error)
 }
 
 // NewIntermediate creates a new instance of the intermediate.
@@ -82,8 +84,8 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	}
 	svc.SetVersion(Version)
 	svc.SetDescription(Description)
-	svc.SetOnStartup(svc.OnStartup)
-	svc.SetOnShutdown(svc.OnShutdown)
+	svc.SetOnStartup(svc.doOnStartup)
+	svc.SetOnShutdown(svc.doOnShutdown)
 	svc.SetResFS(resources.FS)
 
 	svc.Connector.Init(func(_ *connector.Connector) (err error) {
@@ -117,7 +119,7 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	weirdapi.NewHook(svc).OnSomething(svc.OnSomething)                                                                                                      // MARKER: OnSomething
 	svc.DescribeCounter(kitchenapi.RequestsTotal.OTelName, `RequestsTotal counts requests handled by the kitchen fixture, labelled by status.`)             // MARKER: RequestsTotal
 	svc.DescribeGauge(kitchenapi.QueueDepth.OTelName, `QueueDepth records the current depth of the kitchen queue.`, mtr.OnObserve(svc.OnObserveQueueDepth)) // MARKER: QueueDepth
-	svc.DescribeHistogram(kitchenapi.LatencySeconds.OTelName, `LatencySeconds records request latency in seconds.`, []float64{0.01, 0.05, 0.1, 0.5, 1, 5})  // MARKER: LatencySeconds
+	svc.DescribeHistogram(kitchenapi.LatencySeconds.OTelName, `LatencySeconds records request latency in seconds.`, kitchenapi.LatencySeconds.Buckets)      // MARKER: LatencySeconds
 	svc.DefineConfig(                                                                                                                                       // MARKER: ApiKey
 		kitchenapi.ApiKey.Name,
 		cfg.Description(`ApiKey is a plain (non-secret) identifier used by the kitchen fixture.`),
@@ -131,6 +133,32 @@ func NewIntermediate(impl ToDo) *Intermediate {
 	)
 
 	return svc
+}
+
+// doOnStartup calls OnStartup, and then the mock's own startup when the microservice is mocked.
+func (svc *Intermediate) doOnStartup(ctx context.Context) (err error) {
+	err = svc.OnStartup(ctx)
+	if err != nil {
+		return err // No trace
+	}
+	if svc.onMockedStartup != nil {
+		err = svc.onMockedStartup(ctx)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return nil
+}
+
+// doOnShutdown calls the mock's own shutdown when the microservice is mocked, and then OnShutdown.
+func (svc *Intermediate) doOnShutdown(ctx context.Context) (err error) {
+	if svc.onMockedShutdown != nil {
+		err = svc.onMockedShutdown(ctx)
+		if err != nil {
+			return errors.Trace(err)
+		}
+	}
+	return svc.OnShutdown(ctx) // No trace
 }
 
 // marshalFunction handles marshaling for functional endpoints.
@@ -189,24 +217,32 @@ func (svc *Intermediate) doAltHostFn(w http.ResponseWriter, r *http.Request) (er
 	return err // No trace
 }
 
-// RequestsTotal counts requests handled by the kitchen fixture, labelled by status.
+/*
+RequestsTotal counts requests handled by the kitchen fixture, labelled by status.
+*/
 func (svc *Intermediate) IncrementRequestsTotal(ctx context.Context, value int, status string) (err error) { // MARKER: RequestsTotal
 	return svc.IncrementCounter(ctx, kitchenapi.RequestsTotal.OTelName, float64(value),
 		"status", status,
 	)
 }
 
-// QueueDepth records the current depth of the kitchen queue.
+/*
+QueueDepth records the current depth of the kitchen queue.
+*/
 func (svc *Intermediate) RecordQueueDepth(ctx context.Context, value int) (err error) { // MARKER: QueueDepth
 	return svc.RecordGauge(ctx, kitchenapi.QueueDepth.OTelName, float64(value))
 }
 
-// LatencySeconds records request latency in seconds.
+/*
+LatencySeconds records request latency in seconds.
+*/
 func (svc *Intermediate) RecordLatencySeconds(ctx context.Context, value float64) (err error) { // MARKER: LatencySeconds
 	return svc.RecordHistogram(ctx, kitchenapi.LatencySeconds.OTelName, value)
 }
 
-// ApiKey is a plain (non-secret) identifier used by the kitchen fixture.
+/*
+ApiKey is a plain (non-secret) identifier used by the kitchen fixture.
+*/
 func (svc *Intermediate) ApiKey() (value string) { // MARKER: ApiKey
 	return svc.Config(kitchenapi.ApiKey.Name)
 }
@@ -216,7 +252,9 @@ func (svc *Intermediate) SetApiKey(value string) (err error) { // MARKER: ApiKey
 	return svc.SetConfig(kitchenapi.ApiKey.Name, value)
 }
 
-// Threshold caps the kitchen fixture's in-flight requests.
+/*
+Threshold caps the kitchen fixture's in-flight requests.
+*/
 func (svc *Intermediate) Threshold() (value string) { // MARKER: Threshold
 	return svc.Config(kitchenapi.Threshold.Name)
 }

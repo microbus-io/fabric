@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -188,6 +189,39 @@ func (c *socketCatalog) list(selector map[string][]string) ([]httpingressapi.Soc
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil
+}
+
+// clients returns the connections whose labels match the selector, other than those that take no new calls, grouped by
+// client, each client's newest first. A client is known by the clientKey and the sub of its connections, so that a page that
+// gives the clientKey of another user's client is not taken for that client.
+func (c *socketCatalog) clients(selector map[string][]string) (clients [][]*socket, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	matched, err := c.matchLocked(selector)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	slices.SortFunc(matched, func(a, b *socket) int {
+		return b.connectedAt.Compare(a.connectedAt)
+	})
+	index := map[[2]string]int{}
+	for _, s := range matched {
+		s.mu.Lock()
+		retired := s.retired
+		s.mu.Unlock()
+		if retired {
+			continue
+		}
+		key := [2]string{strings.Join(s.labels[labelClientKey], " "), strings.Join(s.labels[labelSub], " ")}
+		i, ok := index[key]
+		if !ok {
+			i = len(clients)
+			index[key] = i
+			clients = append(clients, nil)
+		}
+		clients[i] = append(clients[i], s)
+	}
+	return clients, nil
 }
 
 // relabel adds labels to, or removes them from, the connections whose labels match the selector.

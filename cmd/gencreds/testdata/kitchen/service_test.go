@@ -7,6 +7,7 @@ import (
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen/kitchenapi"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/connector"
+	"github.com/microbus-io/fabric/coreservices/httpingress"
 )
 
 func TestKitchen_OnChangedThreshold(t *testing.T) { // MARKER: Threshold
@@ -260,6 +261,51 @@ func TestKitchen_OnSomething(t *testing.T) { // MARKER: OnSomething
 					)
 				}
 			}
+		})
+	*/
+}
+
+func TestKitchen_RoomMessage(t *testing.T) { // MARKER: RoomMessage
+	t.Parallel()
+	ctx := t.Context()
+	_ = ctx
+
+	// Initialize the microservice under test
+	svc := NewService()
+
+	// A mock of the HTTP ingress stands in for the remote clients that get the event
+	ingress := httpingress.NewMock()
+
+	// Initialize the tester
+	tester := connector.New("tester.client")
+	_ = tester
+
+	// Run the testing app
+	app := application.New()
+	app.Add(
+		// HINT: Add microservices or mocks required for this test
+		svc,
+		ingress,
+		tester,
+	)
+	app.RunInTest(t)
+
+	/*
+		HINT: Fill in test cases using the following pattern
+
+		t.Run("test_case_name", func(t *testing.T) {
+			assert := testarossa.For(t)
+
+			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+				selector, err := httpingressapi.SelectorOf(r)
+				// Verify the labels of the remote clients that the event is for, such as selector.Values("room")
+				var in kitchenapi.RoomMessageIn
+				err = httpx.ReadInputPayload(r, kitchenapi.RoomMessage.Route, &in)
+				// Verify what the remote clients get, and reply as one of them would
+				return httpx.WriteOutputPayload(w, kitchenapi.RoomMessageOut{})
+			})
+			// Have the microservice fire RoomMessage, such as by calling the function or the inbound event that fires it, and verify
+			// what it does with the replies
 		})
 	*/
 }

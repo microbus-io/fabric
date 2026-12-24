@@ -408,6 +408,20 @@ func (s *socket) request(
 	return nil, socketGone(s.id)
 }
 
+// relay sends a request that came over the bus to the client, with the given path and body, and returns the reply as the
+// caller is to get it.
+func (s *socket) relay(ctx context.Context, r *http.Request, path string, body []byte) (*http.Response, error) {
+	res, err := s.request(ctx, r.Method, path, r.Header, body)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	if r.Method == http.MethodHead || res.StatusCode == http.StatusNoContent || res.StatusCode == http.StatusNotModified {
+		// As the bus's own parser would, so that a caller gets the same reply in any deployment
+		res.Body = http.NoBody
+	}
+	return res, nil
+}
+
 // assembleReply collects the chunks of a client's reply to a pending call, and returns the reply once complete, or nil
 // until then. A chunk that no sent call awaits, or that does not fit its reply, is an error.
 func (s *socket) assembleReply(m *socketMessage) (*socketMessage, error) {

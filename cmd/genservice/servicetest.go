@@ -164,7 +164,7 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 		}
 		if isRemote(f) {
 			v.Remote = true
-			v.imports = append(v.imports, pathRef(impContext), pathRef(impIngress), pathRef(impIngressAPI))
+			v.imports = append(v.imports, pathRef(impIngress))
 		}
 		views = append(views, v)
 	}
@@ -172,7 +172,7 @@ func testScaffoldViews(svc *service, apiPath string, resolveSource func(string) 
 }
 
 // isRemote returns whether the feature is an outbound event on port :435, which the remote clients of the HTTP ingress
-// serve over their WebSockets, as the microservice fires it through a router of httpingressapi.
+// serve over their WebSockets.
 func isRemote(f feature) bool {
 	if f.kind != "OutboundEvent" {
 		return false

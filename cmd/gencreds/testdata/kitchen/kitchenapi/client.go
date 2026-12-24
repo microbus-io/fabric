@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/microbus-io/dv8"
 	"github.com/microbus-io/errors"
@@ -117,7 +118,7 @@ func (c Hook) WithOptions(opts ...sub.Option) Hook {
 
 // marshalRequest supports functional endpoints.
 func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) (err error) {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -144,7 +145,7 @@ func marshalRequest(ctx context.Context, svc service.Publisher, opts []pub.Optio
 
 // marshalPublish supports multicast functional endpoints.
 func marshalPublish(ctx context.Context, svc service.Publisher, opts []pub.Option, host string, method string, route string, in any, out any) iter.Seq[*multicastResponse] {
-	sendMethod := method
+	sendMethod := strings.ToUpper(method)
 	if sendMethod == "ANY" {
 		sendMethod = "POST"
 	}
@@ -208,7 +209,9 @@ func marshalFunction(w http.ResponseWriter, r *http.Request, route string, in an
 	return nil
 }
 
-// MyFunc handles the MyFunc endpoint and exercises every call pattern.
+/*
+MyFunc handles the MyFunc endpoint and exercises every call pattern.
+*/
 func (_c Client) MyFunc(ctx context.Context, input string) (output string, err error) { // MARKER: MyFunc
 	_in := MyFuncIn{Input: input}
 	_out := MyFuncOut{}
@@ -225,7 +228,9 @@ func (_res *MyFuncResponse) Get() (output string, err error) { // MARKER: MyFunc
 	return _d.Output, _res.err
 }
 
-// MyFunc handles the MyFunc endpoint and exercises every call pattern.
+/*
+MyFunc handles the MyFunc endpoint and exercises every call pattern.
+*/
 func (_c MulticastClient) MyFunc(ctx context.Context, input string) iter.Seq[*MyFuncResponse] { // MARKER: MyFunc
 	_in := MyFuncIn{Input: input}
 	_out := MyFuncOut{}
@@ -241,7 +246,9 @@ func (_c MulticastClient) MyFunc(ctx context.Context, input string) iter.Seq[*My
 	}
 }
 
-// SelfPing handles peer-to-peer self-pings.
+/*
+SelfPing handles peer-to-peer self-pings.
+*/
 func (_c Client) SelfPing(ctx context.Context) (err error) { // MARKER: SelfPing
 	_in := SelfPingIn{}
 	_out := SelfPingOut{}
@@ -257,7 +264,9 @@ func (_res *SelfPingResponse) Get() (err error) { // MARKER: SelfPing
 	return _res.err
 }
 
-// SelfPing handles peer-to-peer self-pings.
+/*
+SelfPing handles peer-to-peer self-pings.
+*/
 func (_c MulticastClient) SelfPing(ctx context.Context) iter.Seq[*SelfPingResponse] { // MARKER: SelfPing
 	_in := SelfPingIn{}
 	_out := SelfPingOut{}
@@ -273,7 +282,9 @@ func (_c MulticastClient) SelfPing(ctx context.Context) iter.Seq[*SelfPingRespon
 	}
 }
 
-// AltHostFn registers on a non-own host via the //host form.
+/*
+AltHostFn registers on a non-own host via the //host form.
+*/
 func (_c Client) AltHostFn(ctx context.Context) (err error) { // MARKER: AltHostFn
 	_in := AltHostFnIn{}
 	_out := AltHostFnOut{}
@@ -289,7 +300,9 @@ func (_res *AltHostFnResponse) Get() (err error) { // MARKER: AltHostFn
 	return _res.err
 }
 
-// AltHostFn registers on a non-own host via the //host form.
+/*
+AltHostFn registers on a non-own host via the //host form.
+*/
 func (_c MulticastClient) AltHostFn(ctx context.Context) iter.Seq[*AltHostFnResponse] { // MARKER: AltHostFn
 	_in := AltHostFnIn{}
 	_out := AltHostFnOut{}
@@ -305,6 +318,57 @@ func (_c MulticastClient) AltHostFn(ctx context.Context) iter.Seq[*AltHostFnResp
 	}
 }
 
+// RoomMessageResponse packs the response of RoomMessage.
+type RoomMessageResponse multicastResponse // MARKER: RoomMessage
+
+// Get unpacks the return arguments of RoomMessage.
+func (_res *RoomMessageResponse) Get() (err error) { // MARKER: RoomMessage
+	return _res.err
+}
+
+/*
+RoomMessage is served by the remote clients of the HTTP ingress.
+*/
+func (_c MulticastTrigger) RoomMessage(ctx context.Context, room string, text string) iter.Seq[*RoomMessageResponse] { // MARKER: RoomMessage
+	_in := RoomMessageIn{Room: room, Text: text}
+	_out := RoomMessageOut{}
+	_inner := marshalPublish(ctx, _c.svc, _c.opts, _c.host, RoomMessage.Method, RoomMessage.Route, &_in, &_out)
+	return func(yield func(*RoomMessageResponse) bool) {
+		for _r := range _inner {
+			_clone := _out
+			_r.data = &_clone
+			if !yield((*RoomMessageResponse)(_r)) {
+				return
+			}
+		}
+	}
+}
+
+/*
+RoomMessage is served by the remote clients of the HTTP ingress.
+*/
+func (c Hook) RoomMessage(handler func(ctx context.Context, room string, text string) (err error)) (unsub func() error, err error) { // MARKER: RoomMessage
+	doRoomMessage := func(w http.ResponseWriter, r *http.Request) error {
+		var in RoomMessageIn
+		var out RoomMessageOut
+		return marshalFunction(w, r, RoomMessage.Route, &in, &out, func(_ any, _ any) (err error) {
+			err = handler(r.Context(), in.Room, in.Text)
+			return err
+		}) // No trace
+	}
+	name := RoomMessage.Name
+	path := httpx.JoinHostAndPath(c.host, RoomMessage.Route)
+	subOpts := append([]sub.Option{
+		sub.At(RoomMessage.Method, path),
+		sub.InboundEvent(RoomMessageIn{}, RoomMessageOut{}),
+	}, c.opts...)
+	err = c.svc.Subscribe(name, doRoomMessage, subOpts...)
+	if err != nil {
+		return nil, errors.Trace(err)
+	}
+	return func() error { return c.svc.Unsubscribe(name) }, nil
+}
+
 // OnMyEventResponse packs the response of OnMyEvent.
 type OnMyEventResponse multicastResponse // MARKER: OnMyEvent
 
@@ -314,7 +378,9 @@ func (_res *OnMyEventResponse) Get() (ok bool, err error) { // MARKER: OnMyEvent
 	return _d.OK, _res.err
 }
 
-// OnMyEvent is fired when something happens.
+/*
+OnMyEvent is fired when something happens.
+*/
 func (_c MulticastTrigger) OnMyEvent(ctx context.Context, note string) iter.Seq[*OnMyEventResponse] { // MARKER: OnMyEvent
 	_in := OnMyEventIn{Note: note}
 	_out := OnMyEventOut{}
@@ -330,7 +396,9 @@ func (_c MulticastTrigger) OnMyEvent(ctx context.Context, note string) iter.Seq[
 	}
 }
 
-// OnMyEvent is fired when something happens.
+/*
+OnMyEvent is fired when something happens.
+*/
 func (c Hook) OnMyEvent(handler func(ctx context.Context, note string) (ok bool, err error)) (unsub func() error, err error) { // MARKER: OnMyEvent
 	doOnMyEvent := func(w http.ResponseWriter, r *http.Request) error {
 		var in OnMyEventIn

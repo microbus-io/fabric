@@ -24,6 +24,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -83,6 +84,11 @@ type socketCall struct {
 // socketGone is the error of a call that did not reach the client, because its connection is closed or closing.
 func socketGone(conn string) error {
 	return errors.New("the WebSocket connection is gone", http.StatusGone, "[socket_gone]", "conn", conn)
+}
+
+// isSocketGone reports whether a call did not reach the client, because its connection is closed or closing.
+func isSocketGone(err error) bool {
+	return errors.StatusCode(err) == http.StatusGone && errors.FaultCode(err) == "socket_gone"
 }
 
 // socketWrite is a message queued for the client, written one chunk at a time.
@@ -446,10 +452,15 @@ func (svc *Service) socketPeer(conn string) (*socket, error) {
 	return s, errors.Trace(err)
 }
 
+// relayWebSocket relays a request to the connection that its host names, or to those that its selector matches.
 func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error {
+	path := r.URL.RequestURI()
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return errors.New("invalid WebSocket request path", http.StatusBadRequest)
+	}
 	conn, ok := socketOfHost(r.Host)
 	if !ok {
-		return errors.New("the host does not name a WebSocket connection with an ext- segment", http.StatusBadRequest)
+		return errors.Trace(svc.relayEvent(w, r, path))
 	}
 	s, err := svc.socketPeer(conn)
 	if errors.StatusCode(err) == http.StatusNotFound {
@@ -458,21 +469,63 @@ func (svc *Service) relayWebSocket(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return errors.Trace(err)
 	}
-	path := r.URL.RequestURI()
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return errors.New("invalid WebSocket request path", http.StatusBadRequest)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	res, err := s.relay(r.Context(), r, path, body)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	return httpx.Copy(w, res)
+}
+
+// relayEvent relays a request to each client that has a connection to this replica that its selector matches, and answers
+// with the reply of each.
+func (svc *Service) relayEvent(w http.ResponseWriter, r *http.Request, path string) error {
+	selector, err := httpingressapi.SelectorOf(r)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	answerer := w.(httpx.Answerer)
+	answerer.AnswerNothing() // Unless a client replies
+	catalog := svc.sockets.Load()
+	if catalog == nil {
+		return nil
+	}
+	clients, err := catalog.clients(socketLabelsOf(selector))
+	if err != nil {
+		return errors.Trace(err)
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return errors.Trace(err)
 	}
-	res, err := s.request(r.Context(), r.Method, path, r.Header, body)
-	if err != nil {
-		return errors.Trace(err)
+	var answering sync.Mutex // The writer holds one answer at a time
+	jobs := make([]func(ctx context.Context) error, len(clients))
+	for i, sockets := range clients {
+		jobs[i] = func(ctx context.Context) error {
+			for _, s := range sockets {
+				res, err := s.relay(ctx, r, path, body)
+				if isSocketGone(err) {
+					continue // To an older connection of the client, if it has one
+				}
+				answering.Lock()
+				defer answering.Unlock()
+				if err == nil {
+					err = httpx.Copy(w, res)
+				}
+				frame.Of(w).SetOnBehalfOf(s.host)
+				// The caller learns of an answer that fails, and the others go on
+				if err != nil {
+					_ = answerer.AnswerError(err)
+				} else {
+					_ = answerer.Answer()
+				}
+				return nil
+			}
+			return nil
+		}
 	}
-	if r.Method == http.MethodHead || res.StatusCode == http.StatusNoContent || res.StatusCode == http.StatusNotModified {
-		// As the bus's own parser would, so that a caller gets the same reply in any deployment
-		res.Body = http.NoBody
-	}
-	return httpx.Copy(w, res)
+	return svc.Parallel(r.Context(), jobs...)
 }

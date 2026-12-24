@@ -846,7 +846,7 @@ the call and `sub` from its actor, so a page that passes the key of another user
 connections. The edge reads the key from the query whatever the case of its name, refuses two of them, and passes the key
 that labels the connection to the upgrade endpoint as `clientKey`, so the two agree. Neither label can be assigned by the
 upgrade endpoint, which fails the upgrade with a `502`, nor added or removed through the catalog, which answers a `400`:
-The routers rely on them to tell clients apart. The labels are reserved rather than fields of `Socket`, so that a selector
+The relay relies on them to tell clients apart. The labels are reserved rather than fields of `Socket`, so that a selector
 can name them like any other. The edge reads `sub` from the actor header that the chain left on the request it ran, which
 every authentication middleware sets through the frame, and leaves it out when it is not a valid value of a label.
 
@@ -861,25 +861,23 @@ the relay and the catalog included, before it opens the listeners: a client acts
 `OnShutdown`, waits for the requests in flight on them for half of the shutdown budget, and then cancels them. An
 automatic relay would hold back the `go-away` until its calls in flight complete, while clients keep opening
 connections, and would cancel those calls when half of the budget is spent rather than let them finish within the drain.
-An automatic catalog would be off the bus for the whole drain, so a router, which looks the connections up on every
-call, would find none of the replica's, neither those yet to get their `go-away`, spread over the drain, nor those in
-their grace, and pushes would be lost at every deploy.
+Off the bus for the whole drain, they would reach and find none of the replica's connections, neither those yet to get
+their `go-away`, spread over the drain, nor those in their grace, and events would be lost at every deploy.
 
 A connection that is draining takes calls for a grace of 4 seconds from when its `go-away` is written
 (`socketGoAwayGrace`), while its client opens another. A grace counted from when the `go-away` was queued could end
 before a writer held up by a slow client sent it, and the connection would then close as soon as the client got it.
 During the grace, the `:444` catalog, `FindSockets`, `AddSocketLabels`, `RemoveSocketLabels` and `CloseSockets` on
 `:444`, treats it as any other. `FindSockets` reports the end of the grace as `Socket.DrainDeadline`, so that a gateway
-can pass over a connection that is about to stop taking calls. A client that has already opened another connection gets
-the calls of a router on the newer one, and one that has not yet gets them on the old one. After the grace, the
-connection takes no new calls, `FindSockets` leaves it out, and the writer closes it with `1001` once no call is
-pending, which it checks as each call completes, so no timer polls it. Without the grace, every push between the
-`go-away` and the client's next connection was lost, and an idle connection closed about 1 ms after its `go-away`. Do
-not close a connection at the end of its grace whatever is pending: the reply of a worker's long task comes back on the
-connection that sent it, so the call would fail with `severed`, and the foreman would run the step again, for every long
-task at every reconnect. After the grace, a caller that still holds the old host gets `socket_gone`, and looks the
-client up again, so the connection drains rather than takes calls for as long as it lives. The grace is a constant,
-since no deployment is expected to tune it.
+can pass over a connection that is about to stop taking calls. A client that has not opened another connection yet gets
+the events of the grace on the old one. After the grace, the connection takes no new calls, `FindSockets` leaves it out,
+and the writer closes it with `1001` once no call is pending, which it checks as each call completes, so no timer polls
+it. Without the grace, every push between the `go-away` and the client's next connection was lost, and an idle
+connection closed about 1 ms after its `go-away`. Do not close a connection at the end of its grace whatever is pending:
+the reply of a worker's long task comes back on the connection that sent it, so the call would fail with `severed`, and
+the foreman would run the step again, for every long task at every reconnect. After the grace, a caller that still holds
+the old host gets `socket_gone`, and looks the client up again, so the connection drains rather than takes calls for as
+long as it lives. The grace is a constant, since no deployment is expected to tune it.
 
 A connection is addressed by a host of its own, `ext-<conn>.id-<ingress>.http.ingress.core`, which the catalog
 reports as `Socket.Host`. The connector routes the request to the ingress replica by its `id-` segment and
@@ -890,61 +888,48 @@ connection is not in the path.
 
 The relay owns port `:435` on every host, without a queue, so each replica receives every request to the port, whichever
 microservice's host it names. A request to a connection names the replica by its `id-` segment, and reaches it alone.
-One whose host has no `ext-` segment is a `400` from each replica, such as an event of a wrapper that is fired without a
-router. Do not answer it with nothing instead: the event would reach no one, and its sender would not know. The cost is
-that a function or a web handler on `:435` does not work beside the ingress, since the `400` of a replica often comes
-before its answer, and a unicast takes the first.
+Any other is an event, which each replica relays to its own connections that match the event's selector. An event
+without a selector is a `400` from each replica. Do not answer it with nothing instead: the event would reach no one,
+and its sender would not know. The cost is that a function or a web handler on `:435` does not work beside the ingress,
+since the `400` of a replica often comes before its answer, and a unicast takes the first.
 
 A call to remote clients is an outbound event of the microservice that wraps them, a wrapper, on port `:435`: it is
 declared where it is fired and served elsewhere, and so has no handler, no required claims and no time budget of its
 own. Who may send it is for the wrapper's own endpoints to say, such as a function with required claims that fires the
-event through a router. The port marks the event as one for remote clients, and keeps its traffic apart on dashboards. A
-function or a web handler on `:435` is an ordinary endpoint of its microservice, which the routers never reach, but the
-relay receives its requests too. The path that a client serves is the event's route as declared, with nothing rewritten,
-so an event `OnAreYouBusy` that is to reach `/are-you-busy` declares that route. A request to one connection whose host
-is known goes through the generated `RelayToSocket`, with `ForHost(host)`.
+event. The port marks the event as one for remote clients, and keeps its traffic apart on dashboards. The path that a
+client serves is the event's route as declared, with nothing rewritten, so an event `OnAreYouBusy` that is to reach
+`/are-you-busy` declares that route. A request to one connection whose host is known goes through the generated
+`RelayToSocket`, with `ForHost(host)`.
 
-The wrapper fires an event with its generated multicast trigger, given a router of `httpingressapi` rather than `svc`:
-`AllSockets`, which sends to every matching client, or `AnySocket`, which sends to one of them at random, such as a step to
-one of many workers. Returning after the first reply of a multicast is not a unicast: every client got the request, and does
-the work. A router is a `service.Publisher`, which is all that a generated trigger needs, so the call is typed as any other.
-It runs in the process of its caller, finds the connections with `FindSockets`, and sends to each at its own host,
-`ext-<conn>.id-<ingress>.http.ingress.core:435/<path>`, through the relay, so the replies come back per client. An envelope to
-every replica, with the selector, was considered and dropped: it would cost a few messages per replica rather than three per
-client, but its replies would come back per replica, a replica's together once its slowest client answered. Do not move the
-routers into the connector, such as by having `Publish` recognize port `:435`: every connector would then know of the ingress
-and its labels, and with the relay on `:888`, where a control endpoint has to be, every microservice could send to every
-user's browser.
+The wrapper fires an event with its generated multicast trigger, and the option `httpingressapi.Select` names the labels
+of the clients that it is for. The selector travels in a header, encoded as a query, since a header holds only ASCII and
+the value of a label is any text. The ingress strips the header, as it does every one of the bus, before it relays the
+event (`relayEvent`). Each replica relays the event to all its matching clients in parallel, and answers with the reply
+of each as soon as it has it (`connector/CLAUDE.md`, "A handler can send several answers"), so a slow client holds up
+only its own reply. Do not move the selection into the connector, such as by having `Publish` recognize port `:435`:
+every connector would then know of the ingress and its labels, and with the relay on `:888`, where a control endpoint
+has to be, every microservice could send to every user's browser.
 
-- **A router is granted the relay of the ingress alone,** `pub.Grant(RelayToSocket)`, whose host a grant compares
-  without the `ext-` and `id-` segments, rather than `:435` on any host. A request to a connection whose host is not the
-  ingress's is refused before it is sent. So a test of a wrapper mocks the ingress: its `FindSockets` to return a
-  connection on the ingress's host, and its `RelayToSocket` to answer as the client.
-- **The path is sent as the options left it.** Going through `pub.URL` or `pub.RelativeURL` again would fill the path arguments
-  twice, and resolve a `..` in one of them, so that a room named `..` would reach another endpoint of the client.
-- **`AnySocket` tries another connection only if the first is gone,** told by `socket_gone`, or by the `undelivered` of a
-  relay that is gone with its replica, or that was shutting down. After `severed`, the first may have done the work. When
-  no connection is left, it returns `undelivered` itself, a `404`, as a unicast that no microservice took does, so the code
-  reaches only its caller.
-- **`AllSockets` is sent to none if a replica fails to look,** so that a caller does not take the replies of some for those
-  of all. `AnySocket` makes do with the connections that the other replicas found. The `Publish` of `AnySocket` yields its one
-  reply, which is how a generated trigger calls it. The `Request` of `AllSockets` returns an error rather than one reply of
-  many: it would also return before it had sent to every client, whose sends end with the caller's context.
-- **Only port `:435`.** A request to another port is refused, so that passing a router to the generated client of an endpoint
-  that the microservice serves itself, such as on `:443`, does not send that endpoint's arguments to the remote clients.
-- **A selector that is not valid fails the constructor of a router,** which returns an error, rather than the first call, where
-  a multicast that no one iterates would hide it.
-- **One request per client.** A client that reconnects holds two connections for a moment, so a multicast would reach it
-  twice. The router groups the connections that the replicas found by `clientKey` and `sub`, and sends to the newest of
-  each group, or to the next if that one is gone. It groups only the connections that match the selector, and by `sub` too,
-  so that a page that connects with the key of another user's client does not take the place of that client's connection: its
-  own `sub` puts it in a group of its own. An anonymous client has no `sub`, and is grouped by its key alone. A connection
-  without a `clientKey`, as a mock of `FindSockets` returns, is a client of its own. The newest is by `ConnectedAt`, which the
-  replicas' clocks set, so a skew between them can pick the older connection, which still takes calls until its client
-  closes it.
-- **A router is made of closures over the `svc` that it is given,** and not a struct with it in a field. `gencreds` follows
-  a parameter into a closure, and so grants the caller the lookup and the relay. It does not follow a field, and would grant
-  nothing (`cmd/gencreds/testdata/weird` pins it).
+- **Every reply names its client,** by `Microbus-On-Behalf-Of`, the host of the connection, an error included, since an
+  error of one client says nothing of the others. The caller can call that host. The header is set by the ingress, whose
+  reply it is, and one that a client sends is stripped.
+- **A client that is gone is left out,** told by `socket_gone`, since the event did not reach it. After `severed`, the
+  client may have done the work, so the caller gets the error. A replica whose clients all do not match, or are gone,
+  answers with nothing.
+- **One event per client.** A client that reconnects holds two connections for a moment. The replica groups its matching
+  connections by `clientKey` and `sub`, and relays to the newest of each group, or to the next if that one is gone
+  (`socketCatalog.clients`). It groups by `sub` too, so that a page that connects with the key of another user's client
+  does not take the place of that client's connection: its own `sub` puts it in a group of its own. An anonymous client
+  has no `sub`, and is grouped by its key alone. A replica does not see the connections of the others, so a client with
+  connections to two replicas gets the event from both.
+- **The ingress does not pick one of many clients,** such as a worker for a step. A caller that sends work to one finds
+  them with `FindSockets`, picks one, and calls its host. Returning after the first reply of an event is not that: every
+  client got the event, and does the work.
+- **A selector is not scoped to the wrapper that fires the event.** It matches the connections of every wrapper, which
+  share one space of labels, so an application gives a label a name that tells whose it is, such as `chat.room`, or
+  shares one on purpose.
+- **A selector that is not valid fails the event before it is sent,** in the caller, where a multicast that no one
+  iterates would hide it if the ingress refused it.
 
 The catalog acts by selector, never by connection, since an application knows the labels of its clients rather than
 their connections, which can be gone by the time it acts. Every replica subscribes to the catalog without a queue, and
@@ -970,7 +955,7 @@ list of strings per label, and read back one value as well as a list, so an upgr
 UTF-8 would not survive JSON, which replaces its bytes, and a control character would reach the logs. Values match byte
 for byte. The ingress does not normalize them, which would change values that the application compares, so an
 application normalizes the text that users type. Their `Validate` method is the one place that the rules of names and
-values live: `dv8` calls it on the input of every catalog endpoint, and the routers and the edge call it themselves.
+values live: `dv8` calls it on the input of every catalog endpoint, and the relay and the edge call it themselves.
 Inside the ingress, labels are `map[string][]string`, indexed by name and value, and a lookup starts with the smallest
 bucket of the selector's names.
 
@@ -1128,7 +1113,7 @@ the work may have run:
 - `socket_gone`, a `410`: the request did not reach the client. The connection is unknown, closed, or closed before
   the ingress started writing the request's last chunk. A connection's host never comes back, since a client that
   reconnects gets another, so sending the request to it again cannot succeed: the caller looks for the client's new
-  connection, or for another client. It is the ingress's own code, which its routers read.
+  connection, or for another client. It is the ingress's own code.
 - `severed`, a `410`: the connection closed once the ingress had started writing the last chunk, before the reply. The
   client may have done the work, and may still be doing it, which is what the code means anywhere else.
 - A `504`, with no fault code: the budget ran out while the ingress waited for the reply.
@@ -1143,10 +1128,10 @@ every deploy and every connection that reaches its maximum lifetime would. Nor `
 a handler, and the connector clears that code from the error a handler returns.
 
 When the ingress replica that holds the connection is gone, no relay is there to answer, and the caller gets
-`undelivered` from its own connector, which means the same as `socket_gone`, and the routers treat the two alike.
+`undelivered` from its own connector, which means the same as `socket_gone`.
 
-The foreman reads neither `socket_gone` nor the `undelivered` of a router, which a task's handler cannot pass on, so
-whether a client that is gone fails a step is up to its task (`coreservices/foreman/CLAUDE.md`).
+The foreman does not read `socket_gone`, so whether a client that is gone fails a step is up to its task
+(`coreservices/foreman/CLAUDE.md`).
 
 Headers over the protocol's limit fail with a `431` and no fault code, since the same request would fail every time.
 

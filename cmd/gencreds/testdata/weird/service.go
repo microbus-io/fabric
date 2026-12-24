@@ -21,9 +21,9 @@ import (
 
 	"github.com/microbus-io/errors"
 
+	"github.com/microbus-io/fabric/cmd/gencreds/testdata/kitchen/kitchenapi"
 	"github.com/microbus-io/fabric/cmd/gencreds/testdata/weird/weirdapi"
 	"github.com/microbus-io/fabric/coreservices/httpingress/httpingressapi"
-	"github.com/microbus-io/fabric/pub"
 )
 
 var (
@@ -81,12 +81,9 @@ func (svc *Service) PeriodInPath(ctx context.Context) (err error) { // MARKER: P
 AnyMethod accepts any HTTP method.
 */
 func (svc *Service) AnyMethod(ctx context.Context) (err error) { // MARKER: AnyMethod
-	// To remote clients, through the relay of the HTTP ingress, which grants the relay and the lookup of the connections
-	ws, err := httpingressapi.AnySocket(svc, httpingressapi.SocketSelector{"room": "lobby"})
-	if err != nil {
-		return err
+	// The selector of the remote clients does not widen the grant beyond the event of the microservice that wraps them
+	for range kitchenapi.NewMulticastTrigger(svc).WithOptions(httpingressapi.Select("room", "lobby")).RoomMessage(ctx, "lobby", "hi") {
 	}
-	_, _ = ws.Request(ctx, pub.POST("https://http.ingress.core:435/on-message"))
 	return nil
 }
 

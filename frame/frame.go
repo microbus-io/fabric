@@ -51,6 +51,7 @@ const (
 	HeaderClientIP      = HeaderPrefix + "Client-Ip"
 	HeaderHeartbeat     = HeaderPrefix + "Heartbeat"
 	HeaderAnswer        = HeaderPrefix + "Answer"
+	HeaderOnBehalfOf    = HeaderPrefix + "On-Behalf-Of"
 
 	OpCodeError    = "Err"
 	OpCodeAck      = "Ack"
@@ -397,6 +398,21 @@ func (f Frame) SetAnswer(index int, max int) {
 		f.Set(HeaderAnswer, strconv.Itoa(index)+"/?")
 	} else {
 		f.Set(HeaderAnswer, strconv.Itoa(index)+"/"+strconv.Itoa(max))
+	}
+}
+
+// OnBehalfOf is the host of the remote client that a reply is from, if a proxy replied for it, such as the HTTP ingress for
+// a WebSocket client. It is empty if the microservice that the reply came from replied for itself.
+func (f Frame) OnBehalfOf() string {
+	return f.h.Get(HeaderOnBehalfOf)
+}
+
+// SetOnBehalfOf sets the host of the remote client that a proxy replies for. An empty host removes the header.
+func (f Frame) SetOnBehalfOf(host string) {
+	if host == "" {
+		f.h.Del(HeaderOnBehalfOf)
+	} else {
+		f.Set(HeaderOnBehalfOf, host)
 	}
 }
 

@@ -162,6 +162,13 @@ func TestFrame_GetSet(t *testing.T) {
 	f.SetQueue("")
 	assert.Equal("", f.Queue())
 
+	assert.Equal("", f.OnBehalfOf())
+	f.SetOnBehalfOf("ext-client.proxy.host")
+	assert.Equal("ext-client.proxy.host", f.Get(HeaderOnBehalfOf))
+	assert.Equal("ext-client.proxy.host", f.OnBehalfOf())
+	f.SetOnBehalfOf("")
+	assert.Equal("", f.OnBehalfOf())
+
 	fi, fm := f.Fragment()
 	assert.Equal(1, fi)
 	assert.Equal(1, fm)

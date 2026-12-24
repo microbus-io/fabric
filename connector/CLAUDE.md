@@ -562,8 +562,7 @@ is not a `503`, which suggests that a retry will succeed: the hostname may be a 
 error to which the handler gave another status keeps the status. The connector's own errors from before the handler
 (`ownUndelivered`) keep the code, since they are about the request itself. The rule is in `handleRequest` because that
 is the hop: where a handler's error becomes a reply, over either transport. The locality fallback, `refreshConfig`, the
-distributed cache, the foreman's dispatch, the HTTP ingress's token exchange and the routers to WebSocket clients act
-on it.
+distributed cache, the foreman's dispatch and the HTTP ingress's token exchange act on it.
 
 A caller takes `undelivered` on the word of the responder's connector, so a process that writes its replies to NATS
 itself could send it. It could send `severed` too, which also has its caller send the work again, so all it would gain
