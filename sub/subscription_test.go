@@ -280,8 +280,14 @@ func TestSub_EveryHost(t *testing.T) {
 		}
 	}
 
+	// A path that starts with two slashes is not taken for a host
+	s, err := NewSubscription("X", "www.example.com", noop, At("GET", "//*:435//tail.example.com/x"), Web())
+	if assert.NoError(err) {
+		assert.Equal("*:435//tail.example.com/x", s.Canonical())
+	}
+
 	// Only the exact host * is every host
-	s, err := NewSubscription("X", "www.example.com", noop, At("GET", "//*.example.com:435/x"), Web())
+	s, err = NewSubscription("X", "www.example.com", noop, At("GET", "//*.example.com:435/x"), Web())
 	if assert.NoError(err) {
 		assert.Equal("*.example.com", s.Host)
 	}

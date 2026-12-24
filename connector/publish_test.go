@@ -4525,11 +4525,12 @@ func TestConnector_EveryHostEvictsKnownResponders(t *testing.T) {
 	assert := testarossa.For(t)
 	ctx := t.Context()
 
-	wrapper := New("wrapper.every.host.evicts.known.responders.connector")
-	err := wrapper.Subscribe("X", func(w http.ResponseWriter, r *http.Request) error {
+	const wrapperHost = "wrapper.every.host.evicts.known.responders.connector"
+	wrapper := New(wrapperHost)
+	err := wrapper.Subscribe("Any", func(w http.ResponseWriter, r *http.Request) error {
 		w.Write([]byte("wrapper"))
 		return nil
-	}, sub.At("GET", ":435/x"), sub.Web())
+	}, sub.At("GET", ":435/{path...}"), sub.Web())
 	assert.NoError(err)
 	caller := New("caller.every.host.evicts.known.responders.connector")
 	for _, con := range []*Connector{wrapper, caller} {
@@ -4539,20 +4540,33 @@ func TestConnector_EveryHostEvictsKnownResponders(t *testing.T) {
 		}
 		defer con.Shutdown(ctx)
 	}
-
-	// Warm the caller's cache of the wrapper's responders
-	const u = "https://wrapper.every.host.evicts.known.responders.connector:435/x"
-	for range 2 {
-		assert.Equal([]string{"wrapper"}, answers(t, caller.Publish(ctx, pub.GET(u))))
+	subjectOf := func(path string) string {
+		return SubjectOfRequest(caller.plane, "435", caller.hostname, wrapperHost, "", "GET", path)
 	}
 
-	// A proxy that comes on the bus on every host has the next multicast wait for it
+	// The caller has cached the responders of one multicast, and is learning those of another
+	got := answers(t, caller.Publish(ctx, pub.GET("https://"+wrapperHost+":435/cached")))
+	assert.Equal([]string{"wrapper"}, got)
+	assert.True(caller.knownResponders.Exists(subjectOf("/cached")))
+	ackTimeout := caller.ackTimeout
+	caller.ackTimeout = time.Second // Ample time for the proxy to come on the bus
+	learning := caller.Publish(ctx, pub.GET("https://"+wrapperHost+":435/learning"))
+
+	// A proxy that comes on the bus on every host evicts the cached ones
 	proxy := everyHostProxy(t, "proxy.every.host.evicts.known.responders.connector")
 	err = proxy.Startup(ctx)
 	if !assert.NoError(err) {
 		return
 	}
 	defer proxy.Shutdown(ctx)
-	got := answers(t, caller.Publish(ctx, pub.GET(u)))
-	assert.Equal([]string{proxy.ID() + " wrapper.every.host.evicts.known.responders.connector:435", "wrapper"}, got)
+	assert.False(caller.knownResponders.Exists(subjectOf("/cached")))
+
+	// The multicast in flight, which the proxy missed, does not cache what it learned
+	assert.Equal([]string{"wrapper"}, answers(t, learning))
+	assert.False(caller.knownResponders.Exists(subjectOf("/learning")))
+
+	// The next multicast hears both
+	caller.ackTimeout = ackTimeout
+	got = answers(t, caller.Publish(ctx, pub.GET("https://"+wrapperHost+":435/cached")))
+	assert.Equal([]string{proxy.ID() + " " + wrapperHost + ":435", "wrapper"}, got)
 }

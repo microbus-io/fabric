@@ -30,7 +30,9 @@ import (
 // A port or host in the route overrides that of the hostname, other than the host `*` of a route on every host, such as
 // `//*:435/path`, which stands for the hostname.
 func JoinHostAndPath(host string, route string) string {
-	if rest, ok := strings.CutPrefix(route, "//*"); ok && (rest == "" || rest[0] == ':' || rest[0] == '/') {
+	rest, everyHost := strings.CutPrefix(route, "//*")
+	everyHost = everyHost && (rest == "" || rest[0] == ':' || rest[0] == '/')
+	if everyHost {
 		// //*:1080/path
 		route = rest
 	}
@@ -45,7 +47,7 @@ func JoinHostAndPath(host string, route string) string {
 		}
 		return "https://" + host + route
 	}
-	if strings.HasPrefix(route, "//") {
+	if strings.HasPrefix(route, "//") && !everyHost {
 		// //host.name/path/with/slash
 		return "https:" + route
 	}

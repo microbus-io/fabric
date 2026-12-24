@@ -37,6 +37,7 @@ func TestURL_MatchesHttpx(t *testing.T) {
 		"//alt.host:0/alt",
 		"//*:435/{path...}",
 		"//*/every",
+		"//*//two.slashes/path",
 		"//*",
 		"//*.alt.host/literal",
 		"//root",
