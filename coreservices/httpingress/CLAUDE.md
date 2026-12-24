@@ -886,10 +886,11 @@ drops the `ext-` segment, and the relay reads the connection ID from that segmen
 request needs no subscription per connection, and a `..` in the path cannot reach another connection, since the
 connection is not in the path. A request whose host has no `ext-` segment is a `400`.
 
-A call to remote clients is an outbound event of the microservice that wraps them, a wrapper, on port `:435`, rather than a
-function: it is declared where it is fired and served elsewhere, and so has no handler, no required claims and no time budget
-of its own, which a function on `:435` would have had to fake. genservice refuses a function there. The port marks the event as
-one for remote clients, and keeps its traffic apart on dashboards. The path that a client serves is the event's route as
+A call to remote clients is an outbound event of the microservice that wraps them, a wrapper, on port `:435`: it is declared
+where it is fired and served elsewhere, and so has no handler, no required claims and no time budget of its own. Who may send
+it is for the wrapper's own endpoints to say, such as a function with required claims that fires the event through a router.
+The port marks the event as one for remote clients, and keeps its traffic apart on dashboards. A function or a web handler on
+`:435` is an ordinary endpoint of its microservice, which the routers never reach. The path that a client serves is the event's route as
 declared, with nothing rewritten, so an event `OnAreYouBusy` that is to reach `/are-you-busy` declares that route. A request
 to one connection whose host is known goes through the generated `RelayToSocket`, with `ForHost(host)`.
 

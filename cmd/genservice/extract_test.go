@@ -631,24 +631,6 @@ func TestParseServiceRequiresRouteAndMethod(t *testing.T) {
 	assert.NoError(err)
 }
 
-// TestParseServiceRefusesRemoteFunctions pins that a function on :435, which the remote clients of the HTTP ingress would serve,
-// is refused, while an outbound event and a web handler there are accepted.
-func TestParseServiceRefusesRemoteFunctions(t *testing.T) {
-	assert := testarossa.For(t)
-	body := "type FIn struct{}\ntype FOut struct{}\n"
-	_, err := parseService(writeDefinition(t, `var F = define.Function{Name: "F", Host: Hostname, Method: "POST", Route: ":435/f", In: FIn{}, Out: FOut{}}`+"\n"+body))
-	if assert.Error(err) {
-		assert.Contains(err.Error(), "declare it an outbound event on :435")
-	}
-	for _, decl := range []string{
-		`var F = define.OutboundEvent{Name: "F", Host: Hostname, Method: "POST", Route: ":435/f", In: FIn{}, Out: FOut{}}`,
-		`var F = define.Web{Name: "F", Host: Hostname, Method: "POST", Route: ":435/f"}`,
-	} {
-		_, err = parseService(writeDefinition(t, decl+"\n"+body))
-		assert.NoError(err, decl)
-	}
-}
-
 // TestParseServiceRejectsInvalidRoutes pins that a route that fails the startup of the microservice is refused, and one
 // that does not is accepted.
 func TestParseServiceRejectsInvalidRoutes(t *testing.T) {

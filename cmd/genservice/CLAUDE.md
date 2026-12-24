@@ -746,11 +746,9 @@ single `service.go` output.
 - **The body is a TODO plus a naked return; a workflow gets a `NewGraph` starter** that returns an empty graph,
   which fails `graph.Validate()` at run time until the agent defines it - a loud "not implemented" for the one kind
   where a silent zero return would look valid.
-- **A web handler on `:435` returns an error** (`isRemote`). Remote clients of the HTTP ingress serve it, so there is nothing
-  to implement, and a zero return would hide a call that went to the microservice rather than through the ingress. The rule
-  holds only for what is scaffolded: the `RelayToSocket` of the ingress is on `:435` too, and has its handler and its test already.
-  A call to remote clients is otherwise an outbound event on `:435`, which has no handler, and `validateAttrs` refuses a
-  function there, which would have needed a handler that only fails, and required claims that only its mock would check.
+- **Only an outbound event on `:435` stands for a call to remote clients** (`isRemote`), and it has no handler. A function
+  or a web handler on `:435` is an endpoint of the microservice's own, which the routers of the HTTP ingress never reach, so
+  it gets the stub and the test of any other.
 - **Append-only, keyed by method existence.** `existingServiceMethods` scans every hand-written `.go` file for
   `*Service` methods; a feature whose handler is defined anywhere is skipped, so a fully implemented microservice
   regenerates to no change and `-check` stays stable. A feature's handler is stubbed exactly once, then owned by the
@@ -787,11 +785,11 @@ godoc sync it is deliberately narrow: it only ever *appends* what is missing.
   used only inside the HINT (a few skill scaffolds omit these and would not compile as-is - the generated form always
   includes them). Imports are computed from the compiling part only (e.g. a workflow scaffold pulls in
   `foreman`/`foremanapi`, everything else stays in the comment).
-- **The test of an outbound event or a web handler on `:435` does not call it.** Its setup adds a mock of the HTTP ingress whose
-  `FindSockets` finds a connection on the ingress's host, and its HINT has the mock's `RelayToSocket` answer as the remote client, and the
+- **The test of an outbound event on `:435` does not call it.** Its setup adds a mock of the HTTP ingress whose `FindSockets`
+  finds a connection on the ingress's host, and its HINT has the mock's `RelayToSocket` answer as the remote client, and the
   agent call the function that fires the event, since that is what the microservice does with it. The router of the ingress
   is granted its relay alone, so the client cannot be stood in for at another host, such as by a `NewHook` of the event. The
-  scaffold of an event has a tester and no client, since a microservice with events alone has no `Client` to call.
+  scaffold has a tester and no client, since a microservice with events alone has no `Client` to call.
 - **Create vs. append.** When `service_test.go` is absent, `createGoFile` writes a fresh file (package clause, the
   computed imports, the scaffolds) and gofmts it. When it exists, `appendGoDecls` appends the new functions and
   adds only the imports the file lacks, inserting them into the existing import block; the final `format.Source`

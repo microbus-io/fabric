@@ -477,9 +477,6 @@ func validateAttrs(svc *service, ft feature) error {
 		if err != nil {
 			return fmt.Errorf("Route field of %s is not valid, so the microservice would fail to start: %w", ft.name, err)
 		}
-		if ft.kind == "Function" && isRemote(ft) {
-			return fmt.Errorf("%s is a function on port :435, where the remote clients of the HTTP ingress serve it: declare it an outbound event on :435, which the microservice fires through a router of httpingressapi", ft.name)
-		}
 	}
 	if lb := loadBalancingValue(ft.attrs["LoadBalancing"]); lb != "" && lb != "none" && lb != "default" {
 		// A subscription refuses the same queues when the microservice starts

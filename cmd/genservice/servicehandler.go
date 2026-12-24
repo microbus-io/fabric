@@ -24,8 +24,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/microbus-io/fabric/httpx"
 )
 
 // handlerStub drives one placeholder handler in service_handler.txt. Its signature and godoc are
@@ -40,7 +38,6 @@ type handlerStub struct {
 	Kind     string // feature kind; Workflow selects the NewGraph body
 	Name     string // the feature name, used in the TODO text
 	NameRef  string // the feature's Name field in the service package, e.g. svcapi.MyFlow.Name, the NewGraph label
-	Remote   bool   // remote clients serve the endpoint, so the body returns an error
 
 	imports importSet
 }
@@ -173,25 +170,11 @@ func buildHandlerStub(svc *service, f feature, name, kind, godoc, apiPath string
 		imports.addPaths(impContext)
 		imports.add(mv.importRefs(params, results)...)
 	}
-	remote := isRemote(f)
-	if remote {
-		imports.addPaths(impErrors, impHTTP)
-	}
 	return handlerStub{
 		Godoc: docComment(godoc), FuncName: name, Params: params, Results: results,
-		Marker: f.name, Kind: kind, Name: f.name, NameRef: svc.apiPkg + "." + f.name + ".Name", Remote: remote,
+		Marker: f.name, Kind: kind, Name: f.name, NameRef: svc.apiPkg + "." + f.name + ".Name",
 		imports: imports,
 	}, nil
-}
-
-// isRemote returns whether the remote clients of the HTTP ingress serve the endpoint, over their WebSockets, rather than the
-// microservice, which is so for the outbound events and web handlers on port :435. A function there is refused.
-func isRemote(f feature) bool {
-	if f.kind != "Function" && f.kind != "Web" && f.kind != "OutboundEvent" {
-		return false
-	}
-	u, err := httpx.ParseURL(httpx.JoinHostAndPath("host", attrString(f.attrs, "Route")))
-	return err == nil && u.Port() == "435"
 }
 
 // existingServiceMethods returns the set of *Service method names defined across the microservice's

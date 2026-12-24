@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -177,8 +178,33 @@ func TestTestScaffoldClaimsWithCommentEnd(t *testing.T) {
 	}
 }
 
-// TestTestScaffoldRemote pins that the test of an endpoint that remote clients serve mocks the HTTP ingress, whose relay stands in
-// for a remote client, and that it parses.
+// TestIsRemote pins that only an outbound event on :435 is served by the remote clients of the HTTP ingress, and that a function
+// or a web handler there is the microservice's own.
+func TestIsRemote(t *testing.T) {
+	assert := testarossa.For(t)
+	for _, tc := range []struct {
+		kind   string
+		route  string
+		remote bool
+	}{
+		{"OutboundEvent", ":435/on-message", true},
+		{"OutboundEvent", ":435", true},
+		{"OutboundEvent", "//other.host:435/x", true},
+		{"OutboundEvent", ":417/on-message", false},
+		{"OutboundEvent", "/435", false},
+		{"OutboundEvent", ":4350/x", false},
+		{"Function", ":435/x", false},
+		{"Web", ":435/{path...}", false},
+		{"Task", ":435/x", false},
+	} {
+		route := &ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(tc.route)}
+		f := feature{name: "X", kind: tc.kind, attrs: map[string]ast.Expr{"Route": route}}
+		assert.Equal(tc.remote, isRemote(f), "%s %s", tc.kind, tc.route)
+	}
+}
+
+// TestTestScaffoldRemote pins that the test of an outbound event that remote clients serve mocks the HTTP ingress, whose relay
+// stands in for a remote client, that the test of a web handler on the same port is an ordinary one, and that both parse.
 func TestTestScaffoldRemote(t *testing.T) {
 	assert := testarossa.For(t)
 	route := map[string]ast.Expr{"Route": &ast.BasicLit{Kind: token.STRING, Value: `":435/on-message"`}}
@@ -197,13 +223,16 @@ func TestTestScaffoldRemote(t *testing.T) {
 	if assert.NoError(err) {
 		_, err = parser.ParseFile(token.NewFileSet(), "", "package svc\n"+string(out), parser.AllErrors)
 		assert.NoError(err)
-		assert.Contains(string(out), `[]httpingressapi.Socket{{ID: "a", Host: "ext-a.http.ingress.core"}}`)
-		assert.Equal(2, strings.Count(string(out), "ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {"))
-		assert.Contains(string(out), "err = httpx.ReadInputPayload(r, svcapi.OnMessage.Route, &in)")
-		assert.Contains(string(out), "return httpx.WriteOutputPayload(w, svcapi.OnMessageOut{})")
-		event, _, _ := strings.Cut(string(out), "func TestSvc_Upload(")
+		event, web, _ := strings.Cut(string(out), "func TestSvc_Upload(")
+		assert.Contains(event, `[]httpingressapi.Socket{{ID: "a", Host: "ext-a.http.ingress.core"}}`)
+		assert.Contains(event, "ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {")
+		assert.Contains(event, "err = httpx.ReadInputPayload(r, svcapi.OnMessage.Route, &in)")
+		assert.Contains(event, "return httpx.WriteOutputPayload(w, svcapi.OnMessageOut{})")
 		assert.NotContains(event, "NewClient")
 		assert.NotContains(event, "NewHook")
+		assert.Contains(web, "client := svcapi.NewClient(tester)")
+		assert.Contains(web, "res, err := client.Upload(")
+		assert.NotContains(web, "ingress")
 	}
 	// The scaffold of a remote event names the api package only in its hint, which a microservice with events alone has no
 	// other use for, so importing it would not compile

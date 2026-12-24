@@ -13,11 +13,11 @@
 		return []httpingressapi.Socket{{"{{"}}ID: "a", Host: "ext-a.http.ingress.core"{{"}}"}}, nil
 	})
 
-{{end}}{{if and .Remote (eq .Kind "OutboundEvent")}}	// Initialize the tester
+{{end}}{{if .Remote}}	// Initialize the tester
 	tester := connector.New("tester.client")
 	_ = tester
 
-{{else if or .Remote (eq .Kind "Function") (eq .Kind "Web")}}	// Initialize the tester client
+{{else if or (eq .Kind "Function") (eq .Kind "Web")}}	// Initialize the tester client
 	tester := connector.New("tester.client")
 	client := {{.APIPkg}}.NewClient(tester)
 	_ = client
@@ -97,7 +97,7 @@
 			)
 {{end}}{{end}}
 
-{{- define "hintRemote"}}{{if eq .Kind "OutboundEvent"}}			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
+{{- define "hintRemote"}}			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
 				var in {{.APIPkg}}.{{.Marker}}In
 				err = httpx.ReadInputPayload(r, {{.APIPkg}}.{{.Marker}}.Route, &in)
 				// Verify what the remote client gets, and reply as it would
@@ -105,12 +105,7 @@
 			})
 			// Have the microservice fire {{.Marker}}, such as by calling the function or the inbound event that fires it, and verify
 			// what it does with the replies
-{{else}}			ingress.MockRelayToSocket(func(w http.ResponseWriter, r *http.Request) (err error) {
-				// Verify what the remote client gets at r.URL.Path, and reply as it would
-				return nil
-			})
-			// Call a function of the microservice that sends to {{.Marker}}, and verify its result
-{{end}}{{end}}
+{{end}}
 
 {{- define "hintWeb"}}			res, err := client{{template "asActor" .}}.{{.Marker}}(ctx, {{if eq .WebShape "any"}}"GET", "", nil{{else if eq .WebShape "body"}}"", nil{{else}}""{{end}})
 			if assert.NoError(err) {
