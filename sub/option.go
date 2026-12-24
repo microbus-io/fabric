@@ -129,6 +129,7 @@ func Method(method string) Option {
 Route overrides the default ":443/my-subscription" route for a Listen subscription.
 If the route does not include a hostname, it is resolved relative to the microservice's default hostname.
 If a port is not specified, 443 is used by default. Port 0 is used to designate any port.
+The hostname * designates every hostname, so that the subscription receives the requests to a port of any microservice.
 Path arguments are designated by curly braces.
 
 Examples of valid routes:
@@ -146,6 +147,7 @@ Examples of valid routes:
 	https://www.example.com/path
 	https://www.example.com:1080/path
 	//www.example.com:1080/path
+	//*:1080/path
 */
 func Route(route string) Option {
 	return func(sub *Subscription) error {

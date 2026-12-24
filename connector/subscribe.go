@@ -1031,6 +1031,7 @@ func (c *Connector) handleRequest(
 
 	// Call the handler, which can send any number of answers of its own, one at a time
 	answers, answersSize := 0, int64(0)
+	answerFailed := false
 	multiRecorder := httpx.NewMultiResponseRecorder(func(res *http.Response, answerErr error) (refused error) {
 		size := headerSize(res.Header)
 		if size > maxHeaderSize {
@@ -1043,6 +1044,7 @@ func (c *Connector) handleRequest(
 		}
 		opCode := frame.OpCodeResponse
 		if answerErr != nil {
+			answerFailed = true
 			_, rr, err := errorReply(answerErr)
 			if err != nil {
 				return errors.Trace(err)
@@ -1144,8 +1146,8 @@ func (c *Connector) handleRequest(
 	c.stampReply(httpResponse, opCode, msgID, queue)
 	frame.Of(httpResponse).SetAnswer(answers+1, answers+1)
 
-	// OpenTelemetry: record the status code
-	if handlerErr == nil {
+	// OpenTelemetry: record the status code, unless the span has the error of the handler or of one of its answers
+	if handlerErr == nil && !answerFailed {
 		span.SetOK(httpResponse.StatusCode)
 	}
 	// The span ends before the response is sent, so that it measures the handling
@@ -1202,6 +1204,7 @@ func (c *Connector) stampReply(res *http.Response, opCode string, msgID string, 
 	frm.SetFromVersion(c.version)
 	frm.SetQueue(queue)
 	frm.SetLocality(c.locality)
+	frm.SetFragment(1, 1) // A handler can copy the headers of a fragment
 }
 
 // sendReply sends a reply to the caller of a request, in fragments if needed.

@@ -48,6 +48,9 @@ import (
 	"github.com/microbus-io/fabric/pub"
 	"github.com/microbus-io/fabric/sub"
 	"github.com/microbus-io/testarossa"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestConnector_DirectorySubscription(t *testing.T) {
@@ -4476,4 +4479,80 @@ func TestConnector_AnswerErrorHeaders(t *testing.T) {
 		}
 	}
 	assert.Equal([]string{"error 1", "answer 2", "error ", "error "}, got)
+}
+
+// TestConnector_AnswerWithHeadersOfFragment checks that a handler can pass on the error of a reply that stalled along with
+// the headers of its fragment.
+func TestConnector_AnswerWithHeadersOfFragment(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	_, client := answersPair(t, "answer.with.headers.of.fragment.connector", func(w http.ResponseWriter, r *http.Request) error {
+		answerer := w.(httpx.Answerer)
+		for _, err := range []error{nil, errors.New("stalled", http.StatusBadGateway)} {
+			w.Header().Set("X-Client", "1")
+			frame.Of(w).SetFragment(1, 3)
+			if err != nil {
+				answerer.AnswerError(err)
+			} else {
+				answerer.Answer()
+			}
+		}
+		w.Header().Set("X-Client", "1")
+		frame.Of(w).SetFragment(1, 3)
+		return nil
+	})
+	var got []int
+	for r := range client.Publish(t.Context(), pub.GET("https://answer.with.headers.of.fragment.connector/answers")) {
+		res, err := r.Get()
+		assert.Equal("1", res.Header.Get("X-Client"))
+		if err != nil {
+			got = append(got, errors.StatusCode(err))
+		} else {
+			got = append(got, res.StatusCode)
+		}
+	}
+	assert.Equal([]int{http.StatusOK, http.StatusBadGateway, http.StatusOK}, got)
+}
+
+// TestConnector_SpanOfFailedAnswer checks that the span of a request keeps the error of an answer, though its handler
+// returned none.
+func TestConnector_SpanOfFailedAnswer(t *testing.T) {
+	t.Parallel()
+	server, client := answersPair(t, "span.of.failed.answer.connector", func(w http.ResponseWriter, r *http.Request) error {
+		answerer := w.(httpx.Answerer)
+		if r.URL.Query().Get("fail") != "" {
+			answerer.AnswerError(errors.New("failed", http.StatusBadGateway))
+		}
+		w.WriteHeader(http.StatusAccepted)
+		return answerer.Answer()
+	})
+	recorder := tracetest.NewSpanRecorder()
+	tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("")
+	server.tracer.Store(&tracer)
+
+	for _, test := range []struct {
+		query      string
+		status     codes.Code
+		statusCode int64
+	}{
+		{"", codes.Ok, http.StatusOK},
+		{"?fail=1", codes.Error, http.StatusBadGateway},
+	} {
+		assert := testarossa.For(t)
+		for range client.Publish(t.Context(), pub.GET("https://span.of.failed.answer.connector/answers"+test.query)) {
+		}
+		spans := recorder.Ended()
+		if !assert.True(len(spans) > 0) {
+			return
+		}
+		span := spans[len(spans)-1]
+		assert.Equal(test.status, span.Status().Code)
+		var statusCode int64
+		for _, attr := range span.Attributes() {
+			if attr.Key == "http.status_code" {
+				statusCode = attr.Value.AsInt64()
+			}
+		}
+		assert.Equal(test.statusCode, statusCode)
+	}
 }

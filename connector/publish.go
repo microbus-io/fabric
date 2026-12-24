@@ -837,13 +837,18 @@ func (c *Connector) makeRequest(ctx context.Context, req *pub.Request) iter.Seq[
 				"msg", msgID,
 				"subject", subject,
 			)
-			failOutstanding(func() error {
+			failed := failOutstanding(func() error {
 				return errors.New(
 					"cancelled: %s", req.Canonical(),
 					context.Canceled,
 					c.Span(ctx).TraceID(),
 				)
 			})
+			if failed == 0 && !req.Multicast {
+				// Every responder sent a nop, but a message that followed the last one kept it from ending the request
+				endReplied()
+				return
+			}
 			// Every ack is in, so a multicast learns its responders as one that completes does
 			if req.Multicast && c.storeKnownResponders(subject, respondersHostKey, seenQueues, respondersGen, cacheResponders) && c.logDebug {
 				c.LogDebug(ctx, "Caching responders",

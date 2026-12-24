@@ -61,6 +61,8 @@ type Answerer interface {
 	AnswerError(err error) error
 	// AnswerNothing clears what was written to the [http.ResponseWriter]. A handler that has no answer at all calls it, since
 	// one that neither answers nor writes anything sends an empty response.
+	// If no one has an answer, a unicast fails with a 404 marked undelivered, after which its caller may send the request
+	// again. So a handler that did something with the request answers, if only with an empty response.
 	AnswerNothing()
 }
 
