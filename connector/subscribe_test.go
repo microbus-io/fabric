@@ -35,7 +35,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -4241,48 +4240,72 @@ func TestConnector_Answers(t *testing.T) {
 	t.Parallel()
 	const hostname = "answers.connector"
 	server, client := answersPair(t, hostname, func(w http.ResponseWriter, r *http.Request) error {
+		assert := testarossa.For(t)
 		answerer := w.(httpx.Answerer)
-		w.Header().Set("Ignored", "true")
-		w.Write([]byte("ignored"))
+		write := func(body string) {
+			w.Header().Set("X-"+body, "true")
+			w.Write([]byte(body))
+		}
+		answer := func(body string) {
+			write(body)
+			assert.NoError(answerer.Answer())
+		}
 		var err error
 		switch r.URL.Query().Get("mode") {
 		case "none":
-			answerer.NoAnswer()
-		case "three":
+			write("ignored")
+			answerer.AnswerNothing()
+		case "three_in_parallel":
+			var mux sync.Mutex
 			var wg sync.WaitGroup
 			for _, body := range []string{"1", "2", "3"} {
 				wg.Go(func() {
-					testarossa.For(t).NoError(answerer.Answer(textAnswer(body, "")))
+					res := textAnswer(body, "")
+					res.Header.Set("X-"+body, "true")
+					mux.Lock()
+					defer mux.Unlock()
+					assert.NoError(httpx.Copy(w, res))
+					assert.NoError(answerer.Answer())
 				})
 			}
 			wg.Wait()
+		case "last_not_sent":
+			answer("1")
+			write("2")
+		case "last_is_empty":
+			answer("1")
+			w.WriteHeader(http.StatusOK)
+		case "none_then_one":
+			answerer.AnswerNothing()
+			write("1")
 		case "two_and_error":
-			answerer.Answer(textAnswer("1", ""))
-			answerer.Answer(textAnswer("2", ""))
+			answer("1")
+			answer("2")
+			write("ignored")
 			err = errors.New("failed", http.StatusConflict)
 		case "none_and_error":
-			answerer.NoAnswer()
+			answerer.AnswerNothing()
 			err = errors.New("failed", http.StatusConflict)
 		case "one_and_panic":
-			answerer.Answer(textAnswer("1", ""))
+			answer("1")
 			panic("failed")
 		case "nop_and_one":
-			answerer.Answer(textAnswer("", frame.OpCodeNop))
-			answerer.Answer(textAnswer("1", ""))
+			frame.Of(w).SetOpCode(frame.OpCodeNop)
+			answer("")
+			answer("1")
 		case "only_nops":
-			answerer.Answer(textAnswer("", frame.OpCodeNop))
-			answerer.Answer(textAnswer("", frame.OpCodeNop))
+			frame.Of(w).SetOpCode(frame.OpCodeNop)
+			answer("")
+			frame.Of(w).SetOpCode(frame.OpCodeNop)
+			answer("")
 		case "error_and_one":
-			answerer.Answer(textAnswer(`{"err":{"error":"failed","statusCode":409}}`, frame.OpCodeError))
-			answerer.Answer(textAnswer("1", ""))
-		case "bad_and_one":
-			large := textAnswer("large", "")
-			large.Header.Set("X-Large", strings.Repeat("x", maxHeaderSize))
-			testarossa.For(t).Contains(answerer.Answer(large), "response headers too large")
-			unreadable := &http.Response{Body: io.NopCloser(iotest.ErrReader(errors.New("unreadable", http.StatusBadGateway)))}
-			testarossa.For(t).Contains(answerer.Answer(unreadable), "unreadable")
-			testarossa.For(t).Contains(answerer.Answer(nil), "nil response")
-			answerer.Answer(textAnswer("1", ""))
+			write("ignored")
+			assert.NoError(answerer.AnswerError(errors.New("failed", http.StatusConflict)))
+			answer("1")
+		case "too_large_and_one":
+			w.Header().Set("X-Large", strings.Repeat("x", maxHeaderSize))
+			assert.Contains(answerer.Answer(), "response headers too large")
+			answer("1")
 		}
 		return err
 	})
@@ -4293,18 +4316,17 @@ func TestConnector_Answers(t *testing.T) {
 		first []string // Those that a unicast can return
 	}{
 		{"none", nil, nil},
-		{"three", []string{"1", "2", "3"}, []string{"1", "2", "3"}},
+		{"three_in_parallel", []string{"1", "2", "3"}, []string{"1", "2", "3"}},
+		{"last_not_sent", []string{"1", "2"}, []string{"1"}},
+		{"last_is_empty", []string{"", "1"}, []string{"1"}},
+		{"none_then_one", []string{"1"}, []string{"1"}},
 		{"two_and_error", []string{"1", "2", "failed"}, []string{"1"}},
 		{"none_and_error", []string{"failed"}, []string{"failed"}},
 		{"one_and_panic", []string{"1", "failed"}, []string{"1"}},
 		{"nop_and_one", []string{"1"}, []string{"1"}},
 		{"only_nops", nil, nil},
 		{"error_and_one", []string{"1", "failed"}, []string{"failed"}},
-		{
-			"bad_and_one",
-			[]string{"1", "nil response", "response headers too large", "unreadable"},
-			[]string{"response headers too large"},
-		},
+		{"too_large_and_one", []string{"1", "response headers too large"}, []string{"response headers too large"}},
 	} {
 		t.Run(test.mode, func(t *testing.T) {
 			assert := testarossa.For(t)
@@ -4319,8 +4341,11 @@ func TestConnector_Answers(t *testing.T) {
 					message, _, _ := strings.Cut(err.Error(), " at ")
 					return message
 				}
-				assert.Equal("", res.Header.Get("Ignored"))
 				body, _ := io.ReadAll(res.Body)
+				for _, other := range []string{"1", "2", "3"} {
+					// An answer has its own headers only
+					assert.Equal(other == string(body), res.Header.Get("X-"+other) != "")
+				}
 				clear(res.Header) // The consumer owns the response
 				return string(body)
 			}
@@ -4351,18 +4376,14 @@ func TestConnector_AnswersInFragments(t *testing.T) {
 		return strings.Repeat(string(rune('a'+i)), 1000*(i+1))
 	}
 	server, client := answersPair(t, "answers.in.fragments.connector", func(w http.ResponseWriter, r *http.Request) error {
-		var wg sync.WaitGroup
 		for i := range n {
-			wg.Go(func() {
-				assert.NoError(w.(httpx.Answerer).Answer(textAnswer(body(i), "")))
-			})
+			w.Write([]byte(body(i)))
+			assert.NoError(w.(httpx.Answerer).Answer())
 		}
-		wg.Wait()
 		return nil
 	})
 	server.maxFragmentSize = 1024
 
-	// The fragments of the answers interleave
 	for range 4 {
 		got := answers(t, client.Publish(t.Context(), pub.GET("https://answers.in.fragments.connector/answers")))
 		if assert.Len(got, n) {
@@ -4385,7 +4406,9 @@ func TestConnector_AnswerAfterReturn(t *testing.T) {
 	})
 	_, err := client.GET(t.Context(), "https://answer.after.return.connector/answers")
 	assert.NoError(err)
-	assert.Error((<-answerers).Answer(textAnswer("late", "")))
+	answerer := <-answerers
+	assert.Error(answerer.Answer())
+	assert.Error(answerer.AnswerError(errors.New("late")))
 }
 
 // TestConnector_AnswerCopiedToReply checks that a handler that copies one of several answers of another microservice to
@@ -4396,8 +4419,10 @@ func TestConnector_AnswerCopiedToReply(t *testing.T) {
 	var server *Connector
 	server, client := answersPair(t, "answer.copied.to.reply.connector", func(w http.ResponseWriter, r *http.Request) error {
 		if r.URL.Query().Get("copy") == "" {
-			w.(httpx.Answerer).Answer(textAnswer("1", ""))
-			return w.(httpx.Answerer).Answer(textAnswer("2", ""))
+			w.Write([]byte("1"))
+			w.(httpx.Answerer).Answer()
+			w.Write([]byte("2"))
+			return w.(httpx.Answerer).Answer()
 		}
 		res, err := server.GET(r.Context(), "https://answer.copied.to.reply.connector/answers")
 		if err != nil {
@@ -4415,4 +4440,40 @@ func TestConnector_AnswerCopiedToReply(t *testing.T) {
 	))
 	assert.Equal([]string{"1"}, got)
 	assert.True(time.Since(t0) < 4*time.Second, "took %v", time.Since(t0))
+}
+
+// TestConnector_AnswerErrorHeaders checks that an error keeps the headers of its answer, such as one that tells which of
+// the clients of a proxy it is from, and nothing else of it.
+func TestConnector_AnswerErrorHeaders(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	_, client := answersPair(t, "answer.error.headers.connector", func(w http.ResponseWriter, r *http.Request) error {
+		answerer := w.(httpx.Answerer)
+		w.Header().Set("X-Client", "1")
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusTeapot)
+		w.Write([]byte("partial"))
+		assert.NoError(answerer.AnswerError(errors.New("failed", http.StatusConflict)))
+		w.Header().Set("X-Client", "2")
+		assert.NoError(answerer.Answer())
+		// The error goes out also if the headers cannot
+		w.Header().Set("X-Client", strings.Repeat("3", maxHeaderSize))
+		assert.Contains(answerer.AnswerError(errors.New("failed", http.StatusConflict)), "response headers too large")
+		answerer.AnswerError(errors.New("failed", http.StatusConflict))
+		return nil
+	})
+	var got []string
+	for r := range client.Publish(t.Context(), pub.GET("https://answer.error.headers.connector/answers")) {
+		res, err := r.Get()
+		if err != nil {
+			assert.Contains(err, "failed")
+			assert.NotContains(err, "partial")
+			assert.Equal(http.StatusConflict, errors.StatusCode(err))
+			assert.Equal("application/json", res.Header.Get("Content-Type"))
+			got = append(got, "error "+res.Header.Get("X-Client"))
+		} else {
+			got = append(got, "answer "+res.Header.Get("X-Client"))
+		}
+	}
+	assert.Equal([]string{"error 1", "answer 2", "error ", "error "}, got)
 }

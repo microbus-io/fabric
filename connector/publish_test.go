@@ -28,7 +28,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/microbus-io/errors"
@@ -5115,8 +5114,8 @@ func TestConnector_AnswersCutOff(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	responder, caller := heartbeatPair(t, "answers.cut.off.connector", func(w http.ResponseWriter, r *http.Request) error {
-		answerer := w.(httpx.Answerer)
-		answerer.Answer(textAnswer("1", ""))
+		w.Write([]byte("1"))
+		w.(httpx.Answerer).Answer()
 		if r.URL.Query().Get("hang") != "" {
 			entered <- struct{}{}
 			<-release
@@ -5245,9 +5244,10 @@ func TestConnector_AnswersKnownResponders(t *testing.T) {
 
 	const hostname = "answers.known.responders.connector"
 	_, client := answersPair(t, hostname, func(w http.ResponseWriter, r *http.Request) error {
-		w.(httpx.Answerer).NoAnswer()
+		w.(httpx.Answerer).AnswerNothing()
 		for i := range 3 {
-			err := w.(httpx.Answerer).Answer(textAnswer(strconv.Itoa(i), ""))
+			w.Write([]byte(strconv.Itoa(i)))
+			err := w.(httpx.Answerer).Answer()
 			if err != nil {
 				return errors.Trace(err)
 			}
@@ -5279,14 +5279,7 @@ func TestConnector_AnswerPassesOnUndelivered(t *testing.T) {
 	var nearCalls, farCalls atomic.Int32
 	near.Subscribe("Find", func(w http.ResponseWriter, r *http.Request) error {
 		nearCalls.Add(1)
-		if r.URL.Query().Get("unreadable") != "" {
-			undelivered := errors.New("missing", http.StatusNotFound, "[undelivered]")
-			w.(httpx.Answerer).Answer(&http.Response{Body: io.NopCloser(iotest.ErrReader(undelivered))})
-			return nil
-		}
-		res := textAnswer(`{"err":{"error":"missing","statusCode":404,"faultCode":"undelivered"}}`, frame.OpCodeError)
-		res.Header.Set("X-Client", "7")
-		return w.(httpx.Answerer).Answer(res)
+		return w.(httpx.Answerer).AnswerError(errors.New("missing", http.StatusNotFound, "[undelivered]"))
 	}, sub.At("GET", "find"), sub.Web(), sub.NoQueue())
 	far.Subscribe("Find", func(w http.ResponseWriter, r *http.Request) error {
 		farCalls.Add(1)
@@ -5303,17 +5296,34 @@ func TestConnector_AnswerPassesOnUndelivered(t *testing.T) {
 	}
 
 	const url = "https://" + hostname + "/find"
-	for i, query := range []string{"", "?unreadable=1"} {
-		caller.localResponder.Store(url, "us-west-dc2-az1")
-		res, err := caller.GET(ctx, url+query)
-		assert.Contains(err, "missing")
-		assert.Equal("", errors.FaultCode(err))
-		assert.Equal(http.StatusBadGateway, errors.StatusCode(err)) // As for an error that the handler returns
-		assert.Equal(near.ID(), frame.Of(res).FromID())
-		if query == "" {
-			assert.Equal("7", res.Header.Get("X-Client"))
+	caller.localResponder.Store(url, "us-west-dc2-az1")
+	res, err := caller.GET(ctx, url)
+	assert.Contains(err, "missing")
+	assert.Equal("", errors.FaultCode(err))
+	assert.Equal(http.StatusBadGateway, errors.StatusCode(err)) // As for an error that the handler returns
+	assert.Equal(near.ID(), frame.Of(res).FromID())
+	assert.Equal(int32(1), nearCalls.Load())
+	assert.Zero(farCalls.Load())
+}
+
+// TestConnector_AnswerErrorOutOfTime checks that an answer tells of a time budget that ran out as a returned error does.
+func TestConnector_AnswerErrorOutOfTime(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+	server := New("answer.error.out.of.time.connector")
+	server.Subscribe("Slow", func(w http.ResponseWriter, r *http.Request) error {
+		<-r.Context().Done()
+		return w.(httpx.Answerer).AnswerError(errors.New("gave up", r.Context().Err()))
+	}, sub.At("GET", "slow"), sub.Web(), sub.TimeBudget(200*time.Millisecond))
+	client := New("client.answer.error.out.of.time.connector")
+	for _, con := range []*Connector{server, client} {
+		err := con.Startup(t.Context())
+		if !assert.NoError(err) {
+			return
 		}
-		assert.Equal(int32(i+1), nearCalls.Load())
-		assert.Zero(farCalls.Load())
+		defer con.Shutdown(t.Context())
 	}
+	_, err := client.GET(t.Context(), "https://answer.error.out.of.time.connector/slow")
+	assert.Contains(err, "gave up")
+	assert.Equal(http.StatusGatewayTimeout, errors.StatusCode(err))
 }

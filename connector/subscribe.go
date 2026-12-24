@@ -30,7 +30,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -969,91 +968,26 @@ func (c *Connector) handleRequest(
 		ownUndelivered = true
 	}
 
-	// Call the handler, which can send any number of answers of its own
-	var answers, answersSize atomic.Int64
-	multiRecorder := httpx.NewMultiResponseRecorder(func(res *http.Response, answerErr error) error {
-		if answerErr == nil {
-			size := headerSize(res.Header)
-			if size > maxHeaderSize {
-				answerErr = errors.New("response headers too large at %d bytes", size)
-			}
-		}
-		opCode := frame.OpCodeResponse
-		header := http.Header{}
-		replyErr := answerErr
-		if answerErr != nil {
-			// The caller gets the error in place of the answer
-			c.LogError(ctx, "Answering request",
-				"error", answerErr,
-				"path", s.Path,
-			)
-			c.ForceTrace(ctx)
-		} else if frame.Of(res).OpCode() == frame.OpCodeError {
-			// The handler passes on an error, as one that it returns
-			header = res.Header
-			replyErr = decodeResponseError(res.Body, s.Canonical(), span.TraceID())
-		} else if frame.Of(res).OpCode() == frame.OpCodeNop {
-			opCode = frame.OpCodeNop
-		}
-		if replyErr != nil {
-			opCode = frame.OpCodeError
-			copiedErr := *errors.Convert(replyErr)
-			copiedErr.Trace = span.TraceID()
-			clearUndelivered(&copiedErr)
-			rr, err := c.recordError(&copiedErr)
-			if err != nil {
-				return errors.Trace(err)
-			}
-			res = rr.Result()
-			maps.Copy(header, res.Header)
-			res.Header = header
-		}
-		c.stampReply(res, opCode, msgID, queue)
-		frame.Of(res).SetAnswer(int(answers.Add(1)), -1)
-		answersSize.Add(res.ContentLength)
-		if c.seams.Enabled() && c.seams.IsFault(faultDropAnswer(s.Name)) {
-			return nil
-		}
-		err := c.sendReply(res, fromHost, fromId)
-		if err != nil {
-			return errors.Trace(err)
-		}
-		return answerErr // No trace
-	})
-	httpRecorder := multiRecorder.ResponseRecorder
 	handlerRan := handlerErr == nil
-	if handlerRan {
-		handlerErr = errors.CatchPanic(func() error {
-			return s.Handler.(HTTPHandler)(multiRecorder, httpReq)
-		})
-	}
-	if multiRecorder.Close() {
-		// The answers end with a nop, or with the handler's error, in place of what the handler wrote
-		httpRecorder = httpx.NewResponseRecorder()
-		frame.Of(httpRecorder).SetOpCode(frame.OpCodeNop)
-	}
-	if handlerErr == nil {
-		size := headerSize(httpRecorder.Header())
-		if size > maxHeaderSize {
-			handlerErr = errors.New("response headers too large at %d bytes", size)
+	// errorReply logs and traces an error of the handler, or from before it, and records the reply that carries it. It
+	// returns the error as the caller gets it
+	errorReply := func(replyErr error) (convertedErr *errors.TracedError, rr *httpx.ResponseRecorder, err error) {
+		copiedErr := *errors.Convert(replyErr) // Handlers can return one error to many requests at once
+		convertedErr = &copiedErr
+		if convertedErr.FaultCode == "undelivered" && !ownUndelivered {
+			// A request that the handler sent was not handled, which says nothing of the handler's own work
+			convertedErr.FaultCode = ""
+			if convertedErr.StatusCode == http.StatusNotFound {
+				// Not a 404 of the URL that the caller requested
+				convertedErr.StatusCode = http.StatusBadGateway
+			}
 		}
-	}
-	outOfTime := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(handlerErr, context.DeadlineExceeded)
-	cancel()
-	responseCode := httpRecorder.StatusCode()
-
-	if handlerErr != nil {
-		shutDown := stopping() && errors.Is(handlerErr, context.Canceled)
-		copiedErr := *errors.Convert(handlerErr) // Handlers can return one error to many requests at once
-		convertedErr := &copiedErr
-		handlerErr = convertedErr
-		if !ownUndelivered {
-			clearUndelivered(convertedErr)
-		}
+		outOfTime := errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(replyErr, context.DeadlineExceeded)
 		if outOfTime && convertedErr.StatusCode == http.StatusInternalServerError {
-			// The handler returned because its time budget ran out
+			// The handler gave up because its time budget ran out
 			convertedErr.StatusCode = http.StatusGatewayTimeout
 		}
+		shutDown := stopping() && errors.Is(replyErr, context.Canceled)
 		if shutDown && convertedErr.StatusCode == http.StatusInternalServerError {
 			// The microservice is shutting down, before the handler ran or while it did
 			convertedErr.StatusCode = http.StatusServiceUnavailable
@@ -1067,11 +1001,7 @@ func (c *Connector) handleRequest(
 			convertedErr.Error() == "http: POST too large" { // https://go.dev/src/net/http/request.go#L1240
 			convertedErr.StatusCode = http.StatusRequestEntityTooLarge
 		}
-		statusCode := convertedErr.StatusCode
-		if statusCode == 0 {
-			statusCode = http.StatusInternalServerError
-		}
-		responseCode = statusCode
+		statusCode := cmp.Or(convertedErr.StatusCode, http.StatusInternalServerError)
 		failed := statusCode >= 500
 		logFunc := c.LogWarn
 		if failed {
@@ -1095,12 +1025,78 @@ func (c *Connector) handleRequest(
 		// Enrich error with trace ID
 		convertedErr.Trace = span.TraceID()
 
+		rr, err = c.recordError(convertedErr)
+		return convertedErr, rr, errors.Trace(err)
+	}
+
+	// Call the handler, which can send any number of answers of its own, one at a time
+	answers, answersSize := 0, int64(0)
+	multiRecorder := httpx.NewMultiResponseRecorder(func(res *http.Response, answerErr error) (refused error) {
+		size := headerSize(res.Header)
+		if size > maxHeaderSize {
+			// The caller gets the error in place of the answer
+			refused = errors.New("response headers too large at %d bytes", size)
+			if answerErr == nil {
+				answerErr = refused
+			}
+			res.Header = http.Header{}
+		}
+		opCode := frame.OpCodeResponse
+		if answerErr != nil {
+			_, rr, err := errorReply(answerErr)
+			if err != nil {
+				return errors.Trace(err)
+			}
+			header := res.Header
+			res = rr.Result()
+			maps.Copy(header, res.Header)
+			res.Header = header
+			opCode = frame.OpCodeError
+		} else if frame.Of(res).OpCode() == frame.OpCodeNop {
+			opCode = frame.OpCodeNop
+		}
+		answers++
+		answersSize += res.ContentLength
+		c.stampReply(res, opCode, msgID, queue)
+		frame.Of(res).SetAnswer(answers, -1)
+		if c.seams.Enabled() && c.seams.IsFault(faultDropAnswer(s.Name)) {
+			return nil
+		}
+		err := c.sendReply(res, fromHost, fromId)
+		if err != nil {
+			return errors.Trace(err)
+		}
+		return refused // No trace
+	})
+	if handlerRan {
+		handlerErr = errors.CatchPanic(func() error {
+			return s.Handler.(HTTPHandler)(multiRecorder, httpReq)
+		})
+	}
+	httpRecorder := multiRecorder.ResponseRecorder
+	if multiRecorder.Close() {
+		// The answers of the handler end with a nop
+		frame.Of(httpRecorder).SetOpCode(frame.OpCodeNop)
+	}
+	if handlerErr == nil {
+		size := headerSize(httpRecorder.Header())
+		if size > maxHeaderSize {
+			handlerErr = errors.New("response headers too large at %d bytes", size)
+		}
+	}
+	cancel()
+	responseCode := httpRecorder.StatusCode()
+
+	if handlerErr != nil {
 		// Prepare an error response instead
-		httpRecorder, err = c.recordError(convertedErr)
+		convertedErr, rr, err := errorReply(handlerErr)
 		if err != nil {
 			span.End()
 			return errors.Trace(err)
 		}
+		handlerErr = convertedErr
+		httpRecorder = rr
+		responseCode = cmp.Or(convertedErr.StatusCode, http.StatusInternalServerError)
 	}
 
 	// Meter
@@ -1123,7 +1119,7 @@ func (c *Connector) handleRequest(
 	_ = c.RecordHistogram(
 		ctx,
 		"microbus_server_response_body_bytes",
-		float64(int64(httpRecorder.ContentLength())+answersSize.Load()),
+		float64(int64(httpRecorder.ContentLength())+answersSize),
 		"name", s.Name,
 		"port", s.Port,
 		"method", httpReq.Method,
@@ -1146,8 +1142,7 @@ func (c *Connector) handleRequest(
 		opCode = frame.OpCodeNop
 	}
 	c.stampReply(httpResponse, opCode, msgID, queue)
-	last := int(answers.Load()) + 1
-	frame.Of(httpResponse).SetAnswer(last, last)
+	frame.Of(httpResponse).SetAnswer(answers+1, answers+1)
 
 	// OpenTelemetry: record the status code
 	if handlerErr == nil {
@@ -1164,19 +1159,6 @@ func (c *Connector) handleRequest(
 	// Send back the response
 	err = c.sendReply(httpResponse, fromHost, fromId)
 	return errors.Trace(err)
-}
-
-// clearUndelivered takes the fault code undelivered off an error that a handler passes on to its own caller: that a
-// request that the handler sent was not handled says nothing of the handler's own work.
-func clearUndelivered(err *errors.TracedError) {
-	if err.FaultCode != "undelivered" {
-		return
-	}
-	err.FaultCode = ""
-	if err.StatusCode == http.StatusNotFound {
-		// Not a 404 of the URL that the caller requested
-		err.StatusCode = http.StatusBadGateway
-	}
 }
 
 // recordError records the response that carries an error to the caller of a request. It takes out of the error what

@@ -257,3 +257,30 @@ func TestHttpx_WriteAfterCopy(t *testing.T) {
 		}
 	}
 }
+
+func TestHttpx_ResponseRecorderIsEmpty(t *testing.T) {
+	t.Parallel()
+	assert := testarossa.For(t)
+
+	rr := NewResponseRecorder()
+	assert.True(rr.IsEmpty())
+	assert.Equal(http.StatusOK, rr.StatusCode())
+	rr.Header().Get("Foo")
+	rr.WriteHeader(http.StatusEarlyHints) // Not a final status
+	assert.True(rr.IsEmpty())
+
+	for _, write := range []func(){
+		func() { rr.Header().Set("Foo", "Bar") },
+		func() { rr.WriteHeader(http.StatusOK) },
+		func() { rr.WriteHeader(0); assert.Zero(rr.StatusCode()) },
+		func() { rr.Write([]byte("body")) },
+		func() { rr.Write(nil) },
+		func() { Copy(rr, &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}) },
+		func() { Copy(rr, &http.Response{StatusCode: http.StatusOK, Body: NewBodyReader(nil)}) },
+	} {
+		write()
+		assert.False(rr.IsEmpty())
+		rr.Clear()
+		assert.True(rr.IsEmpty())
+	}
+}

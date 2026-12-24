@@ -52,6 +52,7 @@ func Copy(w http.ResponseWriter, res *http.Response) error {
 			}
 		}
 		rr.statusCode = res.StatusCode
+		rr.statusSet = true
 		if br.bytes != nil {
 			if rr.body == nil || rr.body.Len() == 0 {
 				// This is somewhat risky: bytes are now owned by the buffer.

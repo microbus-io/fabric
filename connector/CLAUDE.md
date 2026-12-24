@@ -370,9 +370,9 @@ knowing who acked, so that a cancelled request would end as timed out.
 ### A `Nop` is a reply that its caller does not see
 
 A request can reach a responder that has nothing to answer, such as a replica of a proxy without a queue that does not
-hold what the request names. Its handler calls `NoAnswer`, and the connector replies with the op code `Nop`. An error that
-the handler returns is sent as an `Err` in its place. A handler that sets the op code of its response to `Nop` itself has
-the same effect.
+hold what the request names. Its handler calls `AnswerNothing`, and the connector replies with the op code `Nop`. An
+error that the handler returns is sent as an `Err` in its place. A handler that sets the op code of its response to
+`Nop` itself has the same effect.
 
 A `Nop` counts as the reply of its responder in all but the result. A multicast does not yield it, learns its sender
 among the known responders, and completes early once every one of them replied, those with a `Nop` included. Do not have
@@ -395,31 +395,33 @@ instance ID.
 ### A handler can send several answers
 
 A proxy that passes a request on to many, such as to connections that it holds, has an answer from each. So the
-`http.ResponseWriter` of a handler is also an `httpx.Answerer`, whose `Answer` sends a whole response at once
-(`httpx.MultiResponseRecorder`, whose callback is in `handleRequest`). They are not collected and sent once the handler
-returns, which would hold all of them until the slowest is in.
+`http.ResponseWriter` of a handler is also an `httpx.Answerer`: `Answer` sends what the handler wrote so far as one
+answer, at once, and clears the writer for the next (`httpx.MultiResponseRecorder`, whose callback is in
+`handleRequest`). The answers are not collected and sent once the handler returns, which would hold all of them until
+the slowest is in.
 
-Each answer is a reply with `Microbus-Answer: i/?`, its index in the order that the handler sent them, and a count that is
-not known yet. When the handler returns, the connector sends the last reply, `N+1/N+1`, in place of what the handler wrote:
-a `Nop`, or the handler's error. Only then does the caller know the count, and is done with the responder once it has
-every reply of it. A reply without the header is the only one, `1/1`, so the collector handles both alike, and `NoAnswer`
-alone makes a plain `Nop`. The header is always set on the last reply, or removed, since a handler can copy an answer of
-another microservice to its response, whose header would have its caller wait for more
-(`TestConnector_AnswerCopiedToReply`).
+Each answer is a reply with `Microbus-Answer: i/?`, its index in the order that the handler sent them, and a count that
+is not known yet. When the handler returns, the connector sends the last reply, `N+1/N+1`: the handler's error, or else
+what it wrote and did not send, so that an `Answer` left out at the end loses nothing, or else a `Nop`. Only then does
+the caller know the count, and is done with the responder once it has every reply of it. A reply without the header is
+the only one, `1/1`, so the collector handles both alike, and `AnswerNothing` alone makes a plain `Nop`. The header is
+always set on the last reply, or removed, since a handler can copy an answer of another microservice to its response,
+whose header would have its caller wait for more (`TestConnector_AnswerCopiedToReply`).
 
 Each answer is a reply of its own in all else. It is in fragments if it is large, whose transfer is told apart by the
-index of the answer, and its headers have the limit of any reply. An answer keeps the op code `Nop` or `Err` that the
-handler gave it, for a proxy that passes on such a reply. There is no limit on the number of answers, nor on what a caller
-holds of them, as there is none on the fragments of a reply.
+index of the answer, and its headers have the limit of any reply. There is no limit on the number of answers, nor on
+what a caller holds of them, as there is none on the fragments of a reply.
 
-An `Err` that a handler answers with is an error that it passes on, so it loses the fault code `undelivered` as an error
-that the handler returns does (`clearUndelivered`). Left on, it would have the caller send the whole request again,
-though the handler took it (`TestConnector_AnswerPassesOnUndelivered`).
+An error is an answer too, with `AnswerError`, and one that a handler returns differs from it only in that it is the
+last. `errorReply` prepares both, so that they have the same status, log and trace, and that neither has the fault code
+`undelivered`: left on, it would have the caller send the whole request again, though the handler took it
+(`TestConnector_AnswerPassesOnUndelivered`). The error of an answer keeps the headers that the handler set, by which a
+proxy tells the caller which of the many it is from. One that is returned has none, since it is about the request.
 
-Each answer that fails gives the caller an error of its own, whoever else learns of it, since a handler can ignore the
-error that `Answer` returns. One that cannot be sent, because its headers are too large or its body cannot be read, is
-an `Err` in its place, as an only reply that cannot be sent is. One whose fragments stop arriving is a `503` marked
-`severed` in its place, as that of any reply, and the others go on.
+Each answer that fails gives the caller an error of its own, since a handler can ignore the error that `Answer` returns.
+One that cannot be sent, because its headers are too large, is an `Err` in its place, as an only reply that cannot be
+sent is. One whose fragments stop arriving is a `503` marked `severed` in its place, as that of any reply, and the
+others go on.
 
 An answer that NATS refuses, or that is lost on its way, leaves a gap, which the count of the last reply shows. The
 caller awaits those missing for 8 ack timeouts, as it awaits the fragments of a reply, and then yields a `503` marked

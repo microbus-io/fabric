@@ -19,10 +19,7 @@ package httpx
 import (
 	"io"
 	"net/http"
-	"strings"
-	"sync"
 	"testing"
-	"testing/iotest"
 
 	"github.com/microbus-io/errors"
 	"github.com/microbus-io/testarossa"
@@ -32,89 +29,98 @@ func TestHttpx_MultiResponseRecorder(t *testing.T) {
 	t.Parallel()
 	assert := testarossa.For(t)
 
-	// A handler that does not answer writes its response as to any recorder
-	mrr := NewMultiResponseRecorder(nil)
-	mrr.WriteHeader(http.StatusTeapot)
-	mrr.Write([]byte("written"))
-	assert.False(mrr.Close())
-	assert.Equal(http.StatusTeapot, mrr.StatusCode())
-	assert.Equal(len("written"), mrr.ContentLength())
-
-	// One that has no answer says so
-	mrr = NewMultiResponseRecorder(nil)
-	mrr.NoAnswer()
-	assert.True(mrr.Close())
-
-	// Answers can be sent from several goroutines, until the handler returns
-	var mux sync.Mutex
-	got := map[string]bool{}
-	mrr = NewMultiResponseRecorder(func(res *http.Response, _ error) error {
-		body, err := io.ReadAll(res.Body)
-		mux.Lock()
-		got[string(body)] = true
-		mux.Unlock()
-		return err
+	var sent []*http.Response
+	var failed http.Header
+	var failure, sendErr error
+	mrr := NewMultiResponseRecorder(func(res *http.Response, err error) error {
+		if err == nil {
+			sent = append(sent, res)
+		} else {
+			failed = res.Header
+		}
+		failure = err
+		return sendErr
 	})
-	var wg sync.WaitGroup
-	for _, body := range []string{"a", "b", "c", "d"} {
-		wg.Go(func() {
-			rr := NewResponseRecorder()
-			rr.Write([]byte(body))
-			err := mrr.Answer(rr.Result())
+
+	// Each answer is what was written since the last one
+	mrr.Header().Set("Foo", "Bar")
+	mrr.WriteHeader(http.StatusTeapot)
+	mrr.Write([]byte("first"))
+	assert.NoError(mrr.Answer())
+	mrr.Write([]byte("second"))
+	assert.NoError(mrr.Answer())
+	assert.NoError(mrr.Answer())
+	mrr.Header().Set("Foo", "Baz")
+	mrr.Write([]byte("fourth"))
+	if assert.Len(sent, 3) {
+		// Those that were sent are detached from the recorder
+		for i, want := range []struct {
+			status int
+			foo    string
+			body   string
+		}{
+			{http.StatusTeapot, "Bar", "first"},
+			{http.StatusOK, "", "second"},
+			{http.StatusOK, "", ""},
+		} {
+			body, err := io.ReadAll(sent[i].Body)
 			assert.NoError(err)
-		})
+			assert.Equal(want.status, sent[i].StatusCode)
+			assert.Equal(want.foo, sent[i].Header.Get("Foo"))
+			assert.Equal(want.body, string(body))
+		}
 	}
-	wg.Wait()
+
+	// An error is sent in place of what was written, with its headers
+	assert.NoError(mrr.AnswerError(errors.New("failed")))
+	assert.Contains(failure, "failed")
+	assert.Equal("Baz", failed.Get("Foo"))
+	assert.Zero(mrr.ContentLength())
+	assert.Len(mrr.Header(), 0)
+	assert.NoError(mrr.AnswerError(nil))
+	assert.Error(failure)
+	assert.Len(sent, 3)
+
+	// The handler gets the error of the send
+	sendErr = errors.New("unsent")
+	assert.Contains(mrr.Answer(), "unsent")
+	assert.Contains(mrr.AnswerError(errors.New("failed")), "unsent")
+	assert.Contains(failure, "failed")
+	sendErr = nil
+
+	// No answer is accepted once the handler returned
 	assert.True(mrr.Close())
-	assert.Len(got, 4)
-	assert.Error(mrr.Answer(NewResponseRecorder().Result()))
-	assert.Len(got, 4)
+	n := len(sent)
+	assert.Error(mrr.Answer())
+	assert.Error(mrr.AnswerError(errors.New("failed")))
+	assert.Len(sent, n)
 }
 
-func TestHttpx_MultiResponseRecorderAnswer(t *testing.T) {
+// TestHttpx_MultiResponseRecorderClose checks that what a handler leaves in the recorder is told from nothing at all.
+func TestHttpx_MultiResponseRecorderClose(t *testing.T) {
 	t.Parallel()
-	assert := testarossa.For(t)
-
-	var sent *http.Response
-	var failure error
-	var sendErr error
-	mrr := NewMultiResponseRecorder(func(res *http.Response, err error) error {
-		sent, failure = res, err
-		return errors.Trace(sendErr)
-	})
-
-	// A response written by hand goes out as if a handler wrote it
-	err := mrr.Answer(&http.Response{Body: io.NopCloser(strings.NewReader("hello"))})
-	if assert.NoError(err) {
-		assert.Equal(http.StatusOK, sent.StatusCode)
-		assert.Equal("5", sent.Header.Get("Content-Length"))
-		assert.Equal(int64(5), sent.ContentLength)
+	for _, test := range []struct {
+		name    string
+		handler func(mrr *MultiResponseRecorder)
+		done    bool
+	}{
+		{"untouched", func(mrr *MultiResponseRecorder) {}, false}, // An ordinary empty response
+		{"written", func(mrr *MultiResponseRecorder) { mrr.Write([]byte("x")) }, false},
+		{"answered", func(mrr *MultiResponseRecorder) { mrr.Write([]byte("x")); mrr.Answer() }, true},
+		{"error", func(mrr *MultiResponseRecorder) { mrr.AnswerError(errors.New("failed")) }, true},
+		{"nothing", func(mrr *MultiResponseRecorder) { mrr.AnswerNothing() }, true},
+		{"written_and_nothing", func(mrr *MultiResponseRecorder) { mrr.Write([]byte("x")); mrr.AnswerNothing() }, true},
+		{"answered_and_body", func(mrr *MultiResponseRecorder) { mrr.Answer(); mrr.Write([]byte("x")) }, false},
+		{"answered_and_status", func(mrr *MultiResponseRecorder) { mrr.Answer(); mrr.WriteHeader(http.StatusOK) }, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mrr := NewMultiResponseRecorder(func(res *http.Response, err error) error {
+				return nil
+			})
+			test.handler(mrr)
+			testarossa.For(t).Equal(test.done, mrr.Close())
+		})
 	}
-	err = mrr.Answer(&http.Response{StatusCode: http.StatusNoContent})
-	if assert.NoError(err) {
-		assert.Equal(http.StatusNoContent, sent.StatusCode)
-		assert.Equal(http.NoBody, sent.Body)
-	}
-
-	// The bytes of a response in memory are not copied
-	body := []byte("hello")
-	err = mrr.Answer(&http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: NewBodyReader(body)})
-	if assert.NoError(err) {
-		assert.True(&body[0] == &sent.Body.(*BodyReader).Bytes()[0])
-	}
-
-	// The error of a response that cannot be read is sent in its place, and the handler gets the error of the send
-	sendErr = errors.New("sent")
-	err = mrr.Answer(&http.Response{Body: io.NopCloser(iotest.ErrReader(errors.New("unreadable")))})
-	assert.Contains(err, "sent")
-	assert.Contains(failure, "unreadable")
-	assert.Nil(sent)
-	assert.Contains(mrr.Answer(nil), "sent")
-	assert.Contains(failure, "nil response")
-	assert.Nil(sent)
-	assert.Contains(mrr.Answer(NewResponseRecorder().Result()), "sent")
-	assert.NoError(failure)
-	assert.NotNil(sent)
 }
 
 func TestHttpx_CopyToMultiResponseRecorder(t *testing.T) {

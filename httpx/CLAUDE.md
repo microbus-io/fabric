@@ -220,10 +220,17 @@ knows nothing of the bus, so that a test can give one to a handler and collect i
 `Copy` has to recognize both types, or a handler that copies a response to its writer loses the ownership transfer above,
 with no error (`TestHttpx_CopyToMultiResponseRecorder`).
 
-`Answer` passes the response through a recorder of its own, so that a response made by hand, without a header map, a
-status or a length, goes out as one that a handler wrote. One that cannot be read is handed over as its error, for the
-connector to send in its place. `Close` waits for the answers being sent, so that no answer is numbered after the last
-reply.
+`Answer` takes no response, but sends what the handler wrote, so that an answer is written as an only response is. It
+detaches the response by clearing the recorder, which gives the recorder another header map and another buffer, so
+nothing is copied. The cost is that handlers that prepare answers in parallel need a lock to write and send them, as
+they do for any `http.ResponseWriter`. Do not have it take a response to spare them the lock: every other handler would
+have to build an `http.Response` by hand, and what is written to the writer would be ignored.
+
+`Close` tells a handler that answered and left nothing from one that has a last answer to send, by `IsEmpty`. A recorder
+keeps whether its status code was set, so that an empty 200 that a handler wrote is told from nothing. Do not take a
+status code of 0 for one that was not set: a handler can write a 0 by mistake, which the HTTP ingress answers with a
+500. The lock of the recorder keeps an answer from being numbered after the last reply, if a goroutine outlives the
+handler.
 
 ### `DecodeDeepObject`: bracket and dot notation are interchangeable
 

@@ -31,6 +31,7 @@ type ResponseRecorder struct {
 	header     http.Header
 	body       *bytes.Buffer
 	statusCode int
+	statusSet  bool // Tells a status code that was set to the default from one that was not set
 }
 
 // NewResponseRecorder creates a new response recorder.
@@ -46,7 +47,14 @@ func NewResponseRecorder() *ResponseRecorder {
 func (rr *ResponseRecorder) Clear() {
 	rr.header = make(http.Header)
 	rr.statusCode = http.StatusOK
+	rr.statusSet = false
 	rr.body = nil
+}
+
+// IsEmpty tells if nothing was recorded since the recorder was created or cleared: no header, body or status code.
+// Setting the status code to the default http.StatusOK 200 counts, and so does writing an empty body.
+func (rr *ResponseRecorder) IsEmpty() bool {
+	return len(rr.header) == 0 && !rr.statusSet && rr.body == nil
 }
 
 // ClearBody resets the body's content.
@@ -83,6 +91,7 @@ func (rr *ResponseRecorder) WriteHeader(statusCode int) {
 		return
 	}
 	rr.statusCode = statusCode
+	rr.statusSet = true
 }
 
 /*
